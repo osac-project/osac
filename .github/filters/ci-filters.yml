@@ -124,6 +124,7 @@ connectivity:
 # (no test-file exclusions).
 e2e-code:
   - '**'
+  - '!**/CODEOWNERS'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -133,6 +134,7 @@ e2e-code:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!.github/dependabot.yml'
   - '!.codex/**'
   - '!.agents/**'
   - '!.ai-context/**'
@@ -196,6 +198,7 @@ vmaas-outside-known-safe:
   - '**'
   - '!**/*.md'
   - '!**/docs/**'
+  - '!**/CODEOWNERS'
   - '!**/LICENSE'
   - '!**/.claude/**'
   - '!**/.cursor/**'
@@ -203,6 +206,7 @@ vmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!.github/dependabot.yml'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/bmaas/**'
   # Netris network tests run only in their separate manual Netris suites.
@@ -213,6 +217,7 @@ caas-outside-known-safe:
   - '**'
   - '!**/*.md'
   - '!**/docs/**'
+  - '!**/CODEOWNERS'
   - '!**/LICENSE'
   - '!**/.claude/**'
   - '!**/.cursor/**'
@@ -220,6 +225,7 @@ caas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!.github/dependabot.yml'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
@@ -228,6 +234,7 @@ bmaas-outside-known-safe:
   - '**'
   - '!**/*.md'
   - '!**/docs/**'
+  - '!**/CODEOWNERS'
   - '!**/LICENSE'
   - '!**/.claude/**'
   - '!**/.cursor/**'
@@ -235,6 +242,7 @@ bmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!.github/dependabot.yml'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'
@@ -253,6 +261,7 @@ bmaas-outside-known-safe:
 # falling through to "nothing matched, skip everything".
 code:
   - '**'
+  - '!**/CODEOWNERS'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -262,6 +271,7 @@ code:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!.github/dependabot.yml'
   - '!osac-ui/**'
   - '!tools/pr-notify/**'
 

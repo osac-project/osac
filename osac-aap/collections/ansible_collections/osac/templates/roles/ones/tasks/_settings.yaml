@@ -1,0 +1,21 @@
+---
+# Check the ONES_* settings a task needs.
+# Input: ones_require, a list of setting groups: connection, fabric,
+#   bm_provisioning_tenant. A missing or malformed setting fails as retryable:
+#   the operator can fix the ConfigMap or Secret network-fulfillment-ig.
+- name: Check the settings of the task
+  vars:
+    _ones_settings:
+      url: "{{ ones_url }}"
+      username: "{{ ones_username }}"
+      has_password: "{{ (ones_password | length) > 0 }}"
+      fabric: "{{ ones_fabric }}"
+      fm_direct_url: "{{ ones_fm_direct_url }}"
+      wait_timeout: "{{ ones_wait_timeout | int(0) }}"
+      bm_provisioning_tenant: "{{ ones_bm_provisioning_tenant }}"
+    _ones_settings_error: "{{ _ones_settings | osac.templates.ones_contract_settings_error(ones_require | default([])) }}"
+    ones_fail:
+      message: "{{ _ones_settings_error }}"
+      retryable: true
+  when: _ones_settings_error | length > 0
+  ansible.builtin.include_tasks: _fail.yaml

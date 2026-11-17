@@ -1,0 +1,57 @@
+---
+# VirtualNetwork -> ONES tenant osac<first 8 hex of the VN ID> in ONES_FABRIC.
+# ONES allocates the tenant's VLAN, VNIs and VRF and configures the leaves; the
+# task waits until the tenant's config_status is PASS. The description holds
+# the owner marker osac-vn:<VN ID>: a tenant with the name but without the
+# marker belongs to someone else and is refused (final). Get-or-create by
+# name, so a rerun writes nothing. backend_id is the ONES tenant ID.
+- name: Create the VirtualNetwork on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Check the network type
+      ansible.builtin.include_tasks: _network_type.yaml
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Create the tenant and wait for its configuration
+      aviz.ones.ones_tenant:
+        name: "{{ ones_names.tenant }}"
+        state: present
+        description: "{{ ones_in | osac.templates.ones_tenant_description(osac_job_vars.tenant | default('')) }}"
+        owner_marker: "{{ ones_names.owner_marker }}"
+        max_gpus: "{{ ones_tenant_max_gpus | int }}"
+      register: _ones_tenant
+
+    - name: Show the tenant network ONES allocated
+      ansible.builtin.debug:
+        msg: >-
+          ONES tenant {{ ones_names.tenant }} id {{ _ones_tenant.tenant.id | default('?') }}:
+          VLAN {{ _ones_tenant.tenant.vlanId | default('?') }},
+          VNI {{ _ones_tenant.tenant.vniId | default('?') }},
+          subnet {{ _ones_tenant.tenant.vlanSubnetCPU | default('?') }}
+
+    - name: Check the tenant ID
+      ansible.builtin.assert:
+        that:
+          - _ones_tenant.tenant.id is defined
+          - _ones_tenant.tenant.id | string | trim is match('^[0-9A-Za-z_-]+$')
+        fail_msg: "ONES did not return an ID for tenant {{ ones_names.tenant }}"
+
+    - name: Return the result to OSAC
+      ansible.builtin.include_tasks: _publish.yaml
+      vars:
+        ones_result:
+          backend_id: "{{ _ones_tenant.tenant.id }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

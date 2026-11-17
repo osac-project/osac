@@ -1,0 +1,58 @@
+---
+# Subnet -> the ONES tenant of its VirtualNetwork. ONES gives each tenant one
+# L2 segment (VLAN/VNI) and allocates its subnet itself, so this task creates
+# nothing: it checks the tenant exists, is ours and is configured, and logs
+# the subnet ONES allocated next to the Subnet CIDR OSAC asked for.
+# Known limit: ONES IPAM, not OSAC IPAM, assigns host addresses; the address
+# OSAC sees is the DHCP lease that query_dhcp_lease reads from ONES.
+- name: Create the Subnet on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+      vars:
+        ones_require_parents: [virtual_network]
+
+    - name: Check the network type
+      ansible.builtin.include_tasks: _network_type.yaml
+
+    - name: Build the object names
+      ansible.builtin.include_tasks: _names.yaml
+
+    - name: Read the tenant of the VirtualNetwork
+      aviz.ones.ones_tenant_info:
+        name: "{{ ones_names.tenant }}"
+      register: _ones_info
+
+    - name: Wait for the tenant of the VirtualNetwork
+      vars:
+        ones_fail:
+          message: >-
+            ONES tenant {{ ones_names.tenant }} does not exist yet; the VirtualNetwork must be
+            created first. OSAC retries the task.
+          retryable: true
+      when: _ones_info.tenant is none
+      ansible.builtin.include_tasks: _fail.yaml
+
+    - name: Check the tenant is ours and configured
+      aviz.ones.ones_tenant:
+        name: "{{ ones_names.tenant }}"
+        state: present
+        owner_marker: "{{ ones_names.owner_marker }}"
+      register: _ones_tenant
+
+    - name: Show the subnet ONES allocated
+      ansible.builtin.debug:
+        msg: >-
+          OSAC Subnet {{ ones_in.subnet_id }} ({{ osac_job_vars.resource.spec.ipv4Cidr | default('no CIDR') }})
+          uses ONES tenant {{ ones_names.tenant }}: VLAN {{ _ones_tenant.tenant.vlanId | default('?') }},
+          ONES subnet {{ _ones_tenant.tenant.vlanSubnetCPU | default('?') }}
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

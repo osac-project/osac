@@ -1,0 +1,211 @@
+---
+argument_specs:
+  create_virtual_network:
+    short_description: Create the ONES tenant of a VirtualNetwork
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_virtual_network:
+    short_description: Delete the ONES tenant of a VirtualNetwork
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_subnet:
+    short_description: Check the ONES tenant of a Subnet's VirtualNetwork
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_subnet:
+    short_description: No-op, the tenant is deleted with its VirtualNetwork
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_security_group:
+    short_description: No-op, ONES isolates tenants by VRF
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_security_group:
+    short_description: No-op, ONES isolates tenants by VRF
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  apply_network_attachment:
+    short_description: Add the host of a physical attachment to the tenant, no-op for overlay
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_network_attachment:
+    short_description: Remove the host of a physical attachment from the tenant, no-op for overlay
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  query_dhcp_lease:
+    short_description: Read the ONES IPAM address of the host of a physical attachment
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_external_ip_pool:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_external_ip_pool:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_external_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_external_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  attach_external_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  detach_external_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_nat_gateway:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_nat_gateway:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  create_fabric_domain:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  delete_fabric_domain:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  reserve_cluster_ingress_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.
+
+  release_cluster_ingress_ip:
+    short_description: Not supported by ONES; fails as final
+    options:
+      osac_job_vars:
+        type: dict
+        required: true
+        description: >-
+          Network manager task input; its content is checked by
+          tasks/_input.yaml and the ones_contract filters.

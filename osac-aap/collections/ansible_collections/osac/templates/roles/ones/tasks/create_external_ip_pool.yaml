@@ -1,0 +1,4 @@
+---
+# Not supported by the ONES fabric manager; see _unsupported.yaml.
+- name: Refuse create_external_ip_pool on ONES
+  ansible.builtin.include_tasks: _unsupported.yaml

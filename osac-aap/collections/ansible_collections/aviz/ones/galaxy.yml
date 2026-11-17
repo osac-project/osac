@@ -1,0 +1,15 @@
+namespace: aviz
+name: ones
+version: 0.1.0
+description: Ansible modules for the Aviz ONES Fabric Manager tenant API (physical multi-tenancy)
+authors:
+  - Aviz Networks
+readme: README.md
+license:
+  - Apache-2.0
+repository: https://github.com/osac-project/osac
+tags:
+  - networking
+  - ones
+  - aviz
+dependencies: {}

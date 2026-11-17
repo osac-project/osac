@@ -1,0 +1,11 @@
+---
+# A Fabric task the ONES manager does not implement: a final error, so OSAC
+# does not retry a request this deployment cannot serve.
+- name: Refuse the unsupported task
+  ansible.builtin.include_tasks: _fail.yaml
+  vars:
+    ones_fail:
+      message: >-
+        The ONES fabric manager does not support {{ osac_job_vars.task | default('this task') }}
+        (ONES provides physical tenant networks only). OSAC does not retry.
+      retryable: false

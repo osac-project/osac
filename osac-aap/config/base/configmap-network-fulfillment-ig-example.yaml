@@ -15,3 +15,13 @@ data:
   # Helm copies this value into the config-as-code Secret as well. For manual
   # deployments, set it in the configured config-as-code Secret (default
   # config-as-code-ig) too; config-as-code reads it to mount the CA bundle.
+  # Aviz ONES Fabric Manager (role osac.templates.ones) instead of Netris:
+  # ONES_URL: "https://ones.example.com:8089"
+  # ONES_FABRIC: "fabric1"
+  # ONES_USERNAME: "osac"
+  # ONES_VALIDATE_CERTS: "true"
+  # ONES_CA_PATH: ""
+  # ONES_FM_DIRECT_URL: ""          # default: ONES_URL host on port 8443
+  # ONES_BM_PROVISIONING_TENANT: "" # tenant that holds idle hosts, optional
+  # ONES_WAIT_TIMEOUT: "1200"
+  # ONES_TENANT_MAX_GPUS: "-1"

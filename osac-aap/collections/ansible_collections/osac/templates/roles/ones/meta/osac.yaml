@@ -1,0 +1,20 @@
+---
+name: ones
+title: Aviz ONES Network Implementation
+description: >
+  Provisions physical multi-tenancy through the Aviz ONES Fabric Manager
+  tenant API. A VirtualNetwork is one ONES tenant (ONES allocates its VLAN,
+  VNIs, VRF and subnets). A Subnet is checked against its tenant. A physical
+  NetworkAttachment adds the whole host to the tenant, and its DHCP lease is
+  read from ONES IPAM. SecurityGroups and overlay attachments are no-ops.
+  ExternalIP, NAT, FabricDomain and cluster ingress tasks are not supported.
+
+template_type: network
+
+# NetworkClass registration fields
+fabric_manager: ones
+capabilities:
+  supports_ipv4: true
+  supports_ipv6: false
+  supports_dual_stack: false
+  supports_east_west_ethernet: false

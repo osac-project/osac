@@ -1,0 +1,35 @@
+---
+# Settings from the environment of the job pod (ConfigMap/Secret
+# network-fulfillment-ig). tasks/_settings.yaml checks the ones a task needs.
+ones_url: "{{ lookup('ansible.builtin.env', 'ONES_URL', default='') | trim }}"
+ones_username: "{{ lookup('ansible.builtin.env', 'ONES_USERNAME', default='') | trim }}"
+ones_password: "{{ lookup('ansible.builtin.env', 'ONES_PASSWORD', default='') | trim }}"
+ones_fabric: "{{ lookup('ansible.builtin.env', 'ONES_FABRIC', default='') | trim }}"
+# Fabric Manager base for the routes the ONES gateway does not proxy
+# (ip-address). Empty means the ONES_URL host on port 8443.
+ones_fm_direct_url: "{{ lookup('ansible.builtin.env', 'ONES_FM_DIRECT_URL', default='') | trim }}"
+# TLS verification stays on unless ONES_VALIDATE_CERTS is exactly "false".
+ones_validate_certs: >-
+  {{ (lookup('ansible.builtin.env', 'ONES_VALIDATE_CERTS') | default('true', true) | lower | trim) != 'false' }}
+ones_ca_path: "{{ lookup('ansible.builtin.env', 'ONES_CA_PATH', default='') | trim }}"
+# Seconds to wait for an ONES operation and the tenant config_status PASS.
+# Adding a server can take 10-15 minutes on a real fabric.
+ones_wait_timeout: "{{ lookup('ansible.builtin.env', 'ONES_WAIT_TIMEOUT', default='1200') | int(0) }}"
+ones_poll_interval: "{{ lookup('ansible.builtin.env', 'ONES_POLL_INTERVAL', default='5') | int(5) }}"
+# Optional ONES tenant that holds hosts between tenant attachments (the
+# provisioning network). Empty: hosts are not moved back after detach.
+ones_bm_provisioning_tenant: "{{ lookup('ansible.builtin.env', 'ONES_BM_PROVISIONING_TENANT', default='') | trim }}"
+# maxGpusAllowed of a new tenant; -1 is unlimited.
+ones_tenant_max_gpus: "{{ lookup('ansible.builtin.env', 'ONES_TENANT_MAX_GPUS', default='-1') | int(-1) }}"
+
+# Module defaults of every aviz.ones module call in this role.
+ones_connection:
+  url: "{{ ones_url }}"
+  username: "{{ ones_username }}"
+  password: "{{ ones_password }}"
+  fabric: "{{ ones_fabric }}"
+  fm_direct_url: "{{ ones_fm_direct_url }}"
+  validate_certs: "{{ ones_validate_certs | bool }}"
+  ca_path: "{{ ones_ca_path }}"
+  wait_timeout: "{{ ones_wait_timeout | int }}"
+  poll_interval: "{{ ones_poll_interval | int }}"

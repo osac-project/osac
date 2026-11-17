@@ -1,0 +1,4 @@
+---
+# Not supported by the ONES fabric manager; see _unsupported.yaml.
+- name: Refuse attach_external_ip on ONES
+  ansible.builtin.include_tasks: _unsupported.yaml

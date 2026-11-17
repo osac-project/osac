@@ -1,0 +1,7 @@
+---
+requires_ansible: ">=2.15.0"
+action_groups:
+  ones:
+    - ones_tenant
+    - ones_tenant_server
+    - ones_tenant_info

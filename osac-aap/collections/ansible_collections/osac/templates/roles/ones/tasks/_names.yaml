@@ -1,0 +1,6 @@
+---
+# The only place that builds ONES object names from API IDs.
+# Needs ones_in from _input.yaml. Sets ones_names {tenant, owner_marker}.
+- name: Build the ONES object names
+  ansible.builtin.set_fact:
+    ones_names: "{{ ones_in | osac.templates.ones_contract_names }}"

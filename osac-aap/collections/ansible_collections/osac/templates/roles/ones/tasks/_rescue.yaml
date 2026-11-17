@@ -1,0 +1,23 @@
+---
+# Rescue of every task file: publish osac_error {message, retryable} and fail.
+# An error classified by _fail.yaml (ones_error) is published as it is. A
+# failed aviz.ones module reports its own retryable flag (a foreign tenant, a
+# server in another tenant or a 4xx validation error is final). Anything else
+# is retryable. Messages carry no response body and no credentials.
+- name: Build the unclassified error
+  when: ones_error is not defined
+  vars:
+    _ones_task: "{{ osac_job_vars.task | default('task') }}"
+    _ones_step: "{{ ansible_failed_task.name | default('a step') }}"
+    _ones_failure: "{{ ansible_failed_result | default({}) | osac.templates.ones_failure }}"
+  ansible.builtin.set_fact:
+    ones_error:
+      message: >-
+        ONES {{ _ones_task }}: step "{{ _ones_step }}" failed ({{ _ones_failure.message }});
+        {{ 'OSAC retries the task.' if _ones_failure.retryable else 'OSAC does not retry.' }}
+      retryable: "{{ _ones_failure.retryable }}"
+
+- name: Report the error and fail
+  ansible.builtin.include_tasks: _fail.yaml
+  vars:
+    ones_fail: "{{ ones_error }}"

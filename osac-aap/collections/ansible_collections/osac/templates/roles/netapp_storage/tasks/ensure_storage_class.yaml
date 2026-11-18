@@ -221,6 +221,12 @@
           {{ _netapp_expected_sc_names | difference(_netapp_initial_sc.results
              | selectattr('resources') | map(attribute='item')) }}
 
+    - name: Resolve filesystem type for missing NetApp block StorageClasses
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        tasks_from: resolve_block_fstype
+      when: _netapp_missing_sc_names | length > 0
+
     - name: Reconcile Trident resources and StorageClasses for each dispatched backend
       ansible.builtin.include_tasks: _ensure_storage_class_backend.yaml
       loop: "{{ _netapp_backend_ids }}"

@@ -199,6 +199,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
     dedicated = {
         **create["vars"],
         "_netapp_is_shared_tbc": False,
+        "_storage_provider_block_parameters": {"csi.storage.k8s.io/fstype": "xfs"},
         "_tbc_name": "netapp-0000000000000001",
         "item": {"name": "netapp-0000000000000001-test", "tier": "gold"},
     }
@@ -206,6 +207,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
     assert dedicated_sc_params == {
         "backendType": "ontap-san",
         "selector": "osac_backend=netapp-0000000000000001;tier=gold",
+        "csi.storage.k8s.io/fstype": "xfs",
     }
 
     desired_params_task = _find_task(
@@ -237,6 +239,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
         "backendType": "ontap-san",
         "selector": "a_env=prod;z_tier=fast",
         "storagePools": r"trident\.shared-san\.01:.*",
+        "csi.storage.k8s.io/fstype": "xfs",
     }
 
     # The pin is unconditional: no input renders a selector-only class, and an

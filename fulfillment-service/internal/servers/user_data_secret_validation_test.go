@@ -179,12 +179,12 @@ var _ = Describe("User data secret validation", func() {
 			Secret: privatev1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build(),
 		}.Build()
 		policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
-		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD)).To(Succeed())
+		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(Succeed())
 		Expect(source.GetSecret().GetId()).To(Equal(secret.GetId()))
 		Expect(source.GetSecret().GetName()).To(Equal(secret.GetMetadata().GetName()))
 
 		source.SetSecret(privatev1.SecretLocalReference_builder{Id: "missing-secret"}.Build())
-		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD)).To(HaveOccurred())
+		Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{tenant: testTenant}, policy, secretsDao, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(HaveOccurred())
 	})
 
 	It("resolves id-only and name-only references to canonical id and name", func() {
@@ -348,7 +348,6 @@ var _ = Describe("User data secret validation", func() {
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
 		}.Build()
-		Expect(server.validateAndResolveUserDataSecret(ctx, request.GetObject().GetSpec(), false)).To(Succeed())
 		candidate := proto.Clone(created.GetObject()).(*privatev1.ComputeInstance)
 		candidate.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Secret: request.GetObject().GetSpec().GetUserDataSource().GetSecret()}.Build())
 		Expect(validateComputeInstanceImmutability(

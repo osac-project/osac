@@ -13,7 +13,7 @@
 #   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|caas
+#   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas
 #
 # PROFILE=dev-full (kind only) is a superset of dev: it runs the same chart-based
 # control plane, then layers on the full local dev stack (KubeVirt/CDI/Multus, AWX,
@@ -256,10 +256,10 @@ endif
 SUITE_TARGETS := test
 ifneq ($(filter $(SUITE_TARGETS),$(MAKECMDGOALS)),)
 ifndef SUITE
-$(error SUITE is required (all|fulfillment|compute-storage|operator|bmf|caas))
+$(error SUITE is required (all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas))
 endif
-ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf caas),)
-$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, or caas)
+ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf bmf-netbox caas),)
+$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, bmf-netbox, or caas)
 endif
 ifeq ($(SUITE),caas)
 ifneq ($(PLATFORM)/$(PROFILE)/$(NS),kind/dev/osac)
@@ -1290,7 +1290,7 @@ test-platform-images: validate-ns ## Build and load the API, metering and operat
 	$(call kind-load-image,localhost/osac-operator:it)
 
 .PHONY: test
-test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|caas)
+test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas)
 ifeq ($(SUITE),caas)
 # The suite supplies its defaults when the installer selected the kubeconfig.
 ifeq ($(KUBECONFIG_DEFAULTED),true)
@@ -1389,6 +1389,18 @@ endif
 	METERING_IT_IMAGE_ARGS='$(METERING_IT_IMAGE_ARGS)' \
 	JUNIT_REPORT_DIR="$(if $(strip $(JUNIT_REPORT_DIR)),$(abspath $(JUNIT_REPORT_DIR)))" \
 		./scripts/test-bmf-handoff.sh
+endif
+ifeq ($(SUITE),bmf-netbox)
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/fulfillment-service:it -f ../fulfillment-service/Containerfile ..)
+	$(call kind-load-image,localhost/fulfillment-service:it)
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/bmf-operator:it -f ../bare-metal-fulfillment-operator/Containerfile ..)
+	$(call kind-load-image,localhost/bmf-operator:it)
+	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
+	$(call kind-load-image,$(METERING_IT_IMAGE))
+	kubectl apply --server-side --force-conflicts -f ../bare-metal-fulfillment-operator/test/crds/
+	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
+		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set bmf.replicaCount=0 --set operator.enabled=false --set global.services.bmaas.enabled=true --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmf-netbox ginkgo run --timeout 30m -v --label-filter 'bmf-netbox' it
 endif
 
 ##@ Charts

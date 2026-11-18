@@ -85,14 +85,10 @@ private server and PostgreSQL with controlled tenancy. These tests do not
 exercise the deployed transport.
 
 The deployed [`it/it_windows_user_data_secret_test.go`](../it/it_windows_user_data_secret_test.go)
-suite exercises CLI creation, description and deletion, authenticated public
-Get byte preservation, size boundaries, rejection without persistence,
-Windows and Linux ComputeInstance type pairing, canonical references by ID and
-name on Create and selected Update, rejected Secret-to-inline switching without
-persistence, tenant/project isolation, and BareMetalInstance type preservation
-when BMaaS is enabled. Response and service-log checks reject both raw and
-base64-encoded payloads; harmless response fields confirm body logging is active.
-The installer enables debug body logging for the service-only test phase.
-It requires a running service built from the checkout; compilation alone does
-not verify that boundary. Follow the prerequisites and commands in
+suite exercises the CLI and authenticated API, persistence, scope isolation, and
+response/log redaction. Its serial ComputeInstance admission test temporarily
+enables debug body logging and restores the original settings during cleanup;
+successful response bodies confirm logging is active. BareMetal coverage runs
+when BMaaS is enabled. These checks require a service built from the checkout;
+compilation alone does not verify deployed behavior. See
 [Fulfillment integration testing](../../docs/INTEGRATION-TESTING.md#fulfillment-service).

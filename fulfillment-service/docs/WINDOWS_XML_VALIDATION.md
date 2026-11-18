@@ -1,7 +1,7 @@
 # Windows user-data XML validation
 
-The [PRD](https://github.com/osac-project/enhancement-proposals/blob/2e686fafcbf138067be6d005bf5cdc229f49f5ed/enhancements/OSAC-6781-windows-user-data-secret-type/prd.md)
-and [design](https://github.com/osac-project/enhancement-proposals/blob/2e686fafcbf138067be6d005bf5cdc229f49f5ed/enhancements/OSAC-6781-windows-user-data-secret-type/design.md)
+The [PRD](https://github.com/osac-project/enhancement-proposals/blob/1645427140c9f948d892dbc1ecc6478f422355d4/enhancements/OSAC-6781-windows-user-data-secret-type/prd.md)
+and [design](https://github.com/osac-project/enhancement-proposals/blob/1645427140c9f948d892dbc1ecc6478f422355d4/enhancements/OSAC-6781-windows-user-data-secret-type/design.md)
 require XML format validation without Microsoft schema or namespace validation.
 For user-facing examples and restrictions, see
 [Managing Secrets](../../docs/guides/secrets-guide.md#windows-user-data-windows-user-data).
@@ -37,23 +37,62 @@ For `WINDOWS_USER_DATA` Secret creation,
 required data key, then `validateWindowsUserDataSecret` checks the size before
 calling the parser. Generic `USER_DATA` Secret creation does not use it.
 
-Windows ComputeInstance admission uses the same parser for inline data and
-resolved `USER_DATA` Secret contents. Callers own size validation; the parser
-itself has no byte limit. Support for `WINDOWS_USER_DATA` references follows in
-[OSAC-7713](https://redhat.atlassian.net/browse/OSAC-7713).
+Windows ComputeInstance admission uses the same XML helper only for inline
+user data, which has no Secret-creation validation boundary. For a Secret
+source, admission resolves the reference within the ComputeInstance's tenant
+and project, enforces the image-specific Secret type, required `userdata` key,
+and 65,536-byte limit, and stores the canonical reference. It does not parse
+the resolved Secret contents again because `WINDOWS_USER_DATA` XML was checked
+at Secret creation and both its type and data are immutable.
+
+Create and updates that select the user-data source enforce the same exact
+type requirement: Windows images require `WINDOWS_USER_DATA`; Linux and
+unspecified images require `USER_DATA`. BareMetalInstances require `USER_DATA`.
+An unchanged selected reference receives the full type, tenant/project,
+non-shared, required-key, and size checks.
+
+Update validation runs on the candidate produced by applying the mask to the
+stored instance. Parent `spec`, exact `spec.user_data_source`, and child paths
+select the source. A private API request with a nil mask replaces the object;
+a public API request with an omitted mask infers selected fields from the
+body. An explicit non-nil empty mask changes nothing. The CI handler skips source
+resolution and XML validation when the source is unselected. Earlier generic
+reference validation still checks supplied references and may reject the request,
+even with an empty or unrelated mask. Selected absent or empty sources do not
+bypass validation or immutability checks.
+
+A set Secret reference cannot be replaced, removed, or switched to inline
+data. The handler checks immutability before its Secret resolution and pins a
+matching name-only reference to the stored Secret identity. Earlier reference
+or schema validation can reject the request first. Inline Windows content may be
+edited or switched to a fully validated Secret. The update-safe DiskImage lookup
+allows inline edits after the image becomes obsolete. The XML helper itself
+imposes no byte limit; callers own size validation.
+
+The API, fulfillment-service, and clients must support `WINDOWS_USER_DATA`
+together. In-place upgrades, downgrades, and client/server version skew are
+unsupported.
 
 ## Test boundaries
 
 The parser tests exercise the accepted and rejected XML profiles directly.
 HTTP and Linux file-access observers include positive controls to verify that
 the no-external-resolution checks can detect access. Handler tests call the
-servers in-process with real PostgreSQL and mocked Vault; public-server tests
-check mapping and delegation through a mocked private server. These tests do
-not exercise the deployed transport.
+servers in-process with real PostgreSQL and controlled Vault. Public Secret
+server tests check mapping and delegation through a mocked private server;
+public ComputeInstance tests exercise Create and Update through the real
+private server and PostgreSQL with controlled tenancy. These tests do not
+exercise the deployed transport.
 
 The deployed [`it/it_windows_user_data_secret_test.go`](../it/it_windows_user_data_secret_test.go)
 suite exercises CLI creation, description and deletion, authenticated public
-Get byte preservation, size boundaries, and rejection without persistence.
+Get byte preservation, size boundaries, rejection without persistence,
+Windows and Linux ComputeInstance type pairing, canonical references by ID and
+name on Create and selected Update, rejected Secret-to-inline switching without
+persistence, tenant/project isolation, and BareMetalInstance type preservation
+when BMaaS is enabled. Response and service-log checks reject both raw and
+base64-encoded payloads; harmless response fields confirm body logging is active.
+The installer enables debug body logging for the service-only test phase.
 It requires a running service built from the checkout; compilation alone does
 not verify that boundary. Follow the prerequisites and commands in
 [Fulfillment integration testing](../../docs/INTEGRATION-TESTING.md#fulfillment-service).

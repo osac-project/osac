@@ -165,13 +165,14 @@ has no specs, Playwright reports that no tests were found.
 The tenant specs read `tenant_name` and the optional break-glass replacement
 password from `apps/e2e-tests/extravars.yaml`.
 Set `tenant_password` to the password used after the generated break-glass user
-completes its first login. When it is omitted, the tenant name is used. The
-create flow logs in with the generated break-glass identity, then uses the
-provider-admin Role Bindings UI to grant that user `tenant-admin` and waits for
-`Ready`. The provider-admin navigation does not currently link to that page,
-so the test opens `/tenant/role-binding` directly. The same credentials are
-reused for the VM and delete flows. The runner authenticates the OSAC CLI for
-the remaining VMaaS setup operations.
+completes its first login. When it is omitted, a password is generated. If you
+set it, use a private file outside the repository with `--extravars=PATH`; do
+not commit credentials. The create flow logs in with the generated break-glass
+identity, then uses the provider-admin Role Bindings UI to grant that user
+`tenant-admin` and waits for `Ready`. The provider-admin navigation does not
+currently link to that page, so the test opens `/tenant/role-binding` directly.
+The same credentials are reused for the VM and delete flows. The runner
+authenticates the OSAC CLI for the remaining VMaaS setup operations.
 Before running, set it to a tenant that does not already exist. The tenant
 create flow requires that the configured tenant does not already exist; the
 delete flow requires that it exists. All VMaaS specs skip before browser
@@ -215,7 +216,7 @@ The creation and VM portion of the full-flow journey runs in this order:
    storage-backend readiness, and tenant.
 2. Create and publish the catalog item using the resources from step 1.
 3. Log in with the generated tenant break-glass credentials, set the
-   replacement password from `tenant_password` (or the tenant name), grant
+   replacement password from `tenant_password` (or a generated password), grant
    the identity `tenant-admin` permissions through the Role Bindings UI,
    log in again as the tenant admin, and create a tenant-scoped SSH public-key
    Secret in the Default project.

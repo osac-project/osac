@@ -335,6 +335,7 @@ func buildHandlerList() []handlerRegistrar {
 		publicv1.RegisterQuotaLimitRequestsHandler,
 		publicv1.RegisterQuotaUsageHandler,
 		publicv1.RegisterQuotaDefaultLimitsHandler,
+		publicv1.RegisterModelsHandler,
 		// Shared private API:
 		privatev1.RegisterCapabilitiesHandler,
 		privatev1.RegisterBillingAccountsHandler,
@@ -367,6 +368,7 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterQuotaLimitRequestsHandler,
 		privatev1.RegisterQuotaUsageHandler,
 		privatev1.RegisterQuotaDefaultLimitsHandler,
+		privatev1.RegisterModelsHandler,
 		// CaaS:
 		publicv1.RegisterClusterTemplatesHandler,
 		publicv1.RegisterAddOnOperatorsHandler,

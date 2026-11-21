@@ -123,7 +123,9 @@ type StorageReconciler struct {
 	// backends with an inline password are unaffected.
 	SecretsClient SecretsClient
 	// CSIInstallEnabled reports whether the CSIInstallReconciler launches a
-	// CSI install job for each Ready ClusterOrder.
+	// CSI install job for each Ready ClusterOrder. When true, handleCaaSUpdate
+	// launches no cluster storage job for a ClusterOrder until its
+	// CSIDriverReady condition is True.
 	CSIInstallEnabled bool
 	// VASTNFSSecretsClient resolves the tenant's VAST NFS configuration bundle.
 	// It is separate from SecretsClient because backend password resolution only
@@ -720,6 +722,20 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			continue
 		}
 
+		// The storage job needs the CSI driver on the cluster. A CSIDriverReady
+		// change requeues the Tenant through mapClusterOrderToTenant.
+		if r.CSIInstallEnabled {
+			if reason, message, ready := csiDriverGate(co); !ready {
+				co.SetStatusCondition(
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+					metav1.ConditionFalse, message, reason)
+				if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+					return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
+				}
+				continue
+			}
+		}
+
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
 		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName, preparationMissing)
@@ -839,6 +855,26 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// clusterStorageReasonCSIDriverInstallPending is the ClusterStorageReady
+// reason while the ClusterOrder's CSI install job has not succeeded or failed.
+const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
+
+// csiDriverGate reports whether the ClusterOrder's CSIDriverReady condition
+// is True and, when it is not, the ClusterStorageReady reason and message.
+func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready bool) {
+	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionCSIDriverReady))
+	switch {
+	case cond != nil && cond.Status == metav1.ConditionTrue:
+		return "", "", true
+	case cond != nil && cond.Reason == v1alpha1.ClusterOrderReasonCSIDriverInstallFailed:
+		return v1alpha1.ClusterOrderReasonCSIDriverInstallFailed,
+			fmt.Sprintf("CSI install job failed, see status.csiInstallJobs: %s", cond.Message), false
+	default:
+		return clusterStorageReasonCSIDriverInstallPending,
+			"Waiting for the CSI install job to install the CSI driver", false
+	}
 }
 
 func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {

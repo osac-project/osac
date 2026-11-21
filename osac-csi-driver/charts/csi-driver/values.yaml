@@ -114,8 +114,14 @@ controller:
       # Key inside the Secret that holds the OAuth2 client secret.
       clientSecretKey: "client-secret"
     tls:
-      # Tenant trust bundle supplied by the fulfillment trust reconciler when
-      # global.fulfillmentTrust.enabled is true.
+      # Verify fulfillment and its token issuer with caBundle when fulfillment
+      # trust is off, for example in hubController mode, where trust does not
+      # apply. Cannot be combined with insecureSkipVerify.
+      useCABundle: false
+      # CA bundle ConfigMap and key. With global.fulfillmentTrust.enabled it
+      # is the tenant trust bundle supplied by the fulfillment trust
+      # reconciler; with useCABundle it is any ConfigMap in the release
+      # namespace.
       caBundle:
         configMap: osac-fulfillment-ca
         key: bundle.pem

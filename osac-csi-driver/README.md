@@ -61,7 +61,11 @@ credentials Secret; fulfillment trust is not used. Its `csi-provisioner` and
 hold their leader-election leases in `controller.guestNamespace`. The deployer
 task that installs both releases creates that kubeconfig Secret.
 `hubController` also requires `controller.tenant` and fails when
-`controller.fulfillment.allowStub` is true.
+`controller.fulfillment.allowStub` is true. To verify fulfillment and its token
+issuer against a private CA, set `controller.fulfillment.tls.useCABundle: true`
+with `controller.fulfillment.tls.caBundle.configMap` and `key` naming a
+ConfigMap in the release namespace; this cannot be combined with
+`controller.fulfillment.tls.insecureSkipVerify`.
 
 The guest holds no fulfillment credential: the node runs with `--node-only`.
 The VAST NFS node plugin holds no VAST credential either; it reads everything

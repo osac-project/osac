@@ -47,6 +47,16 @@
 {{- if and $trustEnabled (ne $trustNamespace (include "csi-driver.namespace" .)) -}}
 {{- fail "global.fulfillmentTrust.tenantNamespace must equal the CSI driver namespace when fulfillment trust is enabled" -}}
 {{- end -}}
+{{- if and $fulfillment.tls.useCABundle $fulfillment.tls.insecureSkipVerify -}}
+{{- fail "controller.fulfillment.tls.useCABundle and controller.fulfillment.tls.insecureSkipVerify cannot both be true" -}}
+{{- end -}}
+{{- if and $fulfillment.tls.useCABundle (not (and $caBundleConfigMap $caBundleKey)) -}}
+{{- fail "controller.fulfillment.tls.caBundle.configMap and key are required when controller.fulfillment.tls.useCABundle is true" -}}
+{{- end -}}
+{{- /* The CA bundle verifies fulfillment and its token issuer. Trust always
+uses it; useCABundle selects it without trust, for example in hubController
+mode, where trust does not apply. */ -}}
+{{- $caFile := and $configured (or $trustEnabled $fulfillment.tls.useCABundle) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -91,7 +101,7 @@ spec:
             {{- if $configured }}
             - "--fulfillment-client-id=$(FULFILLMENT_CLIENT_ID)"
             - "--fulfillment-client-secret-file=/etc/osac-csi/credentials/client-secret"
-            {{- if $trustEnabled }}
+            {{- if $caFile }}
             - "--fulfillment-ca-file=/etc/osac-csi/fulfillment-ca/bundle.pem"
             {{- end }}
             {{- if $fulfillment.tls.insecureSkipVerify }}
@@ -138,7 +148,7 @@ spec:
               mountPath: /etc/osac-csi/credentials
               readOnly: true
             {{- end }}
-            {{- if $trustEnabled }}
+            {{- if $caFile }}
             - name: fulfillment-ca
               mountPath: /etc/osac-csi/fulfillment-ca
               readOnly: true
@@ -217,7 +227,7 @@ spec:
               - key: {{ $fulfillment.credentials.clientSecretKey }}
                 path: client-secret
         {{- end }}
-        {{- if $trustEnabled }}
+        {{- if $caFile }}
         - name: fulfillment-ca
           configMap:
             name: {{ $caBundleConfigMap }}

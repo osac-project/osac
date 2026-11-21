@@ -5,6 +5,8 @@ DaemonSet follows the vendor's node chart (charts/vastcsi/templates/node.yaml):
 host networking, and statd and rpcbind in a sidecar for NFSv3 locking. It holds
 no VAST credential and reads only vmsHost and verifySsl from
 vendors.vast.config; mount inputs come from the volume and publish context.
+Unlike the vendor chart it mounts no host /dev: only the block plugin opens
+device nodes.
 */}}
 {{- $renderVast := and (include "csi-driver.renderNode" .) .Values.vendors.vast.enabled }}
 {{- if and $renderVast (dig "protocols" "block" "enabled" true .Values.vendors.vast) }}
@@ -183,8 +185,6 @@ spec:
             - name: kubelet-dir
               mountPath: /var/lib/kubelet
               mountPropagation: Bidirectional
-            - name: dev-dir
-              mountPath: /dev
       volumes:
         - name: vast-socket-dir
           hostPath:
@@ -193,8 +193,4 @@ spec:
         - name: kubelet-dir
           hostPath:
             path: /var/lib/kubelet
-        - name: dev-dir
-          hostPath:
-            path: /dev
-            type: Directory
 {{- end }}

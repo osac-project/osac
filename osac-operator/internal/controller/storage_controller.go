@@ -122,6 +122,9 @@ type StorageReconciler struct {
 	// nil, backends that rely on password_secret are skipped (see resolveTierDefinitions);
 	// backends with an inline password are unaffected.
 	SecretsClient SecretsClient
+	// CSIInstallEnabled reports whether the CSIInstallReconciler launches a
+	// CSI install job for each Ready ClusterOrder.
+	CSIInstallEnabled bool
 	// VASTNFSSecretsClient resolves the tenant's VAST NFS configuration bundle.
 	// It is separate from SecretsClient because backend password resolution only
 	// needs Get, while the tenant bundle lookup requires a bounded List followed

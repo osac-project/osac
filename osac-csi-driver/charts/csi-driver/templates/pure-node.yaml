@@ -1,4 +1,4 @@
-{{- if .Values.vendors.pure.enabled }}
+{{- if and (include "csi-driver.renderNode" .) .Values.vendors.pure.enabled }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

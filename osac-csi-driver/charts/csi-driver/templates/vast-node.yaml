@@ -1,4 +1,13 @@
-{{- if .Values.vendors.vast.enabled }}
+{{- /*
+VAST node plugins: the block DaemonSet <fullname>-vast-node, configured by
+vendors.vast.config, and the NFS DaemonSet <fullname>-vast-node-nfs. The NFS
+DaemonSet follows the vendor's node chart (charts/vastcsi/templates/node.yaml):
+host networking, and statd and rpcbind in a sidecar for NFSv3 locking. It holds
+no VAST credential and reads only vmsHost and verifySsl from
+vendors.vast.config; mount inputs come from the volume and publish context.
+*/}}
+{{- $renderVast := and (include "csi-driver.renderNode" .) .Values.vendors.vast.enabled }}
+{{- if and $renderVast (dig "protocols" "block" "enabled" true .Values.vendors.vast) }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -99,4 +108,93 @@ spec:
           secret:
             secretName: {{ .Values.vendors.vast.config.credentialsSecret }}
         {{- end }}
+{{- end }}
+{{- if and $renderVast (include "csi-driver.vastNFSEnabled" .) }}
+{{- $socketDir := include "csi-driver.vastNFSSocketDir" . }}
+{{- $image := printf "%s:%s" .Values.vendors.vast.image.repository .Values.vendors.vast.image.tag }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "csi-driver.fullname" . }}-vast-node-nfs
+  namespace: {{ include "csi-driver.namespace" . }}
+  labels:
+    {{- include "csi-driver.labels" . | nindent 4 }}
+    app.kubernetes.io/name: vast-csi-node-nfs
+    app.kubernetes.io/component: node
+spec:
+  selector:
+    matchLabels:
+      {{- include "csi-driver.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: vast-csi-node-nfs
+  template:
+    metadata:
+      labels:
+        {{- include "csi-driver.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: vast-csi-node-nfs
+        app.kubernetes.io/component: node
+    spec:
+      serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
+      # NFS mounts and the statd/rpcbind services use the node's network.
+      # hostPID is left off: the vendor needs it only for NFS mTLS.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: csi-nfs-services
+          image: {{ $image | quote }}
+          args:
+            - run-nfs-services
+            - --services=statd,rpcbind
+          securityContext:
+            privileged: true
+            allowPrivilegeEscalation: true
+        - name: vast-csi-node
+          image: {{ $image | quote }}
+          args: ["serve", "--plugin", "nfs"]
+          env:
+            - name: CSI_ENDPOINT
+              value: "unix://{{ $socketDir }}/csi.sock"
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: X_CSI_MODE
+              value: node
+            - name: X_CSI_VMS_HOST
+              value: {{ .Values.vendors.vast.config.vmsHost | quote }}
+            - name: X_CSI_LOG_LEVEL
+              value: INFO
+            - name: X_CSI_VERIFY_SSL
+              value: {{ .Values.vendors.vast.config.verifySsl | quote }}
+            # The hub controller's attach is a no-op for NFS, so the node does
+            # not wait for publish context from ControllerPublishVolume.
+            - name: X_CSI_ATTACH_REQUIRED
+              value: "false"
+            - name: X_CSI_NFS_SERVICES_WAIT
+              value: statd,rpcbind
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["SYS_ADMIN"]
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - name: vast-socket-dir
+              mountPath: {{ $socketDir }}
+            - name: kubelet-dir
+              mountPath: /var/lib/kubelet
+              mountPropagation: Bidirectional
+            - name: dev-dir
+              mountPath: /dev
+      volumes:
+        - name: vast-socket-dir
+          hostPath:
+            path: {{ $socketDir }}
+            type: DirectoryOrCreate
+        - name: kubelet-dir
+          hostPath:
+            path: /var/lib/kubelet
+        - name: dev-dir
+          hostPath:
+            path: /dev
+            type: Directory
 {{- end }}

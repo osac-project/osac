@@ -1,0 +1,17 @@
+{{- /*
+Identity of the hub controller in a guest cluster. The deployer issues the
+kubeconfig that a hubController install reads from
+controller.guestKubeconfigSecret for this ServiceAccount. Its permissions come
+from the controller ClusterRole, bound to it in controller-clusterrolebinding.yaml;
+that role also grants leases cluster-wide for sidecar leader election.
+*/}}
+{{- if eq (include "csi-driver.mode" .) "guestNode" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "csi-driver.hubControllerServiceAccountName" . }}
+  namespace: {{ include "csi-driver.namespace" . }}
+  labels:
+    {{- include "csi-driver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+{{- end }}

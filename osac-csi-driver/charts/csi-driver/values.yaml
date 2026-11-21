@@ -2,6 +2,19 @@
 # explicitly for its shared hub deployment.
 namespace: ""
 
+# Which half of the driver this release installs:
+#   all           - controller and node in one cluster (default).
+#   hubController - the controller Deployment and its ServiceAccount only, for
+#                   a hosted cluster's control-plane namespace on the hub. The
+#                   sidecars reach the guest API server through the kubeconfig
+#                   in controller.guestKubeconfigSecret. Fulfillment trust is
+#                   not used.
+#   guestNode     - the CSIDriver, the node DaemonSet, the vendor node plugins
+#                   and the RBAC the hub controller uses in the guest, bound to
+#                   the ServiceAccount osac-csi-hub-controller. The node runs
+#                   with --node-only and holds no fulfillment credential.
+mode: all
+
 global:
   fulfillmentTrust:
     enabled: false
@@ -58,6 +71,17 @@ controller:
   # when a volume names it.
   # OSAC-4187 (0.2, temporary): direct vendor-controller proxying; reworked in 0.3.
   vendorControllers: "lvms=none,vast=vast-csi-controller.osac-csi-backends.svc:50051,vast/nfs=none,netapp=trident-csi-controller.osac-csi-backends.svc:50051,pure=pure-csi-controller.osac-csi-backends.svc:50051"
+  # hubController mode only. Secret in the release namespace whose "kubeconfig"
+  # key reaches the guest cluster's API server as the ServiceAccount
+  # osac-csi-hub-controller (created by a guestNode install). Required in that
+  # mode.
+  guestKubeconfigSecret: ""
+  # hubController mode only. Guest namespace of the guestNode install, used for
+  # the sidecars' leader-election leases.
+  guestNamespace: osac-csi
+  # hubController mode only. The OSAC tenant that owns the guest cluster.
+  # Required in that mode.
+  tenant: ""
   # Connection to the OSAC fulfillment-service (runs on the hub / control plane cluster).
   # The CSI driver runs on tenant clusters and authenticates to the
   # fulfillment-service using OAuth2 client_credentials via Keycloak. The
@@ -166,6 +190,9 @@ vendors:
     image:
       repository: docker.io/vastdataorg/csi
       tag: v2.6.8
+    # Settings of the block node DaemonSet <fullname>-vast-node. The NFS node
+    # DaemonSet reads only vmsHost and verifySsl, and never mounts
+    # credentialsSecret.
     config:
       # Vendor plugin this node process serves. VAST selects one plugin per process:
       #   "block" -> raw-block (support_block=True)
@@ -180,6 +207,19 @@ vendors:
       viewPolicy: default
       verifySsl: "true"
       credentialsSecret: ""
+    protocols:
+      # The block node DaemonSet <fullname>-vast-node, configured by config
+      # above.
+      block:
+        enabled: true
+      # A separate NFS node DaemonSet <fullname>-vast-node-nfs, serving the
+      # vendor "nfs" plugin with host networking and its own statd and rpcbind
+      # for NFSv3 locking. It holds no VAST credential: mount inputs come from
+      # the volume and publish context. Its socket is under node.socketPath
+      # with "-nfs" appended, and the node DaemonSet routes the "vast/nfs" key
+      # to it.
+      nfs:
+        enabled: false
     node:
       socketPath: /var/lib/kubelet/plugins/csi.vast.vastdata.com
 

@@ -1,12 +1,24 @@
+{{- if include "csi-driver.renderController" . -}}
 {{- $fulfillment := .Values.controller.fulfillment -}}
 {{- $endpoint := $fulfillment.endpoint | default "" -}}
 {{- $issuerURL := $fulfillment.issuerUrl | default "" -}}
 {{- $configMapName := $fulfillment.configMap.name | default "" -}}
 {{- $secretName := $fulfillment.credentials.secretName | default "" -}}
-{{- $trustEnabled := .Values.global.fulfillmentTrust.enabled | default false -}}
+{{- $trustEnabled := include "csi-driver.trustEnabled" . -}}
 {{- $trustNamespace := .Values.global.fulfillmentTrust.tenantNamespace | default "" -}}
 {{- $caBundleConfigMap := $fulfillment.tls.caBundle.configMap | default "" -}}
 {{- $caBundleKey := $fulfillment.tls.caBundle.key | default "" -}}
+{{- $hub := eq (include "csi-driver.mode" .) "hubController" -}}
+{{- if $hub -}}
+{{- $_ := required "controller.guestKubeconfigSecret is required when mode is hubController" .Values.controller.guestKubeconfigSecret -}}
+{{- $_ = required "controller.tenant is required when mode is hubController" .Values.controller.tenant -}}
+{{- if not (or $configMapName $endpoint $issuerURL) -}}
+{{- fail "controller.fulfillment.configMap.name, or endpoint and issuerUrl, is required when mode is hubController" -}}
+{{- end -}}
+{{- if $fulfillment.allowStub -}}
+{{- fail "controller.fulfillment.allowStub must be false when mode is hubController" -}}
+{{- end -}}
+{{- end -}}
 {{- if and $configMapName (or $endpoint $issuerURL) -}}
 {{- fail "controller.fulfillment.configMap cannot be combined with direct endpoint or issuerUrl values" -}}
 {{- end -}}
@@ -146,10 +158,19 @@ spec:
             - "--leader-election={{ .Values.controller.leaderElection }}"
             - "--extra-create-metadata"
             - "--timeout=120s"
+            {{- if $hub }}
+            - "--kubeconfig=/etc/guest-kubeconfig/kubeconfig"
+            - "--leader-election-namespace={{ .Values.controller.guestNamespace }}"
+            {{- end }}
             - "--v=2"
           volumeMounts:
             - name: osac-socket-dir
               mountPath: /csi/osac
+            {{- if $hub }}
+            - name: guest-kubeconfig
+              mountPath: /etc/guest-kubeconfig
+              readOnly: true
+            {{- end }}
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -161,10 +182,19 @@ spec:
           args:
             - "--csi-address=/csi/osac/csi.sock"
             - "--leader-election={{ .Values.controller.leaderElection }}"
+            {{- if $hub }}
+            - "--kubeconfig=/etc/guest-kubeconfig/kubeconfig"
+            - "--leader-election-namespace={{ .Values.controller.guestNamespace }}"
+            {{- end }}
             - "--v=2"
           volumeMounts:
             - name: osac-socket-dir
               mountPath: /csi/osac
+            {{- if $hub }}
+            - name: guest-kubeconfig
+              mountPath: /etc/guest-kubeconfig
+              readOnly: true
+            {{- end }}
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -174,6 +204,11 @@ spec:
       volumes:
         - name: osac-socket-dir
           emptyDir: {}
+        {{- if $hub }}
+        - name: guest-kubeconfig
+          secret:
+            secretName: {{ .Values.controller.guestKubeconfigSecret }}
+        {{- end }}
         {{- if $configured }}
         - name: fulfillment-credentials
           secret:
@@ -190,3 +225,4 @@ spec:
               - key: {{ $caBundleKey }}
                 path: bundle.pem
         {{- end }}
+{{- end }}

@@ -40,15 +40,29 @@ type ControllerServer struct {
 	// vendor's CSI controller, used to proxy publish/unpublish operations.
 	vendorControllers map[string]string
 	clusterID         string
+	// tenant, when set, is the only tenant this controller acts for. It comes
+	// from the driver's own configuration, never from request parameters or PV
+	// attributes.
+	tenant string
 
 	pollInitialInterval time.Duration
 	pollMaxInterval     time.Duration
 }
 
+// ControllerOption configures optional ControllerServer behavior.
+type ControllerOption func(*ControllerServer)
+
+// WithTenant restricts the controller to a single tenant.
+func WithTenant(tenant string) ControllerOption {
+	return func(c *ControllerServer) {
+		c.tenant = tenant
+	}
+}
+
 // NewControllerServer creates a new CSI controller server. vendorControllers maps
 // an "osac.backend" provider to the gRPC endpoint of that vendor's CSI controller.
-func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, vendorControllers map[string]string, clusterID string) *ControllerServer {
-	return &ControllerServer{
+func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, vendorControllers map[string]string, clusterID string, opts ...ControllerOption) *ControllerServer {
+	c := &ControllerServer{
 		volumes:             vc,
 		proxyMgr:            proxyMgr,
 		vendorControllers:   normalizeVendorControllers(vendorControllers),
@@ -56,6 +70,10 @@ func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, v
 		pollInitialInterval: defaultPollInitialInterval,
 		pollMaxInterval:     defaultPollMaxInterval,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // CreateVolume creates a volume through the fulfillment service and polls

@@ -341,7 +341,13 @@ type publishTarget struct {
 // id for a publish request. It prefers the volume context (present on publish
 // requests) and falls back to the fulfillment service when the backend or
 // vendor volume id is missing; the protocol is then taken from the record if
-// the context has none. An empty protocol routes to the bare backend key.
+// the context has none.
+//
+// An empty protocol routes to the bare backend key. That is safe because every
+// volume context this driver creates carries "osac.protocol", and no VAST NFS
+// volume can lack it: the VAST provisioner rejected NFS until protocol-aware
+// provisioning existed, so a context without a protocol belongs to a backend
+// that has always routed on its bare key.
 func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (publishTarget, error) {
 	vctx := req.GetVolumeContext()
 	target := publishTarget{

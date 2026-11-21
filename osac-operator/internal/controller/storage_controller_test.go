@@ -4513,9 +4513,21 @@ var _ = Describe("Storage Controller", func() {
 				triggered := reconcileGated(nn, true)
 
 				cond := expectStorageHeld(co, triggered, v1alpha1.ClusterOrderReasonCSIDriverInstallFailed)
-				Expect(cond.Message).To(ContainSubstring("CSI install job"))
-				Expect(cond.Message).To(ContainSubstring("status.csiInstallJobs"))
-				Expect(cond.Message).To(ContainSubstring("AAP job 42 failed"))
+				Expect(cond.Message).To(Equal("CSI driver install failed: AAP job 42 failed"))
+			})
+
+			It("relays a CSI install launch failure without pointing at an empty job list", func() {
+				nn, co := setupGatedClusterOrder("launch-failed")
+				setCSIDriverReady(co, metav1.ConditionFalse,
+					v1alpha1.ClusterOrderReasonCSIDriverInstallFailed,
+					"Failed to launch the CSI install job: template osac-install-cluster-csi not found")
+
+				triggered := reconcileGated(nn, true)
+
+				cond := expectStorageHeld(co, triggered, v1alpha1.ClusterOrderReasonCSIDriverInstallFailed)
+				Expect(cond.Message).To(Equal(
+					"CSI driver install failed: Failed to launch the CSI install job: template osac-install-cluster-csi not found"))
+				Expect(cond.Message).NotTo(ContainSubstring("status.csiInstallJobs"))
 			})
 
 			It("launches the storage job when CSIDriverReady is True", func() {

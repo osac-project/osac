@@ -867,7 +867,7 @@ func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready boo
 		return "", "", true
 	case cond != nil && cond.Reason == v1alpha1.ClusterOrderReasonCSIDriverInstallFailed:
 		return v1alpha1.ClusterOrderReasonCSIDriverInstallFailed,
-			fmt.Sprintf("CSI install job failed, see status.csiInstallJobs: %s", cond.Message), false
+			fmt.Sprintf("CSI driver install failed: %s", cond.Message), false
 	default:
 		return clusterStorageReasonCSIDriverInstallPending,
 			"Waiting for the CSI install job to install the CSI driver", false

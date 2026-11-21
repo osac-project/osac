@@ -35,6 +35,7 @@ type Driver struct {
 type driverOptions struct {
 	nodeStateDir string
 	nodeOnly     bool
+	tenant       string
 }
 
 // DriverOption configures a Driver.
@@ -55,8 +56,8 @@ func WithNodeOnly() DriverOption {
 
 // WithControllerTenant restricts the controller service to one tenant (see
 // WithTenant). It has no effect in node-only mode.
-func WithControllerTenant(_ string) DriverOption {
-	return func(*driverOptions) {}
+func WithControllerTenant(tenant string) DriverOption {
+	return func(o *driverOptions) { o.tenant = tenant }
 }
 
 // NewDriver creates a new OSAC CSI driver instance. vendorSockets maps a
@@ -105,7 +106,7 @@ func NewDriver(name, version, endpoint, nodeID, clusterID string, vc fulfillment
 		proxyMgr: proxyMgr,
 	}
 	if !o.nodeOnly {
-		d.controller = NewControllerServer(vc, proxyMgr, vendorControllers, clusterID)
+		d.controller = NewControllerServer(vc, proxyMgr, vendorControllers, clusterID, WithTenant(o.tenant))
 	}
 	return d, nil
 }

@@ -5,8 +5,8 @@ runs as a separate Deployment + Service exposing gRPC on port 50051.
 
 ## Prerequisites
 
-Each vendor requires secrets and may require CRDs created **before** installing
-the chart.
+Trident and Pure require secrets, and may require CRDs, created **before**
+installing the chart. VAST requires no Secret.
 
 ### Trident (NetApp ONTAP)
 
@@ -48,15 +48,10 @@ trident:
 
 ### VAST Data
 
-VAST requires a credentials secret with management API username/password:
-
-```bash
-kubectl -n osac-csi-backends create secret generic vast-credentials \
-  --from-literal=username='<vms-username>' \
-  --from-literal=password='<vms-password>'
-```
-
-Values:
+The VAST controllers hold no VAST credential. The osac-operator sends each
+tenant's tenant-admin credential and VAST tenant name with every request (see
+[Credentials and multi-tenancy](#vast-credentials-and-multi-tenancy)), so the
+chart needs no Secret for NFS. Values:
 
 ```yaml
 vast:
@@ -68,10 +63,19 @@ vast:
       enabled: true        # vast-csi-controller-nfs, --plugin nfs
   config:
     mode: controller       # controller (controller-only) | controller_and_node
-    vmsHost: "<vms-management-ip>"
-    vipPoolName: "<vip-pool>"
-    credentialsSecret: vast-credentials
 ```
+
+The NFS controller never mounts `vast.config.credentialsSecret`: NFS create
+and delete carry the tenant's credential, and NFS attach never calls the
+controller. It also runs with `X_CSI_DISABLE_USAGE_STATS=true`; the driver's
+usage report otherwise creates a record in each VAST tenant it serves, and VAST
+then refuses to delete that tenant without force removal.
+
+The block controller, including its optional `credentialsSecret` mount, is
+unchanged; block attach credentials are
+[OSAC-3278](https://redhat.atlassian.net/browse/OSAC-3278)'s. Known behaviour:
+the block controller still sends the driver's usage report, so a VAST tenant it
+has served cannot be deleted without force removal.
 
 The VAST driver serves a **single plugin per process**, so the chart runs one
 controller per enabled protocol: `vast-csi-controller` (Deployment and Service)
@@ -114,79 +118,97 @@ pure:
 
 ## Provisioning volumes through a vendor controller
 
-The Deployments this chart creates expose each vendor's **raw CSI gRPC API** on
-port 50051. Nothing calls them yet: the OSAC CSI meta-driver's controller plugin
-never talks to vendor drivers directly (it delegates to the fulfillment-service
-Volume API), and volume-level tier/backend resolution — which picks the vendor
-for a given request — does not exist yet.
+The Deployments this chart creates expose each vendor's raw CSI gRPC API on
+port 50051. The caller is the osac-operator Volume reconciler: its
+`VastVendorProvisioner`
+(`../../../osac-operator/internal/controller/vast_vendor_provisioner.go`) dials
+the controller for the volume's protocol and issues CSI `CreateVolume` and
+`DeleteVolume`. NFS attach and detach need no controller call.
 
-The future caller is the **osac-operator Volume reconciler**. It reconciles
-`Volume` CRs by calling `VendorProvisioner.CreateVolume`. That interface has no
-production implementation yet: the reconciler is currently constructed with a
-`nil` provisioner and skips provisioning (a mock, `MockVendorProvisioner`, is
-used only in tests). Wiring the real vendor CSI client is the follow-up. See
-`../../../osac-operator/internal/controller/volume_controller.go`
-(the `VendorProvisioner` interface and `VendorCreateVolumeRequest`/`Response`
-structs). The real implementation will dial the vendor Deployment created here
-(`<vendor>-csi-controller:50051`) and issue a CSI `CreateVolume` RPC.
+### VAST credentials and multi-tenancy
 
-This section documents the wire contract that implementation must emit, verified
-against the VAST controller this chart deploys.
+Each VAST tenant has its own tenant-admin account, and every request carries
+that tenant's credential and name. Nothing here is cluster-admin:
 
-Note the CSI-level fields below (`parameters.*`, `secrets.*`, `fs_type`) are
-**not** on today's `VendorCreateVolumeRequest`, which carries only `Name`,
-`Backend`, `SizeGiB`, and `AccessMode`. Wiring the real client means either
-extending that struct or sourcing these values from the resolved `Backend`/tier
-config; the mapping notes below point at the closest existing field where one
-exists.
+- The operator puts `username`, `password` and `endpoint` (the VMS host) in the
+  CSI `secrets` of every `CreateVolume` and `DeleteVolume`, with `tenant` set to
+  the VAST tenant name. The driver sends `tenant` as the `X-Tenant-Name` header,
+  so the call acts inside that tenant only. The VAST tenant name can differ
+  from the OSAC tenant name.
+- The values come from the tenant's storage configuration on the hub. Supplying
+  them from the per-tenant record, including a VAST tenant name and view names
+  that are not derived from the OSAC tenant, is the work of
+  [OSAC-7839](https://redhat.atlassian.net/browse/OSAC-7839); until it lands
+  the provisioner reads the hub Secret `vast-tenant-config-<tenant>` and sends
+  the OSAC tenant name as the VAST tenant name, which works only when the CSP
+  names the VAST tenant after the OSAC tenant.
+- `endpoint` must be in `secrets`: the `X_CSI_VMS_HOST` setting does not apply
+  to per-request credentials.
+- A request with one tenant's credential cannot use another tenant's view
+  policy: VAST answers "No 'viewpolicy' found" and creates nothing.
+- NFS attach and detach need no credential. The OSAC CSI driver treats them as
+  no-ops for VAST NFS, and the VAST NFS node plugin, running with
+  `X_CSI_ATTACH_REQUIRED=false`, builds the mount from `root_export` and
+  `vip_pool_fqdn` in the volume context without calling VMS. The volume
+  context therefore needs `vip_pool_fqdn`, not `vip_pool_name`: with a pool
+  name the node plugin would have to call VMS.
 
-### VAST `CreateVolume` contract (verified)
+Verified against the pinned `vastdataorg/csi:v2.6.8` image and VAST 5.4.1, with
+two tenants, tenant-admin credentials only and no Secret mounted on the
+controllers: NFS create, retry, publish and unpublish succeed; without
+credentials, create and publish fail with "Could not find username".
 
-A CSI `CreateVolume` request that successfully provisions on VAST:
+### VAST NFS `CreateVolume` contract
 
-| Field | Value | Notes |
-|-------|-------|-------|
-| `name` | volume name | maps to `VendorCreateVolumeRequest.Name` |
-| `capacity_range.required_bytes` | size in bytes | from `SizeGiB` (convert GiB → bytes) |
-| `volume_capabilities[0].mount.fs_type` | **empty string** | NFS view — no filesystem is formatted; NFS is the transport. The driver **rejects** `fs_type=nfs` and only accepts `ext4`/`ext3`/`xfs` when `fs_type` is set at all, so leave it empty |
-| `volume_capabilities[0].access_mode.mode` | `MULTI_NODE_MULTI_WRITER` | NFS shared access; maps to `AccessMode` |
-| `parameters.root_export` | e.g. `/k8s` | export root under which the view path is created |
-| `parameters.view_policy` | **a uniquely-named per-tenant view policy** | see multi-tenancy note below |
-| `parameters.vip_pool_fqdn` | e.g. `pool.vast.example` | DNS name of the VIP pool serving the NFS mount. `vip_pool_fqdn_random_prefix` is a boolean that defaults to `true` when omitted: each mount then uses a random label under the FQDN, which needs wildcard DNS. Set it to `"false"` to mount the FQDN itself |
-| `secrets.username` / `secrets.password` | VMS management credentials | the same credentials held in the `vast-credentials` secret above — passed **per-request** as CSI secrets |
-| `secrets.endpoint` | VMS host | **required** in secrets whenever credentials are in secrets; the `X_CSI_VMS_HOST` env fallback does **not** apply to per-request credentials |
-| `secrets.tenant` | *(omit)* | only for the tenant-scoped-auth model — see below |
+| Field | Value |
+|-------|-------|
+| `name` | volume name |
+| `capacity_range.required_bytes` | size in bytes |
+| `volume_capabilities[0]` | `mount` with an empty `fs_type` (the driver rejects `fs_type=nfs`), access mode from the Volume |
+| `parameters` | `root_export`, `view_policy` (the tenant's per-tier view policy), `vip_pool_fqdn`, optional `qos_policy` |
+| `parameters.vip_pool_fqdn` | e.g. `pool.vast.example`. DNS name of the VIP pool serving the NFS mount. `vip_pool_fqdn_random_prefix` is a boolean that defaults to `true` when omitted: each mount then uses a random label under the FQDN, which needs wildcard DNS. Set it to `"false"` to mount the FQDN itself |
+| `secrets` | `username`, `password`, `endpoint`, `tenant` |
 
-`Backend` in `VendorCreateVolumeRequest` selects **which** vendor Deployment to
-dial (it is resolved by fulfillment-service tier resolution before the `Volume`
-CR is created); the fields above are what the operator sends **to** that vendor.
+`DeleteVolume` carries the vendor volume ID and the same `secrets`.
 
-### Multi-tenancy: one credential, many VAST tenants
+### CSP prerequisites for VAST
 
-Verified: a **single** VMS credential (a cluster admin) provisions isolated
-volumes across different VAST tenants by selecting a **uniquely-named per-tenant
-view policy** per request. The VAST driver resolves `view_policy` by name, and
-each view policy carries the `tenant_id` that scopes where the resulting view and
-quota land. A shared policy name (e.g. `default`) is ambiguous across tenants and
-fails with `Too many viewpolicys found`.
+The CSP creates and configures these before a tenant's storage is used. OSAC
+creates none of them and cannot verify the cluster-wide settings, so a missing
+item shows up as a failed volume operation.
 
-Verification run — the same `<vms-username>`/`<vms-password>` credential created:
+| Prerequisite | Why | If missing |
+|--------------|-----|------------|
+| Trash Folder Access enabled on the VAST cluster (Settings, Cluster, Features) | The driver deletes NFS volume data through the trash API. Its local-mount fallback reads one deletion view policy per controller process, which must be in the same tenant as the volume, so it cannot serve more than one tenant. VAST documents Trash Folder Access as required for multi-tenant CSI use ([About VAST CSI Driver](https://docs.vastdata.com/develop/docs/about-vast-csi-driver-2-6)) | NFS volume deletion fails and leaves the view and quota; the Volume reports `VendorNFSTrashDisabled` |
+| A VAST tenant per OSAC tenant, with a tenant-admin account (Logical realm: create, view, edit, delete) | Every request authenticates as that tenant | Requests fail authentication |
+| An NFS view policy (per tier, or one per tenant as in our runs), and optionally a QoS policy | The provisioner names them; it does not create them | Create fails with "No 'viewpolicy' found" |
+| A VIP pool for the tenant (or per tier), with a DNS name the tenant's CLaaS workers can resolve and reach, and wildcard DNS for it (`*.<name>`): the driver prefixes a random label to the name by default (`vip_pool_fqdn_random_prefix`). This follows from the driver code; our runs used an IP address with the prefix off, so name resolution was not exercised | Nodes mount from `vip_pool_fqdn` without calling VMS | Pods cannot mount the volume |
+| The view policy allows the NFS version the workers mount with. In our runs the first mount attempt failed with "mount(2): Operation not permitted" and fell back to NFSv3 (we infer the view refused NFSv4). NFSv3 needs `rpcbind` and `rpc.statd` on the worker ("rpc.statd is not running but is required for remote locking"), which the guest VAST NFS node is to provide ([OSAC-7981](https://redhat.atlassian.net/browse/OSAC-7981)) | Mount behavior on the workers | Mounts fail. With a view policy created with VAST's defaults (`nfs_root_squash=*`), root writes land as 65534 |
+| NFS isolation between tenants: each tenant's VIP pool reachable only from that tenant's workers, and view-policy host rules restricted to that tenant's client addresses | A tenant is admin on its own CLaaS cluster and can NFS-mount any export it can reach without the OSAC CSI driver | With a reachable VIP pool and a view policy open to all hosts (the VAST default), another tenant's admin can mount the share read-write (shown with a credential-free vendor NFS node standing in for that tenant's worker; no write was attempted). Separate networks per tenant refused the cross-tenant mount. A host rule naming a different host refused the mount; a rule admitting one tenant's workers while refusing another's was not tested |
 
-| Volume | VAST tenant | view | quota |
-|--------|-------------|------|-------|
-| `csi-rgolan-test-1-vol1` | `rgolan-test-1` (tenant_id 118) | 72 | 36 |
-| `csi-rgolan-test-2-vol1` | `rgolan-test-2` (tenant_id 119) | 73 | 37 |
+### Security notes for VAST
 
-**Prerequisite for each tenant:** create a uniquely-named VMS view policy bound
-to that tenant's `tenant_id` before provisioning volumes for it. This is the
-mapping the operator (or an out-of-band tenant-onboarding step) must establish
-so that a per-tenant `view_policy` name exists to pass in `parameters`.
+What crosses the network, and how:
 
-There is an **alternative** VAST model: setting the `tenant` CSI secret sends an
-`X-Tenant-Name` header for tenant-scoped authentication. That path requires
-**tenant-admin** credentials (a cluster-admin credential is rejected with
-`Authentication failure` at `/api/v1/token/`), so it is *not* used by the
-cluster-admin + per-tenant-view-policy model above. Pick one model; do not mix.
+| From | To | Carries | Transport |
+|------|----|---------|-----------|
+| osac-operator pod (its release namespace, on the hub) | VAST controller Services in `osac-csi-backends` (`vast-csi-controller-nfs` for NFS), port 50051 | CSI `CreateVolume`/`DeleteVolume` with the tenant's tenant-admin `username`, `password`, `endpoint` and `tenant` in `secrets`, on every call | gRPC over TCP, **plaintext**: the operator dials without TLS, and the vendor server listens only without TLS (`add_insecure_port` in `vast_csi/server.py`, v2.6.8 and v2.7.1) |
+| VAST controllers | VMS management endpoint | REST calls authenticated with the request's credential | HTTPS; certificate checked when `vast.config.verifySsl` is `"true"` (the default) |
+
+A pod that can reach port 50051 on the controller Services, or observe pod
+traffic on the hub network, can read tenant-admin credentials. Each credential
+is limited to one VAST tenant; none is cluster-admin. Ways to limit the
+exposure with the vendor image as shipped:
+
+- A NetworkPolicy in `osac-csi-backends` that admits port 50051 only from the
+  osac-operator pods. This needs a CNI that enforces NetworkPolicy, as
+  OVN-Kubernetes does. The chart does not create one.
+- Encryption of pod-to-pod traffic on the hub network, for example
+  OVN-Kubernetes IPsec on OpenShift.
+
+TLS between the operator and the controllers would need a TLS-terminating proxy
+in the controller pod (the vendor listening on a local socket only) and a
+change to how the operator dials. Neither exists today.
 
 ## Registry authentication
 

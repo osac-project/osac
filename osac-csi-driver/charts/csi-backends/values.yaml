@@ -42,6 +42,9 @@ vast:
     nfsExport: /k8s
     viewPolicy: default
     verifySsl: "true"
+    # Optional Secret mounted on the block controller only. The NFS controller
+    # never mounts it: NFS requests carry the tenant's credential and NFS attach
+    # does not call the controller. Block attach credentials are OSAC-3278's.
     credentialsSecret: ""
 
 pure:

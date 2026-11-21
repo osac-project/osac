@@ -1153,10 +1153,7 @@ func failOnGetVolume(t *testing.T) func(context.Context, string) (*fulfillment.V
 
 func publishVast(t *testing.T, cs *ControllerServer, protocol string) (*csi.ControllerPublishVolumeResponse, error) {
 	t.Helper()
-	vctx := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"}
-	if protocol != "" {
-		vctx["osac.protocol"] = protocol
-	}
+	vctx := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1", "osac.protocol": protocol}
 	return cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
 		VolumeId:         "vol-1",
 		NodeId:           "node-1",
@@ -1197,8 +1194,9 @@ func TestControllerPublishVolume_VastBlockForwards(t *testing.T) {
 	}
 }
 
-// Without osac.protocol in the volume context the protocol comes from the
-// fulfillment record; an empty recorded protocol uses the bare backend key.
+// When publish resolves the target from the fulfillment record (no volume
+// context), the protocol comes from the record too; an empty recorded protocol
+// uses the bare backend key.
 func TestControllerPublishVolume_ProtocolFromVolumeRecord(t *testing.T) {
 	for _, tc := range []struct {
 		recorded      string
@@ -1217,7 +1215,11 @@ func TestControllerPublishVolume_ProtocolFromVolumeRecord(t *testing.T) {
 			}}
 			cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
 
-			if _, err := publishVast(t, cs, ""); err != nil {
+			if _, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "vol-1",
+				NodeId:           "node-1",
+				VolumeCapability: singleCap(),
+			}); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if calls != 1 {

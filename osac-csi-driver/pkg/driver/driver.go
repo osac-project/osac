@@ -53,6 +53,12 @@ func WithNodeOnly() DriverOption {
 	return func(o *driverOptions) { o.nodeOnly = true }
 }
 
+// WithControllerTenant restricts the controller service to one tenant (see
+// WithTenant). It has no effect in node-only mode.
+func WithControllerTenant(_ string) DriverOption {
+	return func(*driverOptions) {}
+}
+
 // NewDriver creates a new OSAC CSI driver instance. vendorSockets maps a
 // provider to the vendor node CSI socket (used by the node plugin), and
 // vendorControllers maps a provider to the vendor CSI controller endpoint

@@ -726,10 +726,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		// change requeues the Tenant through mapClusterOrderToTenant.
 		if r.CSIInstallEnabled {
 			if reason, message, ready := csiDriverGate(co); !ready {
-				co.SetStatusCondition(
-					string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-					metav1.ConditionFalse, message, reason)
-				if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+				if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
 					return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 				}
 				continue
@@ -875,6 +872,25 @@ func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready boo
 		return clusterStorageReasonCSIDriverInstallPending,
 			"Waiting for the CSI install job to install the CSI driver", false
 	}
+}
+
+// patchClusterStorageHeld sets ClusterStorageReady=False on the latest
+// ClusterOrder read from the API server. It writes only that condition, so a
+// lagging cached copy cannot overwrite CSIDriverReady, which the
+// CSIInstallReconciler owns. It skips the write when nothing changes.
+func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key client.ObjectKey, reason, message string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &v1alpha1.ClusterOrder{}
+		if err := r.APIReader.Get(ctx, key, latest); err != nil {
+			return err
+		}
+		base := latest.DeepCopy()
+		if !latest.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+			metav1.ConditionFalse, message, reason) {
+			return nil
+		}
+		return r.Status().Patch(ctx, latest, client.MergeFrom(base))
+	})
 }
 
 func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {

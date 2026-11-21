@@ -257,6 +257,27 @@ func (m *mockStorageTiersLister) List(ctx context.Context, in *privatev1.Storage
 	return m.listFunc(ctx, in, opts...)
 }
 
+// staleCSIDriverReadyClient lists ClusterOrders as a lagging cache would,
+// with CSIDriverReady still False/Installing, while reads through the API
+// server see the current condition.
+type staleCSIDriverReadyClient struct {
+	client.Client
+}
+
+func (c *staleCSIDriverReadyClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := c.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if orders, ok := list.(*v1alpha1.ClusterOrderList); ok {
+		for i := range orders.Items {
+			orders.Items[i].SetStatusCondition(string(v1alpha1.ClusterOrderConditionCSIDriverReady),
+				metav1.ConditionFalse, "CSI install job is running",
+				v1alpha1.ClusterOrderReasonCSIDriverInstalling)
+		}
+	}
+	return nil
+}
+
 // mockSecretsClient is a test double for SecretsClient. Set getFunc to override the
 // response for password_secret resolution scenarios.
 type mockSecretsClient struct {
@@ -4524,6 +4545,28 @@ var _ = Describe("Storage Controller", func() {
 				triggered = reconcileGated(nn, true)
 
 				expectStorageLaunched(co, triggered)
+			})
+
+			It("keeps a newer CSIDriverReady when holding on a stale ClusterOrder", func() {
+				nn, co := setupGatedClusterOrder("stale")
+				setCSIDriverReady(co, metav1.ConditionTrue,
+					v1alpha1.ClusterOrderReasonCSIDriverInstalled, "CSI driver installed")
+
+				clusterProvider, triggered := newRecordingProvider()
+				r := newCaaSTierReconciler(clusterProvider)
+				r.CSIInstallEnabled = true
+				r.Client = &staleCSIDriverReadyClient{Client: r.Client}
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				Expect(err).NotTo(HaveOccurred())
+
+				expectStorageHeld(co, triggered, "CSIDriverInstallPending")
+				updatedCO := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+				cond := apimeta.FindStatusCondition(updatedCO.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionCSIDriverReady))
+				Expect(cond).NotTo(BeNil())
+				Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+				Expect(cond.Reason).To(Equal(v1alpha1.ClusterOrderReasonCSIDriverInstalled))
 			})
 
 			It("launches the storage job without CSIDriverReady when CSI install is disabled", func() {

@@ -53,6 +53,7 @@ deployment is a *profile* that combines one choice from each dimension; the
 | CaaS tenant-cluster storage tiers | Planned |
 | OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | Router/chart implemented; full vendor integration unverified ([driver overview](../../osac-csi-driver/README.md)) |
 | Local LVMS StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#local-lvms-csi-storageclasses) |
+| VAST file storage on CaaS with CSP-prepared tenant resources ([prerequisites](guides/claas-vast-file-prerequisites.md)) | Planned |
 | File API | Planned |
 
 ## Reading paths
@@ -73,6 +74,8 @@ deployment is a *profile* that combines one choice from each dimension; the
 2. The provider page for your platform (today: [NetApp](providers/netapp.md))
 3. The profile guide for your combination (today:
    [CSP-managed NetApp, shared](guides/csp-managed-netapp-shared.md))
+4. For VAST NFS tiers on CaaS tenant clusters (planned): the
+   [CSP prerequisites on VAST](guides/claas-vast-file-prerequisites.md)
 
 **Tenant user (consuming storage)**
 

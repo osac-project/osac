@@ -44,6 +44,44 @@ for tenant storage. Rotation happens by updating the backend or its
 referenced Secret; the next reconciliation uses the new value. See
 [concepts/storagebackend.md](../concepts/storagebackend.md#rotation).
 
+## CSP-prepared tenant resources (VAST file storage on CaaS)
+
+> **Status: Planned.** Scope is VAST NFS tiers on CaaS tenant clusters
+> (CLaaS). See the
+> [CSP prerequisites guide](../guides/claas-vast-file-prerequisites.md).
+
+In this profile the backend is still OSAC-managed, but the CSP prepares the
+tenant-level resources on VAST and supplies a tenant-admin account scoped to
+one VAST tenant, instead of OSAC creating them with a management account.
+
+The CSP prepares and owns, per tenant: the VAST tenant, the tenant-admin
+account, the VIP pool and its DNS, one NFS view policy per tier, an optional
+QoS policy per tier, and trash folder access on the VAST cluster.
+
+OSAC manages:
+
+- One directory, view and quota per volume, created and deleted as the
+  tenant admin through the VAST CSI controller for NFS on the hub.
+- The tier StorageClasses on the tenant cluster, created and deleted by
+  AAP. AAP makes no VAST calls on this path, and no VAST credential is placed
+  on the tenant cluster.
+
+OSAC does not create, change or delete the CSP-prepared resources, and does
+not install the vendor VAST CSI operator on a CLaaS cluster. VAST block
+tiers are refused on CLaaS clusters.
+
+The per-tenant backend job is meant to make no VAST calls when the backend's
+connection has an endpoint and no admin credentials. That mode cannot be
+reached today: the StorageBackend API still requires an `endpoint` and
+`credentials` for an OSAC-managed backend (see
+[Requirements](#requirements)) and refuses one without credentials.
+Accepting such a backend is tracked under
+[OSAC-7839](https://redhat.atlassian.net/browse/OSAC-7839), which also
+defines how the CSP supplies the tenant-admin account and per-tier values to
+OSAC. Installing the OSAC CSI driver on tenant clusters is
+[OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841). Clusters
+provisioned earlier with the vendor VAST CSI driver are not migrated.
+
 ## Readiness
 
 OSAC-managed readiness is reported through the `StorageBackendReady` and

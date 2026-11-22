@@ -1,13 +1,24 @@
 ---
 # Dispatches ensure_storage_class to each unique provider in the tier list.
 # Accumulates StorageClass names across all providers into a single list.
-# A failing provider backend pair does not stop the others: every pair is tried,
-# then the task fails once, naming each pair that failed. The records the failed
-# pairs left in osac_storage_provider_failures are all kept, in pair order.
+# A failing provider backend pair does not stop the others: every pair is tried.
+#
+# On caas the osac_csi_storage role skips VAST tiers it cannot serve and appends their
+# names to a list without failing, so every other tier, including those on other VAST
+# backends, still gets its StorageClass:
+#   _storage_provider_refused_block_tiers  VAST block is not supported on CLaaS
+#                                          (reason vast_block_unsupported_on_caas)
+#   _storage_provider_refused_nfs_tiers    the tenant cluster has no VAST NFS node plugin
+#                                          (reason vast_nfs_plugin_not_installed)
+# After the loop this file fails once, naming each failed pair and the refused tiers.
+# osac_storage_provider_failures gets the records the failed pairs left, in pair order,
+# then one entry per refusal reason (tiers and backend_ids).
 
-- name: Initialize StorageClass name accumulator and failure lists
+- name: Initialize StorageClass name accumulator, refused tier and failure lists
   ansible.builtin.set_fact:
     _all_sc_names: []
+    _storage_provider_refused_block_tiers: []
+    _storage_provider_refused_nfs_tiers: []
     _failed_sc_pairs: []
     _failed_sc_records: []
 
@@ -21,24 +32,54 @@
   ansible.builtin.set_fact:
     storage_provider_storage_class_names: "{{ _all_sc_names }}"
 
-- name: Fail when any provider backend pair failed
-  when: _failed_sc_pairs | length > 0
+- name: Fail when any provider backend pair failed or any VAST tier was refused
+  when: (_failed_sc_pairs + _storage_provider_refused_block_tiers + _storage_provider_refused_nfs_tiers) | length > 0
+  vars:
+    _block_refusal:
+      reason: vast_block_unsupported_on_caas
+      tiers: "{{ _storage_provider_refused_block_tiers }}"
+      backend_ids: >-
+        {{ _storage_provider_tiers
+           | selectattr('name', 'in', _storage_provider_refused_block_tiers)
+           | map(attribute='backend_id') | map('string') | unique | list }}
+      message: >-
+        VAST block tiers are not supported on CLaaS clusters. Tier(s)
+        {{ _storage_provider_refused_block_tiers | join(', ') }}
+        got no StorageClass. Use the nfs protocol for VAST, or a netapp or pure
+        backend for block storage.
+    _nfs_refusal:
+      reason: vast_nfs_plugin_not_installed
+      tiers: "{{ _storage_provider_refused_nfs_tiers }}"
+      backend_ids: >-
+        {{ _storage_provider_tiers
+           | selectattr('name', 'in', _storage_provider_refused_nfs_tiers)
+           | map(attribute='backend_id') | map('string') | unique | list }}
+      message: >-
+        The VAST NFS node plugin is not installed on the tenant cluster. Tier(s)
+        {{ _storage_provider_refused_nfs_tiers | join(', ') }}
+        got no StorageClass, because their volumes could not mount.
+    _refusals: >-
+      {{ ([_block_refusal] if _storage_provider_refused_block_tiers else [])
+         + ([_nfs_refusal] if _storage_provider_refused_nfs_tiers else []) }}
+    _pairs_message: >-
+      ensure_storage_class failed for {{ _failed_sc_pairs | length }} of
+      {{ _provider_backend_pairs | length }} provider backend pair(s):
+      {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
+      (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
+      StorageClasses for the other pairs were created.
   block:
-    - name: Collect the failure records of every failed pair
+    - name: Collect the failure records of the failed pairs and the refused VAST tiers
       ansible.builtin.set_fact:
-        osac_storage_provider_failures: "{{ _failed_sc_records }}"
+        osac_storage_provider_failures: "{{ _failed_sc_records + _refusals }}"
 
-    - name: Emit the failure records of every failed pair
+    - name: Emit the failure records of the failed pairs and the refused VAST tiers
       ansible.builtin.set_stats:
         data:
-          osac_storage_provider_failures: "{{ _failed_sc_records }}"
+          osac_storage_provider_failures: "{{ osac_storage_provider_failures }}"
         aggregate: false
 
-    - name: Fail naming each failed pair
+    - name: Fail naming each failed pair and the refused VAST tiers
       ansible.builtin.fail:
         msg: >-
-          ensure_storage_class failed for {{ _failed_sc_pairs | length }} of
-          {{ _provider_backend_pairs | length }} provider backend pair(s):
-          {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
-          (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
-          StorageClasses for the other pairs were created.
+          {{ (([_pairs_message] if _failed_sc_pairs else [])
+              + (_refusals | map(attribute='message') | list)) | join(' ') }}

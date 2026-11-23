@@ -1,7 +1,10 @@
+import { type ReactNode } from 'react';
 import { create } from '@bufbuild/protobuf';
-import { screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { PluginDescriptorsContext } from '@osac/extensions';
+import type { PluginDescriptor } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
 import { AddOnOperatorSchema } from '@osac/types/private';
 import type { UserRole } from '@osac/ui-components/shellTypes';
@@ -15,27 +18,103 @@ vi.mock('react-svg', () => ({
   ReactSVG: () => <svg aria-hidden="true" />,
 }));
 
+const pluginRouteThrows = vi.hoisted(() => ({ value: false }));
+const pluginRouteLoadFails = vi.hoisted(() => ({ value: false }));
+const loadRemote = vi.hoisted(() => vi.fn());
+
+vi.mock('@module-federation/runtime', () => ({ loadRemote }));
+
+const PluginRoute = () => {
+  if (pluginRouteThrows.value) {
+    throw new Error('private route failure');
+  }
+  return <h1>Plugin route</h1>;
+};
+
 import { AppShell } from './AppShell';
+
+const TestPluginDescriptors = ({
+  descriptors,
+  children,
+}: {
+  descriptors: PluginDescriptor[];
+  children: ReactNode;
+}) => {
+  return (
+    <PluginDescriptorsContext.Provider value={{ descriptors, isLoading: false }}>
+      {children}
+    </PluginDescriptorsContext.Provider>
+  );
+};
 
 const renderAppShell = (
   entry: string,
   role: UserRole = 'admin',
   enabledServices: ServiceTier[] = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
+  descriptors: PluginDescriptor[] = [],
 ) =>
-  renderWithProviders(<AppShell logout={vi.fn().mockResolvedValue(undefined)} />, {
-    apiFixtures: {
-      enabledServices,
-      privateAddOnOperators: [
-        create(AddOnOperatorSchema, { id: 'alpha', title: 'Operator alpha' }),
-      ],
-      privateInstanceTypes: [],
-      privateBaremetalInstanceTypes: [],
+  renderWithProviders(
+    <TestPluginDescriptors descriptors={descriptors}>
+      <AppShell logout={vi.fn().mockResolvedValue(undefined)} />
+    </TestPluginDescriptors>,
+    {
+      apiFixtures: {
+        enabledServices,
+        privateAddOnOperators: [
+          create(AddOnOperatorSchema, { id: 'alpha', title: 'Operator alpha' }),
+        ],
+        privateInstanceTypes: [],
+        privateBaremetalInstanceTypes: [],
+      },
+      routerEntries: [entry],
+      session: { role, tenantId: 'tenant-1' },
     },
-    routerEntries: [entry],
-    session: { role, tenantId: 'tenant-1' },
-  });
+  );
+
+const pluginDescriptor: PluginDescriptor = {
+  apiVersion: 'osac.ui.plugin.v1',
+  id: 'inventory',
+  name: 'Inventory',
+  extensions: [
+    {
+      id: 'inventory:0',
+      type: 'osac.ui.extension.v1.Route',
+      properties: {
+        path: '/extensions/inventory',
+        component: { $codeRef: 'App' },
+      },
+    },
+    {
+      id: 'inventory:1',
+      type: 'osac.ui.extension.v1.NavigationLink',
+      properties: {
+        id: 'inventory',
+        label: 'Inventory',
+        path: '/extensions/inventory',
+        allowedRoles: ['tenant-admin'],
+      },
+    },
+  ],
+};
 
 describe('AppShell', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    pluginRouteThrows.value = false;
+    pluginRouteLoadFails.value = false;
+    loadRemote.mockReset();
+    loadRemote.mockImplementation(() => {
+      if (pluginRouteLoadFails.value) {
+        return Promise.reject(new Error('private route import failure'));
+      }
+      return Promise.resolve({ default: PluginRoute });
+    });
+  });
+
   it('routes provider admins to operator inventory and detail', async () => {
     renderAppShell('/admin/infrastructure/add-on-operators');
     expect(await screen.findByRole('heading', { name: 'Add-on operators' })).toBeInTheDocument();
@@ -89,6 +168,92 @@ describe('AppShell', () => {
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText('No bare metal instance types found')).toBeInTheDocument();
+    });
+  });
+
+  it.each(['admin', 'tenant-idp-manager', 'tenant-admin', 'tenant-user'] as UserRole[])(
+    'keeps a plugin route directly accessible to %s regardless of its navigation roles',
+    async (role) => {
+      renderAppShell('/extensions/inventory', role, undefined, [pluginDescriptor]);
+
+      expect(await screen.findByRole('heading', { name: 'Plugin route' })).toBeInTheDocument();
+    },
+  );
+
+  it('keeps a plugin lazy component stable while its initial module load is suspended', async () => {
+    let resolvePluginModule: ((module: { default: typeof PluginRoute }) => void) | undefined;
+    loadRemote.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePluginModule = resolve;
+        }),
+    );
+
+    renderAppShell('/extensions/inventory', 'tenant-user', undefined, [pluginDescriptor]);
+
+    expect(await screen.findByLabelText('Loading route')).toBeInTheDocument();
+    expect(loadRemote).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolvePluginModule?.({ default: PluginRoute });
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Plugin route' })).toBeInTheDocument();
+    expect(loadRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a safe route-local error when a plugin module import fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    pluginRouteLoadFails.value = true;
+
+    renderAppShell('/extensions/inventory', 'tenant-user', undefined, [pluginDescriptor]);
+
+    expect(await screen.findByText('Unexpected error occurred')).toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalledWith('OSAC UI plugin extension failed', {
+      pluginId: 'inventory',
+      extensionId: 'inventory:0',
+      stage: 'load or render route extension',
+      error: expect.objectContaining({ message: 'private route import failure' }) as Error,
+    });
+  });
+
+  it('shows a safe route-local error when a plugin module import stalls', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    loadRemote.mockImplementation(() => new Promise(() => undefined));
+
+    renderAppShell('/extensions/inventory', 'tenant-user', undefined, [pluginDescriptor]);
+
+    expect(screen.getByLabelText('Loading route')).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+
+    expect(screen.getByText('Unexpected error occurred')).toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalledWith('OSAC UI plugin extension failed', {
+      pluginId: 'inventory',
+      extensionId: 'inventory:0',
+      stage: 'load or render route extension',
+      error: expect.objectContaining({
+        message: 'Federated module load timed out after 10000 ms',
+      }) as Error,
+    });
+  });
+
+  it('shows a safe route-local error when a plugin component render fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    pluginRouteThrows.value = true;
+
+    renderAppShell('/extensions/inventory', 'tenant-user', undefined, [pluginDescriptor]);
+
+    expect(await screen.findByText('Unexpected error occurred')).toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalledWith('OSAC UI plugin extension failed', {
+      pluginId: 'inventory',
+      extensionId: 'inventory:0',
+      stage: 'load or render route extension',
+      error: expect.objectContaining({ message: 'private route failure' }) as Error,
     });
   });
 

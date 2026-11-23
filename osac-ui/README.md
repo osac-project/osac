@@ -45,18 +45,23 @@ authentication with a protected API
 pnpm install
 ```
 
-Start the Go proxy (requires a running fulfillment API) and Vite dev server.
-When the API requires authentication, log in to OpenShift first. The script
-reads the UI credentials from the `osac` project by default:
+Start the Go proxy (requires a running fulfillment API) and the OSAC host's
+Vite dev server. When the API requires authentication, log in to OpenShift
+first. The proxy reads the UI credentials from the `osac` project by default:
 
 ```bash
 FULFILLMENT_API_URL=https://fulfillment.your-env.example.com pnpm dev
 ```
 
-The script reads the OIDC issuer from ConfigMap `osac-ui` and the UI backend's
-client credentials from Secret `osac-ui-backend-credentials` in that project.
-You need permission to read both resources. Use an externally reachable
-`FULFILLMENT_API_URL` when running outside the cluster.
+`pnpm dev` starts the proxy and host UI only. To run them in separate
+terminals, use `pnpm dev:proxy` and `pnpm dev:frontend`. To start the
+federation demo remote as well, run `pnpm dev:frontend-plugin` in another
+terminal. See [Plugin development](docs/plugins.md) to configure it in the host.
+
+The development proxy reads the OIDC issuer from ConfigMap `osac-ui` and the UI
+backend's client credentials from Secret `osac-ui-backend-credentials` in that
+project. You need permission to read both resources. Use an externally
+reachable `FULFILLMENT_API_URL` when running outside the cluster.
 
 To use another project, set `OSAC_UI_NAMESPACE`, for example:
 
@@ -65,11 +70,11 @@ OSAC_UI_NAMESPACE="other_ns" FULFILLMENT_API_URL=https://fulfillment.your-env.ex
 ```
 
 Values already set in `OIDC_ISSUER_URL`, `OIDC_SERVICE_CLIENT_ID`, or
-`OIDC_SERVICE_CLIENT_SECRET` take precedence over cluster values; when all
-three are set, the script does not call `oc`. If `oc` cannot provide the
-settings, the proxy can still start against an API with public reflection.
-The script passes credentials through the development proxy process tree's
-environment, without printing or storing them.
+`OIDC_SERVICE_CLIENT_SECRET` take precedence over cluster values. When all
+three are set, the development proxy skips the `oc` lookup. If `oc` cannot
+provide the settings, the proxy can still start against an API with public
+reflection. The proxy passes credentials through its process environment,
+without printing or storing them.
 
 Any `OIDC_ISSUER_URL` override must be
 reachable and match the issuer trusted by fulfillment. For self-signed
@@ -83,4 +88,5 @@ appropriate CA bundle paths, or use the development-only
 |----------|-------------|
 | [OpenShift deployment guide](docs/deployment-openshift-guide.md) | Step-by-step guide for deploying on OpenShift with Keycloak and fulfillment-service |
 | [API query architecture](docs/api-query-arch.md) | How the API layer is split between `ui-components` and the app |
+| [Plugin development](docs/plugins.md) | Plugin loading, extension points, plugin backend routes, and local development |
 | [AGENTS.md](AGENTS.md) | Dev environment setup, scripts reference, and coding conventions |

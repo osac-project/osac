@@ -229,6 +229,11 @@ Installing the OSAC CSI driver and the VAST NFS node on tenant clusters is
 - **VAST block tiers are refused on CLaaS clusters.** The storage job fails
   with reason `vast_block_unsupported_on_caas` and creates no StorageClass
   for them; NFS tiers still get theirs.
+- **The OSAC-managed requirements still describe the VAST CSI operator.**
+  The [Requirements](../ownership/osac-managed.md#requirements) list in
+  OSAC-managed storage says the VAST provider automation installs the VAST
+  CSI operator on the target cluster. That holds for VMaaS. On CLaaS
+  clusters in this profile it does not; the OSAC CSI driver is used instead.
 - **No migration for existing clusters.** CLaaS clusters provisioned earlier
   with the vendor VAST CSI driver are not moved to this profile.
 - **Tenant deletion on VAST.** The VAST CSI driver's usage report creates a

@@ -1,9 +1,25 @@
 ---
+- name: Validate tenant annotation for sysprep Secret
+  when:
+    - guest_os_family == 'windows'
+    - vm_has_user_data
+  ansible.builtin.assert:
+    that:
+      - >-
+        (compute_instance.metadata.annotations | default({}, true)).get('osac.openshift.io/tenant', '') | default('', true) | length > 0
+    fail_msg: >-
+      ComputeInstance must have a non-empty 'osac.openshift.io/tenant'
+      annotation before creating a sysprep Secret
+
+- name: Read guest user data
+  ansible.builtin.include_tasks: read_user_data.yaml
+  when: vm_has_user_data
+
 - name: Prepare Windows sysprep
   ansible.builtin.include_tasks: prepare_windows_sysprep.yaml
   when:
     - guest_os_family == 'windows'
-    - vm_user_data_secret_ref | length > 0
+    - vm_has_user_data
 
 - name: Prepare ConfigDrive for non-Windows guests
   ansible.builtin.include_tasks: prepare_linux_config_drive.yaml

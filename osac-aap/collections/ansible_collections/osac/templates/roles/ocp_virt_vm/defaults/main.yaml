@@ -7,6 +7,9 @@ guest_os_family: linux
 default_vm_internal_network: "hypershift"
 default_vm_storage_class: "nfs-client"
 default_vm_labels: "{{ {compute_instance_label: compute_instance_name} }}"
+vm_has_user_data: >-
+  {{ vm_user_data_secret_ref | default('') | length > 0
+     or vm_user_data_fulfillment_secret_id | default('') | length > 0 }}
 
 # Setup the defaults described in the arg_specs (Linux profile).
 default_arg_specs:

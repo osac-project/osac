@@ -146,9 +146,9 @@ var _ = Describe("Tenancy logic", func() {
 						Name: "test-cluster",
 					}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
+						Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build(),
+							Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -218,7 +218,7 @@ var _ = Describe("Tenancy logic", func() {
 					Name: "test-cluster",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -285,8 +285,8 @@ var _ = Describe("Tenancy logic", func() {
 					Tenant: "",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
-					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build()}.Build()},
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
+					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build()}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -352,8 +352,8 @@ var _ = Describe("Tenancy logic", func() {
 					Tenant: "my-tenant",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
-					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build()}.Build()},
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
+					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build()}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -414,9 +414,9 @@ var _ = Describe("Tenancy logic", func() {
 					Name: "test-cluster",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"compute": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build(),
+						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build(),
 					}.Build()},
 				}.Build(),
 			}.Build(),
@@ -488,8 +488,8 @@ var _ = Describe("Tenancy logic", func() {
 					Name: "test-cluster",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
-					NodeSets: map[string]*publicv1.ClusterNodeSet{"compute": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build()}.Build()},
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: "my-tenant"}.Build(),
+					NodeSets: map[string]*publicv1.ClusterNodeSet{"compute": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build()}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -503,8 +503,8 @@ var _ = Describe("Tenancy logic", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"compute": publicv1.ClusterNodeSet_builder{
-							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build(),
-							Size:      proto.Int32(4),
+							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build(),
+							Size:                  proto.Int32(4),
 						}.Build(),
 					},
 				}.Build(),
@@ -628,8 +628,8 @@ var _ = Describe("Tenancy logic", func() {
 					Tenant: "does-not-exist",
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template"}.Build(),
-					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Shared: true}.Build()}.Build()}.Build()},
+					Template: publicv1.ClusterTemplateReference_builder{Id: "my-template", Tenant: auth.SharedTenant}.Build(),
+					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "worker-bmit", Tenant: "shared"}.Build()}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())

@@ -104,6 +104,12 @@ func Cmd() *cobra.Command {
 		0,
 		minimumBootVolumeSizeFlagHelp,
 	)
+	flags.StringVar(
+		&runner.pullSecret,
+		"pull-secret",
+		"",
+		pullSecretFlagHelp,
+	)
 	return result
 }
 
@@ -117,6 +123,7 @@ type runnerContext struct {
 	architecture             []string
 	uefiSecureBootCompatible bool
 	minimumBootVolumeSizeGiB int32
+	pullSecret               string
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -164,6 +171,14 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		architectures[i] = arch
 	}
 
+	var pullSecretRef *publicv1.SecretReference
+	if c.pullSecret != "" {
+		pullSecretRef, err = fieldutil.ParsePullSecretFlag(c.pullSecret)
+		if err != nil {
+			return err
+		}
+	}
+
 	conn, err := cfg.Connect(ctx, cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
@@ -186,6 +201,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Flags().Changed("minimum-boot-volume-size-gib") {
 		spec.MinimumBootVolumeSizeGib = new(c.minimumBootVolumeSizeGiB)
+	}
+	if pullSecretRef != nil {
+		spec.PullSecret = pullSecretRef
 	}
 
 	diskImage := publicv1.DiskImage_builder{
@@ -231,6 +249,12 @@ To create a Windows image:
 {{ bt 3 }}shell
 {{ binary }} create diskimage --name windows-2022 --source-ref quay.io/containerdisks/windows:2022 --guest-os-family windows --architecture amd64
 {{ bt 3 }}
+
+To create an image that pulls from a private registry:
+
+{{ bt 3 }}shell
+{{ binary }} create diskimage --name private-rhel --source-ref registry.example.com/rhel:9 --architecture amd64 --pull-secret registry-creds
+{{ bt 3 }}
 `
 
 const nameFlagHelp = `
@@ -269,4 +293,11 @@ declaration is created and the image is interpreted as incompatible.
 
 const minimumBootVolumeSizeFlagHelp = `
 _INTEGER_ - Optional minimum boot-volume size in GiB. Must be positive and is immutable after creation.
+`
+
+const pullSecretFlagHelp = `
+_NAME_ or {{ bt }}name=<name>[,project=<project>][,shared=true]{{ bt }} - Optional
+pull Secret of type {{ bt }}pull-secret{{ bt }} used when downloading the image
+from a private registry. A bare name selects the tenant's unnamed project.
+Omit for public images that need no credentials.
 `

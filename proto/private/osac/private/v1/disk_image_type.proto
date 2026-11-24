@@ -21,6 +21,7 @@ import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/quota_type.proto";
+import "osac/private/v1/secret_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
@@ -117,7 +118,8 @@ message DiskImage {
 //
 // The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
 // `guest_os_family`, `sha256_digest`, and `minimum_boot_volume_size_gib` fields are immutable after creation.
-// The `architecture`, `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
+// The `architecture`, `lifecycle`, `deprecation`, `uefi_secure_boot_compatible`, and `pull_secret` fields may
+// be updated.
 message DiskImageSpec {
   option (buf.validate.message).cel = {
     id: "disk_image_http_url_digest_required"
@@ -158,6 +160,11 @@ message DiskImageSpec {
 
   // Minimum boot-volume size in GiB, if declared. Immutable after creation.
   optional int32 minimum_boot_volume_size_gib = 9 [(buf.validate.field).int32.gt = 0];
+
+  // Optional reference to a pull Secret used when downloading the image from a private registry.
+  // Empty / cleared means the image needs no registry credentials (public images).
+  // Must reference a Secret of type SECRET_TYPE_PULL_SECRET when set.
+  SecretReference pull_secret = 10;
 }
 
 // Contains the system-provided status of a DiskImage.

@@ -1203,13 +1203,6 @@ func (x *ClusterCatalogItemReference) GetProject() string {
 	return ""
 }
 
-func (x *ClusterCatalogItemReference) GetShared() bool {
-	if x != nil {
-		return x.Shared
-	}
-	return false
-}
-
 func (x *ClusterCatalogItemReference) GetTenant() string {
 	if x != nil {
 		return x.Tenant
@@ -1227,10 +1220,6 @@ func (x *ClusterCatalogItemReference) SetName(v string) {
 
 func (x *ClusterCatalogItemReference) SetProject(v string) {
 	x.Project = v
-}
-
-func (x *ClusterCatalogItemReference) SetShared(v bool) {
-	x.Shared = v
 }
 
 func (x *ClusterCatalogItemReference) SetTenant(v string) {
@@ -1260,7 +1249,6 @@ func (b0 ClusterCatalogItemReference_builder) Build() *ClusterCatalogItemReferen
 	x.Id = b.Id
 	x.Name = b.Name
 	x.Project = b.Project
-	x.Shared = b.Shared
 	x.Tenant = b.Tenant
 	return m0
 }

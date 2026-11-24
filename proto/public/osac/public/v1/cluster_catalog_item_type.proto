@@ -166,10 +166,8 @@ message ClusterCatalogItemReference {
   // Project containing the Cluster Catalog Item.
   string project = 3;
 
-  // Resolve the reference in the shared tenant when true.
-  bool shared = 4;
-
-  // Tenant containing the Cluster Catalog Item. Defaults to the referring object's tenant unless
-  // `shared` is true. Set to `shared` to select a shared Cluster Catalog Item.
+  reserved 4;
+  reserved "shared";
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used.
   string tenant = 5;
 }

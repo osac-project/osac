@@ -356,9 +356,7 @@ type SecretReference struct {
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Project string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
-	Shared  bool                   `protobuf:"varint,4,opt,name=shared,proto3" json:"shared,omitempty"`
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Tenant where the referenced object lives. If omitted, the owner tenant is used.
 	Tenant        string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -410,13 +408,6 @@ func (x *SecretReference) GetProject() string {
 	return ""
 }
 
-func (x *SecretReference) GetShared() bool {
-	if x != nil {
-		return x.Shared
-	}
-	return false
-}
-
 func (x *SecretReference) GetTenant() string {
 	if x != nil {
 		return x.Tenant
@@ -436,10 +427,6 @@ func (x *SecretReference) SetProject(v string) {
 	x.Project = v
 }
 
-func (x *SecretReference) SetShared(v bool) {
-	x.Shared = v
-}
-
 func (x *SecretReference) SetTenant(v string) {
 	x.Tenant = v
 }
@@ -450,9 +437,7 @@ type SecretReference_builder struct {
 	Id      string
 	Name    string
 	Project string
-	Shared  bool
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Tenant where the referenced object lives. If omitted, the owner tenant is used.
 	Tenant string
 }
 
@@ -463,7 +448,6 @@ func (b0 SecretReference_builder) Build() *SecretReference {
 	x.Id = b.Id
 	x.Name = b.Name
 	x.Project = b.Project
-	x.Shared = b.Shared
 	x.Tenant = b.Tenant
 	return m0
 }

@@ -216,7 +216,7 @@ func validateClusterCatalogItemVersionPolicy(
 		if ref == nil {
 			return nil, nil
 		}
-		resolved, resolveErr := resolveLockedFullResourceReference(ctx, clusterVersionsDao, scope, ref,
+		resolved, resolveErr := resolveLockedCatalogItemReference(ctx, clusterVersionsDao, scope, ref,
 			"cluster version", " in fields.version", grpccodes.InvalidArgument)
 		if resolveErr != nil {
 			return nil, resolveErr

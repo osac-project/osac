@@ -710,7 +710,6 @@ type DiskImageReference struct {
 	xxx_hidden_Id      string                 `protobuf:"bytes,1,opt,name=id,proto3"`
 	xxx_hidden_Name    string                 `protobuf:"bytes,2,opt,name=name,proto3"`
 	xxx_hidden_Project string                 `protobuf:"bytes,3,opt,name=project,proto3"`
-	xxx_hidden_Shared  bool                   `protobuf:"varint,4,opt,name=shared,proto3"`
 	xxx_hidden_Tenant  string                 `protobuf:"bytes,5,opt,name=tenant,proto3"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -762,13 +761,6 @@ func (x *DiskImageReference) GetProject() string {
 	return ""
 }
 
-func (x *DiskImageReference) GetShared() bool {
-	if x != nil {
-		return x.xxx_hidden_Shared
-	}
-	return false
-}
-
 func (x *DiskImageReference) GetTenant() string {
 	if x != nil {
 		return x.xxx_hidden_Tenant
@@ -788,10 +780,6 @@ func (x *DiskImageReference) SetProject(v string) {
 	x.xxx_hidden_Project = v
 }
 
-func (x *DiskImageReference) SetShared(v bool) {
-	x.xxx_hidden_Shared = v
-}
-
 func (x *DiskImageReference) SetTenant(v string) {
 	x.xxx_hidden_Tenant = v
 }
@@ -802,9 +790,7 @@ type DiskImageReference_builder struct {
 	Id      string
 	Name    string
 	Project string
-	Shared  bool
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Tenant where the referenced object lives. If omitted, the owner tenant is used.
 	Tenant string
 }
 
@@ -815,7 +801,6 @@ func (b0 DiskImageReference_builder) Build() *DiskImageReference {
 	x.xxx_hidden_Id = b.Id
 	x.xxx_hidden_Name = b.Name
 	x.xxx_hidden_Project = b.Project
-	x.xxx_hidden_Shared = b.Shared
 	x.xxx_hidden_Tenant = b.Tenant
 	return m0
 }

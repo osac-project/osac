@@ -257,9 +257,7 @@ type SecretReference struct {
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Project string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
-	Shared  bool                   `protobuf:"varint,4,opt,name=shared,proto3" json:"shared,omitempty"`
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Tenant where the referenced object lives. If omitted, the owner tenant is used.
 	Tenant        string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -311,13 +309,6 @@ func (x *SecretReference) GetProject() string {
 	return ""
 }
 
-func (x *SecretReference) GetShared() bool {
-	if x != nil {
-		return x.Shared
-	}
-	return false
-}
-
 func (x *SecretReference) GetTenant() string {
 	if x != nil {
 		return x.Tenant
@@ -337,10 +328,6 @@ func (x *SecretReference) SetProject(v string) {
 	x.Project = v
 }
 
-func (x *SecretReference) SetShared(v bool) {
-	x.Shared = v
-}
-
 func (x *SecretReference) SetTenant(v string) {
 	x.Tenant = v
 }
@@ -351,9 +338,7 @@ type SecretReference_builder struct {
 	Id      string
 	Name    string
 	Project string
-	Shared  bool
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Tenant where the referenced object lives. If omitted, the owner tenant is used.
 	Tenant string
 }
 
@@ -364,7 +349,6 @@ func (b0 SecretReference_builder) Build() *SecretReference {
 	x.Id = b.Id
 	x.Name = b.Name
 	x.Project = b.Project
-	x.Shared = b.Shared
 	x.Tenant = b.Tenant
 	return m0
 }
@@ -470,7 +454,7 @@ var file_osac_public_v1_secret_type_proto_rawDesc = string([]byte{
 	0x6e, 0x74, 0x72, 0x79, 0x12, 0x10, 0x0a, 0x03, 0x6b, 0x65, 0x79, 0x18, 0x01, 0x20, 0x01, 0x28,
 	0x09, 0x52, 0x03, 0x6b, 0x65, 0x79, 0x12, 0x14, 0x0a, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x18,
 	0x02, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x3a, 0x02, 0x38, 0x01,
-	0x22, 0x7f, 0x0a, 0x0f, 0x53, 0x65, 0x63, 0x72, 0x65, 0x74, 0x52, 0x65, 0x66, 0x65, 0x72, 0x65,
+	0x22, 0x75, 0x0a, 0x0f, 0x53, 0x65, 0x63, 0x72, 0x65, 0x74, 0x52, 0x65, 0x66, 0x65, 0x72, 0x65,
 	0x6e, 0x63, 0x65, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52,
 	0x02, 0x69, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28,
 	0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x12, 0x18, 0x0a, 0x07, 0x70, 0x72, 0x6f, 0x6a, 0x65,

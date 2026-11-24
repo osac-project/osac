@@ -446,7 +446,7 @@ func finalizerTenantCases() []finalizerCase {
 							"workers": privatev1.ClusterNodeSet_builder{
 								Size: new(int32(1)),
 								BareMetal: privatev1.ClusterBareMetalWorkers_builder{
-									InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID, Name: typeID, Shared: true}.Build(),
+									InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID, Name: typeID, Tenant: "shared"}.Build(),
 								}.Build(),
 							}.Build(),
 						},

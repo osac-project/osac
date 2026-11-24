@@ -2506,7 +2506,7 @@ var _ = Describe("Private clusters server", func() {
 		})
 
 		DescribeTable("preserves hardware immutability without validating reference selectors on update",
-			func(nodeSetName string, shared bool, project string) {
+			func(nodeSetName, tenant, project string) {
 				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("invalid-scope-update", map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
 						Size:      proto.Int32(2),
@@ -2521,7 +2521,7 @@ var _ = Describe("Private clusters server", func() {
 							nodeSetName: privatev1.ClusterNodeSet_builder{
 								Size: proto.Int32(1),
 								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-									Name: "acme-gpu-name", Shared: shared, Project: project,
+									Name: "acme-gpu-name", Tenant: tenant, Project: project,
 								}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
@@ -2541,8 +2541,8 @@ var _ = Describe("Private clusters server", func() {
 					ref := expectedSpec.GetNodeSets()[nodeSetName].GetBareMetal().GetInstanceType()
 					Expect(ref.GetId()).To(Equal("acme-gpu-bmit-id"))
 					Expect(ref.GetName()).To(Equal("acme-gpu-name"))
-					if shared {
-						Expect(ref.GetTenant()).To(Equal("shared"))
+					if tenant != "" {
+						Expect(ref.GetTenant()).To(Equal(tenant))
 					} else {
 						Expect(ref.GetTenant()).To(BeEmpty())
 					}
@@ -2553,14 +2553,14 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject().GetSpec(), expectedSpec)).To(BeTrue())
 			},
-			Entry("new NodeSet with omitted tenant", "gpu", false, ""),
-			Entry("changed NodeSet with omitted tenant", "compute", false, ""),
+			Entry("new NodeSet with omitted tenant", "gpu", "", ""),
+			Entry("changed NodeSet with omitted tenant", "compute", "", ""),
 			// The fixture resource lives in shared/""; after
 			// OSAC-6381 the validator scopes name lookups to the
 			// resolved project, so these entries must use the
 			// resource's actual project.
-			Entry("new NodeSet with explicit shared tenant", "gpu", true, ""),
-			Entry("changed NodeSet with explicit shared tenant", "compute", true, ""),
+			Entry("new NodeSet with explicit shared tenant", "gpu", "shared", ""),
+			Entry("changed NodeSet with explicit shared tenant", "compute", "shared", ""),
 		)
 
 		It("canonicalizes newly added shared NodeSets on update and preserves them on size-only updates", func() {

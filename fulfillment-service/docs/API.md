@@ -808,19 +808,20 @@ There are two kinds of references:
 ### Full references
 
 Full references can point to objects in another project or a caller-visible tenant. They use
-`tenant` to select the target tenant. Field number `4` and the name `shared` are reserved because
-the legacy selector has been retired:
+`tenant` to select the target tenant. The field name `shared` is reserved.
 
 ```protobuf
 message ClusterTemplateReference {
   string id = 1;
   string name = 2;
   string project = 3;
-  reserved 4;
   reserved "shared";
-  string tenant = 5;
+  string tenant = 4;
 }
 ```
+
+The compatibility API used field number `5` for `tenant`. Use matching client and server
+bindings when upgrading binary gRPC callers so that the tenant selector is decoded correctly.
 
 | Field     | Description |
 |-----------|-------------|

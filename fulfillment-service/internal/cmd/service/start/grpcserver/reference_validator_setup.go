@@ -47,6 +47,9 @@ import (
 // the merged candidate rather than resolving a replacement in the interceptor.
 // Notification event/object fields are producer-set opaque or typed wrappers
 // (not DAO id/name references); servers validate shape and object visibility.
+// DiskImage pull_secret is resolved by the private DiskImages handler (type
+// SECRET_TYPE_PULL_SECRET, clear/preserve semantics, redaction); leave that
+// path to the handler rather than a generic SecretReference interceptor lookup.
 // Other references continue through the interceptor's registered lookups.
 func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, registerer prometheus.Registerer) (*references.ReferenceValidator, error) {
 	validator, err := references.NewReferenceValidator().SetLogger(logger).SetMetricsRegisterer(registerer).
@@ -65,6 +68,7 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
 		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
+		SetExcludedReferencePaths(diskImagePullSecretMethods(), "object.spec.pull_secret").
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create reference validator: %w", err)
@@ -218,5 +222,17 @@ func notificationReferenceMethods() []string {
 		privatev1.Notifications_Create_FullMethodName,
 		publicv1.Notifications_Update_FullMethodName,
 		privatev1.Notifications_Update_FullMethodName,
+	}
+}
+
+// diskImagePullSecretMethods covers Create/Update fields whose pull-secret
+// SecretReferences are resolved and canonicalized by the private DiskImages
+// handler (including empty clear and preserve-on-unrelated-update).
+func diskImagePullSecretMethods() []string {
+	return []string{
+		publicv1.DiskImages_Create_FullMethodName,
+		privatev1.DiskImages_Create_FullMethodName,
+		publicv1.DiskImages_Update_FullMethodName,
+		privatev1.DiskImages_Update_FullMethodName,
 	}
 }

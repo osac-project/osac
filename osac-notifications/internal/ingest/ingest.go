@@ -37,15 +37,15 @@ const (
 
 // Ingest validates CloudEvents, stores intents, and best-effort fans out.
 type Ingest struct {
-	logger  *slog.Logger
-	grants  grant.Map
-	intents intent.Intents
-	inbox   *fanout.Inbox
-	dlq     dlq.Publisher
+	logger    *slog.Logger
+	grants    grant.Map
+	intents   intent.Intents
+	processor *fanout.Processor
+	dlq       dlq.Publisher
 }
 
 // New builds an ingest pipeline.
-func New(logger *slog.Logger, grants grant.Map, intents intent.Intents, inbox *fanout.Inbox,
+func New(logger *slog.Logger, grants grant.Map, intents intent.Intents, processor *fanout.Processor,
 	deadLetter dlq.Publisher) *Ingest {
 	if logger == nil {
 		logger = slog.Default()
@@ -56,12 +56,13 @@ func New(logger *slog.Logger, grants grant.Map, intents intent.Intents, inbox *f
 	if deadLetter == nil {
 		deadLetter = dlq.Nop{}
 	}
-	return &Ingest{logger: logger, grants: grants, intents: intents, inbox: inbox, dlq: deadLetter}
+	return &Ingest{logger: logger, grants: grants, intents: intents, processor: processor, dlq: deadLetter}
 }
 
 // Handle validates, stores a durable intent, and best-effort fans out.
 // Accepted allows Kafka commit while pending fan-out is drained asynchronously.
 func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome, error) {
+	// Step 1: Validate CE payload.
 	accepted, err := cevent.Validate(topic, body, i.grants)
 	if err != nil {
 		i.logger.InfoContext(ctx, "Rejected notification CloudEvent",
@@ -72,17 +73,20 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 		if tenant == "" {
 			tenant = "unknown"
 		}
+		// Step 1b: If validation fails, send to DLQ and reject request.
 		if dlqErr := i.dlq.Publish(ctx, tenant, body, err.Error()); dlqErr != nil {
 			return 0, fmt.Errorf("dlq validation reject: %w", dlqErr)
 		}
 		return Rejected, nil
 	}
 
-	result, err := i.intents.Accept(ctx, accepted)
+	// Step 2: Accept the CE (intent) request.
+	result, err := i.intents.AcceptIntent(ctx, accepted)
 	if err != nil {
 		return 0, fmt.Errorf("store intent: %w", err)
 	}
-	if result == intent.Completed {
+	if result == intent.Completed || result == intent.Failed {
+		// Step 2b: Already terminal — skip fan-out; Kafka may commit.
 		i.logger.DebugContext(ctx, "Duplicate notification intent already terminal; skipping fan-out",
 			slog.String("tenant", accepted.Tenant),
 			slog.String("source", accepted.Source),
@@ -91,41 +95,7 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 		return Accepted, nil
 	}
 
-	if err := i.inbox.FanOut(ctx, accepted); err != nil {
-		if fanout.Permanent(err) {
-			return Accepted, i.failIntent(ctx, accepted, body, err)
-		}
-		i.logger.ErrorContext(ctx, "Eager inbox fan-out failed; leaving intent pending for drain",
-			slog.String("tenant", accepted.Tenant),
-			slog.String("source", accepted.Source),
-			slog.String("id", accepted.ID),
-			slog.Any("error", err),
-		)
-		return Accepted, nil
-	}
-	if err := i.intents.MarkStatus(ctx, accepted.Tenant, accepted.Source, accepted.ID, intent.StatusCompleted); err != nil {
-		i.logger.ErrorContext(ctx, "Failed to mark intent done after fan-out; drain will retry",
-			slog.String("tenant", accepted.Tenant),
-			slog.String("source", accepted.Source),
-			slog.String("id", accepted.ID),
-			slog.Any("error", err),
-		)
-	}
-	return Accepted, nil
-}
-
-func (i *Ingest) failIntent(ctx context.Context, accepted *cevent.Accepted, body []byte, cause error) error {
-	i.logger.ErrorContext(ctx, "Permanent inbox fan-out failure; writing DLQ and marking failed",
-		slog.String("tenant", accepted.Tenant),
-		slog.String("source", accepted.Source),
-		slog.String("id", accepted.ID),
-		slog.Any("error", cause),
-	)
-	if err := i.dlq.Publish(ctx, accepted.Tenant, body, cause.Error()); err != nil {
-		return fmt.Errorf("dlq permanent fan-out failure: %w", err)
-	}
-	if err := i.intents.MarkStatus(ctx, accepted.Tenant, accepted.Source, accepted.ID, intent.StatusFailed); err != nil {
-		return fmt.Errorf("mark intent failed: %w", err)
-	}
-	return nil
+	// Step 3: Process fanout for notification inbox.
+	// Step 4: On success mark intent completed (handled inside Processor.Intent).
+	return Accepted, i.processor.Intent(ctx, i.intents, accepted, body)
 }

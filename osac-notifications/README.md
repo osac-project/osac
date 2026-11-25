@@ -10,6 +10,10 @@ Validation rejects and permanent fan-out failures are written to
 
 `--fulfillment-token` / `FULFILLMENT_TOKEN` is required.
 
+Topic discovery matches metering adapters: refresh metadata, filter by the
+`osac.notifications.<tenant>` prefix, and bound consume sessions so new tenant
+topics are rediscovered.
+
 ## Run
 
 ```bash

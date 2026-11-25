@@ -74,7 +74,7 @@ func main() {
 		logger.Error("connect postgres", slog.Any("error", err))
 		os.Exit(1)
 	}
-	defer pool.connectClose()
+	defer pool.Close()
 
 	conn, err := dialFulfillment(ctx, *grpcAddr, *grpcPlaintext, *grpcToken)
 	if err != nil {
@@ -116,13 +116,14 @@ func main() {
 	deadLetter := dlq.NewKafkaPublisher(producer)
 	intents := intent.NewStore(pool)
 	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn))
-	pipeline := ingest.New(logger, grant.DefaultMap, intents, inbox, deadLetter)
+	processor := fanout.NewProcessor(logger, inbox, deadLetter)
+	pipeline := ingest.New(logger, grant.DefaultMap, intents, processor, deadLetter)
 	handler := consumer.NewHandler(logger, pipeline)
-	intentDrain := drain.New(logger, intents, inbox, deadLetter, *drainInterval)
+	intentDrain := drain.New(logger, intents, processor, *drainInterval)
 
 	logger.Info("osac-notifications starting",
 		slog.String("group", *kafkaGroup),
-		slog.String("brokers", *kafkaBrokers),
+		slog.Int("broker_count", len(brokers)),
 	)
 
 	go intentDrain.Run(ctx)

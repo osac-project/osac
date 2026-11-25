@@ -25,10 +25,9 @@ import (
 )
 
 const (
-	extTenant             = "osactenant"
-	extKind               = "kind"
-	extSeverity           = "severity"
-	extMatchSubscriptions = "osacmatchsubscriptions"
+	extTenant   = "osactenant"
+	extKind     = "kind"
+	extSeverity = "severity"
 
 	TopicPrefix = "osac.notifications."
 )
@@ -76,13 +75,12 @@ type Accepted struct {
 	Tenant    string
 	Source    string
 	ID        string
-	Kind      string
-	Type      string
-	Severity  string
-	Topic     string
-	MatchSubs bool
-	Data      Data
-	Payload   json.RawMessage
+	Kind     string
+	Type     string
+	Severity string
+	Topic    string
+	Data     Data
+	Payload  json.RawMessage
 }
 
 // TopicMatches reports whether topic is an ingest topic (not DLQ).
@@ -189,28 +187,17 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 		return nil, fmt.Errorf("data.recipients must include at least one recipient")
 	}
 
-	matchSubs := true
-	if raw, ok := event.Extensions()[extMatchSubscriptions]; ok {
-		switch v := raw.(type) {
-		case bool:
-			matchSubs = v
-		case string:
-			matchSubs = v == "true" || v == "1"
-		}
-	}
-
 	return &Accepted{
-		Event:     event,
-		Tenant:    tenant,
-		Source:    event.Source(),
-		ID:        event.ID(),
-		Kind:      kind,
-		Type:      event.Type(),
-		Severity:  severity,
-		Topic:     topic,
-		MatchSubs: matchSubs,
-		Data:      data,
-		Payload:   append(json.RawMessage(nil), body...),
+		Event:    event,
+		Tenant:   tenant,
+		Source:   event.Source(),
+		ID:       event.ID(),
+		Kind:     kind,
+		Type:     event.Type(),
+		Severity: severity,
+		Topic:    topic,
+		Data:     data,
+		Payload:  append(json.RawMessage(nil), body...),
 	}, nil
 }
 

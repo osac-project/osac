@@ -42,18 +42,18 @@ var _ = Describe("TestStore", func() {
 		ctx := context.Background()
 		accepted := sampleAccepted()
 
-		result, err := store.Accept(ctx, accepted)
+		result, err := store.AcceptIntent(ctx, accepted)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result).To(Equal(intent.Created))
 
-		result, err = store.Accept(ctx, accepted)
+		result, err = store.AcceptIntent(ctx, accepted)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result).To(Equal(intent.Pending))
 
 		Expect(store.MarkStatus(ctx, "acme", "osac-fulfillment", "evt-1", intent.StatusCompleted)).To(Succeed())
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(Equal(intent.StatusCompleted))
 
-		result, err = store.Accept(ctx, accepted)
+		result, err = store.AcceptIntent(ctx, accepted)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result).To(Equal(intent.Completed))
 	})
@@ -62,12 +62,12 @@ var _ = Describe("TestStore", func() {
 		store := intent.NewTestStore()
 		ctx := context.Background()
 		a := sampleAccepted()
-		_, err := store.Accept(ctx, a)
+		_, err := store.AcceptIntent(ctx, a)
 		Expect(err).ToNot(HaveOccurred())
 
 		b := sampleAccepted()
 		b.ID = "evt-2"
-		_, err = store.Accept(ctx, b)
+		_, err = store.AcceptIntent(ctx, b)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(store.MarkStatus(ctx, "acme", "osac-fulfillment", "evt-2", intent.StatusFailed)).To(Succeed())
 
@@ -76,5 +76,9 @@ var _ = Describe("TestStore", func() {
 		Expect(pending).To(HaveLen(1))
 		Expect(pending[0].ID).To(Equal("evt-1"))
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-2")).To(Equal(intent.StatusFailed))
+
+		result, err := store.AcceptIntent(ctx, b)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result).To(Equal(intent.Failed))
 	})
 })

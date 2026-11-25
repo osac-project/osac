@@ -15,6 +15,7 @@ package intent
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -42,16 +43,22 @@ func NewTestStore() *TestStore {
 	return &TestStore{rows: map[memoryKey]memoryRow{}}
 }
 
-// Accept implements Intents.
-func (m *TestStore) Accept(_ context.Context, accepted *cevent.Accepted) (Result, error) {
+// AcceptIntent implements Intents.
+func (m *TestStore) AcceptIntent(_ context.Context, accepted *cevent.Accepted) (Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := memoryKey{accepted.Tenant, accepted.Source, accepted.ID}
 	if existing, ok := m.rows[key]; ok {
-		if existing.status == StatusCompleted || existing.status == StatusFailed {
+		switch existing.status {
+		case StatusCompleted:
 			return Completed, nil
+		case StatusFailed:
+			return Failed, nil
+		case StatusPending:
+			return Pending, nil
+		default:
+			return 0, fmt.Errorf("unknown notification_intent status %q", existing.status)
 		}
-		return Pending, nil
 	}
 	m.rows[key] = memoryRow{
 		record: Record{
@@ -77,7 +84,7 @@ func (m *TestStore) MarkStatus(_ context.Context, tenant, source, id, status str
 	key := memoryKey{tenant, source, id}
 	row, ok := m.rows[key]
 	if !ok || row.status != StatusPending {
-		return nil
+		return fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotPending)
 	}
 	row.status = status
 	m.rows[key] = row
@@ -88,6 +95,21 @@ func (m *TestStore) MarkStatus(_ context.Context, tenant, source, id, status str
 func (m *TestStore) ListPending(_ context.Context, limit int) ([]Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.listPendingLocked(limit), nil
+}
+
+// ClaimPending implements Intents without row locking.
+func (m *TestStore) ClaimPending(ctx context.Context, limit int, fn func(context.Context, Intents, []Record) error) error {
+	if fn == nil {
+		return fmt.Errorf("claim callback is required")
+	}
+	m.mu.Lock()
+	recs := m.listPendingLocked(limit)
+	m.mu.Unlock()
+	return fn(ctx, m, recs)
+}
+
+func (m *TestStore) listPendingLocked(limit int) []Record {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -101,7 +123,6 @@ func (m *TestStore) ListPending(_ context.Context, limit int) ([]Record, error) 
 			pending = append(pending, keyed{key: key, row: row})
 		}
 	}
-	// Insertion order is enough for tests; sort by createdAt for stability.
 	for i := 0; i < len(pending); i++ {
 		for j := i + 1; j < len(pending); j++ {
 			if pending[j].row.createdAt.Before(pending[i].row.createdAt) {
@@ -116,7 +137,7 @@ func (m *TestStore) ListPending(_ context.Context, limit int) ([]Record, error) 
 	for _, item := range pending {
 		out = append(out, item.row.record)
 	}
-	return out, nil
+	return out
 }
 
 // StatusOf returns the status for tests.

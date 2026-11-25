@@ -66,7 +66,7 @@ const BareMetalInstanceTypeForm = ({ bareMetalInstanceType }: BareMetalInstanceT
   return (
     <Formik
       initialValues={getBareMetalInstanceTypeValues(bareMetalInstanceType)}
-      validationSchema={getBareMetalInstanceTypeSchema(t)}
+      validationSchema={getBareMetalInstanceTypeSchema(t, isEdit)}
       onSubmit={onSubmit}
     >
       <FieldValidationProvider>
@@ -95,7 +95,7 @@ const BareMetalInstanceTypeForm = ({ bareMetalInstanceType }: BareMetalInstanceT
               {currentStep === 'general' && <GeneralStep isEdit={isEdit} />}
             </WizardStep>
             <WizardStep id="cpu-memory" name={t('CPU & Memory')}>
-              {currentStep === 'cpu-memory' && <CpuMemoryStep />}
+              {currentStep === 'cpu-memory' && <CpuMemoryStep isEdit={isEdit} />}
             </WizardStep>
             <WizardStep id="accelerators" name={t('Accelerators')}>
               {currentStep === 'accelerators' && <AcceleratorsStep />}

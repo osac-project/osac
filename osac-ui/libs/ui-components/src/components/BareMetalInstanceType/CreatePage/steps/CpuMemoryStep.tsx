@@ -1,4 +1,5 @@
 import { FormSection, Stack, StackItem, Title } from '@patternfly/react-core';
+import { useFormikContext } from 'formik';
 
 import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
 
@@ -6,8 +7,30 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 import IntegerField from '../../../Form/base/IntegerField';
 import TextField from '../../../Form/base/TextField';
 import OsacForm from '../../../Form/OsacForm';
-const CpuMemoryStep = () => {
+import { SelectField } from '../../../Form/SelectField';
+import { BARE_METAL_CPU_ARCHITECTURES } from '../bareMetalCpuArchitectures';
+import type { BareMetalInstanceTypeFormValues } from '../values';
+
+interface CpuMemoryStepProps {
+  isEdit?: boolean;
+}
+
+const ARCHITECTURE_OPTIONS = BARE_METAL_CPU_ARCHITECTURES.map((value) => ({
+  value,
+  label: value,
+}));
+
+const CpuMemoryStep = ({ isEdit = false }: CpuMemoryStepProps) => {
   const { t } = useTranslation();
+  const { values } = useFormikContext<BareMetalInstanceTypeFormValues>();
+  const storedArchitecture = values.spec.cpu.architecture;
+
+  const architectureOptions =
+    storedArchitecture &&
+    !ARCHITECTURE_OPTIONS.some((option) => option.value === storedArchitecture)
+      ? [{ value: storedArchitecture, label: storedArchitecture }, ...ARCHITECTURE_OPTIONS]
+      : ARCHITECTURE_OPTIONS;
+
   return (
     <Stack hasGutter>
       <StackItem>
@@ -24,12 +47,14 @@ const CpuMemoryStep = () => {
               fieldId="baremetal-instance-type-cpu-cores"
               isRequired
             />
-            <TextField
+            <SelectField
               name="spec.cpu.architecture"
               label={t('Architecture')}
               fieldId="baremetal-instance-type-cpu-architecture"
               isRequired
-              placeholder={t('e.g. x86_64, aarch64')}
+              isDisabled={isEdit}
+              placeholder={t('Select architecture')}
+              options={architectureOptions}
             />
             <TextField
               name="spec.cpu.model"

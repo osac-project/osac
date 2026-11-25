@@ -15,11 +15,11 @@ package fanout
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
-	"strings"
 
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -31,8 +31,6 @@ import (
 
 // ErrNonRetryable marks fan-out failures that should not stay pending (failed + DLQ).
 var ErrNonRetryable = errors.New("non-retryable")
-
-var dns1123Label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // NotificationsCreateClient creates inbox notifications via the private API.
 type NotificationsCreateClient interface {
@@ -74,26 +72,19 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 		return fmt.Errorf("%w: no USER recipients", ErrNonRetryable)
 	}
 
-	resource := mapResource(accepted.Data.Resource)
+	resource := mapResource(accepted.Tenant, accepted.Data.Resource)
 	for _, userID := range userIDs {
-		name, nameErr := inboxName(accepted.ID, userID)
-		if nameErr != nil {
-			return nameErr
-		}
 		object := privatev1.Notification_builder{
 			Metadata: privatev1.Metadata_builder{
-				Name:   name,
+				Name:   inboxName(accepted.Source, accepted.ID, userID),
 				Tenant: accepted.Tenant,
 			}.Build(),
 			Spec: privatev1.NotificationSpec_builder{
-				Kind:     kind,
-				Severity: severity,
-				Type:     accepted.Type,
-				Title:    accepted.Data.Title,
-				Event: privatev1.NotificationEventReference_builder{
-					Id:     accepted.ID,
-					Source: accepted.Source,
-				}.Build(),
+				Kind:        kind,
+				Severity:    severity,
+				Type:        accepted.Type,
+				Title:       accepted.Data.Title,
+				Source:      accepted.Source,
 				RecipientId: userID,
 			}.Build(),
 		}.Build()
@@ -101,7 +92,7 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 			object.GetSpec().SetDescription(accepted.Data.Description)
 		}
 		if resource != nil {
-			object.GetSpec().SetResource(resource)
+			object.GetSpec().SetObject(resource)
 		}
 		if len(accepted.Data.Details) > 0 {
 			details := make(map[string]string, len(accepted.Data.Details))
@@ -128,16 +119,11 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 	return nil
 }
 
-// inboxName builds a deterministic RFC 1123 DNS label.
-// Invalid or over-long names return ErrNonRetryable.
-func inboxName(eventID, userID string) (string, error) {
-	name := strings.ToLower("inbox-" + userID + "-" + eventID)
-	name = strings.ReplaceAll(name, "/", "-")
-	name = strings.ReplaceAll(name, "_", "-")
-	if !dns1123Label.MatchString(name) {
-		return "", fmt.Errorf("%w: metadata.name %q is not a valid DNS label", ErrNonRetryable, name)
-	}
-	return name, nil
+// inboxName builds a deterministic RFC 1123 DNS label from source, event ID, and
+// recipient ID. The result is always "n-" plus 32 lowercase hex characters (34 total).
+func inboxName(source, eventID, recipientID string) string {
+	sum := sha256.Sum256([]byte(source + "\x00" + eventID + "\x00" + recipientID))
+	return "n-" + hex.EncodeToString(sum[:16])
 }
 
 func permanentGRPC(err error) bool {
@@ -160,7 +146,7 @@ func kindFromSegment(segment string) (privatev1.NotificationKind, error) {
 	case "event":
 		return privatev1.NotificationKind_NOTIFICATION_KIND_EVENT, nil
 	default:
-		return 0, fmt.Errorf("unsupported kind %q", segment)
+		return 0, fmt.Errorf("%w: unsupported kind %q", ErrNonRetryable, segment)
 	}
 }
 
@@ -173,33 +159,41 @@ func severityFromSegment(segment string) (privatev1.NotificationSeverity, error)
 	case "critical":
 		return privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_CRITICAL, nil
 	default:
-		return 0, fmt.Errorf("unsupported severity %q", segment)
+		return 0, fmt.Errorf("%w: unsupported severity %q", ErrNonRetryable, segment)
 	}
 }
 
-func mapResource(resource *cevent.Resource) *privatev1.NotificationResourceReference {
+// mapResource maps CE data.resource into a non-local NotificationObjectReference.
+// CE wire only carries object ids; tenant comes from the accepted event.
+func mapResource(tenant string, resource *cevent.Resource) *privatev1.NotificationObjectReference {
 	if resource == nil {
 		return nil
 	}
-	out := &privatev1.NotificationResourceReference{}
+	out := &privatev1.NotificationObjectReference{}
 	switch {
 	case resource.Cluster != nil && resource.Cluster.ID != "":
-		out.SetCluster(privatev1.ClusterLocalReference_builder{Id: resource.Cluster.ID}.Build())
+		out.SetCluster(privatev1.ClusterReference_builder{
+			Id: resource.Cluster.ID, Tenant: tenant,
+		}.Build())
 	case resource.ComputeInstance != nil && resource.ComputeInstance.ID != "":
-		out.SetComputeInstance(privatev1.ComputeInstanceLocalReference_builder{
-			Id: resource.ComputeInstance.ID,
+		out.SetComputeInstance(privatev1.ComputeInstanceReference_builder{
+			Id: resource.ComputeInstance.ID, Tenant: tenant,
 		}.Build())
 	case resource.VirtualNetwork != nil && resource.VirtualNetwork.ID != "":
-		out.SetVirtualNetwork(privatev1.VirtualNetworkLocalReference_builder{
-			Id: resource.VirtualNetwork.ID,
+		out.SetVirtualNetwork(privatev1.VirtualNetworkReference_builder{
+			Id: resource.VirtualNetwork.ID, Tenant: tenant,
 		}.Build())
 	case resource.Subnet != nil && resource.Subnet.ID != "":
-		out.SetSubnet(privatev1.SubnetLocalReference_builder{Id: resource.Subnet.ID}.Build())
+		out.SetSubnet(privatev1.SubnetReference_builder{
+			Id: resource.Subnet.ID, Tenant: tenant,
+		}.Build())
 	case resource.ExternalIP != nil && resource.ExternalIP.ID != "":
-		out.SetExternalIp(privatev1.ExternalIPLocalReference_builder{Id: resource.ExternalIP.ID}.Build())
+		out.SetExternalIp(privatev1.ExternalIPReference_builder{
+			Id: resource.ExternalIP.ID, Tenant: tenant,
+		}.Build())
 	case resource.BareMetal != nil && resource.BareMetal.ID != "":
-		out.SetBareMetalInstance(privatev1.BareMetalInstanceLocalReference_builder{
-			Id: resource.BareMetal.ID,
+		out.SetBareMetalInstance(privatev1.BareMetalInstanceReference_builder{
+			Id: resource.BareMetal.ID, Tenant: tenant,
 		}.Build())
 	default:
 		return nil

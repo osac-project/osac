@@ -1,9 +1,5 @@
 # osac-notifications
 
-Kafka consumer that accepts CloudEvents from `osac.notifications.<tenant>`,
-dedupes via `notification_intent`, and creates inbox `Notification` rows through
-the fulfillment-service private API.
-
 ## Build and test
 
 ```bash
@@ -13,7 +9,8 @@ go test ./...
 
 ## Scope
 
-- Ingest validation, grant map, intent dedupe, USER recipient fan-out (story 1.02)
-- Validation rejects and permanent fan-out failures → Kafka DLQ; permanent failures also `status=failed`
-- Kafka topic discovery matches metering adapters: RefreshMetadata + prefix filter, 1m consume sessions
-- Webhook delivery is story 1.03; installer chart/ACLs are story 1.04
+See [README.md](README.md) for runtime behavior, flags, and DLQ handling.
+
+Current story coverage: Kafka ingest validation, grant map, `notification_intent`
+dedupe, USER recipient inbox fan-out, and DLQ for validation rejects / permanent
+fan-out failures. Webhook delivery and installer chart/ACLs are later stories.

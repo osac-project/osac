@@ -92,17 +92,22 @@ func body() []byte {
 	return b
 }
 
+func newPipeline(store intent.Intents, client *fakeClient, deadLetter dlq.Publisher) *ingest.Ingest {
+	inbox := fanout.NewInbox(slog.Default(), client)
+	return ingest.New(
+		slog.Default(),
+		grant.DefaultMap,
+		store,
+		fanout.NewProcessor(slog.Default(), inbox, deadLetter),
+		deadLetter,
+	)
+}
+
 var _ = Describe("Ingest", func() {
 	It("accepts valid events, fans out, and marks intent done", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{}
-		pipeline := ingest.New(
-			slog.Default(),
-			grant.DefaultMap,
-			store,
-			fanout.NewInbox(slog.Default(), client),
-			dlq.Nop{},
-		)
+		pipeline := newPipeline(store, client, dlq.Nop{})
 		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(outcome).To(Equal(ingest.Accepted))
@@ -113,13 +118,7 @@ var _ = Describe("Ingest", func() {
 	It("still accepts when eager fan-out fails transiently so Kafka can commit", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{err: errors.New("unavailable")}
-		pipeline := ingest.New(
-			slog.Default(),
-			grant.DefaultMap,
-			store,
-			fanout.NewInbox(slog.Default(), client),
-			dlq.Nop{},
-		)
+		pipeline := newPipeline(store, client, dlq.Nop{})
 		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(outcome).To(Equal(ingest.Accepted))
@@ -130,13 +129,7 @@ var _ = Describe("Ingest", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{err: grpcstatus.Error(grpccodes.InvalidArgument, "bad name")}
 		dead := &recordingDLQ{}
-		pipeline := ingest.New(
-			slog.Default(),
-			grant.DefaultMap,
-			store,
-			fanout.NewInbox(slog.Default(), client),
-			dead,
-		)
+		pipeline := newPipeline(store, client, dead)
 		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(outcome).To(Equal(ingest.Accepted))
@@ -147,13 +140,7 @@ var _ = Describe("Ingest", func() {
 	It("skips fan-out when intent is already done", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{}
-		pipeline := ingest.New(
-			slog.Default(),
-			grant.DefaultMap,
-			store,
-			fanout.NewInbox(slog.Default(), client),
-			dlq.Nop{},
-		)
+		pipeline := newPipeline(store, client, dlq.Nop{})
 		_, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 		Expect(err).ToNot(HaveOccurred())
 		client.n = 0
@@ -167,13 +154,7 @@ var _ = Describe("Ingest", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{}
 		dead := &recordingDLQ{}
-		pipeline := ingest.New(
-			slog.Default(),
-			grant.DefaultMap,
-			store,
-			fanout.NewInbox(slog.Default(), client),
-			dead,
-		)
+		pipeline := newPipeline(store, client, dead)
 		bad, err := json.Marshal(map[string]any{
 			"specversion": "1.0",
 			"id":          "evt-1",

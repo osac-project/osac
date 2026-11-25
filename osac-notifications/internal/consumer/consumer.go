@@ -72,11 +72,14 @@ func (h *Handler) ConsumeClaim(session sarama.ConsumerGroupSession, claim sarama
 		}
 		outcome, err := h.ingest.Handle(session.Context(), message.Topic, message.Value)
 		if err != nil {
-			// Intent store failed — do not commit; Kafka will redeliver.
 			return fmt.Errorf("process topic=%s offset=%d: %w", message.Topic, message.Offset, err)
 		}
-		_ = outcome
-		// Commit after durable intent (or validation reject); drain finishes pending fan-out.
+		if outcome == ingest.Rejected {
+			h.logger.DebugContext(session.Context(), "Committed rejected notification CloudEvent",
+				slog.String("topic", message.Topic),
+				slog.Int64("offset", message.Offset),
+			)
+		}
 		session.MarkMessage(message, "")
 	}
 	return nil

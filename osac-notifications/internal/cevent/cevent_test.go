@@ -33,8 +33,7 @@ func validBody(overrides map[string]any) []byte {
 		"datacontenttype":        "application/json",
 		"osactenant":             "acme",
 		"kind":                   "event",
-		"severity":               "info",
-		"osacmatchsubscriptions": false,
+		"severity": "info",
 		"data": map[string]any{
 			"title": "Compute instance ready",
 			"recipients": []map[string]any{
@@ -59,7 +58,6 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(accepted.Tenant).To(Equal("acme"))
 		Expect(accepted.Kind).To(Equal("event"))
-		Expect(accepted.MatchSubs).To(BeFalse())
 		Expect(cevent.UserRecipientIDs(accepted.Data.Recipients)).To(Equal([]string{"user-123", "user-456"}))
 	})
 

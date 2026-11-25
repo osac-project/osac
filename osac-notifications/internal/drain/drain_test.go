@@ -82,7 +82,7 @@ func pendingPayload() []byte {
 func seedPending(store *intent.TestStore, payload []byte) {
 	accepted, err := cevent.Parse(payload)
 	Expect(err).ToNot(HaveOccurred())
-	_, err = store.Accept(context.Background(), &cevent.Accepted{
+	_, err = store.AcceptIntent(context.Background(), &cevent.Accepted{
 		Event:    accepted,
 		Tenant:   "acme",
 		Source:   "osac-fulfillment",
@@ -100,6 +100,11 @@ func seedPending(store *intent.TestStore, payload []byte) {
 	Expect(err).ToNot(HaveOccurred())
 }
 
+func newDrain(store intent.Intents, client *fakeClient, deadLetter dlq.Publisher) *drain.Drain {
+	inbox := fanout.NewInbox(slog.Default(), client)
+	return drain.New(slog.Default(), store, fanout.NewProcessor(slog.Default(), inbox, deadLetter), time.Second)
+}
+
 var _ = Describe("Drain", func() {
 	It("fans out pending intents and marks them done", func() {
 		store := intent.NewTestStore()
@@ -107,8 +112,8 @@ var _ = Describe("Drain", func() {
 		seedPending(store, payload)
 
 		client := &fakeClient{}
-		d := drain.New(slog.Default(), store, fanout.NewInbox(slog.Default(), client), dlq.Nop{}, time.Second)
-		Expect(d.Once(context.Background())).To(Succeed())
+		d := newDrain(store, client, dlq.Nop{})
+		Expect(d.DrainBatch(context.Background())).To(Succeed())
 		Expect(client.n).To(Equal(1))
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-pending")).To(Equal(intent.StatusCompleted))
 	})
@@ -118,8 +123,8 @@ var _ = Describe("Drain", func() {
 		seedPending(store, pendingPayload())
 
 		client := &fakeClient{err: errors.New("boom")}
-		d := drain.New(slog.Default(), store, fanout.NewInbox(slog.Default(), client), dlq.Nop{}, time.Second)
-		Expect(d.Once(context.Background())).To(Succeed())
+		d := newDrain(store, client, dlq.Nop{})
+		Expect(d.DrainBatch(context.Background())).To(Succeed())
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-pending")).To(Equal(intent.StatusPending))
 	})
 
@@ -129,8 +134,8 @@ var _ = Describe("Drain", func() {
 
 		client := &fakeClient{err: grpcstatus.Error(grpccodes.InvalidArgument, "bad")}
 		dead := &recordingDLQ{}
-		d := drain.New(slog.Default(), store, fanout.NewInbox(slog.Default(), client), dead, time.Second)
-		Expect(d.Once(context.Background())).To(Succeed())
+		d := newDrain(store, client, dead)
+		Expect(d.DrainBatch(context.Background())).To(Succeed())
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-pending")).To(Equal(intent.StatusFailed))
 		Expect(dead.n).To(Equal(1))
 	})

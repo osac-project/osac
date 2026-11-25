@@ -18,7 +18,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/osac-project/osac/osac-notifications/internal/dlq"
 	"github.com/osac-project/osac/osac-notifications/internal/fanout"
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
 )
@@ -27,33 +26,27 @@ const defaultBatch = 100
 
 // Drain finishes pending notification_intent rows after Kafka commit-after-intent.
 type Drain struct {
-	logger   *slog.Logger
-	intents  intent.Intents
-	inbox    *fanout.Inbox
-	dlq      dlq.Publisher
-	batch    int
-	interval time.Duration
+	logger    *slog.Logger
+	intents   intent.Intents
+	processor *fanout.Processor
+	batch     int
+	interval  time.Duration
 }
 
 // New builds a pending-intent drain loop.
-func New(logger *slog.Logger, intents intent.Intents, inbox *fanout.Inbox, deadLetter dlq.Publisher,
-	interval time.Duration) *Drain {
+func New(logger *slog.Logger, intents intent.Intents, processor *fanout.Processor, interval time.Duration) *Drain {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
-	if deadLetter == nil {
-		deadLetter = dlq.Nop{}
-	}
 	return &Drain{
-		logger:   logger,
-		intents:  intents,
-		inbox:    inbox,
-		dlq:      deadLetter,
-		batch:    defaultBatch,
-		interval: interval,
+		logger:    logger,
+		intents:   intents,
+		processor: processor,
+		batch:     defaultBatch,
+		interval:  interval,
 	}
 }
 
@@ -62,7 +55,7 @@ func (d *Drain) Run(ctx context.Context) {
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
 	for {
-		if err := d.Once(ctx); err != nil && ctx.Err() == nil {
+		if err := d.DrainBatch(ctx); err != nil && ctx.Err() == nil {
 			d.logger.ErrorContext(ctx, "Intent drain pass failed", slog.Any("error", err))
 		}
 		select {
@@ -73,69 +66,45 @@ func (d *Drain) Run(ctx context.Context) {
 	}
 }
 
-// Once fans out one batch of pending intents.
-func (d *Drain) Once(ctx context.Context) error {
-	if d == nil || d.intents == nil || d.inbox == nil {
+// DrainBatch claims up to one batch of pending intents and fans each out to inboxes.
+func (d *Drain) DrainBatch(ctx context.Context) error {
+	if d == nil || d.intents == nil || d.processor == nil {
 		return nil
 	}
-	pending, err := d.intents.ListPending(ctx, d.batch)
-	if err != nil {
-		return err
-	}
+	return d.intents.ClaimPending(ctx, d.batch, d.processClaimed)
+}
+
+// processClaimed runs while ClaimPending holds the batch lock.
+func (d *Drain) processClaimed(ctx context.Context, store intent.Intents, pending []intent.Record) error {
 	for _, rec := range pending {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		accepted, err := rec.ToAccepted()
-		if err != nil {
-			d.logger.ErrorContext(ctx, "Corrupt pending intent, marked failed",
-				slog.String("tenant", rec.Tenant),
-				slog.String("source", rec.Source),
-				slog.String("id", rec.ID),
-				slog.Any("error", err),
-			)
-			if failErr := d.fail(ctx, rec, err.Error()); failErr != nil {
-				d.logger.ErrorContext(ctx, "Failed to DLQ/mark bad payload intent",
-					slog.Any("error", failErr),
-				)
-			}
-			continue
-		}
-		if err := d.inbox.FanOut(ctx, accepted); err != nil {
-			if fanout.Permanent(err) {
-				if failErr := d.fail(ctx, rec, err.Error()); failErr != nil {
-					d.logger.ErrorContext(ctx, "Failed to DLQ/mark permanent fan-out failure",
-						slog.String("tenant", rec.Tenant),
-						slog.String("source", rec.Source),
-						slog.String("id", rec.ID),
-						slog.Any("error", failErr),
-					)
-				}
-				continue
-			}
-			d.logger.ErrorContext(ctx, "Drain inbox fan-out failed; will retry",
-				slog.String("tenant", rec.Tenant),
-				slog.String("source", rec.Source),
-				slog.String("id", rec.ID),
-				slog.Any("error", err),
-			)
-			continue
-		}
-		if err := d.intents.MarkStatus(ctx, rec.Tenant, rec.Source, rec.ID, intent.StatusCompleted); err != nil {
-			d.logger.ErrorContext(ctx, "Drain mark-done failed; will retry",
-				slog.String("tenant", rec.Tenant),
-				slog.String("source", rec.Source),
-				slog.String("id", rec.ID),
-				slog.Any("error", err),
-			)
-		}
+		d.processRecord(ctx, store, rec)
 	}
 	return nil
 }
 
-func (d *Drain) fail(ctx context.Context, rec intent.Record, reason string) error {
-	if err := d.dlq.Publish(ctx, rec.Tenant, rec.Payload, reason); err != nil {
-		return err
+func (d *Drain) processRecord(ctx context.Context, store intent.Intents, rec intent.Record) {
+	accepted, err := rec.ToAccepted()
+	if err != nil {
+		d.logger.ErrorContext(ctx, "Corrupt pending intent, marked failed", recLog(rec, err)...)
+		if failErr := d.processor.Fail(ctx, store, rec.Tenant, rec.Source, rec.ID, rec.Payload, err.Error()); failErr != nil {
+			d.logger.ErrorContext(ctx, "Failed to DLQ/mark bad payload intent", recLog(rec, failErr)...)
+		}
+		return
 	}
-	return d.intents.MarkStatus(ctx, rec.Tenant, rec.Source, rec.ID, intent.StatusFailed)
+
+	if err := d.processor.Intent(ctx, store, accepted, rec.Payload); err != nil {
+		d.logger.ErrorContext(ctx, "Failed to DLQ/mark permanent fan-out failure", recLog(rec, err)...)
+	}
+}
+
+func recLog(rec intent.Record, err error) []any {
+	return []any{
+		slog.String("tenant", rec.Tenant),
+		slog.String("source", rec.Source),
+		slog.String("id", rec.ID),
+		slog.Any("error", err),
+	}
 }

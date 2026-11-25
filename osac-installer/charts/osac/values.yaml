@@ -496,6 +496,22 @@ bmf:
     insecureSkipVerify: false
     hostClass: "bcm"
     bmhNamespace: ""
+  nico:
+    enabled: false
+    url: ""
+    org: ""
+    # Optional site scope for machine listing. Machine identifiers are site-local.
+    siteId: ""
+    hostClass: "nico"
+    # Permits a plain http:// nico.url and tokenUrl; local development only.
+    allowInsecureHTTP: false
+    credentials:
+      tokenUrl: ""
+      clientId: ""
+      clientSecret: ""
+    # Labels identifying the machine pool dedicated to OSAC. Required: an empty
+    # selector would let the operator claim any machine visible to the tenant.
+    machinePoolSelector: {}
   secretAPI:
     url: "https://fulfillment-internal-api:8001"
     # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.

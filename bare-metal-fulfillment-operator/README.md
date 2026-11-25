@@ -46,6 +46,35 @@ networkClass: openstack
 - `hostClass` — host management class to use
 - `networkClass` — network class to use
 
+**NICo example:**
+
+```yaml
+name: nico-inventory
+type: nico
+hostClass: nico
+options:
+  nico:
+    url: https://nico-rest-api.nico.svc.cluster.local
+    org: osac
+    # Optional: machine identifiers are site-local.
+    siteId: 60189e9c-7d12-438c-b9ca-6998d9c364b1
+    credentials:
+      tokenUrl: https://keycloak.example.com/realms/nico/protocol/openid-connect/token
+      clientId: osac-nico
+      clientSecret: <client-secret>
+    # Required. Labels naming the machine pool dedicated to OSAC.
+    machinePoolSelector:
+      pool: osac
+```
+
+The NICo backend claims a machine by writing the `BareMetalInstance` UID to the
+machine label `osac.openshift.io/bare-metal-instance-id`. NICo does not enforce
+that label against other consumers, so `machinePoolSelector` must identify a pool
+dedicated to this operator. Host selection filters `BareMetalInstanceType`
+`host_label_selector` entries as follows: `instanceTypeId` maps to the
+provider-side machine filter, `managedBy` and `provisionState` are handled
+client-side, and every other key must match a machine label.
+
 ### Logical port MAC mappings
 
 IP discovery asks the inventory client for an administrator-supplied mapping
@@ -59,6 +88,7 @@ Inventory backends provide these sources:
 | Metal3 | BareMetalHost annotation `osac.openshift.io/interface-macs` | JSON string |
 | BCM | Device `extra_values["osac_interface_macs"]` | JSON object or JSON string |
 | OpenStack | Ironic node `extra["osac_interface_macs"]` | JSON object |
+| NICo | Machine label `osac.openshift.io/interface-macs` | JSON string |
 
 For example, an object mapping is `{"data-0":"52:54:00:16:04:83"}`. For
 string-valued BCM metadata, the equivalent device field is:

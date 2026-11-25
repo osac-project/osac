@@ -77,6 +77,23 @@ bcm:
   hostClass: "bcm"
   bmhNamespace: ""
 
+nico:
+  enabled: false
+  url: ""
+  org: ""
+  # Optional site scope for machine listing. Machine identifiers are site-local.
+  siteId: ""
+  hostClass: "nico"
+  # Permits a plain http:// nico.url and tokenUrl; local development only.
+  allowInsecureHTTP: false
+  credentials:
+    tokenUrl: ""
+    clientId: ""
+    clientSecret: ""
+  # Labels identifying the machine pool dedicated to OSAC. Required: an empty
+  # selector would let the operator claim any machine visible to the tenant.
+  machinePoolSelector: {}
+
 metal3:
   enabled: false
   namespace: ""

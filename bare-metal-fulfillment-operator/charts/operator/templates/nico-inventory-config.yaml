@@ -1,0 +1,65 @@
+{{- if .Values.nico.enabled }}
+{{- if .Values.metal3.enabled }}
+{{- fail "nico.enabled and metal3.enabled are mutually exclusive" }}
+{{- end }}
+{{- if .Values.netbox.enabled }}
+{{- fail "nico.enabled and netbox.enabled are mutually exclusive" }}
+{{- end }}
+{{- if .Values.bcm.enabled }}
+{{- fail "nico.enabled and bcm.enabled are mutually exclusive" }}
+{{- end }}
+{{- if not .Values.nico.url }}
+{{- fail "nico.enabled is true but nico.url is not set" }}
+{{- end }}
+{{- if not .Values.nico.org }}
+{{- fail "nico.enabled is true but nico.org is not set" }}
+{{- end }}
+{{- if not .Values.nico.credentials.tokenUrl }}
+{{- fail "nico.enabled is true but nico.credentials.tokenUrl is not set" }}
+{{- end }}
+{{- if not .Values.nico.credentials.clientId }}
+{{- fail "nico.enabled is true but nico.credentials.clientId is not set" }}
+{{- end }}
+{{- if not .Values.nico.credentials.clientSecret }}
+{{- fail "nico.enabled is true but nico.credentials.clientSecret is not set" }}
+{{- end }}
+{{- if not .Values.nico.machinePoolSelector }}
+{{- fail "nico.enabled is true but nico.machinePoolSelector is empty; the machine pool must be dedicated to OSAC" }}
+{{- end }}
+{{- $nicoURL := lower .Values.nico.url }}
+{{- if not (or (hasPrefix "https://" $nicoURL) (hasPrefix "http://" $nicoURL)) }}
+{{- fail "nico.url must start with http:// or https://" }}
+{{- end }}
+{{- if and (hasPrefix "http://" $nicoURL) (not .Values.nico.allowInsecureHTTP) }}
+{{- fail "nico.url uses HTTP; set nico.allowInsecureHTTP=true to allow HTTP" }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.secrets.inventoryConfig }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  inventory.yaml: |
+    name: nico-inventory
+    type: nico
+    hostClass: {{ .Values.nico.hostClass | quote }}
+    options:
+      nico:
+        url: {{ .Values.nico.url | quote }}
+        org: {{ .Values.nico.org | quote }}
+        {{- if .Values.nico.siteId }}
+        siteId: {{ .Values.nico.siteId | quote }}
+        {{- end }}
+        allowInsecureHTTP: {{ .Values.nico.allowInsecureHTTP }}
+        credentials:
+          tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
+          clientId: {{ .Values.nico.credentials.clientId | quote }}
+          clientSecret: {{ .Values.nico.credentials.clientSecret | quote }}
+        machinePoolSelector:
+          {{- range $key, $value := .Values.nico.machinePoolSelector }}
+          {{ $key }}: {{ $value | quote }}
+          {{- end }}
+{{- end }}

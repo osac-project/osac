@@ -597,7 +597,18 @@ var _ = Describe("Private volumes server", func() {
 				failedTx.EXPECT().Query(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(suiteTx.Query).AnyTimes()
 				failedTx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(suiteTx.QueryRow).AnyTimes()
 				failedTx.EXPECT().ReportError(gomock.Any()).DoAndReturn(suiteTx.ReportError).AnyTimes()
-				failedTx.EXPECT().Savepoint(gomock.Any(), gomock.Any()).Return(lookupErr)
+				// The first savepoint wraps the whole create; its body runs
+				// against the mock so the nested parent-lookup savepoint
+				// fails with lookupErr.
+				savepointCalls := 0
+				failedTx.EXPECT().Savepoint(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(savepointCtx context.Context, fn func(context.Context) error) error {
+						savepointCalls++
+						if savepointCalls == 1 {
+							return fn(savepointCtx)
+						}
+						return lookupErr
+					}).AnyTimes()
 				_, err = server.Create(database.TxIntoContext(ctx, failedTx), privatev1.VolumesCreateRequest_builder{Object: volume}.Build())
 				Expect(status.Code(err)).To(Equal(expectedCode))
 				encoded, encodeErr := proto.Marshal(status.Convert(err).Proto())
@@ -1458,6 +1469,7 @@ var _ = Describe("Private volumes server", func() {
 				st, ok := status.FromError(err)
 				Expect(ok).To(BeTrue())
 				Expect(st.Code()).To(Equal(codes.AlreadyExists))
+				Expect(st.Message()).To(ContainSubstring("spec.size_gib"))
 			})
 
 			It("Create after delete of same name succeeds", func() {
@@ -1471,6 +1483,139 @@ var _ = Describe("Private volumes server", func() {
 				second := createVolumeWithName("reusable-name")
 				Expect(second.GetId()).ToNot(Equal(created.GetId()))
 				Expect(second.GetMetadata().GetName()).To(Equal("reusable-name"))
+			})
+		})
+
+		Describe("Idempotent create", func() {
+			volumeOwner := func(reference string) *privatev1.VolumeOwner {
+				return privatev1.VolumeOwner_builder{
+					Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
+					Reference: reference,
+				}.Build()
+			}
+
+			ownedVolumeRequest := func(name string, sizeGib int64, owner *privatev1.VolumeOwner,
+				mutate func(spec *privatev1.VolumeSpec_builder, metadata *privatev1.Metadata_builder),
+			) *privatev1.VolumesCreateRequest {
+				spec := privatev1.VolumeSpec_builder{
+					StorageTier: "gold",
+					SizeGib:     sizeGib,
+					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					Owner:       owner,
+				}
+				metadata := privatev1.Metadata_builder{Name: name}
+				if mutate != nil {
+					mutate(&spec, &metadata)
+				}
+				return privatev1.VolumesCreateRequest_builder{
+					Object: privatev1.Volume_builder{
+						Metadata: metadata.Build(),
+						Spec:     spec.Build(),
+					}.Build(),
+				}.Build()
+			}
+
+			createOwnedVolume := func(name string, sizeGib int64, owner *privatev1.VolumeOwner) (*privatev1.Volume, error) {
+				response, err := server.Create(ctx, ownedVolumeRequest(name, sizeGib, owner, nil))
+				return response.GetObject(), err
+			}
+
+			listVolumesByName := func(name string) []*privatev1.Volume {
+				response, err := server.List(ctx, privatev1.VolumesListRequest_builder{
+					Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetItems()
+			}
+
+			It("Repeated identical Create returns the existing volume", func() {
+				first, err := createOwnedVolume("ci-idempotent-boot", 100, volumeOwner("ci-record"))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(first.GetId()).ToNot(BeEmpty())
+
+				second, err := createOwnedVolume("ci-idempotent-boot", 100, volumeOwner("ci-record"))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(second.GetId()).To(Equal(first.GetId()))
+				Expect(second.GetSpec().GetOwner().GetReference()).To(Equal("ci-record"))
+				Expect(second.GetStatus().GetState()).To(Equal(first.GetStatus().GetState()))
+
+				Expect(listVolumesByName("ci-idempotent-boot")).To(HaveLen(1))
+			})
+
+			It("Create with same name but different owner fails naming the owner", func() {
+				_, err := createOwnedVolume("ci-owner-conflict", 100, volumeOwner("ci-one"))
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = createOwnedVolume("ci-owner-conflict", 100, volumeOwner("ci-two"))
+				Expect(err).To(HaveOccurred())
+				st, ok := status.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(codes.AlreadyExists))
+				Expect(st.Message()).To(ContainSubstring("spec.owner"))
+			})
+
+			It("Create stores the owner without validating the owner's state", func() {
+				created, err := createOwnedVolume("ci-unchecked-owner", 100, volumeOwner("ci-missing-record"))
+				Expect(err).ToNot(HaveOccurred())
+
+				getResponse, err := server.Get(ctx, privatev1.VolumesGetRequest_builder{
+					Id: created.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				owner := getResponse.GetObject().GetSpec().GetOwner()
+				Expect(owner.GetReference()).To(Equal("ci-missing-record"))
+				Expect(owner.GetType()).To(Equal(privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
+			})
+
+			DescribeTable("rejects a name match with a differing field naming it",
+				func(mutate func(spec *privatev1.VolumeSpec_builder, metadata *privatev1.Metadata_builder), expectedField string) {
+					_, err := createOwnedVolume("ci-field-conflict", 100, volumeOwner("ci-one"))
+					Expect(err).ToNot(HaveOccurred())
+
+					_, err = server.Create(ctx, ownedVolumeRequest("ci-field-conflict", 100, volumeOwner("ci-one"), mutate))
+					Expect(err).To(HaveOccurred())
+					st, ok := status.FromError(err)
+					Expect(ok).To(BeTrue())
+					Expect(st.Code()).To(Equal(codes.AlreadyExists))
+					Expect(st.Message()).To(ContainSubstring(expectedField))
+				},
+				Entry("storage tier", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
+					spec.StorageTier = "silver"
+				}, "spec.storage_tier"),
+				Entry("access mode", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
+					spec.AccessMode = privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_MANY
+				}, "spec.access_mode"),
+				Entry("topology", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
+					spec.Topology = privatev1.VolumeTopology_builder{
+						Segments: map[string]string{"osac.io/node": "worker-1"},
+					}.Build()
+				}, "spec.topology"),
+				Entry("disk image", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
+					spec.DiskImage = privatev1.DiskImageReference_builder{Name: "gold-image"}.Build()
+				}, "spec.disk_image"),
+				Entry("target", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
+					spec.Target = privatev1.VolumeTarget_builder{
+						DiskKey:        "boot",
+						Namespace:      "vm-ns",
+						DataVolumeName: "dv-boot",
+					}.Build()
+				}, "spec.target"),
+				Entry("project", func(_ *privatev1.VolumeSpec_builder, metadata *privatev1.Metadata_builder) {
+					metadata.Project = "other-project"
+				}, "metadata.project"))
+
+			It("Dry-run Create does not adopt an existing volume", func() {
+				first, err := createOwnedVolume("ci-dry-run-adopt", 100, volumeOwner("ci-record"))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(first.GetId()).ToNot(BeEmpty())
+
+				dryRun, err := server.Create(dryRunCtx(), ownedVolumeRequest("ci-dry-run-adopt", 100, volumeOwner("ci-record"), nil))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(dryRun.GetObject().GetId()).To(BeEmpty())
+
+				adopted, err := createOwnedVolume("ci-dry-run-adopt", 100, volumeOwner("ci-record"))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(adopted.GetId()).To(Equal(first.GetId()))
 			})
 		})
 

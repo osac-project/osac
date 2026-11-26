@@ -310,10 +310,14 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		tenant := createResponse.GetObject()
 
 		// Try to delete the tenant, and verify that it succeeds:
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: tenant.GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(tenant.GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		// Verify that the tenant still exists, but with the deletion timestamp set:
 		getResponse, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
@@ -353,10 +357,14 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Try to delete the tenant, and verify that it succeeds:
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: createResp.Object.Id,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(createResp.Object.Id))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 	})
 
 	It("archives a tenant only after both cleanup barriers are removed and rejects stale locked updates", func() {
@@ -676,10 +684,14 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		}
 
 		// Delete the tenant:
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: tenant.GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(tenant.GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 	})
 
 	Describe("External billing id", func() {
@@ -945,10 +957,14 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Accept the tenant deletion:
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: tenantID,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(tenantID))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		// The unsent warnings are gone with the accepted delete:
 		var outboxCount int
@@ -1141,10 +1157,14 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: createResponse.GetObject().GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		_, err = secretsDao.Get().SetId("tenant-bg-secret").Do(ctx)
 		Expect(err).To(HaveOccurred())
@@ -1201,10 +1221,14 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		_, err = secretsDao.Delete().SetId("predeleted-bg-secret").Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleteResponse, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: createResponse.GetObject().GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		getResponse, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
 			Id: createResponse.GetObject().GetId(),

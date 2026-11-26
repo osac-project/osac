@@ -620,10 +620,14 @@ var _ = Describe("Private disk images server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.DiskImagesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.DiskImagesDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{
 				Id: object.GetId(),

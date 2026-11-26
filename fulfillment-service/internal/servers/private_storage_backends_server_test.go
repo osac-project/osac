@@ -479,10 +479,14 @@ var _ = Describe("Private storage backends server", func() {
 		It("Delete removes the object", func() {
 			created := createStorageBackend()
 
-			_, err := server.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
 				Id: created.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{
 				Id: created.GetId(),
@@ -664,10 +668,14 @@ var _ = Describe("Private storage backends server", func() {
 			It("Create after delete of same name succeeds", func() {
 				created := createStorageBackendWithName("reusable-name")
 
-				_, err := server.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
+				deleteResponse, err := server.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
 					Id: created.GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				deleted := deleteResponse.GetObject()
+				Expect(deleted).ToNot(BeNil())
+				Expect(deleted.GetId()).To(Equal(created.GetId()))
+				Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 				second := createStorageBackendWithName("reusable-name")
 				Expect(second.GetId()).ToNot(Equal(created.GetId()))

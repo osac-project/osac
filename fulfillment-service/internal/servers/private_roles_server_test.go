@@ -410,10 +410,14 @@ var _ = Describe("Private roles server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = rolesServer.Delete(ctx, privatev1.RolesDeleteRequest_builder{
+			deleteResponse, err := rolesServer.Delete(ctx, privatev1.RolesDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Signals a role", func() {

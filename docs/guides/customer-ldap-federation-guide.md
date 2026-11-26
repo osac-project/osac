@@ -295,25 +295,16 @@ administrator manages their own identity providers via the OSAC API.
 
 ### Create the Tenant
 
-> **Note:** A dedicated `osac create tenant` subcommand is planned. In the
-> meantime, use the generic `osac create -f` with a YAML file.
-
-Create a file `tenant.yaml`:
-
-```yaml
-"@type": type.googleapis.com/osac.public.v1.Tenant
-metadata:
-  name: acme-corp
-spec:
-  domains:
-    - acme-corp.example.com
-```
-
-Then create the tenant:
+Use `osac login --private` with existing platform administrator credentials,
+then create the tenant with the dedicated command:
 
 ```bash
-osac create -f tenant.yaml
+osac create tenant acme-corp --domain acme-corp.example.com
 ```
+
+To create a tenant with multiple e-mail domains, repeat `--domain`.
+
+The `osac create -f` option is also available if you prefer to use a manifest.
 
 After the tenant is created, provide the tenant administrator with
 break-glass credentials. The tenant administrator then registers their

@@ -25,9 +25,10 @@ import (
 
 // Processor fans out accepted intents and handles permanent vs transient failures.
 type Processor struct {
-	logger *slog.Logger
-	inbox  *Inbox
-	dlq    dlq.Publisher
+	logger  *slog.Logger
+	inbox   *Inbox
+	matcher SubscriptionMatcher
+	dlq     dlq.Publisher
 }
 
 // NewProcessor builds a Processor.
@@ -41,13 +42,22 @@ func NewProcessor(logger *slog.Logger, inbox *Inbox, deadLetter dlq.Publisher) *
 	return &Processor{logger: logger, inbox: inbox, dlq: deadLetter}
 }
 
+// WithMatcher attaches optional subscription matching after inbox fan-out.
+func (p *Processor) WithMatcher(matcher SubscriptionMatcher) *Processor {
+	if p != nil {
+		p.matcher = matcher
+	}
+	return p
+}
+
 // Intent fans out accepted. On permanent fail it DLQs and MarkFailed (returning that
 // error). On transient fail it logs and returns nil (leave pending). On success it
 // MarkCompleted (logs mark errors, returns nil).
 func (p *Processor) Intent(ctx context.Context, store intent.Intents, accepted *cevent.Accepted, payload []byte) error {
-	if err := p.inbox.FanOut(ctx, accepted); err != nil {
+	dispatcher := NewDispatcher(p.inbox, p.matcher)
+	if err := dispatcher.FanOut(ctx, accepted); err != nil {
 		if Permanent(err) {
-			p.logger.ErrorContext(ctx, "Permanent inbox fan-out failure; writing DLQ and marking failed",
+			p.logger.ErrorContext(ctx, "Permanent fan-out failure; writing DLQ and marking failed",
 				slog.String("tenant", accepted.Tenant),
 				slog.String("source", accepted.Source),
 				slog.String("id", accepted.ID),
@@ -55,7 +65,7 @@ func (p *Processor) Intent(ctx context.Context, store intent.Intents, accepted *
 			)
 			return p.Fail(ctx, store, accepted.Tenant, accepted.Source, accepted.ID, payload, err.Error())
 		}
-		p.logger.ErrorContext(ctx, "Inbox fan-out failed; leaving intent pending",
+		p.logger.ErrorContext(ctx, "Fan-out failed; leaving intent pending",
 			slog.String("tenant", accepted.Tenant),
 			slog.String("source", accepted.Source),
 			slog.String("id", accepted.ID),

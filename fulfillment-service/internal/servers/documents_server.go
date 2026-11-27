@@ -99,50 +99,16 @@ func (b *DocumentsServerBuilder) Build() (*DocumentsServer, error) {
 	}, nil
 }
 
+// Public reads stay disabled until owner-based authorization is implemented.
+
 func (s *DocumentsServer) List(ctx context.Context,
 	request *publicv1.DocumentsListRequest) (*publicv1.DocumentsListResponse, error) {
-	privateRequest := &privatev1.DocumentsListRequest{}
-	privateRequest.SetOffset(request.GetOffset())
-	if request.HasLimit() {
-		privateRequest.SetLimit(request.GetLimit())
-	}
-	privateRequest.SetFilter(request.GetFilter())
-	privateRequest.SetOrder(request.GetOrder())
-
-	privateResponse, err := s.delegate.List(ctx, privateRequest)
-	if err != nil {
-		return nil, err
-	}
-
-	items := make([]*publicv1.Document, len(privateResponse.GetItems()))
-	for i, item := range privateResponse.GetItems() {
-		items[i] = &publicv1.Document{}
-		if err := s.outMapper.Copy(ctx, item, items[i]); err != nil {
-			return nil, grpcstatus.Error(grpccodes.Internal, "failed to process documents")
-		}
-	}
-
-	return publicv1.DocumentsListResponse_builder{
-		Size:  privateResponse.GetSize(),
-		Total: privateResponse.GetTotal(),
-		Items: items,
-	}.Build(), nil
+	return nil, grpcstatus.Error(grpccodes.Unimplemented,
+		"public documents reads are disabled until owner-based authorization is implemented")
 }
 
 func (s *DocumentsServer) Get(ctx context.Context,
 	request *publicv1.DocumentsGetRequest) (*publicv1.DocumentsGetResponse, error) {
-	privateRequest := &privatev1.DocumentsGetRequest{}
-	privateRequest.SetId(request.GetId())
-
-	privateResponse, err := s.delegate.Get(ctx, privateRequest)
-	if err != nil {
-		return nil, err
-	}
-
-	item := &publicv1.Document{}
-	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), item); err != nil {
-		return nil, grpcstatus.Error(grpccodes.Internal, "failed to process document")
-	}
-
-	return publicv1.DocumentsGetResponse_builder{Object: item}.Build(), nil
+	return nil, grpcstatus.Error(grpccodes.Unimplemented,
+		"public documents reads are disabled until owner-based authorization is implemented")
 }

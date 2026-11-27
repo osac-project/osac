@@ -54,9 +54,8 @@ var _ = Describe("Documents server", func() {
 		fallback := "en-US"
 		return privatev1.Document_builder{
 			Metadata: privatev1.Metadata_builder{
-				Name:        "guide",
-				Tenant:      testTenant,
-				Description: ptr("document-id"),
+				Name:   "guide",
+				Tenant: testTenant,
 			}.Build(),
 			Spec: privatev1.DocumentSpec_builder{
 				Owner: privatev1.DocumentOwner_builder{
@@ -83,7 +82,6 @@ var _ = Describe("Documents server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		created := createResponse.GetObject()
 		Expect(created.GetId()).ToNot(BeEmpty())
-		Expect(created.GetMetadata().GetDescription()).To(Equal("document-id"))
 		Expect(created.GetSpec().GetFallback()).To(Equal("en-US"))
 		Expect(created.GetSpec().GetVariants()["en-US"].GetTitle()).To(Equal("Guide"))
 
@@ -121,24 +119,25 @@ var _ = Describe("Documents server", func() {
 		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
 	})
 
-	It("supports public List and Get", func() {
+	It("keeps public List and Get disabled until owner-based authorization is implemented", func() {
 		createResponse, err := privateServer.Create(ctx, privatev1.DocumentsCreateRequest_builder{
 			Object: newDocument("Guide"),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		created := createResponse.GetObject()
 
-		getResponse, err := publicServer.Get(ctx, publicv1.DocumentsGetRequest_builder{
+		_, err = publicServer.Get(ctx, publicv1.DocumentsGetRequest_builder{
 			Id: created.GetId(),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(getResponse.GetObject().GetSpec().GetVariants()["en-US"].GetTitle()).To(Equal("Guide"))
+		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
+		Expect(err.Error()).To(ContainSubstring(
+			"public documents reads are disabled until owner-based authorization is implemented"))
 
-		listResponse, err := publicServer.List(ctx, publicv1.DocumentsListRequest_builder{
+		_, err = publicServer.List(ctx, publicv1.DocumentsListRequest_builder{
 			Filter: ptr("this.metadata.name == 'guide'"),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(listResponse.GetItems()).To(HaveLen(1))
-		Expect(listResponse.GetItems()[0].GetId()).To(Equal(created.GetId()))
+		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
+		Expect(err.Error()).To(ContainSubstring(
+			"public documents reads are disabled until owner-based authorization is implemented"))
 	})
 })

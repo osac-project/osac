@@ -55,6 +55,7 @@ import (
 	itesting "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 func TestRegisterServers(t *testing.T) {
@@ -234,7 +235,8 @@ type filterOracleCase struct {
 // afterward in run() — a targeted filter-oracle regression test for Users (covering the private-only
 // UserStatus.keycloak_user_id field) is added separately in users_server_test.go as part of this same fix.
 var resourcesExcludedFromDiscovery = map[string]bool{
-	"User": true,
+	"User":     true,
+	"Document": true,
 }
 
 // discoverFilterOracleCases walks the public/private proto registries, pairs every public/private message by
@@ -453,6 +455,26 @@ func dedupeByResource(cases []filterOracleCase) []filterOracleCase {
 	}
 	return result
 }
+
+var _ = Describe("Documents public reads", func() {
+	It("returns Unimplemented until owner-based authorization is implemented", func(ctx context.Context) {
+		err := conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/List",
+			&publicv1.DocumentsListRequest{},
+			&publicv1.DocumentsListResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+
+		err = conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/Get",
+			&publicv1.DocumentsGetRequest{},
+			&publicv1.DocumentsGetResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+	})
+})
 
 // registerWithFlags creates a gRPC server, registers resource servers with the given service flags,
 // and returns the registered service names via GetServiceInfo.

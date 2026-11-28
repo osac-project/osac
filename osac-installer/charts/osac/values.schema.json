@@ -238,23 +238,9 @@
         },
         "instanceId": {
           "type": "string",
-          "description": "Run ID that names every shared-service object this deployment creates, so two deployments sharing one outer cluster cannot collide: the database prefix, the KafkaUser names, the consumer-group prefix (<id>.system.) and the metering heartbeat/DLQ topic prefixes (<id>.metering.heartbeat. and <id>.metering.dlq.). Empty means exactly the single-instance behavior of today. Lowercase letters, digits and inner hyphens, alphanumeric at both ends, at most 12 characters: the ID becomes a PostgreSQL identifier, which cannot start or end with a hyphen.",
+          "description": "Run id for deployments that share one outer cluster: it keeps their databases, Kafka consumer groups, metering users and topics, AAP organization and tenant StorageClasses apart",
           "default": "",
-          "anyOf": [
-            {
-              "enum": [""]
-            },
-            {
-              "allOf": [
-                {
-                  "maxLength": 12
-                },
-                {
-                  "pattern": "^[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?$"
-                }
-              ]
-            }
-          ]
+          "pattern": "^[a-z0-9]{0,12}$"
         },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
@@ -896,7 +882,7 @@
         },
         "variant": {
           "type": "string",
-          "description": "Deployment variant: openshift renders OpenShift Routes, kind renders Gateway API TLSRoutes, vcluster renders neither (the CI run setup publishes the run's routes in the outer cluster)",
+          "description": "Deployment variant: openshift renders Routes, kind TLSRoutes, vcluster neither (the run setup publishes the routes)",
           "enum": [
             "openshift",
             "kind",
@@ -1161,26 +1147,6 @@
             "connection": {
               "type": "array",
               "description": "Kafka connection volume sources (secret or configMap references). Each item maps keys to Kafka properties named brokers, user, and password."
-            },
-            "consumerGroupPrefix": {
-              "type": "string",
-              "description": "Prefix of the Kafka consumer groups the fulfillment gRPC server's grouped event watches join. Include the trailing dot. Empty uses osac.system. The umbrella chart's global.instanceId, when set, overrides this value with <instance id>.system.",
-              "default": "osac.system.",
-              "anyOf": [
-                {
-                  "enum": [""]
-                },
-                {
-                  "allOf": [
-                    {
-                      "maxLength": 249
-                    },
-                    {
-                      "pattern": "^[A-Za-z0-9._-]*\\.$"
-                    }
-                  ]
-                }
-              ]
             }
           },
           "additionalProperties": false
@@ -1243,42 +1209,8 @@
       "properties": {
         "controllerUrl": {
           "type": "string",
-          "description": "Base URL of the AAP controller API without a path suffix; callers append their own API paths (for example /api/controller/v2/...). Required when the AAP instance is disabled.",
+          "description": "Base URL of an external AAP, used when aap.aap.instance.enabled is false",
           "default": ""
-        },
-        "caBundleConfigMap": {
-          "type": "string",
-          "description": "ConfigMap holding the CA bundle that trusts the external AAP's HTTPS certificate, read when the AAP instance is disabled",
-          "default": "ca-bundle"
-        },
-        "vcluster": {
-          "type": "object",
-          "description": "Vcluster settings for runs whose AAP job pods must be created inside their own vcluster instead of the outer cluster (shared-infrastructure E2E). Empty leaves every vcluster wiring out of the render; a half-set pair fails the render naming what is missing.",
-          "properties": {
-            "apiServerUrl": {
-              "type": "string",
-              "description": "Base URL of the vcluster API as the AAP controller reaches it (a TLS SAN the vcluster carries, for example https://pr2100v1.vc-pr2100v1.svc.cluster.local). Must be an http(s) URL without a path; required together with tokenSecret when either is set.",
-              "default": ""
-            },
-            "tokenSecret": {
-              "type": "object",
-              "description": "Secret, in the release namespace, holding the vcluster service-account token the AAP controller presents as the bearer token when creating job pods",
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "description": "Name of the Secret holding the vcluster token",
-                  "default": ""
-                },
-                "key": {
-                  "type": "string",
-                  "description": "Key of the vcluster token in that Secret",
-                  "default": ""
-                }
-              },
-              "additionalProperties": false
-            }
-          },
-          "additionalProperties": false
         },
         "aap": {
           "type": "object",
@@ -1409,23 +1341,6 @@
               "default": 3,
               "minimum": 1
             },
-            "adminPasswordSecret": {
-              "type": "object",
-              "description": "Admin credentials of an external AAP (aap.aap.instance.enabled=false)",
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "description": "Secret holding the external AAP admin password",
-                  "minLength": 1
-                },
-                "key": {
-                  "type": "string",
-                  "description": "Key of the admin password in that Secret",
-                  "minLength": 1
-                }
-              },
-              "additionalProperties": false
-            },
             "gateway": {
               "type": "object",
               "properties": {
@@ -1445,19 +1360,6 @@
                 }
               },
               "additionalProperties": false
-            }
-          },
-          "additionalProperties": false
-        },
-        "hooks": {
-          "type": "object",
-          "description": "Timeouts for the post-install hook Jobs",
-          "properties": {
-            "publishPollTimeout": {
-              "type": "integer",
-              "description": "Seconds the publish-templates hook polls the AAP job before failing. Raising this above the hook Job's activeDeadlineSeconds (1300) has no effect, because Kubernetes stops the pod first.",
-              "default": 600,
-              "minimum": 1
             }
           },
           "additionalProperties": false
@@ -1514,7 +1416,12 @@
             "schedulesEnabled": {
               "type": "boolean",
               "default": true,
-              "description": "Create the recurring AAP schedules (project sync, config-as-code, publish-templates); short-lived CI runs disable them to avoid AAP load and leftover schedules"
+              "description": "Create the recurring AAP schedules; short-lived CI runs set false"
+            },
+            "jobCredential": {
+              "type": "string",
+              "default": "",
+              "description": "Pre-created AAP credential the container groups launch job pods with, in the release namespace"
             },
             "manifest": {
               "type": "object",
@@ -1649,16 +1556,7 @@
                     },
                     "CI_GUEST_INGRESS_IP_RANGE": {
                       "type": "string",
-                      "description": "Provider-reserved IPv4 range for CaaS guest ingress VIPs, written as <first>-<last> with full addresses, for example 10.10.0.240-10.10.0.243. The create-hosted-cluster job reserves one address per ClusterOrder from it and holds the claim until teardown, so the CI fabric must route the whole range to guest workers. Required with CaaS; empty leaves it unset and the job fails with guidance.",
-                      "default": "",
-                      "anyOf": [
-                        {
-                          "enum": [""]
-                        },
-                        {
-                          "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])-((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"
-                        }
-                      ]
+                      "description": "IPv4 range <first>-<last> reserved for CaaS guest ingress VIPs"
                     },
                     "HOSTED_CLUSTER_BASE_DOMAIN": {
                       "type": "string",
@@ -2005,16 +1903,6 @@
       "type": "object",
       "description": "OSAC Metering Service configuration",
       "properties": {
-        "variant": {
-          "type": "string",
-          "description": "Deployment variant, like service.variant: the echo adapter's OpenShift Route renders only with openshift",
-          "enum": [
-            "openshift",
-            "kind",
-            "vcluster"
-          ],
-          "default": "openshift"
-        },
         "image": {
           "type": "object",
           "properties": {
@@ -2055,46 +1943,6 @@
               "description": "How long the topics keep records, in milliseconds; -1 keeps them indefinitely. The retention is the recovery window, because metering rebuilds its database from the topics",
               "pattern": "^(-1|[1-9][0-9]*)$",
               "default": "-1"
-            },
-            "heartbeatPrefix": {
-              "type": "string",
-              "description": "Prefix prepended to the tenant name to form its heartbeat topic. Include the trailing dot. Empty uses osac.metering.heartbeat. The umbrella chart's global.instanceId, when set, overrides this value with <instance id>.metering.heartbeat. A tenant name is at most 63 characters and a Kafka topic name is at most 249, so this prefix is at most 186 characters.",
-              "default": "osac.metering.heartbeat.",
-              "anyOf": [
-                {
-                  "enum": [""]
-                },
-                {
-                  "allOf": [
-                    {
-                      "maxLength": 186
-                    },
-                    {
-                      "pattern": "^[A-Za-z0-9._-]*\\.$"
-                    }
-                  ]
-                }
-              ]
-            },
-            "deadLetterPrefix": {
-              "type": "string",
-              "description": "Prefix prepended to the tenant name to form its dead-letter topic. Include the trailing dot. Empty uses osac.metering.dlq. The umbrella chart's global.instanceId, when set, overrides this value with <instance id>.metering.dlq. A tenant name is at most 63 characters and a Kafka topic name is at most 249, so this prefix is at most 186 characters.",
-              "default": "osac.metering.dlq.",
-              "anyOf": [
-                {
-                  "enum": [""]
-                },
-                {
-                  "allOf": [
-                    {
-                      "maxLength": 186
-                    },
-                    {
-                      "pattern": "^[A-Za-z0-9._-]*\\.$"
-                    }
-                  ]
-                }
-              ]
             }
           },
           "additionalProperties": false
@@ -2206,14 +2054,7 @@
         },
         "kafka": {
           "type": "object",
-          "description": "Kafka connection for metering events (subchart default)",
-          "properties": {
-            "strimziResources": {
-              "type": "boolean",
-              "description": "Create the metering Strimzi KafkaUsers and KafkaTopics for the in-cluster Kafka; set false with an external Kafka cluster (kafka.enabled=false)",
-              "default": true
-            }
-          }
+          "description": "Kafka connection for metering events (subchart default)"
         },
         "certs": {
           "type": "object",
@@ -2430,6 +2271,11 @@
               "type": "string",
               "description": "AAP controller API URL used by the BMF operator for provisioning callbacks"
             },
+            "aapTemplatePrefix": {
+              "type": "string",
+              "description": "Prefix of the AAP job templates the BMF operator launches (default osac)",
+              "default": ""
+            },
             "aapInsecureSkipVerify": {
               "type": "string",
               "description": "Skip TLS certificate verification for AAP API calls (set to 'true' for self-signed certs)",
@@ -2447,11 +2293,6 @@
             "aapTokenSecretKey": {
               "type": "string",
               "description": "Key within the AAP token Secret"
-            },
-            "aapTemplatePrefix": {
-              "type": "string",
-              "description": "Prefix of the AAP job template names the BMF operator launches (<prefix>-create-bare-metal-pool, ...). Empty keeps the operator's 'osac' default; shared-AAP installs set it to their instance ID, like operator.aap.templatePrefix.",
-              "default": ""
             }
           },
           "additionalProperties": false
@@ -2515,7 +2356,7 @@
             },
             "credentialsSecret": {
               "type": "string",
-              "description": "Secret holding the BMF operator's Keycloak client credentials (keys client-id and client-secret) for the Fulfillment Service; keep aligned with operator.fulfillment.credentials.secretName.",
+              "description": "Secret with the client-id and client-secret the BMF operator authenticates with",
               "default": "fulfillment-controller-credentials"
             },
             "caBundle": {
@@ -2609,17 +2450,15 @@
         },
         "remoteClusterKubeconfig": {
           "type": "string",
-          "description": "File path for the remote cluster kubeconfig that holds the BareMetalHosts. Set together with remoteClusterKubeconfigSecretName.",
-          "default": ""
+          "description": "Path of the mounted remote-cluster kubeconfig the BMF operator manages BareMetalHosts with"
         },
         "remoteClusterKubeconfigSecretName": {
           "type": "string",
-          "description": "Secret containing the remote cluster kubeconfig.",
-          "default": ""
+          "description": "Secret holding the remote-cluster kubeconfig"
         },
         "remoteClusterKubeconfigSecretKey": {
           "type": "string",
-          "description": "Secret key containing the remote cluster kubeconfig.",
+          "description": "Key of the kubeconfig in that Secret",
           "default": "kubeconfig"
         },
         "fullnameOverride": {
@@ -2663,16 +2502,6 @@
             "minLength": 1
           },
           "default": {}
-        },
-        "skipChecks": {
-          "type": "array",
-          "description": "Check ids to skip without reasons, for automation. Each is reported as skipped with a fixed reason. An id that matches no check fails the install.",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
-          },
-          "uniqueItems": true,
-          "default": []
         }
       },
       "additionalProperties": false

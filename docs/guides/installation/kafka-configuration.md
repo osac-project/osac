@@ -302,11 +302,9 @@ resources and fetches passwords from Secrets in the Kafka namespace. It
 requires Strimzi and the target Kafka cluster's User and Topic Operators
 in the same Kubernetes cluster as OSAC. Setting the platform's
 `kafka.enabled: false` does **not** suppress those metering resources;
-set `metering.kafka.strimziResources: false` as well, and create the
-metering user and its password Secret yourself. The chart still fetches
-that Secret from the Kafka namespace through the local API, so a broker
-in another Kubernetes cluster remains unsupported: there is no
-values-only path for independent external metering credentials.
+`metering.kafka.strimziResources: false` does, and then the metering users,
+their password Secrets in the Kafka namespace and the topics must exist
+already.
 
 For the Strimzi cluster in this example, merge these additional values:
 

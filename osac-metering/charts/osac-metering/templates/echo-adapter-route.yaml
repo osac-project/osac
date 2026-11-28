@@ -1,7 +1,4 @@
-{{- /* The echo adapter's ingress. OpenShift Route only: kind and vcluster
-     have no Route API, and their ingress (or the CI run setup) exposes the
-     Service by other means. */}}
-{{- if and .Values.echoAdapter.enabled (eq .Values.variant "openshift") }}
+{{- if and .Values.echoAdapter.enabled (.Capabilities.APIVersions.Has "route.openshift.io/v1") }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:

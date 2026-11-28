@@ -97,10 +97,7 @@ func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.Clu
 		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
 	}
 
-	// The remote-mode InfraEnv and pull secret carry no owner reference, so the
-	// provider cluster's garbage collector never removes them. Delete them here,
-	// after the workers and their Agents are gone, and hold the finalizer until
-	// their absence is confirmed.
+	// After the workers and Agents, delete the remote InfraEnv and pull secret.
 	gone, err := r.deleteRemoteInfraEnv(ctx, co)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("deleting remote infrastructure: %w", err)
@@ -191,7 +188,8 @@ func isDetachedKnownUnbound(agent *unstructured.Unstructured, state string) bool
 	return !boundToMachine
 }
 
-func (r *Reconciler) checkUnbindingTimeout(co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus,
+func (r *Reconciler) checkUnbindingTimeout(
+	co *v1alpha1.ClusterOrder, w *v1alpha1.WorkerStatus,
 	agent *unstructured.Unstructured, now time.Time,
 ) {
 	if w.LastFailureTime == nil || now.Sub(w.LastFailureTime.Time) <= agentUnbindingTimeout {
@@ -204,16 +202,10 @@ func (r *Reconciler) checkUnbindingTimeout(co *v1alpha1.ClusterOrder, w *v1alpha
 }
 
 // deleteRemoteInfraEnv deletes the provider-cluster InfraEnv and its pull secret
-// for this ClusterOrder. Remote-mode objects carry no owner reference (see
-// setInfrastructureOwnership), so the worker finalizer is the only thing that
-// removes them. Local mode is a no-op: the controller reference lets the local
-// garbage collector delete them with the order.
-//
-// A Delete request is pending, never completion: absence is confirmed with an
-// uncached read and the caller requeues until both objects are gone. Deletion is
-// idempotent (an absent object is confirmation), identity-checked (a same-name
-// object without this order's markers is an error, never deleted) and UID-guarded
-// so a replacement created between observation and deletion survives.
+// for this ClusterOrder: remote-mode objects carry no owner reference (see
+// setInfrastructureOwnership), so no garbage collector removes them. It reports
+// true once an uncached read confirms both are gone; a same-name object without
+// this order's markers is an error, never deleted. Local mode is a no-op.
 func (r *Reconciler) deleteRemoteInfraEnv(ctx context.Context, co *v1alpha1.ClusterOrder) (bool, error) {
 	if !r.remoteInfrastructure() {
 		return true, nil

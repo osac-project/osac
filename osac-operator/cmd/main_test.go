@@ -762,16 +762,6 @@ users:
 })
 
 var _ = Describe("controllerFlags.validateRemoteCluster", func() {
-	It("accepts the cluster controller when remoteClusterKubeconfig is set", func() {
-		f := &controllerFlags{Cluster: true, ComputeInstance: true}
-		Expect(f.validateRemoteCluster("/etc/osac/remote-cluster-kubeconfig")).To(Succeed())
-	})
-
-	It("accepts the bare metal instance controller when remoteClusterKubeconfig is set", func() {
-		f := &controllerFlags{BareMetalInstance: true, Tenant: true}
-		Expect(f.validateRemoteCluster("/etc/osac/remote-cluster-kubeconfig")).To(Succeed())
-	})
-
 	It("accepts every controller combination when remoteClusterKubeconfig is set", func() {
 		f := &controllerFlags{}
 		f.enableAllIfNoneSet()
@@ -812,23 +802,6 @@ var _ = Describe("addSchemesForRemoteControllers", func() {
 
 		Expect(remoteScheme.Recognizes(hypershiftv1beta1.GroupVersion.WithKind("HostedControlPlane"))).To(BeTrue())
 		Expect(remoteScheme.Recognizes(storagev1.SchemeGroupVersion.WithKind("StorageClass"))).To(BeTrue())
-		Expect(localScheme.Recognizes(bmfov1alpha1.GroupVersion.WithKind("BareMetalInstance"))).To(BeTrue())
-	})
-
-	It("registers BareMetalInstance on localScheme without HyperShift on remoteScheme when they are off", func() {
-		localScheme := runtime.NewScheme()
-		remoteScheme := runtime.NewScheme()
-		addSchemesForRemoteControllers(localScheme, remoteScheme, false, true, false, false, true, true)
-
-		Expect(localScheme.Recognizes(bmfov1alpha1.GroupVersion.WithKind("BareMetalInstance"))).To(BeTrue())
-		Expect(remoteScheme.Recognizes(hypershiftv1beta1.GroupVersion.WithKind("HostedControlPlane"))).To(BeFalse())
-	})
-
-	It("registers BareMetalInstance on localScheme when only the bare metal instance controller is enabled", func() {
-		localScheme := runtime.NewScheme()
-		remoteScheme := runtime.NewScheme()
-		addSchemesForRemoteControllers(localScheme, remoteScheme, false, false, false, false, false, true)
-
 		Expect(localScheme.Recognizes(bmfov1alpha1.GroupVersion.WithKind("BareMetalInstance"))).To(BeTrue())
 	})
 

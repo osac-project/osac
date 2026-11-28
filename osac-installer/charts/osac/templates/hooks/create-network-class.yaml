@@ -1,9 +1,5 @@
 {{- if .Values.service.enabled }}
-{{/* The installer's NetworkClass step (files/network-class-step.py).
-     Weight 6/7: every tenant needs the default NetworkClass, and the step
-     needs neither AAP nor its templates. It runs before the AAP hooks
-     (weights 8 through 20) so a slow or aborted AAP stage cannot leave an
-     installation whose tenants wait forever for default networking. */}}
+{{/* The installer's NetworkClass step (files/network-class-step.py). */}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,7 +9,7 @@ metadata:
     {{- include "osac.labels" . | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "6"
+    "helm.sh/hook-weight": "24"
     "helm.sh/hook-delete-policy": before-hook-creation
 data:
   network-class-step.py: |
@@ -28,7 +24,7 @@ metadata:
     {{- include "osac.labels" . | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "7"
+    "helm.sh/hook-weight": "25"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
     "helm.sh/hook-output-log-policy": hook-failed
 spec:
@@ -43,7 +39,7 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
-        {{- if and (not (.Capabilities.APIVersions.Has "security.openshift.io/v1")) (ne .Values.service.variant "vcluster") }}
+        {{- if not (.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
         runAsUser: 1000
         fsGroup: 1000
         {{- end }}

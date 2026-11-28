@@ -3,7 +3,7 @@ kind: Pod
 metadata:
   labels:
     ansible_job: ''
-{% if vcluster_api_url %}
+{% if aap_job_credential | default('') %}
   namespace: {{ current_namespace }}
 {% endif %}
 spec:
@@ -71,7 +71,7 @@ spec:
         - name: OSAC_REMOTE_CLUSTER_KUBECONFIG
           value: /etc/osac/remote-cluster-kubeconfig
 {% endif %}
-{% if osac_instance_id %}
+{% if osac_instance_id | default('') %}
         - name: OSAC_INSTANCE_ID
           value: {{ osac_instance_id }}
 {% endif %}
@@ -95,9 +95,6 @@ spec:
                     fieldPath: metadata.namespace
           - configMap:
               name: openshift-service-ca.crt
-              # Optional: a vcluster has no OpenShift service CA ConfigMap;
-              # on OpenShift it always exists, so optional changes nothing.
-              optional: true
               items:
                 - key: service-ca.crt
                   path: service-ca.crt

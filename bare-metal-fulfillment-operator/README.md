@@ -118,9 +118,7 @@ The following environment variables can be used to configure controller behavior
 
 #### Remote Cluster
 
-- **`OSAC_REMOTE_CLUSTER_KUBECONFIG`** — Path to a kubeconfig for the cluster that holds the BareMetalHosts and their BMC credential Secrets (the outer cluster in a vcluster install). Optional; unset by default.
-
-When set, the manager keeps reconciling `BareMetalPool` and `BareMetalInstance` resources on the local cluster, while every BareMetalHost read and write — inventory allocation, power management, and the BMC credential Secrets — resolves through that kubeconfig. When unset, all clients resolve through the local cluster. The kubeconfig is read once at startup; rotating it requires a pod restart.
+- **`OSAC_REMOTE_CLUSTER_KUBECONFIG`** — Path to a kubeconfig for the cluster that holds the BareMetalHosts and their BMC credential Secrets. Optional; when unset they are on the local cluster. `BareMetalPool` and `BareMetalInstance` resources always stay local.
 
 #### AAP Provisioning Provider
 

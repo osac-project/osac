@@ -28,10 +28,7 @@ type Config struct {
 	Type    string         `json:"type"`
 	Options map[string]any `json:"options"`
 
-	// RESTConfig overrides the Kubernetes config for backends that reach
-	// Kubernetes (metal3): the outer cluster's config in remote mode, nil in
-	// local mode. The operator's startup sets it; the config file never
-	// carries it, and the json tag keeps that contract unchanged.
+	// RESTConfig is the cluster the metal3 backend manages, when not this one.
 	RESTConfig *rest.Config `json:"-"`
 }
 

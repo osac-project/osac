@@ -229,10 +229,7 @@ func (f *controllerFlags) validate() error {
 	return nil
 }
 
-// validateRemoteCluster rejects whitespace-only kubeconfig paths before
-// trimming. The cluster and bare-metal-instance controllers are supported in
-// remote mode: their hub objects stay local and their infrastructure is
-// managed through the remote cluster.
+// validateRemoteCluster rejects whitespace-only kubeconfig paths before trimming.
 func (f *controllerFlags) validateRemoteCluster(remoteClusterKubeconfig string) error {
 	if remoteClusterKubeconfig == "" {
 		return nil
@@ -807,10 +804,7 @@ func setupControllers(
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 	remoteCluster cluster.Cluster,
 ) error {
-	// Several runs may share one outer cluster under the same tenant names; the
-	// run's instance id scopes tenant StorageClass resolution to the classes
-	// this run provisioned. Unset (a deployment alone on its cluster), the
-	// resolution stays unscoped.
+	// Runs sharing one cluster have same-named tenants; the run id keeps their StorageClasses apart.
 	controller.SetStorageInstanceID(os.Getenv(envOSACInstanceID))
 
 	if flags.Cluster || flags.ComputeInstance || flags.BareMetalInstance {

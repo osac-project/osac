@@ -220,8 +220,6 @@
       kind: StorageClass
       metadata:
         name: "{{ item.name }}"
-        # The instance label lets the run's label-based teardown find these
-        # classes in the shared outer cluster.
         labels: >-
           {{ {'osac.openshift.io/tenant': tenant_name,
               'osac.openshift.io/storage-tier': item.tier,

@@ -1,9 +1,5 @@
 global:
-  # Run ID of a deployment sharing an outer cluster with other deployments
-  # (the umbrella chart's global.instanceId). Empty means this deployment is
-  # alone on the cluster. The deployment passes it to the operator as
-  # OSAC_INSTANCE_ID, which scopes tenant StorageClass resolution to the
-  # StorageClasses this run provisioned.
+  # Run id on a cluster shared with other deployments (the umbrella's global.instanceId).
   instanceId: ""
   networking:
     # Set at installation; when false the operator runs no networking job.

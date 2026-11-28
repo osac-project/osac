@@ -51,20 +51,14 @@ func (r *tierResolutionResult) conditionMessage() string {
 
 var tierLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
 
-// osacInstanceIDLabel carries the run's instance id on every object a
-// provisioning job creates in a shared outer cluster (see the AAP
-// osac_instance_labels group var). It scopes this run's resolution and
-// teardown to the classes its own jobs created; only a name-prefixed
-// provider can keep two identically named classes apart at all.
+// osacInstanceIDLabel marks the StorageClasses a run's storage jobs create on a
+// cluster shared with other runs (the AAP osac_instance_labels group var).
 const osacInstanceIDLabel = "osac.openshift.io/instance"
 
-// storageInstanceID is this process's run id, from OSAC_INSTANCE_ID. It is
-// empty in a deployment that is alone on its cluster: no object then carries
-// the label, and tenant StorageClass resolution stays unscoped as before.
+// storageInstanceID is OSAC_INSTANCE_ID; empty, StorageClass resolution is unscoped.
 var storageInstanceID string
 
-// SetStorageInstanceID records the run id that scopes tenant StorageClass
-// resolution. Call it once at controller setup, before the controllers start.
+// SetStorageInstanceID sets storageInstanceID once, before the controllers start.
 func SetStorageInstanceID(instanceID string) {
 	storageInstanceID = instanceID
 }
@@ -154,11 +148,7 @@ func resolveLabeledStorageClasses(
 }
 
 func getTenantStorageClasses(ctx context.Context, targetClient client.Client, tenantName string) (tierResolutionResult, error) {
-	// A shared outer cluster holds every run's tenant StorageClasses under the
-	// same tenant name. Scope the lookup to the classes this run provisioned
-	// (the storage job labels them with the instance id) so no run resolves —
-	// and provisions a DataVolume through — another run's StorageClass. Runs
-	// without an instance id are alone on their cluster and stay unscoped.
+	// Runs sharing a cluster have same-named tenants: resolve only this run's classes.
 	var scopeLabels map[string]string
 	if storageInstanceID != "" {
 		scopeLabels = map[string]string{osacInstanceIDLabel: storageInstanceID}

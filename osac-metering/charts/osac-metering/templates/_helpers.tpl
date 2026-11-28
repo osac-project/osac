@@ -43,6 +43,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.kafka.brokers | default "osac-kafka-kafka-bootstrap.osac-kafka.svc.cluster.local:9093" }}
 {{- end -}}
 
+{{/* Also the prefix of the adapters' user names; global.instanceId keeps runs on one Kafka apart. */}}
 {{- define "osac-metering.kafkaSaslUsername" -}}
 {{- with .Values.global.instanceId }}{{ . }}-{{ end }}osac-metering
 {{- end -}}
@@ -51,46 +52,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- include "osac-metering.kafkaSaslUsername" . -}}
 {{- end -}}
 
-{{/*
-Name of the echo adapter's Strimzi KafkaUser. global.instanceId, when set,
-prefixes the name so the users of two deployments sharing one Kafka cluster
-do not collide.
-*/}}
-{{- define "osac-metering.echoAdapterKafkaUserName" -}}
-{{- with .Values.global.instanceId }}{{ . }}-{{ end }}osac-metering-echo-adapter
-{{- end -}}
-
-{{/*
-Name of the M360 adapter's Strimzi KafkaUser, prefixed like the echo
-adapter's.
-*/}}
-{{- define "osac-metering.m360AdapterKafkaUserName" -}}
-{{- with .Values.global.instanceId }}{{ . }}-{{ end }}osac-metering-m360-adapter
-{{- end -}}
-
-{{/*
-Prefix of the per-tenant heartbeat topics. global.instanceId, when set,
-makes it <id>.metering.heartbeat.; otherwise topics.heartbeatPrefix applies
-(osac.metering.heartbeat. by default). The service, the adapters and this
-chart's KafkaUser ACLs must resolve it the same way.
-*/}}
-{{- define "osac-metering.heartbeatTopicPrefix" -}}
-{{- if .Values.global.instanceId -}}
-{{- printf "%s.metering.heartbeat." .Values.global.instanceId -}}
-{{- else -}}
-{{- .Values.topics.heartbeatPrefix | default "osac.metering.heartbeat." -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Prefix of the per-tenant dead-letter topics, resolved like
-osac-metering.heartbeatTopicPrefix.
-*/}}
-{{- define "osac-metering.deadLetterTopicPrefix" -}}
-{{- if .Values.global.instanceId -}}
-{{- printf "%s.metering.dlq." .Values.global.instanceId -}}
-{{- else -}}
-{{- .Values.topics.deadLetterPrefix | default "osac.metering.dlq." -}}
+{{/* The run's own heartbeat and dead-letter topics on a shared Kafka (global.instanceId). */}}
+{{- define "osac-metering.topicPrefixEnv" -}}
+{{- with .Values.global.instanceId -}}
+- name: METERING_HEARTBEAT_TOPIC_PREFIX
+  value: {{ . }}.metering.heartbeat.
+- name: METERING_DEADLETTER_TOPIC_PREFIX
+  value: {{ . }}.metering.dlq.
 {{- end -}}
 {{- end -}}
 
@@ -164,17 +132,14 @@ Args: list of [context, saslSecretName]
 ACLs shared by the adapter KafkaUsers: the adapter reads every tenant's
 heartbeat topic and the shared inference topic, writes every tenant's
 dead-letter topic plus the inference dead-letter topic, and reads its own
-consumer group. The heartbeat and dead-letter prefixes follow the values the
-service uses, so the adapter's grants always match the topics that exist.
-Args: dict with root (the template context) and user (the adapter user name,
-also the consumer group name)
+consumer group.
+Args: adapter user name (also the consumer group name)
 */}}
 {{- define "osac-metering.adapterKafkaUserAcls" -}}
-{{- $root := .root -}}
-{{- $user := .user -}}
+{{- $user := . -}}
 - resource:
     type: topic
-    name: {{ include "osac-metering.heartbeatTopicPrefix" $root }}
+    name: osac.metering.heartbeat.
     patternType: prefix
   operations:
     - Read
@@ -190,7 +155,7 @@ also the consumer group name)
   host: "*"
 - resource:
     type: topic
-    name: {{ include "osac-metering.deadLetterTopicPrefix" $root }}
+    name: osac.metering.dlq.
     patternType: prefix
   operations:
     - Write

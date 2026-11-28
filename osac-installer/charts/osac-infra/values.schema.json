@@ -141,12 +141,6 @@
           "type": "boolean",
           "description": "Deploy the bundled PostgreSQL instance.",
           "default": false
-        },
-        "maxConnections": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "POSTGRESQL_MAX_CONNECTIONS for the bundled server.",
-          "default": 300
         }
       }
     },

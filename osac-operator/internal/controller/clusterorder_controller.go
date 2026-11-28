@@ -104,11 +104,8 @@ type ClusterOrderReconciler struct {
 	// AAP launch variable; it is never persisted on the ClusterOrder.
 	SecretsClient SecretsClient
 	now           func() time.Time
-	// targetMgr and targetCluster name the cluster hosting the ClusterOrder's
-	// infrastructure: the cluster namespace and its ServiceAccounts,
-	// RoleBindings, HostedClusters, NodePools and supporting objects. They are
-	// wired by SetTargetCluster; unwired, infrastructure is managed on the
-	// local cluster.
+	// The cluster hosting the cluster namespace and everything in it
+	// (SetTargetCluster); unset, the local cluster.
 	targetMgr     mcmanager.Manager
 	targetCluster mc.ClusterName
 }
@@ -177,10 +174,7 @@ func NewClusterOrderReconciler(
 	}
 }
 
-// SetTargetCluster wires the cluster that hosts the ClusterOrder's
-// infrastructure objects. In remote mode that is the provider cluster; in
-// local mode the local cluster, which yields the same clients the reconciler
-// was constructed with.
+// SetTargetCluster wires the cluster that hosts the ClusterOrder's infrastructure.
 func (r *ClusterOrderReconciler) SetTargetCluster(mgr mcmanager.Manager, target mc.ClusterName) {
 	r.targetMgr = mgr
 	r.targetCluster = target
@@ -499,12 +493,8 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 
 	// Management endpoint probes are synchronous and can take several seconds.
 	// Keep slow probes for one order from blocking unrelated ClusterOrders.
-	//
-	// The cluster namespace and everything created inside it are
-	// infrastructure: with a provider configured those watches and the
-	// reconciler's reads and writes for them engage the provider cluster,
-	// while the ClusterOrder itself and the networking resources stay on the
-	// local cluster.
+	// The cluster namespace and its contents are watched on the target cluster;
+	// the ClusterOrder and the networking resources stay local.
 	return mcbuilder.ControllerManagedBy(mgr).
 		WithOptions(crcontroller.TypedOptions[mcreconcile.Request]{MaxConcurrentReconciles: 4}).
 		For(&v1alpha1.ClusterOrder{},
@@ -557,13 +547,8 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		Complete(reconcile.TypedFunc[mcreconcile.Request](r.reconcileLocalRequest))
 }
 
-// enqueueLocalClusterRequests wraps a map function so that every request it produces is
-// keyed under the local cluster. The work queue keeps one entry per cluster and name, and
-// two entries for the same ClusterOrder let two reconciles run for it at once; the
-// ClusterOrder watch itself keys its requests under the local cluster, so a mapped event
-// must use the same key. Every mapped object is a hub object or resolves the order on the
-// hub: the mapper reads the ClusterOrder from the local cluster, so the cluster the event
-// came from carries no meaning.
+// enqueueLocalClusterRequests keys every mapped request under the local cluster, like the
+// ClusterOrder watch: two keys for one order would let two reconciles run for it at once.
 func enqueueLocalClusterRequests(
 	mapFunc handler.MapFunc,
 ) mchandler.TypedEventHandlerFunc[client.Object, mcreconcile.Request] {
@@ -574,10 +559,7 @@ func enqueueLocalClusterRequests(
 	}
 }
 
-// reconcileLocalRequest strips the multicluster request's source cluster: the
-// reconciler picks its clusters itself — the local client for hub objects,
-// the wired target cluster for infrastructure — so the cluster an event came
-// from carries no meaning.
+// reconcileLocalRequest drops the request's source cluster: the reconciler picks its clients.
 func (r *ClusterOrderReconciler) reconcileLocalRequest(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
 	return r.Reconcile(ctx, req.Request)
 }

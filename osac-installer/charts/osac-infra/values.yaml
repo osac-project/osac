@@ -222,9 +222,6 @@ kafka:
 # --- Shared PostgreSQL (dev/CI only) ---
 bundledPostgres:
   enabled: false
-  # Connection headroom for several concurrent E2E runs on one node. The
-  # image default of 100 is too low for shared CI.
-  maxConnections: 300
   database:
     name: service
     user: service

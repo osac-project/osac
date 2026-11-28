@@ -72,11 +72,7 @@ spec:
           {{- if .Values.aap.templatePrefix }}
           - name: OSAC_AAP_TEMPLATE_PREFIX
             value: {{ .Values.aap.templatePrefix | quote }}
-          # Storage job templates are looked up by full name, not through the
-          # prefix: derive them from the same prefix so a deployment whose
-          # templates live in a prefixed organization (for example a vcluster
-          # run with its own AAP organization) launches them in that context.
-          # With the default prefix "osac" these equal the built-in defaults.
+          # The storage job templates are looked up by full name; with "osac" these are the defaults.
           - name: OSAC_STORAGE_BACKEND_AAP_PROVISION_TEMPLATE
             value: {{ printf "%s-create-tenant-storage-backend" .Values.aap.templatePrefix | quote }}
           - name: OSAC_STORAGE_BACKEND_AAP_DEPROVISION_TEMPLATE
@@ -173,10 +169,7 @@ spec:
               fieldRef:
                 fieldPath: metadata.namespace
           {{- with .Values.global.instanceId }}
-          # Run ID of a deployment sharing an outer cluster with other
-          # deployments: it scopes tenant StorageClass resolution to the
-          # StorageClasses this run provisioned. Empty (the only deployment on
-          # the cluster) leaves resolution unscoped.
+          # Scopes tenant StorageClass resolution to this run's classes.
           - name: OSAC_INSTANCE_ID
             value: {{ . | quote }}
           {{- end }}

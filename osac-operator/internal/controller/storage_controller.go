@@ -1368,9 +1368,7 @@ func (r *StorageReconciler) getClusterKubeconfig(ctx context.Context, clusterOrd
 	// HyperShift places the HostedControlPlane in {HostedCluster-namespace}-{HostedCluster-name}.
 	hcpNamespace := ref.Namespace + "-" + ref.HostedClusterName
 
-	// The HostedControlPlane and its kubeconfig Secret are infrastructure:
-	// read them from the target cluster, which is the provider cluster in
-	// remote mode.
+	// The HostedControlPlane and its kubeconfig Secret live on the target cluster.
 	targetClient, err := getTargetClient(ctx, r.mgr, r.targetCluster)
 	if err != nil {
 		return nil, err
@@ -1566,11 +1564,7 @@ func (r *StorageReconciler) mayHaveOSACStorageFootprint(ctx context.Context, ten
 	for _, managedBy := range osacManagedStorageClassLabels {
 		selector := client.MatchingLabels{osacTenantKey: tenant.GetName()}
 		maps.Copy(selector, managedBy)
-		// Scope to this run's classes when the instance id is set: the
-		// teardown deletes by the same selector, and without the scoping a
-		// parallel run's identically named tenant would hold this tenant's
-		// storage finalizer forever (StorageTeardownBlocked) after its own
-		// classes are gone.
+		// Only this run's classes: another run's same-named tenant must not block teardown.
 		if storageInstanceID != "" {
 			selector[osacInstanceIDLabel] = storageInstanceID
 		}

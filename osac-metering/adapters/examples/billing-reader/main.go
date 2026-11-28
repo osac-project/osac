@@ -68,8 +68,7 @@ func main() {
 
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 
-	kafkaCfg := kafka.KafkaConfigFromEnv()
-	config, err := kafka.NewConsumerConfig(kafkaCfg)
+	config, err := kafka.NewConsumerConfig(kafka.KafkaConfigFromEnv())
 	if err != nil {
 		log.Fatalf("creating Kafka client config: %v", err)
 	}
@@ -94,13 +93,12 @@ func main() {
 		}
 	}()
 
-	topics, err := kafka.HeartbeatTopics(client, kafkaCfg.HeartbeatTopicPrefix)
+	topics, err := kafka.HeartbeatTopics(client)
 	if err != nil {
 		log.Fatalf("listing heartbeat topics: %v", err)
 	}
 	if len(topics) == 0 {
-		log.Fatalf("no %s* topics exist; check that metering has served a tenant",
-			kafka.ResolveHeartbeatPrefix(kafkaCfg.HeartbeatTopicPrefix))
+		log.Fatalf("no osac.metering.heartbeat.* topics exist; check that metering has served a tenant")
 	}
 
 	consumerGroup, err := sarama.NewConsumerGroupFromClient(group, client)

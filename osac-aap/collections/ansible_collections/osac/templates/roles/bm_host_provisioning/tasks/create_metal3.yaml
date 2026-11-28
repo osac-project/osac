@@ -74,8 +74,6 @@
       when: user_data_secret_ref | length > 0
       block:
         - name: Fetch userDataSecret
-          # Reads from the hub where the BareMetalInstance exists; the
-          # remote kubeconfig targets the outer cluster's hosts.
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
@@ -100,9 +98,6 @@
               metadata:
                 name: "{{ bmh_name }}-user-data"
                 namespace: "{{ bmh_namespace }}"
-                # The run label lets a run's label-driven cleanup find these
-                # Secrets in a shared outer cluster; empty without a run ID.
-                labels: "{{ osac_instance_labels | default({}) }}"
               data:
                 userData: "{{ user_data_secret_result.resources[0].data.userdata }}"
 
@@ -117,9 +112,6 @@
           metadata:
             name: "{{ bmh_name }}-meta-data"
             namespace: "{{ bmh_namespace }}"
-            # The run label lets a run's label-driven cleanup find these
-            # Secrets in a shared outer cluster; empty without a run ID.
-            labels: "{{ osac_instance_labels | default({}) }}"
           stringData:
             metaData: "{{ {'public_keys': {'osac': ssh_key}} | to_nice_yaml }}"
 
@@ -134,9 +126,6 @@
           metadata:
             name: "{{ bmh_name }}-network-data"
             namespace: "{{ bmh_namespace }}"
-            # The run label lets a run's label-driven cleanup find these
-            # Secrets in a shared outer cluster; empty without a run ID.
-            labels: "{{ osac_instance_labels | default({}) }}"
           stringData:
             networkData: "{{ template_params.networkData }}"
 

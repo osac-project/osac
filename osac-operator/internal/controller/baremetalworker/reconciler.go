@@ -63,10 +63,8 @@ type Reconciler struct {
 	clusterOrderNamespace string
 	macResolver           MACResolver
 	secrets               SecretsClient
-	// targetMgr and targetCluster name the cluster hosting the workers'
-	// infrastructure: the InfraEnv, its pull-secret, the Agents and the
-	// NodePools. They are wired by SetTargetCluster; unwired, that
-	// infrastructure is managed on the local cluster.
+	// The cluster hosting the InfraEnv, its pull secret, the Agents and the
+	// NodePools (SetTargetCluster); unset, the local cluster.
 	targetMgr     mcmanager.Manager
 	targetCluster mc.ClusterName
 }
@@ -115,19 +113,13 @@ func (r *Reconciler) SetSecretsClient(client SecretsClient) {
 	r.secrets = client
 }
 
-// SetTargetCluster wires the cluster that hosts the workers' infrastructure
-// objects. In remote mode that is the provider cluster; in local mode the
-// local cluster, which yields the clients the reconciler was constructed
-// with.
+// SetTargetCluster wires the cluster that hosts the workers' infrastructure.
 func (r *Reconciler) SetTargetCluster(mgr mcmanager.Manager, target mc.ClusterName) {
 	r.targetMgr = mgr
 	r.targetCluster = target
 }
 
-// infrastructureClient returns the client for the workers' infrastructure
-// objects: the InfraEnv, its pull-secret, the Agents and the NodePools.
-// Without a wired target cluster it is the local (hub) client, so
-// single-cluster behavior is unchanged.
+// infrastructureClient returns the client for the workers' infrastructure.
 func (r *Reconciler) infrastructureClient(ctx context.Context) (client.Client, error) {
 	if r.targetMgr == nil {
 		return r.Client, nil
@@ -139,10 +131,7 @@ func (r *Reconciler) infrastructureClient(ctx context.Context) (client.Client, e
 	return cluster.GetClient(), nil
 }
 
-// infrastructureReader returns the uncached reader for the workers'
-// infrastructure, for reads a stale cache must not serve. Without a wired
-// target cluster it is the local reader, or the local client when no reader
-// was given.
+// infrastructureReader returns the uncached reader for the workers' infrastructure.
 func (r *Reconciler) infrastructureReader(ctx context.Context) (client.Reader, error) {
 	if r.targetMgr == nil {
 		if r.apiReader != nil {
@@ -288,10 +277,7 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	return bld.Complete(reconcile.TypedFunc[mcreconcile.Request](r.reconcileLocalRequest))
 }
 
-// reconcileLocalRequest strips the multicluster request's source cluster: the
-// reconciler picks its clusters itself — the local client for ClusterOrders,
-// the wired target cluster for infrastructure — so the cluster an event came
-// from carries no meaning.
+// reconcileLocalRequest drops the request's source cluster: the reconciler picks its clients.
 func (r *Reconciler) reconcileLocalRequest(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
 	return r.Reconcile(ctx, req.Request)
 }

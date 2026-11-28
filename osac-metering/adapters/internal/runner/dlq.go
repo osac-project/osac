@@ -49,24 +49,11 @@ type DLQProducer struct {
 	topic    string
 	// perTenant derives the DLQ topic from the source topic of each failed record.
 	perTenant bool
-	// heartbeatPrefix and deadLetterPrefix name the per-tenant topics per-tenant mode
-	// routes between; empty uses the shared defaults.
-	heartbeatPrefix  string
-	deadLetterPrefix string
 }
 
 // NewPerTenantDLQProducer creates a DLQ producer that routes each failed record to the
-// dead-letter topic of the tenant whose heartbeat topic the record came from. The
-// prefixes come from the adapter's Kafka configuration, so the producer maps the same
-// topics the adapter consumes.
+// dead-letter topic of the tenant whose heartbeat topic the record came from.
 func NewPerTenantDLQProducer(brokers string, kafkaCfg kafka.KafkaConfig) (*DLQProducer, error) {
-	// Overlapping prefixes would route a rejected heartbeat back to its own topic.
-	if err := kafka.ValidateTopicPrefixes(
-		kafkaCfg.HeartbeatTopicPrefix, kafkaCfg.DeadLetterTopicPrefix,
-	); err != nil {
-		return nil, fmt.Errorf("resolving the per-tenant DLQ topics: %w", err)
-	}
-
 	sc, err := kafka.NewProducerConfig(kafkaCfg)
 	if err != nil {
 		return nil, fmt.Errorf("creating DLQ producer config: %w", err)
@@ -86,8 +73,6 @@ func NewPerTenantDLQProducer(brokers string, kafkaCfg kafka.KafkaConfig) (*DLQPr
 
 	return &DLQProducer{
 		producer: producer, client: client, offsets: client, perTenant: true,
-		heartbeatPrefix:  kafkaCfg.HeartbeatTopicPrefix,
-		deadLetterPrefix: kafkaCfg.DeadLetterTopicPrefix,
 		// The depth metric labels its series by topic; per-tenant mode aggregates
 		// every tenant's dead-letter topic into one series, so the label says that
 		// instead of sitting empty.
@@ -125,12 +110,8 @@ func (d *DLQProducer) Send(msg *sarama.ConsumerMessage, reason string, attempts 
 		{Key: []byte("failed-at"), Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	}
 
-	topic, err := d.topicFor(msg.Topic)
-	if err != nil {
-		return err
-	}
 	pm := &sarama.ProducerMessage{
-		Topic:   topic,
+		Topic:   d.topicFor(msg.Topic),
 		Value:   sarama.ByteEncoder(msg.Value),
 		Headers: headers,
 	}
@@ -139,7 +120,7 @@ func (d *DLQProducer) Send(msg *sarama.ConsumerMessage, reason string, attempts 
 		pm.Key = sarama.ByteEncoder(msg.Key)
 	}
 
-	_, _, err = d.producer.SendMessage(pm)
+	_, _, err := d.producer.SendMessage(pm)
 	if err != nil {
 		return fmt.Errorf("sending to DLQ topic %s: %w", pm.Topic, err)
 	}
@@ -148,11 +129,11 @@ func (d *DLQProducer) Send(msg *sarama.ConsumerMessage, reason string, attempts 
 }
 
 // topicFor returns the DLQ topic for a failed record from a source topic.
-func (d *DLQProducer) topicFor(source string) (string, error) {
+func (d *DLQProducer) topicFor(source string) string {
 	if d.perTenant {
-		return kafka.DeadLetterTopicOf(source, d.heartbeatPrefix, d.deadLetterPrefix)
+		return kafka.DeadLetterTopicOf(source)
 	}
-	return d.topic, nil
+	return d.topic
 }
 
 // Occupancy returns the number of records currently retained in the DLQ topics
@@ -168,7 +149,7 @@ func (d *DLQProducer) Occupancy() (int64, error) {
 	topics := []string{d.topic}
 	if d.perTenant {
 		var err error
-		topics, err = kafka.AllDeadLetterTopics(d.client, d.deadLetterPrefix)
+		topics, err = kafka.AllDeadLetterTopics(d.client)
 		if err != nil {
 			return 0, fmt.Errorf("listing DLQ topics: %w", err)
 		}

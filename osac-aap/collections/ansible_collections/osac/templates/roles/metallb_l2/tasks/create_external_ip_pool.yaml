@@ -29,10 +29,9 @@
       metadata:
         name: "{{ pool_name }}"
         namespace: metallb-system
-        labels: >-
-          {{ {'osac.openshift.io/externalippool': pool_name,
-              'osac.openshift.io/managed-by': 'osac-fulfillment'}
-             | combine(osac_instance_labels | default({})) }}
+        labels:
+          osac.openshift.io/externalippool: "{{ pool_name }}"
+          osac.openshift.io/managed-by: osac-fulfillment
       spec:
         autoAssign: false
         avoidBuggyIPs: true  # skip .0 and .255
@@ -61,10 +60,9 @@
       metadata:
         name: "{{ pool_name }}-l2adv"
         namespace: metallb-system
-        labels: >-
-          {{ {'osac.openshift.io/externalippool': pool_name,
-              'osac.openshift.io/managed-by': 'osac-fulfillment'}
-             | combine(osac_instance_labels | default({})) }}
+        labels:
+          osac.openshift.io/externalippool: "{{ pool_name }}"
+          osac.openshift.io/managed-by: osac-fulfillment
       spec:
         ipAddressPools:
           - "{{ pool_name }}"

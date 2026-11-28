@@ -105,10 +105,7 @@ func NewAddOnOperatorReconciler(
 	return reconciler
 }
 
-// SetTargetCluster wires the cluster that hosts the HostedControlPlanes the
-// reconciler reads admin kubeconfigs from. In remote mode that is the
-// provider cluster; in local mode the local cluster, which yields the reader
-// the reconciler was constructed with.
+// SetTargetCluster wires the cluster hosting the HostedControlPlanes.
 func (r *AddOnOperatorReconciler) SetTargetCluster(mgr mcmanager.Manager, target mc.ClusterName) {
 	r.targetMgr = mgr
 	r.targetCluster = target

@@ -312,37 +312,18 @@ func (b *ToolBuilder) readURLDirectory(dir string) (url string, parameters map[s
 	return
 }
 
-// databaseWaitURL prepares the connection URL for the readiness probe.
-//
-// pgxpool understands the pool_* options, but the probe uses plain
-// pgx.Connect, which forwards unknown parameters to the server as startup
-// options; PostgreSQL then rejects the connection with "unrecognized
-// configuration parameter". Drop them here, and set a short connect timeout
-// so a missing DNS name fails fast instead of after five minutes.
-func databaseWaitURL(rawURL string) (string, error) {
-	parsed, err := neturl.Parse(rawURL)
-	if err != nil {
-		return "", err
-	}
-	query := parsed.Query()
-	query.Set("connect_timeout", "1")
-	for key := range query {
-		if strings.HasPrefix(key, "pool_") {
-			query.Del(key)
-		}
-	}
-	parsed.RawQuery = query.Encode()
-	return parsed.String(), nil
-}
-
 // Wait waits for the database to be available.
 func (t *tool) Wait(ctx context.Context) error {
 	// If the database IP address or host name have not been created yet then the connection will take a long time
 	// to fail, approximately five minutes. To avoid that we need to explicitly set a shorter timeout.
-	waitURL, err := databaseWaitURL(t.url)
+	parsed, err := neturl.Parse(t.url)
 	if err != nil {
 		return err
 	}
+	query := parsed.Query()
+	query.Set("connect_timeout", "1")
+	parsed.RawQuery = query.Encode()
+	waitURL := parsed.String()
 
 	// Try to connect to the database until we succeed, without limit of attempts:
 	for {

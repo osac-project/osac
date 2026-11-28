@@ -99,7 +99,7 @@ func main() {
 	r := runner.NewRunner(adapter, runner.RunnerConfig{
 		FlushInterval: flushInterval,
 		TopicsProvider: func(ctx context.Context) ([]string, error) {
-			return kafka.ConsumeTopics(discoveryClient, kafkaCfg.HeartbeatTopicPrefix)
+			return kafka.ConsumeTopics(discoveryClient)
 		},
 	}, logger, runner.WithDLQ(dlq))
 

@@ -13,11 +13,7 @@ metadata:
     "helm.sh/hook-output-log-policy": hook-failed
 spec:
   backoffLimit: 6
-  # The pod must outlive the poll timeout: Kubernetes kills the job at
-  # this deadline regardless of the poll loop, and the init container's
-  # fulfilment wait (up to 600s) shares the same budget. Keep it at least
-  # the poll timeout plus the init wait.
-  activeDeadlineSeconds: {{ max 1300 (add (int .Values.aap.hooks.publishPollTimeout) 700) }}
+  activeDeadlineSeconds: 1300
   template:
     metadata:
       labels:
@@ -25,12 +21,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
-        {{- if ne .Values.service.variant "vcluster" }}
-        {{- /* A fixed UID keeps anyuid-admitted pods non-root on plain clusters;
-             a vcluster's host namespace assigns one from its own SCC range. */}}
         runAsUser: 1000
         fsGroup: 1000
-        {{- end }}
       initContainers:
       {{- include "osac.waitForFulfillment" . | nindent 6 }}
       containers:
@@ -45,14 +37,13 @@ spec:
             AAP_TOKEN=$(kubectl get secret osac-aap-api-token -n {{ .Release.Namespace }} \
               -o jsonpath='{.data.token}' | base64 -d)
             [[ -n "${AAP_TOKEN}" ]] || { echo "ERROR: osac-aap-api-token secret is empty"; exit 1; }
-            {{- if not .Values.aap.aap.instance.enabled }}
-            # AAP requests verify the AAP's own CA (/etc/aap-ca-bundle), not the
-            # fulfillment service CA at /etc/ca-bundle.
-            {{- end }}
+
+            # aap.aap.instance.enabled=false: an external AAP, reached at aap.controllerUrl.
+            AAP_URL="{{ if .Values.aap.aap.instance.enabled }}http://{{ .Values.aap.aap.instance.name }}{{ else }}{{ .Values.aap.controllerUrl }}{{ end }}"
 
             TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default "osac" }}-publish-templates"
             echo "Looking up ${TEMPLATE_NAME} job template..."
-            JT_RESPONSE=$(curl -sf{{ if .Values.aap.aap.instance.enabled }}{{ else }} --cacert /etc/aap-ca-bundle/bundle.pem{{ end }} -H "Authorization: Bearer ${AAP_TOKEN}" \
+            JT_RESPONSE=$(curl -sf -H "Authorization: Bearer ${AAP_TOKEN}" \
               "${AAP_URL}/api/controller/v2/job_templates/?name=${TEMPLATE_NAME}")
             JT_ID=$(echo "${JT_RESPONSE}" | python3 -c "
             import sys, json
@@ -65,7 +56,7 @@ spec:
             echo "Job template ID: ${JT_ID}"
 
             echo "Launching ${TEMPLATE_NAME}..."
-            LAUNCH_RESPONSE=$(curl -sf{{ if .Values.aap.aap.instance.enabled }}{{ else }} --cacert /etc/aap-ca-bundle/bundle.pem{{ end }} -X POST \
+            LAUNCH_RESPONSE=$(curl -sf -X POST \
               -H "Authorization: Bearer ${AAP_TOKEN}" \
               -H "Content-Type: application/json" \
               "${AAP_URL}/api/controller/v2/job_templates/${JT_ID}/launch/")
@@ -73,20 +64,15 @@ spec:
             [[ -n "${JOB_ID}" ]] || { echo "ERROR: Failed to launch publish-templates job"; exit 1; }
             echo "Job ${JOB_ID} launched, polling for completion..."
 
-            POLL_TIMEOUT={{ .Values.aap.hooks.publishPollTimeout }}
-            POLL_INTERVAL=10
-            DEADLINE=$(( SECONDS + POLL_TIMEOUT ))
-            i=0
-            while (( SECONDS < DEADLINE )); do
-              i=$(( i + 1 ))
-              HTTP_CODE=$(curl -s{{ if .Values.aap.aap.instance.enabled }}{{ else }} --cacert /etc/aap-ca-bundle/bundle.pem{{ end }} -o /tmp/poll-response.json -w '%{http_code}' \
+            for i in $(seq 1 60); do
+              HTTP_CODE=$(curl -s -o /tmp/poll-response.json -w '%{http_code}' \
                 --connect-timeout 5 --max-time 15 \
                 -H "Authorization: Bearer ${AAP_TOKEN}" \
                 "${AAP_URL}/api/controller/v2/jobs/${JOB_ID}/")
               if [[ "${HTTP_CODE}" != "200" ]]; then
                 echo "  Poll ${i}: HTTP ${HTTP_CODE}, retrying..."
                 cat /tmp/poll-response.json
-                sleep "${POLL_INTERVAL}"
+                sleep 10
                 continue
               fi
               STATUS=$(python3 -c "import sys,json; print(json.load(sys.stdin)['status'])" < /tmp/poll-response.json)
@@ -99,37 +85,29 @@ spec:
                 failed|error|canceled)
                   echo "ERROR: Publish job ${JOB_ID} finished with status: ${STATUS}"
                   echo "--- Job stdout ---"
-                  curl -s{{ if .Values.aap.aap.instance.enabled }}{{ else }} --cacert /etc/aap-ca-bundle/bundle.pem{{ end }} --connect-timeout 5 --max-time 30 \
+                  curl -s --connect-timeout 5 --max-time 30 \
                     -H "Authorization: Bearer ${AAP_TOKEN}" \
                     "${AAP_URL}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=txt" | tail -30
                   exit 1
                   ;;
               esac
-              sleep "${POLL_INTERVAL}"
+              sleep 10
             done
-            echo "ERROR: Timed out waiting for publish job ${JOB_ID} after ${POLL_TIMEOUT}s"
+            echo "ERROR: Timed out waiting for publish job ${JOB_ID} after 600s"
             exit 1
         env:
         - name: HOME
           value: /tmp
         - name: OSAC_AAP_TEMPLATE_PREFIX
           value: {{ .Values.operator.aap.templatePrefix | default "osac" | quote }}
-        # Passed as an environment variable rather than rendered into the
-        # shell script: an env value is never shell-parsed, so a crafted URL
-        # cannot inject commands.
-        - name: AAP_URL
-          value: {{ if .Values.aap.aap.instance.enabled }}"http://{{ .Values.aap.aap.instance.name }}"{{ else }}{{ .Values.aap.controllerUrl | required "aap.controllerUrl is required when the AAP instance is disabled" | quote }}{{ end }}
+        - name: CURL_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
         volumeMounts:
         - name: tmp
           mountPath: /tmp
         - name: ca-bundle
           mountPath: /etc/ca-bundle
           readOnly: true
-        {{- if not .Values.aap.aap.instance.enabled }}
-        - name: aap-ca-bundle
-          mountPath: /etc/aap-ca-bundle
-          readOnly: true
-        {{- end }}
         resources:
           requests:
             cpu: 50m
@@ -145,25 +123,13 @@ spec:
       volumes:
       - name: tmp
         emptyDir: {}
-      # The wait-for-fulfillment init container uses this bundle to verify the API.
+      # Verifies the fulfillment API (init container) and an external AAP.
       - name: ca-bundle
         configMap:
           name: {{ .Values.service.certs.caBundle.configMap | required "service.certs.caBundle.configMap is required" }}
           items:
           - key: bundle.pem
             path: bundle.pem
-      {{- if not .Values.aap.aap.instance.enabled }}
-      # The AAP-facing requests in the main container need the external AAP's
-      # own CA: the ConfigMap the osac-aap bootstrap and create-token hooks
-      # read as their ca-bundle (aap.caBundleConfigMap). The fulfillment
-      # service CA above does not trust a custom-CA AAP.
-      - name: aap-ca-bundle
-        configMap:
-          name: {{ .Values.aap.caBundleConfigMap | default "ca-bundle" }}
-          items:
-          - key: bundle.pem
-            path: bundle.pem
-      {{- end }}
       serviceAccountName: {{ .Values.aap.serviceAccounts.osacSa }}
       restartPolicy: Never
 {{- end }}

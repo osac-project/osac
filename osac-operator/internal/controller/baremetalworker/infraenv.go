@@ -419,28 +419,17 @@ func (r *Reconciler) buildInfraEnv(co *v1alpha1.ClusterOrder, name, sshAuthorize
 	return infraEnv, nil
 }
 
-// remoteInfrastructure reports whether the workers' infrastructure lives on
-// another cluster, which is the mode that cannot bind it with an owner
-// reference. Unwired, the infrastructure is local and the local garbage
-// collector may own it.
-//
-// A wired target manager alone does not mean remote: cmd/main.go always calls
-// SetTargetCluster, wiring the local manager in single-cluster deployments. Only
-// a target other than the local cluster is remote; treating local mode as remote
-// would label every InfraEnv instead of owning it, leaving the local branch
-// below dead and making ValidateInfraEnvOwner reject what it creates.
+// remoteInfrastructure reports whether the workers' infrastructure lives on another
+// cluster, where no owner reference can bind it. main always wires a target, so only a
+// target other than the local cluster is remote.
 func (r *Reconciler) remoteInfrastructure() bool {
 	return r.targetMgr != nil && r.targetCluster != mcmanager.LocalCluster
 }
 
-// setInfrastructureOwnership records that obj belongs to co. Local mode keeps the
-// controller reference so the local garbage collector removes the object with the
-// order. Remote mode must not set one: the owning ClusterOrder does not exist on
-// the provider cluster, whose garbage collector therefore treats the object as an
-// orphan and deletes it within seconds (CaaS never gets an Agent) and again as
-// soon as it is recreated. Remote objects carry the cross-cluster correlation
-// label and annotation instead, and the worker finalizer deletes them explicitly
-// (see deleteRemoteInfraEnv).
+// setInfrastructureOwnership records that obj belongs to co: a controller reference
+// locally; remotely, where the provider's garbage collector would delete an object owned
+// by an absent ClusterOrder at once, a correlation label and annotations instead (the
+// worker finalizer deletes those objects, see deleteRemoteInfraEnv).
 func (r *Reconciler) setInfrastructureOwnership(co *v1alpha1.ClusterOrder, obj client.Object) error {
 	if !r.remoteInfrastructure() {
 		return controllerutil.SetControllerReference(co, obj, r.scheme)
@@ -463,14 +452,9 @@ func (r *Reconciler) setInfrastructureOwnership(co *v1alpha1.ClusterOrder, obj c
 	return nil
 }
 
-// remoteInfraObjectOwnedBy reports whether a provider-cluster object belongs to
-// this ClusterOrder. The markers setInfrastructureOwnership records are the
-// current shape; an object created before the remote split still carries a
-// controller reference, and that reference names this order, so it is adopted
-// rather than refused (a refused object would block teardown forever). A
-// same-name object with neither is someone else's and is never consumed or
-// deleted. A missing incarnation marker is tolerated so a partially rolled-out
-// controller can still adopt the objects it just created.
+// remoteInfraObjectOwnedBy reports whether a provider-cluster object belongs to this
+// ClusterOrder: it carries this order's markers (an absent incarnation marker is
+// tolerated) or a controller reference to it. Anything else is never consumed or deleted.
 func remoteInfraObjectOwnedBy(co *v1alpha1.ClusterOrder, obj client.Object) bool {
 	if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "ClusterOrder" &&
 		owner.Name == co.Name && (co.UID == "" || owner.UID == co.UID) {

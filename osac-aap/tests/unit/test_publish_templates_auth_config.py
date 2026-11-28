@@ -18,9 +18,9 @@ def test_publish_templates_group_uses_keycloak_credentials_and_keeps_kubernetes_
         if group["name"] == "{{ aap_prefix }}-publish-templates-ig"
     )
     # Render like Ansible does before AAP sees the spec: the block carries
-    # vcluster conditionals that raw YAML cannot parse.
+    # job-credential conditionals that raw YAML cannot parse.
     pod_spec_text = Environment().from_string(publish_group["pod_spec_override"]).render(
-        vcluster_api_url=""
+        aap_job_credential=""
     )
     pod_spec = yaml.safe_load(pod_spec_text)
     worker = pod_spec["spec"]["containers"][0]

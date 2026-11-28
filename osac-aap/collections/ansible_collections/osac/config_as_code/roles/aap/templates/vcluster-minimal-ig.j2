@@ -14,8 +14,3 @@ spec:
         - ansible-runner
         - worker
         - '--private-data-dir=/runner'
-{% if osac_instance_id %}
-      env:
-        - name: OSAC_INSTANCE_ID
-          value: {{ osac_instance_id }}
-{% endif %}

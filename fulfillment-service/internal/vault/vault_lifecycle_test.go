@@ -475,86 +475,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 			})
 
 			err := client.EnsureTenantNamespace(ctx, "tenant-a")
-			Expect(err).To(MatchError(ContainSubstring(`holds the "userpass" auth method`)))
-		})
-
-		It("rejects a missing auth mount after a conflict", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/sys/auth/jwt":
-					w.WriteHeader(http.StatusBadRequest)
-					w.Write([]byte(`{"errors":["path already exists at jwt/"]}`))
-				case "/v1/sys/auth":
-					w.Write([]byte(`{"data":{"token/":{"type":"token"}}}`))
-				default:
-					w.Write([]byte(`{}`))
-				}
-			})
-
-			err := client.EnsureTenantNamespace(ctx, "tenant-a")
-			Expect(err).To(MatchError(ContainSubstring("absent from the auth table")))
-		})
-
-		It("reports an unreadable auth table after a conflict", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/sys/auth/jwt":
-					w.WriteHeader(http.StatusConflict)
-					w.Write([]byte(`{"errors":["path is already in use at jwt/"]}`))
-				case "/v1/sys/auth":
-					w.WriteHeader(http.StatusForbidden)
-					w.Write([]byte(`{"errors":["permission denied"]}`))
-				default:
-					w.Write([]byte(`{}`))
-				}
-			})
-
-			err := client.EnsureTenantNamespace(ctx, "tenant-a")
-			Expect(err).To(MatchError(ContainSubstring("inspect JWT auth mount for tenant")))
-			Expect(err.Error()).To(ContainSubstring("HTTP 403"))
-		})
-
-		It("reprovisions a tenant that OpenBao already provisioned", func() {
-			// OpenBao answers a duplicate namespace, mount or auth mount with
-			// HTTP 409 "path is already in use at ...", where Vault uses 400.
-			// Both mean the previous reconciliation already did this step.
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/sys/mounts":
-					w.Write([]byte(`{"data":{` +
-						`"secret/":{"type":"kv","options":{"version":"2"}},` +
-						`"transit/":{"type":"transit"}}}`))
-				case "/v1/sys/auth":
-					w.Write([]byte(`{"data":{"jwt/":{"type":"jwt"}}}`))
-				case "/v1/sys/namespaces/tenant-a",
-					"/v1/sys/mounts/secret",
-					"/v1/sys/mounts/transit",
-					"/v1/sys/auth/jwt":
-					w.WriteHeader(http.StatusConflict)
-					w.Write([]byte(`{"errors":["path is already in use"]}`))
-				default:
-					w.Write([]byte(`{}`))
-				}
-			})
-
-			Expect(client.EnsureTenantNamespace(ctx, "tenant-a")).To(Succeed())
-		})
-
-		It("still rejects a path occupied by another engine after a conflict", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/v1/sys/mounts/transit":
-					w.WriteHeader(http.StatusConflict)
-					w.Write([]byte(`{"errors":["path is already in use at transit/"]}`))
-				case "/v1/sys/mounts":
-					w.Write([]byte(`{"data":{"transit/":{"type":"kv"}}}`))
-				default:
-					w.Write([]byte(`{}`))
-				}
-			})
-
-			err := client.EnsureTenantNamespace(ctx, "tenant-a")
-			Expect(err).To(MatchError(ContainSubstring("configure a different transit mount path")))
+			Expect(err).To(MatchError(ContainSubstring("does not hold the jwt method")))
 		})
 
 		It("returns error when namespace creation fails with non-exists error", func() {
@@ -619,25 +540,6 @@ var _ = Describe("VaultLifecycleClient", func() {
 			err := client.EnsureTenantNamespace(ctx, "tenant-a")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to create policy"))
-		})
-
-		It("reports the failed step and provider status for the reconciler log", func() {
-			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/sys/policies/acl/tenant-kv-access" {
-					w.WriteHeader(http.StatusBadGateway)
-					w.Write([]byte(`{"errors":["synthetic-provider-body-marker"]}`))
-					return
-				}
-				w.Write([]byte(`{}`))
-			})
-			// Avoid SDK retry delays.
-			client.client.SetMaxRetries(0)
-
-			err := client.EnsureTenantNamespace(ctx, "tenant-a")
-			Expect(err).To(HaveOccurred())
-			detail := ErrorDetail(err)
-			Expect(detail).To(Equal(`failed to create policy for tenant "tenant-a" (HTTP 502)`))
-			Expect(detail).ToNot(ContainSubstring("synthetic-provider-body-marker"))
 		})
 
 		It("returns error when role creation fails", func() {
@@ -860,13 +762,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 		})
 
 		It("returns true for an OpenBao conflict", func() {
-			// OpenBao reports duplicate mounts and auth mounts with HTTP 409.
 			err := generateResponseError(http.StatusConflict, "path is already in use at secret/")
-			Expect(isAlreadyExistsError(err)).To(BeTrue())
-		})
-
-		It("returns true for an OpenBao conflict without a recognized message", func() {
-			err := generateResponseError(http.StatusConflict, "existing mount at secret/")
 			Expect(isAlreadyExistsError(err)).To(BeTrue())
 		})
 

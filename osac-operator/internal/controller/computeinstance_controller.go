@@ -428,10 +428,8 @@ func vmNetwork(namespace, id string, enabled bool) map[string]any {
 	}
 }
 
-// ensureTargetNamespace creates the namespace hosting a ComputeInstance's
-// VirtualMachine on the target cluster when it is missing. The labels mirror
-// the ones tenant onboarding writes on the hub namespace. It never deletes:
-// the namespace is shared by every VM of the tenant.
+// ensureTargetNamespace creates the VM namespace on the target cluster when missing.
+// It never deletes it: every VM of the tenant shares it.
 func ensureTargetNamespace(ctx context.Context, targetClient client.Client, namespace, tenantName string) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 	err := targetClient.Get(ctx, client.ObjectKeyFromObject(ns), ns)
@@ -515,12 +513,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 			networktask.MessageNetworkingDisabled, v1alpha1.ReasonProvisioningDisabled)
 	}
 
-	// The VM namespace must exist on the target cluster before the
-	// provisioning job creates the VM's DataVolume. Tenant onboarding
-	// creates it on the hub; when the target differs from the hub (a
-	// vcluster run whose VMs land on the outer cluster) nothing else
-	// would. Create-only: tenant offboarding and run teardown own
-	// namespace removal.
+	// Tenant onboarding creates the namespace on the hub only; a remote target needs it too.
 	if vmNamespace != "" {
 		if err := ensureTargetNamespace(ctx, targetClient, vmNamespace, tenant.GetName()); err != nil {
 			return ctrl.Result{}, err

@@ -234,8 +234,8 @@ spec:
         - --db-url-file=/etc/fulfillment-grpc-server/db
         - --kafka-properties-file=/etc/fulfillment-grpc-server/kafka
         - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
-        {{- if ne (include "fulfillment-service.kafkaConsumerGroupPrefix" .) "osac.system." }}
-        - --kafka-consumer-group-prefix={{ include "fulfillment-service.kafkaConsumerGroupPrefix" . }}
+        {{- with .Values.global.instanceId }}
+        - --kafka-group-prefix={{ . }}.system.
         {{- end }}
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-grpc-server/tls/tls.crt

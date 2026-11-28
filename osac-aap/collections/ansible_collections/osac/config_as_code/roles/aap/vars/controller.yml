@@ -2,6 +2,47 @@
 gateway_settings:
   gateway_access_token_expiration: 7200
 
+# Name of the credential that makes the AAP controller create this run's job
+# pods inside the run's vcluster: attached to every container group below, it
+# points the controller at the vcluster API with the run's bearer token.
+# Empty when no vcluster API URL is set; the vendored instance-group role
+# turns an empty credential into an omitted module argument, so the groups
+# stay exactly as they are today.
+aap_vcluster_credential_name: "{{ (aap_prefix ~ '-vcluster') if vcluster_api_url else '' }}"
+
+# Coordinates of the AAP admin-password Secret that the hourly config-as-code
+# rerun reads its own login from. config-as-code-secret.yaml sets both to the
+# Secret the bootstrap job uses: the bundled instance's
+# <instance>-admin-password, or bootstrap.adminPasswordSecret for an external
+# AAP. A direct playbook run without that Secret falls back to the bundled
+# defaults.
+aap_admin_password_secret_name: "{{ lookup('env', 'AAP_ADMIN_PASSWORD_SECRET_NAME', default='osac-aap-admin-password') }}"
+aap_admin_password_secret_key: "{{ lookup('env', 'AAP_ADMIN_PASSWORD_SECRET_KEY', default='password') }}"
+
+# The credentials themselves: the run's vcluster bearer token and, when its
+# issuer URL is configured, the fulfillment-reader credential. Both live in
+# ONE declaration because a second controller_credentials key would silently
+# replace this one (YAML keeps the last), so the vcluster credential the
+# container groups below reference would never be registered. Each entry
+# stays behind its own condition; an empty list leaves the dispatcher's
+# credentials step a no-op for it, like controller_roles in vars/aap.yml.
+# verify_ssl is false: the CI CA that signed the vcluster API certificate is
+# not in the controller's trust store.
+controller_credentials: # noqa: var-naming[no-role-prefix]
+  "{{ ([{
+         'name': aap_prefix ~ '-vcluster',
+         'description': 'Bearer token for the vcluster API of ' ~ aap_organization_name,
+         'organization': aap_organization_name,
+         'credential_type': 'OpenShift or Kubernetes API Bearer Token',
+         'inputs': {
+           'host': vcluster_api_url,
+           'bearer_token': vcluster_token,
+           'verify_ssl': false,
+         },
+       }] if vcluster_api_url else [])
+      + ([aap_fulfillment_reader_credential]
+         if aap_fulfillment_reader_enabled | bool else []) }}"
+
 # Create a project from the specified git repo. scm_url/scm_branch aren't
 # set here -- configure_project_scm.yml merges them in at runtime from
 # aap_project_git_uri/aap_project_git_branch (config.yml), which now default
@@ -24,8 +65,6 @@ aap_fulfillment_reader_credential_name: "{{ aap_prefix }}-fulfillment-secret-rea
 controller_configuration_credentials_secure_logging: true # noqa: var-naming[no-role-prefix]
 controller_credential_types: >- # noqa: var-naming[no-role-prefix]
   {{ [aap_fulfillment_reader_credential_type] if aap_fulfillment_reader_enabled | bool else [] }}
-controller_credentials: >- # noqa: var-naming[no-role-prefix]
-  {{ [aap_fulfillment_reader_credential] if aap_fulfillment_reader_enabled | bool else [] }}
 aap_fulfillment_reader_credential_type:
   name: "{{ aap_fulfillment_reader_credential_name }}"
   kind: cloud
@@ -818,7 +857,7 @@ controller_inventory_sources: # noqa: var-naming[no-role-prefix]
     overwrite_vars: true
     update_cache_timeout: 0
 
-controller_schedules: # noqa: var-naming[no-role-prefix]
+aap_schedules:
   # Sync project every 10min to get the latest updates from the git repository
   - name: "{{ aap_prefix }}-sync"
     description: "Periodic sync job for {{ aap_project_name }} project"
@@ -838,6 +877,13 @@ controller_schedules: # noqa: var-naming[no-role-prefix]
     rrule: "DTSTART:20250513T111500Z RRULE:FREQ=MINUTELY;INTERVAL=30"
     enabled: "{{ osac_publish_templates_enabled }}"
 
+# Every run shares one AAP, and these recurring jobs fire for the run's whole
+# life: they add AAP load and, after a failed teardown, leave schedules
+# behind. Short-lived CI runs empty the list; osac_aap_schedules_enabled
+# defaults to true so every other profile keeps them.
+controller_schedules: # noqa: var-naming[no-role-prefix]
+  "{{ aap_schedules if osac_aap_schedules_enabled else [] }}"
+
 # Create custom execution environments
 controller_execution_environments: # noqa: var-naming[no-role-prefix]
   - name: "{{ aap_prefix }}-ee"
@@ -856,17 +902,22 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
   # (prefix)-cluster-fulfilment-ig secret.
   - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: "{{ lookup('ansible.builtin.template', 'cluster-fulfillment-ig.j2') }}"
   # For config-as-code job template, we expect the configuration and the
   # credentials to be passed in (prefix)-config-as-code-ig secret
   - name: "{{ aap_prefix }}-config-as-code-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: |
       apiVersion: v1
       kind: Pod
       metadata:
         labels:
           ansible_job: ''
+      {% if vcluster_api_url %}
+        namespace: {{ current_namespace }}
+      {% endif %}
       spec:
         serviceAccountName: default
         affinity:
@@ -896,11 +947,24 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
                 valueFrom:
                   fieldRef:
                     fieldPath: metadata.namespace
+      {% if vcluster_api_url %}
+              # The hourly rerun re-creates the vcluster credential, so it
+              # needs the token too; the Secret coordinates come from the
+              # envFrom Secret above (VCLUSTER_TOKEN_SECRET_NAME/KEY).
+              - name: VCLUSTER_TOKEN
+                valueFrom:
+                  secretKeyRef:
+                    name: {{ vcluster_token_secret_name }}
+                    key: {{ vcluster_token_secret_key }}
+      {% endif %}
+              # Same Secret the bootstrap job authenticates with; the
+              # coordinates come from the envFrom Secret above, so an
+              # external AAP's own admin-password Secret name works here too.
               - name: AAP_PASSWORD
                 valueFrom:
                   secretKeyRef:
-                    name: osac-aap-admin-password
-                    key: password
+                    name: {{ aap_admin_password_secret_name }}
+                    key: {{ aap_admin_password_secret_key }}
               - name: LICENSE_MANIFEST_PATH
                 value: /var/secrets/config-as-code/license.zip
             volumeMounts:
@@ -913,12 +977,16 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
               secretName: config-as-code-manifest-ig
   - name: "{{ aap_prefix }}-publish-templates-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: |
       apiVersion: v1
       kind: Pod
       metadata:
         labels:
           ansible_job: ''
+      {% if vcluster_api_url %}
+        namespace: {{ current_namespace }}
+      {% endif %}
       spec:
         serviceAccountName: template-publisher
         affinity:
@@ -987,6 +1055,10 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
                           fieldPath: metadata.namespace
                 - configMap:
                     name: openshift-service-ca.crt
+                    # Optional: a vcluster has no OpenShift service CA
+                    # ConfigMap; on OpenShift it always exists, so optional
+                    # changes nothing there.
+                    optional: true
                     items:
                       - key: service-ca.crt
                         path: service-ca.crt
@@ -994,11 +1066,22 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
           - name: cas
             configMap:
               name: ca-bundle
+  # No pod spec of their own today: under the vcluster they get the minimal
+  # spec (osac-sa, release namespace) so their job pods land inside the
+  # vcluster like every other group's; without it the empty string omits the
+  # override, as it does for the credential. These groups stay without the
+  # remote kubeconfig on purpose: the post-install and add-on-operator jobs
+  # drive the guest hosted cluster through the admin kubeconfig the workflow
+  # passes them, never the outer infrastructure cluster.
   - name: "{{ aap_prefix }}-create-hosted-cluster-post-install-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
+    pod_spec_override: "{{ lookup('ansible.builtin.template', 'vcluster-minimal-ig.j2') if vcluster_api_url else '' }}"
 
   - name: "{{ aap_prefix }}-addon-operators-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
+    pod_spec_override: "{{ lookup('ansible.builtin.template', 'vcluster-minimal-ig.j2') if vcluster_api_url else '' }}"
     max_concurrent_jobs: "{{ addon_operator_max_concurrent_jobs }}"
 
   # The protected tenant credential is attached to the job at launch.  This
@@ -1008,12 +1091,16 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
   # the dedicated ServiceAccount in this namespace.
   - name: "{{ aap_prefix }}-fulfillment-trust-sync-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: |
       apiVersion: v1
       kind: Pod
       metadata:
         labels:
           ansible_job: ''
+      {% if vcluster_api_url %}
+        namespace: {{ current_namespace }}
+      {% endif %}
       spec:
         serviceAccountName: osac-fulfillment-trust-sync
         affinity:
@@ -1065,20 +1152,26 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
 
   - name: "{{ aap_prefix }}-compute-instance-operations-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: "{{ lookup('ansible.builtin.template', 'compute-instance-operations-ig.j2') }}"
 
   - name: "{{ aap_prefix }}-networking-operations-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: "{{ lookup('ansible.builtin.template', 'networking-operations-ig.j2') }}"
 
   - name: "{{ aap_prefix }}-bare-metal-fulfillment-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: |
       apiVersion: v1
       kind: Pod
       metadata:
         labels:
           ansible_job: ''
+      {% if vcluster_api_url %}
+        namespace: {{ current_namespace }}
+      {% endif %}
       spec:
         serviceAccountName: {{ osac_sa_name }}
         affinity:
@@ -1106,6 +1199,14 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
               - name: os-clouds
                 mountPath: /etc/openstack
                 readOnly: true
+      {% if remote_cluster_kubeconfig_secret_name %}
+              # Bare-metal fulfillment drives BareMetalHosts and their
+              # Secrets in the outer infrastructure cluster through
+              # OSAC_REMOTE_CLUSTER_KUBECONFIG.
+              - name: remote-cluster-kubeconfig
+                mountPath: /etc/osac
+                readOnly: true
+      {% endif %}
             env:
               - name: POD_NAMESPACE
                 valueFrom:
@@ -1113,6 +1214,14 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
                     fieldPath: metadata.namespace
               - name: OS_CLIENT_CONFIG_FILE
                 value: /etc/openstack/clouds.yaml
+      {% if remote_cluster_kubeconfig_secret_name %}
+              - name: OSAC_REMOTE_CLUSTER_KUBECONFIG
+                value: /etc/osac/remote-cluster-kubeconfig
+      {% endif %}
+      {% if osac_instance_id %}
+              - name: OSAC_INSTANCE_ID
+                value: {{ osac_instance_id }}
+      {% endif %}
             envFrom:
               - secretRef:
                   name: bare-metal-fulfillment-ig
@@ -1149,7 +1258,17 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
                   path: clouds.yaml
               defaultMode: 420
               optional: true
+      {% if remote_cluster_kubeconfig_secret_name %}
+          - name: remote-cluster-kubeconfig
+            secret:
+              secretName: {{ remote_cluster_kubeconfig_secret_name }}
+              items:
+                - key: {{ remote_cluster_kubeconfig_secret_key }}
+                  path: remote-cluster-kubeconfig
+              defaultMode: 420
+      {% endif %}
 
   - name: "{{ aap_prefix }}-storage-operations-ig"
     is_container_group: true
+    credential: "{{ aap_vcluster_credential_name }}"
     pod_spec_override: "{{ lookup('ansible.builtin.template', 'storage-operations-ig.j2') }}"

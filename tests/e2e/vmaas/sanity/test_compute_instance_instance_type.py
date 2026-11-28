@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -17,6 +18,7 @@ from tests.e2e.core.helpers import (
     unique_name,
     wait_for_cr,
     wait_for_deletion,
+    wait_for_grpc_removal,
     wait_for_new_vmi,
     wait_for_provision,
     wait_for_restart,
@@ -162,11 +164,28 @@ def _vmi_has_resources(vmi: dict[str, Any], *, vcpus: int, memory_gib: int) -> b
     domain = vmi.get("spec", {}).get("domain", {})
     cpu = domain.get("cpu", {})
     memory = domain.get("memory", {}).get("guest", "")
+    status = vmi.get("status", {})
+    topology = status.get("currentCPUTopology") or {}
+    live_memory = (status.get("memory") or {}).get("guestCurrent")
+    if not live_memory:
+        return False
+    factors = {"Gi": 1024**3, "Mi": 1024**2, "Ki": 1024, "G": 1000**3, "M": 1000**2}
+    quantity = str(live_memory)
+    multiplier = next((factor for suffix, factor in factors.items() if quantity.endswith(suffix)), 1)
+    numeric = next((quantity[: -len(suffix)] for suffix in factors if quantity.endswith(suffix)), quantity)
+    try:
+        live_memory_bytes = Decimal(numeric) * multiplier
+    except InvalidOperation:
+        return False
     return (
         cpu.get("sockets") == vcpus
         and cpu.get("cores", 1) == 1
         and cpu.get("threads", 1) == 1
         and memory == f"{memory_gib}Gi"
+        and bool(topology)
+        and (topology.get("sockets", 1) or 1) * (topology.get("cores", 1) or 1) * (topology.get("threads", 1) or 1)
+        == vcpus
+        and live_memory_bytes == memory_gib * 1024**3
     )
 
 
@@ -195,6 +214,77 @@ def _next_restart_timestamp(last_restarted_at: str) -> str:
     return timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _wait_for_resize_staged(
+    k8s_hub: K8sClient,
+    k8s_virt: K8sClient,
+    *,
+    ci_name: str,
+    vmi_namespace: str,
+    current_vcpus: int,
+    current_memory_gib: int,
+    target_vcpus: int,
+    target_memory_gib: int,
+    previous_config_version: str,
+) -> None:
+    _wait_for_configuration_applied(
+        k8s_hub,
+        name=ci_name,
+        vcpus=target_vcpus,
+        memory_gib=target_memory_gib,
+        previous_config_version=previous_config_version,
+    )
+    poll_until(
+        fn=lambda: k8s_hub.get_compute_instance_condition_status(
+            name=ci_name, condition_type="RestartRequired", checked=False
+        ),
+        until=lambda status: status == "True",
+        retries=60,
+        delay=5,
+        description=f"{ci_name} RestartRequired after resize",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=ci_name,
+    )
+    _wait_for_vmi_resources(
+        k8s_virt, vmi_namespace=vmi_namespace, ci_name=ci_name, vcpus=current_vcpus, memory_gib=current_memory_gib
+    )
+
+
+def _wait_for_resized_restart(
+    k8s_hub: K8sClient,
+    k8s_virt: K8sClient,
+    *,
+    ci_name: str,
+    vmi_namespace: str,
+    previous_restart: str,
+    restart_timestamp: str,
+    initial_vmi_timestamp: str,
+    target_vcpus: int,
+    target_memory_gib: int,
+) -> None:
+    wait_for_restart(k8s=k8s_hub, name=ci_name, initial=previous_restart, restart_ts=restart_timestamp)
+    wait_for_running(k8s=k8s_hub, name=ci_name)
+    wait_for_new_vmi(
+        k8s=k8s_virt,
+        vmi_namespace=vmi_namespace,
+        compute_instance_name=ci_name,
+        initial_timestamp=initial_vmi_timestamp,
+    )
+    poll_until(
+        fn=lambda: k8s_hub.get_compute_instance_condition_status(
+            name=ci_name, condition_type="RestartRequired", checked=False
+        ),
+        until=lambda status: status == "False",
+        retries=60,
+        delay=5,
+        description=f"{ci_name} RestartRequired cleared after resize restart",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=ci_name,
+    )
+    _wait_for_vmi_resources(
+        k8s_virt, vmi_namespace=vmi_namespace, ci_name=ci_name, vcpus=target_vcpus, memory_gib=target_memory_gib
+    )
+
+
 def _resize_and_restart_compute_instance(
     grpc: GRPCClient,
     k8s_hub: K8sClient,
@@ -216,53 +306,31 @@ def _resize_and_restart_compute_instance(
     assert update_response.get("warnings", []) == []
     assert _instance_type_name(update_response) == target_instance_type
 
-    _wait_for_configuration_applied(
-        k8s_hub,
-        name=ci_name,
-        vcpus=target_vcpus,
-        memory_gib=target_memory_gib,
-        previous_config_version=previous_config_version,
-    )
     assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == target_instance_type
-    poll_until(
-        fn=lambda: k8s_hub.get_compute_instance_condition_status(
-            name=ci_name, condition_type="RestartRequired", checked=False
-        ),
-        until=lambda status: status == "True",
-        retries=60,
-        delay=5,
-        description=f"{ci_name} RestartRequired after resize",
-        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-        resource_id=ci_name,
-    )
-
-    _wait_for_vmi_resources(
-        k8s_virt, vmi_namespace=vmi_namespace, ci_name=ci_name, vcpus=current_vcpus, memory_gib=current_memory_gib
+    _wait_for_resize_staged(
+        k8s_hub,
+        k8s_virt,
+        ci_name=ci_name,
+        vmi_namespace=vmi_namespace,
+        current_vcpus=current_vcpus,
+        current_memory_gib=current_memory_gib,
+        target_vcpus=target_vcpus,
+        target_memory_gib=target_memory_gib,
+        previous_config_version=previous_config_version,
     )
     previous_last_restarted = k8s_hub.get_compute_instance_last_restarted_at(name=ci_name)
     restart_timestamp = _next_restart_timestamp(previous_last_restarted)
     grpc.update_restart(uuid=ci_uuid, template=vm_template, timestamp=restart_timestamp)
-    wait_for_restart(k8s=k8s_hub, name=ci_name, initial=previous_last_restarted, restart_ts=restart_timestamp)
-    wait_for_running(k8s=k8s_hub, name=ci_name)
-    wait_for_new_vmi(
-        k8s=k8s_virt,
+    _wait_for_resized_restart(
+        k8s_hub,
+        k8s_virt,
+        ci_name=ci_name,
         vmi_namespace=vmi_namespace,
-        compute_instance_name=ci_name,
-        initial_timestamp=initial_vmi_timestamp,
-    )
-    poll_until(
-        fn=lambda: k8s_hub.get_compute_instance_condition_status(
-            name=ci_name, condition_type="RestartRequired", checked=False
-        ),
-        until=lambda status: status == "False",
-        retries=60,
-        delay=5,
-        description=f"{ci_name} RestartRequired cleared after manual resize restart",
-        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-        resource_id=ci_name,
-    )
-    _wait_for_vmi_resources(
-        k8s_virt, vmi_namespace=vmi_namespace, ci_name=ci_name, vcpus=target_vcpus, memory_gib=target_memory_gib
+        previous_restart=previous_last_restarted,
+        restart_timestamp=restart_timestamp,
+        initial_vmi_timestamp=initial_vmi_timestamp,
+        target_vcpus=target_vcpus,
+        target_memory_gib=target_memory_gib,
     )
 
 
@@ -286,9 +354,17 @@ def compute_instance_type_editor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("EDITOR", str(editor))
 
 
+def _wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
+    if name is not None:
+        wait_for_deletion(k8s=k8s, name=name)
+    # The instance type stays in use until Fulfillment removes the instance record.
+    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
+
+
 @pytest.fixture
 def running_compute_instance_factory(
     cli: OsacCLI,
+    grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     default_network_attachment: dict[str, Any],
     vm_template: str,
@@ -318,8 +394,7 @@ def running_compute_instance_factory(
             _wait_for_configuration_applied(k8s_hub_client, name=ci_name, vcpus=vcpus, memory_gib=memory_gib)
         except Exception:
             cli.delete_compute_instance(uuid=ci_uuid)
-            if ci_name is not None:
-                wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
             raise
         created.append((ci_uuid, ci_name))
         return ci_uuid, ci_name
@@ -328,7 +403,7 @@ def running_compute_instance_factory(
 
     for ci_uuid, ci_name in reversed(created):
         cli.delete_compute_instance(uuid=ci_uuid)
-        wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_happy_path(
@@ -372,8 +447,7 @@ def test_compute_instance_happy_path(
     finally:
         if ci_uuid is not None:
             cli.delete_compute_instance(uuid=ci_uuid)
-            if ci_name is not None:
-                wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_deletion_protection(
@@ -396,7 +470,7 @@ def test_compute_instance_deletion_protection(
             network_attachments=[default_network_attachment],
             instance_type=active_instance_type,
         )
-        assert ci_uuid in grpc.list_compute_instance_ids(), f"ComputeInstance {ci_uuid} not found in list after create"
+        assert grpc.get_compute_instance(ci_id=ci_uuid)["object"]["id"] == ci_uuid
         ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_uuid)
 
         output, rc = run_unchecked(
@@ -410,12 +484,12 @@ def test_compute_instance_deletion_protection(
     finally:
         if ci_uuid is not None:
             cli.delete_compute_instance(uuid=ci_uuid)
-            if ci_name is not None:
-                wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_deprecated_warning(
     cli: OsacCLI,
+    grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     default_network_attachment: dict[str, Any],
@@ -441,21 +515,21 @@ def test_compute_instance_deprecated_warning(
             include_stderr=True,
         )
         assert dep_rc == 0, f"create with DEPRECATED type should succeed, got: {dep_output}"
-        assert "deprecat" in dep_output.lower() or "warning" in dep_output.lower(), (
-            f"Expected deprecation warning in output, got: {dep_output}"
-        )
-
         uuid_match: re.Match[str] | None = re.search(
             r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'", dep_output
         )
         assert uuid_match is not None, f"Failed to parse UUID from CLI output: {dep_output}"
         deprecated_ci_uuid = uuid_match.group(1)
+        assert "deprecat" in dep_output.lower() or "warning" in dep_output.lower(), (
+            f"Expected deprecation warning in output, got: {dep_output}"
+        )
         deprecated_ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=deprecated_ci_uuid)
     finally:
         if deprecated_ci_uuid is not None:
             cli.delete_compute_instance(uuid=deprecated_ci_uuid)
-            if deprecated_ci_name is not None:
-                wait_for_deletion(k8s=k8s_hub_client, name=deprecated_ci_name)
+            _wait_for_compute_instance_deletion(
+                grpc=grpc, k8s=k8s_hub_client, uuid=deprecated_ci_uuid, name=deprecated_ci_name
+            )
 
 
 def test_compute_instance_nonexistent_instance_type(
@@ -490,6 +564,7 @@ def test_compute_instance_nonexistent_instance_type(
 
 def test_compute_instance_obsolete_instance_type(
     cli: OsacCLI,
+    grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     default_network_attachment: dict[str, Any],
@@ -510,9 +585,12 @@ def test_compute_instance_obsolete_instance_type(
         uuid_match = re.search(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'", output)
         if uuid_match:
             ci_uuid = uuid_match.group(1)
-            cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_uuid)
-            cli.delete_compute_instance(uuid=ci_uuid)
-            wait_for_deletion(k8s=k8s_hub_client, name=cr_name)
+            cr_name: str | None = None
+            try:
+                cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_uuid)
+            finally:
+                cli.delete_compute_instance(uuid=ci_uuid)
+                _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=cr_name)
         elif k8s_hub_client.is_present(resource="computeinstance", name=ci_name):
             pytest.fail(f"ComputeInstance CR {ci_name} leaked but UUID could not be parsed from output: {output}")
     assert rc != 0, f"create with OBSOLETE instance type should be rejected, got: {output}"
@@ -541,6 +619,7 @@ def test_compute_instance_resize_via_cli(
     target_vcpus: int,
     target_memory_gib: int,
 ) -> None:
+    """TC-FR1-01 / TC-FR2-01: stage upsize and downsize through the CLI."""
     ci_uuid, ci_name = running_compute_instance_factory(source_type)
     instance_type_names = {"active": active_instance_type, "medium": medium_instance_type}
     original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
@@ -583,6 +662,7 @@ def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """TC-FR3-01: warn while accepting a deprecated resize target."""
     ci_uuid, ci_name = running_compute_instance_factory("active")
     target = medium_instance_type
     original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
@@ -645,6 +725,7 @@ def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """TC-FR3-02: reject resizing to an obsolete target."""
     ci_uuid, ci_name = running_compute_instance_factory("active")
     target = medium_instance_type
     private_grpc.update_instance_type(name=target, state="INSTANCE_TYPE_STATE_OBSOLETE")
@@ -659,12 +740,16 @@ def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     )
 
 
+@pytest.mark.usefixtures("compute_instance_type_editor")
 def test_compute_instance_resize_to_current_type_is_noop(
+    cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     active_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """TC-FR4-01: keep the current instance type without reconciliation."""
     ci_uuid, ci_name = running_compute_instance_factory("active")
     original_api = grpc.get_compute_instance(ci_id=ci_uuid)
     original_cr = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
@@ -674,6 +759,8 @@ def test_compute_instance_resize_to_current_type_is_noop(
 
     assert response.get("warnings", []) == []
     assert _instance_type_name(response) == _instance_type_name(original_api)
+    monkeypatch.setenv("OSAC_E2E_TARGET_INSTANCE_TYPE", active_instance_type)
+    cli.edit_compute_instance(uuid=ci_uuid)
     current_cr = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     assert _configuration_snapshot(current_cr) == original_snapshot
     assert _condition_status(current_cr, "ConfigurationApplied") == "True"
@@ -720,6 +807,7 @@ def test_compute_instance_resize_while_stopped_applies_on_start(
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
 ) -> None:
+    """TC-FR1-02: apply the resize on start without requiring a restart."""
     ci_uuid, ci_name = running_compute_instance_factory("active")
     grpc.update_compute_instance_run_strategy(ci_id=ci_uuid, run_strategy="Halted")
     poll_until(
@@ -777,6 +865,7 @@ def test_compute_instance_resize_requires_restart_and_applies_new_resources(
     medium_instance_type: str,
     running_compute_instance_factory: Callable[[str], tuple[str, str]],
 ) -> None:
+    """TC-NFR1-01 / TC-FR5-01 / TC-FR6-01: verify staging and restart in both resize directions."""
     ci_uuid, ci_name = running_compute_instance_factory("active")
     vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
     _wait_for_vmi_resources(
@@ -901,7 +990,6 @@ def test_compute_instance_resize_from_catalog_item(
         try:
             if ci_uuid is not None:
                 grpc.delete_compute_instance(ci_id=ci_uuid)
-                if ci_name is not None:
-                    wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+                _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
         finally:
             grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)

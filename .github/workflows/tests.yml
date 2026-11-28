@@ -958,6 +958,27 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      # The AAP bootstrap Job must keep the Fulfillment Secret reader
+      # credential: config-as-code asserts it whenever the reader ConfigMap
+      # is rendered, so dropping it fails every install whose umbrella
+      # enables the service. It was lost once in a large rebase with no CI
+      # job rendering the chart.
+      - name: Test fulfillment secret reader rendering
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: python3 scripts/test-service-account-idp-render.py
+      # The two chart-contract tests only; the it-osac-aap leg runs the
+      # whole unit suite. Together they fail when the bootstrap Job loses a
+      # variable config-as-code asserts.
+      - name: Test AAP chart contract
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-aap
+        run: |
+          uv run --group development pytest -q             tests/unit/test_aap_run_instance.py             tests/unit/test_fulfillment_secret_reader_config.py
+      - name: Test vcluster suite rendering
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: uv run --project .. python scripts/test-vcluster-suite-render.py
 
       # --- integration test: osac-installer install preflight on Kind. Helm 3.18.0 is the oldest Helm that prints a
       # failed hook's log (helm.sh/hook-output-log-policy); 4.2.2 is the Helm 4 line.

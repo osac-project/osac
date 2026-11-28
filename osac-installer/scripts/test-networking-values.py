@@ -107,6 +107,10 @@ def step_input(docs: list[dict]) -> dict:
     return json.loads(container_env(find(docs, "Job", "create-network-class"))["NETWORK_CLASS_STEP_INPUT"])
 
 
+def hook_weight(doc: dict) -> int:
+    return int(doc["metadata"]["annotations"]["helm.sh/hook-weight"])
+
+
 class RenderFailureCase(unittest.TestCase):
     def assert_fails(self, message: str, *overrides: dict, args: tuple[str, ...] = ()):
         result = helm(*overrides, args=args)
@@ -392,6 +396,64 @@ class DefaultsTest(RenderFailureCase):
 
 
 class ManifestsTest(unittest.TestCase):
+    def test_networking_hooks_precede_the_aap_hooks(self):
+        # The hub and the default NetworkClass are prerequisites for every
+        # tenant's default networking. Neither needs AAP, so both must run
+        # before the AAP hooks: a slow or aborted AAP stage (the publish hook
+        # has waited more than 20 minutes) must not leave an installation
+        # whose tenants wait forever for default networking.
+        aap_jobs = ("osac-aap-bootstrap", "osac-publish-templates")
+
+        docs = render()
+        network_class = hook_weight(find(docs, "Job", "create-network-class"))
+        for aap_name in aap_jobs:
+            self.assertLess(network_class, hook_weight(find(docs, "Job", aap_name)), aap_name)
+        self.assertLess(
+            hook_weight(find(docs, "ConfigMap", "network-class-step")),
+            network_class,
+            "the step script must exist before its Job starts",
+        )
+
+        docs = render({"hubAccess": {"enabled": True}})
+        hub = hook_weight(find(docs, "Job", "fulfillment-create-hub"))
+        for aap_name in aap_jobs:
+            self.assertLess(hub, hook_weight(find(docs, "Job", aap_name)), aap_name)
+
+    def test_platform_prerequisites_precede_the_aap_hooks(self):
+        # Cluster versions and the local storage registration need only the
+        # fulfillment API and the chart's own resources. Both must run before
+        # the AAP hooks so a stalled AAP stage does not leave an installation
+        # without versions or storage.
+        docs = render(
+            {
+                "clusterVersions": {
+                    "enabled": True,
+                    "versions": [
+                        {"version": "4.20.0", "image": "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"}
+                    ],
+                },
+                "lvms": {"enabled": True},
+            }
+        )
+        bootstrap = hook_weight(find(docs, "Job", "osac-aap-bootstrap"))
+        seed = hook_weight(find(docs, "Job", "seed-cluster-versions"))
+        storage = hook_weight(find(docs, "Job", "register-local-storage"))
+        self.assertLess(seed, bootstrap, "seed-cluster-versions runs after the AAP stage")
+        self.assertLess(storage, bootstrap, "register-local-storage runs after the AAP stage")
+        self.assertLess(seed, storage, "cluster versions are seeded before local storage")
+
+        # The same rule holds for every hook outside the AAP stage: none of
+        # them may be ordered after the first AAP hook.
+        aap_hooks = {"osac-aap-bootstrap", "osac-aap-create-token", "osac-publish-templates"}
+        for doc in docs:
+            annotations = doc["metadata"].get("annotations") or {}
+            if "post-install" not in annotations.get("helm.sh/hook", ""):
+                continue
+            name = doc["metadata"]["name"]
+            if name in aap_hooks:
+                continue
+            self.assertLess(hook_weight(doc), bootstrap, name)
+
     def test_disabling_operator_manager_registration_keeps_installer_managers(self):
         docs = render({"operator": {"networkManagers": {"enabled": False}}})
         cudn_registration = find(docs, "ConfigMap", "osac-network-k8s-manager-cudn-evpn")

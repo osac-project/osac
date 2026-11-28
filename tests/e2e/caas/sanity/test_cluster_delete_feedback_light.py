@@ -36,6 +36,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
     grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
+    k8s_target_client: K8sClient,
     cluster_template: str,
     caas_disk_image_version: str,
     pull_secret_name: str,
@@ -88,7 +89,9 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
             resource_kind=WaitResourceKind.CLUSTER_ORDER,
             resource_id=co_name,
         )
-        logger.info("CaaS: %d worker BMI(s) allocated before the delete: %s", len(worker_bmi_ids), worker_bmi_ids)
+        # Log the count only: the identifiers are not needed to read the
+        # failure, and CodeQL treats the object they come from as sensitive.
+        logger.info("CaaS: %d worker BMI(s) allocated before the delete", len(worker_bmi_ids))
 
         capture_snapshot(request.config, request.node.nodeid)
         cli.delete_cluster(uuid=uuid)
@@ -107,7 +110,7 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
                 jobs = snapshot.get("status", {}).get("jobs") or []
                 assert not jobs, f"ClusterOrder {co_name} deletion must record no provider networking job, got {jobs}"
         wait_for_cluster_grpc_deleting_or_archived(grpc=grpc, uuid=uuid)
-        wait_for_cluster_deletion(k8s=k8s_hub_client, name=co_name)
+        wait_for_cluster_deletion(k8s=k8s_hub_client, target_k8s=k8s_target_client, name=co_name)
         wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
 
         # The gate stayed shut: no control plane time and no worker hardware

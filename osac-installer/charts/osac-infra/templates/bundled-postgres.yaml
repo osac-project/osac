@@ -270,6 +270,10 @@ spec:
           value: ""
         - name: POSTGRESQL_DATABASE
           value: "default"
+        # The image default is 100 connections. Several concurrent runs,
+        # each with three bounded pools, need more headroom than that.
+        - name: POSTGRESQL_MAX_CONNECTIONS
+          value: {{ .Values.bundledPostgres.maxConnections | default 300 | quote }}
         volumeMounts:
         - name: data
           # Mounted at the whole home dir, not just .../data -- the sclorg

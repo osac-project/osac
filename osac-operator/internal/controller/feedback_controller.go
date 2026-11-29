@@ -308,9 +308,6 @@ func applyUpgradeObservation(state upgradeComponentState,
 	case observation.State == ckv1alpha1.UpgradeObservationSucceeded && observation.Version == targetVersion:
 		next = privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED
 		message = ""
-	case observation.State == ckv1alpha1.UpgradeObservationFailed:
-		next = privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED
-		message = observation.Message
 	case state.GetState() == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING &&
 		observation.State == ckv1alpha1.UpgradeObservationProgressing && progressAllowed:
 		next = privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING
@@ -327,8 +324,7 @@ func applyUpgradeObservation(state upgradeComponentState,
 // isTerminalUpgradeState reports whether component feedback must no longer
 // change the recorded outcome.
 func isTerminalUpgradeState(state privatev1.ClusterUpgradeState) bool {
-	return state == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED ||
-		state == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED
+	return state == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED
 }
 
 // monotonicTransitionTime advances equal timestamps by one nanosecond so a
@@ -653,9 +649,12 @@ var clusterOrderReadinessConditionMappings = map[string]privatev1.ClusterConditi
 // result deterministic (order-independent).
 //
 // ControlPlaneAvailable and WorkersReady are mapped to their own orthogonal
-// fulfillment conditions. ClusterStorageReady is written by the storage controller,
-// which uses the typed ClusterOrderConditionClusterStorageReady constant, so we key off
-// that same constant to avoid reader/writer drift.
+// fulfillment conditions because the upgrade gate consumes those two readiness
+// axes independently. Worker readiness can lag a healthy control plane, and a
+// single PROGRESSING reason would lose that distinction. ClusterStorageReady is
+// written by the storage controller, which uses the typed
+// ClusterOrderConditionClusterStorageReady constant, so we key off that same
+// constant to avoid reader/writer drift.
 var clusterOrderProvisioningStages = []string{
 	ckv1alpha1.ConditionAccepted,
 	ckv1alpha1.ConditionControlPlaneCreated,

@@ -766,9 +766,11 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	workersReady := nodePoolsMatchRequests(instance.Spec.NodeRequests, nodePools.Items)
 	if workersReady {
-		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
+		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionTrue,
+			"All requested workers are ready.", v1alpha1.ReasonAsExpected)
 	} else {
-		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionFalse, "", v1alpha1.ReasonWorkersJoining)
+		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionFalse,
+			"Workers are still joining.", v1alpha1.ReasonWorkersJoining)
 	}
 	recordObservedClusterVersions(instance, hc, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)

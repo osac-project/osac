@@ -224,30 +224,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
-        {role === 'admin' && (
-          <>
-            <Route
-              path="/admin/infrastructure/add-on-operators"
-              element={
-                <ShellRoute>
-                  <ServiceRoute service={ServiceTier.CAAS}>
-                    <AddOnOperatorsPage />
-                  </ServiceRoute>
-                </ShellRoute>
-              }
-            />
-            <Route
-              path="/admin/infrastructure/add-on-operators/:operatorId"
-              element={
-                <ShellRoute>
-                  <ServiceRoute service={ServiceTier.CAAS}>
-                    <AddOnOperatorDetailsPage />
-                  </ServiceRoute>
-                </ShellRoute>
-              }
-            />
-          </>
-        )}
+        <Route
+          path="/admin/infrastructure/add-on-operators"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorsPage />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/infrastructure/add-on-operators/:operatorId"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorDetailsPage />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
         <Route
           path="/admin/infrastructure/instance-types/*"
           element={

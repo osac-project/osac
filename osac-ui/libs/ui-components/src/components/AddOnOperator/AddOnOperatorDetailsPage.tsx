@@ -56,7 +56,7 @@ const AddOnOperatorDetailsPage = () => {
         <ListPage
           title={name}
           description={operator.description}
-          actions={<AddOnOperatorPublicationAction operator={operator} variant="menu" />}
+          actions={<AddOnOperatorPublicationAction operator={operator} variant="button" />}
           breadcrumb={
             <Breadcrumb>
               <BreadcrumbItem>

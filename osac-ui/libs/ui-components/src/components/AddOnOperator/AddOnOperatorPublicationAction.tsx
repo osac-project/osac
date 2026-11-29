@@ -1,14 +1,4 @@
-import { useState } from 'react';
-import {
-  Alert,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  Spinner,
-  Switch,
-} from '@patternfly/react-core';
-import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
+import { Alert, Button, Spinner, Switch } from '@patternfly/react-core';
 
 import { AddOnOperators as PublicAddOnOperators } from '@osac/types';
 import {
@@ -25,12 +15,14 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface AddOnOperatorPublicationActionProps {
   operator: PrivateAddOnOperator;
-  variant: 'switch' | 'menu';
+  variant: 'switch' | 'button';
+  showLabel?: boolean;
 }
 
 const AddOnOperatorPublicationAction = ({
   operator,
   variant,
+  showLabel = true,
 }: AddOnOperatorPublicationActionProps) => {
   const { t } = useTranslation();
   const { allowed } = usePermissions(PrivateAddOnOperators, 'update');
@@ -38,12 +30,12 @@ const AddOnOperatorPublicationAction = ({
   const { mutate, isPending, error } = useUpdateResource(PrivateAddOnOperators, {
     onSuccess: () => invalidate(PublicAddOnOperators),
   });
-  const [open, setOpen] = useState(false);
   const published = operator.published === true;
   const name = operator.title || operator.id;
   const actionLabel = published
     ? t('Unpublish {{name}}', { name })
     : t('Publish {{name}}', { name });
+  const progressLabel = published ? t('Unpublishing...') : t('Publishing...');
 
   if (!allowed) {
     return null;
@@ -54,7 +46,6 @@ const AddOnOperatorPublicationAction = ({
       object: { id: operator.id, published: nextPublished },
       updateMask: { paths: ['published'] },
     });
-    setOpen(false);
   };
 
   return (
@@ -63,35 +54,32 @@ const AddOnOperatorPublicationAction = ({
         <Switch
           id={'add-on-operator-publication-' + operator.id}
           aria-label={t('Publish {{name}}', { name })}
-          label={published ? t('Published') : t('Unpublished')}
+          label={showLabel ? (published ? t('Published') : t('Unpublished')) : undefined}
           isChecked={published}
           isDisabled={isPending}
           onChange={(_event, checked) => update(checked)}
         />
       ) : (
-        <Dropdown
-          isOpen={open}
-          onOpenChange={setOpen}
-          toggle={(ref) => (
-            <MenuToggle
-              ref={ref}
-              variant="plain"
-              isDisabled={isPending}
-              onClick={() => setOpen((value) => !value)}
-              aria-label={t('Actions for {{name}}', { name })}
-            >
-              <EllipsisVIcon />
-            </MenuToggle>
-          )}
+        <Button
+          variant="secondary"
+          aria-label={actionLabel}
+          isDisabled={isPending}
+          onClick={() => update(!published)}
         >
-          <DropdownList>
-            <DropdownItem onClick={() => update(!published)}>{actionLabel}</DropdownItem>
-          </DropdownList>
-        </Dropdown>
+          {isPending ? (
+            <span role="status">
+              <Spinner size="sm" /> {progressLabel}
+            </span>
+          ) : published ? (
+            t('Unpublish')
+          ) : (
+            t('Publish')
+          )}
+        </Button>
       )}
-      {isPending && (
+      {variant === 'switch' && isPending && (
         <span role="status">
-          <Spinner size="sm" /> {published ? t('Unpublishing...') : t('Publishing...')}
+          <Spinner size="sm" /> {progressLabel}
         </span>
       )}
       {error && (

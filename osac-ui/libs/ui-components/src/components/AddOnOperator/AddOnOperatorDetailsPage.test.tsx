@@ -35,7 +35,7 @@ const renderDetails = (
   );
 
 describe('AddOnOperatorDetailsPage', () => {
-  it('shows the operator contract and publishes from its action menu', async () => {
+  it('shows the operator contract and toggles publication from its button', async () => {
     const { user } = renderDetails();
 
     expect(await screen.findByRole('heading', { name: 'Operator alpha' })).toBeInTheDocument();
@@ -46,9 +46,10 @@ describe('AddOnOperatorDetailsPage', () => {
     expect(screen.getByText('Excluded')).toBeInTheDocument();
     expect(screen.getByText('Unpublished')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Actions for Operator alpha' }));
-    await user.click(screen.getByText('Publish Operator alpha'));
+    await user.click(screen.getByRole('button', { name: 'Publish Operator alpha' }));
     await waitFor(() => expect(screen.getByText('Published')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Unpublish Operator alpha' }));
+    await waitFor(() => expect(screen.getByText('Unpublished')).toBeInTheDocument());
   });
 
   it('shows a usable not-found state', async () => {

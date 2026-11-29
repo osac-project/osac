@@ -43,13 +43,20 @@ describe('AppShell', () => {
   });
 
   it.each(['tenant-admin', 'tenant-user'] as const)(
-    'rejects the provider operator route for %s',
+    'shows an unauthorized operator page for %s',
     async (role) => {
       renderAppShell('/admin/infrastructure/add-on-operators/alpha', role);
-      expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Operator alpha' })).not.toBeInTheDocument();
     },
   );
+
+  it('shows an unauthorized operator inventory to tenant admins', async () => {
+    renderAppShell('/admin/infrastructure/add-on-operators', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Operator alpha' })).not.toBeInTheDocument();
+  });
 
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');

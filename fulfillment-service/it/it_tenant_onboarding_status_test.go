@@ -1,14 +1,14 @@
 /*
 Copyright (c) 2026 Red Hat Inc.
 
-Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
-the License. You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
 
   http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
-"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
-language governing permissions and limitations under the License.
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package it
@@ -43,19 +43,31 @@ var _ = Describe("Tenant onboarding status", func() {
 		projectsClient = privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 	})
 
-	It("Exposes only the public onboarding status field", func() {
+	It("Computes onboarding status from persisted conditions", func() {
 		name := fmt.Sprintf("onboarding-%s", uuid.New())
 
 		privateCreate, err := privateClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
 				Metadata: &privatev1.Metadata{Name: name},
 				Status: privatev1.TenantStatus_builder{
-					Onboarded:     true,
+					Onboarded:     false,
 					State:         privatev1.TenantState_TENANT_STATE_SYNCED,
 					IdpTenantName: name,
 					Conditions: []*privatev1.TenantCondition{
 						privatev1.TenantCondition_builder{
 							Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+							Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						}.Build(),
+						privatev1.TenantCondition_builder{
+							Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+							Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						}.Build(),
+						privatev1.TenantCondition_builder{
+							Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+							Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						}.Build(),
+						privatev1.TenantCondition_builder{
+							Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
 							Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
 						}.Build(),
 					},
@@ -85,7 +97,7 @@ var _ = Describe("Tenant onboarding status", func() {
 		Expect(defaultNetworking.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 	})
 
-	It("Prevents public status writes", func() {
+	It("Prevents persisted onboarding status writes", func() {
 		name := fmt.Sprintf("onboarding-write-%s", uuid.New())
 
 		publicCreate, err := publicClient.Create(ctx, publicv1.TenantsCreateRequest_builder{
@@ -111,7 +123,7 @@ var _ = Describe("Tenant onboarding status", func() {
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.onboarded"}},
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(privateUpdate.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+		Expect(privateUpdate.GetObject().GetStatus().GetOnboarded()).To(BeFalse())
 
 		publicRestore, err := publicClient.Update(ctx, publicv1.TenantsUpdateRequest_builder{
 			Object: publicv1.Tenant_builder{
@@ -127,7 +139,7 @@ var _ = Describe("Tenant onboarding status", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(publicRestore.GetObject().GetMetadata().GetLabels()).
 			To(HaveKeyWithValue("public", "true"))
-		Expect(publicRestore.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+		Expect(publicRestore.GetObject().GetStatus().GetOnboarded()).To(BeFalse())
 
 		_, err = publicClient.Update(ctx, publicv1.TenantsUpdateRequest_builder{
 			Object: publicv1.Tenant_builder{

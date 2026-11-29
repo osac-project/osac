@@ -66,7 +66,7 @@ func ResolveVASTNFSConfig(
 	if len(validation.IsDNS1123Label(tenantName)) != 0 || len(validation.IsDNS1123Label(backendName)) != 0 {
 		return VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS requires valid tenant and backend names")
 	}
-	if spec.GetProvider() != "vast" || spec.GetCspManaged() {
+	if spec.GetProvider() != storageProviderVAST || spec.GetCspManaged() {
 		return VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS preparation requires an OSAC-managed VAST backend")
 	}
 	managementEndpoint, err := normalizeVASTManagementEndpoint(spec.GetEndpoint())
@@ -211,7 +211,7 @@ func decodeVASTNFSConfig(payload []byte, endpoint string) (VASTNFSConfig, error)
 
 	// Decoding directly into an int would truncate fractional YAML versions.
 	version, _ := bundle.SchemaVersion.(int)
-	if version != 1 || bundle.Provider != "vast" {
+	if version != 1 || bundle.Provider != storageProviderVAST {
 		return VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS preparation requires schema_version 1 and provider vast")
 	}
 	if strings.TrimSpace(bundle.StorageTenant) == "" || strings.TrimSpace(bundle.Credentials.Username) == "" || bundle.Credentials.Password == "" {

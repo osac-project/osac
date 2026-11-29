@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
@@ -56,12 +57,14 @@ func (f *fakeCSIClient) DeleteVolume(_ context.Context, in *csi.DeleteVolumeRequ
 }
 
 // newProvisioner builds a provisioner wired to the given fake CSI client and a
-// fake secret store containing the provided secret (if non-nil).
-func newProvisioner(t *testing.T, csiCli *fakeCSIClient, secret *corev1.Secret) (*VastVendorProvisioner, *fakeCSIClient) {
+// fake secret store containing the provided secrets (nil entries are skipped).
+func newProvisioner(t *testing.T, csiCli *fakeCSIClient, secrets ...*corev1.Secret) (*VastVendorProvisioner, *fakeCSIClient) {
 	t.Helper()
 	builder := fake.NewClientBuilder()
-	if secret != nil {
-		builder = builder.WithObjects(secret)
+	for _, secret := range secrets {
+		if secret != nil {
+			builder = builder.WithObjects(secret)
+		}
 	}
 	dialed := csiCli
 	return &VastVendorProvisioner{
@@ -74,13 +77,30 @@ func newProvisioner(t *testing.T, csiCli *fakeCSIClient, secret *corev1.Secret) 
 	}, dialed
 }
 
-// fullSecret returns a hub Secret with all required keys populated.
+// fullSecret returns tenant acme's hub Secret for backend be-001, named and
+// labelled the way osac-aap writes it, with all required keys populated.
 func fullSecret() *corev1.Secret {
+	return hubSecret("acme", "be-001")
+}
+
+// fixtureManagerPassword is a fake test credential, not a real secret.
+const fixtureManagerPassword = "fixture-password"
+
+// hubSecret returns a complete VAST hub Secret for a tenant and backend.
+func hubSecret(tenant, backendID string) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "vast-tenant-config-acme", Namespace: "osac-system"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "vast-tenant-config-" + tenant + "-" + backendID,
+			Namespace: "osac-system",
+			Labels: map[string]string{
+				osacTenantKey:             tenant,
+				osacStorageProviderLabel:  "vast",
+				osacStorageBackendIDLabel: backendID,
+			},
+		},
 		Data: map[string][]byte{
 			secretKeyManagerUsername: []byte("osac-acme"),
-			secretKeyManagerPassword: []byte("s3cret"),
+			secretKeyManagerPassword: []byte(fixtureManagerPassword),
 			secretKeyVastEndpoint:    []byte("vms.example.com"),
 			secretKeyVipPoolName:     []byte("osac-shared"),
 			secretKeyTenantUIDHash:   []byte("abc123"),
@@ -175,6 +195,74 @@ func TestCreateVolumeMissingSecret(t *testing.T) {
 	}
 }
 
+func TestCreateVolumeScopesHubSecretLookup(t *testing.T) {
+	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "v"}}
+	otherTenant := hubSecret("other", "be-001")
+	otherNamespace := fullSecret()
+	otherNamespace.Namespace = "other-namespace"
+	otherProvider := hubSecret("acme", "be-002")
+	otherProvider.Labels[osacStorageProviderLabel] = "netapp"
+	p, cli := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, otherTenant, otherNamespace, otherProvider, fullSecret())
+
+	if _, err := p.CreateVolume(context.Background(), blockCreateReq()); err != nil {
+		t.Fatalf("CreateVolume error: %v", err)
+	}
+	if got := cli.createReq.GetSecrets()["username"]; got != "osac-acme" {
+		t.Errorf("secrets.username = %q, want osac-acme", got)
+	}
+}
+
+func TestCreateVolumeWithLegacyLabeledHubSecret(t *testing.T) {
+	secret := fullSecret()
+	secret.Name = "vast-tenant-config-acme"
+	delete(secret.Labels, osacStorageBackendIDLabel)
+	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "v"}}
+	p, _ := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, secret)
+
+	resp, err := p.CreateVolume(context.Background(), blockCreateReq())
+	if err != nil {
+		t.Fatalf("CreateVolume with a legacy Secret error: %v", err)
+	}
+	if _, ok := resp.VendorContext[vendorContextBackendIDKey]; ok {
+		t.Error("volume context should omit an unknown backend ID")
+	}
+}
+
+func TestVastVolumeRejectsMissingOrAmbiguousBackend(t *testing.T) {
+	cases := []struct {
+		name      string
+		backendID string
+		second    *corev1.Secret
+		want      string
+	}{
+		{"multiple backends", "", hubSecret("acme", "be-002"), "a backend ID is required"},
+		{"duplicate backend", "be-001", hubSecret("acme", "be-002"), `multiple VAST hub secrets for tenant "acme" and backend "be-001"`},
+		{"backend deleted", "be-003", nil, `no VAST hub secret for tenant "acme" and backend "be-003"`},
+	}
+	cases[1].second.Labels[osacStorageBackendIDLabel] = "be-001"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			p, cli := newProvisioner(t, &fakeCSIClient{}, fullSecret(), tc.second)
+			create := blockCreateReq()
+			create.VendorContext = map[string]string{vendorContextBackendIDKey: tc.backendID}
+			if _, err := p.CreateVolume(ctx, create); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("CreateVolume error = %v, want %q", err, tc.want)
+			}
+			err := p.DeleteVolume(ctx, VendorDeleteVolumeRequest{
+				VendorVolumeID: "v", Provider: create.Provider, Tenant: create.Tenant,
+				VendorContext: create.VendorContext,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("DeleteVolume error = %v, want %q", err, tc.want)
+			}
+			if cli.createReq != nil || cli.deleteReq != nil {
+				t.Fatal("volume operation reached CSI with an unresolved backend")
+			}
+		})
+	}
+}
+
 func TestCreateVolumeMissingVipPool(t *testing.T) {
 	secret := fullSecret()
 	delete(secret.Data, secretKeyVipPoolName)
@@ -216,6 +304,55 @@ func TestDeleteVolumeSuccess(t *testing.T) {
 	}
 	if got := cli.deleteReq.GetSecrets()["tenant"]; got != "acme" {
 		t.Errorf("delete secrets.tenant = %q, want acme", got)
+	}
+}
+
+func TestCreateVolumeRecordsBackendID(t *testing.T) {
+	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "v"}}
+	p, cli := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, fullSecret())
+
+	resp, err := p.CreateVolume(context.Background(), blockCreateReq())
+	if err != nil {
+		t.Fatalf("CreateVolume error: %v", err)
+	}
+	if got := resp.VendorContext[vendorContextBackendIDKey]; got != "be-001" {
+		t.Errorf("VendorContext[%s] = %q, want be-001", vendorContextBackendIDKey, got)
+	}
+	if _, ok := cli.createReq.GetParameters()[vendorContextBackendIDKey]; ok {
+		t.Errorf("CSI CreateVolume parameters must not carry %s", vendorContextBackendIDKey)
+	}
+}
+
+func TestVastVolumeReusesRecordedBackend(t *testing.T) {
+	ctx := context.Background()
+	second := hubSecret("acme", "be-002")
+	second.Data[secretKeyVastEndpoint] = []byte("second.example.com")
+	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-vol-2"}}
+	p, _ := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, second)
+	req := blockCreateReq()
+	resp, err := p.CreateVolume(ctx, req)
+	if err != nil {
+		t.Fatalf("initial CreateVolume error: %v", err)
+	}
+
+	// A second backend became available after provisioning.
+	p, cli := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, fullSecret(), second)
+	req.VendorContext = resp.VendorContext
+	if _, err := p.CreateVolume(ctx, req); err != nil {
+		t.Fatalf("resumed CreateVolume error: %v", err)
+	}
+	if got := cli.createReq.GetSecrets()["endpoint"]; got != "second.example.com" {
+		t.Errorf("create endpoint = %q, want second.example.com", got)
+	}
+	err = p.DeleteVolume(ctx, VendorDeleteVolumeRequest{
+		VendorVolumeID: resp.VendorVolumeID, Provider: req.Provider, Tenant: req.Tenant,
+		VendorContext: resp.VendorContext,
+	})
+	if err != nil {
+		t.Fatalf("DeleteVolume error: %v", err)
+	}
+	if got := cli.deleteReq.GetSecrets()["endpoint"]; got != "second.example.com" {
+		t.Errorf("delete endpoint = %q, want second.example.com", got)
 	}
 }
 

@@ -4,7 +4,6 @@ import { Code, ConnectError, type Transport, createRouterTransport } from '@conn
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
-  AddOnOperator as PublicAddOnOperator,
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
@@ -70,7 +69,6 @@ import {
   NATGatewaysListResponse,
   Project,
   ProjectMembership,
-  AddOnOperators as PublicAddOnOperators,
   ExternalIPPool as PublicExternalIPPool,
   InstanceTypesGetRequest as PublicInstanceTypesGetRequest,
   InstanceTypesGetResponse as PublicInstanceTypesGetResponse,
@@ -239,7 +237,6 @@ import { UnauthorizedError } from '../utils/unauthorizedError';
 
 export type MockApiFixtures = {
   privateAddOnOperators?: PrivateAddOnOperator[];
-  publicAddOnOperators?: PublicAddOnOperator[];
   enabledServices?: ServiceTier[];
   catalogItems?: ComputeInstanceCatalogItem[];
   computeInstances?: ComputeInstance[];
@@ -528,7 +525,6 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
     | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
-  onPublicAddOnOperatorList?: () => { items: PublicAddOnOperator[]; size: number; total: number };
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -750,7 +746,6 @@ export const createMockConnectTransport = (
     ServiceTier.BMAAS,
   ];
   const privateAddOnOperators = [...(fixtures.privateAddOnOperators ?? [])];
-  const publicAddOnOperators = fixtures.publicAddOnOperators ?? [];
   const catalogItems = fixtures.catalogItems ?? [];
   const clusters = fixtures.clusters ?? [];
   const computeInstances = fixtures.computeInstances ?? [];
@@ -831,16 +826,6 @@ export const createMockConnectTransport = (
         },
         delete: () => ({}),
         signal: () => ({}),
-      });
-
-      router.service(PublicAddOnOperators, {
-        list: () =>
-          overrides.onPublicAddOnOperatorList?.() ?? {
-            items: publicAddOnOperators,
-            size: publicAddOnOperators.length,
-            total: publicAddOnOperators.length,
-          },
-        get: (req) => ({ object: publicAddOnOperators.find((item) => item.id === req.id) }),
       });
 
       router.service(ComputeInstanceCatalogItems, {

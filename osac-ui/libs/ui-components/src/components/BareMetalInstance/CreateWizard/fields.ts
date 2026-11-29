@@ -29,6 +29,8 @@ export const BM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 
 export interface BareMetalInstanceWizardValues {
   catalogItemReference: { name: string; id: string };
+  //Used for validation only, not sent on create/update.
+  instanceTypeArchitecture: string;
   metadata: {
     name: string;
     project: string;
@@ -53,6 +55,7 @@ export const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCat
 
 export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardValues => ({
   catalogItemReference: { name: '', id: '' },
+  instanceTypeArchitecture: '',
   metadata: { name: '', project: '' },
   spec: {
     sshKey: provisioningFieldValue(''),

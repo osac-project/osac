@@ -31,9 +31,7 @@ pointing here instead of repeating these steps.
 
 The suite runs the tests its profiles select and writes a report. A
 `conformant` report is the provider's evidence that the component works with
-that release. The report is self-reported and OSAC does not independently
-verify or enforce it. Support conditions are defined per domain, and for
-networking the condition is stated in
+that release. Support conditions are defined per domain; see
 [Share the report and state support](#9-share-the-report-and-state-support).
 
 ## 1. What the suite does
@@ -93,7 +91,7 @@ The configuration is one YAML file:
 ```yaml
 # conformance.yaml
 osacRelease: "0.0.18"                  # must equal the suite image tag
-profiles: [netris]                     # generic always applies
+profiles: [netris]
 target:
   namespace: osac                      # defaults to osac when omitted
   kubeconfig: /config/hub.kubeconfig   # target installation hub
@@ -108,7 +106,7 @@ file.
 | Key | Meaning |
 |---|---|
 | `osacRelease` | The OSAC release under test. It must equal the suite image tag. |
-| `profiles` | The profiles the run selects. The catalog expands each profile into selectors; `generic` always applies. Defaults to `generic` when omitted. |
+| `profiles` | The profiles the run selects. The catalog expands each profile into selectors. Defaults to `generic` when omitted. |
 | `target` | The target installation. Required. |
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
@@ -236,11 +234,6 @@ a focused plan is never a conformance verdict.
 The suite writes `conformance-report.yaml` and `junit.xml` to `/results`. The
 report has exactly these top-level keys:
 
-```text
-osacRelease, suiteImageDigest, selectors, profiles, tests, checks,
-leftovers, complete, result
-```
-
 | Key | What it tells you |
 |---|---|
 | `osacRelease` | The release the report covers. It must match the release you are proving. |
@@ -333,19 +326,11 @@ report:
 - `osacRelease` is the release to run;
 - `suiteImageDigest` is the digest published for that release.
 
-### Rerun model
+### Rerun model and test classification
 
-- A passing report covers one OSAC release and one component version.
-- Rerun the suite for every new component version or execution-environment
-  image.
-- Rerun the suite when the installation, its configuration, or the release
-  changes.
-
-### Blocking and non-blocking tests
-
-A test is blocking unless it carries the `conformance_non_blocking` marker. A
-non-blocking failure is reported in `tests[]` but fails no check. The shipped
-Netris settings check is non-blocking.
+See [When to run it](#2-when-to-run-it) for the rerun cadence and
+[Read the report](#6-read-the-report) for blocking and non-blocking tests. The
+shipped Netris settings check is non-blocking.
 
 ### The networking support condition
 

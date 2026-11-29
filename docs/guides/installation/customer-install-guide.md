@@ -2845,9 +2845,14 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     ```
 
     `READY` means the managers accepted the configuration, not that traffic
-    flows, and the install preflight checks no networking. When provider
-    networking is enabled, the conformance suite in step 15 proves the data
-    path.
+    flows, and the install preflight checks no networking. The conformance
+    suite in step 15 runs the release's settings checks; it does not prove the
+    data path. With provider networking enabled, prove the data path with test
+    VMs: traffic between two VMs, a VM reaching its gateway, NAT egress through
+    a NATGateway, and ingress through an attached ExternalIP. When standard
+    CaaS is enabled, also create a cluster and confirm its ingress reservation
+    is stable across retries and is released when the cluster is deleted,
+    including a repeated release.
 
 14. Run a service smoke test, as described in the Verification section of the
     workflow in [Section 6](#6-installation-workflows-by-service) for your
@@ -2856,8 +2861,9 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
 15. Run the conformance suite. Run the release's suite against this
     installation and read its report and named checks, as described in
     [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
-    A `conformant` report is the verification for provider networking. For
-    every other service, step 14 remains the smoke test.
+    A `conformant` report records the suite's checks for this release. It does
+    not replace the data-path verification in step 13. For every other
+    service, step 14 remains the smoke test.
 
 ---
 
@@ -3165,9 +3171,9 @@ reconciles the `ConfigMap` from those values.
   only with a Fabric Manager that passes the networking conformance suite
   profiles for each enabled service against this OSAC release. This release's
   suite does not yet include the networking task and profile tests; until they
-  ship, the provider's lab verification stands in for it (see part 6 of the
-  [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)).
-  Run the suite as described in
+  ship, the provider's lab verification, described in step 13 of
+  [Section 7](#7-verifying-the-installation), stands in for it. Run the suite
+  as described in
   [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
   The report is self-reported, and OSAC does not enforce this.
 

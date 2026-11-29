@@ -1766,10 +1766,14 @@ var _ = Describe("Private external IP attachments server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ExternalIPAttachmentsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ExternalIPAttachmentsDeleteRequest_builder{
 				Id: createResp.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResp.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			ipResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -1825,6 +1829,12 @@ var _ = Describe("Private external IP attachments server", func() {
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(err).To(MatchError(ContainSubstring("belongs to tenant")))
+
+			attachments, listErr := server.List(ctx, privatev1.ExternalIPAttachmentsListRequest_builder{
+				Filter: proto.String(`this.metadata.name == "cross-tenant-attachment"`),
+			}.Build())
+			Expect(listErr).ToNot(HaveOccurred())
+			Expect(attachments.GetItems()).To(BeEmpty())
 		})
 	})
 })

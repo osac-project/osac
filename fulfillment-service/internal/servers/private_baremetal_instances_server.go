@@ -528,7 +528,7 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 		return
 	}
 	if deleteAlreadyAccepted(instance.GetMetadata()) {
-		return &privatev1.BareMetalInstancesDeleteResponse{}, nil
+		return &privatev1.BareMetalInstancesDeleteResponse{Object: instance}, nil
 	}
 	if err = s.lifecycle.rejectManualAttachmentDelete(ctx, "BareMetalInstance", id, instance.GetMetadata()); err != nil {
 		return

@@ -25,6 +25,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
@@ -51,9 +52,19 @@ type ResourceServerDeps struct {
 	// called. It's threaded through here so registration still happens in one place.
 	PrivateUsersServer privatev1.UsersServer
 
+	PermissionCatalog *catalog.Catalog
+
 	Services *services.Flags
 
-	// NetworkingSettings are the networking installation settings.
+	// QuotaDefaultLimitScanner is the shared worker that writes the warnings a default limit
+	// change leaves behind. Both default limits servers, the public one and the private one,
+	// schedule their after-commit scans on it, so one worker serializes every scan. Optional:
+	// without it the servers change defaults but schedule no scan.
+	QuotaDefaultLimitScanner *servers.QuotaDefaultLimitScanner
+
+	// NetworkingSettings are the networking settings of this installation. The
+	// startup publishes them before it builds any server. Set them; a zero
+	// value means networking and BMaaS are off, not that defaults apply.
 	NetworkingSettings servers.NetworkingSettings
 }
 
@@ -64,6 +75,33 @@ type ResourceServers struct {
 	PrivateComputeInstancesServer privatev1.ComputeInstancesServer
 	PrivateSecretsServer          privatev1.SecretsServer
 	HubClientProvider             servers.HubClientProvider
+}
+
+// registerBillingResourceServers registers the private billing APIs separately from the ordinary resource servers
+// because the provider is constructed by the caller. Unsupported CRUD methods use generated Unimplemented scaffolds
+// and are denied by the closed billing authorization allow-list.
+func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, logger *slog.Logger,
+	provider *billing.Provider) error {
+	logger.InfoContext(ctx, "Creating billing accounts servers")
+	privateBillingAccountsServer, err := servers.NewPrivateBillingAccountsServer().
+		SetLogger(logger).
+		SetProvider(provider).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private billing accounts server: %w", err)
+	}
+	privatev1.RegisterBillingAccountsServer(registrar, privateBillingAccountsServer)
+
+	logger.InfoContext(ctx, "Creating tenant billing assignments servers")
+	privateTenantBillingAssignmentsServer, err := servers.NewPrivateTenantBillingAssignmentsServer().
+		SetLogger(logger).
+		SetProvider(provider).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private tenant billing assignments server: %w", err)
+	}
+	privatev1.RegisterTenantBillingAssignmentsServer(registrar, privateTenantBillingAssignmentsServer)
+	return nil
 }
 
 // RegisterResourceServers constructs and registers every filterable resource's public and private server onto
@@ -693,11 +731,12 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterStorageTiersServer(registrar, storageTiersServer)
 
-	// Create the permission catalog, derived from the proto registry of the running build:
-	deps.Logger.InfoContext(ctx, "Creating permission catalog")
-	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create permission catalog: %w", err)
+	permissionCatalog := deps.PermissionCatalog
+	if permissionCatalog == nil {
+		permissionCatalog, err = catalog.Build(protoregistry.GlobalFiles)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create permission catalog: %w", err)
+		}
 	}
 
 	// Create the roles server:
@@ -746,6 +785,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
 		SetUserReferenceLookup(userReferenceLookup).
+		SetPermissionCatalog(permissionCatalog).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create role bindings server: %w", err)
@@ -759,6 +799,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetPermissionCatalog(permissionCatalog).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private role bindings server: %w", err)
@@ -786,6 +827,30 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private service accounts server: %w", err)
 	}
 	privatev1.RegisterServiceAccountsServer(registrar, privateServiceAccountsServer)
+
+	deps.Logger.InfoContext(ctx, "Creating notifications server")
+	notificationsServer, err := servers.NewNotificationsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create notifications server: %w", err)
+	}
+	publicv1.RegisterNotificationsServer(registrar, notificationsServer)
+
+	deps.Logger.InfoContext(ctx, "Creating private notifications server")
+	privateNotificationsServer, err := servers.NewPrivateNotificationsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private notifications server: %w", err)
+	}
+	privatev1.RegisterNotificationsServer(registrar, privateNotificationsServer)
 
 	// Create the project memberships server:
 	deps.Logger.InfoContext(ctx, "Creating project memberships server")
@@ -924,6 +989,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	privatev1.RegisterNATGatewaysServer(registrar, privateNATGatewaysServer)
 
+	// Quota APIs stay registered when enforcement is off: the provider seeds limits and the
+	// tenant/project controllers delete quota rows.
 	// Create the public quota limits server:
 	deps.Logger.InfoContext(ctx, "Creating quota limits server")
 	quotaLimitsServer, err := servers.NewQuotaLimitsServer().
@@ -957,6 +1024,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetAttributionLogic(deps.PublicAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetScanner(deps.QuotaDefaultLimitScanner).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create quota default limits server: %w", err)
@@ -970,6 +1038,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetAttributionLogic(deps.PrivateAttributionLogic).
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetScanner(deps.QuotaDefaultLimitScanner).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create private quota default limits server: %w", err)

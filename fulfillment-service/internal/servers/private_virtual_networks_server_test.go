@@ -203,8 +203,12 @@ var _ = Describe("Private virtual networks server", func() {
 		})
 
 		It("marks the VirtualNetwork DELETING, keeps it DELETING and accepts a second delete", func() {
-			_, err := server.Delete(ctx, privatev1.VirtualNetworksDeleteRequest_builder{Id: vn.GetId()}.Build())
+			deleteResponse, err := server.Delete(ctx, privatev1.VirtualNetworksDeleteRequest_builder{Id: vn.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(vn.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			got, err := server.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vn.GetId()}.Build())
 			if err == nil {
 				Expect(got.GetObject().GetStatus().GetState()).To(Equal(
@@ -234,12 +238,15 @@ var _ = Describe("Private virtual networks server", func() {
 
 			first, err := server.Delete(ctx, privatev1.VirtualNetworksDeleteRequest_builder{Id: vn.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(vn.GetId()))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := server.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vn.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
 			second, err := server.Delete(ctx, privatev1.VirtualNetworksDeleteRequest_builder{Id: vn.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(second.GetObject().GetId()).To(Equal(vn.GetId()))
+			Expect(second.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			Expect(proto.Equal(first.GetObject(), second.GetObject())).To(BeTrue())
 
 			after, err := server.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vn.GetId()}.Build())

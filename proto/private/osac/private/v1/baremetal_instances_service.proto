@@ -90,30 +90,56 @@ message BareMetalInstancesSignalResponse {
 
 service BareMetalInstances {
   rpc List(BareMetalInstancesListRequest) returns (BareMetalInstancesListResponse) {
-    option (google.api.http) = {get: "/api/private/v1/baremetal_instances"};
+    option (google.api.http) = {
+      get: "/api/private/v1/bare_metal_instances"
+      additional_bindings {
+        get: "/api/private/v1/baremetal_instances"
+      }
+    };
   }
   rpc Get(BareMetalInstancesGetRequest) returns (BareMetalInstancesGetResponse) {
     option (google.api.http) = {
-      get: "/api/private/v1/baremetal_instances/{id}"
+      get: "/api/private/v1/bare_metal_instances/{id}"
       response_body: "object"
+      additional_bindings {
+        get: "/api/private/v1/baremetal_instances/{id}"
+        response_body: "object"
+      }
     };
   }
   rpc Create(BareMetalInstancesCreateRequest) returns (BareMetalInstancesCreateResponse) {
     option (google.api.http) = {
-      post: "/api/private/v1/baremetal_instances"
+      post: "/api/private/v1/bare_metal_instances"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        post: "/api/private/v1/baremetal_instances"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Update(BareMetalInstancesUpdateRequest) returns (BareMetalInstancesUpdateResponse) {
     option (google.api.http) = {
-      patch: "/api/private/v1/baremetal_instances/{object.id}"
+      patch: "/api/private/v1/bare_metal_instances/{object.id}"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        patch: "/api/private/v1/baremetal_instances/{object.id}"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Delete(BareMetalInstancesDeleteRequest) returns (BareMetalInstancesDeleteResponse) {
-    option (google.api.http) = {delete: "/api/private/v1/baremetal_instances/{id}" response_body: "object"};
+    option (google.api.http) = {
+      delete: "/api/private/v1/bare_metal_instances/{id}"
+      response_body: "object"
+      additional_bindings {
+        delete: "/api/private/v1/baremetal_instances/{id}"
+        response_body: "object"
+      }
+    };
   }
 
   // Indicates that something changed in the object or the system that may require reconciling the object.

@@ -487,10 +487,14 @@ var _ = Describe("SecurityGroups server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the object:
-			_, err = server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, publicv1.SecurityGroupsGetRequest_builder{
@@ -502,7 +506,7 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("blocks deletion of default-labeled SecurityGroup", func() {
-			createResponse, err := server.Create(controllerContext(), publicv1.SecurityGroupsCreateRequest_builder{
+			createResponse, err := server.Create(controllerContext(ctx), publicv1.SecurityGroupsCreateRequest_builder{
 				Object: publicv1.SecurityGroup_builder{
 					Metadata: publicv1.Metadata_builder{
 						Name: "default-security-group",
@@ -614,7 +618,7 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("blocks deletion after an update omits the default label", func() {
-			createResp, err := privateServer.Create(controllerContext(), privatev1.SecurityGroupsCreateRequest_builder{
+			createResp, err := privateServer.Create(controllerContext(ctx), privatev1.SecurityGroupsCreateRequest_builder{
 				Object: privatev1.SecurityGroup_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:   "default-security-group-update",
@@ -663,6 +667,8 @@ var _ = Describe("SecurityGroups server", func() {
 
 			first, err := privateServer.Delete(ctx, privatev1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(id))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := privateServer.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
@@ -980,8 +986,12 @@ var _ = Describe("SecurityGroups server", func() {
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			_, err = server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
+			deleteResponse, err := server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("round-trips false and clears the field through NetworkClasses.Update", func() {

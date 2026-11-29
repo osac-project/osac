@@ -1170,15 +1170,20 @@ var _ = Describe("Private NAT gateways server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			_, err = natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{Id: id}.Build())
+			deleteResponse, err := natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := natGatewaysServer.Get(ctx, privatev1.NATGatewaysGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
 			second, err := natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(second.GetObject().GetId()).To(Equal(id))
-			Expect(proto.Equal(before.GetObject(), second.GetObject())).To(BeTrue())
+			Expect(second.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(proto.Equal(deleted, second.GetObject())).To(BeTrue())
 
 			after, err := natGatewaysServer.Get(ctx, privatev1.NATGatewaysGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
@@ -1203,10 +1208,14 @@ var _ = Describe("Private NAT gateways server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{
+			deleteResponse, err := natGatewaysServer.Delete(ctx, privatev1.NATGatewaysDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResp, err := externalIPDao.Get().SetId(eip.GetId()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -1446,7 +1455,7 @@ var _ = Describe("Private NAT gateways server", func() {
 		It("blocks deletion of default-labeled NATGateway", func() {
 			vnID := createVirtualNetwork()
 			eip := createAllocatedExternalIP()
-			createResponse, err := natGatewaysServer.Create(controllerContext(), privatev1.NATGatewaysCreateRequest_builder{
+			createResponse, err := natGatewaysServer.Create(controllerContext(ctx), privatev1.NATGatewaysCreateRequest_builder{
 				Object: privatev1.NATGateway_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:       "test-nat-gateway",
@@ -1485,7 +1494,7 @@ var _ = Describe("Private NAT gateways server", func() {
 		It("blocks deletion after an update omits the default label", func() {
 			vnID := createVirtualNetwork()
 			eip := createAllocatedExternalIP()
-			createResp, err := natGatewaysServer.Create(controllerContext(), privatev1.NATGatewaysCreateRequest_builder{
+			createResp, err := natGatewaysServer.Create(controllerContext(ctx), privatev1.NATGatewaysCreateRequest_builder{
 				Object: privatev1.NATGateway_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:   "default-nat-gateway-update",

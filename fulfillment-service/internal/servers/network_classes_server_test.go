@@ -244,12 +244,15 @@ var _ = Describe("Network classes server", func() {
 
 			first, err := server.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(object.GetId()))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
 			second, err := server.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(second.GetObject().GetId()).To(Equal(object.GetId()))
+			Expect(second.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			Expect(proto.Equal(first.GetObject(), second.GetObject())).To(BeTrue())
 
 			after, err := server.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: object.GetId()}.Build())
@@ -258,8 +261,12 @@ var _ = Describe("Network classes server", func() {
 		})
 
 		It("deletes the NetworkClass and accepts a second delete", func() {
-			_, err := server.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: object.GetId()}.Build())
+			deleteResponse, err := server.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			_, err = server.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: object.GetId()}.Build())
 			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
 		})

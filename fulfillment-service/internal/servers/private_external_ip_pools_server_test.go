@@ -243,10 +243,14 @@ var _ = Describe("Private external IP pools server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = poolsServer.Delete(ctx, privatev1.ExternalIPPoolsDeleteRequest_builder{
+			deleteResponse, err := poolsServer.Delete(ctx, privatev1.ExternalIPPoolsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := poolsServer.Get(ctx, privatev1.ExternalIPPoolsGetRequest_builder{
 				Id: object.GetId(),
@@ -273,6 +277,8 @@ var _ = Describe("Private external IP pools server", func() {
 
 			first, err := poolsServer.Delete(ctx, privatev1.ExternalIPPoolsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(id))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := poolsServer.Get(ctx, privatev1.ExternalIPPoolsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
@@ -353,10 +359,14 @@ var _ = Describe("Private external IP pools server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			poolID := createPoolResponse.GetObject().GetId()
 
-			_, err = poolsServer.Delete(ctx, privatev1.ExternalIPPoolsDeleteRequest_builder{
+			deleteResponse, err := poolsServer.Delete(ctx, privatev1.ExternalIPPoolsDeleteRequest_builder{
 				Id: poolID,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(poolID))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 	})
 

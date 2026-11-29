@@ -263,6 +263,8 @@ var _ = Describe("Private subnets server", func() {
 
 			first, err := server.Delete(ctx, privatev1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(subnet.GetId()))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := server.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: subnet.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
@@ -282,9 +284,13 @@ var _ = Describe("Private subnets server", func() {
 				defaultLabels())
 			_, err := server.Delete(ctx, privatev1.SubnetsDeleteRequest_builder{Id: defaultSubnet.GetId()}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			_, err = server.Delete(controllerContext(),
+			deleteResponse, err := server.Delete(controllerContext(ctx),
 				privatev1.SubnetsDeleteRequest_builder{Id: defaultSubnet.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(defaultSubnet.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 	})
 })

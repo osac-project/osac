@@ -332,8 +332,13 @@ def _wait_for_success_feedback(grpc: GRPCClient, instance: Instance) -> None:
             return "cleared at InfrastructureReady (intermediate progress not observed)"
         return "unexpected provisioning state"
 
-    instance.wait(feedback, lambda value: value.startswith("cleared "), "public API cleared retry after AAP success")
-    LOG.info("Public API cleared retry and failure after AAP success")
+    observed = instance.wait(
+        feedback, lambda value: value.startswith("cleared "), "public API cleared retry after AAP success"
+    )
+    if observed == "cleared during infrastructure progress":
+        LOG.info("Public API cleared retry and failure before InfrastructureReady")
+    else:
+        LOG.info("Public API cleared retry and failure by InfrastructureReady; pre-readiness clearance not observed")
 
 
 def _wait_for_ready(grpc: GRPCClient, instance: Instance) -> None:
@@ -358,12 +363,14 @@ def test_compute_instance_retry_cli(
     """TC-NFR1-01: tenant CLI list and describe across real provisioning recovery."""
     with case_steps.step("Confirm OSAC scheduled a retry after AAP attempt 1 failed"):
         retry_instance.observe_job("attempt=1 state=Retrying")
+        _observe_api_retry(grpc, retry_instance, "RetryScheduled")
     with case_steps.step("Check retry and failure in CLI list during backoff"):
         _cli_list_status(cli, retry_instance, retrying=True)
     with case_steps.step("Check retry and failure in CLI describe during backoff"):
         _cli_describe_status(cli, retry_instance, retrying=True)
     with case_steps.step("Confirm AAP attempt 2 is running"):
         retry_instance.observe_job("attempt=2 state=Running")
+        _observe_api_retry(grpc, retry_instance, "RetryRunning")
     with case_steps.step("Check retry and failure in CLI list during attempt 2"):
         _cli_list_status(cli, retry_instance, retrying=True)
     with case_steps.step("Check retry and failure in CLI describe during attempt 2"):

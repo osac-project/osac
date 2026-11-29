@@ -20,7 +20,6 @@ package netboxclient
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -103,11 +102,7 @@ func New(config Config) (*Client, error) {
 		return nil, err
 	}
 
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("unsupported default HTTP transport for NetBox")
-	}
-	transport := defaultTransport.Clone()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 
 	httpClient := &http.Client{

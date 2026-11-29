@@ -25,12 +25,15 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
@@ -621,18 +624,58 @@ var _ = Describe("NetBox client", func() {
 		Entry("not found", http.StatusNotFound, ErrorKindNotFound),
 	)
 
-	It("stops after three transient GetDevice failures", func() {
+	DescribeTable("stops retrying GetDevice after repeated transient failures",
+		func(statusCode int, wantKind ErrorKind) {
+			var calls atomic.Int32
+			server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(statusCode)
+				_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			}))
+
+			_, err := client.GetDevice(context.Background(), "42")
+			expectAPIError(err, wantKind, statusCode)
+			Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
+			expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		},
+		Entry("internal server error", http.StatusInternalServerError, ErrorKindUnavailable),
+		Entry("service unavailable", http.StatusServiceUnavailable, ErrorKindUnavailable),
+		Entry("rate limited", http.StatusTooManyRequests, ErrorKindRateLimited),
+	)
+
+	It("stops retrying device listing when the NetBox connection is refused", func(ctx SpecContext) {
+		var dialAttempts atomic.Int32
+		httpClient := &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				dialAttempts.Add(1)
+				return nil, syscall.ECONNREFUSED
+			},
+		}}
+		client := NewClientForTest(httpClient, "https://netbox.example.test", testToken)
+
+		err := client.ForEachDevice(ctx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		expectAPIError(err, ErrorKindTransport, 0)
+		Expect(dialAttempts.Load()).To(Equal(int32(maxGETAttempts)))
+	})
+
+	It("stops device listing at the request deadline when NetBox stalls", func(ctx SpecContext) {
 		var calls atomic.Int32
-		server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, client := newTrustedClient(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			<-r.Context().Done()
 		}))
 
-		_, err := client.GetDevice(context.Background(), "42")
-		expectAPIError(err, ErrorKindUnavailable, http.StatusServiceUnavailable)
-		Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
-		expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		requestCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err := client.ForEachDevice(requestCtx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(calls.Load()).To(Equal(int32(1)))
 	})
 
 	It("does not retry a PatchDevice failure with an uncertain outcome", func() {

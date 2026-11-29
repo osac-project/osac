@@ -1,4 +1,4 @@
-# The installer test target fills in the mock tokens before applying this fixture.
+# The installer test target fills in the mock token before applying this fixture.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -9,16 +9,6 @@ metadata:
     osac.openshift.io/owner-reference: bmf-netbox-integration
 stringData:
   token: "@NETBOX_TOKEN@"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: bmf-netbox-fixture-rotated-token
-  annotations:
-    osac.openshift.io/tenant: system
-    osac.openshift.io/owner-reference: bmf-netbox-integration
-stringData:
-  token: "@NETBOX_ROTATED_TOKEN@"
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -218,7 +218,6 @@ type Request struct {
 	Query      url.Values
 	IfMatch    string
 	TokenIndex int
-	Claimed    bool
 }
 
 // RequestsFor returns matched API calls in chronological order. The tests
@@ -234,11 +233,7 @@ func (f *Fixture) RequestsFor(ctx context.Context, method, path string) ([]Reque
 				Method  string         `json:"method"`
 				URL     string         `json:"url"`
 				Headers journalHeaders `json:"headers"`
-				Body    string         `json:"body"`
 			} `json:"request"`
-			Response struct {
-				Status int `json:"status"`
-			} `json:"response"`
 			WasMatched bool `json:"wasMatched"`
 		} `json:"requests"`
 	}
@@ -259,19 +254,9 @@ func (f *Fixture) RequestsFor(ctx context.Context, method, path string) ([]Reque
 		if target.Path != path || tokenIndex < 0 {
 			continue
 		}
-		var claimed bool
-		if method == http.MethodPatch && event.Response.Status == http.StatusOK {
-			var payload struct {
-				Status string `json:"status"`
-			}
-			if err := json.Unmarshal([]byte(event.Request.Body), &payload); err != nil {
-				return nil, fmt.Errorf("decode NetBox fixture claim request: %w", err)
-			}
-			claimed = payload.Status == "active"
-		}
 		requests = append(requests, Request{
 			Query: target.Query(), IfMatch: event.Request.Headers.Get("If-Match"),
-			TokenIndex: tokenIndex, Claimed: claimed,
+			TokenIndex: tokenIndex,
 		})
 	}
 	return requests, nil

@@ -84,6 +84,8 @@ type ComputeInstanceNetworkAttachmentInput struct {
 }
 
 type CreateComputeInstanceOutput struct {
+	writeResult
+
 	ID      string `json:"id"`
 	Version int32  `json:"version"`
 	State   string `json:"state"`
@@ -97,6 +99,8 @@ type UpdateComputeInstanceInput struct {
 }
 
 type UpdateComputeInstanceOutput struct {
+	writeResult
+
 	ID       string   `json:"id"`
 	Version  int32    `json:"version"`
 	State    string   `json:"state"`
@@ -110,6 +114,8 @@ type SetComputeInstancePowerInput struct {
 }
 
 type SetComputeInstancePowerOutput struct {
+	writeResult
+
 	ID          string `json:"id"`
 	Version     int32  `json:"version"`
 	State       string `json:"state"`
@@ -122,6 +128,8 @@ type RestartComputeInstanceInput struct {
 }
 
 type RestartComputeInstanceOutput struct {
+	writeResult
+
 	ID                 string `json:"id"`
 	Version            int32  `json:"version"`
 	State              string `json:"state"`
@@ -133,6 +141,8 @@ type DeleteComputeInstanceInput struct {
 }
 
 type DeleteComputeInstanceOutput struct {
+	writeResult
+
 	ID string `json:"id"`
 }
 
@@ -837,7 +847,7 @@ func handleDeleteComputeInstance(
 		if err != nil {
 			return nil, DeleteComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}
-		return nil, DeleteComputeInstanceOutput(input), nil
+		return nil, DeleteComputeInstanceOutput{ID: input.ID}, nil
 	}
 }
 

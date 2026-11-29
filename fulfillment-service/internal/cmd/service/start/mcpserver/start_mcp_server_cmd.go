@@ -108,6 +108,8 @@ type runnerContext struct {
 
 // ServerDeps contains the downstream clients used by MCP tool handlers.
 type ServerDeps struct {
+	Logger *slog.Logger
+
 	ComputeInstanceCatalogItemsClient   publicv1.ComputeInstanceCatalogItemsClient
 	ClusterCatalogItemsClient           publicv1.ClusterCatalogItemsClient
 	BareMetalInstanceCatalogItemsClient publicv1.BareMetalInstanceCatalogItemsClient
@@ -280,8 +282,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	defer grpcClient.Close()
 
 	// Build the MCP server and wrap it with bearer-token authentication:
+	serverDeps := NewServerDeps(grpcClient)
+	serverDeps.Logger = c.logger
 	handler, err := NewHandler(
-		NewServerDeps(grpcClient), jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
+		serverDeps, jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create MCP handler: %w", err)
@@ -389,6 +393,10 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Instructions: serverInstructions,
 	})
 	registry := newTypedToolRegistry(server)
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	registry.logger = deps.Logger
 	registerReadTool(registry, &mcp.Tool{
 		Name:        "check_connection",
 		Description: "Use this tool to report the signed-in caller's identity and ComputeInstances List, Create, and Update permissions. It does not verify Get or Delete permissions.",
@@ -665,6 +673,7 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 
 type typedToolRegistry struct {
 	server     *mcp.Server
+	logger     *slog.Logger
 	registered map[string]struct{}
 }
 
@@ -710,6 +719,7 @@ func registerGetResourceTool(registry typedToolRegistry, tool *mcp.Tool, resourc
 func registerWriteTool[In any, Out any](
 	registry typedToolRegistry, tool *mcp.Tool, contract writeToolContract, handler mcp.ToolHandlerFor[In, Out],
 ) {
+	handler = withWriteDiagnostics(registry.logger, tool.Name, handler)
 	registerTypedTool(registry, tool, toolAnnotationContract{
 		destructive: contract.Destructive,
 		idempotent:  contract.Idempotent,
@@ -955,9 +965,6 @@ func NewHandler(
 ) (http.Handler, error) {
 	if exchanger == nil {
 		return nil, errors.New("MCP token exchanger is required")
-	}
-	if expiringExchanger, ok := exchanger.(expiringTokenExchanger); ok {
-		exchanger = newCachingTokenExchanger(expiringExchanger)
 	}
 	if (oauthAuthorizationServer == "") != (oauthResourceURL == "") {
 		return nil, errors.New(

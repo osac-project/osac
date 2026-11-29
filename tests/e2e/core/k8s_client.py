@@ -13,69 +13,6 @@ from typing import Any
 
 from tests.e2e.core.runner import CommandFailed, run, run_unchecked
 
-
-def impersonation_user() -> str:
-    """The user kubectl impersonates, from OSAC_IMPERSONATE_USER.
-
-    An OpenShift hub's kubeconfig carries credentials allowed to impersonate a
-    cluster admin, so the suite asks for that identity explicitly. A vanilla
-    Kubernetes hub (a vcluster run) rejects the request; an empty value drops
-    the flag and uses the kubeconfig's own identity instead.
-    """
-    return os.environ.get("OSAC_IMPERSONATE_USER", "system:admin").strip()
-
-
-def impersonation_args() -> list[str]:
-    """The kubectl impersonation flags, empty when no impersonation is configured."""
-    user = impersonation_user()
-    return ["--as", user] if user else []
-
-
-def hub_kubeconfig() -> str | None:
-    """The hub kubeconfig from OSAC_HUB_KUBECONFIG, or None for the current context.
-
-    A vcluster run points the hub at the vcluster API while the workload
-    cluster (where VMs land) stays in OSAC_VM_KUBECONFIG.
-    """
-    return os.environ.get("OSAC_HUB_KUBECONFIG", "").strip() or None
-
-
-def bmh_kubeconfig() -> str | None:
-    """The BareMetalHost inventory kubeconfig from OSAC_BMH_KUBECONFIG, or None.
-
-    A vcluster run keeps the hub on the vcluster while the BMH inventory, and
-    the BareMetalHost CRs that describe it, stay on the outer cluster. None
-    means the inventory lives where the hub does, which is how a single-cluster
-    installation runs.
-    """
-    return os.environ.get("OSAC_BMH_KUBECONFIG", "").strip() or None
-
-
-def service_account_token_args(
-    *,
-    namespace: str,
-    service_account: str,
-    duration: str | None = None,
-    kubeconfig: str | None = None,
-) -> list[str]:
-    """The `oc create token` arguments for a service-account token.
-
-    The caller prepends the binary and the ``create token`` verbs; the
-    impersonation flags are appended only when ``OSAC_IMPERSONATE_USER`` is set.
-
-    ``kubeconfig`` names the cluster the token is minted on. Pass the hub
-    client's kubeconfig: a vcluster run keeps the ambient context on the outer
-    cluster, where the service account does not exist. None keeps the ambient
-    context, which is how a single-cluster deployment runs.
-    """
-    args = [service_account, "-n", namespace]
-    if kubeconfig is not None:
-        args.extend(["--kubeconfig", kubeconfig])
-    if duration is not None:
-        args.extend(["--duration", duration])
-    return [*args, *impersonation_args()]
-
-
 _CLUSTER_ORDER_NOT_FOUND_RE = re.compile(
     r'Error from server \(NotFound\): clusterorders(?:\.osac\.openshift\.io)? "(?P<name>[^"]+)" not found',
     re.IGNORECASE,
@@ -111,8 +48,6 @@ class K8sClient:
     def __init__(self, *, namespace: str, kubeconfig: str | None = None, as_system_admin: bool = True) -> None:
         self.namespace: str = namespace
         self.kubeconfig: str | None = kubeconfig
-        # True asks for the impersonated admin identity, which
-        # OSAC_IMPERSONATE_USER may turn off for a vanilla Kubernetes hub.
         self.as_system_admin: bool = as_system_admin
 
     def _base(self) -> list[str]:
@@ -120,8 +55,21 @@ class K8sClient:
         if self.kubeconfig is not None:
             args.extend(["--kubeconfig", self.kubeconfig])
         if self.as_system_admin:
-            args.extend(impersonation_args())
+            args.extend(["--as", "system:admin"])
         return args
+
+    def _client_for(self, kubeconfig_env: str) -> K8sClient:
+        kubeconfig = os.environ.get(kubeconfig_env, "").strip()
+        if not kubeconfig:
+            return self
+        return K8sClient(namespace=self.namespace, kubeconfig=kubeconfig, as_system_admin=self.as_system_admin)
+
+    def target_client(self) -> K8sClient:
+        """The cluster the operator creates infrastructure on: VMs and the CaaS
+        Agents, InfraEnvs, HostedClusters, NodePools and HostedControlPlanes.
+        OSAC_VM_KUBECONFIG names it (the outer cluster in a vcluster run); unset,
+        it is this one."""
+        return self._client_for("OSAC_VM_KUBECONFIG")
 
     def base_args(self) -> list[str]:
         """The kubectl prefix (binary, kubeconfig, impersonation) for callers that run their own commands."""
@@ -699,15 +647,20 @@ class K8sClient:
         return output if rc == 0 else ""
 
     def get_cluster_order_infra_env_name(self, *, name: str, checked: bool = True) -> str:
-        output, rc = self._get(
+        output, rc = self.target_client()._get(
             "get", "infraenv.agent-install.openshift.io", "-n", self.namespace, "-o", "json", checked=checked
         )
         if rc != 0:
             return ""
         for item in json.loads(output).get("items", []):
-            owner_references = item.get("metadata", {}).get("ownerReferences", [])
-            if any(owner.get("kind") == "ClusterOrder" and owner.get("name") == name for owner in owner_references):
-                return item.get("metadata", {}).get("name", "")
+            metadata = item.get("metadata", {})
+            # On a remote target cluster no owner reference can point at the
+            # ClusterOrder: the operator labels the InfraEnv instead.
+            if metadata.get("labels", {}).get("osac.openshift.io/cluster-order") == name or any(
+                owner.get("kind") == "ClusterOrder" and owner.get("name") == name
+                for owner in metadata.get("ownerReferences", [])
+            ):
+                return metadata.get("name", "")
         return ""
 
     def get_cluster_order_phase(self, *, name: str, checked: bool = True) -> str | None:
@@ -942,13 +895,14 @@ class K8sClient:
             resource="baremetalinstance", name=name, jsonpath="{.status.networkAttachmentStatuses[0].ipAddress}"
         )
 
-    # BareMetalHost queries (explicit namespace — BMHs live in a different
-    # namespace and, in a vcluster run, on a different cluster). Callers read
-    # them through the BMH client (the k8s_bmh_client fixture, built from
-    # OSAC_BMH_KUBECONFIG), never the hub client.
+    # BareMetalHost queries (explicit namespace — BMHs live in a different namespace)
+
+    def bmh_client(self) -> K8sClient:
+        """The cluster holding the BareMetalHosts: OSAC_BMH_KUBECONFIG's when set, otherwise this one."""
+        return self._client_for("OSAC_BMH_KUBECONFIG")
 
     def get_bmh_provisioning_state(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get",
             "baremetalhost",
             name,
@@ -961,36 +915,32 @@ class K8sClient:
         return output if rc == 0 else ""
 
     def get_bmh_image_url(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.image.url}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_consumer_ref(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.consumerRef.name}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_online(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.online}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_powered_on(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.status.poweredOn}", checked=False
         )
         return output if rc == 0 else ""
 
     def count_bmhs_by_provisioning_state(self, *, bmh_namespace: str, states: set[str]) -> int:
-        """Return how many BareMetalHosts in ``bmh_namespace`` are in any of ``states``.
-
-        The listing runs against this client, so pass the BMH client: the
-        inventory is not guaranteed to live on the hub's cluster.
-        """
-        raw: str = run(*self._base(), "get", "baremetalhost", "-n", bmh_namespace, "-o", "json")
+        """Return how many BareMetalHosts in ``bmh_namespace`` are in any of ``states``."""
+        raw: str = run(*self.bmh_client()._base(), "get", "baremetalhost", "-n", bmh_namespace, "-o", "json")
         items: list[dict[str, Any]] = json.loads(raw).get("items", [])
         count = 0
         for item in items:
@@ -1001,12 +951,12 @@ class K8sClient:
 
     def is_bmh_present(self, *, name: str, bmh_namespace: str) -> bool:
         """Return whether a BareMetalHost exists in the management namespace."""
-        _output, rc = self._get("get", "baremetalhost", name, "-n", bmh_namespace, checked=False)
+        _output, rc = self.bmh_client()._get("get", "baremetalhost", name, "-n", bmh_namespace, checked=False)
         return rc == 0
 
     def get_bmh_hardware_nics(self, *, name: str, bmh_namespace: str) -> list[str]:
         """Return lowercased MAC addresses from BareMetalHost hardware inspection data."""
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get",
             "baremetalhost",
             name,

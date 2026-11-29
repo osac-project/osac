@@ -9,13 +9,12 @@ from urllib.parse import urlencode
 from tests.e2e.core.runner import run
 
 
-def admin_realm() -> str:
-    """The realm the suite administers, from OSAC_KEYCLOAK_REALM.
+def osac_realm() -> str:
+    """The realm OSAC users and clients live in: OSAC_KEYCLOAK_REALM, default "osac".
 
-    Single-cluster installs use "osac"; a vcluster run uses its own realm
-    named after the run (the same realm its issuer URL carries).
+    Runs sharing one Keycloak each have their own realm, named after the run.
     """
-    return os.environ.get("OSAC_KEYCLOAK_REALM", "osac").strip() or "osac"
+    return os.environ.get("OSAC_KEYCLOAK_REALM", "").strip() or "osac"
 
 
 def get_admin_token(*, keycloak_url: str, username: str, password: str) -> str:
@@ -54,12 +53,11 @@ def keycloak_admin_request(
     data: Any = None,  # noqa: ANN401
 ) -> tuple[int, bytes]:
     """
-    Make an authenticated request to the Keycloak admin API for the configured
-    realm (OSAC_KEYCLOAK_REALM, default "osac").
+    Make an authenticated request to the Keycloak admin API for the OSAC realm.
     The path is relative to /admin/realms/<realm> (e.g., "/organizations", "/users/{id}").
     Returns (status_code, response_body).
     """
-    url = f"{keycloak_url}/admin/realms/{admin_realm()}{path}"
+    url = f"{keycloak_url}/admin/realms/{osac_realm()}{path}"
     args = [
         "curl",
         "-sk",

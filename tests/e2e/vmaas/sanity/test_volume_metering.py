@@ -67,13 +67,8 @@ def test_volume_bills_gibibyte_seconds(
 ) -> None:
     """An AVAILABLE volume bills capacity x size per interval; deletion bills the
     final partial interval up to the recorded deletion, then ends billing."""
-    # The volume phase only moves past Progressing when the operator has a
-    # vendor provisioner (e.g. the in-cluster LVMS controller). The vcluster
-    # CI flavor runs without one — the CRDs it watches do not exist in a
-    # vanilla Kubernetes vcluster — so the volume can never become AVAILABLE
-    # and the test would wait its full budget for a state that cannot occur.
-    # Read through the hub client: a vcluster run keeps the ambient context on
-    # the outer cluster, where the operator deployment does not exist.
+    # A volume becomes AVAILABLE only through a vendor provisioner (the LVMS
+    # controller). A vcluster run has none: the CRDs it watches do not exist there.
     vendor_env = k8s_hub_client.get_jsonpath(
         resource="deployment",
         name="osac-operator",

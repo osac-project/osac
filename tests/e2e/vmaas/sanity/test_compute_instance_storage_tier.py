@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import subprocess
 from typing import Any
 
@@ -39,7 +38,9 @@ def verify_datavolume_storage_classes(
 
     # Verify boot disk
     boot_tier = cr["spec"]["bootDisk"]["storageTier"]
-    expected_boot_sc = _expected_sc_for_tier(k8s_hub_client, k8s_virt_client, boot_tier, tenant_name)
+    expected_boot_sc = k8s_hub_client.get_storage_class_for_tier(
+        tier_name=boot_tier, tenant_name=tenant_name, storage_class_client=k8s_virt_client
+    )
     boot_dv_name = f"{ci_name}-root-disk"
     actual_boot_sc = k8s_virt_client.get_datavolume_storage_class(name=boot_dv_name, namespace=vm_namespace)
     assert actual_boot_sc == expected_boot_sc, (
@@ -49,52 +50,15 @@ def verify_datavolume_storage_classes(
     # Verify additional disks (1-indexed)
     for idx, disk in enumerate(cr.get("spec", {}).get("additionalDisks", [])):
         tier = disk["storageTier"]
-        expected_sc = _expected_sc_for_tier(k8s_hub_client, k8s_virt_client, tier, tenant_name)
+        expected_sc = k8s_hub_client.get_storage_class_for_tier(
+            tier_name=tier, tenant_name=tenant_name, storage_class_client=k8s_virt_client
+        )
 
         dv_name = f"{ci_name}-disk-{idx + 1}"
         actual_sc = k8s_virt_client.get_datavolume_storage_class(name=dv_name, namespace=vm_namespace)
         assert actual_sc == expected_sc, (
             f"Additional disk {idx} StorageClass mismatch: {actual_sc!r} != {expected_sc!r}"
         )
-
-
-INSTANCE_ID_ENV = "OSAC_INSTANCE_ID"
-
-
-def _expected_sc_for_tier(
-    k8s_hub_client: K8sClient, k8s_virt_client: K8sClient, tier_name: str, tenant_name: str | None
-) -> str:
-    """Resolve this run's tenant StorageClass for a tier.
-
-    A shared-cluster (vcluster) run sets OSAC_INSTANCE_ID, the AAP storage job
-    labels each tenant StorageClass with it, and every other run's classes for
-    the same tier live on the same outer cluster. Only the class carrying this
-    run's instance id can be the honest expectation, so scan the labeled
-    classes first. A single-cluster install leaves the variable unset and keeps
-    resolving through Tenant.status, whose ValueError propagates when the tier
-    has no class.
-    """
-    instance_id = os.environ.get(INSTANCE_ID_ENV, "").strip()
-    if not instance_id:
-        return k8s_hub_client.get_storage_class_for_tier(
-            tier_name=tier_name, tenant_name=tenant_name, storage_class_client=k8s_virt_client
-        )
-
-    target_tenant = (tenant_name or k8s_hub_client.namespace).strip()
-    normalized_tier = tier_name.strip().lower()
-    items = k8s_virt_client.list_json(resource="storageclass").get("items", [])
-    for item in items:
-        labels = item.get("metadata", {}).get("labels", {})
-        if (
-            labels.get("osac.openshift.io/tenant", "").strip() == target_tenant
-            and labels.get("osac.openshift.io/instance", "").strip() == instance_id
-            and labels.get("osac.openshift.io/storage-tier", "").strip().lower() == normalized_tier
-        ):
-            return item["metadata"]["name"].strip()
-    raise ValueError(
-        f"No StorageClass labeled with tenant '{target_tenant}', "
-        f"osac.openshift.io/instance '{instance_id}' and tier '{tier_name}'"
-    )
 
 
 def test_compute_instance_explicit_boot_disk_tier(

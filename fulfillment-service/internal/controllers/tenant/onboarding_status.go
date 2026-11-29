@@ -128,6 +128,7 @@ func (p *TenantOnboardingStatusProjector) Project(
 	}
 
 	components := make([]OnboardingComponentStatus, 0, len(onboardingComponents))
+	var secretStorageState OnboardingComponentState
 	for _, component := range onboardingComponents {
 		condition := findOnboardingCondition(conditions, onboardingConditionTypes[component])
 		state, reason, message := projectOnboardingComponent(
@@ -136,6 +137,14 @@ func (p *TenantOnboardingStatusProjector) Project(
 			attempts[component],
 			now,
 		)
+		if component == OnboardingComponentBreakglass &&
+			state == OnboardingComponentStateSucceeded &&
+			secretStorageState != OnboardingComponentStateSucceeded {
+			state, reason, message = breakglassPrerequisiteState(secretStorageState)
+		}
+		if component == OnboardingComponentSecretStorage {
+			secretStorageState = state
+		}
 		components = append(components, OnboardingComponentStatus{
 			Component: component,
 			State:     state,
@@ -159,6 +168,19 @@ func (p *TenantOnboardingStatusProjector) ClearComputedStatus(tenant *privatev1.
 		return
 	}
 	tenant.GetStatus().SetOnboarded(false)
+}
+
+func breakglassPrerequisiteState(
+	secretStorageState OnboardingComponentState,
+) (OnboardingComponentState, string, string) {
+	if secretStorageState == OnboardingComponentStateInProgress {
+		return OnboardingComponentStateInProgress,
+			"VaultPrerequisitePending",
+			"Secret Storage must succeed before Breakglass"
+	}
+	return OnboardingComponentStateFailed,
+		"VaultPrerequisiteFailed",
+		"Secret Storage did not succeed"
 }
 
 func findOnboardingCondition(

@@ -200,6 +200,44 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		),
 	)
 
+	DescribeTable("prevents Breakglass success until Secret Storage succeeds",
+		func(
+			vaultStatus privatev1.ConditionStatus,
+			vaultReason string,
+			wantBreakglass OnboardingComponentState,
+			wantAggregate OnboardingAggregateState,
+		) {
+			conditions := successfulConditions()
+			conditions[2] = condition(
+				privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+				vaultStatus,
+				vaultReason,
+			)
+
+			status := projector.Project(tenantWith(conditions...), nil, time.Now())
+
+			Expect(componentState(status, OnboardingComponentSecretStorage)).
+				To(Not(Equal(OnboardingComponentStateSucceeded)))
+			Expect(componentState(status, OnboardingComponentBreakglass)).To(Equal(wantBreakglass))
+			Expect(status.State).To(Equal(wantAggregate))
+			Expect(status.Onboarded).To(BeFalse())
+		},
+		Entry(
+			"pending Vault prerequisite",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"",
+			OnboardingComponentStateInProgress,
+			OnboardingAggregateStateInProgress,
+		),
+		Entry(
+			"failed Vault prerequisite",
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"ProvisionFailed",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+	)
+
 	It("keeps a failed attempt failed until a newer active attempt starts", func() {
 		conditions := successfulConditions()
 		conditions[0] = condition(

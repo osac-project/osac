@@ -9,7 +9,12 @@ const t = ((key: string, options?: Record<string, unknown>) => {
   if (!options) {
     return key;
   }
-  return key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(options[name] ?? ''));
+  return key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+    const value = options[name];
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? String(value)
+      : '';
+  });
 }) as TFunction;
 
 describe('buildBareMetalCatalogStepSchema', () => {

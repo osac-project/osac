@@ -7,18 +7,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemSchema,
+  type BareMetalInstanceTemplate,
+  type BareMetalInstanceType,
   BareMetalInstanceTypeSchema,
   BareMetalInstanceTypes,
-  type BareMetalInstanceTemplate,
   type DiskImage,
-  type BareMetalInstanceType,
 } from '@osac/types';
+import { DiskImages } from '@osac/types';
 import type { Tenant } from '@osac/types/private';
 
 import BareMetalCatalogItemWizard from './BareMetalCatalogItemWizard';
 import type { UserRole } from '../../../shellTypes';
 import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
-import { DiskImages } from '@osac/types';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const mockNavigate = vi.fn();
@@ -82,10 +82,9 @@ const seedPublicBareMetalInstanceTypes = (
     total: instanceTypes.length,
   });
   for (const instanceType of instanceTypes) {
-    queryClient.setQueryData(
-      [BareMetalInstanceTypes.typeName, 'get', { id: instanceType.id }],
-      { object: instanceType },
-    );
+    queryClient.setQueryData([BareMetalInstanceTypes.typeName, 'get', { id: instanceType.id }], {
+      object: instanceType,
+    });
   }
 };
 

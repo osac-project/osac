@@ -3,8 +3,8 @@ import { useFormikContext } from 'formik';
 
 import { BareMetalInstanceTypes } from '@osac/types';
 
-import type { BareMetalCatalogItemValues } from './values';
 import { useLoadCatalogTypeAndDiskImageArchitectures } from './useLoadCatalogTypeAndDiskImageArchitectures';
+import type { BareMetalCatalogItemValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import CatalogField from '../../CatalogItem/CatalogField';
 import CatalogFieldPolicyDescription from '../../CatalogItem/CatalogFieldPolicyDescription';

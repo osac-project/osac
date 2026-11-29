@@ -1,7 +1,11 @@
 import { Stack, StackItem } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { BM_DISK_IMAGE_FORM_PATH, BM_INSTANCE_TYPE_FORM_PATH, type BareMetalInstanceWizardValues } from './fields';
+import {
+  BM_DISK_IMAGE_FORM_PATH,
+  BM_INSTANCE_TYPE_FORM_PATH,
+  type BareMetalInstanceWizardValues,
+} from './fields';
 import BareMetalInstanceTypeField from './fields/BareMetalInstanceTypeField';
 import { useLoadBareMetalEffectiveTypeArchitecture } from './useLoadBareMetalEffectiveTypeArchitecture';
 import OsacForm from '../../Form/OsacForm';

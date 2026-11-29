@@ -1,6 +1,6 @@
 import {
-  type BareMetalInstanceCatalogItem,
   Architecture,
+  type BareMetalInstanceCatalogItem,
   type BareMetalInstanceTypeReference,
   type DiskImageReference,
   type GuestOSFamily,
@@ -29,7 +29,7 @@ export interface BareMetalCatalogItemValues extends CatalogGeneralValues {
   diskImage: ProvisioningFieldValue<ResourceSelectValue>;
   userData: ProvisioningFieldValue<string>;
   userDataSecret: ProvisioningFieldValue<string>;
-  //Used for validation only, not sent on create/update. 
+  //Used for validation only, not sent on create/update.
   instanceTypeArchitecture: string;
   //Used for validation only, not sent on create/update.
   diskImageArchitectures: Architecture[];

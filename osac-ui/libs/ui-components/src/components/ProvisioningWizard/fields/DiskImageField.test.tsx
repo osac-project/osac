@@ -7,11 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { DiskImageLifecycle, DiskImageSchema, GuestOSFamily } from '@osac/types';
 
 import DiskImageField from './DiskImageField';
+import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
 import type {
   MockApiFixtures,
   MockTransportOverrides,
 } from '../../../test-utils/createMockConnectTransport';
-import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 
@@ -377,7 +377,9 @@ describe('DiskImageField', () => {
               guestOsFamilyName="spec.guestOsFamily"
               instanceTypeCpuArchitecture="amd64"
             />
-            <output aria-label="selected-disk-image">{JSON.stringify(values.spec.diskImage)}</output>
+            <output aria-label="selected-disk-image">
+              {JSON.stringify(values.spec.diskImage)}
+            </output>
           </>
         )}
       </Formik>,
@@ -397,5 +399,4 @@ describe('DiskImageField', () => {
       expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent('rhcos-4-22-amd64'),
     );
   });
-
 });

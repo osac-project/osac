@@ -6,19 +6,19 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BareMetalInstanceCatalogItemSchema,
+  type BareMetalInstanceType,
   BareMetalInstanceTypeSchema,
   BareMetalInstanceTypes,
   DiskImageLifecycle,
   DiskImageSchema,
   GuestOSFamily,
-  type BareMetalInstanceType,
 } from '@osac/types';
 
 import BareMetalConfigurationStep from './BareMetalConfigurationStep';
 import { createEmptyBareMetalInstanceValues, getBareMetalInstanceInitialValues } from './fields';
-import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
+import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 
 const seedBareMetalInstanceTypes = (
   queryClient: QueryClient,
@@ -179,14 +179,14 @@ describe('BareMetalConfigurationStep', () => {
       },
     );
 
-    await waitFor(() => expect(screen.getByLabelText('type-architecture')).toHaveTextContent('amd64'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('type-architecture')).toHaveTextContent('amd64'),
+    );
     await user.click(await screen.findByRole('button', { name: 'Select the image reference' }));
 
     const incompatible = await screen.findByRole('option', { name: 'rhcos-4-22-arm64' });
     await user.click(incompatible);
-    expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent(
-      '{"id":"","name":""}',
-    );
+    expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent('{"id":"","name":""}');
 
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Select the image reference' }));

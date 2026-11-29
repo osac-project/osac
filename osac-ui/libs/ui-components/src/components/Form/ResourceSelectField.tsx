@@ -120,7 +120,14 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
       options.push({ value: -1, content: createLabel, icon: <PlusIcon /> });
     }
     return options;
-  }, [createLabel, formatOptionLabel, getItemDisabledReason, getOptionDescription, items, selectedId]);
+  }, [
+    createLabel,
+    formatOptionLabel,
+    getItemDisabledReason,
+    getOptionDescription,
+    items,
+    selectedId,
+  ]);
 
   useEffect(() => {
     if (

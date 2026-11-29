@@ -5,8 +5,8 @@ import { useField, useFormikContext } from 'formik';
 import { type DiskImage, DiskImages, GuestOSFamily } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
 import { DISK_IMAGE_NON_OBSOLETE_FILTER } from '@osac/ui-components/api/v1/disk-image';
-import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 import { diskImageArchitectureMismatchReason } from '@osac/ui-components/components/DiskImage/utils';
+import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 
 import GuestOsFamilyField from './GuestOsFamilyField';
 import ProvisioningFieldGroup from './ProvisioningFieldGroup';

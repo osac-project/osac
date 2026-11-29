@@ -5,15 +5,15 @@ import * as yup from 'yup';
 import { Architecture } from '@osac/types';
 import { userDataSchema } from '@osac/ui-components/validation/user-data';
 
-import {
-  architectureLabels,
-  diskImageSupportsInstanceTypeCpuArchitecture,
-} from '../../DiskImage/utils';
 import type { BareMetalCatalogItemValues } from './values';
 import {
   catalogGeneralStepSchema,
   catalogLockedResourceField,
 } from '../../CatalogItem/catalogValidation';
+import {
+  architectureLabels,
+  diskImageSupportsInstanceTypeCpuArchitecture,
+} from '../../DiskImage/utils';
 
 export type BareMetalCatalogWizardStepId = 'general' | 'configuration' | 'review';
 

@@ -84,7 +84,7 @@ You need:
 
 The suite runs as UID 1001 in its container. With rootless Podman,
 `--userns=keep-id:uid=1001,gid=1001` maps it to your user so it can write the
-results directory and read the runtime socket.
+results directory.
 
 ## 4. Configure the run
 
@@ -160,25 +160,29 @@ Write `config/conformance.yaml` as shown in
 `config/`:
 
 ```sh
-cp ~/.kube/config config/hub.kubeconfig
+umask 077
+cp target-hub.kubeconfig config/hub.kubeconfig
 kubectl create token <service-account> -n <namespace> --duration=12h > config/admin-token
+chmod 600 config/hub.kubeconfig config/admin-token
 ```
 
-Create a token long enough for a full run, and have the Cloud Infrastructure
-Admin delete the token file after the run.
+Use a kubeconfig for the target hub only, not your full kubeconfig with
+unrelated clusters. Create a token long enough for a full run, and have the
+Cloud Infrastructure Admin delete the token file after the run.
 
 ### Run the container
 
-With rootless Podman, mount the runtime socket so the suite can record its own
-image digest:
+Run the image by digest, and pass the same digest explicitly. This release's
+tests do not need the container runtime socket.
+
+With rootless Podman:
 
 ```sh
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
-  --security-opt label=disable \
-  -v "$PWD/config:/config:ro" \
-  -v "$PWD/results/2026-11-29-full:/results" \
-  -v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock" \
-  "$IMAGE" run
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -v "$PWD/config:/config:ro:Z" \
+  -v "$PWD/results/2026-11-29-full:/results:Z" \
+  "$IMAGE@$digest" run
 ```
 
 With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and run
@@ -188,18 +192,20 @@ With Docker:
 
 ```sh
 docker run --rm --user 1001 \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/results/2026-11-29-full:/results" \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  "$IMAGE" run
+  "$IMAGE@$digest" run
 ```
 
 Notes:
 
-- If the runtime has no socket, skip the socket mount and set
-  `-e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest"` instead.
-- `--security-opt label=disable` turns off SELinux separation for the suite
-  container only.
+- Running by digest keeps the recorded `suiteImageDigest` the digest that
+  actually executed, even if the tag moves.
+- A future suite version that runs component tests needs the container
+  runtime socket. Do not mount it for this release. A socket bind mount gives
+  the container control of your container runtime, which is effectively
+  root-equivalent on the host.
 - The suite needs no `--privileged` flag and never uses the host network.
 
 ### Commands
@@ -301,9 +307,10 @@ result and exit code.
   rules.
 - Redaction covers the secret values the suite reads (the admin token and
   kubeconfig credentials) and the internal hostnames it reads (the API host
-  and each kubeconfig server address). It does **not** claim to detect secrets
-  it does not read in arbitrary control-plane logs. Treat the diagnostics
-  bundle as sensitive even after redaction.
+  and each kubeconfig server address). It also applies to `tests[].message`
+  in the report. It does **not** claim to detect secrets it does not read in
+  arbitrary control-plane logs. Treat the diagnostics bundle as sensitive
+  even after redaction.
 
 ## 8. Leftovers
 

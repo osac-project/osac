@@ -32,6 +32,68 @@ import (
 const topoLVMLogicalVolumesCRD = "logicalvolumes.topolvm.io"
 const kubectlCommandTimeout = 10 * time.Second
 
+var _ = Describe("VM disk RBAC", Serial, Label("rbac"), func() {
+	It("lets the deployed operator manage a DataVolume in a VM namespace", func() {
+		targetContext := mgmtKubeContext()
+		current, err := runKubectl("config", "current-context")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(string(current))).To(Equal(targetContext))
+		pod := currentOperatorPod()
+		identity := fmt.Sprintf("system:serviceaccount:%s:%s", pod.Namespace, pod.Spec.ServiceAccountName)
+
+		const crd = "datavolumes.cdi.kubevirt.io"
+		installed, err := runMgmtKubectl("get", "crd", crd, "--ignore-not-found", "-o", "name")
+		Expect(err).NotTo(HaveOccurred())
+		if strings.TrimSpace(string(installed)) == "" {
+			out, err := runMgmtKubectl("create", "-f", "test/integration/testdata/datavolumes.yaml",
+				"-o", "jsonpath={.metadata.uid}")
+			Expect(err).NotTo(HaveOccurred())
+			uid := lastNonEmptyLine(string(out))
+			Expect(uid).NotTo(BeEmpty())
+			DeferCleanup(deleteMgmtObjectByUID, "apiextensions.k8s.io/v1", "CustomResourceDefinition", "", crd, uid)
+			_, err = kubectl("", "--context="+targetContext, "wait", "--for=condition=Established", "crd/"+crd, "--timeout=30s")
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		namespace := "vm-disk-" + uniqueSuffix()
+		_, err = runMgmtKubectl("create", "namespace", namespace)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			_, err := runMgmtKubectl("delete", "namespace", namespace, "--wait=false")
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		const disk = `apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: disk
+spec:
+  source:
+    blank: {}
+  storage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: 1Gi
+`
+		_, err = runKubectlWithStdin("", disk, "--as", identity, "-n", namespace, "create", "-f", "-")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = kubectl("", "--context="+targetContext, "--as", identity, "-n", namespace, "delete", crd, "disk")
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, verb := range []string{"get", "list", "watch", "create", "update", "patch", "delete"} {
+			_, err := runMgmtKubectl("auth", "can-i", verb, "storageclasses.storage.k8s.io",
+				"--all-namespaces", "--as", identity, "--quiet")
+			Expect(err).NotTo(HaveOccurred(), "%s storageclasses", verb)
+		}
+		for _, verb := range []string{"get", "list", "watch"} {
+			_, err := runMgmtKubectl("auth", "can-i", verb, "persistentvolumeclaims",
+				"-n", namespace, "--as", identity, "--quiet")
+			Expect(err).NotTo(HaveOccurred(), "%s PVCs", verb)
+		}
+	})
+})
+
 var _ = Describe("Volume controller startup", func() {
 	It("runs without the TopoLVM CRD when LVMS is not configured", func() {
 		crdOutput, err := runKubectl(

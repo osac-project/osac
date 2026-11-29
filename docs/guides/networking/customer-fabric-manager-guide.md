@@ -1472,8 +1472,6 @@ Do this part once OSAC is installed with your manager in a lab that runs this
 OSAC release. Verify your manager against the release with the conformance
 suite, then check every item of the go-live checklist.
 
-Part 4 stays as it is: use it to test a single task while you develop.
-
 ### Run the conformance suite
 
 Run the conformance suite for this OSAC release against your lab. The suite,
@@ -1484,8 +1482,7 @@ A `conformant` report is your evidence for the release. Attach it to your
 manager design.
 
 After a fix, build a new image, have the Cloud Infrastructure Admin roll it
-out (`aap.configAsCode.eeImage`), and rerun the suite. Rerun it for every new
-component version or execution-environment image.
+out (`aap.configAsCode.eeImage`), and rerun the suite.
 
 ### Go-live checklist
 

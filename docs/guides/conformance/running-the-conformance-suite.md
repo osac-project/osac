@@ -36,22 +36,11 @@ that release. Support conditions are defined per domain; see
 
 ## 1. What the suite does
 
-The suite entry point is `osac-conformance`. It:
-
-1. Reads `conformance.yaml` from `/config`.
-2. Expands the selected profiles into selectors and collects the labeled
-   tests, so it can compute a plan.
-3. Checks the configuration. A run that cannot run stops here with a
-   configuration error, before any test runs.
-4. Runs the plan through the pytest test tree.
-5. Applies the named checks and writes `conformance-report.yaml` and
-   `junit.xml` to `/results`.
-
-One suite image covers one OSAC release. The image contains the runner and its
-test tree.
-
-The suite creates nothing in the target installation. The tests it ships read
-the target installation's hub through the kubeconfig in the configuration.
+The suite entry point is `osac-conformance`. One suite image covers one OSAC
+release. The suite creates nothing in the target installation; the tests it
+ships read the target installation's hub through the kubeconfig in the
+configuration. The pipeline is described in the
+[suite README](../../../tests/conformance/README.md).
 
 ## 2. When to run it
 
@@ -291,8 +280,8 @@ result and exit code.
 
 ### Sharing the report and the diagnostics bundle
 
-- The **report** is self-reported and may be shared. Attach it to the
-  component's design.
+- The **report** may be shared. See
+  [Share the report and state support](#9-share-the-report-and-state-support).
 - The **diagnostics bundle** is operator data, not component data. It is not
   tenant-scoped: it holds the OSAC namespace's control-plane state and logs
   and can name resources that belong to other Tenants. Do not share it
@@ -326,12 +315,6 @@ report:
 - `osacRelease` is the release to run;
 - `suiteImageDigest` is the digest published for that release.
 
-### Rerun model and test classification
-
-See [When to run it](#2-when-to-run-it) for the rerun cadence and
-[Read the report](#6-read-the-report) for blocking and non-blocking tests. The
-shipped Netris settings check is non-blocking.
-
 ### The networking support condition
 
 Each domain states its own support condition, and OSAC does not enforce it.
@@ -345,21 +328,14 @@ report from this release does not prove the data path.
 ## 10. Troubleshoot configuration errors
 
 The suite stops with a configuration error, writes no report, and exits `2`
-only when a selected run cannot run. Common causes:
+only when a selected run cannot run. The CLI prints the specific reason. The
+non-obvious cases are:
 
-- the configuration file is missing, unreadable, or not valid YAML;
-- `osacRelease` is missing or not a non-empty string;
-- `profiles` is not a list of non-empty strings, or names a profile the image
-  does not ship;
-- `target` is missing or not a mapping;
-- `target.kubeconfig` or `target.tokenFile` is missing, empty, or contains
-  `..`;
-- `target.apiURL` is missing or not an absolute URL with a host;
 - the results directory holds anything other than `conformance-plan.yaml`;
 - a `--plan` file cannot be read, is not a mapping with a `tests` list, or has
   an entry without an id;
 - `run` computes an empty plan;
-- `run --plan` names a test the image does not contain, or a test the run's
+- `run --plan` names a test the image does not contain, or one the run's
   profiles do not select;
 - pytest collection fails, or two tests share an id.
 
@@ -367,18 +343,8 @@ Unknown keys in `conformance.yaml` are ignored, not rejected.
 
 ## Reference: profiles and selectors
 
-The catalog ships with the image and is not operator-editable. A profile
-selects tests by their labels:
-
-| Profile | Selector | Covers |
-|---|---|---|
-| `generic` | `generic` | Tests every installation runs. Always applies. |
-| `vm` | `vmaas` | VMaaS networking. |
-| `baremetal` | `bmaas` | BMaaS networking. |
-| `cluster` | `caas` | The standard CaaS endpoint lifecycle. |
-| `netris` | `netris` | Implementation-specific networking tests. |
-
-`generic` always applies, even when `profiles` does not name it.
+The profile-to-selector-to-marker catalog is in the
+[suite README's Catalog section](../../../tests/conformance/README.md#catalog).
 
 This release ships one test: `networking/test_netris_settings.py`, selected by
 `netris` and marked non-blocking. It reads the `network-fulfillment-ig`
@@ -386,13 +352,7 @@ ConfigMap in `target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
 The other profiles ship their selectors but no tests yet, so selecting only
 one of them computes an empty plan, and `run` exits `2`.
 
-A test that carries several selector markers counts toward every selected
-profile whose selectors match it.
-
 ## Related documents
 
-- [OSAC installation guide](../installation/customer-install-guide.md#7-verifying-the-installation)
-- [OSAC Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)
-- [Network Manager Integration Contract, §4.11](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)
 - [Conformance suite design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-7068-conformance-suite/design.md)
 - [Conformance suite README for developers](../../../tests/conformance/README.md)

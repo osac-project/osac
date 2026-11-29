@@ -1230,11 +1230,31 @@
                 },
                 "controller": {
                   "type": "object",
+                  "description": "AAP automation controller configuration. The sizing fields pass through the AnsibleAutomationPlatform CR to the AutomationController CR: the task pods dispatch every job, process job events and run project git syncs, so scale them with the number of concurrent runs sharing the AAP.",
                   "properties": {
                     "disabled": {
                       "type": "boolean",
                       "description": "Disable the AAP automation controller",
                       "default": false
+                    },
+                    "task_replicas": {
+                      "type": "integer",
+                      "description": "Number of hybrid task replicas (dispatch, event processing, project syncs)",
+                      "minimum": 1
+                    },
+                    "task_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "web_replicas": {
+                      "type": "integer",
+                      "description": "Number of API web replicas",
+                      "minimum": 1
+                    },
+                    "web_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "postgres_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
                     }
                   },
                   "additionalProperties": false
@@ -2665,6 +2685,29 @@
     }
   },
   "$defs": {
+    "resourceRequirements": {
+      "type": "object",
+      "description": "Kubernetes resource requirements: requests and limits map resource names (cpu, memory) to quantities (e.g. 500m, 2Gi).",
+      "properties": {
+        "requests": {
+          "type": "object",
+          "description": "Resource requests",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "limits": {
+          "type": "object",
+          "description": "Resource limits",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "positiveDuration": {
       "type": "string",
       "description": "Positive Go time.Duration (e.g. 500ms, 15m, 1h30m). Zero and negative timeouts are invalid.",

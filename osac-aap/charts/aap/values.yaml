@@ -7,6 +7,26 @@ aap:
     name: "osac-aap"
     controller:
       disabled: false
+      # Sizing for the shared control plane. The controller object is a
+      # passthrough to the AutomationController CR: one hybrid task pod
+      # dispatches every job, processes every job's output events and runs
+      # every project git sync, so parallel runs serialize on it. Scale it
+      # with the number of concurrent runs you expect (3 task replicas
+      # carried 9 parallel install/suite cycles in the shared-cluster CI).
+      task_replicas: 3
+      task_resource_requirements:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+      web_replicas: 2
+      web_resource_requirements:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+      postgres_resource_requirements:
+        requests:
+          cpu: "1"
+          memory: 2Gi
     eda:
       disabled: true
     hub:

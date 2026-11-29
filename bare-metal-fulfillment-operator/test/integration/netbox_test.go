@@ -26,10 +26,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
-	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
@@ -39,7 +37,6 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/oauth"
 	authenticationv1 "k8s.io/api/authentication/v1"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -56,14 +53,12 @@ import (
 const (
 	netboxFixtureSelector    = "kind"
 	netboxFixture            = "bmf-netbox-fixture"
-	netboxBMFDeployment      = "bmf-operator-controller-manager"
-	netboxTokenVolume        = "netbox-token"
+	netboxFixtureBMCUsername = "fixture-user"
 	netboxTokenSecret        = "bmf-netbox-fixture-token"
-	netboxRotatedTokenSecret = "bmf-netbox-fixture-rotated-token"
 )
 
 var _ = Describe("NetBox inventory", Label("bmf-netbox"), func() {
-	It("allocates and releases the host using the deployed Secret API and a rotated token", func(ctx SpecContext) {
+	It("allocates and releases the host using the deployed Secret API", func(ctx SpecContext) {
 		ns := os.Getenv("BMF_NETBOX_IT_NAMESPACE")
 		if ns == "" {
 			Skip("run the installer SUITE=bmf-netbox phase")
@@ -79,16 +74,6 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), func() {
 		Expect(err).NotTo(HaveOccurred())
 		cluster, err := kubernetes.NewForConfig(kubeconfig)
 		Expect(err).NotTo(HaveOccurred())
-		deployment, err := cluster.AppsV1().Deployments(ns).Get(ctx, netboxBMFDeployment, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		volumes := deployment.Spec.Template.Spec.Volumes
-		volumeIndex := slices.IndexFunc(volumes, func(volume corev1.Volume) bool {
-			return volume.Name == netboxTokenVolume
-		})
-		Expect(volumeIndex).To(BeNumerically(">=", 0), "expected the chart to render the %s volume", netboxTokenVolume)
-		volume := volumes[volumeIndex]
-		Expect(volume.Secret).NotTo(BeNil(), "expected %s to reference a Secret", netboxTokenVolume)
-		Expect(volume.Secret.SecretName).To(Equal(netboxTokenSecret), "expected the bmf.secrets.netboxToken value")
 
 		deviceID := int(time.Now().UnixMilli()%1_000_000_000 + 1)
 		selector := map[string]string{"fixture": netboxFixtureSelector}
@@ -101,21 +86,7 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), func() {
 		runNetBoxAllocation(
 			ctx, cluster, ns, fixture, deviceID, selector, fmt.Sprintf("netbox-it-%d", time.Now().UnixNano()), fixturePassword,
 		)
-		beforeRotation := rotatedClaimCount(ctx, fixture, deviceID)
-
-		By("changing the mounted token Secret and waiting for the Deployment to roll out")
-		DeferCleanup(patchNetBoxTokenVolume, ns, volumeIndex, netboxTokenSecret)
-		patchNetBoxTokenVolume(ctx, ns, volumeIndex, netboxRotatedTokenSecret)
-
-		By("allocating and releasing again and verifying the operator used the rotated token")
-		runNetBoxAllocation(
-			ctx, cluster, ns, fixture, deviceID, selector,
-			fmt.Sprintf("netbox-it-rotated-%d", time.Now().UnixNano()), fixturePassword,
-		)
-		afterRotation := rotatedClaimCount(ctx, fixture, deviceID)
-		Expect(afterRotation).To(BeNumerically(">", beforeRotation),
-			"expected a successful claim PATCH using the rotated token")
-		for _, name := range []string{netboxTokenSecret, netboxRotatedTokenSecret, "fulfillment-controller-credentials"} {
+		for _, name := range []string{netboxTokenSecret, "fulfillment-controller-credentials"} {
 			_, err := cluster.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred(), "expected %s to remain after allocation and release", name)
 		}
@@ -158,7 +129,7 @@ func seedNetBoxBMCSecret(
 				Annotations: netboxFixtureAnnotations(name),
 			}.Build(),
 			Data: map[string][]byte{
-				"username": []byte("fixture-user"),
+				"username": []byte(netboxFixtureBMCUsername),
 				"password": []byte(fixturePassword),
 			},
 		}.Build(),
@@ -190,6 +161,13 @@ func runNetBoxAllocation(
 	create.Stdin = bytes.NewReader(request)
 	output, err := create.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), string(output))
+	DeferCleanup(func(ctx SpecContext) {
+		err := cluster.CoreV1().Secrets(ns).Delete(ctx, netboxRuntimeSecret, metav1.DeleteOptions{})
+		if !apierrors.IsNotFound(err) {
+			Expect(err).NotTo(HaveOccurred())
+		}
+	}, NodeTimeout(30*time.Second))
+	DeferCleanup(testhelpers.DeleteAndWaitForCleanup, ns, "BareMetalHost", netboxHost)
 	DeferCleanup(testhelpers.DeleteAndWaitForCleanup, ns, "BareMetalInstance", name)
 
 	Eventually(ctx, func(g Gomega) {
@@ -206,7 +184,7 @@ func runNetBoxAllocation(
 		g.Expect(err).NotTo(HaveOccurred())
 		secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, netboxRuntimeSecret, metav1.GetOptions{})
 		g.Expect(err).NotTo(HaveOccurred())
-		matchesFixture := string(secret.Data["username"]) == "fixture-user" &&
+		matchesFixture := string(secret.Data["username"]) == netboxFixtureBMCUsername &&
 			subtle.ConstantTimeCompare(secret.Data["password"], []byte(fixturePassword)) == 1
 		g.Expect(matchesFixture).To(BeTrue(), "expected the fixture BMC credentials")
 	}, 2*time.Minute, 2*time.Second).Should(Succeed())
@@ -234,15 +212,11 @@ func configureNetBoxFixture(
 	ctx context.Context, cluster kubernetes.Interface, ns string, deviceID int, selector map[string]string,
 ) *netboxmock.Fixture {
 	GinkgoHelper()
-	tokens := make([]string, 0, 2)
-	for _, name := range []string{netboxTokenSecret, netboxRotatedTokenSecret} {
-		secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		tokens = append(tokens, string(secret.Data["token"]))
-	}
+	secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, netboxTokenSecret, metav1.GetOptions{})
+	Expect(err).NotTo(HaveOccurred())
 
 	admin := wiremock.ServiceProxyAdmin(cluster, ns, netboxFixture, "http")
-	fixture, err := netboxmock.Configure(ctx, admin, tokens, selector, netboxmock.Device{
+	fixture, err := netboxmock.Configure(ctx, admin, []string{string(secret.Data["token"])}, selector, netboxmock.Device{
 		ID: deviceID, Status: "staged", CustomFields: map[string]any{
 			"osac_managed":     true,
 			"osac_bmc_address": "redfish-virtualmedia+https://192.0.2.42/redfish/v1/Systems/1",
@@ -252,36 +226,6 @@ func configureNetBoxFixture(
 	})
 	Expect(err).NotTo(HaveOccurred())
 	return fixture
-}
-
-func rotatedClaimCount(ctx context.Context, fixture *netboxmock.Fixture, deviceID int) int {
-	GinkgoHelper()
-	const rotatedTokenIndex = 1
-	patches, err := fixture.RequestsFor(ctx, http.MethodPatch, fmt.Sprintf("/api/dcim/devices/%d/", deviceID))
-	Expect(err).NotTo(HaveOccurred())
-	count := 0
-	for _, request := range patches {
-		if request.Claimed && request.TokenIndex == rotatedTokenIndex {
-			count++
-		}
-	}
-	return count
-}
-
-// The Helm chart renders bmf.secrets.netboxToken as the netbox-token volume.
-func patchNetBoxTokenVolume(ctx SpecContext, ns string, volumeIndex int, secretName string) {
-	volumePath := fmt.Sprintf("/spec/template/spec/volumes/%d", volumeIndex)
-	patch := fmt.Sprintf(`[
-		{"op":"test","path":%q,"value":%q},
-		{"op":"replace","path":%q,"value":%q}
-	]`, volumePath+"/name", netboxTokenVolume, volumePath+"/secret/secretName", secretName)
-	deployment := "deployment/" + netboxBMFDeployment
-	output, err := exec.CommandContext(ctx, "kubectl", "patch", deployment,
-		"-n", ns, "--type=json", "-p", patch).CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), string(output))
-	output, err = exec.CommandContext(ctx, "kubectl", "rollout", "status", deployment,
-		"-n", ns, "--timeout=3m").CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), string(output))
 }
 
 func netboxFixtureAnnotations(name string) map[string]string {

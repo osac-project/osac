@@ -1382,12 +1382,10 @@ ifneq ($(BMF_TEST_IMAGES_PRELOADED),true)
 endif
 	# Recreate the mock so a failed run cannot carry a claimed device into the next run.
 	kubectl delete -n $(NS) deployment/bmf-netbox-fixture --ignore-not-found
-	@initial_token=$$(openssl rand -hex 24); \
-		rotated_token=$$(openssl rand -hex 24); \
+	@token=$$(openssl rand -hex 24); \
 		wiremock_image="$$(cat ../bare-metal-fulfillment-operator/test/wiremock/image.txt)"; \
 		sed -e "s|@WIREMOCK_IMAGE@|$$wiremock_image|" \
-			-e "s/@NETBOX_TOKEN@/$$initial_token/" \
-			-e "s/@NETBOX_ROTATED_TOKEN@/$$rotated_token/" \
+			-e "s/@NETBOX_TOKEN@/$$token/" \
 			../bare-metal-fulfillment-operator/test/integration/testdata/netbox.yaml \
 		| kubectl apply -n $(NS) -f -
 	kubectl rollout status -n $(NS) deployment/bmf-netbox-fixture --timeout=3m

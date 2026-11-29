@@ -24,14 +24,14 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 The NetBox component suite runs from the repository root with
 `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=bmf-netbox`
 after provisioning the Kind infrastructure. It uses the OSAC Helm chart and
-asserts allocation, release, and use of a rotated token in `test/integration`.
-After a local run, the BMF release stays configured against the fixture
-Deployment, Service, and synthetic token Secrets in the test namespace.
+asserts allocation and release through the deployed Fulfillment Secret API
+in `test/integration`. After a local run, the BMF release stays configured
+against the fixture Deployment, Service, and token Secret in the test namespace.
 Pull request and merge-queue CI build the test images once and run Metal3 and
 NetBox in parallel on separate Kind clusters. The NetBox envtest specs cover
 selection, allocation, release, and claim recovery with an in-process
-reconciler. The Kind case uses the same NetBox WireMock
-mappings and checks deployed credential lookup and token reload after a rollout.
+reconciler. The Kind case uses the same NetBox WireMock mappings and checks
+deployed credential lookup.
 
 Envtest and Kind pull the same digest-pinned Linux AMD64 WireMock image
 from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.

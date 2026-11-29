@@ -18,15 +18,15 @@ aap:
         requests:
           cpu: "1"
           memory: 2Gi
-      web_replicas: 2
+      web_replicas: 4
       web_resource_requirements:
         requests:
           cpu: 500m
           memory: 1Gi
       postgres_resource_requirements:
         requests:
-          cpu: "1"
-          memory: 2Gi
+          cpu: "2"
+          memory: 4Gi
     eda:
       disabled: true
     hub:

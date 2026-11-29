@@ -138,6 +138,12 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		Expect(value).NotTo(BeNil())
 		Expect(string(value.Name())).To(Equal("TENANT_CONDITION_TYPE_STORAGE_READY"))
 
+		breakGlass := privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY
+		value = breakGlass.Descriptor().Values().ByNumber(protoreflect.EnumNumber(breakGlass))
+		Expect(value).NotTo(BeNil())
+		Expect(string(value.Name())).To(Equal("TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY"))
+		Expect(protoreflect.EnumNumber(breakGlass)).To(Equal(protoreflect.EnumNumber(5)))
+
 		statusField := (&publicv1.Tenant{}).ProtoReflect().Descriptor().Fields().ByName("status")
 		Expect(statusField).NotTo(BeNil())
 		statusFields := statusField.Message().Fields()

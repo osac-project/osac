@@ -272,6 +272,11 @@ func sameCaller(source, target *jwt.Token) error {
 	if sourceErr != nil || targetErr != nil {
 		return errors.New("OAuth token exchange changed the caller permissions")
 	}
+	// Each token's audience is validated separately. The exchange can change the
+	// OAuth client and audience while preserving the caller's permissions.
+	sourceContext.AuthorizedParty, targetContext.AuthorizedParty = "", ""
+	sourceContext.ClientID, targetContext.ClientID = "", ""
+	sourceContext.Audiences, targetContext.Audiences = nil, nil
 	sourceContext.RealmAccess = normalizeRealmRoleOrder(sourceContext.RealmAccess)
 	targetContext.RealmAccess = normalizeRealmRoleOrder(targetContext.RealmAccess)
 	if !reflect.DeepEqual(sourceContext, targetContext) {

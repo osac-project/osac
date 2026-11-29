@@ -377,7 +377,14 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
   for storage_test in "${STORAGE_TESTS[@]}"; do
     echo "  Running: $storage_test"
     log_file="/tmp/osac_storage_test_${storage_test}.log"
-    if run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v > "${log_file}" 2>&1; then
+    if (
+      # The VAST mock uses a self-signed certificate. The NetApp fixture
+      # exercises default verification with its own mock CA bundle.
+      if [ "$storage_test" = "netapp_storage_provider" ]; then
+        unset OSAC_STORAGE_VALIDATE_CERTS
+      fi
+      run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v
+    ) > "${log_file}" 2>&1; then
       echo "  ✓ ${storage_test} passed"
       PASSED+=("$storage_test:baseline")
     else

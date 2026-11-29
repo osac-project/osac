@@ -2845,14 +2845,19 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     ```
 
     `READY` means the managers accepted the configuration, not that traffic
-    flows, and the install preflight checks no networking. With provider
-    networking enabled, prove the data path with test VMs: traffic between two
-    VMs, a VM reaching its gateway, NAT egress through a NATGateway, and
-    ingress through an attached ExternalIP.
+    flows, and the install preflight checks no networking. When provider
+    networking is enabled, the conformance suite in step 15 proves the data
+    path.
 
 14. Run a service smoke test, as described in the Verification section of the
     workflow in [Section 6](#6-installation-workflows-by-service) for your
     service.
+
+15. Run the conformance suite. Run the release's suite against this
+    installation and read its report and named checks, as described in
+    [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
+    A `conformant` report is the verification for provider networking. For
+    every other service, step 14 remains the smoke test.
 
 ---
 
@@ -3124,7 +3129,7 @@ reconciles the `ConfigMap` from those values.
 
 ### 8.5 Additional resources
 
-- Fabric Manager build, handover, and lab verification:
+- Fabric Manager build, handover, and conformance run:
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md)
 - EVPN host networking: "EVPN host networking (VMaaS)" in the
   [Helm Deployment Guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/helm-deployment-guide.md#evpn-host-networking-vmaas)
@@ -3158,12 +3163,13 @@ reconciles the `ConfigMap` from those values.
 - Networking in a connected deployment, with one `NetworkClass`, IPv4 only.
   Provider networking supports VMaaS and the standard CaaS endpoint lifecycle
   only with a Fabric Manager that passes the networking conformance suite
-  profiles for each enabled service against this OSAC release. For CaaS, the
-  verification must include `reserve_cluster_ingress_ip` and
-  `release_cluster_ingress_ip`. Until the conformance suite covers those tasks,
-  the provider's lab verification stands in for it (see part 6 of the
+  profiles for each enabled service against this OSAC release. This release's
+  suite does not yet include the networking task and profile tests; until they
+  ship, the provider's lab verification stands in for it (see part 6 of the
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)).
-  OSAC does not enforce this.
+  Run the suite as described in
+  [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
+  The report is self-reported, and OSAC does not enforce this.
 
 ### 9.2 Evaluation only
 

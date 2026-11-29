@@ -1,0 +1,406 @@
+# Running the OSAC conformance suite
+
+**Audience:** a provider onboarding a component into an OSAC installation, and
+the Cloud Infrastructure Admin who runs the suite on the provider's behalf.
+For networking, the component is the provider's Fabric Manager.
+
+This guide explains when to run the OSAC conformance suite, how to configure
+and run it, how to read its report, and what the report means for support. It
+is the single place to look for the suite itself. The
+[installation guide](../installation/customer-install-guide.md) and the
+[Fabric Manager Guide](../networking/customer-fabric-manager-guide.md) end by
+pointing here instead of repeating these steps.
+
+**Contents**
+
+- [Start here](#start-here)
+- [1. What the suite does](#1-what-the-suite-does)
+- [2. When to run it](#2-when-to-run-it)
+- [3. Before you start](#3-before-you-start)
+- [4. Configure the run](#4-configure-the-run)
+- [5. Run the suite](#5-run-the-suite)
+- [6. Read the report](#6-read-the-report)
+- [7. Read the evidence and diagnostics](#7-read-the-evidence-and-diagnostics)
+- [8. Leftovers](#8-leftovers)
+- [9. Share the report and state support](#9-share-the-report-and-state-support)
+- [10. Troubleshoot configuration errors](#10-troubleshoot-configuration-errors)
+- [Reference: profiles and selectors](#reference-profiles-and-selectors)
+- [Related documents](#related-documents)
+
+## Start here
+
+The suite runs the tests its profiles select and writes a report. A
+`conformant` report is the provider's evidence that the component works with
+that release. The report is self-reported and OSAC does not independently
+verify or enforce it. Support conditions are defined per domain, and for
+networking the condition is stated in
+[Share the report and state support](#9-share-the-report-and-state-support).
+
+## 1. What the suite does
+
+The suite entry point is `osac-conformance`. It:
+
+1. Reads `conformance.yaml` from `/config`.
+2. Expands the selected profiles into selectors and collects the labeled
+   tests, so it can compute a plan.
+3. Checks the configuration. A run that cannot run stops here with a
+   configuration error, before any test runs.
+4. Runs the plan through the pytest test tree.
+5. Applies the named checks and writes `conformance-report.yaml` and
+   `junit.xml` to `/results`.
+
+One suite image covers one OSAC release. The image contains the runner and its
+test tree.
+
+The suite creates nothing in the target installation. The tests it ships read
+the target installation's hub through the kubeconfig in the configuration.
+
+## 2. When to run it
+
+Run the suite:
+
+- as the last step of an installation, before you rely on the component in
+  production;
+- again after an OSAC upgrade or a configuration change, using the new
+  release's suite image;
+- whenever you publish a new version of your component, even when the OSAC
+  release does not change;
+- before you attach a report to the component's design or ask for support.
+
+A passing report covers **one OSAC release**. Rerun the suite for each new
+component version or execution-environment image.
+
+## 3. Before you start
+
+You need:
+
+- a target installation running the same OSAC release as the suite image;
+- a runner with Podman or Docker, and network access from the runner to the
+  target installation's hub;
+- the target installation's hub kubeconfig;
+- an admin token for the fulfillment API and the internal API URL. The
+  configuration requires both, even though the tests in this release read the
+  hub and not the fulfillment API.
+
+The suite runs as UID 1001 in its container. With rootless Podman,
+`--userns=keep-id:uid=1001,gid=1001` maps it to your user so it can write the
+results directory and read the runtime socket.
+
+## 4. Configure the run
+
+The configuration is one YAML file:
+
+```yaml
+# conformance.yaml
+osacRelease: "0.0.18"                  # must equal the suite image tag
+profiles: [netris]                     # generic always applies
+target:
+  namespace: osac                      # defaults to osac when omitted
+  kubeconfig: /config/hub.kubeconfig   # target installation hub
+  apiURL: https://fulfillment-internal-api-osac.example.com
+  tokenFile: /config/admin-token       # admin token for the fulfillment API
+```
+
+Paths in `conformance.yaml` are paths inside the container, not on the runner.
+`tokenFile` names a file, so the credential stays out of the configuration
+file.
+
+| Key | Meaning |
+|---|---|
+| `osacRelease` | The OSAC release under test. It must equal the suite image tag. |
+| `profiles` | The profiles the run selects. The catalog expands each profile into selectors; `generic` always applies. Defaults to `generic` when omitted. |
+| `target` | The target installation. Required. |
+| `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
+| `target.kubeconfig` | The target installation's hub kubeconfig. |
+| `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
+| `target.tokenFile` | A file holding an admin token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
+
+Unknown keys are ignored. This release defines no per-domain configuration
+section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the
+files the tests read under `config/` and name them by their container paths.
+
+## 5. Run the suite
+
+### Get the image and its digest
+
+The image reference is
+`ghcr.io/osac-project/osac-conformance:<release>`. The tag equals
+`osacRelease`.
+
+```sh
+OSAC_RELEASE_VERSION=0.0.18
+IMAGE=ghcr.io/osac-project/osac-conformance:$OSAC_RELEASE_VERSION
+podman pull "$IMAGE"
+podman image inspect --format '{{.Digest}}' "$IMAGE"
+```
+
+With Docker, resolve the digest from the repository digest instead:
+
+```sh
+docker pull "$IMAGE"
+docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+```
+
+Use the part after `@`. The suite records its own digest as
+`suiteImageDigest` in the report.
+
+### Prepare the run directory
+
+Use a new, empty results directory for each run. The suite refuses a results
+directory that holds anything other than a plan from `list`.
+
+```sh
+mkdir -p conformance-run/config
+mkdir -p conformance-run/results/2026-11-29-full
+cd conformance-run
+```
+
+Write `config/conformance.yaml` as shown in
+[Configure the run](#4-configure-the-run), and put the files it names under
+`config/`:
+
+```sh
+cp ~/.kube/config config/hub.kubeconfig
+kubectl create token <service-account> -n <namespace> --duration=12h > config/admin-token
+```
+
+Create a token long enough for a full run, and have the Cloud Infrastructure
+Admin delete the token file after the run.
+
+### Run the container
+
+With rootless Podman, mount the runtime socket so the suite can record its own
+image digest:
+
+```sh
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  --security-opt label=disable \
+  -v "$PWD/config:/config:ro" \
+  -v "$PWD/results/2026-11-29-full:/results" \
+  -v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock" \
+  "$IMAGE" run
+```
+
+With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and run
+`chown -R 1001:0 results/2026-11-29-full` first.
+
+With Docker:
+
+```sh
+docker run --rm --user 1001 \
+  -v "$PWD/config:/config:ro" \
+  -v "$PWD/results/2026-11-29-full:/results" \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  "$IMAGE" run
+```
+
+Notes:
+
+- If the runtime has no socket, skip the socket mount and set
+  `-e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest"` instead.
+- `--security-opt label=disable` turns off SELinux separation for the suite
+  container only.
+- The suite needs no `--privileged` flag and never uses the host network.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `list` | Computes the plan, writes `/results/conformance-plan.yaml`, and prints it. It creates nothing in the target installation. |
+| `run` | Computes the plan and runs it. Use `list` first when you want the plan written to a file. Stops with exit code `2` when the plan holds no tests. |
+| `run --plan <file>` | Runs the tests a plan names, after checking that each test exists and the run's profiles select it. |
+
+`run --keep` is accepted but has no effect in this release: the suite creates
+no long-lived resources to keep.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Conformant. In a focused run: the plan has a blocking test, every selected blocking test passed, and `leftovers[]` is empty. |
+| `1` | In progress, or a failure. Read the report and the live log. |
+| `2` | Configuration or command-line error. No report was written. |
+| `130` | Interrupted. |
+
+CI gates on `0` from a complete run. Do not gate on `0` from a focused plan:
+a focused plan is never a conformance verdict.
+
+## 6. Read the report
+
+The suite writes `conformance-report.yaml` and `junit.xml` to `/results`. The
+report has exactly these top-level keys:
+
+```text
+osacRelease, suiteImageDigest, selectors, profiles, tests, checks,
+leftovers, complete, result
+```
+
+| Key | What it tells you |
+|---|---|
+| `osacRelease` | The release the report covers. It must match the release you are proving. |
+| `suiteImageDigest` | The digest of the suite image that ran. |
+| `selectors` | The expanded selectors, in order, starting with `generic`. Each entry has `id`, `type`, and `markers`. |
+| `profiles[]` | Each profile in the plan: `id`, `selectors`, `required`, and `result` (`pass`, `fail`, or `skip`). |
+| `tests[]` | Each test: `id`, `name`, `profiles`, `classification` (`blocking` or `non_blocking`), `result`, `durationSeconds`, and `message`. |
+| `checks[]` | The named checks described below. |
+| `leftovers[]` | Always empty in this release. See [Leftovers](#8-leftovers). |
+| `complete` | `true` when the plan held every test the selected profiles' selectors select. `false` for a focused run. |
+| `result` | `conformant` or `in progress`. |
+
+### The named checks
+
+The verdict is made of three named checks. Each check gives its rule, its
+remedy, and a short message that says what it found.
+
+| Check | Rule | What to do when it fails |
+|---|---|---|
+| `all-blocking-tests-pass` | Every blocking test in the plan passed. | Open the failed test in `tests[]`, then read its evidence. |
+| `no-leftovers` | `leftovers[]` is empty. | See [Leftovers](#8-leftovers). |
+| `complete-plan` | `complete` is `true`. | Run without `--plan`, or rerun the full plan `list` prints. |
+
+The report is `conformant` only when every check passes. Otherwise it is
+`in progress`, including when a focused plan leaves the result unproven.
+
+A test with no `conformance_non_blocking` marker is blocking. A non-blocking
+test that fails is reported in `tests[]` but fails no check. A plan whose only
+tests are non-blocking can therefore be `conformant`; its profiles report
+`skip` because they have no blocking test.
+
+### The JUnit XML
+
+`junit.xml` has one `testcase` per `tests[]` entry. `name` is the test name,
+`classname` is `conformance`, and `time` is `durationSeconds`. A failure has a
+`failure` element whose message is the test's `message` and whose body is its
+`test.log`. A skip has a `skipped` element with the reason.
+
+## 7. Read the evidence and diagnostics
+
+The results directory holds:
+
+| File | Content |
+|---|---|
+| `conformance-plan.yaml` | The plan, when `list` wrote it: `profiles`, `selectors`, `tests` (`id`, `key`, `name`, `profiles`, `markers`), and `complete`. |
+| `conformance-report.yaml` | The report described in [Read the report](#6-read-the-report). |
+| `junit.xml` | The same results in CI format. |
+| `conformance.log` | The timestamped live log. Its first line is `run <run ID>: <n> tests`, where the run ID is eight lowercase alphanumeric characters. |
+| `tests/<id>/test.log` | For a test that ran: its captured stdout, stderr, and log output. `<id>` is an opaque 16-character digest of the test ID. |
+| `diagnostics/osac-state.yaml` | The OSAC namespace's pods, deployments, and events. |
+| `diagnostics/pod-logs.txt` | The OSAC namespace's pod logs, from pods labeled `app.kubernetes.io/part-of=osac`. |
+
+The live log also carries the run's pytest output and a final line with the
+result and exit code.
+
+### Sharing the report and the diagnostics bundle
+
+- The **report** is self-reported and may be shared. Attach it to the
+  component's design.
+- The **diagnostics bundle** is operator data, not component data. It is not
+  tenant-scoped: it holds the OSAC namespace's control-plane state and logs
+  and can name resources that belong to other Tenants. Do not share it
+  automatically. Share it only under the operator's normal data-handling
+  rules.
+- Redaction covers the secret values the suite reads (the admin token and
+  kubeconfig credentials) and the internal hostnames it reads (the API host
+  and each kubeconfig server address). It does **not** claim to detect secrets
+  it does not read in arbitrary control-plane logs. Treat the diagnostics
+  bundle as sensitive even after redaction.
+
+## 8. Leftovers
+
+`leftovers[]` lists objects the suite could not delete. The tests shipped in
+this release create nothing in the target installation, so `leftovers[]` is
+always empty and the `no-leftovers` check always passes.
+
+## 9. Share the report and state support
+
+### The report is self-reported
+
+The report is self-reported, not independently verified, and it can be edited.
+`suiteImageDigest` lets a reader rerun the same suite. Attach the report to the
+component's design.
+
+Before onboarding or support, the Cloud Infrastructure Admin reviews the
+report:
+
+- `result` is `conformant`;
+- `osacRelease` is the release to run;
+- `suiteImageDigest` is the digest published for that release.
+
+### Rerun model
+
+- A passing report covers one OSAC release and one component version.
+- Rerun the suite for every new component version or execution-environment
+  image.
+- Rerun the suite when the installation, its configuration, or the release
+  changes.
+
+### Blocking and non-blocking tests
+
+A test is blocking unless it carries the `conformance_non_blocking` marker. A
+non-blocking failure is reported in `tests[]` but fails no check. The shipped
+Netris settings check is non-blocking.
+
+### The networking support condition
+
+Each domain states its own support condition, and OSAC does not enforce it.
+For networking, the support condition is defined in
+[§4.11 of the Network Manager Integration Contract](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests).
+
+This release ships the suite core and the networking domain's Netris settings
+check. It does not yet ship the networking task tests or profile tests, so a
+report from this release does not prove the data path.
+
+## 10. Troubleshoot configuration errors
+
+The suite stops with a configuration error, writes no report, and exits `2`
+only when a selected run cannot run. Common causes:
+
+- the configuration file is missing, unreadable, or not valid YAML;
+- `osacRelease` is missing or not a non-empty string;
+- `profiles` is not a list of non-empty strings, or names a profile the image
+  does not ship;
+- `target` is missing or not a mapping;
+- `target.kubeconfig` or `target.tokenFile` is missing, empty, or contains
+  `..`;
+- `target.apiURL` is missing or not an absolute URL with a host;
+- the results directory holds anything other than `conformance-plan.yaml`;
+- a `--plan` file cannot be read, is not a mapping with a `tests` list, or has
+  an entry without an id;
+- `run` computes an empty plan;
+- `run --plan` names a test the image does not contain, or a test the run's
+  profiles do not select;
+- pytest collection fails, or two tests share an id.
+
+Unknown keys in `conformance.yaml` are ignored, not rejected.
+
+## Reference: profiles and selectors
+
+The catalog ships with the image and is not operator-editable. A profile
+selects tests by their labels:
+
+| Profile | Selector | Covers |
+|---|---|---|
+| `generic` | `generic` | Tests every installation runs. Always applies. |
+| `vm` | `vmaas` | VMaaS networking. |
+| `baremetal` | `bmaas` | BMaaS networking. |
+| `cluster` | `caas` | The standard CaaS endpoint lifecycle. |
+| `netris` | `netris` | Implementation-specific networking tests. |
+
+`generic` always applies, even when `profiles` does not name it.
+
+This release ships one test: `networking/test_netris_settings.py`, selected by
+`netris` and marked non-blocking. It reads the `network-fulfillment-ig`
+ConfigMap in `target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
+The other profiles ship their selectors but no tests yet, so selecting only
+one of them computes an empty plan, and `run` exits `2`.
+
+A test that carries several selector markers counts toward every selected
+profile whose selectors match it.
+
+## Related documents
+
+- [OSAC installation guide](../installation/customer-install-guide.md#7-verifying-the-installation)
+- [OSAC Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)
+- [Network Manager Integration Contract, §4.11](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)
+- [Conformance suite design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-7068-conformance-suite/design.md)
+- [Conformance suite README for developers](../../../tests/conformance/README.md)

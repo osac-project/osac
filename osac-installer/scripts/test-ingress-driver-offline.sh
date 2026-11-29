@@ -89,6 +89,13 @@ exit 99
 STUB
 
 chmod +x "$WORK/bin/oc" "$WORK/bin/helm"
+cat > "$WORK/bin/kubectl" <<STUB
+#!/bin/bash
+echo "\$*" >> "\$GW_LOG_DIR/kubectl.log"
+exit 0
+STUB
+chmod +x "$WORK/bin/kubectl"
+
 bash -n "$WORK/bin/oc" && bash -n "$WORK/bin/helm" || { echo "stub syntax error"; exit 1; }
 cp "$WORK/bin/helm" "$WORK/bin-nooc/helm"
 # A controlled PATH for the no-oc scenarios: only the tools the recipes
@@ -237,9 +244,18 @@ else fail "10 default envoy install runs no bridge or preflight (rc=$rc)"; fi
 # ---------------------------------------------------------------- 10c
 # Switching to envoy must remove the installer-owned bridge slices.
 rc=$(run_make "$WORK/s10c" -- install-osac)
-if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10c/logs/oc.log"; then
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10c/logs/kubectl.log" 2>/dev/null; then
   pass "10c envoy install removes stale bridge slices"
 else fail "10c envoy install removes stale bridge slices (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 10d
+# Regression: the envoy install path must not invoke oc (the Kind
+# integration-test environment has kubectl and helm but no oc; the CI
+# helm-unit suite caught an oc call here on 2776d7fd).
+rc=$(run_make "$WORK/s10d" -- install-osac)
+if ok "$rc" && ! grep -qE "^get endpointslices|^delete endpointslice" "$WORK/s10d/logs/oc.log" 2>/dev/null; then
+  pass "10d envoy install invokes no oc"
+else fail "10d envoy install invokes no oc (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

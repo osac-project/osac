@@ -64,7 +64,7 @@ var _ = Describe("Catalog Item typed field policies", func() {
 		}.Build()
 		spec := &privatev1.ClusterSpec{}
 
-		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields())).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields(), false)).To(Succeed())
 		Expect(spec.GetVersion().GetName()).To(Equal("4-17"))
 	})
 
@@ -82,7 +82,7 @@ var _ = Describe("Catalog Item typed field policies", func() {
 		}.Build()
 
 		defaulted := &privatev1.ClusterSpec{}
-		Expect(applyClusterCatalogItemPolicies(defaulted, item.GetFields())).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(defaulted, item.GetFields(), false)).To(Succeed())
 		Expect(defaulted.GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
 		defaulted.GetNodeSets()["workers"].SetSize(4)
 		Expect(nodeSets.GetItems()["workers"].GetSize()).To(Equal(int32(3)))
@@ -92,7 +92,7 @@ var _ = Describe("Catalog Item typed field policies", func() {
 				"control-plane": privatev1.ClusterNodeSet_builder{Size: &size}.Build(),
 			},
 		}.Build()
-		Expect(applyClusterCatalogItemPolicies(supplied, item.GetFields())).To(MatchError(ContainSubstring("not editable")))
+		Expect(applyClusterCatalogItemPolicies(supplied, item.GetFields(), false)).To(MatchError(ContainSubstring("not editable")))
 	})
 
 	It("rejects a supplied value for a locked Bare Metal field", func() {

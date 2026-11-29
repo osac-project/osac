@@ -149,6 +149,15 @@ func expectAddOnOperatorFieldViolation(err error, field string) {
 	Fail(fmt.Sprintf("expected a field violation for %q, got %q", field, status.Message()))
 }
 
+func expectAddOnOperatorIDs[R interface{ GetId() string }](operators []R, wantIDs []string) {
+	GinkgoHelper()
+	ids := make([]string, 0, len(operators))
+	for _, operator := range operators {
+		ids = append(ids, operator.GetId())
+	}
+	Expect(ids).To(ConsistOf(wantIDs))
+}
+
 func seedCaaSTestBareMetalInstanceType(
 	ctx context.Context, id, name, tenant string, ports []*privatev1.BareMetalNetworkPortSpec,
 ) {
@@ -4057,134 +4066,99 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 			}
 
-			It("Uses locked catalog add-on operator defaults and rejects caller input", func() {
-				operatorID := "locked-catalog-operator-" + uuid.New()[24:32]
-				operatorName := "locked-catalog-operator-" + uuid.New()[24:32]
-				seedAddOnOperator(ctx, operatorID, operatorName, true)
-				createCatalogItem("cat-locked-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
-						Locked: privatev1.AddOnOperatorReferenceList_builder{
-							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
-							},
-						}.Build(),
-					}.Build(),
-				}.Build())
+			Describe("add-on operator selections", func() {
+				const (
+					editableCatalogID = "cat-editable-operators"
+					lockedCatalogID   = "cat-locked-operators"
+					unsetCatalogID    = "cat-unset-operators"
+					firstID           = "first-catalog-operator"
+					secondID          = "second-catalog-operator"
+					dependencyID      = "catalog-operator-dependency"
+				)
 
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-locked-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-locked-operators"}.Build(),
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(operatorID))
+				BeforeEach(func() {
+					seedAddOnOperator(ctx, firstID, firstID, true)
+					seedAddOnOperator(ctx, dependencyID, dependencyID, true)
+					second := newTestAddOnOperator(secondID, secondID, true)
+					second.SetDependencies([]*privatev1.AddOnOperatorLocalReference{
+						privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
+					})
+					seedAddOnOperatorObject(ctx, second)
 
-				_, err = server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-locked-operators-input"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-locked-operators"}.Build(),
-							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
-							},
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			})
-
-			It("Uses non-empty caller operators for an editable catalog policy", func() {
-				defaultID := "default-catalog-operator-" + uuid.New()[24:32]
-				defaultName := "default-catalog-operator-" + uuid.New()[24:32]
-				callerID := "caller-catalog-operator-" + uuid.New()[24:32]
-				callerName := "caller-catalog-operator-" + uuid.New()[24:32]
-				seedAddOnOperator(ctx, defaultID, defaultName, true)
-				seedAddOnOperator(ctx, callerID, callerName, true)
-				createCatalogItem("cat-editable-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
+					firstRef := privatev1.AddOnOperatorReference_builder{Id: firstID}.Build()
+					secondRef := privatev1.AddOnOperatorReference_builder{Id: secondID}.Build()
+					editable := privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Editable: privatev1.EditableAddOnOperatorReferenceList_builder{
 							DefaultValue: privatev1.AddOnOperatorReferenceList_builder{
-								Items: []*privatev1.AddOnOperatorReference{
-									privatev1.AddOnOperatorReference_builder{Id: defaultID, Name: defaultName}.Build(),
-								},
+								Items: []*privatev1.AddOnOperatorReference{firstRef, secondRef},
 							}.Build(),
 						}.Build(),
-					}.Build(),
-				}.Build())
-
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-editable-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-editable-operators"}.Build(),
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(defaultID))
-
-				response, err = server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-editable-operators-input"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-editable-operators"}.Build(),
-							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: callerID, Name: callerName}.Build(),
-							},
-						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(callerID))
-			})
-
-			It("Expands catalog operator dependencies during cluster creation", func() {
-				dependencyID := "catalog-graph-dependency-" + uuid.New()[24:32]
-				dependencyName := "catalog-graph-dependency-" + uuid.New()[24:32]
-				rootID := "catalog-graph-root-" + uuid.New()[24:32]
-				rootName := "catalog-graph-root-" + uuid.New()[24:32]
-
-				dependency := newTestAddOnOperator(dependencyID, dependencyName, true)
-				seedAddOnOperatorObject(ctx, dependency)
-				root := newTestAddOnOperator(rootID, rootName, true)
-				root.SetDependencies([]*privatev1.AddOnOperatorLocalReference{
-					privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
-				})
-				seedAddOnOperatorObject(ctx, root)
-				createCatalogItem("cat-graph-operators", true, privatev1.ClusterCatalogItemFields_builder{
-					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
+					}.Build()
+					locked := privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Locked: privatev1.AddOnOperatorReferenceList_builder{
-							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: rootID, Name: rootName}.Build(),
-							},
+							Items: []*privatev1.AddOnOperatorReference{secondRef},
 						}.Build(),
-					}.Build(),
-				}.Build())
+					}.Build()
+					createCatalogItem(editableCatalogID, true, privatev1.ClusterCatalogItemFields_builder{AddOnOperators: editable}.Build())
+					createCatalogItem(lockedCatalogID, true, privatev1.ClusterCatalogItemFields_builder{AddOnOperators: locked}.Build())
+					createCatalogItem(unsetCatalogID, true, nil)
+				})
 
-				response, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-					Object: privatev1.Cluster_builder{
-						Metadata: privatev1.Metadata_builder{Name: "cluster-graph-operators"}.Build(),
-						Spec: privatev1.ClusterSpec_builder{
-							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-graph-operators"}.Build(),
+				newOrder := func(catalogID string, specified bool, selected string) *privatev1.ClustersCreateRequest {
+					var operators []*privatev1.AddOnOperatorReference
+					if selected != "" {
+						operators = []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: selected}.Build()}
+					}
+					return privatev1.ClustersCreateRequest_builder{
+						AddOnOperatorsSpecified: specified,
+						Object: privatev1.Cluster_builder{
+							Id:       uuid.New(),
+							Metadata: privatev1.Metadata_builder{Name: "catalog-operator-order"}.Build(),
+							Spec: privatev1.ClusterSpec_builder{
+								CatalogItem:    privatev1.ClusterCatalogItemReference_builder{Id: catalogID}.Build(),
+								AddOnOperators: operators,
+							}.Build(),
+							Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
 						}.Build(),
-						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-
-				resolvedIDs := make([]string, 0, len(response.GetObject().GetSpec().GetAddOnOperators()))
-				for _, operator := range response.GetObject().GetSpec().GetAddOnOperators() {
-					resolvedIDs = append(resolvedIDs, operator.GetId())
+					}.Build()
 				}
-				Expect(resolvedIDs).To(ConsistOf(rootID, dependencyID))
+
+				DescribeTable("persists the resolved selection through private Create and Get",
+					func(catalogID string, specified bool, selected string, wantIDs []string) {
+						request := newOrder(catalogID, specified, selected)
+						created, err := server.Create(ctx, request)
+						Expect(err).ToNot(HaveOccurred())
+						Expect(created.GetObject().GetId()).To(Equal(request.GetObject().GetId()))
+						expectAddOnOperatorIDs(created.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+						stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+						Expect(err).ToNot(HaveOccurred())
+						expectAddOnOperatorIDs(stored.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+					},
+					Entry("editable with selection omitted uses all defaults",
+						editableCatalogID, false, "", []string{firstID, secondID, dependencyID}),
+					Entry("editable with explicit empty selection clears the defaults", editableCatalogID, true, "", []string{}),
+					Entry("editable with explicit nonempty selection removes an unselected default",
+						editableCatalogID, true, secondID, []string{secondID, dependencyID}),
+					Entry("editable treats a legacy nonempty selection as an override", editableCatalogID, false, firstID, []string{firstID}),
+					Entry("unset with explicit empty selection stays empty", unsetCatalogID, true, "", []string{}),
+					Entry("locked with selection omitted uses the locked list", lockedCatalogID, false, "", []string{secondID, dependencyID}),
+				)
+
+				DescribeTable("rejects locked overrides without storing a cluster",
+					func(specified bool, selected string) {
+						request := newOrder(lockedCatalogID, specified, selected)
+						created, err := server.Create(ctx, request)
+						Expect(created).To(BeNil())
+						expectAddOnOperatorFieldViolation(err, "spec.add_on_operators")
+						Expect(grpcstatus.Convert(err).Message()).To(Equal("add_on_operators: field is not editable"))
+
+						_, err = server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: request.GetObject().GetId()}.Build())
+						Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+					},
+					Entry("explicit empty", true, ""),
+					Entry("explicit nonempty even when it matches the locked list", true, secondID),
+					Entry("legacy nonempty", false, secondID),
+				)
 			})
 
 			It("Creates cluster with catalog item and populates node sets from its policy", func() {

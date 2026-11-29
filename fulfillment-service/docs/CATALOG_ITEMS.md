@@ -394,7 +394,7 @@ fulfillment checks the effective types for fabric ports during cluster creation.
 When the user omits the map or supplies an empty one, the catalog's locked map or editable default
 is used. Without a catalog value, creation fails: cluster templates never supply node sets.
 
-Cluster add-on operator policies use the same complete-list semantics:
+Cluster add-on operator policies govern the complete list:
 
 ```yaml
 fields:
@@ -405,11 +405,18 @@ fields:
           tenant: shared
 ```
 
-The referenced operators must be published platform operators. A locked list is applied when the
-cluster is created and rejects a user-supplied list. An editable default is used when the user omits
-`--add-on-operator`; a nonempty user list replaces the default rather than merging with it. Operator
-dependencies are resolved automatically. Installation progress is available in the cluster's
-`status.add_on_operators` field.
+The referenced operators must be published platform operators. When the caller omits the
+selection, Create uses the locked list or editable default. An explicit selection replaces the
+editable default in full. A locked policy rejects any explicit selection, including an empty list.
+
+API clients can send an explicit empty selection by setting `ClustersCreateRequest.add_on_operators_specified`
+to `true` with an empty or omitted `spec.add_on_operators` list. REST clients use
+`?add_on_operators_specified=true` with the usual cluster object body. A nonempty list is always an
+explicit selection, including when supplied via the CLI's `--add-on-operator` flag. An explicit empty
+selection also stays empty when the catalog item has no operator policy.
+
+Operator dependencies are resolved automatically. Installation progress is available in the
+cluster's `status.add_on_operators` field.
 
 ### Template parameter policies
 

@@ -352,6 +352,98 @@ var _ = Describe("Clusters server", func() {
 			seedAddOnOperator(ctx, "unpublished-operator-id", "unpublished-operator", false)
 		})
 
+		Describe("catalog add-on operator selections", func() {
+			const (
+				defaultID    = "published-operator-id"
+				selectedID   = "selected-catalog-operator"
+				dependencyID = "selected-catalog-dependency"
+			)
+
+			newOrder := func(locked, specified bool, selected string) *publicv1.ClustersCreateRequest {
+				GinkgoHelper()
+				catalogItems, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				defaults := privatev1.AddOnOperatorReferenceList_builder{
+					Items: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: defaultID}.Build()},
+				}.Build()
+				policy := &privatev1.AddOnOperatorReferenceListFieldPolicy{}
+				if locked {
+					policy.SetLocked(defaults)
+				} else {
+					policy.SetEditable(privatev1.EditableAddOnOperatorReferenceList_builder{DefaultValue: defaults}.Build())
+				}
+				item, err := catalogItems.Create().SetObject(privatev1.ClusterCatalogItem_builder{
+					Metadata:  privatev1.Metadata_builder{Name: "operator-offering", Tenant: testTenant}.Build(),
+					Title:     "Operator offering",
+					Published: true,
+					Template:  privatev1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
+					Fields:    privatev1.ClusterCatalogItemFields_builder{AddOnOperators: policy}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				var operators []*publicv1.AddOnOperatorReference
+				if selected != "" {
+					operators = []*publicv1.AddOnOperatorReference{publicv1.AddOnOperatorReference_builder{Id: selected}.Build()}
+				}
+				return publicv1.ClustersCreateRequest_builder{
+					AddOnOperatorsSpecified: specified,
+					Object: publicv1.Cluster_builder{
+						Id:       uuid.NewString(),
+						Metadata: publicv1.Metadata_builder{Name: "operator-order"}.Build(),
+						Spec: publicv1.ClusterSpec_builder{
+							CatalogItem:    publicv1.ClusterCatalogItemReference_builder{Id: item.GetObject().GetId()}.Build(),
+							AddOnOperators: operators,
+							NodeSets: map[string]*publicv1.ClusterNodeSet{
+								"compute": publicv1.ClusterNodeSet_builder{
+									Size:                  proto.Int32(3),
+									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build()
+			}
+
+			BeforeEach(func() {
+				seedAddOnOperator(ctx, dependencyID, dependencyID, true)
+				operator := newTestAddOnOperator(selectedID, selectedID, true)
+				operator.SetDependencies([]*privatev1.AddOnOperatorLocalReference{
+					privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
+				})
+				seedAddOnOperatorObject(ctx, operator)
+			})
+
+			DescribeTable("persists the resolved editable selection through public Create and Get",
+				func(specified bool, selected string, wantIDs []string) {
+					request := newOrder(false, specified, selected)
+					created, err := server.Create(ctx, request)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(created.GetObject().GetId()).To(Equal(request.GetObject().GetId()))
+					expectAddOnOperatorIDs(created.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+					stored, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					expectAddOnOperatorIDs(stored.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+				},
+				Entry("uses the default when omitted", false, "", []string{defaultID}),
+				Entry("keeps an explicit empty selection", true, "", []string{}),
+				Entry("replaces the default and expands dependencies", true, selectedID, []string{selectedID, dependencyID}),
+			)
+
+			DescribeTable("rejects an invalid public selection without storing a cluster",
+				func(locked bool, selected, field string) {
+					request := newOrder(locked, true, selected)
+					created, err := server.Create(ctx, request)
+					Expect(created).To(BeNil())
+					expectAddOnOperatorFieldViolation(err, field)
+					_, err = server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: request.GetObject().GetId()}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				},
+				Entry("explicit empty override of a locked list", true, "", "spec.add_on_operators"),
+				Entry("unpublished operator in an editable list", false, "unpublished-operator-id", "spec.add_on_operators[0]"),
+			)
+		})
+
 		It("rejects reserved metadata on public create", func() {
 			response, err := server.ClustersServer.Create(ctx, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{

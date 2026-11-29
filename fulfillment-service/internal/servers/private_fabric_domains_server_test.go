@@ -603,12 +603,15 @@ var _ = Describe("Private fabric domains server", func() {
 
 			first, err := server.Delete(ctx, privatev1.FabricDomainsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(id))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := server.Get(ctx, privatev1.FabricDomainsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
 			second, err := server.Delete(ctx, privatev1.FabricDomainsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(second.GetObject().GetId()).To(Equal(id))
+			Expect(second.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			Expect(proto.Equal(first.GetObject(), second.GetObject())).To(BeTrue())
 
 			after, err := server.Get(ctx, privatev1.FabricDomainsGetRequest_builder{Id: id}.Build())

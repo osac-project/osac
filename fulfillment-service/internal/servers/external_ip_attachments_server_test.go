@@ -346,11 +346,15 @@ var _ = Describe("External IP attachments server", func() {
 		It("Delete object", func() {
 			created := createAttachment()
 
-			_, err := externalIPAttachmentsServer.Delete(ctx,
+			deleteResponse, err := externalIPAttachmentsServer.Delete(ctx,
 				publicv1.ExternalIPAttachmentsDeleteRequest_builder{
 					Id: created.GetId(),
 				}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		Describe("Create through the reference interceptor", func() {

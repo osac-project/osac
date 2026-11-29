@@ -1251,7 +1251,10 @@ var _ = Describe("Private compute instances server", func() {
 				Id: id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(deleteResponse).ToNot(BeNil())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify the object is deleted:
 			getResponse, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
@@ -1285,6 +1288,8 @@ var _ = Describe("Private compute instances server", func() {
 
 			first, err := server.Delete(ctx, privatev1.ComputeInstancesDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(id))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			before, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 

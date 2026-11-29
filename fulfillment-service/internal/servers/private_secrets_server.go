@@ -274,6 +274,13 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 
 func (s *PrivateSecretsServer) Update(ctx context.Context,
 	request *privatev1.SecretsUpdateRequest) (response *privatev1.SecretsUpdateResponse, err error) {
+	// Secret updates are persisted directly, and there is no write-free preview to return for
+	// metadata or data changes. Reject the request before anything is written.
+	if isDryRun(ctx) {
+		err = grpcstatus.Error(grpccodes.Unimplemented, "dry-run is not supported for secret updates")
+		return
+	}
+
 	id := request.GetObject().GetId()
 	if id == "" {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")

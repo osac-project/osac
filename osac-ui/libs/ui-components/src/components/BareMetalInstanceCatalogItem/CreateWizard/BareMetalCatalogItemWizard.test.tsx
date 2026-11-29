@@ -1,19 +1,24 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemSchema,
+  BareMetalInstanceTypeSchema,
+  BareMetalInstanceTypes,
   type BareMetalInstanceTemplate,
-  type BareMetalInstanceType,
   type DiskImage,
+  type BareMetalInstanceType,
 } from '@osac/types';
 import type { Tenant } from '@osac/types/private';
 
 import BareMetalCatalogItemWizard from './BareMetalCatalogItemWizard';
 import type { UserRole } from '../../../shellTypes';
+import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
+import { DiskImages } from '@osac/types';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const mockNavigate = vi.fn();
@@ -55,11 +60,34 @@ const TEMPLATE = {
   id: 'template-1',
   metadata: { name: 'Bare metal template' },
 } as BareMetalInstanceTemplate;
-const INSTANCE_TYPE = {
+const INSTANCE_TYPE = create(BareMetalInstanceTypeSchema, {
   id: 'instance-type-1',
   metadata: { name: 'acme-1tb' },
-} as BareMetalInstanceType;
+  spec: { hardware: { cpu: { architecture: 'amd64' } } },
+});
+const INSTANCE_TYPE_ARM64 = create(BareMetalInstanceTypeSchema, {
+  id: 'instance-type-arm64',
+  metadata: { name: 'acme-arm64' },
+  spec: { hardware: { cpu: { architecture: 'arm64' } } },
+});
 const DISK_IMAGE = { id: 'image-1', metadata: { name: 'rhel-9' } } as DiskImage;
+
+const seedPublicBareMetalInstanceTypes = (
+  queryClient: QueryClient,
+  instanceTypes: BareMetalInstanceType[],
+) => {
+  queryClient.setQueryData([BareMetalInstanceTypes.typeName, 'list', {}], {
+    items: instanceTypes,
+    size: instanceTypes.length,
+    total: instanceTypes.length,
+  });
+  for (const instanceType of instanceTypes) {
+    queryClient.setQueryData(
+      [BareMetalInstanceTypes.typeName, 'get', { id: instanceType.id }],
+      { object: instanceType },
+    );
+  }
+};
 
 const apiFixtures = {
   bareMetalInstanceTemplates: [TEMPLATE],
@@ -307,5 +335,55 @@ describe('BareMetalCatalogItemWizard', () => {
     expect(request.updateMask?.paths).not.toContain('metadata.name');
     expect(request.updateMask?.paths).not.toContain('metadata.tenant');
     expect(mockNavigate).toHaveBeenCalledWith('/catalog/bare-metal/catalog-item-1');
+  });
+
+  it('blocks Configuration Next after a type change leaves an incompatible disk image', async () => {
+    const architectureTypes = [INSTANCE_TYPE, INSTANCE_TYPE_ARM64];
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    seedPublicBareMetalInstanceTypes(queryClient, architectureTypes);
+    for (const diskImage of architectureDiskImages) {
+      queryClient.setQueryData([DiskImages.typeName, 'get', { id: diskImage.id }], {
+        object: diskImage,
+      });
+    }
+
+    const { user } = renderWithProviders(<BareMetalCatalogItemWizard />, {
+      apiFixtures: {
+        ...apiFixtures,
+        diskImages: architectureDiskImages,
+        publicBaremetalInstanceTypes: architectureTypes,
+      },
+      queryClient,
+    });
+
+    await fillGeneralStep(user, 'arch-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(screen.getByPlaceholderText('Select an instance type'));
+    await user.click(screen.getByRole('option', { name: /acme-1tb/ }));
+    await user.click(screen.getByRole('button', { name: 'Select the image reference' }));
+    await user.click(await screen.findByRole('option', { name: 'rhcos-4-22-amd64' }));
+
+    await user.click(screen.getByPlaceholderText('Select an instance type'));
+    await user.click(screen.getByRole('option', { name: /acme-arm64/ }));
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('Select an instance type')).toHaveValue('acme-arm64'),
+    );
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(
+      await screen.findByText(
+        'Disk image supports amd64, instance type uses arm64. Select a compatible disk image.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Configuration' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Select the image reference' }));
+    await user.click(await screen.findByRole('option', { name: 'rhcos-4-22-arm64' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByRole('heading', { name: 'Review and create' })).toBeInTheDocument();
   });
 });

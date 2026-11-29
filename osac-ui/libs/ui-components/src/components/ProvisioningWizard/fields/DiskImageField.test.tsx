@@ -11,6 +11,7 @@ import type {
   MockApiFixtures,
   MockTransportOverrides,
 } from '../../../test-utils/createMockConnectTransport';
+import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 
@@ -357,4 +358,44 @@ describe('DiskImageField', () => {
       await screen.findByText('No disk images available of guest OS family: Linux'),
     ).toBeInTheDocument();
   });
+
+  it('blocks incompatible architecture selections when instance type is amd64', async () => {
+    const { user } = renderWithProviders(
+      <Formik
+        initialValues={{
+          spec: {
+            diskImage: emptyResourceSelectValue(),
+            guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+          },
+        }}
+        onSubmit={() => undefined}
+      >
+        {({ values }) => (
+          <>
+            <DiskImageField
+              name="spec.diskImage"
+              guestOsFamilyName="spec.guestOsFamily"
+              instanceTypeCpuArchitecture="amd64"
+            />
+            <output aria-label="selected-disk-image">{JSON.stringify(values.spec.diskImage)}</output>
+          </>
+        )}
+      </Formik>,
+      { apiFixtures: { diskImages: architectureDiskImages } },
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Select the image reference' }));
+
+    const incompatible = screen.getByRole('option', { name: 'rhcos-4-22-arm64' });
+    await user.click(incompatible);
+    expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent('{"id":"","name":""}');
+
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Select the image reference' }));
+    await user.click(await screen.findByRole('option', { name: 'rhcos-4-22-amd64' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent('rhcos-4-22-amd64'),
+    );
+  });
+
 });

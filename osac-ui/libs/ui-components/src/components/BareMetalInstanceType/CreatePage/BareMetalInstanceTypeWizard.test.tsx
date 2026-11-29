@@ -70,6 +70,18 @@ const fillCpuMemoryStep = async (user: UserEvent) => {
 };
 
 describe('AdminBareMetalInstanceTypeFormPage — create wizard', () => {
+  it('offers only amd64, arm64, and s390x on the CPU step when creating', async () => {
+    const { user } = renderAt(`${LIST_ROUTE}/create`);
+
+    await fillGeneralStep(user, 'bm-new');
+    await clickNext(user);
+
+    await user.click(screen.getByRole('button', { name: 'Architecture' }));
+    expect(screen.getByRole('option', { name: 'amd64' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'arm64' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 's390x' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'x86_64' })).not.toBeInTheDocument();
+  });
   it('blocks advancing past General until the host label selector has a key/value pair', async () => {
     const { user } = renderAt(`${LIST_ROUTE}/create`);
 

@@ -1,17 +1,35 @@
 import { create } from '@bufbuild/protobuf';
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it } from 'vitest';
 
 import {
   BareMetalInstanceCatalogItemSchema,
+  BareMetalInstanceTypeSchema,
+  BareMetalInstanceTypes,
   DiskImageLifecycle,
   DiskImageSchema,
+  GuestOSFamily,
+  type BareMetalInstanceType,
 } from '@osac/types';
 
 import BareMetalConfigurationStep from './BareMetalConfigurationStep';
 import { createEmptyBareMetalInstanceValues, getBareMetalInstanceInitialValues } from './fields';
+import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
+import { architectureDiskImages } from '../../../test-utils/architectureDiskImages';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
+
+const seedBareMetalInstanceTypes = (
+  queryClient: QueryClient,
+  instanceTypes: BareMetalInstanceType[],
+) => {
+  queryClient.setQueryData([BareMetalInstanceTypes.typeName, 'list', {}], {
+    items: instanceTypes,
+    size: instanceTypes.length,
+    total: instanceTypes.length,
+  });
+};
 
 const diskImages = [
   create(DiskImageSchema, {
@@ -115,5 +133,66 @@ describe('BareMetalConfigurationStep', () => {
       name: 'Instance type',
     });
     expect(instanceTypeSelect).toBeDisabled();
+  });
+
+  it('disables incompatible disk images after the effective instance type is amd64', async () => {
+    const instanceTypes = [
+      create(BareMetalInstanceTypeSchema, {
+        id: 'type-amd64',
+        metadata: { name: 'bm-amd64' },
+        spec: { hardware: { cpu: { architecture: 'amd64' } } },
+      }),
+    ];
+    const values = {
+      ...createEmptyBareMetalInstanceValues(),
+      instanceTypeArchitecture: 'amd64',
+      spec: {
+        ...createEmptyBareMetalInstanceValues().spec,
+        guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
+        instanceType: provisioningFieldValue('bm-amd64', false),
+      },
+    };
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    seedBareMetalInstanceTypes(queryClient, instanceTypes);
+
+    const { user } = renderWithProviders(
+      <Formik initialValues={values} onSubmit={() => undefined}>
+        {({ values: formValues }) => (
+          <>
+            <BareMetalConfigurationStep />
+            <output aria-label="type-architecture">{formValues.instanceTypeArchitecture}</output>
+            <output aria-label="selected-disk-image">
+              {JSON.stringify(formValues.spec.diskImage.value)}
+            </output>
+          </>
+        )}
+      </Formik>,
+      {
+        apiFixtures: {
+          diskImages: [...diskImages, ...architectureDiskImages],
+          publicBaremetalInstanceTypes: instanceTypes,
+        },
+        queryClient,
+      },
+    );
+
+    await waitFor(() => expect(screen.getByLabelText('type-architecture')).toHaveTextContent('amd64'));
+    await user.click(await screen.findByRole('button', { name: 'Select the image reference' }));
+
+    const incompatible = await screen.findByRole('option', { name: 'rhcos-4-22-arm64' });
+    await user.click(incompatible);
+    expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent(
+      '{"id":"","name":""}',
+    );
+
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Select the image reference' }));
+    await user.click(await screen.findByRole('option', { name: 'rhcos-4-22-amd64' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('selected-disk-image')).toHaveTextContent('rhcos-4-22-amd64'),
+    );
   });
 });

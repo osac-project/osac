@@ -278,7 +278,11 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 		// The loser of a concurrent identical Create re-reads the stored
 		// record and adopts it when the requests match.
 		existing, found, readErr := s.findActiveVolume(ctx, candidate)
-		if readErr == nil && found {
+		if readErr != nil {
+			err = readErr
+			return
+		}
+		if found {
 			if conflicts := conflictingVolumeFields(existing, candidate); len(conflicts) > 0 {
 				err = volumeAlreadyExistsError(candidate.GetMetadata().GetName(), conflicts)
 				return

@@ -1591,7 +1591,7 @@ var _ = Describe("Private volumes server", func() {
 					}.Build()
 				}, "spec.topology"),
 				Entry("disk image", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
-					spec.DiskImage = privatev1.DiskImageReference_builder{Name: "gold-image"}.Build()
+					spec.DiskImage = privatev1.DiskImageReference_builder{Id: "img-other", Name: "gold-image"}.Build()
 				}, "spec.disk_image"),
 				Entry("target", func(spec *privatev1.VolumeSpec_builder, _ *privatev1.Metadata_builder) {
 					spec.Target = privatev1.VolumeTarget_builder{

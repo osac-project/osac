@@ -679,11 +679,21 @@ var _ = Describe("Volume lifecycle", func() {
 				})
 			}
 			close(start)
-			Expect(group.Wait()).To(Succeed())
+			waitErr := group.Wait()
 
+			// Register cleanup for every distinct nonempty ID before
+			// asserting, so a partial failure of the concurrent Creates
+			// does not leak the winner's volume into the integration
+			// environment.
+			for _, id := range ids {
+				if id != "" {
+					cleanupVolume(id)
+				}
+			}
+
+			Expect(waitErr).To(Succeed())
 			Expect(ids[0]).ToNot(BeEmpty())
 			Expect(ids[1]).To(Equal(ids[0]))
-			cleanupVolume(ids[0])
 
 			Expect(listByName(name)).To(HaveLen(1))
 		})

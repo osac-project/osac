@@ -1,4 +1,4 @@
-import { InstanceType, InstanceTypeState } from '@osac/types';
+import { ComputeInstanceState, InstanceType, InstanceTypeState } from '@osac/types';
 import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
 
 export interface GpuSpecFields {
@@ -6,6 +6,13 @@ export interface GpuSpecFields {
   resourceName?: string;
   pciDeviceSelector?: string;
 }
+
+/**
+ * The console stays usable while the VM is deleting: the guest keeps running
+ * until deletion completes, so the user can still watch it shut down.
+ */
+export const isConsoleAvailable = (state: ComputeInstanceState | undefined): boolean =>
+  state === ComputeInstanceState.RUNNING || state === ComputeInstanceState.DELETING;
 
 export const isObsoleteInstanceType = (instanceType: InstanceType): boolean =>
   instanceType.spec?.state === InstanceTypeState.OBSOLETE;

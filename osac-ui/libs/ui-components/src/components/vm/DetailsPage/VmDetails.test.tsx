@@ -81,9 +81,10 @@ describe('VmDetails', () => {
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(screen.getByText('VM detail sections')).toBeInTheDocument();
-      for (const name of ['Open console', 'Start', 'Stop', 'Restart']) {
+      for (const name of ['Start', 'Stop', 'Restart']) {
         expect(screen.getByRole('button', { name })).toBeDisabled();
       }
+      expect(screen.getByRole('button', { name: 'Open console' })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Delete' })).toHaveAttribute(
         'aria-disabled',
         'true',

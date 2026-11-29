@@ -53,6 +53,7 @@
       when: _vast_teardown_tenant_id is not defined
       block:
         - name: Look up VAST tenant by name
+          environment: "{{ _vast_vms_tls_environment }}"
           vastdata.vms.tenants:
             vms: "{{ _vast_vms_conn }}"
             name: "{{ tenant_name }}"
@@ -127,6 +128,7 @@
 
     - name: Delete VAST tenant (retry for async view cleanup)
       when: not (_vast_skip_tenant_delete | default(false) | bool)
+      environment: "{{ _vast_vms_tls_environment }}"
       vastdata.vms.tenants:
         vms: "{{ _vast_vms_conn }}"
         name: "{{ tenant_name }}"

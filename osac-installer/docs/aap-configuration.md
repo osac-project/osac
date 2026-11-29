@@ -28,6 +28,22 @@ Instance group ConfigMaps and Secrets are managed by the osac-aap subchart
 via Helm values under `aap.instanceGroups.*`. Configure them in your values
 file and they are applied during `make install-osac`.
 
+## Storage management TLS
+
+`aap.instanceGroups.storageFulfillment.enable_certificate_validation` defaults
+to `true`. AAP passes the setting as `OSAC_STORAGE_VALIDATE_CERTS` through the
+`storage-operations-ig` ConfigMap to the storage and compute workers. The Kind
+`dev-full` installer passes the same value to the AWX job environment. The
+development profiles set it to `false` for lab endpoints.
+
+AAP workers mount the `ca-bundle` ConfigMap read-only at
+`/etc/ca-bundle/bundle.pem`. VAST HTTPS clients and the NetApp Trident backend
+configuration use that bundle. Replace any worker `VAST_VALIDATE_CERTS` or
+`NETAPP_VALIDATE_CERTS` entries with the Helm setting, or set
+`OSAC_STORAGE_VALIDATE_CERTS` directly in manually managed worker ConfigMaps.
+For private storage CAs, see the procedure for adding CA roots to the shared
+bundle. [Shared CA bundle procedure](../../docs/guides/installation/helm-deployment-guide.md#adding-ca-roots-to-the-shared-bundle-at-runtime)
+
 ## ConfigMap Variables
 
 | Variable | Default | Description |

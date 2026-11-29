@@ -107,6 +107,29 @@ execution_environment_image_json() {
     python3 -c 'import json, os; print(json.dumps({"image": os.environ["OSAC_EE_IMAGE"], "pull": os.environ["OSAC_EE_PULL"]}))'
 }
 
+build_awx_settings_payload() {
+  python3 -c '
+import json
+import sys
+
+task_env = json.load(sys.stdin).get("AWX_TASK_ENV")
+if task_env is None:
+    task_env = {}
+if not isinstance(task_env, dict):
+    raise SystemExit("AWX_TASK_ENV must be a JSON object")
+task_env.update({
+    "ANSIBLE_JINJA2_NATIVE": "true",
+    "OSAC_STORAGE_CONFIG_NAMESPACE": sys.argv[1],
+    "OSAC_STORAGE_VALIDATE_CERTS": sys.argv[2],
+})
+print(json.dumps({
+    "AWX_COLLECTIONS_ENABLED": False,
+    "AWX_ROLES_ENABLED": False,
+    "AWX_TASK_ENV": task_env,
+}))
+' "${NS}" "${OSAC_STORAGE_VALIDATE_CERTS:-true}"
+}
+
 ensure_inventory() {
   local inventory_name="$1" api="$2" awx_token="$3" inventory_id
   inventory_id=$(curl -s -X POST "${api}/inventories/" -H "Authorization: Bearer ${awx_token}" \
@@ -164,26 +187,14 @@ configure_awx() {
 
   # Disable project collection/role sync: OSAC's collections are installed in
   # its dedicated execution environment from osac-aap/collections/requirements.yml.
-  # Set ANSIBLE_JINJA2_NATIVE=true for osac-aap playbooks.
+  # Update the OSAC job environment while keeping existing AWX task settings.
   # Local AWX workers may lack a service-account namespace file. Use the
   # release namespace for storage config Secrets through the supported override.
   local settings_payload
-  settings_payload=$(python3 -c '
-import json
-import sys
-
-print(json.dumps({
-    "AWX_COLLECTIONS_ENABLED": False,
-    "AWX_ROLES_ENABLED": False,
-    "AWX_TASK_ENV": {
-        "ANSIBLE_JINJA2_NATIVE": "true",
-        "OSAC_STORAGE_CONFIG_NAMESPACE": sys.argv[1],
-    },
-}))
- ' "${NS}")
+  settings_payload=$(curl -fsS -H "Authorization: Bearer ${awx_token}" "${api}/settings/jobs/" \
+    | build_awx_settings_payload)
   curl -fsS -X PATCH "${api}/settings/jobs/" -H "Authorization: Bearer ${awx_token}" \
-    -H "Content-Type: application/json" \
-    -d "${settings_payload}" >/dev/null
+    -H "Content-Type: application/json" --data-binary @- <<<"${settings_payload}" >/dev/null
 
   # Register the OSAC AAP execution environment. It is built from the same
   # collection requirements as AAP deployments, including vastdata.vms.
@@ -327,4 +338,6 @@ print(json.dumps({
   log "AWX configured for OSAC"
 }
 
-configure_awx
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  configure_awx
+fi

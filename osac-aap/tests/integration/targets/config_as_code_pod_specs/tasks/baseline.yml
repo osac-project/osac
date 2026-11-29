@@ -85,17 +85,19 @@
             | selectattr('name', 'equalto', 'ca-bundle')
             | map(attribute='configMap')
             | selectattr('name', 'equalto', 'ca-bundle')
-            | selectattr('optional', 'equalto', true)
+            | selectattr('optional', 'equalto', false)
             | list | length == 1
           - >-
             (_pod.spec.volumes | selectattr('name', 'equalto', 'ca-bundle')
              | map(attribute='configMap.items') | first | default([]))
             == [{'key': 'bundle.pem', 'path': 'bundle.pem'}]
+          - >-
+            _pod.spec.containers[0].env
+            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE'])
+            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem', '/etc/ca-bundle/bundle.pem']
         fail_msg: >-
           Compute-instance operations run the VM just-in-time storage dispatch,
-          so the pod must mount the optional trust-manager ca-bundle ConfigMap
-          read-only at /etc/ca-bundle (bundle.pem), which storage provider
-          roles read to verify storage management endpoints.
+          so the pod must mount and use the trust-manager CA bundle for storage TLS.
 
 - name: Compute-instance pod spec with remote kubeconfig
   hosts: localhost
@@ -189,16 +191,18 @@
             | selectattr('name', 'equalto', 'ca-bundle')
             | map(attribute='configMap')
             | selectattr('name', 'equalto', 'ca-bundle')
-            | selectattr('optional', 'equalto', true)
+            | selectattr('optional', 'equalto', false)
             | list | length == 1
           - >-
             (_storage_pod.spec.volumes | selectattr('name', 'equalto', 'ca-bundle')
              | map(attribute='configMap.items') | first)
             == [{'key': 'bundle.pem', 'path': 'bundle.pem'}]
+          - >-
+            _storage_pod.spec.containers[0].env
+            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE'])
+            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem', '/etc/ca-bundle/bundle.pem']
         fail_msg: >-
-          Storage operations must mount the optional trust-manager ca-bundle
-          ConfigMap read-only at /etc/ca-bundle (bundle.pem), which storage
-          provider roles read to verify storage management endpoints.
+          Storage operations must mount and use the trust-manager CA bundle for storage TLS.
 
 - name: Storage operations pod spec with remote kubeconfig
   hosts: localhost

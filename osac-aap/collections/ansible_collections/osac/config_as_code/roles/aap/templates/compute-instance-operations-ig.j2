@@ -28,11 +28,7 @@ spec:
         - name: kube-api-access
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           readOnly: true
-        # Cluster trust bundle (trust-manager `ca-bundle`, including roots added
-        # with the osac.openshift.io/ca-bundle=additional Secret label). VM
-        # creation dispatches storage provider roles just in time, and those
-        # roles read /etc/ca-bundle/bundle.pem to verify storage management
-        # endpoints, e.g. TridentBackendConfig.trustedCACertificate.
+        # Shared trust roots for storage management endpoints.
         - name: ca-bundle
           mountPath: /etc/ca-bundle
           readOnly: true
@@ -52,6 +48,10 @@ spec:
             name: storage-operations-ig
             optional: true
       env:
+        - name: SSL_CERT_FILE
+          value: /etc/ca-bundle/bundle.pem
+        - name: REQUESTS_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -102,7 +102,7 @@ spec:
         items:
           - key: bundle.pem
             path: bundle.pem
-        optional: true
+        optional: false
 {% if remote_cluster_kubeconfig_secret_name %}
     - name: remote-cluster-kubeconfig
       secret:

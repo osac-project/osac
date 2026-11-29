@@ -16,7 +16,14 @@ vast_storage_config_namespace: >-
      | default(lookup('file', '/var/run/secrets/kubernetes.io/serviceaccount/namespace', errors='ignore'), true) }}
 
 # TLS certificate validation for VAST VMS API calls.
-vast_storage_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') | default('true', true) | bool }}"
+vast_storage_validate_certs: >-
+  {{ (lookup('env', 'OSAC_STORAGE_VALIDATE_CERTS') | trim | lower) != 'false' }}
+
+# Requests' environment can override the VMS client's Session.verify setting.
+# Clear both CA environment overrides for the VMS calls on explicit opt-out.
+_vast_vms_tls_environment: >-
+  {{ {} if (vast_storage_validate_certs | bool)
+     else {'REQUESTS_CA_BUNDLE': '', 'CURL_CA_BUNDLE': ''} }}
 
 # API timeout (seconds) passed to the vastdata.vms modules via the vms: connection dict.
 vast_storage_api_timeout: 30

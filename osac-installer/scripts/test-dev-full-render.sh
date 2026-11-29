@@ -33,6 +33,53 @@ profile_values=(
 )
 chart_render=$(helm template test charts/osac-devstack --namespace osac \
   "${profile_values[@]}" --set ui.enabled=true)
+
+assert_env_value() {
+  local name="$1" value="$2"
+  awk -v name="$name" -v value="\"$value\"" '
+    $2 == "name:" && $3 == name { getline; if ($2 == value) found = 1 }
+    END { exit !found }
+  '
+}
+
+awx_default_render=$(helm template test charts/osac-devstack --namespace osac \
+  --show-only templates/hooks/configure-awx.yaml)
+if ! assert_env_value OSAC_STORAGE_VALIDATE_CERTS true <<<"$awx_default_render" \
+  || ! assert_env_value OSAC_STORAGE_VALIDATE_CERTS false <<<"$chart_render"; then
+  echo "AWX storage TLS must default to verification and honor the dev-full override" >&2
+  exit 1
+fi
+
+awx_settings=$(NS=fixture OSAC_STORAGE_VALIDATE_CERTS=false bash -c '
+  source charts/osac-devstack/files/configure-awx.sh
+  build_awx_settings_payload
+' <<<'{"AWX_TASK_ENV":{"EXISTING_SETTING":"keep","OSAC_STORAGE_VALIDATE_CERTS":"true"}}')
+python3 -c '
+import json, sys
+settings = json.load(sys.stdin)
+assert settings == {
+    "AWX_COLLECTIONS_ENABLED": False,
+    "AWX_ROLES_ENABLED": False,
+    "AWX_TASK_ENV": {
+        "EXISTING_SETTING": "keep",
+        "ANSIBLE_JINJA2_NATIVE": "true",
+        "OSAC_STORAGE_CONFIG_NAMESPACE": "fixture",
+        "OSAC_STORAGE_VALIDATE_CERTS": "false",
+    },
+}
+' <<<"$awx_settings"
+
+infra_default_ca=$(helm template test charts/osac-infra --namespace osac-infra \
+  --set keycloak.route.publicIngress=false --show-only templates/hooks/apply-ca-bundle.yaml)
+infra_kind_ca=$(helm template test charts/osac-infra --namespace osac-infra \
+  --values values/dev/kind-infra.yaml --show-only templates/hooks/apply-ca-bundle.yaml)
+if ! assert_env_value USE_DEFAULT_CAS true <<<"$infra_default_ca" \
+  || ! assert_env_value INCLUDE_INGRESS_CA false <<<"$infra_default_ca" \
+  || ! assert_env_value USE_DEFAULT_CAS false <<<"$infra_kind_ca"; then
+  echo "The public roots setting must be independent of ingress CA collection and off on Kind" >&2
+  exit 1
+fi
+
 virt_install_render=$(helm template test charts/osac-devstack --namespace osac \
   "${profile_values[@]}" --show-only templates/hooks/install-virt.yaml)
 if ! grep -Fq 'kubectl apply --server-side -f "https://github.com/kubevirt/kubevirt/releases/download/${version}/kubevirt-operator.yaml"' <<<"$virt_install_render" \
@@ -78,6 +125,21 @@ osac_render=$(helm template osac charts/osac --namespace osac \
   --values values/dev/kind-instance.yaml \
   --values values/dev/kind-instance-devfull.yaml \
   --set-string global.osacDeploymentId=osac/osac)
+aap_default_render=$(helm template osac charts/osac --namespace osac \
+  --values charts/osac/ci/default-values.yaml --show-only charts/aap/templates/instance-groups.yaml)
+assert_aap_storage_tls() {
+  awk -v value="\"$1\"" '
+    BEGIN { RS = "---" }
+    /kind: ConfigMap/ && /name: storage-operations-ig/ &&
+      $0 ~ "OSAC_STORAGE_VALIDATE_CERTS: " value { found = 1 }
+    END { exit !found }
+  '
+}
+if ! assert_aap_storage_tls true <<<"$aap_default_render" \
+  || ! assert_aap_storage_tls false <<<"$osac_render"; then
+  echo "AAP storage TLS must default to verification and honor the dev-full override" >&2
+  exit 1
+fi
 if ! awk 'BEGIN { RS = "---" } /metering-service:latest/ && /imagePullPolicy: IfNotPresent/ { found = 1 } END { exit !found }' \
   <<<"$osac_render"; then
   echo "Kind dev-full must use the locally loaded metering image without pulling it" >&2

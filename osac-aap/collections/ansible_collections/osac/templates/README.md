@@ -360,7 +360,7 @@ Each dispatched `backend_id` uses exactly one of two modes, selected by its
   additional` in the cert-manager namespace. Verification is standard TLS, so the
   certificate must carry a SAN matching `management_lif` (an IP SAN when the LIF is
   an address); a Common-Name-only certificate is rejected even when trusted.
-  `NETAPP_VALIDATE_CERTS=false` omits `trustedCACertificate`, and Trident then skips
+  `OSAC_STORAGE_VALIDATE_CERTS=false` omits `trustedCACertificate`, and Trident then skips
   certificate verification; it is an explicit opt-out for lab endpoints only.
   ONTAP QoS policy groups are created by a cluster administrator, belong to one SVM,
   and are only referenced by name from Trident virtual pools; Trident does not check

@@ -211,6 +211,7 @@
             _vast_tenant_created: "{{ _vast_tenant_check.json | length == 0 }}"
 
         - name: Create VAST tenant with explicit local provider
+          environment: "{{ _vast_vms_tls_environment }}"
           vastdata.vms.tenants:
             vms: "{{ _vast_vms_conn }}"
             name: "{{ tenant_name }}"
@@ -287,6 +288,7 @@
             - name: Create the dedicated per-tenant VIP pool (falls back to pre-create on permission denial)
               block:
                 - name: Create dedicated VIP pool owned by the tenant
+                  environment: "{{ _vast_vms_tls_environment }}"
                   vastdata.vms.vippools:
                     vms: "{{ _vast_vms_conn }}"
                     name: "{{ vast_storage_vip_pool_name }}"
@@ -448,6 +450,7 @@
             - _vast_vms_conn is defined
             - _vast_tenant_created | default(false) | bool
             - not (_vast_skip_tenant_delete | default(false) | bool)
+          environment: "{{ _vast_vms_tls_environment }}"
           vastdata.vms.tenants:
             vms: "{{ _vast_vms_conn }}"
             name: "{{ tenant_name }}"

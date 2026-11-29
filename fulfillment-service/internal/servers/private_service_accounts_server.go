@@ -173,6 +173,9 @@ func (s *PrivateServiceAccountsServer) Signal(ctx context.Context,
 
 func (s *PrivateServiceAccountsServer) RegenerateSecret(ctx context.Context,
 	request *privatev1.ServiceAccountsRegenerateSecretRequest) (*privatev1.ServiceAccountsRegenerateSecretResponse, error) {
+	if isDryRun(ctx) {
+		return nil, status.Error(codes.Unimplemented, "dry run is not supported for secret regeneration")
+	}
 	if request.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "service-account ID is mandatory")
 	}

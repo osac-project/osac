@@ -449,8 +449,10 @@ func (s *PrivateTenantsServer) clearStaleBreakGlassCredentialsSecretRef(ctx cont
 	if !errors.As(err, &nf) || !nf.IsNotFound() {
 		return nil
 	}
-	if err = s.persistBreakGlassCredentialsSecretRefClear(ctx, tenant); err != nil {
-		return err
+	if !isDryRun(ctx) {
+		if err = s.persistBreakGlassCredentialsSecretRefClear(ctx, tenant); err != nil {
+			return err
+		}
 	}
 	tenant.GetSpec().ClearBreakGlassCredentialsSecret()
 	return nil

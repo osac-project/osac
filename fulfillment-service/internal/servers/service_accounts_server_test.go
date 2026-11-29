@@ -37,6 +37,7 @@ var _ = Describe("Service account management", func() {
 	var public *ServiceAccountsServer
 	var private *PrivateServiceAccountsServer
 	var stored *privatev1.ServiceAccount
+	var accountDAO *dao.GenericDAO[*privatev1.ServiceAccount]
 	var tenantCtx context.Context
 	BeforeEach(func() {
 		tenantCtx = auth.ContextWithSubject(ctx, &auth.Subject{User: "admin", Tenants: collections.NewSet(testTenant)})
@@ -48,7 +49,7 @@ var _ = Describe("Service account management", func() {
 		private, err = NewPrivateServiceAccountsServer().SetLogger(logger).SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancyLogic).Build()
 		Expect(err).ToNot(HaveOccurred())
-		accountDAO, err := dao.NewGenericDAO[*privatev1.ServiceAccount]().
+		accountDAO, err = dao.NewGenericDAO[*privatev1.ServiceAccount]().
 			SetLogger(logger).
 			SetTenancyLogic(tenancy).
 			Build()
@@ -69,6 +70,63 @@ var _ = Describe("Service account management", func() {
 		Expect(err).ToNot(HaveOccurred())
 		stored = updated.GetObject()
 	})
+	Describe("RegenerateSecret", func() {
+		BeforeEach(func() {
+			stored.GetStatus().SetState(privatev1.ServiceAccountState_SERVICE_ACCOUNT_STATE_READY)
+			stored.GetStatus().SetClientSecret(privatev1.SecretLocalReference_builder{
+				Id: "00000000-0000-0000-0000-000000000001",
+			}.Build())
+			response, err := accountDAO.Update().SetObject(stored).Do(tenantCtx)
+			Expect(err).ToNot(HaveOccurred())
+			stored = response.GetObject()
+		})
+
+		DescribeTable("rejects dry-run before requesting rotation", func(publicAPI, missing bool) {
+			dryCtx := auth.ContextWithSubject(dryRunCtx(), auth.SubjectFromContext(tenantCtx))
+			id := stored.GetId()
+			if missing {
+				id = "00000000-0000-0000-0000-000000000002"
+			}
+			var err error
+			if publicAPI {
+				var response *publicv1.ServiceAccountsRegenerateSecretResponse
+				response, err = public.RegenerateSecret(dryCtx,
+					publicv1.ServiceAccountsRegenerateSecretRequest_builder{Id: id}.Build())
+				Expect(response).To(BeNil())
+			} else {
+				var response *privatev1.ServiceAccountsRegenerateSecretResponse
+				response, err = private.RegenerateSecret(dryCtx,
+					privatev1.ServiceAccountsRegenerateSecretRequest_builder{Id: id}.Build())
+				Expect(response).To(BeNil())
+			}
+			Expect(status.Code(err)).To(Equal(codes.Unimplemented))
+			response, err := accountDAO.Get().SetId(stored.GetId()).Do(tenantCtx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(response.GetObject(), stored)).To(BeTrue(),
+				"dry-run rejection must preserve the stored rotation state, generation and version")
+		}, Entry("private API", false, false), Entry("public API", true, false),
+			Entry("private API with a missing account", false, true),
+			Entry("public API with a missing account", true, true))
+
+		DescribeTable("requests rotation without dry-run", func(publicAPI bool) {
+			var err error
+			if publicAPI {
+				_, err = public.RegenerateSecret(tenantCtx,
+					publicv1.ServiceAccountsRegenerateSecretRequest_builder{Id: stored.GetId()}.Build())
+			} else {
+				_, err = private.RegenerateSecret(tenantCtx,
+					privatev1.ServiceAccountsRegenerateSecretRequest_builder{Id: stored.GetId()}.Build())
+			}
+			Expect(err).ToNot(HaveOccurred())
+			response, err := accountDAO.Get().SetId(stored.GetId()).Do(tenantCtx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetSecretRotationState()).To(Equal(
+				privatev1.ServiceAccountSecretRotationState_SERVICE_ACCOUNT_SECRET_ROTATION_STATE_PENDING))
+			Expect(response.GetObject().GetStatus().GetSecretRotationGeneration()).ToNot(BeEmpty())
+			Expect(proto.Equal(response.GetObject().GetStatus().GetClientSecret(), stored.GetStatus().GetClientSecret())).To(BeTrue())
+		}, Entry("private API", false), Entry("public API", true))
+	})
+
 	It("returns public status and a tenant-filtered list", func() {
 		got, err := public.Get(tenantCtx, publicv1.ServiceAccountsGetRequest_builder{Id: stored.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())

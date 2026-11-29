@@ -49,6 +49,10 @@
   group: unit
   kind: caas-unit
   filters: [code, unit-tests-caas-integration]
+- id: Unit tests (osac-aap)
+  group: unit
+  kind: aap-unit
+  filters: [code, unit-tests-osac-aap]
 - id: Unit tests (osac-ui)
   group: unit
   kind: ui-unit

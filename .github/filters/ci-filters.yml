@@ -359,6 +359,8 @@ unit-tests-osac-installer:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:
   - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+unit-tests-osac-aap:
+  - '{osac-aap/**,tests/contract/network-task/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 
 # The CaaS Kind suite builds the platform and simulator images, installs the
 # dev infrastructure and AWX, and runs the API-led cluster scenarios.

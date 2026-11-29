@@ -18,8 +18,8 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit or
+          Which tests: go-unit, caas-unit, aap-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service,
+          it-osac-operator, it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit or
           it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
@@ -503,31 +503,31 @@ jobs:
           name: osac-logs-it-bmf-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
           retention-days: 30
-      # --- integration test: osac-aap
+      # --- unit and integration tests: osac-aap
       - name: Checkout
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
 
       - name: Install uv
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
 
       - name: "Set up Python"
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version-file: "osac-aap/pyproject.toml"
 
       - name: Install the project
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
         run: uv sync --locked --all-extras --group development
 
       - name: Install Python dependencies for tests
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         run: pip install kubernetes openstacksdk
 
       - name: Install kind
@@ -538,15 +538,29 @@ jobs:
           install_only: true
 
       - name: Set up Helm
-        if: inputs.kind == 'it-osac-aap'
+        if: inputs.kind == 'aap-unit' || inputs.kind == 'it-osac-aap'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
         with:
           version: v3.22.0
 
+      - name: Run unit tests
+        if: inputs.kind == 'aap-unit'
+        working-directory: osac-aap
+        run: |
+          uv run make test-unit
+          uv run python tests/coverage/role_coverage.py \
+            --scope python \
+            --dir tests/coverage/.runs \
+            --python-coverage tests/coverage/.runs/python.json
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
-        run: uv run make test
+        run: |
+          uv run make test-integration
+          uv run python tests/coverage/role_coverage.py \
+            --scope tasks \
+            --dir tests/coverage/.runs
         env:
           STORAGE_TESTS_ENABLED: "true"
 

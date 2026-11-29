@@ -1,7 +1,7 @@
 # Integration tests for osac.workflows collection
 # Note: Must be run from repository root directory
 
-.PHONY: test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
+.PHONY: test test-unit test-integration lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
 # Task and Python coverage of the network manager roles (netris, cudn_evpn).
 # `make test` measures it on every run and fails on a gap; see
@@ -14,7 +14,16 @@ ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report
 
 test:
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
+	$(MAKE) test-unit
+	$(MAKE) test-integration
+	$(MAKE) role-coverage-report
+
+test-unit:
+	mkdir -p "$(ROLE_COVERAGE_DIR)"
 	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
+
+test-integration:
+	mkdir -p "$(ROLE_COVERAGE_DIR)"
 	@cd tests/integration && { \
 		set -e; \
 		trap './teardown_test_env.sh' EXIT; \
@@ -24,7 +33,6 @@ test:
 		echo "=== Running integration tests ==="; \
 		$(ROLE_COVERAGE_ENV) ./run_tests.sh; \
 	}
-	$(MAKE) role-coverage-report
 
 # Only what measures the two roles: the unit tests, then their targets on a
 # small Kind cluster of its own, without the setup of the whole of `make test`.

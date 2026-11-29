@@ -324,6 +324,8 @@ def print_numbers(name: str, numbers: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dir", required=True, type=Path, help="directory of the run-*.json files")
+    parser.add_argument("--scope", choices=("all", "python", "tasks"), default="all",
+                        help="coverage to check (default: all)")
     parser.add_argument("--exclusions", type=Path, default=HERE / "exclusions.yaml")
     parser.add_argument("--python-coverage", type=Path, help="pytest-cov JSON report of the plugins in scope")
     parser.add_argument("--json", type=Path, help="also write the numbers and gaps to this file")
@@ -331,34 +333,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", action="append", metavar="NAME=PATH", help="gate this role instead of the defaults")
     parser.add_argument("--no-gate", action="store_true", help="print the report and exit 0")
     args = parser.parse_args(argv)
-
-    runs, merged = merge_runs(args.dir)
-    if not runs:
-        print(f"no task coverage runs in {args.dir}", file=sys.stderr)
-        return 2
-    asserted = asserted_paths(args.dir, runs)
-    print(f"{len(runs)} runs merged from {args.dir}\n")
+    if args.scope == "python" and args.python_coverage is None:
+        parser.error("--python-coverage is required with --scope python")
 
     gaps: list[tuple[str, str]] = []
     summary: dict = {"roles": {}, "controller": {}}
-    roles = dict(item.split("=", 1) for item in args.role) if args.role else GATED_ROLES
-    for name, relative in roles.items():
-        scope = load_scope(name, args.collections / relative, args.collections)
-        apply_runs(scope, merged)
-        numbers = scope_numbers(scope, asserted)
-        summary["roles"][name] = numbers
-        print_numbers(name, numbers)
-        gaps += scope_gaps(scope, asserted)
+    if args.scope != "python":
+        runs, merged = merge_runs(args.dir)
+        if not runs:
+            print(f"no task coverage runs in {args.dir}", file=sys.stderr)
+            return 2
+        asserted = asserted_paths(args.dir, runs)
+        print(f"{len(runs)} runs merged from {args.dir}\n")
 
-    python = json.loads(args.python_coverage.read_text()) if args.python_coverage else None
-    py_gaps, py_numbers = python_gaps(python, "osac/templates")
-    summary["python"] = py_numbers
-    gaps += py_gaps
-    for suffix, numbers in py_numbers.items():
-        print(f"python {suffix}: lines {fraction(numbers['lines'])}, branches {fraction(numbers['branches'])}")
+        roles = dict(item.split("=", 1) for item in args.role) if args.role else GATED_ROLES
+        for name, relative in roles.items():
+            scope = load_scope(name, args.collections / relative, args.collections)
+            apply_runs(scope, merged)
+            numbers = scope_numbers(scope, asserted)
+            summary["roles"][name] = numbers
+            print_numbers(name, numbers)
+            gaps += scope_gaps(scope, asserted)
+
+    if args.scope != "tasks":
+        python = json.loads(args.python_coverage.read_text()) if args.python_coverage else None
+        py_gaps, py_numbers = python_gaps(python, "osac/templates")
+        summary["python"] = py_numbers
+        gaps += py_gaps
+        for suffix, numbers in py_numbers.items():
+            print(f"python {suffix}: lines {fraction(numbers['lines'])}, branches {fraction(numbers['branches'])}")
 
     controller = args.collections / REPORTED_ROLES
-    if controller.is_dir():
+    if args.scope != "python" and controller.is_dir():
         print("\nnetris.controller (reported, not gated): tasks ran, when both sides")
         for role_dir in sorted(controller.iterdir()):
             if not (role_dir / "tasks").is_dir():
@@ -374,6 +380,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.exclusions.exists():
         for entry in yaml.safe_load(args.exclusions.read_text()) or []:
             exclusions[entry["gap"]] = entry["reason"]
+    if args.scope == "python":
+        exclusions = {gap: reason for gap, reason in exclusions.items() if gap.startswith("python-")}
+    elif args.scope == "tasks":
+        exclusions = {gap: reason for gap, reason in exclusions.items() if not gap.startswith("python-")}
     open_gaps = [gap for gap in gaps if gap[0] not in exclusions]
     known = {gap[0] for gap in gaps}
     stale = sorted(gap for gap in exclusions if gap not in known)

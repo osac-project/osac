@@ -2,8 +2,13 @@ import type { FormikErrors } from 'formik';
 import type { TFunction } from 'i18next';
 import * as yup from 'yup';
 
+import { Architecture } from '@osac/types';
 import { userDataSchema } from '@osac/ui-components/validation/user-data';
 
+import {
+  architectureLabels,
+  diskImageSupportsInstanceTypeCpuArchitecture,
+} from '../../DiskImage/utils';
 import type { BareMetalCatalogItemValues } from './values';
 import {
   catalogGeneralStepSchema,
@@ -11,6 +16,8 @@ import {
 } from '../../CatalogItem/catalogValidation';
 
 export type BareMetalCatalogWizardStepId = 'general' | 'configuration' | 'review';
+
+export { diskImageSupportsInstanceTypeCpuArchitecture } from '../../DiskImage/utils';
 
 export const buildBareMetalCatalogStepSchema = (
   stepId: BareMetalCatalogWizardStepId,
@@ -34,6 +41,47 @@ export const buildBareMetalCatalogStepSchema = (
           }),
           userDataSecret: yup.object({ value: yup.string() }),
         })
+        .test(
+          'bare-metal-type-disk-image-architecture',
+          t(
+            'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
+            { imageArchitectures: '', typeArchitecture: '' },
+          ),
+          function bareMetalTypeDiskImageArchitecture(values) {
+            const root = values as BareMetalCatalogItemValues | undefined;
+            const typeArchitecture = root?.instanceTypeArchitecture;
+            const diskImageId = root?.diskImage?.value?.id;
+            if (!typeArchitecture || !diskImageId) {
+              return true;
+            }
+
+            const imageArchitectures = root.diskImageArchitectures ?? [];
+            if (imageArchitectures.length === 0) {
+              return true;
+            }
+
+            const architectureLabel = architectureLabels(t);
+            if (
+              diskImageSupportsInstanceTypeCpuArchitecture(t, typeArchitecture, imageArchitectures)
+            ) {
+              return true;
+            }
+
+            return this.createError({
+              path: 'diskImage.value',
+              message: t(
+                'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
+                {
+                  imageArchitectures: imageArchitectures
+                    .filter((architecture) => architecture !== Architecture.UNSPECIFIED)
+                    .map((architecture) => architectureLabel[architecture])
+                    .join(', '),
+                  typeArchitecture,
+                },
+              ),
+            });
+          },
+        )
         .test(
           'user-data-required-when-locked',
           t('User data is required when locked'),

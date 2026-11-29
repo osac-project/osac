@@ -4,6 +4,41 @@ import { Architecture, GuestOSFamily } from '@osac/types';
 
 export const DISK_IMAGE_NAME_PREVIEW_LENGTH = 32;
 
+export const diskImageSupportsInstanceTypeCpuArchitecture = (
+  t: TFunction,
+  instanceTypeCpuArchitecture: string,
+  imageArchitectures: Architecture[],
+): boolean => {
+  const labels = architectureLabels(t);
+  return (
+    Boolean(instanceTypeCpuArchitecture) &&
+    imageArchitectures.some((architecture) => labels[architecture] === instanceTypeCpuArchitecture)
+  );
+};
+
+export const diskImageArchitectureMismatchReason = (
+  t: TFunction,
+  instanceTypeCpuArchitecture: string,
+  imageArchitectures: Architecture[],
+): string | undefined => {
+  if (
+    !instanceTypeCpuArchitecture ||
+    imageArchitectures.length === 0 ||
+    diskImageSupportsInstanceTypeCpuArchitecture(t, instanceTypeCpuArchitecture, imageArchitectures)
+  ) {
+    return undefined;
+  }
+
+  const architectureLabel = architectureLabels(t);
+  return t('Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}.', {
+    imageArchitectures: imageArchitectures
+      .filter((architecture) => architecture !== Architecture.UNSPECIFIED)
+      .map((architecture) => architectureLabel[architecture])
+      .join(', '),
+    typeArchitecture: instanceTypeCpuArchitecture,
+  });
+};
+
 export const architectureLabels = (t: TFunction): Record<Architecture, string> => ({
   [Architecture.UNSPECIFIED]: t('Unspecified'),
   [Architecture.AMD64]: 'amd64',

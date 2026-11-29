@@ -1,5 +1,6 @@
 import {
   type BareMetalInstanceCatalogItem,
+  Architecture,
   type BareMetalInstanceTypeReference,
   type DiskImageReference,
   type GuestOSFamily,
@@ -28,6 +29,10 @@ export interface BareMetalCatalogItemValues extends CatalogGeneralValues {
   diskImage: ProvisioningFieldValue<ResourceSelectValue>;
   userData: ProvisioningFieldValue<string>;
   userDataSecret: ProvisioningFieldValue<string>;
+  //Used for validation only, not sent on create/update. 
+  instanceTypeArchitecture: string;
+  //Used for validation only, not sent on create/update.
+  diskImageArchitectures: Architecture[];
 }
 
 export const emptyBareMetalCatalogItemValues = (): BareMetalCatalogItemValues => ({
@@ -37,6 +42,8 @@ export const emptyBareMetalCatalogItemValues = (): BareMetalCatalogItemValues =>
   diskImage: provisioningFieldValue(emptyResourceSelectValue()),
   userData: provisioningFieldValue(''),
   userDataSecret: provisioningFieldValue(''),
+  instanceTypeArchitecture: '',
+  diskImageArchitectures: [],
 });
 
 export const getBareMetalCatalogItemInitialValues = (
@@ -68,5 +75,7 @@ export const getBareMetalCatalogItemInitialValues = (
       diskImage.locked,
     ),
     ...catalogUserDataValuesFromPolicy(fields?.userDataSource),
+    instanceTypeArchitecture: '',
+    diskImageArchitectures: [],
   };
 };

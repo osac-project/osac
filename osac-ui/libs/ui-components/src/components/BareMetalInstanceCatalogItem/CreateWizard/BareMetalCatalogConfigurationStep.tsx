@@ -1,7 +1,10 @@
 import { Stack, StackItem, Title } from '@patternfly/react-core';
+import { useFormikContext } from 'formik';
 
 import { BareMetalInstanceTypes } from '@osac/types';
 
+import type { BareMetalCatalogItemValues } from './values';
+import { useLoadCatalogTypeAndDiskImageArchitectures } from './useLoadCatalogTypeAndDiskImageArchitectures';
 import { useTranslation } from '../../../hooks/useTranslation';
 import CatalogField from '../../CatalogItem/CatalogField';
 import CatalogFieldPolicyDescription from '../../CatalogItem/CatalogFieldPolicyDescription';
@@ -12,6 +15,8 @@ import DiskImageField from '../../ProvisioningWizard/fields/DiskImageField';
 
 const BareMetalCatalogConfigurationStep = () => {
   const { t } = useTranslation();
+  const { values } = useFormikContext<BareMetalCatalogItemValues>();
+  useLoadCatalogTypeAndDiskImageArchitectures();
 
   return (
     <Stack hasGutter>
@@ -55,6 +60,7 @@ const BareMetalCatalogConfigurationStep = () => {
                 isRequired={isRequired}
                 labelInfo={labelInfo}
                 autoSelectSingleOption={false}
+                instanceTypeCpuArchitecture={values.instanceTypeArchitecture}
               />
             )}
           </CatalogField>

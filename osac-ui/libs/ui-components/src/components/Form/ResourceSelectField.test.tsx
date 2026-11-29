@@ -29,6 +29,7 @@ const renderSelect = ({
   filterItems,
   formatOptionLabel,
   getOptionDescription,
+  getItemDisabledReason,
   initialValue = emptyResourceSelectValue(),
   labelHelp,
   tenants = [makeTenant('only-1', 'Only tenant')],
@@ -39,6 +40,7 @@ const renderSelect = ({
   filterItems?: (item: ResourceListItem) => boolean;
   formatOptionLabel?: (item: ResourceListItem) => string;
   getOptionDescription?: (item: ResourceListItem) => string | undefined;
+  getItemDisabledReason?: (item: ResourceListItem) => string | undefined;
   initialValue?: ResourceSelectValue;
   labelHelp?: ReactElement;
   tenants?: Tenant[];
@@ -69,6 +71,7 @@ const renderSelect = ({
             filterItems={filterItems}
             formatOptionLabel={formatOptionLabel}
             getOptionDescription={getOptionDescription}
+            getItemDisabledReason={getItemDisabledReason}
             createOption={createOption}
             labelHelp={labelHelp}
             placeholder="Select a tenant"
@@ -294,6 +297,26 @@ describe('ResourceSelectField', () => {
     await user.click(screen.getByLabelText(/^Tenant/));
     expect(document.getElementById('tenant-select')).not.toBeNull();
     expect(document.getElementById('tenant')).not.toBe(document.getElementById('tenant-select'));
+  });
+
+  it('disables options with a reason and blocks selection', async () => {
+    const { user } = renderSelect({
+      tenants: [makeTenant('t-1', 'acme'), makeTenant('t-2', 'globex')],
+      getItemDisabledReason: (item) => (item.id === 't-1' ? 'Not available' : undefined),
+    });
+
+    await waitFor(() => expect(screen.getByLabelText(/^Tenant/)).not.toBeDisabled());
+    await user.click(screen.getByLabelText(/^Tenant/));
+
+    await user.click(screen.getByRole('option', { name: 'acme' }));
+    expect(screen.getByLabelText('formik-value')).toHaveTextContent('{"id":"","name":""}');
+
+    await user.click(screen.getByRole('option', { name: 'globex' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('formik-value')).toHaveTextContent(
+        '{"id":"t-2","name":"globex"}',
+      );
+    });
   });
 
   it('filters options by typeahead input', async () => {

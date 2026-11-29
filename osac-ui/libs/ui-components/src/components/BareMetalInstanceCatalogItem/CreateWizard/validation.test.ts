@@ -1,9 +1,16 @@
 import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 
+import { Architecture } from '@osac/types';
+
 import { buildBareMetalCatalogStepSchema } from './validation';
 
-const t = ((key: string) => key) as TFunction;
+const t = ((key: string, options?: Record<string, unknown>) => {
+  if (!options) {
+    return key;
+  }
+  return key.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(options[name] ?? ''));
+}) as TFunction;
 
 describe('buildBareMetalCatalogStepSchema', () => {
   it('rejects whitespace-only user data when locked', async () => {
@@ -32,6 +39,24 @@ describe('buildBareMetalCatalogStepSchema', () => {
         userDataSecret: { value: 'cloud-init' },
       }),
     ).resolves.toBeDefined();
+  });
+
+  it('rejects a mismatched type and disk image when both are resolved', async () => {
+    const schema = buildBareMetalCatalogStepSchema('configuration', t, 'tenant-admin');
+
+    await expect(
+      schema?.validate({
+        instanceType: { locked: false, value: { id: 'type-1', name: 'amd64-type' } },
+        diskImage: { locked: false, value: { id: 'image-1', name: 'arm-image' } },
+        userData: { locked: false, value: '' },
+        instanceTypeArchitecture: 'amd64',
+        diskImageArchitectures: [Architecture.ARM64],
+      }),
+    ).rejects.toMatchObject({
+      path: 'diskImage.value',
+      message:
+        'Disk image supports arm64, instance type uses amd64. Select a compatible disk image.',
+    });
   });
 
   it('rejects user data larger than 64 KB', async () => {

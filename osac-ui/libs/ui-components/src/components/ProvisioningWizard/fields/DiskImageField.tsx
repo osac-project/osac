@@ -6,6 +6,7 @@ import { type DiskImage, DiskImages, GuestOSFamily } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
 import { DISK_IMAGE_NON_OBSOLETE_FILTER } from '@osac/ui-components/api/v1/disk-image';
 import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
+import { diskImageArchitectureMismatchReason } from '@osac/ui-components/components/DiskImage/utils';
 
 import GuestOsFamilyField from './GuestOsFamilyField';
 import ProvisioningFieldGroup from './ProvisioningFieldGroup';
@@ -19,6 +20,8 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
+  /** When set, incompatible images stay listed but disabled with an architecture reason. */
+  instanceTypeCpuArchitecture?: string;
 }
 
 const DiskImageField = ({
@@ -29,6 +32,7 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
+  instanceTypeCpuArchitecture,
 }: DiskImageFieldProps) => {
   const { t } = useTranslation();
   const [diskImageField] = useField<ResourceSelectValue>(name);
@@ -101,6 +105,15 @@ const DiskImageField = ({
     }
   };
 
+  const getDiskImageDisabledReason = instanceTypeCpuArchitecture
+    ? (diskImage: DiskImage) =>
+        diskImageArchitectureMismatchReason(
+          t,
+          instanceTypeCpuArchitecture,
+          diskImage.spec?.architecture ?? [],
+        )
+    : undefined;
+
   return (
     <ProvisioningFieldGroup
       title={t('Disk image')}
@@ -140,6 +153,7 @@ const DiskImageField = ({
         emptyTitle={t('No disk images available of guest OS family: {{guestOsFamily}}', {
           guestOsFamily: guestOsFamilyLabel,
         })}
+        getItemDisabledReason={getDiskImageDisabledReason}
       />
     </ProvisioningFieldGroup>
   );

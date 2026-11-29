@@ -48,6 +48,8 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   /** Label for options and the closed toggle. Defaults to metadata.name. */
   formatOptionLabel?: (item: TResource) => string;
   getOptionDescription?: (item: TResource) => string | undefined;
+  /** When set, incompatible options stay visible but cannot be selected. */
+  getItemDisabledReason?: (item: TResource) => string | undefined;
 }
 
 const resourceFromItem = (item: ResourceListItem): ResourceSelectValue => ({
@@ -79,6 +81,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   filterItems,
   formatOptionLabel = defaultOptionLabel,
   getOptionDescription,
+  getItemDisabledReason,
 }: ResourceSelectFieldProps<TResource>) => {
   const [field, meta, helpers] = useField<ResourceSelectValue>(name);
   const [typeaheadKey, setTypeaheadKey] = useState(0);
@@ -103,18 +106,21 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   const typeaheadOptions = useMemo<TypeaheadSelectOption[]>(() => {
     const options: TypeaheadSelectOption[] = items.map((item) => {
       const baseLabel = formatOptionLabel(item);
-      const detail = getOptionDescription?.(item);
+      const disabledReason = getItemDisabledReason?.(item);
+      const detail = disabledReason ? undefined : getOptionDescription?.(item);
       return {
         value: item.id,
         content: detail ? `${baseLabel} · ${detail}` : baseLabel,
         selected: item.id === selectedId,
+        isAriaDisabled: Boolean(disabledReason),
+        tooltipProps: disabledReason ? { content: disabledReason } : undefined,
       };
     });
     if (createLabel) {
       options.push({ value: -1, content: createLabel, icon: <PlusIcon /> });
     }
     return options;
-  }, [createLabel, formatOptionLabel, getOptionDescription, items, selectedId]);
+  }, [createLabel, formatOptionLabel, getItemDisabledReason, getOptionDescription, items, selectedId]);
 
   useEffect(() => {
     if (
@@ -180,7 +186,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
               return;
             }
             const item = items.find((resource) => resource.id === value);
-            if (!item) {
+            if (!item || getItemDisabledReason?.(item)) {
               return;
             }
             applySelection(item);

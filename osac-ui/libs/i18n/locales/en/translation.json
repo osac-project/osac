@@ -660,6 +660,8 @@
   "Identity providers": "Identity providers",
   "IdP manager": "IdP manager",
   "Image pull secret": "Image pull secret",
+  "Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}.": "Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}.",
+  "Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.": "Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.",
   "In progress": "In progress",
   "In use": "In use",
   "Inbound Rules": "Inbound Rules",

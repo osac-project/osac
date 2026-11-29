@@ -4,6 +4,7 @@ import { Code, ConnectError, type Transport, createRouterTransport } from '@conn
 import type {
   ComputeInstance,
   ComputeInstancesListRequest,
+  AddOnOperator as PublicAddOnOperator,
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
@@ -69,6 +70,7 @@ import {
   NATGatewaysListResponse,
   Project,
   ProjectMembership,
+  AddOnOperators as PublicAddOnOperators,
   ExternalIPPool as PublicExternalIPPool,
   InstanceTypesGetRequest as PublicInstanceTypesGetRequest,
   InstanceTypesGetResponse as PublicInstanceTypesGetResponse,
@@ -177,6 +179,10 @@ import type {
   InstanceTypesListResponse,
   InstanceTypesUpdateRequest,
   InstanceTypesUpdateResponse,
+  AddOnOperator as PrivateAddOnOperator,
+  AddOnOperatorsGetRequest as PrivateAddOnOperatorsGetRequest,
+  AddOnOperatorsListRequest as PrivateAddOnOperatorsListRequest,
+  AddOnOperatorsUpdateRequest as PrivateAddOnOperatorsUpdateRequest,
   BareMetalInstanceType as PrivateBareMetalInstanceType,
   InstanceType as PrivateInstanceType,
   Tenant as PrivateTenant,
@@ -209,6 +215,10 @@ import {
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
+  AddOnOperators as PrivateAddOnOperators,
+  AddOnOperatorsGetResponseSchema as PrivateAddOnOperatorsGetResponseSchema,
+  AddOnOperatorsListResponseSchema as PrivateAddOnOperatorsListResponseSchema,
+  AddOnOperatorsUpdateResponseSchema as PrivateAddOnOperatorsUpdateResponseSchema,
   BareMetalInstanceTypes as PrivateBareMetalInstanceTypes,
   InstanceTypes as PrivateInstanceTypes,
   Tenants as PrivateTenants,
@@ -228,6 +238,8 @@ import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
 export type MockApiFixtures = {
+  privateAddOnOperators?: PrivateAddOnOperator[];
+  publicAddOnOperators?: PublicAddOnOperator[];
   enabledServices?: ServiceTier[];
   catalogItems?: ComputeInstanceCatalogItem[];
   computeInstances?: ComputeInstance[];
@@ -501,6 +513,22 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onPrivateAddOnOperatorGet?: (
+    req: PrivateAddOnOperatorsGetRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>>;
+  onPrivateAddOnOperatorList?: (
+    req: PrivateAddOnOperatorsListRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>>;
+  onPrivateAddOnOperatorUpdate?: (
+    req: PrivateAddOnOperatorsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
+  onPublicAddOnOperatorList?: () => { items: PublicAddOnOperator[]; size: number; total: number };
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -721,6 +749,8 @@ export const createMockConnectTransport = (
     ServiceTier.VMAAS,
     ServiceTier.BMAAS,
   ];
+  const privateAddOnOperators = [...(fixtures.privateAddOnOperators ?? [])];
+  const publicAddOnOperators = fixtures.publicAddOnOperators ?? [];
   const catalogItems = fixtures.catalogItems ?? [];
   const clusters = fixtures.clusters ?? [];
   const computeInstances = fixtures.computeInstances ?? [];
@@ -765,6 +795,52 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(PrivateAddOnOperators, {
+        list: (req) => {
+          if (overrides.onPrivateAddOnOperatorList) {
+            return overrides.onPrivateAddOnOperatorList(req);
+          }
+          const searchLiteral = req.filter?.match(/^this\.title\.contains\((.+)\)$/)?.[1];
+          const search = searchLiteral ? (JSON.parse(searchLiteral) as string) : '';
+          const matches = privateAddOnOperators.filter((operator) =>
+            operator.title.includes(search),
+          );
+          const items = matches.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? matches.length),
+          );
+          return { items, size: items.length, total: matches.length };
+        },
+        get: (req) =>
+          overrides.onPrivateAddOnOperatorGet?.(req) ?? {
+            object: privateAddOnOperators.find((item) => item.id === req.id),
+          },
+        create: (req) => ({ object: req.object }),
+        update: (req) => {
+          if (overrides.onPrivateAddOnOperatorUpdate) {
+            return overrides.onPrivateAddOnOperatorUpdate(req);
+          }
+          const operator = privateAddOnOperators.find((item) => item.id === req.object?.id);
+          if (!operator) {
+            throw new ConnectError('Add-on operator not found in test', Code.NotFound);
+          }
+          operator.published = req.object?.published;
+          return { object: operator };
+        },
+        delete: () => ({}),
+        signal: () => ({}),
+      });
+
+      router.service(PublicAddOnOperators, {
+        list: () =>
+          overrides.onPublicAddOnOperatorList?.() ?? {
+            items: publicAddOnOperators,
+            size: publicAddOnOperators.length,
+            total: publicAddOnOperators.length,
+          },
+        get: (req) => ({ object: publicAddOnOperators.find((item) => item.id === req.id) }),
       });
 
       router.service(ComputeInstanceCatalogItems, {

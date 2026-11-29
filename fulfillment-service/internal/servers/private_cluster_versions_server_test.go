@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -978,6 +979,46 @@ var _ = Describe("Private cluster versions server", func() {
 		})
 
 		Describe("Default swap", func() {
+			It("previews a dry-run default swap without changing either version", func() {
+				first, err := server.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
+					Object: privatev1.ClusterVersion_builder{
+						Metadata: privatev1.Metadata_builder{Name: "preview-current-default"}.Build(),
+						Spec: privatev1.ClusterVersionSpec_builder{
+							Version: "4.17.0", Image: "quay.io/ocp:4.17.0", IsDefault: new(true),
+							DiskImage: privatev1.DiskImageReference_builder{Id: createAvailableDiskImage("preview-current-image").GetId()}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				second := createCV("preview-new-default", "4.18.0")
+				image := createAvailableDiskImage("preview-new-image")
+				tx, err := database.TxFromContext(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				var changes int
+				Expect(tx.QueryRow(ctx, `select count(*) from changes`).Scan(&changes)).To(Succeed())
+
+				preview, err := server.Update(dryRunCtx(), privatev1.ClusterVersionsUpdateRequest_builder{
+					Object: privatev1.ClusterVersion_builder{
+						Id: second.GetId(),
+						Spec: privatev1.ClusterVersionSpec_builder{
+							IsDefault: new(true), DiskImage: privatev1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.disk_image", "spec.is_default"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(preview.GetObject().GetSpec().GetIsDefault()).To(BeTrue())
+				Expect(preview.GetObject().GetMetadata().GetVersion()).To(Equal(second.GetMetadata().GetVersion()))
+				for _, before := range []*privatev1.ClusterVersion{first.GetObject(), second} {
+					stored, err := server.Get(ctx, &privatev1.ClusterVersionsGetRequest{Id: before.GetId()})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(proto.Equal(stored.GetObject(), before)).To(BeTrue(), "neither default-swap participant may change")
+				}
+				var after int
+				Expect(tx.QueryRow(ctx, `select count(*) from changes`).Scan(&after)).To(Succeed())
+				Expect(after).To(Equal(changes))
+			})
+
 			It("Create with is_default clears previous default", func() {
 				// Create first version as default:
 				first, err := server.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{

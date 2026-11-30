@@ -2,7 +2,9 @@ package grid
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,18 +18,31 @@ import (
 )
 
 // testJWT builds an unsigned JWT whose payload carries preferred_username.
-// UsernameFromToken only decodes claims (our own session cookie), so no
-// signature is needed.
+// sessionKey hashes the raw cookie value; preferred_username is not used for
+// authorization.
 func testJWT(username string) string {
+	return testJWTWithSig(username, "signature")
+}
+
+func testJWTWithSig(username, sig string) string {
 	payload, _ := json.Marshal(map[string]string{"preferred_username": username})
 	b64 := base64.RawURLEncoding.EncodeToString(payload)
-	return fmt.Sprintf("header.%s.signature", b64)
+	return fmt.Sprintf("header.%s.%s", b64, sig)
 }
 
 // sessionCookie returns the cookie header value for a logged-in OSAC user.
 // The cookie name mirrors auth's unexported osac-access cookie.
 func sessionCookie(username string) string {
 	return "osac-access=" + url.QueryEscape(testJWT(username))
+}
+
+func sessionKeyFor(accessToken string) string {
+	sum := sha256.Sum256([]byte(accessToken))
+	return hex.EncodeToString(sum[:])
+}
+
+func sessionKeyForUser(username string) string {
+	return sessionKeyFor(testJWT(username))
 }
 
 type testEnv struct {
@@ -219,7 +234,7 @@ func TestCallback_ExchangesCodeCachesTokenAndRedirects(t *testing.T) {
 	if loc := rec.Header().Get("Location"); loc != "/grids/grid1" {
 		t.Errorf("unexpected redirect target: %s", loc)
 	}
-	token, ok := env.cache.Get("provider-admin", "grid1")
+	token, ok := env.cache.Get(sessionKeyForUser("provider-admin"), "grid1")
 	if !ok || token != "sha256~hubtoken" {
 		t.Errorf("expected cached hub token, got %q ok=%v", token, ok)
 	}
@@ -302,7 +317,7 @@ func TestProxy_ForwardsWithStrippedPathAndBearer(t *testing.T) {
 		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c",
 	}
 
-	env.cache.Set("provider-admin", "grid1", "sha256~hubtoken", time.Hour)
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
 
 	rec := env.do(t, http.MethodGet,
 		"/api/grids/grid1/perses/api/api/v1/dashboards",
@@ -321,9 +336,26 @@ func TestProxy_ForwardsWithStrippedPathAndBearer(t *testing.T) {
 	}
 }
 
+func TestProxy_ForgedPreferredUsernameCannotStealCachedToken(t *testing.T) {
+	env := newTestEnv(t)
+	victimTok := testJWT("victim")
+	env.cache.Set(sessionKeyFor(victimTok), "grid1", "sha256~victim-hub", time.Hour)
+
+	// Same preferred_username claim, different cookie bytes → different session key.
+	forged := "osac-access=" + url.QueryEscape(testJWTWithSig("victim", "forged-sig"))
+	rec := env.do(t, http.MethodGet, "/api/grids/grid1/perses/api/api/v1/dashboards", forged)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for forged session, got %d", rec.Code)
+	}
+	if _, ok := env.cache.Get(sessionKeyFor(victimTok), "grid1"); !ok {
+		t.Error("victim's cached hub token must remain")
+	}
+}
+
 func TestProxy_Upstream401InvalidatesAndSignalsLogin(t *testing.T) {
 	env := newTestEnv(t)
-	env.cache.Set("provider-admin", "grid1", "sha256~stale", time.Hour)
+	key := sessionKeyForUser("provider-admin")
+	env.cache.Set(key, "grid1", "sha256~stale", time.Hour)
 
 	rec := env.do(t, http.MethodGet,
 		"/api/grids/grid1/unauthorized/path",
@@ -334,14 +366,15 @@ func TestProxy_Upstream401InvalidatesAndSignalsLogin(t *testing.T) {
 	if got := rec.Header().Get(gridLoginHeader); got != "/api/grids/grid1/login" {
 		t.Errorf("expected %s header on 401, got %q", gridLoginHeader, got)
 	}
-	if _, ok := env.cache.Get("provider-admin", "grid1"); ok {
+	if _, ok := env.cache.Get(key, "grid1"); ok {
 		t.Error("expected stale token to be invalidated after upstream 401")
 	}
 }
 
 func TestProxy_Upstream401RedirectsBrowserNavigation(t *testing.T) {
 	env := newTestEnv(t)
-	env.cache.Set("provider-admin", "grid1", "sha256~stale", time.Hour)
+	key := sessionKeyForUser("provider-admin")
+	env.cache.Set(key, "grid1", "sha256~stale", time.Hour)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 		"/api/grids/grid1/unauthorized/path", nil)
@@ -356,7 +389,7 @@ func TestProxy_Upstream401RedirectsBrowserNavigation(t *testing.T) {
 	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/api/grids/grid1/login?") {
 		t.Errorf("expected login redirect, got %q", got)
 	}
-	if _, ok := env.cache.Get("provider-admin", "grid1"); ok {
+	if _, ok := env.cache.Get(key, "grid1"); ok {
 		t.Error("expected stale token to be invalidated after upstream 401")
 	}
 }
@@ -381,7 +414,7 @@ func TestProxy_ConsoleRootForwards(t *testing.T) {
 	env.handler.Grids["grid1"] = Grid{
 		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c",
 	}
-	env.cache.Set("provider-admin", "grid1", "sha256~hubtoken", time.Hour)
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
 
 	// "Open console" in the SPA opens /api/grids/<id>/ — a wildcard tail
 	// that is empty after the prefix strip.

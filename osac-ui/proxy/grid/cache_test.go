@@ -14,9 +14,9 @@ func TestTokenCache_SetGet(t *testing.T) {
 		t.Fatalf("expected cached token, got %q ok=%v", token, ok)
 	}
 
-	// Per-user, per-grid isolation.
+	// Per-session, per-grid isolation.
 	if _, ok := c.Get("bob", "grid1"); ok {
-		t.Error("expected no token for another user")
+		t.Error("expected no token for another session")
 	}
 	if _, ok := c.Get("alice", "grid2"); ok {
 		t.Error("expected no token for another grid")

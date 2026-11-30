@@ -177,6 +177,12 @@ func main() {
 				ProxyTransport: gridClient.Transport,
 				Cache:          grid.NewTokenCache(),
 			}
+			// Grid handlers enforce their own session check. They are not
+			// wrapped in proxymiddleware.Auth: that middleware only injects a
+			// Bearer header for fulfillment and does not verify JWTs either.
+			// Hub-token cache entries are keyed by sha256(access_token) so a
+			// forged preferred_username cannot steal another session's token
+			// (see grid.Handler.sessionKey).
 			router.Route("/api/grids", func(r chi.Router) {
 				r.Get("/", gridHandler.List)
 				r.Get("/{gridID}/login", gridHandler.Login)

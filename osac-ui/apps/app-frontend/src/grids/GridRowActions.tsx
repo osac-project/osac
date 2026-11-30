@@ -52,7 +52,8 @@ const GridRowActions = ({ grid }: GridRowActionsProps) => {
     );
   }
 
-  // no-access is reported, not acted on; unreachable has nothing to retry to.  return null;
+  // no-access is reported, not acted on; unreachable has nothing to retry to.
+  return null;
 };
 
 export default GridRowActions;

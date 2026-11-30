@@ -7,7 +7,9 @@ package grid
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,17 +45,17 @@ const (
 
 // gridFlowCookie holds the per-flow state, keyed by OAuth state (CSRF).
 type gridFlowCookie struct {
-	Verifier string `json:"verifier"`
-	GridID   string `json:"gridID"`
-	Username string `json:"username"`
-	Redirect string `json:"redirect"`
+	Verifier   string `json:"verifier"`
+	GridID     string `json:"gridID"`
+	SessionKey string `json:"sessionKey"`
+	Redirect   string `json:"redirect"`
 }
 
 // Handler implements the per-grid login, callback, and forwarding routes.
 type Handler struct {
 	// Grids is the registry of known AI Grid hubs, keyed by grid ID.
 	Grids map[string]Grid
-	// Cache holds per-(user, grid) hub tokens. Required: construct the
+	// Cache holds per-(session, grid) hub tokens. Required: construct the
 	// Handler with NewTokenCache() (main.go does); a nil Cache panics.
 	Cache *TokenCache
 	// BaseUIURL is the public base URL of the UI; used to compute the OAuth
@@ -82,8 +84,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := h.sessionUsername(r)
-	if username == "" {
+	session := h.sessionKey(r)
+	if session == "" {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
@@ -105,10 +107,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := setGridFlowCookie(w, r, state, gridFlowCookie{
-		Verifier: verifier,
-		GridID:   grid.ID,
-		Username: username,
-		Redirect: redirect,
+		Verifier:   verifier,
+		GridID:     grid.ID,
+		SessionKey: session,
+		Redirect:   redirect,
 	}); err != nil {
 		log.WithError(err).Error("failed to set grid auth flow cookie")
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -159,9 +161,9 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The callback must complete for the same OSAC user who started it.
-	if h.sessionUsername(r) != flow.Username {
-		log.Warn("grid auth callback OSAC user differs from the user who started the flow")
+	// The callback must complete for the same OSAC session that started it.
+	if h.sessionKey(r) != flow.SessionKey {
+		log.Warn("grid auth callback OSAC session differs from the session that started the flow")
 		http.Error(w, "session changed during login", http.StatusUnauthorized)
 		return
 	}
@@ -180,7 +182,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	if ttl > maxCacheTTL {
 		ttl = maxCacheTTL
 	}
-	h.Cache.Set(flow.Username, gridID, tr.AccessToken, ttl)
+	h.Cache.Set(flow.SessionKey, gridID, tr.AccessToken, ttl)
 
 	http.Redirect(w, r, flow.Redirect, http.StatusFound)
 }
@@ -195,7 +197,7 @@ type gridSummary struct {
 // the list is stable across pod restarts. Requires an OSAC session like the
 // other grid routes.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	if h.sessionUsername(r) == "" {
+	if h.sessionKey(r) == "" {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
@@ -228,13 +230,13 @@ func (h *Handler) Proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := h.sessionUsername(r)
-	if username == "" {
+	session := h.sessionKey(r)
+	if session == "" {
 		http.Error(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
 
-	token, ok := h.Cache.Get(username, gridID)
+	token, ok := h.Cache.Get(session, gridID)
 	if !ok {
 		h.writeGridUnauthorized(w, r, gridID)
 		return
@@ -257,7 +259,7 @@ func (h *Handler) Proxy(w http.ResponseWriter, r *http.Request) {
 		if resp.StatusCode == http.StatusUnauthorized {
 			// Token rejected upstream: drop it so the next request goes
 			// through the silent login flow again.
-			h.Cache.Invalidate(username, gridID)
+			h.Cache.Invalidate(session, gridID)
 			if isBrowserNavigation(r) {
 				// Rewrite the response into a redirect to the silent login
 				// so top-level navigations recover seamlessly.
@@ -354,18 +356,20 @@ func (h *Handler) exchangeCode(grid Grid, code, verifier, redirectURI string) (*
 	return &tr, nil
 }
 
-// sessionUsername returns the OSAC username for the browser's session, or ""
-// when there is no session or the username cannot be determined.
-func (h *Handler) sessionUsername(r *http.Request) string {
+// sessionKey returns an opaque key for the browser's OSAC session, or "" when
+// no access-token cookie is present.
+//
+// The key is sha256(access_token), not preferred_username. Session cookies are
+// HttpOnly but the JWT is not signature-checked here (same as proxymiddleware.Auth);
+// binding the hub-token cache to the raw cookie value means a forged cookie that
+// only spoofs preferred_username cannot read another session's cached hub token.
+func (h *Handler) sessionKey(r *http.Request) string {
 	tokenData := auth.LookupSessionCookies(r)
-	if tokenData == nil {
+	if tokenData == nil || tokenData.AccessToken == "" {
 		return ""
 	}
-	idToken := tokenData.IDToken
-	if idToken == "" {
-		idToken = tokenData.AccessToken
-	}
-	return auth.UsernameFromToken(idToken)
+	sum := sha256.Sum256([]byte(tokenData.AccessToken))
+	return hex.EncodeToString(sum[:])
 }
 
 // callbackURI computes the OAuth callback URI for a grid, preferring the

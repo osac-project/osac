@@ -708,12 +708,19 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 	resolution, carrier, err := billing.ResolveObservedAccountCorrelationID(providerCtx, billing.AccountCorrelationInput{
 		Adapter: adapter, AccountID: account.GetId(), Ref: ref, LocalValue: account.GetStatus().GetExternalBillingAccountId(),
 		LocalDuplicate: func(dupCtx context.Context, value, excludeAccountID string) (bool, error) {
-			page, listErr := s.accounts.List().SetLimit(0).SetFilter(fmt.Sprintf(
-				"this.status.external_billing_account_id == %q && this.id != %q", value, excludeAccountID)).Do(dupCtx)
-			if listErr != nil {
-				return false, listErr
+			// Bind the attribution token. The CEL filter translator inlines string literals into SQL, and the DAO logs
+			// every statement at debug level, so a filter would write the token into the server log.
+			tx, txErr := database.TxFromContext(dupCtx)
+			if txErr != nil {
+				return false, txErr
 			}
-			return page.GetTotal() > 0, nil
+			var duplicate bool
+			if err := tx.QueryRow(dupCtx, `select exists (select 1 from billing_accounts
+				where data->'status'->>'external_billing_account_id' = $1 and id <> $2)`, value, excludeAccountID).
+				Scan(&duplicate); err != nil {
+				return false, err
+			}
+			return duplicate, nil
 		},
 	}, selected)
 	if err != nil {

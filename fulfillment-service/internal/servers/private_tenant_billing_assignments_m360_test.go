@@ -473,4 +473,33 @@ var _ = Describe("Private tenant billing assignments with the real M360 adapter"
 		Expect(state).To(Equal(mapBillingAccountState("ACTIVE").String()), "a failed read must not invent an observation")
 		Expect(observedAt).To(BeTemporally("==", seededAt))
 	})
+
+	It("keeps a generated attribution token out of the debug SQL log", func() {
+		// The account has no provider externalId, so assignment generates the token and runs the local-duplicate lookup.
+		stub = billingstub.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{activeAccount(nativeOne, "Acme", "")}})
+		Expect(stub.Start("127.0.0.1:0")).To(Succeed())
+		DeferCleanup(stub.Close)
+		seededAt = seedAccount(accountID, nativeOne, "")
+		var logs bytes.Buffer
+		privateLogger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		adapter, err := m360.New(billing.Config{
+			BaseURL: stub.URL() + "/api/v1/external", Credential: credential, RetryCount: 0,
+			BreakerThreshold: 5, BreakerWindow: time.Minute, BreakerOpen: time.Minute,
+		}).SetLogger(privateLogger).Build()
+		Expect(err).ToNot(HaveOccurred())
+		server, err = NewPrivateTenantBillingAssignmentsServer().SetLogger(privateLogger).
+			SetProvider(billing.NewProvider(billing.KeyM360, adapter, nil)).Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "asg-logged"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+		var token string
+		Expect(testPool.QueryRow(ctx, `select coalesce(data->'status'->>'external_billing_account_id', '') from billing_accounts where id = $1`, accountID).
+			Scan(&token)).To(Succeed())
+		Expect(token).ToNot(BeEmpty())
+		Expect(logs.String()).To(ContainSubstring("Running SQL operation"), "the DAO's debug SQL log must be captured")
+		Expect(logs.String()).NotTo(ContainSubstring(token), "the attribution token must not reach the SQL log")
+	})
 })

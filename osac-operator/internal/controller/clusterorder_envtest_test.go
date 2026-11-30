@@ -174,6 +174,31 @@ var _ = Describe("ClusterOrder Integration Tests", func() {
 		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
 	})
 
+	It("allows an automatic-endpoint node-count update without changing the attachment", func() {
+		const name = "cluster-order-automatic-group-node-count"
+		instance := newTestClusterOrder(name)
+		instance.Spec.SupportsAutomaticCaaSEndpoints = true
+		instance.Spec.NetworkAttachment = &osacv1alpha1.ClusterNetworkAttachment{
+			SubnetRef:         "subnet-a",
+			SecurityGroupRefs: []string{"sg-user", "sg-automatic"},
+		}
+		instance.Spec.NodeRequests = []osacv1alpha1.NodeRequest{{
+			NodeSet:       "worker",
+			NumberOfNodes: 1,
+			BareMetal:     &osacv1alpha1.BareMetalNodeSpec{InstanceType: "worker"},
+		}}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, instance)).To(Succeed()) })
+
+		stored := getClusterOrder(name)
+		stored.Spec.NodeRequests[0].NumberOfNodes = 2
+		Expect(k8sClient.Update(ctx, stored)).To(Succeed())
+
+		updated := getClusterOrder(name)
+		Expect(updated.Spec.NodeRequests[0].NumberOfNodes).To(BeNumerically("==", 2))
+		Expect(updated.Spec.NetworkAttachment).To(Equal(instance.Spec.NetworkAttachment))
+	})
+
 	It("skips status when observed replicas is zero and rejects zero desired workers", func() {
 		const name = "cluster-order-zero-observed-workers"
 		instance := newTestClusterOrder(name)

@@ -4040,6 +4040,22 @@ var _ = Describe("Private clusters server", func() {
 				Expect(storedAttachment.GetSubnet().GetId()).To(Equal("subnet-2"))
 				Expect(storedAttachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(storedAttachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-2"))
+
+				// Legacy rows may contain only IDs. Get enriches those references
+				// so a name-valued ClusterOrder remains comparable during scale-up.
+				clustersDao, daoErr := dao.NewGenericDAO[*privatev1.Cluster]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(daoErr).ToNot(HaveOccurred())
+				legacy, daoErr := clustersDao.Get().SetId(request.GetObject().GetId()).Do(ctx)
+				Expect(daoErr).ToNot(HaveOccurred())
+				legacy.GetObject().GetSpec().GetNetworkAttachment().GetSubnet().SetName("")
+				legacy.GetObject().GetSpec().GetNetworkAttachment().GetSecurityGroups()[0].SetName("")
+				_, daoErr = clustersDao.Update().SetObject(legacy.GetObject()).Do(ctx)
+				Expect(daoErr).ToNot(HaveOccurred())
+				hydrated, daoErr := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: request.GetObject().GetId()}.Build())
+				Expect(daoErr).ToNot(HaveOccurred())
+				Expect(hydrated.GetObject().GetSpec().GetNetworkAttachment().GetSubnet().GetName()).To(Equal("subnet-2"))
+				Expect(hydrated.GetObject().GetSpec().GetNetworkAttachment().GetSecurityGroups()[0].GetName()).To(Equal("sg-2"))
 			})
 		})
 

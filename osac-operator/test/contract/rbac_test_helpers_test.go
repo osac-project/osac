@@ -43,10 +43,14 @@ func loadClusterRoleFile(t *testing.T, path string) clusterRole {
 }
 
 func loadHelmClusterRoleTemplate(t *testing.T, path string) clusterRole {
+	return loadHelmRBACRuleTemplate(t, path, "ClusterRole")
+}
+
+func loadHelmRBACRuleTemplate(t *testing.T, path, kind string) clusterRole {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("failed to read ClusterRole template at %s: %v", path, err)
+		t.Fatalf("failed to read %s template at %s: %v", kind, path, err)
 	}
 
 	// The ClusterRole rules are static YAML; stripping the metadata template
@@ -55,10 +59,10 @@ func loadHelmClusterRoleTemplate(t *testing.T, path string) clusterRole {
 	cleaned := helmTemplateDirectiveRE.ReplaceAllString(string(raw), "")
 	var role clusterRole
 	if err := yaml.Unmarshal([]byte(cleaned), &role); err != nil {
-		t.Fatalf("failed to parse ClusterRole template at %s: %v", path, err)
+		t.Fatalf("failed to parse %s template at %s: %v", kind, path, err)
 	}
-	if role.Kind != "ClusterRole" {
-		t.Fatalf("resource at %s has kind %q, want ClusterRole", path, role.Kind)
+	if role.Kind != kind {
+		t.Fatalf("resource at %s has kind %q, want %s", path, role.Kind, kind)
 	}
 	return role
 }

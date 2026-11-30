@@ -45,7 +45,7 @@ var _ = It("grants the manager ClusterRole the permissions required for worker l
 			group: "agent-install.openshift.io", resource: "infraenvs",
 			verbs: []string{"create", "delete", "get", "list", "patch", "update", "watch"},
 		},
-		{group: "", resource: "secrets", verbs: []string{"create", "get"}},
+		{group: "", resource: "secrets", verbs: []string{"get"}},
 	}
 	for _, tt := range tests {
 		By(tt.resource)
@@ -63,4 +63,16 @@ var _ = It("grants the manager ClusterRole the permissions required for worker l
 			}
 		}()
 	}
+})
+
+var _ = It("grants management registry probes only namespaced Pod and Secret writes", func() {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(), "osac-operator/charts/operator/templates/registry-probe-role.yaml"))
+	Expect(err).NotTo(HaveOccurred())
+	var role clusterRole
+	Expect(yaml.Unmarshal(templateDirectiveRe.ReplaceAll(raw, nil), &role)).To(Succeed())
+	Expect(role.Kind).To(Equal("Role"))
+	Expect(role.Rules).To(Equal([]policyRule{
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete", "get"}},
+		{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"create", "delete", "get", "update"}},
+	}))
 })

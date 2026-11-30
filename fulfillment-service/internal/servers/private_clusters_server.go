@@ -344,7 +344,41 @@ func (s *PrivateClustersServer) List(ctx context.Context,
 func (s *PrivateClustersServer) Get(ctx context.Context,
 	request *privatev1.ClustersGetRequest) (response *privatev1.ClustersGetResponse, err error) {
 	err = s.generic.Get(ctx, request, &response)
+	if err == nil && response.GetObject() != nil {
+		s.hydrateStoredClusterNetworkReferenceNames(ctx, response.GetObject())
+	}
 	return
+}
+
+// hydrateStoredClusterNetworkReferenceNames makes legacy ID-only Cluster
+// attachments safe for consumers that correlate the Cluster with older
+// name-valued ClusterOrder references. It is intentionally a read-side
+// enrichment: the stored IDs remain authoritative and missing dependencies do
+// not make an otherwise readable Cluster disappear.
+func (s *PrivateClustersServer) hydrateStoredClusterNetworkReferenceNames(
+	ctx context.Context, cluster *privatev1.Cluster,
+) {
+	attachment := cluster.GetSpec().GetNetworkAttachment()
+	if attachment == nil {
+		return
+	}
+	if subnet := attachment.GetSubnet(); subnet.GetId() != "" && subnet.GetName() == "" {
+		resolved, err := resolveNetworkingReference(ctx, s.subnetsDao, cluster.GetMetadata(), subnet,
+			"subnet", grpccodes.NotFound, false)
+		if err == nil {
+			subnet.SetName(resolved.GetMetadata().GetName())
+		}
+	}
+	for _, group := range attachment.GetSecurityGroups() {
+		if group.GetId() == "" || group.GetName() != "" {
+			continue
+		}
+		resolved, err := resolveNetworkingReference(ctx, s.securityGroupsDao, cluster.GetMetadata(), group,
+			"security group", grpccodes.NotFound, false)
+		if err == nil {
+			group.SetName(resolved.GetMetadata().GetName())
+		}
+	}
 }
 
 func (s *PrivateClustersServer) Create(ctx context.Context, request *privatev1.ClustersCreateRequest) (response *privatev1.ClustersCreateResponse, err error) {

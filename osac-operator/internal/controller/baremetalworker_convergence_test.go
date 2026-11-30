@@ -1347,8 +1347,8 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(getAgent(agentName).GetLabels()).NotTo(HaveKey("osac.openshift.io/worker-name"))
 		Expect(fc.CreateCalls()).To(HaveLen(createsBefore))
 
-		// Once the test owner releases the competing binding, OSAC may prepare
-		// the Agent for CAP-Agent to claim.
+		// Once the test owner releases the competing binding, the legacy
+		// non-CaaS path may complete its direct ClusterDeployment binding.
 		released := getAgent(agentName)
 		unstructured.RemoveNestedField(released.Object, "spec", "clusterDeploymentName")
 		Expect(k8sClient.Update(ctx, released)).To(Succeed())
@@ -1358,7 +1358,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(prepared.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", old.Name))
 		_, hasDeployment, err := unstructured.NestedFieldNoCopy(prepared.Object, "spec", "clusterDeploymentName")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(hasDeployment).To(BeFalse())
+		Expect(hasDeployment).To(BeTrue())
 	})
 
 	It("recovers a Failed ID-less reference during deletion without history reset or allocation", func() {

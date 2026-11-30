@@ -464,6 +464,7 @@ var _ = Describe("CaaS worker registry probe", func() {
 		Expect(string(fileContents["/usr/local/bin/osac-worker-registry-probe"])).To(ContainSubstring("podman pull"))
 		Expect(string(fileContents["/usr/local/bin/osac-worker-registry-probe"])).To(ContainSubstring("result_marker"))
 		Expect(string(fileContents["/usr/local/bin/osac-worker-registry-probe"])).To(ContainSubstring("patch_status=$(curl"))
+		Expect(string(fileContents["/usr/local/bin/osac-worker-registry-probe"])).To(ContainSubstring("exit 77"))
 		Expect(string(fileContents["/usr/local/bin/osac-worker-network-config"])).To(ContainSubstring("selected tenant device"))
 		Expect(string(fileContents["/usr/local/bin/osac-worker-network-config"])).NotTo(ContainSubstring("802-3-ethernet.mtu 1400"))
 		Expect(string(fileContents["/usr/local/bin/osac-worker-network-config"])).To(ContainSubstring("net.ipv4.ip_forward=1"))
@@ -484,6 +485,7 @@ var _ = Describe("CaaS worker registry probe", func() {
 		Expect(unit[jsonNameField]).To(Equal("osac-registry-probe.service"))
 		Expect(unit["contents"]).To(ContainSubstring("Requires=osac-worker-network-config.service"))
 		Expect(unit["contents"]).To(ContainSubstring("After=network-online.target osac-worker-network-config.service"))
+		Expect(unit["contents"]).To(ContainSubstring("RestartPreventExitStatus=77"))
 	})
 
 	It("rejects discovery Ignition that already defines the worker network unit", func() {

@@ -759,6 +759,7 @@ ExecStart=/usr/local/bin/osac-worker-registry-probe
 TimeoutStartSec=30min
 Restart=on-failure
 RestartSec=10s
+RestartPreventExitStatus=77
 
 [Install]
 WantedBy=multi-user.target
@@ -888,7 +889,9 @@ while true; do
   fi
   if [[ "$patch_status" == "401" || "$patch_status" == "403" ]]; then
     echo "OSAC worker registry probe result was rejected by the controller; stopping retries"
-    exit 1
+	    # Keep credential rejection terminal across systemd restarts. Other
+	    # failures remain retryable through Restart=on-failure.
+	    exit 77
   fi
   sleep 5
 done

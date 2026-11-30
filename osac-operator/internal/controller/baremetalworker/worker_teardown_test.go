@@ -5,6 +5,7 @@ package baremetalworker
 
 import (
 	"context"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -12,7 +13,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kubernetesfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -167,4 +171,40 @@ var _ = It("avoids another Agent List for teardown during stable convergence", f
 	_, err := r.reconcileWorkerTeardown(context.Background(), co)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(c.agentLists).To(BeZero(), "unnecessary teardown Agent lists=%d", c.agentLists)
+})
+
+var _ = It("retains a retiring worker until registry probe cleanup retries successfully", func() {
+	r, base, co := workerReadHarness()
+	provider := &teardownReadClient{
+		workerReadClient: base,
+		returned:         ownedBMIFixture(co, "recorded-bmi", co.Status.Workers[0].BareMetalInstance.ID),
+	}
+	r.fulfillment = provider
+	r.NetworkingProvisioningEnabled = true
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(context.Background(), co)).To(Succeed())
+	worker := co.Status.Workers[0]
+	worker.Phase = workerPhaseDeleting
+	worker.RegistryProbePrepared = true
+	worker.AttemptStartedAt = ptr.To(metav1.Now())
+
+	guest := kubernetesfake.NewSimpleClientset()
+	attempts := 0
+	r.registryProbeGuestResolver = registryProbeGuestResolverFunc(func(context.Context, *v1alpha1.ClusterOrder) (registryProbeGuestAPI, error) {
+		attempts++
+		if attempts == 1 {
+			return registryProbeGuestAPI{}, errors.New("temporary guest API outage")
+		}
+		return registryProbeGuestAPI{client: guest, apiURL: co.Status.APIURL, caData: []byte("test-ca")}, nil
+	})
+
+	kept := r.reconcileTeardownWorkers(context.Background(), co, []v1alpha1.WorkerStatus{worker})
+	Expect(kept).To(HaveLen(1))
+	Expect(kept[0].RegistryProbePrepared).To(BeTrue(), "failed probe cleanup must retain the marker")
+	Expect(attempts).To(Equal(1))
+
+	kept = r.reconcileTeardownWorkers(context.Background(), co, kept)
+	Expect(kept).To(HaveLen(1), "BMI deletion is still pending after probe cleanup")
+	Expect(kept[0].RegistryProbePrepared).To(BeFalse(), "successful retry must clear the marker")
+	Expect(attempts).To(Equal(2))
 })

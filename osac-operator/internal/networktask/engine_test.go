@@ -574,11 +574,16 @@ func TestEmptyJobIDResolution(t *testing.T) {
 		low := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		high := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		out := h.run("s1", fabricReq(CreateSubnet))
-		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+		if out.Entry.JobID != "" || len(h.aap.launches) != 1 {
 			t.Fatalf("got %+v", out.Entry)
 		}
 		if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(high) {
 			t.Fatalf("cancelled %v", h.aap.cancelled)
+		}
+		h.aap.finish(strconv.Itoa(high), "canceled", "", "")
+		out = h.run("s1", fabricReq(CreateSubnet))
+		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+			t.Fatalf("got %+v after duplicate cancellation", out.Entry)
 		}
 	})
 	t.Run("absent while deleting: Cancelled", func(t *testing.T) {
@@ -1042,6 +1047,50 @@ func TestCancelForDeleteCancelsLateJob(t *testing.T) {
 	}
 	if got := entry(t, h.get("s1"), CreateSubnet); got.State != v1alpha1.NetworkJobStateCancelled {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCancelTaskForDeleteCancelsLateJob(t *testing.T) {
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	h.aap.launchErr = fmt.Errorf("timeout")
+	h.run("s1", fabricReq(CreateSubnet))
+	h.clock.Step(LostLaunchTimeout)
+	done, _, err := h.engine.CancelTaskForDelete(h.ctx, h.get("s1"), "Subnet", CreateSubnet, v1alpha1.NetworkJobManagerFabric)
+	if err != nil || !done {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+	late := h.aap.addJob("osac-create_subnet-fabric-s1-1", "pending")
+	done, _, err = h.engine.CancelTaskForDelete(h.ctx, h.get("s1"), "Subnet", CreateSubnet, v1alpha1.NetworkJobManagerFabric)
+	if err != nil || done || len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(late) {
+		t.Fatalf("done=%v err=%v cancelled=%v", done, err, h.aap.cancelled)
+	}
+	h.aap.finish(strconv.Itoa(late), "canceled", "", "")
+	done, _, err = h.engine.CancelTaskForDelete(h.ctx, h.get("s1"), "Subnet", CreateSubnet, v1alpha1.NetworkJobManagerFabric)
+	if err != nil || !done {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+}
+
+func TestCancelTaskForDeleteCancelsDuplicateWithRecordedJob(t *testing.T) {
+	h := newHarness(t, subnetObj("s1", "s1", "vn1"))
+	out := h.run("s1", fabricReq(CreateSubnet))
+	h.aap.finish(out.Entry.JobID, "successful", `{"osac_result":{}}`, "")
+	out = h.run("s1", fabricReq(CreateSubnet))
+	if out.Entry.State != v1alpha1.NetworkJobStateSucceeded {
+		t.Fatalf("expected terminal recorded entry, got %+v", out.Entry)
+	}
+	high := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
+	done, _, err := h.engine.CancelTaskForDelete(h.ctx, h.get("s1"), "Subnet", CreateSubnet, v1alpha1.NetworkJobManagerFabric)
+	if err != nil || done || len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(high) {
+		t.Fatalf("done=%v err=%v cancelled=%v", done, err, h.aap.cancelled)
+	}
+	h.aap.finish(strconv.Itoa(high), "canceled", "", "")
+	done, _, err = h.engine.CancelTaskForDelete(h.ctx, h.get("s1"), "Subnet", CreateSubnet, v1alpha1.NetworkJobManagerFabric)
+	if err != nil || !done {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+	if got := entry(t, h.get("s1"), CreateSubnet); got.State != v1alpha1.NetworkJobStateSucceeded {
+		t.Fatalf("terminal state changed during deletion fencing: %+v", got)
 	}
 }
 

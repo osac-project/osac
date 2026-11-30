@@ -358,7 +358,16 @@ func (r *Reconciler) createSelectedWorker(
 		}
 		return workerBoundaryRequeue(), nil
 	}
+	wasReserved := prev.BMICreateState == v1alpha1.WorkerBMICreateStateReserved
+	createAttemptRecorded := false
 	if co.Spec.SupportsAutomaticCaaSEndpoints && r.NetworkingProvisioningEnabled {
+		// Probe preparation creates guest-side resources. Move the durable
+		// Create journal to Attempted before that side effect so cleanup cannot
+		// mistake a probe-bearing slot for an unissued reservation.
+		if err := r.recordBMICreateAttempt(ctx, co, prev); err != nil {
+			return ctrl.Result{}, err
+		}
+		createAttemptRecorded = true
 		var result ctrl.Result
 		var err error
 		ignitionRaw, result, err = r.prepareSelectedWorkerRegistryProbe(ctx, co, prev, nr.FabricInterface, ignitionRaw)
@@ -375,9 +384,10 @@ func (r *Reconciler) createSelectedWorker(
 	// Only this invocation's Reserved -> Attempted transition can be undone
 	// by its rejected RPC. A later rejection says nothing about an earlier
 	// unknown outcome (including a legacy slot without an explicit journal).
-	wasReserved := prev.BMICreateState == v1alpha1.WorkerBMICreateStateReserved
-	if err := r.recordBMICreateAttempt(ctx, co, prev); err != nil {
-		return ctrl.Result{}, err
+	if !createAttemptRecorded {
+		if err := r.recordBMICreateAttempt(ctx, co, prev); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if prev.Phase == workerPhaseFailed {
 		res, err = r.retryFailedWorker(ctx, co, cluster, nr, prev, inputs.image, ignitionRaw, filter)

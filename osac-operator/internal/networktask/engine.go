@@ -845,6 +845,8 @@ func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkT
 		return true, true
 	}
 	changed := false
+	terminalRecorded := entry.State == v1alpha1.NetworkJobStateSucceeded ||
+		entry.State == v1alpha1.NetworkJobStateFailed || entry.State == v1alpha1.NetworkJobStateCancelled
 	switch {
 	case entry.State == v1alpha1.NetworkJobStateRetrying:
 		// A retry marker can coexist with an AAP launch whose JobID was not
@@ -913,6 +915,11 @@ func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkT
 	}
 	switch job.Status {
 	case aapSuccessful, aapFailed, aapError, aapCanceled:
+		if terminalRecorded {
+			// Deletion fencing must not rewrite a completed result merely because
+			// its AAP job was observed while cleaning up duplicates.
+			return changed, true
+		}
 		return cancelled()
 	default:
 		e.cancelJob(ctx, entry.JobID)

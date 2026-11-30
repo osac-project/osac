@@ -139,6 +139,7 @@ var _ = Describe("Clusters server", func() {
 
 	Describe("Behaviour", func() {
 		var server *publicClusterCreationFixture
+		var defaultNetworking defaultNetworkingFixture
 
 		makeAny := func(m proto.Message) *anypb.Any {
 			a, err := anypb.New(m)
@@ -148,7 +149,7 @@ var _ = Describe("Clusters server", func() {
 
 		BeforeEach(func() {
 			var err error
-			seedReadyDefaultNetworkingWithNAT(testTenant)
+			defaultNetworking = seedReadyDefaultNetworkingWithNAT(testTenant)
 
 			// Create the server:
 			publicServer, buildErr := NewClustersServer().
@@ -2399,10 +2400,10 @@ var _ = Describe("Clusters server", func() {
 							},
 							NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{
-									Id: "tenant-default-subnet-" + testTenant,
+									Id: defaultNetworking.subnetID,
 								}.Build(),
 								SecurityGroups: []*publicv1.SecurityGroupLocalReference{
-									publicv1.SecurityGroupLocalReference_builder{Id: "tenant-default-sg-" + testTenant}.Build(),
+									publicv1.SecurityGroupLocalReference_builder{Id: defaultNetworking.securityGroupID}.Build(),
 								},
 							}.Build(),
 						}.Build(),

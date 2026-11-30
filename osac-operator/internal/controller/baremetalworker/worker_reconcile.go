@@ -129,6 +129,11 @@ func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.C
 	}
 	workers, res, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
 	if err != nil {
+		if workers != nil && !workerSlicesEqual(co.Status.Workers, workers) {
+			if statusErr := r.updateWorkerStatusWithAgent(ctx, co, workers); statusErr != nil {
+				return ctrl.Result{}, statusErr
+			}
+		}
 		return ctrl.Result{}, err
 	}
 

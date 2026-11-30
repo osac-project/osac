@@ -298,7 +298,9 @@ def wait_for_upgrade(
     """Bound one aggregate attempt by deployed timeout settings plus grace."""
     maximum_seconds = timeouts.maximum_seconds(node_counts) + UPGRADE_GRACE_SECONDS
     maximum_deadline = accepted_at + maximum_seconds
+    first_progress_deadline = accepted_at + timeouts.pending + UPGRADE_GRACE_SECONDS
     timeout_grace_deadline: float | None = None
+    progress_seen = False
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = accepted_at
     while True:
@@ -327,6 +329,12 @@ def wait_for_upgrade(
 
         if state == "CLUSTER_UPGRADE_STATE_FAILED":
             raise E2EFailure(Kind.STUCK_STATE, "Aggregate cluster upgrade failed", ids={"cluster": refs.uuid})
+        if (
+            state == "CLUSTER_UPGRADE_STATE_PROGRESSING"
+            or observed == target
+            or any(version == target for version in pool_versions.values())
+        ):
+            progress_seen = True
         if state == "CLUSTER_UPGRADE_STATE_TIMED_OUT" and timeout_grace_deadline is None:
             timeout_grace_deadline = now + UPGRADE_GRACE_SECONDS
         deadline = (
@@ -345,11 +353,11 @@ def wait_for_upgrade(
                 f"node-set versions={pool_versions!r}",
                 ids={"cluster": refs.uuid},
             )
-        if (
-            state == "CLUSTER_UPGRADE_STATE_SUCCEEDED"
-            and observed == target
-            and all(version == target for version in pool_versions.values())
-        ):
+        if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
+            assert observed == target, "Aggregate upgrade succeeded before public control-plane version reached target"
+            assert all(version == target for version in pool_versions.values()), (
+                "Aggregate upgrade succeeded before all public node-set versions reached target"
+            )
             entry = cluster["status"]["upgradeHistory"][0]
             transitioned = entry.get("stateTransitionTime", "")
             assert transitioned, "Succeeded history entry has no state transition time"
@@ -357,8 +365,15 @@ def wait_for_upgrade(
                 accepted.replace("Z", "+00:00")
             )
             return cluster
+        if not progress_seen and now > first_progress_deadline:
+            raise E2EFailure(
+                Kind.STUCK_STATE,
+                "No public upgrade progress within the pending timeout plus 20-minute grace",
+                ids={"cluster": refs.uuid},
+            )
 
-        time.sleep(min(POLL_SECONDS, max(0, deadline - now)))
+        next_deadline = min(deadline, first_progress_deadline) if not progress_seen else deadline
+        time.sleep(min(POLL_SECONDS, max(0, next_deadline - now)))
 
 
 def assert_final_hypershift(*, current: dict[str, Any], target: str, target_image: str) -> None:

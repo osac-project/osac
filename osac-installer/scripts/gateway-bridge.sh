@@ -29,6 +29,14 @@ GATEWAY_NAMESPACE="${2:-openshift-ingress}"
 GATEWAY_SERVICE="${3:-osac-gateway-openshift-default}"
 TIMEOUT_SECONDS="${4:-1800}"
 
+# The Service name is used as a kubernetes.io/service-name label selector;
+# label values cap at 63 characters. Fail early with a clear message
+# instead of timing out on a selector that can never match.
+if [ "${#GATEWAY_SERVICE}" -gt 63 ]; then
+  echo "ERROR: gateway Service name '${GATEWAY_SERVICE}' is ${#GATEWAY_SERVICE} characters; label values cap at 63. Use a shorter GATEWAY_NAME or namespace." >&2
+  exit 1
+fi
+
 deadline=$(( SECONDS + TIMEOUT_SECONDS ))
 gateway_ips=""
 while :; do
@@ -42,9 +50,16 @@ while :; do
   # A terminating endpoint can still report ready=true; snapshotting it
   # would freeze a dead Pod IP into the bridge (nothing reconciles the
   # bridge afterwards). Wait until no endpoint is terminating.
-  terminating=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
+  # Query failure must not be treated as "nothing is terminating": a
+  # transient error would produce an empty string, which the guard below
+  # reads as safe, and the bridge would publish a dying Pod's address.
+  terminating=""
+  if ! terminating=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
     -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
-    -o jsonpath='{.items[?(@.addressType=="IPv4")].endpoints[*].conditions.terminating}' 2>/dev/null || true)
+    -o jsonpath='{.items[?(@.addressType=="IPv4")].endpoints[*].conditions.terminating}' 2>/dev/null); then
+    echo "  endpointslice query failed; retrying discovery..." >&2
+    continue
+  fi
   if [[ -n "${gateway_ips// /}" && "${terminating}" != *"true"* ]]; then
     echo "Gateway ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} Pod IPs: ${gateway_ips}"
     break

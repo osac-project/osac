@@ -402,15 +402,3 @@ def wait_for_final_hypershift(
         raise E2EFailure(
             Kind.STUCK_STATE, f"HyperShift final state did not converge: {last_failure}", ids={"cluster": refs.uuid}
         ) from None
-
-
-def new_provision_jobs(*, before: dict[str, Any], after: dict[str, Any]) -> list[tuple[str, str]]:
-    """Return new owned ClusterOrder job identifiers and states as diagnostics."""
-    previous = {
-        job.get("jobID") for job in before["order"].get("status", {}).get("provisioningJobs", []) if job.get("jobID")
-    }
-    return [
-        (job["jobID"], str(job.get("status", job.get("state", ""))))
-        for job in after["order"].get("status", {}).get("provisioningJobs", [])
-        if job.get("type") == "provision" and job.get("jobID") and job["jobID"] not in previous
-    ]

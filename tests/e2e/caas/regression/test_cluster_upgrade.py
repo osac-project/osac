@@ -114,12 +114,7 @@ def test_whole_cluster_upgrade(
             source_catalog=source_catalog,
             expected_node_sets=set(INSTANCE_TYPES),
         )
-        logger.info(
-            "CaaS upgrade baseline ready: release=%s image=%s node_sets=%s",
-            source,
-            baseline["hosted"]["spec"]["release"]["image"],
-            sorted(INSTANCE_TYPES),
-        )
+        logger.info("CaaS upgrade baseline ready: node_sets=%s", sorted(INSTANCE_TYPES))
         target, target_created = upgrade.catalog_target(
             private_grpc=private_grpc,
             source_version=source_catalog["spec"]["version"],
@@ -133,11 +128,9 @@ def test_whole_cluster_upgrade(
         assert target["image"] != source_catalog["spec"]["image"], "Target release image equals source image"
         node_counts = {name: int(pool["spec"]["replicas"]) for name, pool in baseline["pools"].items()}
         logger.info(
-            "CaaS upgrade target: catalog_version=%s image=%s created=%s node_counts=%s deployed_revision=%s",
+            "CaaS upgrade target: catalog_version=%s created=%s deployed_revision=%s",
             upgrade.TARGET_VERSION,
-            target["image"],
             target_created,
-            node_counts,
             os.environ.get("OSAC_DEPLOYED_REVISION", "unreported"),
         )
 
@@ -193,7 +186,7 @@ def test_whole_cluster_upgrade(
                 int(accepted_at - request_started),
                 history[0].get("state", ""),
             )
-            final_public = upgrade.wait_for_upgrade(
+            upgrade.wait_for_upgrade(
                 grpc=grpc,
                 refs=refs,
                 source=source,
@@ -204,17 +197,10 @@ def test_whole_cluster_upgrade(
                 node_counts=node_counts,
                 on_poll=on_poll,
             )
-            final_hypershift = upgrade.wait_for_final_hypershift(
+            upgrade.wait_for_final_hypershift(
                 grpc=grpc, k8s=k8s_hub_client, refs=refs, target=target_release, target_image=target["image"]
             )
-            logger.info(
-                "CaaS upgrade succeeded: elapsed_seconds=%d public_state=%s hyper_shift_version=%s "
-                "new_provision_jobs=%s",
-                int(time.monotonic() - accepted_at),
-                final_public["status"]["upgradeHistory"][0]["state"],
-                final_hypershift["hosted"]["status"]["version"]["history"][0]["version"],
-                upgrade.new_provision_jobs(before=baseline, after=final_hypershift),
-            )
+            logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - accepted_at))
         capture_snapshot(request.config, request.node.nodeid)
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)

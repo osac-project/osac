@@ -316,54 +316,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if c.args.catalogItem != "" {
-		// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
-		catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
-			func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
-				response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
-				}.Build())
-				if err != nil {
-					return nil, fmt.Errorf("failed to list catalog items: %w", err)
-				}
-				return response.GetItems(), nil
-			})
-		if err != nil {
-			return err
-		}
-		specResult, specErr := c.buildSpecFromCatalogItem(catalogItem.GetId())
-		if specErr != nil {
-			return specErr
-		}
-		if cmd.Flags().Changed("external-ip-attachment") {
-			specResult.SetAutoExternalIpAttachment(c.args.externalIPAttachment)
-		}
-		if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
-			return err
-		}
-		if err := c.ensureAttachableRunStrategy(specResult); err != nil {
-			return err
-		}
-
-		computeInstance := publicv1.ComputeInstance_builder{
-			Metadata: metautil.ForCreate(ctx, c.args.name).Build(),
-			Spec:     specResult,
-		}.Build()
-
-		response, err := c.computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
-			Object: computeInstance,
-		}.Build())
-		if err != nil {
-			return fmt.Errorf("failed to create compute instance: %w", err)
-		}
-
-		for _, w := range response.GetWarnings() {
-			fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
-		}
-
-		computeInstance = response.Object
-		c.console.Infof(ctx, "Created compute instance '%s'.\n", computeInstance.Id)
-		return c.maybeAttachExistingExternalIP(ctx, computeInstance, attachEIP)
+		return c.runCatalogItemPath(cmd, attachEIP)
 	}
 
 	// Legacy template path (existing code continues below):
@@ -424,6 +377,62 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	computeInstance = response.Object
 	c.console.Infof(ctx, "Created compute instance '%s'.\n", computeInstance.Id)
 
+	return c.maybeAttachExistingExternalIP(ctx, computeInstance, attachEIP)
+}
+
+// runCatalogItemPath handles the `--catalog-item` creation path: it resolves
+// the catalog item by ID or visible name, builds the spec from it, creates
+// the compute instance and optionally attaches a pre-resolved external IP.
+func (c *runnerContext) runCatalogItemPath(cmd *cobra.Command, attachEIP *publicv1.ExternalIP) error {
+	ctx := cmd.Context()
+
+	// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
+	catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
+		func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
+			response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
+				Filter: proto.String(filter),
+				Limit:  proto.Int32(limit),
+			}.Build())
+			if err != nil {
+				return nil, fmt.Errorf("failed to list catalog items: %w", err)
+			}
+			return response.GetItems(), nil
+		})
+	if err != nil {
+		return err
+	}
+	specResult, specErr := c.buildSpecFromCatalogItem(catalogItem.GetId())
+	if specErr != nil {
+		return specErr
+	}
+	if cmd.Flags().Changed("external-ip-attachment") {
+		specResult.SetAutoExternalIpAttachment(c.args.externalIPAttachment)
+	}
+	if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
+		return err
+	}
+	if err := c.ensureAttachableRunStrategy(specResult); err != nil {
+		return err
+	}
+
+	computeInstance := publicv1.ComputeInstance_builder{
+		Metadata: metautil.ForCreate(ctx, c.args.name).Build(),
+		Spec:     specResult,
+	}.Build()
+
+	response, err := c.computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+		Object: computeInstance,
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("failed to create compute instance: %w", err)
+	}
+
+	for _, w := range response.GetWarnings() {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
+	}
+
+	computeInstance = response.Object
+	c.console.Infof(ctx, "Created compute instance '%s'.\n", computeInstance.Id)
 	return c.maybeAttachExistingExternalIP(ctx, computeInstance, attachEIP)
 }
 

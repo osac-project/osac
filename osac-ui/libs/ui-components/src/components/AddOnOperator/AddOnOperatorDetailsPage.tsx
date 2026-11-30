@@ -81,10 +81,10 @@ const AddOnOperatorDetailsPage = () => {
                   <DescriptionListDescription>{operator.id}</DescriptionListDescription>
                 </DescriptionListGroup>
                 <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Publication')}</DescriptionListTerm>
+                  <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                   <DescriptionListDescription>
-                    <Label color={operator.published ? 'green' : 'grey'}>
-                      {operator.published ? t('Published') : t('Unpublished')}
+                    <Label color={operator.published ? 'green' : undefined}>
+                      {operator.published ? t('Live') : t('Unpublished')}
                     </Label>
                   </DescriptionListDescription>
                 </DescriptionListGroup>

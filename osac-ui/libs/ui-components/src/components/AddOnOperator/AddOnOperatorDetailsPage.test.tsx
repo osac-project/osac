@@ -44,10 +44,11 @@ describe('AddOnOperatorDetailsPage', () => {
     expect(screen.getByText('4.19')).toBeInTheDocument();
     expect(screen.getByText('Dependency')).toBeInTheDocument();
     expect(screen.getByText('Excluded')).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('Unpublished')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Publish Operator alpha' }));
-    await waitFor(() => expect(screen.getByText('Published')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Live')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Unpublish Operator alpha' }));
     await waitFor(() => expect(screen.getByText('Unpublished')).toBeInTheDocument());
   });

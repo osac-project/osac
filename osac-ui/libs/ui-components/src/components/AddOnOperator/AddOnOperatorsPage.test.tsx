@@ -37,22 +37,29 @@ describe('AddOnOperatorsPage', () => {
       'href',
       '/admin/infrastructure/add-on-operators/alpha',
     );
-    expect(screen.getByRole('switch', { name: 'Publish Operator alpha' })).not.toBeChecked();
-    expect(screen.getByRole('switch', { name: 'Publish Operator beta' })).toBeChecked();
+    const alphaSwitch = screen.getByRole('switch', { name: 'Publish Operator alpha' });
+    const betaSwitch = screen.getByRole('switch', { name: 'Publish Operator beta' });
+    expect(alphaSwitch).not.toBeChecked();
+    expect(betaSwitch).toBeChecked();
+    expect(alphaSwitch.closest('label')).not.toHaveTextContent('Unpublished');
+    expect(betaSwitch.closest('label')).not.toHaveTextContent('Live');
 
     await user.click(screen.getByRole('button', { name: 'List view' }));
     const alphaRow = screen.getByRole('row', { name: /Operator alpha/ });
     const betaRow = screen.getByRole('row', { name: /Operator beta/ });
     expect(within(alphaRow).getByText('Unpublished')).toBeInTheDocument();
-    expect(within(betaRow).getByText('Published')).toBeInTheDocument();
+    expect(within(betaRow).getByText('Live')).toBeInTheDocument();
     expect(within(alphaRow).getByRole('link', { name: 'Operator alpha' })).toHaveAttribute(
       'href',
       '/admin/infrastructure/add-on-operators/alpha',
     );
     expect(
-      within(alphaRow).getByRole('switch', { name: 'Publish Operator alpha' }),
-    ).not.toBeChecked();
-    expect(within(betaRow).getByRole('switch', { name: 'Publish Operator beta' })).toBeChecked();
+      within(alphaRow).getByRole('button', { name: 'Actions for Operator alpha' }),
+    ).toBeInTheDocument();
+    expect(
+      within(betaRow).getByRole('button', { name: 'Actions for Operator beta' }),
+    ).toBeInTheDocument();
+    expect(within(alphaRow).queryByRole('switch')).not.toBeInTheDocument();
   });
 
   it('publishes only the masked field, shows progress, and refreshes private and public queries', async () => {
@@ -97,7 +104,7 @@ describe('AddOnOperatorsPage', () => {
     ).toBe(true);
   });
 
-  it('unpublishes through the table switch', async () => {
+  it('unpublishes through the table action menu', async () => {
     localStorage.setItem(getViewTypePrefKey('add-on-operators'), 'list');
     const operator = makeOperator('alpha', true);
     let release: () => void = () => undefined;
@@ -116,16 +123,35 @@ describe('AddOnOperatorsPage', () => {
     });
 
     const row = await screen.findByRole('row', { name: /Operator alpha/ });
-    const publication = within(row).getByRole('switch', { name: 'Publish Operator alpha' });
-    expect(publication).toBeChecked();
-    await user.click(publication);
-    expect(publication).toBeDisabled();
+    const actions = within(row).getByRole('button', { name: 'Actions for Operator alpha' });
+    await user.click(actions);
+    await user.click(screen.getByRole('menuitem', { name: 'Unpublish Operator alpha' }));
+    expect(actions).toBeDisabled();
     expect(within(row).getByRole('status')).toHaveTextContent('Unpublishing...');
     act(() => release());
-    await waitFor(() => expect(publication).not.toBeChecked());
-    expect(within(row).getByText('Unpublished')).toBeInTheDocument();
+    await waitFor(() => expect(within(row).getByText('Unpublished')).toBeInTheDocument());
     expect(within(row).queryByRole('status')).not.toBeInTheDocument();
+    await user.click(actions);
+    expect(screen.getByRole('menuitem', { name: 'Publish Operator alpha' })).toBeInTheDocument();
     expect(operator.published).toBe(false);
+  });
+
+  it('keeps the live table status when unpublishing fails', async () => {
+    localStorage.setItem(getViewTypePrefKey('add-on-operators'), 'list');
+    const { user } = renderWithProviders(<AddOnOperatorsPage />, {
+      apiFixtures: { privateAddOnOperators: [makeOperator('alpha', true)] },
+      transportOverrides: {
+        onPrivateAddOnOperatorUpdate: () => {
+          throw new ConnectError('publication denied by server', Code.PermissionDenied);
+        },
+      },
+    });
+
+    const row = await screen.findByRole('row', { name: /Operator alpha/ });
+    await user.click(within(row).getByRole('button', { name: 'Actions for Operator alpha' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Unpublish Operator alpha' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('publication denied by server');
+    expect(within(row).getByText('Live')).toBeInTheDocument();
   });
 
   it('operates the card publication switch from the keyboard', async () => {

@@ -1,4 +1,15 @@
-import { Alert, Button, Spinner, Switch } from '@patternfly/react-core';
+import { useState } from 'react';
+import {
+  Alert,
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownList,
+  MenuToggle,
+  Spinner,
+  Switch,
+} from '@patternfly/react-core';
+import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
 import { AddOnOperators as PublicAddOnOperators } from '@osac/types';
 import {
@@ -15,7 +26,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 interface AddOnOperatorPublicationActionProps {
   operator: PrivateAddOnOperator;
-  variant: 'switch' | 'button';
+  variant: 'switch' | 'menu' | 'button';
 }
 
 const AddOnOperatorPublicationAction = ({
@@ -28,6 +39,7 @@ const AddOnOperatorPublicationAction = ({
   const { mutate, isPending, error } = useUpdateResource(PrivateAddOnOperators, {
     onSuccess: () => invalidate(PublicAddOnOperators),
   });
+  const [open, setOpen] = useState(false);
   const published = operator.published === true;
   const name = operator.title || operator.id;
   const actionLabel = published
@@ -44,6 +56,7 @@ const AddOnOperatorPublicationAction = ({
       object: { id: operator.id, published: nextPublished },
       updateMask: { paths: ['published'] },
     });
+    setOpen(false);
   };
 
   return (
@@ -52,11 +65,31 @@ const AddOnOperatorPublicationAction = ({
         <Switch
           id={'add-on-operator-publication-' + operator.id}
           aria-label={t('Publish {{name}}', { name })}
-          label={published ? t('Published') : t('Unpublished')}
           isChecked={published}
           isDisabled={isPending}
           onChange={(_event, checked) => update(checked)}
         />
+      ) : variant === 'menu' ? (
+        <Dropdown
+          isOpen={open}
+          onOpenChange={setOpen}
+          popperProps={{ position: 'right' }}
+          toggle={(ref) => (
+            <MenuToggle
+              ref={ref}
+              variant="plain"
+              isDisabled={isPending}
+              onClick={() => setOpen((value) => !value)}
+              aria-label={t('Actions for {{name}}', { name })}
+            >
+              <EllipsisVIcon />
+            </MenuToggle>
+          )}
+        >
+          <DropdownList>
+            <DropdownItem onClick={() => update(!published)}>{actionLabel}</DropdownItem>
+          </DropdownList>
+        </Dropdown>
       ) : (
         <Button
           variant="secondary"
@@ -75,7 +108,7 @@ const AddOnOperatorPublicationAction = ({
           )}
         </Button>
       )}
-      {variant === 'switch' && isPending && (
+      {variant !== 'button' && isPending && (
         <span role="status">
           <Spinner size="sm" /> {progressLabel}
         </span>

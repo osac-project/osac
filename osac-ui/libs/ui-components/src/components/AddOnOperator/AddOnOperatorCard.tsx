@@ -25,8 +25,8 @@ const AddOnOperatorCard = ({ operator }: AddOnOperatorCardProps) => {
       }
       icon={<CubeIcon />}
       statusLabel={
-        <Label color={published ? 'green' : 'grey'}>
-          {published ? t('Published') : t('Unpublished')}
+        <Label color={published ? 'green' : undefined}>
+          {published ? t('Live') : t('Unpublished')}
         </Label>
       }
       actionMenu={<AddOnOperatorPublicationAction operator={operator} variant="switch" />}

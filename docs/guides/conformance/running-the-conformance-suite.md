@@ -118,17 +118,22 @@ The image reference is
 OSAC_RELEASE_VERSION=0.0.18
 IMAGE=ghcr.io/osac-project/osac-conformance:$OSAC_RELEASE_VERSION
 podman pull "$IMAGE"
-podman image inspect --format '{{.Digest}}' "$IMAGE"
+digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
+test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
+echo "$digest"
 ```
 
 With Docker, resolve the digest from the repository digest instead:
 
 ```sh
 docker pull "$IMAGE"
-docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+digest="${reference##*@}"
+test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
+echo "$digest"
 ```
 
-Use the part after `@`. The suite records its own digest as
+The commands below use `$digest`. The suite records its own digest as
 `suiteImageDigest` in the report.
 
 ### Prepare the run directory
@@ -148,14 +153,18 @@ Write `config/conformance.yaml` as shown in
 
 ```sh
 umask 077
+SERVICE_ACCOUNT="osac-admin"   # replace with your service account
+NAMESPACE="osac"               # replace with the OSAC namespace
 cp target-hub.kubeconfig config/hub.kubeconfig
-kubectl create token <service-account> -n <namespace> --duration=12h > config/admin-token
+kubectl create token "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/admin-token
 chmod 600 config/hub.kubeconfig config/admin-token
 ```
 
 Use a kubeconfig for the target hub only, not your full kubeconfig with
-unrelated clusters. Create a token long enough for a full run, and have the
-Cloud Infrastructure Admin delete the token file after the run.
+unrelated clusters. Use a dedicated service account with the least access the
+suite needs. Create a token long enough for a full run. Deleting the token
+file does not revoke the token: it stays valid until it expires, so revoke it
+from the cluster when the run ends if your policy requires that.
 
 ### Run the container
 
@@ -172,18 +181,32 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   "$IMAGE@$digest" run
 ```
 
-With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and run
-`chown -R 1001:0 results/2026-11-29-full` first.
-
-With Docker:
+With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and prepare
+both mounts for UID 1001 first:
 
 ```sh
+chown -R 1001:0 config results/2026-11-29-full
+chmod 600 config/hub.kubeconfig config/admin-token
+```
+
+With Docker, prepare both mounts for UID 1001 first, then run:
+
+```sh
+chown -R 1001:0 config results/2026-11-29-full
+chmod 600 config/hub.kubeconfig config/admin-token
 docker run --rm --user 1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/results/2026-11-29-full:/results" \
   "$IMAGE@$digest" run
 ```
+
+`chown` keeps the credentials owned by the container UID at mode `600`; do not
+make them world-readable. If you cannot `chown`, grant UID 1001 read access to
+the two files and write access to the results directory with a POSIX ACL, for
+example `setfacl -m u:1001:r-- config/hub.kubeconfig config/admin-token` and
+`setfacl -R -m u:1001:rwx results/2026-11-29-full`. With rootless Podman and
+`keep-id`, the host user already owns the files and no change is needed.
 
 Notes:
 

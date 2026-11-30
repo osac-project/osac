@@ -1470,7 +1470,8 @@ Other rules:
 
 Do this part once OSAC is installed with your manager in a lab that runs this
 OSAC release. Verify your manager against the release with the conformance
-suite, then check every item of the go-live checklist.
+suite and verify the data path in the lab, then check every item of the
+go-live checklist.
 
 ### Run the conformance suite
 
@@ -1478,11 +1479,25 @@ Run the conformance suite for this OSAC release against your lab. The suite,
 its configuration, its report, and the meaning of each result are covered in
 [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
 
-A `conformant` report is your evidence for the release. Attach it to your
+A `conformant` report is part of your evidence for the release. It does not
+replace the end-to-end lab verification below. Attach the report to your
 manager design.
 
 After a fix, build a new image, have the Cloud Infrastructure Admin roll it
 out (`aap.configAsCode.eeImage`), and rerun the suite.
+
+### Verify the data path
+
+The conformance report does not prove the data path in this release. Before
+go-live, verify end to end in the lab:
+
+- two VMs on one Subnet reach their gateway and each other;
+- a VM reaches an outside address through a NATGateway;
+- an ExternalIP attached to a VM accepts ingress from outside the tenant
+  networks;
+- a SecurityGroup rule allows traffic, its absence denies it, and a rule
+  update takes effect;
+- deleting every resource leaves nothing in your backend for its API ID.
 
 ### Go-live checklist
 
@@ -1551,6 +1566,9 @@ out (`aap.configAsCode.eeImage`), and rerun the suite.
 - [ ] Shared values agreed, and your fabric prepared, before the install.
 - [ ] Image, settings, secrets, and registration manifest handed over.
 - [ ] OSAC installed with your manager.
+- [ ] End-to-end lab verification passed: VM-to-VM and gateway reachability,
+      NAT egress, ExternalIP ingress, SecurityGroup allow/deny, and deletes
+      leave nothing in your backend.
 - [ ] The conformance suite ran for this OSAC release, and a `conformant`
       report is attached to your manager design.
 

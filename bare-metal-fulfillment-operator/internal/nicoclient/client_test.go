@@ -99,7 +99,7 @@ var _ = Describe("NICo client", func() {
 			client, err := New(testConfig(server.URL))
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = client.ListMachines(GinkgoT().Context(), MachineQuery{})
+			_, err = client.FindReadyMachine(GinkgoT().Context(), "", "type-1", func(*Machine) bool { return true })
 			Expect(err).ToNot(HaveOccurred())
 			Expect(tokenCalls.Load()).To(Equal(int32(1)))
 			Expect(grantType).To(Equal("client_credentials"))
@@ -138,78 +138,65 @@ var _ = Describe("NICo client", func() {
 		})
 	})
 
-	Describe("ListMachines", func() {
-		It("stops on a full final page when NICo reports the total", func() {
-			calls := 0
+	Describe("FindReadyMachine", func() {
+		DescribeTable("fetches only the pages needed to find an eligible Machine", func(matchIndex, total, wantPages int, siteID string) {
+			var pages []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
 				if r.URL.Path == "/token" {
 					writeToken(w)
 					return
 				}
-				calls++
-				if calls > 1 {
-					http.Error(w, "unexpected page", http.StatusBadRequest)
-					return
+				Expect(r.URL.Path).To(Equal("/v2/org/test-org/nico/machine"))
+				query := r.URL.Query()
+				Expect(query.Get("instanceTypeId")).To(Equal("type-1"))
+				Expect(query.Get("status")).To(Equal(MachineStatusReady))
+				Expect(query.Get("isMissingOnSite")).To(Equal("false"))
+				Expect(query.Get("orderBy")).To(Equal("ID_ASC"))
+				Expect(query.Get("siteId")).To(Equal(siteID))
+				if siteID == "" {
+					Expect(query).NotTo(HaveKey("hasInstance"))
+				} else {
+					Expect(query.Get("hasInstance")).To(Equal("false"))
 				}
-				w.Header().Set("X-Pagination", fmt.Sprintf("{\"total\":%d}", DefaultPageSize))
-				_ = json.NewEncoder(w).Encode(make([]Machine, DefaultPageSize))
+				Expect(query.Get("pageSize")).To(Equal(fmt.Sprint(DefaultPageSize)))
+				pages = append(pages, query.Get("pageNumber"))
+				offset := (len(pages) - 1) * DefaultPageSize
+				batch := make([]Machine, min(DefaultPageSize, total-offset))
+				for i := range batch {
+					batch[i] = Machine{ID: fmt.Sprint(offset + i), Status: MachineStatusReady}
+				}
+				// A concurrent allocation can change the status NICo returns.
+				if offset == 0 && len(batch) > 0 {
+					batch[0].Status = "InUse"
+				}
+				w.Header().Set("X-Pagination", fmt.Sprintf(`{"total":%d}`, total))
+				_ = json.NewEncoder(w).Encode(batch)
 			}))
 			defer server.Close()
 			client, err := New(testConfig(server.URL))
 			Expect(err).NotTo(HaveOccurred())
-			machines, err := client.ListMachines(GinkgoT().Context(), MachineQuery{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(machines).To(HaveLen(DefaultPageSize))
-			Expect(calls).To(Equal(1))
-		})
-
-		It("follows pagination and forwards machine filters", func() {
-			var pages []string
-			var query map[string][]string
-
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/token":
-					writeToken(w)
-				case "/v2/org/test-org/nico/machine":
-					query = r.URL.Query()
-					page := r.URL.Query().Get("pageNumber")
-					pages = append(pages, page)
-					w.Header().Set("Content-Type", "application/json")
-					w.Header().Set("X-Pagination", fmt.Sprintf(`{"pageNumber":%s,"pageSize":100,"total":102}`, page))
-					if page == "1" {
-						batch := make([]Machine, DefaultPageSize)
-						for i := range batch {
-							batch[i] = Machine{ID: fmt.Sprintf("m%d", i), Status: MachineStatusReady}
-						}
-						_ = json.NewEncoder(w).Encode(batch)
-						return
-					}
-					_ = json.NewEncoder(w).Encode([]Machine{
-						{ID: "last-1", Status: MachineStatusReady},
-						{ID: "last-2", Status: MachineStatusReady},
-					})
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-
-			client, err := New(testConfig(server.URL))
-			Expect(err).ToNot(HaveOccurred())
-
-			machines, err := client.ListMachines(GinkgoT().Context(), MachineQuery{
-				SiteID:         "site-1",
-				InstanceTypeID: "type-1",
-				Status:         []string{MachineStatusReady},
+			id := fmt.Sprint(matchIndex)
+			machine, err := client.FindReadyMachine(GinkgoT().Context(), siteID, "type-1", func(m *Machine) bool {
+				return m.ID == id || m.ID == "0"
 			})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(machines).To(HaveLen(DefaultPageSize + 2))
-			Expect(pages).To(Equal([]string{"1", "2"}))
-			Expect(query["siteId"]).To(Equal([]string{"site-1"}))
-			Expect(query["instanceTypeId"]).To(Equal([]string{"type-1"}))
-			Expect(query["status"]).To(Equal([]string{MachineStatusReady}))
-		})
+			Expect(err).NotTo(HaveOccurred())
+			if matchIndex < 0 {
+				Expect(machine).To(BeNil())
+			} else {
+				Expect(machine).NotTo(BeNil())
+				Expect(machine.ID).To(Equal(id))
+			}
+			Expect(pages).To(HaveLen(wantPages))
+			for i, page := range pages {
+				Expect(page).To(Equal(fmt.Sprint(i + 1)))
+			}
+		},
+			Entry("stops on a match on the first of ten pages", 7, 1000, 1, "site-1"),
+			Entry("reaches a later match when no site is configured", 101, 1000, 2, ""),
+			Entry("stops on a full final page with no match", -1, 200, 2, "site-1"),
+			Entry("finds a match on a partial final page", 100, 101, 2, "site-1"),
+		)
 	})
 
 	Describe("PatchMachineLabels", func() {

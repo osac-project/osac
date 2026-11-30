@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/rand"
 	"net"
 	"strings"
 
@@ -70,7 +69,7 @@ func init() {
 }
 
 type nicoAPI interface {
-	ListMachines(ctx context.Context, query nicoclient.MachineQuery) ([]nicoclient.Machine, error)
+	FindReadyMachine(ctx context.Context, siteID, instanceTypeID string, matches func(*nicoclient.Machine) bool) (*nicoclient.Machine, error)
 	GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*nicoclient.Machine, error)
 	PatchMachineLabels(ctx context.Context, machineID string, labels map[string]string) (*nicoclient.Machine, error)
 }
@@ -166,24 +165,17 @@ func (c *NICoClient) findFreeHost(ctx context.Context, selector, claimLabels map
 	if err != nil {
 		return nil, err
 	}
-	machines, err := c.api.ListMachines(ctx, nicoclient.MachineQuery{
-		SiteID: c.siteID, InstanceTypeID: typeID.String(), Status: []string{nicoclient.MachineStatusReady},
+	machine, err := c.api.FindReadyMachine(ctx, c.siteID, typeID.String(), func(m *nicoclient.Machine) bool {
+		return m.Labels[NICoInstanceIDLabel] == "" && c.matchesPoolLabels(m.Labels) &&
+			matchesNICoSelector(m.Labels, selector) && fitsNICoLabels(m.Labels, desired)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list nico machines: %w", err)
 	}
-	var candidates []*nicoclient.Machine
-	for i := range machines {
-		machine := &machines[i]
-		if machine.Labels[NICoInstanceIDLabel] == "" && c.matchesPoolLabels(machine.Labels) &&
-			matchesNICoSelector(machine.Labels, selector) && fitsNICoLabels(machine.Labels, desired) {
-			candidates = append(candidates, machine)
-		}
-	}
-	if len(candidates) == 0 {
+	if machine == nil {
 		return nil, nil
 	}
-	return nicoToHost(candidates[rand.Intn(len(candidates))], c.hostClass), nil
+	return nicoToHost(machine, c.hostClass), nil
 }
 
 func (c *NICoClient) matchesPoolLabels(labels map[string]string) bool {

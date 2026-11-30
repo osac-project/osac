@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -84,13 +85,6 @@ type Config struct {
 	// AllowInsecureHTTP permits a plain http:// base URL. Intended for local
 	// development stacks only.
 	AllowInsecureHTTP bool
-}
-
-// MachineQuery filters the machine list endpoint.
-type MachineQuery struct {
-	SiteID         string
-	InstanceTypeID string
-	Status         []string
 }
 
 // Machine is the subset of the NICo Machine resource the inventory adapter uses.
@@ -222,19 +216,20 @@ func validScheme(scheme string, allowHTTP bool) bool {
 	return scheme == "https" || (allowHTTP && scheme == "http")
 }
 
-// ListMachines returns every machine matching query, following pagination.
-func (c *Client) ListMachines(ctx context.Context, query MachineQuery) ([]Machine, error) {
-	params := url.Values{"pageSize": {fmt.Sprint(DefaultPageSize)}}
-	if query.SiteID != "" {
-		params.Set("siteId", query.SiteID)
+// FindReadyMachine chooses a random match from the first page with an eligible Machine.
+func (c *Client) FindReadyMachine(ctx context.Context, siteID, instanceTypeID string, matches func(*Machine) bool) (*Machine, error) {
+	params := url.Values{
+		"instanceTypeId":  {instanceTypeID},
+		"status":          {MachineStatusReady},
+		"isMissingOnSite": {"false"},
+		"orderBy":         {"ID_ASC"},
+		"pageSize":        {fmt.Sprint(DefaultPageSize)},
 	}
-	if query.InstanceTypeID != "" {
-		params.Set("instanceTypeId", query.InstanceTypeID)
+	if siteID != "" {
+		params.Set("siteId", siteID)
+		params.Set("hasInstance", "false")
 	}
-	for _, status := range query.Status {
-		params.Add("status", status)
-	}
-	var machines []Machine
+	seen := 0
 	for page := 1; page <= maxPages; page++ {
 		params.Set("pageNumber", fmt.Sprint(page))
 		var batch []Machine
@@ -242,20 +237,27 @@ func (c *Client) ListMachines(ctx context.Context, query MachineQuery) ([]Machin
 		if err != nil {
 			return nil, err
 		}
-		machines = append(machines, batch...)
+		seen += len(batch)
+		lastPage := len(batch) < DefaultPageSize
 		if raw := header.Get("X-Pagination"); raw != "" {
 			var pagination struct{ Total *int }
 			if err := json.Unmarshal([]byte(raw), &pagination); err != nil || pagination.Total == nil || *pagination.Total < 0 {
 				return nil, errors.New("invalid NICo X-Pagination total")
 			}
-			if len(machines) >= *pagination.Total {
-				return machines, nil
-			}
-			if len(batch) == 0 {
+			lastPage = seen >= *pagination.Total
+			if !lastPage && len(batch) == 0 {
 				return nil, fmt.Errorf("empty NICo page before advertised total %d", *pagination.Total)
 			}
-		} else if len(batch) < DefaultPageSize {
-			return machines, nil
+		}
+		for _, i := range rand.Perm(len(batch)) {
+			m := &batch[i]
+			// NICo can report InUse if an allocation committed after the list was filtered.
+			if m.Status == MachineStatusReady && matches(m) {
+				return m, nil
+			}
+		}
+		if lastPage {
+			return nil, nil
 		}
 	}
 	return nil, fmt.Errorf("machine listing exceeded %d pages", maxPages)

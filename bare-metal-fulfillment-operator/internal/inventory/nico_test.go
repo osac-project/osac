@@ -38,10 +38,11 @@ import (
 type fakeNICoAPI struct {
 	machines map[string]*nicoclient.Machine
 
-	listQuery nicoclient.MachineQuery
-	listErr   error
-	getErr    error
-	patchErr  error
+	listSiteID string
+	listTypeID string
+	listErr    error
+	getErr     error
+	patchErr   error
 
 	patchCalls int
 	lastLabels map[string]string
@@ -55,34 +56,17 @@ func newFakeNICoAPI(machines ...*nicoclient.Machine) *fakeNICoAPI {
 	return &fakeNICoAPI{machines: index}
 }
 
-func (f *fakeNICoAPI) ListMachines(_ context.Context, query nicoclient.MachineQuery) ([]nicoclient.Machine, error) {
-	f.listQuery = query
+func (f *fakeNICoAPI) FindReadyMachine(_ context.Context, siteID, instanceTypeID string, matches func(*nicoclient.Machine) bool) (*nicoclient.Machine, error) {
+	f.listSiteID, f.listTypeID = siteID, instanceTypeID
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
-	result := make([]nicoclient.Machine, 0, len(f.machines))
-	for _, machine := range f.machines {
-		if query.SiteID != "" && machine.SiteID != query.SiteID {
-			continue
-		}
-		if query.InstanceTypeID != "" && machine.InstanceTypeID != query.InstanceTypeID {
-			continue
-		}
-		if len(query.Status) > 0 && !statusMatches(query.Status, machine.Status) {
-			continue
-		}
-		result = append(result, *machine)
-	}
-	return result, nil
-}
-
-func statusMatches(want []string, got string) bool {
-	for _, status := range want {
-		if status == got {
-			return true
+	for _, m := range f.machines {
+		if (siteID == "" || m.SiteID == siteID) && m.InstanceTypeID == instanceTypeID && m.Status == nicoclient.MachineStatusReady && matches(m) {
+			return m, nil
 		}
 	}
-	return false
+	return nil, nil
 }
 
 func (f *fakeNICoAPI) GetMachine(_ context.Context, machineID string, includeMetadata bool) (*nicoclient.Machine, error) {
@@ -185,7 +169,7 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			}
 			_, err := client.FindFreeHost(GinkgoT().Context(), selector)
 			Expect(errors.Is(err, ErrInvalidSelector)).To(BeTrue())
-			Expect(api.listQuery.Status).To(BeEmpty())
+			Expect(api.listTypeID).To(BeEmpty())
 		}, Entry("missing", ""), Entry("display name", "gpu-large"))
 
 		It("distinguishes absent and empty pool labels at selection and claim", func() {
@@ -229,7 +213,7 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			client := testNICoClient(api, map[string]string{"pool": "osac"})
 			_, err := FindFreeHostForClaim(GinkgoT().Context(), client, map[string]string{nicoInstanceTypeKey: testNICoTypeID}, map[string]string{"serial": strings.Repeat("x", 256)})
 			Expect(errors.Is(err, ErrInvalidSelector)).To(BeTrue())
-			Expect(api.listQuery.Status).To(BeEmpty())
+			Expect(api.listTypeID).To(BeEmpty())
 		})
 
 		It("reads persistent managedBy and provisionState labels during selection", func() {
@@ -259,9 +243,8 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			Expect(host.HostType).To(Equal(testNICoTypeID))
 			Expect(host.Available).To(BeFalse())
 
-			Expect(api.listQuery.SiteID).To(Equal("site-1"))
-			Expect(api.listQuery.InstanceTypeID).To(Equal(testNICoTypeID))
-			Expect(api.listQuery.Status).To(Equal([]string{nicoclient.MachineStatusReady}))
+			Expect(api.listSiteID).To(Equal("site-1"))
+			Expect(api.listTypeID).To(Equal(testNICoTypeID))
 		})
 
 		It("skips machines claimed by another bare metal instance", func() {

@@ -88,6 +88,7 @@ type DiskImageReference struct {
 // +kubebuilder:validation:XValidation:rule="has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster) || self.cluster == oldSelf.cluster)",message="cluster owner is immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) <= 1",message="at most one owner may be set"
 // +kubebuilder:validation:XValidation:rule="has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage) || self.diskImage == oldSelf.diskImage)",message="diskImage is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.diskKey) == has(oldSelf.diskKey) && (!has(self.diskKey) || self.diskKey == oldSelf.diskKey)",message="diskKey is immutable"
 type VolumeSpec struct {
 	// StorageTier is the name of the StorageTier that determines which provider
 	// and protocol serve this volume.
@@ -237,6 +238,12 @@ type VolumeStatus struct {
 	// ProvisionedSizeGiB is the capacity last committed on the vendor array.
 	// +kubebuilder:validation:Optional
 	ProvisionedSizeGiB int64 `json:"provisionedSizeGiB,omitempty"`
+
+	// VMNamespace is the workload namespace recorded before creating storage
+	// for a ComputeInstance-owned volume.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	VMNamespace string `json:"vmNamespace,omitempty"`
 }
 
 // +kubebuilder:object:root=true

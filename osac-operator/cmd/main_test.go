@@ -42,6 +42,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
@@ -690,7 +691,9 @@ var _ = Describe("newClusterFromKubeconfig", func() {
 	BeforeEach(func() {
 		localScheme := runtime.NewScheme()
 		remoteScheme = runtime.NewScheme()
-		addSchemesForRemoteControllers(localScheme, remoteScheme, true, true, true, true)
+		addSchemesForRemoteControllers(localScheme, remoteScheme, &controllerFlags{
+			ComputeInstance: true, Tenant: true, Storage: true, Networking: true,
+		})
 	})
 
 	It("rejects empty or whitespace-only kubeconfig paths without falling back to in-cluster config", func() {
@@ -811,10 +814,21 @@ var _ = Describe("controllerFlags.validateRemoteCluster", func() {
 })
 
 var _ = Describe("addSchemesForRemoteControllers", func() {
+	It("registers DataVolumes on the VM target with only the Volume controller enabled", func() {
+		flags := &controllerFlags{Volume: true}
+		local, hub, remote := runtime.NewScheme(), runtime.NewScheme(), runtime.NewScheme()
+		addSchemesForLocalControllers(local, flags)
+		addSchemesForRemoteControllers(hub, remote, flags)
+		kind := cdiv1.SchemeGroupVersion.WithKind("DataVolume")
+		Expect(local.Recognizes(kind)).To(BeTrue())
+		Expect(remote.Recognizes(kind)).To(BeTrue())
+		Expect(hub.Recognizes(kind)).To(BeFalse())
+	})
+
 	It("registers StorageClass on remoteScheme and HostedControlPlane/BareMetalInstance on localScheme", func() {
 		localScheme := runtime.NewScheme()
 		remoteScheme := runtime.NewScheme()
-		addSchemesForRemoteControllers(localScheme, remoteScheme, false, false, true, true)
+		addSchemesForRemoteControllers(localScheme, remoteScheme, &controllerFlags{Storage: true, Networking: true})
 
 		Expect(remoteScheme.Recognizes(storagev1.SchemeGroupVersion.WithKind("StorageClass"))).To(BeTrue())
 		Expect(localScheme.Recognizes(hypershiftv1beta1.GroupVersion.WithKind("HostedControlPlane"))).To(BeTrue())
@@ -823,7 +837,7 @@ var _ = Describe("addSchemesForRemoteControllers", func() {
 
 	It("registers HostedControlPlane on localScheme in local mode when storage is enabled without cluster", func() {
 		localScheme := runtime.NewScheme()
-		addSchemesForLocalControllers(localScheme, false, false, false, true, false, false)
+		addSchemesForLocalControllers(localScheme, &controllerFlags{Storage: true})
 
 		Expect(localScheme.Recognizes(hypershiftv1beta1.GroupVersion.WithKind("HostedControlPlane"))).To(BeTrue())
 	})

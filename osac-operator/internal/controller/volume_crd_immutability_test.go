@@ -57,6 +57,7 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 					Segments: map[string]string{"osac.io/node": "worker-1"},
 				},
 				ComputeInstance: &osacv1alpha1.ComputeInstanceLocalReference{ID: "ci-original"},
+				DiskKey:         "boot",
 				DiskImage:       &osacv1alpha1.DiskImageReference{ID: "img-original"},
 			},
 		}
@@ -127,6 +128,7 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 		Entry("topology", "topology is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.Topology = nil }),
 		Entry("computeInstance", "computeInstance owner is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.ComputeInstance = nil }),
 		Entry("diskImage", "diskImage is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.DiskImage = nil }),
+		Entry("diskKey", "diskKey is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.DiskKey = "" }),
 	)
 
 	It("rejects adding an owner to an ownerless volume", func() {

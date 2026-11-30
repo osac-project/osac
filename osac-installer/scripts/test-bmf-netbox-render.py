@@ -217,6 +217,7 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
+    resource(docs, "Namespace", "host-inventory")
     bmc_verbs = {verb for rule in bmc_role["rules"] for verb in rule.get("verbs", [])}
     assert not {"list", "watch"}.intersection(bmc_verbs)
 
@@ -324,6 +325,7 @@ def check_bmf_metal3() -> None:
     inventory = embedded_config(docs, "osac-inventory-config", "inventory.yaml")
     assert inventory["type"] == "metal3"
     assert "netbox" not in str(inventory)
+    assert_resource_absent(docs, "Namespace", "host-inventory")
 
 
 def check_bmf_bcm() -> None:
@@ -349,6 +351,7 @@ def check_bmf_bcm() -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
+    resource(docs, "Namespace", "host-inventory")
     certs = resource(docs, "Secret", "osac-bcm-certs")
     assert "TEST-BCM-CERT" in str(certs)
     assert "TEST-BCM-KEY" in str(certs)

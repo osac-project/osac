@@ -425,14 +425,51 @@ split_argv() {
 render_osac_chart_offline() {
     local placeholder_token="$1"
     shift
-    local err bridged bridged_err_file differing
-    if err=$(helm template "$@" 2>&1 >/dev/null); then
+    local err original_err bridged bridged_err_file differing
+    local -a helm_args=("$@")
+    # Helm consumes stdin for -f/--values exactly once. This function renders
+    # the chart more than once (caller validation, report mode and possibly the
+    # NetBox bridge), so accepting a one-shot stream would make later renders
+    # validate different values. Require a regular values file instead of
+    # silently bypassing the caller's validation on the second render.
+    local arg_index
+    for ((arg_index = 0; arg_index < ${#helm_args[@]}; arg_index++)); do
+        case "${helm_args[arg_index]}" in
+            -f|--values)
+                if ((arg_index + 1 < ${#helm_args[@]})) && [[ "${helm_args[arg_index + 1]}" == "-" ]]; then
+                    echo "ERROR: offline chart rendering does not support stdin-based Helm values; use a regular values file so every validation render sees the same inputs." >&2
+                    return 1
+                fi
+                ;;
+            -f=-|--values=-)
+                echo "ERROR: offline chart rendering does not support stdin-based Helm values; use a regular values file so every validation render sees the same inputs." >&2
+                return 1
+                ;;
+        esac
+    done
+    # Validate caller-provided values, especially preflight.mode, before the
+    # report override below. Otherwise an invalid caller mode can be hidden by
+    # --set preflight.mode=report and fail only after installation starts.
+    if ! original_err=$(helm template "${helm_args[@]}" --set validation.enabled=false 2>&1 >/dev/null); then
+        if [[ ("${original_err}" == *"- at '/preflight/mode':"* ||
+            "${original_err}" == *"- at 'preflight.mode':"*) &&
+            ("${original_err}" == *"value must be one of"* ||
+             "${original_err}" == *"must be one of the following"*) ]]; then
+            offline_render_error "${original_err}"
+            return 1
+        fi
+    fi
+    # The preflight reads cluster state at install time. Offline validation
+    # checks values and templates only, so unknown live checks must be
+    # reported without blocking this render.
+    if err=$(helm template "${helm_args[@]}" --set preflight.mode=report 2>&1 >/dev/null); then
         return 0
     fi
     case "${err}" in
         *"netbox.tokenValue is required when Secret"*)
             bridged_err_file=$(mktemp)
-            if ! bridged=$(helm template "$@" \
+            if ! bridged=$(helm template "${helm_args[@]}" \
+                --set preflight.mode=report \
                 --set-string "bmf.netbox.tokenValue=${placeholder_token}" \
                 2>"${bridged_err_file}"); then
                 offline_render_error "$(cat "${bridged_err_file}")"
@@ -567,8 +604,8 @@ offline_render_error() {
         # The AAP chart's NETRIS rules name the rejected field and its
         # constraint and never the value, so these arms echo fixed text:
         # the schema path plus the chart-authored phrase.
-        *"NETRIS_CONTROLLER_URL must be an https:// URL"*)
-            echo "instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL must be an https:// URL" >&2 ;;
+        *"NETRIS_CONTROLLER_URL must be an http(s):// URL"*)
+            echo "instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL must be an http(s):// URL" >&2 ;;
         *'NETRIS_VALIDATE_CERTS must be "true" or "false"'*)
             echo 'instanceGroups.networkFulfillment.config.NETRIS_VALIDATE_CERTS must be "true" or "false"' >&2 ;;
         *"NETRIS_CA_CONFIGMAP must be a ConfigMap name"*)

@@ -23,8 +23,19 @@ def test_containerfile_builds_and_starts(tmp_path: Path) -> None:
     # tests/conformance/unit/<this file>: the repository root is three parents up.
     repo = Path(__file__).resolve().parents[3]
     tag = f"osac-conformance:test-{tmp_path.name}"
+    release = "0.0.1"
     build = subprocess.run(
-        [runtime, "build", "-f", "tests/conformance/Containerfile", "-t", tag, "."],
+        [
+            runtime,
+            "build",
+            "--build-arg",
+            f"OSAC_RELEASE={release}",
+            "-f",
+            "tests/conformance/Containerfile",
+            "-t",
+            tag,
+            ".",
+        ],
         cwd=repo,
         text=True,
         capture_output=True,
@@ -33,3 +44,11 @@ def test_containerfile_builds_and_starts(tmp_path: Path) -> None:
     assert build.returncode == 0, f"image build failed: {build.stderr[-2000:]}"
     run = subprocess.run([runtime, "run", "--rm", tag, "--help"], text=True, capture_output=True, check=False)
     assert run.returncode == 0, run.stderr
+    label = subprocess.run(
+        [runtime, "image", "inspect", "--format", '{{index .Config.Labels "org.osac.conformance.release"}}', tag],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert label.returncode == 0, label.stderr
+    assert label.stdout.strip() == release

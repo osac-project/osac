@@ -119,7 +119,41 @@ python3 -m tests.conformance run --plan /results/conformance-plan.yaml
 
 `list` computes the plan and writes it to the results directory. `run` executes
 a plan, computing one first when `--plan` is not given. Both exit 2 on a
-configuration error before any test runs.
+configuration error before any test runs; `run` also exits 2 when the releases
+disagree.
+
+## Release agreement
+
+`run` refuses to start unless the same OSAC release appears in all three places:
+
+| Value | Read from |
+|---|---|
+| `osacRelease` | `conformance.yaml` |
+| installed release | the deployed `osac` umbrella Helm chart version in `target.namespace` |
+| suite image release | `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`, else the `org.osac.conformance.release` image label, else the image tag |
+
+When any pair disagrees, `run` prints both values, writes no report, and exits
+2. This catches an image built from `main` running against an older install even
+when `osacRelease` matches the chart: the image tag or label does not. If the
+installed release cannot be determined - the namespace has no deployed `osac`
+Helm release, has more than one, or the kubeconfig cannot list secrets - `run`
+also exits 2 with a diagnostic naming the cause (kubectl's error text when it
+cannot list secrets). `list` does not contact the target and
+performs no release agreement check.
+
+The image build stamps the label:
+
+```sh
+podman build --build-arg OSAC_RELEASE=0.0.1 \
+  -f tests/conformance/Containerfile -t osac-conformance:0.0.1 .
+```
+
+An image run by digest has no tag, so set the label at build time or pass the
+release explicitly:
+
+```sh
+podman run --rm -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=0.0.1 ...
+```
 
 ## Running the image
 
@@ -165,11 +199,14 @@ digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
 
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=0.0.1 \
   -v "$PWD/config:/config:ro" -v "$PWD/results:/results" \
   "$IMAGE" run
 ```
 
-Passing the digest explicitly means no container runtime socket is needed.
+Passing the digest explicitly means no container runtime socket is needed for
+the digest; the command also passes the release so the release check does not
+depend on the image tag or label.
 
 Notes:
 
@@ -178,7 +215,8 @@ Notes:
 - SELinux: append `:Z` to both `-v` mounts.
 - Docker: `docker pull "$IMAGE"` and resolve the digest with
   `docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"`, passing
-  the part after `@`.
+  the part after `@`. Pass the same
+  `-e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=0.0.1` to `docker run`.
 
 ### Step 4: Read the results
 
@@ -196,7 +234,7 @@ less results/conformance.log
 - `diagnostics/`: the redacted diagnostics bundle.
 
 Exit codes: `0` conformant, `1` in progress, `2` configuration error before any
-test ran.
+test ran or a release disagreement.
 
 ### Building from source (developers only)
 
@@ -205,9 +243,14 @@ with `-t <name>:<tag>`, then use that reference as `IMAGE` in Step 3 without
 pulling:
 
 ```sh
-podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
-IMAGE=osac-conformance:dev
+podman build --build-arg OSAC_RELEASE=0.0.1 \
+  -f tests/conformance/Containerfile -t osac-conformance:0.0.1 .
+IMAGE=osac-conformance:0.0.1
 ```
+
+A `:dev` tag is fine as long as the image was built with
+`--build-arg OSAC_RELEASE=<release>` (the label is preferred over the tag). If
+the label is absent, pass `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=<release>`.
 
 ## Harness tests
 

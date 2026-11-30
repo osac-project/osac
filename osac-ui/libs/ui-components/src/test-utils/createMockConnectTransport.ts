@@ -7,6 +7,10 @@ import type {
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
+  AddOnOperator,
+  AddOnOperators,
+  type AddOnOperatorsListRequest,
+  AddOnOperatorsListResponseSchema,
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemsCreateRequest,
   BareMetalInstanceCatalogItemsCreateResponse,
@@ -228,6 +232,7 @@ import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
 export type MockApiFixtures = {
+  addOnOperators?: AddOnOperator[];
   enabledServices?: ServiceTier[];
   catalogItems?: ComputeInstanceCatalogItem[];
   computeInstances?: ComputeInstance[];
@@ -501,6 +506,11 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onAddOnOperatorList?: (
+    req: AddOnOperatorsListRequest,
+  ) =>
+    | MessageInitShape<typeof AddOnOperatorsListResponseSchema>
+    | Promise<MessageInitShape<typeof AddOnOperatorsListResponseSchema>>;
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -725,6 +735,7 @@ export const createMockConnectTransport = (
   const clusters = fixtures.clusters ?? [];
   const computeInstances = fixtures.computeInstances ?? [];
   const clusterCatalogItems = fixtures.clusterCatalogItems ?? [];
+  const addOnOperators = fixtures.addOnOperators ?? [];
   const bareMetalCatalogItems = fixtures.bareMetalCatalogItems ?? [];
   const bareMetalInstanceTemplates = fixtures.bareMetalInstanceTemplates ?? [];
   const clusterTemplates = fixtures.clusterTemplates ?? [];
@@ -765,6 +776,27 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(AddOnOperators, {
+        list: (req) => {
+          if (overrides.onAddOnOperatorList) {
+            return overrides.onAddOnOperatorList(req);
+          }
+          const match = req.filter?.match(/\.contains\(("(?:[^"\\]|\\.)*")\)/);
+          const search = match ? (JSON.parse(match[1]) as string).toLowerCase() : '';
+          const matching = addOnOperators.filter(
+            (operator) =>
+              operator.title.toLowerCase().includes(search) ||
+              operator.metadata?.name.toLowerCase().includes(search),
+          );
+          const items = matching.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? matching.length),
+          );
+          return { items, size: items.length, total: matching.length };
+        },
+        get: (req) => ({ object: addOnOperators.find((operator) => operator.id === req.id) }),
       });
 
       router.service(ComputeInstanceCatalogItems, {

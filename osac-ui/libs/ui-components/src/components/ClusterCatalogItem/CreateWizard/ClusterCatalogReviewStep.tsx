@@ -46,12 +46,34 @@ const nodeSetsLabel = (
         .join('; ')
     : t('Not set');
 
+const operatorListLabel = (
+  t: TFunction,
+  operators: ClusterCatalogItemValues['addOnOperators']['value'],
+): string =>
+  operators.length
+    ? operators.map((operator) => operator.name || operator.id).join(', ')
+    : t('No operators selected');
+
 const catalogEditChanges = (
   t: TFunction,
   initialValues: ClusterCatalogItemValues,
   values: ClusterCatalogItemValues,
 ): ReturnType<typeof catalogReviewChanges> => {
   const fields: CatalogReviewField[] = [
+    {
+      label: t('Add-on operators'),
+      before: operatorListLabel(t, initialValues.addOnOperators.value),
+      after: operatorListLabel(t, values.addOnOperators.value),
+      beforeKey: JSON.stringify(initialValues.addOnOperators.value),
+      afterKey: JSON.stringify(values.addOnOperators.value),
+    },
+    {
+      label: t('Add-on operators access'),
+      before: catalogReviewPolicyLabel(t, initialValues.addOnOperators),
+      after: catalogReviewPolicyLabel(t, values.addOnOperators),
+      beforeKey: initialValues.addOnOperators.locked,
+      afterKey: values.addOnOperators.locked,
+    },
     {
       label: t('Version'),
       before: catalogReviewValue(t, initialValues.version.value.name),
@@ -141,6 +163,18 @@ const ClusterCatalogReviewStep = ({ item }: ClusterCatalogReviewStepProps) => {
           value={displayValue(values.template.name || '')}
         />
         <CatalogReviewRow label={t('Status')} value={t('Unpublished')} />
+      </CatalogReviewSection>
+
+      <CatalogReviewSection title={t('Add-on operators')}>
+        <CatalogReviewRow
+          label={t('Included operators')}
+          value={
+            <CatalogReviewValue
+              field={values.addOnOperators}
+              value={operatorListLabel(t, values.addOnOperators.value)}
+            />
+          }
+        />
       </CatalogReviewSection>
 
       <CatalogReviewSection title={t('Compute configuration')}>

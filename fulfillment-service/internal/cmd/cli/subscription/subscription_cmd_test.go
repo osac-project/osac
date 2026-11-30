@@ -5,13 +5,23 @@ import (
 	"testing"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/spf13/cobra"
 )
 
 func TestCommandRegistersSubscriptionOperations(t *testing.T) {
-	command := Cmd()
-	for _, name := range []string{"list", "get", "create", "update", "delete"} {
-		if _, _, err := command.Find([]string{name}); err != nil {
-			t.Errorf("Find(%q): %v", name, err)
+	commands := []struct {
+		command *cobra.Command
+		want    string
+	}{
+		{ListCmd(), "subscriptions"},
+		{GetCmd(), "subscription"},
+		{CreateCmd(), "subscription"},
+		{EditCmd(), "subscription"},
+		{DeleteCmd(), "subscription"},
+	}
+	for _, tt := range commands {
+		if got := tt.command.Name(); got != tt.want {
+			t.Errorf("command name = %q, want %q", got, tt.want)
 		}
 	}
 }

@@ -5,14 +5,24 @@ import (
 	"testing"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/spf13/cobra"
 )
 
 func TestCommandRegistersModelOperations(t *testing.T) {
-	command := Cmd()
-	want := []string{"list", "get", "create", "update", "delete", "placement-clusters"}
-	for _, name := range want {
-		if _, _, err := command.Find([]string{name}); err != nil {
-			t.Errorf("Find(%q) error = %v", name, err)
+	commands := []struct {
+		command *cobra.Command
+		want    string
+	}{
+		{ListCmd(), "models"},
+		{GetCmd(), "model"},
+		{CreateCmd(), "model"},
+		{EditCmd(), "model"},
+		{DeleteCmd(), "model"},
+		{PlacementClustersCmd(), "model-placement-clusters"},
+	}
+	for _, tt := range commands {
+		if got := tt.command.Name(); got != tt.want {
+			t.Errorf("command name = %q, want %q", got, tt.want)
 		}
 	}
 }

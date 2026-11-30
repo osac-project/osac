@@ -34,17 +34,25 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// Cmd creates the Cloud Provider Admin subscription-management command group.
-func Cmd() *cobra.Command {
-	result := &cobra.Command{Use: "subscription", Aliases: []string{"subscriptions"}, Short: "Manage MaaS subscriptions", Long: "Manage MaaS subscriptions that grant model access to Tenant users and groups.", DisableFlagsInUseLine: true}
-	result.AddCommand(listCmd(), getCmd(), createCmd(), updateCmd(), deleteCmd())
-	return result
-}
+// ListCmd creates `osac get subscriptions`.
+func ListCmd() *cobra.Command { return listCmd() }
+
+// GetCmd creates `osac get subscription ID`.
+func GetCmd() *cobra.Command { return getCmd() }
+
+// CreateCmd creates `osac create subscription`.
+func CreateCmd() *cobra.Command { return createCmd() }
+
+// EditCmd creates `osac edit subscription`.
+func EditCmd() *cobra.Command { return editCmd() }
+
+// DeleteCmd creates `osac delete subscription ID`.
+func DeleteCmd() *cobra.Command { return deleteCmd() }
 
 func listCmd() *cobra.Command {
 	var offset, limit int32
 	var filter, order string
-	result := &cobra.Command{Use: "list", Aliases: []string{"ls"}, Short: "List MaaS subscriptions", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
+	result := &cobra.Command{Use: "subscriptions", Short: "List MaaS subscriptions", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
@@ -76,7 +84,7 @@ func listCmd() *cobra.Command {
 }
 
 func getCmd() *cobra.Command {
-	return &cobra.Command{Use: "get ID", Short: "Get a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
+	return &cobra.Command{Use: "subscription ID", Short: "Get a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {
@@ -94,7 +102,7 @@ func getCmd() *cobra.Command {
 
 func createCmd() *cobra.Command {
 	var filename string
-	result := &cobra.Command{Use: "create -f FILE", Short: "Create a MaaS subscription from a JSON object", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
+	result := &cobra.Command{Use: "subscription -f FILE", Short: "Create a MaaS subscription from a JSON object", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if filename == "" {
 				return errors.New("--filename is required")
@@ -119,10 +127,10 @@ func createCmd() *cobra.Command {
 	return result
 }
 
-func updateCmd() *cobra.Command {
+func editCmd() *cobra.Command {
 	var filename, mask string
 	var lock bool
-	result := &cobra.Command{Use: "update -f FILE --update-mask PATH[,PATH...]", Short: "Update a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
+	result := &cobra.Command{Use: "subscription -f FILE --update-mask PATH[,PATH...]", Short: "Edit a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if filename == "" {
 				return errors.New("--filename is required")
@@ -162,7 +170,7 @@ func updateCmd() *cobra.Command {
 
 func deleteCmd() *cobra.Command {
 	var version int32
-	result := &cobra.Command{Use: "delete ID", Short: "Delete a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
+	result := &cobra.Command{Use: "subscription ID", Short: "Delete a MaaS subscription", DisableFlagsInUseLine: true, Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, ctx, done, err := connect(cmd)
 			if err != nil {

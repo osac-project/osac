@@ -42,3 +42,10 @@ func IsSystemProjectProvisioner(ctx context.Context) bool {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return ok && subject != nil && subject.SystemProjectProvisioner
 }
+
+// HideSystemProjects reports whether the subject lacks platform project visibility.
+func HideSystemProjects(ctx context.Context) bool {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	return ok && subject != nil && !subject.SystemProjectProvisioner &&
+		(subject.ManagedServiceAccount || subject.Tenants.Finite() || IsAAPSecretReader(ctx))
+}

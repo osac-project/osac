@@ -364,7 +364,9 @@ func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authC
 		// For project Get/Delete/Update operations, fetch the authoritative tenant and name from the database
 		// to prevent clients from spoofing these values for authorization bypass.
 		if i.shouldFetchProjectMetadata(method, authContext.ID) && i.metadataFetcher != nil {
-			if meta := i.metadataFetcher(ctx, authContext.ID); meta != nil {
+			if meta := i.metadataFetcher(ctx, authContext.ID); meta != nil &&
+				!IsReservedSystemProject(meta.Tenant, meta.Name, meta.Project) &&
+				!IsInReservedSystemProjectScope(meta.Tenant, meta.Project) {
 				authContext.Tenant = meta.Tenant
 				authContext.Name = NormalizeProjectNameForAuthorization(meta.Name)
 			}
@@ -373,7 +375,8 @@ func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authC
 		// For project membership Get/Delete/Update, fetch the membership's tenant and project name
 		// from the database for authorization.
 		if i.shouldFetchProjectMembershipMetadata(method, authContext.ID) && i.projectMembershipMetadataFetcher != nil {
-			if meta := i.projectMembershipMetadataFetcher(ctx, authContext.ID); meta != nil {
+			if meta := i.projectMembershipMetadataFetcher(ctx, authContext.ID); meta != nil &&
+				!IsInReservedSystemProjectScope(meta.Tenant, meta.Project) {
 				authContext.Tenant = meta.Tenant
 				authContext.Project = meta.Project
 			}

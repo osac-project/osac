@@ -19,7 +19,9 @@ import (
 	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
-
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -126,14 +128,34 @@ func (s *PrivateProjectMembershipsServer) Get(ctx context.Context,
 
 func (s *PrivateProjectMembershipsServer) Create(ctx context.Context,
 	request *privatev1.ProjectMembershipsCreateRequest) (response *privatev1.ProjectMembershipsCreateResponse, err error) {
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
+		func(_ context.Context, _, candidate *privatev1.ProjectMembership) error {
+			return validateSystemProjectMembership(candidate, nil)
+		})
 	return
 }
 
 func (s *PrivateProjectMembershipsServer) Update(ctx context.Context,
 	request *privatev1.ProjectMembershipsUpdateRequest) (response *privatev1.ProjectMembershipsUpdateResponse, err error) {
-	err = s.generic.Update(ctx, request, &response)
+	err = s.generic.UpdateWithValidation(ctx, request, &response,
+		func(_ context.Context, candidate, current *privatev1.ProjectMembership) error {
+			return validateSystemProjectMembership(candidate, current)
+		})
 	return
+}
+
+func validateSystemProjectMembership(candidate, current *privatev1.ProjectMembership) error {
+	meta := candidate.GetMetadata()
+	if !auth.IsInReservedSystemProjectScope(meta.GetTenant(), meta.GetProject()) {
+		return nil
+	}
+	// Existing memberships may need lifecycle updates to finish deletion.
+	stored := current.GetMetadata()
+	if stored.GetTenant() == meta.GetTenant() && stored.GetProject() == meta.GetProject() &&
+		proto.Equal(current.GetSpec(), candidate.GetSpec()) {
+		return nil
+	}
+	return status.Error(codes.PermissionDenied, "membership cannot be granted in the system project")
 }
 
 func (s *PrivateProjectMembershipsServer) Delete(ctx context.Context,

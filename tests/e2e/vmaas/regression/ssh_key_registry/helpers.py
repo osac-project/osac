@@ -248,6 +248,7 @@ def _assert_existing_instance_id_rejected(
     uncertain: set[str],
     *,
     project: str = "",
+    create_spec: dict[str, Any] | None = None,
 ) -> None:
     """Control that a supplied VM ID is honored, without creating another successful VM."""
     name = unique_name("e2e-ssh-id-control")
@@ -262,7 +263,7 @@ def _assert_existing_instance_id_rejected(
                 "object": {
                     "id": instance["id"],
                     "metadata": {"name": name, "project": project},
-                    "spec": instance["spec"],
+                    "spec": create_spec if create_spec is not None else instance["spec"],
                 }
             },
         )
@@ -516,7 +517,7 @@ def _verified_kubernetes_environment(client: K8sClient) -> dict[str, str]:
 
 
 def _assert_vm_key_injected(cr: dict[str, Any], k8s_virt_client: K8sClient, expected_key: str) -> None:
-    """Verify CR projection, the VM Secret and noCloud credential wiring."""
+    """Verify CR projection, the VM Secret and ConfigDrive credential wiring."""
     __tracebackhide__ = True
     if (cr.get("spec", {}).get("sshKey") or "").strip() != expected_key.strip():
         raise AssertionError("ComputeInstance did not receive the selected SSH key")
@@ -533,10 +534,10 @@ def _assert_vm_key_injected(cr: dict[str, Any], k8s_virt_client: K8sClient, expe
     credentials = vm.get("spec", {}).get("template", {}).get("spec", {}).get("accessCredentials", [])
     if not any(
         entry.get("sshPublicKey", {}).get("source", {}).get("secret", {}).get("secretName") == secret_name
-        and "noCloud" in entry.get("sshPublicKey", {}).get("propagationMethod", {})
+        and "configDrive" in entry.get("sshPublicKey", {}).get("propagationMethod", {})
         for entry in credentials
     ):
-        raise AssertionError("VM did not reference the SSH injection Secret through noCloud")
+        raise AssertionError("VM did not reference the SSH injection Secret through ConfigDrive")
 
 
 def _guest_ssh_environment(k8s_virt_client: K8sClient) -> dict[str, str]:

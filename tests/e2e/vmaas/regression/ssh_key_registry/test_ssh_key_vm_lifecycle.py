@@ -514,7 +514,9 @@ def test_shared_ssh_key_reference_is_rejected(
         vms[control_name] = control_id
         vm_uncertain.remove(control_name)
         control = jwt_grpc_tenant1.get_compute_instance(ci_id=control_id)["object"]
-        _assert_existing_instance_id_rejected(jwt_grpc_tenant1, jwt_cli_user, control, vms, vm_uncertain)
+        _assert_existing_instance_id_rejected(
+            jwt_grpc_tenant1, jwt_cli_user, control, vms, vm_uncertain, create_spec=spec
+        )
         _assert_rejected_instance_cr_absent(k8s_hub_client, rejected_id)
         vm_uncertain.remove(observation)
         reference = control["spec"]["sshKey"]

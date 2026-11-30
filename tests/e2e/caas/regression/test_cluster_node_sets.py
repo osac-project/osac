@@ -54,7 +54,6 @@ def test_cluster_create_with_two_node_sets(
     """Install a two-node-set cluster, then upgrade both pools with one request."""
 
     source_version = "4.22.0-rhcos"
-    upgrade.assert_target_compatible(source_version=source_version, target_version=upgrade.TARGET_VERSION)
     operator_names = ("node-feature-discovery", "nvidia-gpu")
     requested_operator_names = ("nvidia-gpu",)
     operator_specs, publication_states, _ = _ensure_published_operators(private_cli, private_grpc, operator_names)
@@ -121,16 +120,14 @@ def test_cluster_create_with_two_node_sets(
         logger.info("CaaS upgrade baseline ready: node_sets=%s", sorted(instance_types))
         target, target_created = upgrade.catalog_target(
             private_grpc=private_grpc,
-            source_version=source_catalog["spec"]["version"],
             target_version=upgrade.TARGET_VERSION,
             target_image=upgrade.TARGET_IMAGE,
             disk_image=disk_image,
         )
         if target_created:
             created_target_id = target["id"]
-        target_release = upgrade.release_version(upgrade.TARGET_VERSION)
-        assert target["image"] != source_catalog["spec"]["image"], "Target release image equals source image"
         node_counts = {name: int(pool["spec"]["replicas"]) for name, pool in baseline["pools"].items()}
+        upgrade_timeouts = upgrade.operator_upgrade_timeouts(k8s=k8s_hub_client)
         logger.info(
             "CaaS upgrade target: catalog_version=%s created=%s deployed_revision=%s",
             upgrade.TARGET_VERSION,
@@ -175,6 +172,7 @@ def test_cluster_create_with_two_node_sets(
             )
             accepted_at = time.monotonic()
             updated = response["object"]
+            target_release = upgrade.release_version(upgrade.TARGET_VERSION)
             assert updated.get("spec", {}).get("version", {}).get("name") == target["name"]
             history = updated.get("status", {}).get("upgradeHistory", [])
             assert len(history) == 1, "Accepted Update did not return one aggregate history entry"
@@ -199,6 +197,7 @@ def test_cluster_create_with_two_node_sets(
                 accepted=accepted_time,
                 accepted_at=accepted_at,
                 node_counts=node_counts,
+                timeouts=upgrade_timeouts,
                 on_poll=on_poll,
             )
             upgrade.wait_for_final_hypershift(

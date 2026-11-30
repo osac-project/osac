@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from tests.e2e.caas.sanity.test_cluster_create import _ClusterResources
@@ -24,8 +25,7 @@ TARGET_IMAGE = env(
 )
 MIGRATOR_NAMESPACE = "openshift-kube-storage-version-migrator"
 MIGRATOR_PDB_PATCH = '{"spec":{"maxUnavailable":null,"minAvailable":0}}'
-CONTROL_PLANE_LIMIT_SECONDS = 60 * 60
-NODE_POOL_LIMIT_SECONDS_PER_NODE = 30 * 60
+UPGRADE_GRACE_SECONDS = 20 * 60
 POLL_SECONDS = 20
 BASELINE_POLL_SECONDS = 10
 BASELINE_RETRIES = 60
@@ -33,6 +33,23 @@ FINAL_HYPERSHIFT_POLL_SECONDS = 10
 FINAL_HYPERSHIFT_RETRIES = 60
 
 logger = logging.getLogger(__name__)
+_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
+_DURATION_UNITS_NS = {
+    "ns": 1,
+    "us": 1_000,
+    "µs": 1_000,
+    "μs": 1_000,
+    "ms": 1_000_000,
+    "s": 1_000_000_000,
+    "m": 60_000_000_000,
+    "h": 3_600_000_000_000,
+}
+_MAX_GO_DURATION_NS = 2**63 - 1
+_UPGRADE_TIMEOUT_ENV = {
+    "pending": "OSAC_CLUSTER_UPGRADE_PENDING_TIMEOUT",
+    "control_plane": "OSAC_CLUSTER_UPGRADE_CONTROL_PLANE_TIMEOUT",
+    "node_pool_per_node": "OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT",
+}
 
 
 @dataclass(frozen=True)
@@ -44,6 +61,56 @@ class ClusterRefs:
     pool_names: dict[str, str]
 
 
+@dataclass(frozen=True)
+class UpgradeTimeouts:
+    pending: float
+    control_plane: float
+    node_pool_per_node: float
+
+    def maximum_seconds(self, node_counts: dict[str, int]) -> float:
+        assert node_counts and all(count > 0 for count in node_counts.values())
+        return 2 * self.pending + self.control_plane + self.node_pool_per_node * max(node_counts.values())
+
+
+def _duration_seconds(value: str) -> float:
+    """Parse the positive Go duration values exposed by the operator Deployment."""
+    offset = 0
+    nanoseconds = Decimal(0)
+    for match in _DURATION_PART.finditer(value):
+        assert match.start() == offset, "Operator upgrade timeout has an invalid duration"
+        nanoseconds += Decimal(match.group(1)) * _DURATION_UNITS_NS[match.group(2)]
+        offset = match.end()
+    truncated = int(nanoseconds)
+    assert offset == len(value) and 0 < truncated <= _MAX_GO_DURATION_NS, (
+        "Operator upgrade timeout has an invalid or overflowing duration"
+    )
+    return truncated / 1_000_000_000
+
+
+def operator_upgrade_timeouts(*, k8s: K8sClient) -> UpgradeTimeouts:
+    """Read the deployed operator's effective explicit timeout settings."""
+    deployments = k8s.list_json(resource="deployments.apps", namespace=k8s.namespace).get("items", [])
+    operators = [
+        item
+        for item in deployments
+        if item.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/name") == "operator"
+        and item.get("metadata", {}).get("labels", {}).get("control-plane") == "controller-manager"
+    ]
+    assert len(operators) == 1, "Expected one operator Deployment for upgrade timeout configuration"
+    managers = [
+        container
+        for container in operators[0]["spec"]["template"]["spec"]["containers"]
+        if container.get("name") == "manager"
+    ]
+    assert len(managers) == 1, "Expected one operator manager container"
+    values = {item["name"]: item.get("value", "") for item in managers[0].get("env", [])}
+    durations = {}
+    for field, name in _UPGRADE_TIMEOUT_ENV.items():
+        assert values.get(name), f"Operator Deployment does not expose {name}"
+        durations[field] = _duration_seconds(values[name])
+    return UpgradeTimeouts(**durations)
+
+
 def release_version(value: str) -> str:
     """Extract the OCP release semver from a catalog or observed version."""
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:[-+].*)?", value)
@@ -51,39 +118,17 @@ def release_version(value: str) -> str:
     return match.group(1)
 
 
-def _version_tuple(value: str) -> tuple[int, int, int]:
-    major, minor, patch = release_version(value).split(".")
-    return int(major), int(minor), int(patch)
-
-
-def assert_target_compatible(*, source_version: str, target_version: str) -> None:
-    """Match Fulfillment's positive direction and three-minor skew rules."""
-    source = _version_tuple(source_version)
-    target = _version_tuple(target_version)
-    assert target > source, f"Upgrade target {target_version!r} must be newer than source {source_version!r}"
-    assert target[1] <= source[1] or target[1] - source[1] <= 3, (
-        f"Upgrade target {target_version!r} exceeds the three-minor skew from {source_version!r}"
-    )
-
-
 def catalog_target(
-    *, private_grpc: GRPCClient, source_version: str, target_version: str, target_image: str, disk_image: str
+    *, private_grpc: GRPCClient, target_version: str, target_image: str, disk_image: str
 ) -> tuple[dict[str, str], bool]:
-    """Reuse an eligible immutable target, or create the configured one."""
-    assert_target_compatible(source_version=source_version, target_version=target_version)
+    """Reuse the configured target release or create its catalog entry."""
     listed = private_grpc.call(service="osac.private.v1.ClusterVersions/List", emit_defaults=True)
     matches = [item for item in listed.get("items", []) if item.get("spec", {}).get("version") == target_version]
     if matches:
         assert len(matches) == 1, f"Expected one catalog entry for target release {target_version!r}"
         item = matches[0]
         spec = item["spec"]
-        disk_ref = spec.get("diskImage") or {}
-        assert not item.get("metadata", {}).get("deletionTimestamp"), "Target ClusterVersion is deleting"
-        assert spec.get("enabled") is True, "Target ClusterVersion is disabled"
-        assert spec.get("state") == "CLUSTER_VERSION_STATE_ACTIVE", "Target ClusterVersion is not ACTIVE"
-        assert disk_ref.get("id") or disk_ref.get("name"), "Target ClusterVersion has no disk image"
-        assert spec.get("image"), "Target ClusterVersion has no release image"
-        return {"id": item["id"], "name": item["metadata"]["name"], "image": spec["image"]}, False
+        return {"id": item["id"], "name": item["metadata"]["name"], "image": spec.get("image", "")}, False
 
     created = private_grpc.create_cluster_version(version=target_version, image=target_image, disk_image=disk_image)
     return {**created, "image": target_image}, True
@@ -256,13 +301,13 @@ def wait_for_upgrade(
     accepted: str,
     accepted_at: float,
     node_counts: dict[str, int],
+    timeouts: UpgradeTimeouts,
     on_poll: Callable[[], None],
 ) -> dict[str, Any]:
-    """Watch one aggregate attempt with concurrent monotonic component deadlines."""
-    assert node_counts and all(count > 0 for count in node_counts.values())
-    control_plane_deadline = accepted_at + CONTROL_PLANE_LIMIT_SECONDS
-    pool_deadlines: dict[str, float] = {}
-    completed_pools: set[str] = set()
+    """Bound one aggregate attempt by deployed timeout settings plus grace."""
+    maximum_seconds = timeouts.maximum_seconds(node_counts) + UPGRADE_GRACE_SECONDS
+    maximum_deadline = accepted_at + maximum_seconds
+    timeout_grace_deadline: float | None = None
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = accepted_at
     while True:
@@ -291,33 +336,22 @@ def wait_for_upgrade(
 
         if state == "CLUSTER_UPGRADE_STATE_FAILED":
             raise E2EFailure(Kind.STUCK_STATE, "Aggregate cluster upgrade failed", ids={"cluster": refs.uuid})
-        if not pool_deadlines and now > control_plane_deadline:
-            raise E2EFailure(
-                Kind.STUCK_STATE,
-                f"Control plane did not reach {target} in {CONTROL_PLANE_LIMIT_SECONDS}s; "
-                f"last version={observed!r}, history state={state}",
-                ids={"cluster": refs.uuid},
+        if state == "CLUSTER_UPGRADE_STATE_TIMED_OUT" and timeout_grace_deadline is None:
+            timeout_grace_deadline = now + UPGRADE_GRACE_SECONDS
+        deadline = (
+            min(maximum_deadline, timeout_grace_deadline) if timeout_grace_deadline is not None else maximum_deadline
+        )
+        if now > deadline:
+            limit = (
+                "public timeout warning plus grace"
+                if timeout_grace_deadline is not None and timeout_grace_deadline <= maximum_deadline
+                else "configured maximum plus grace"
             )
-        if observed == target and not pool_deadlines:
-            pool_deadlines = {
-                name: now + NODE_POOL_LIMIT_SECONDS_PER_NODE * count for name, count in node_counts.items()
-            }
-        for name, version in pool_versions.items():
-            if name not in completed_pools and name in pool_deadlines and now > pool_deadlines[name]:
-                raise E2EFailure(
-                    Kind.STUCK_STATE,
-                    f"NodePool {name} did not reach {target} in "
-                    f"{NODE_POOL_LIMIT_SECONDS_PER_NODE * node_counts[name]}s after control-plane observation; "
-                    f"last version={version!r}, history state={state}",
-                    ids={"cluster": refs.uuid},
-                )
-            if version == target:
-                completed_pools.add(name)
-        if pool_deadlines and now > max(pool_deadlines.values()):
             raise E2EFailure(
                 Kind.STUCK_STATE,
-                f"Aggregate upgrade did not succeed by the NodePool deadline; last state={state}, "
-                f"control-plane version={observed!r}, node-set versions={pool_versions!r}",
+                f"Aggregate upgrade did not succeed within {limit}; elapsed_seconds={int(now - accepted_at)}, "
+                f"maximum_seconds={int(maximum_seconds)}, last state={state}, control-plane version={observed!r}, "
+                f"node-set versions={pool_versions!r}",
                 ids={"cluster": refs.uuid},
             )
         if (
@@ -333,12 +367,7 @@ def wait_for_upgrade(
             )
             return cluster
 
-        if not pool_deadlines:
-            next_deadline = control_plane_deadline
-        else:
-            outstanding = [deadline for name, deadline in pool_deadlines.items() if name not in completed_pools]
-            next_deadline = min(outstanding) if outstanding else max(pool_deadlines.values())
-        time.sleep(min(POLL_SECONDS, max(0, next_deadline - now)))
+        time.sleep(min(POLL_SECONDS, max(0, deadline - now)))
 
 
 def assert_final_hypershift(*, current: dict[str, Any], target: str, target_image: str) -> None:

@@ -289,8 +289,6 @@ var _ = Describe("MCP write diagnostics", func() {
 
 		secondWriterUsername := sshKeyProjectOwnerUsername
 		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername)
-		secondWriterID := mcpUserID(ctx, secondWriterUsername)
-		Expect(secondWriterID).ToNot(Equal(creatorID))
 		secondWriterTokenSource, err := tool.makeKeycloakTokenSource(
 			ctx, secondWriterUsername, usersPassword,
 		)
@@ -310,6 +308,8 @@ var _ = Describe("MCP write diagnostics", func() {
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(secondWriterUpdate.RequestID).ToNot(BeEmpty())
+		secondWriterID := mcpUserID(ctx, secondWriterUsername)
+		Expect(secondWriterID).ToNot(Equal(creatorID))
 		afterSecondWriter, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
 			Id: createdProject.ID,
 		}.Build())

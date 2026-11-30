@@ -17,8 +17,10 @@ package osac.public.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
+import "osac/public/v1/baremetal_instance_type.proto";
+import "osac/public/v1/cluster_type.proto";
+import "osac/public/v1/compute_instance_type.proto";
 import "osac/public/v1/metadata_type.proto";
-import "osac/public/v1/volume_common_type.proto";
 
 // Emit the public counterpart of this type into the osac.public.v1 package. Fields marked with
 // [(cleanapi.field).private = true] below (internal routing details) are stripped from the public
@@ -108,9 +110,44 @@ message VolumeSpec {
   // Kubernetes access mode for the volume.
   VolumeAccessMode access_mode = 3 [(buf.validate.field).enum.defined_only = true];
 
-  // Owning workload of the volume. Set only through the private API; absent
-  // for volumes that no workload owns.
-  VolumeOwner owner = 5;
+  // Owner of the volume: the workload that owns this volume's lifecycle.
+  // At most one owner field may be set; unset means a standalone volume,
+  // which is created directly, shared by usage references from workloads,
+  // and deleted explicitly by a caller.
+  //
+  // Once set, the owner is immutable: no owner-to-owner moves and no
+  // un-adopting. A standalone volume may adopt an owner exactly once
+  // (unset -> owner) through an update. Ownership confers GC parenthood,
+  // quota and metering attribution, and attach rights; it does not evict
+  // existing usage references. A Volume is never a valid owner of another
+  // volume.
+  oneof owner {
+    // ComputeInstance that owns this volume.
+    //
+    // Must reference an existing ComputeInstance in the same tenant and
+    // project as this Volume. The volume may be created before the
+    // ComputeInstance is provisioned; ownership does not require the
+    // instance to be running.
+    ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
+      id: "volume_owner_compute_instance_id"
+      message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // Cluster that owns this volume. Same tenant/project rule as above.
+    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
+      id: "volume_owner_cluster_id"
+      message: "cluster must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // BareMetalInstance that owns this volume. Same tenant/project rule as above.
+    BareMetalInstanceLocalReference baremetal_instance = 7 [(buf.validate.field).cel = {
+      id: "volume_owner_baremetal_instance_id"
+      message: "baremetal_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+  }
 
 }
 

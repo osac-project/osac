@@ -233,13 +233,10 @@ var _ = Describe("buildSpec", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-buildspec-owned",
 				Spec: privatev1.VolumeSpec_builder{
-					StorageTier: "gold",
-					SizeGib:     100,
-					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					StorageTier:     "gold",
+					SizeGib:         100,
+					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 					DiskImage: privatev1.DiskImageReference_builder{
 						Id:      "img-1",
 						Name:    "fedora",
@@ -257,10 +254,11 @@ var _ = Describe("buildSpec", func() {
 
 		spec := t.buildSpec()
 
-		Expect(spec.Owner).To(Equal(&osacv1alpha1.VolumeOwner{
-			Type:      osacv1alpha1.VolumeOwnerTypeComputeInstance,
-			Reference: "ci-01a1",
+		Expect(spec.ComputeInstance).To(Equal(&osacv1alpha1.ComputeInstanceLocalReference{
+			ID: "ci-01a1",
 		}))
+		Expect(spec.Cluster).To(BeNil())
+		Expect(spec.BareMetalInstance).To(BeNil())
 		Expect(spec.DiskImage).To(Equal(&osacv1alpha1.DiskImageReference{
 			ID:      "img-1",
 			Name:    "fedora",
@@ -279,13 +277,10 @@ var _ = Describe("buildSpec", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-buildspec-blank",
 				Spec: privatev1.VolumeSpec_builder{
-					StorageTier: "gold",
-					SizeGib:     100,
-					AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					StorageTier:     "gold",
+					SizeGib:         100,
+					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 					Target: privatev1.VolumeTarget_builder{
 						DiskKey:        "disk-1",
 						Namespace:      "vm-ns",
@@ -298,7 +293,7 @@ var _ = Describe("buildSpec", func() {
 		spec := t.buildSpec()
 
 		Expect(spec.DiskImage).To(BeNil())
-		Expect(spec.Owner).NotTo(BeNil())
+		Expect(spec.ComputeInstance).NotTo(BeNil())
 		Expect(spec.Target).NotTo(BeNil())
 	})
 
@@ -316,7 +311,9 @@ var _ = Describe("buildSpec", func() {
 
 		spec := t.buildSpec()
 
-		Expect(spec.Owner).To(BeNil())
+		Expect(spec.ComputeInstance).To(BeNil())
+		Expect(spec.Cluster).To(BeNil())
+		Expect(spec.BareMetalInstance).To(BeNil())
 		Expect(spec.DiskImage).To(BeNil())
 		Expect(spec.Target).To(BeNil())
 	})
@@ -1104,10 +1101,7 @@ var _ = Describe("selectHub", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-owned-hub",
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1136,10 +1130,7 @@ var _ = Describe("selectHub", func() {
 				Id:       "vol-foreign-owner",
 				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "proj"}.Build(),
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1167,10 +1158,7 @@ var _ = Describe("selectHub", func() {
 				Id:       "vol-foreign-project-owner",
 				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "proj"}.Build(),
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1197,10 +1185,7 @@ var _ = Describe("selectHub", func() {
 				Finalizers: []string{finalizers.Controller},
 			}.Build(),
 			Spec: privatev1.VolumeSpec_builder{
-				Owner: privatev1.VolumeOwner_builder{
-					Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-					Reference: "ci-01a1",
-				}.Build(),
+				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -1234,10 +1219,7 @@ var _ = Describe("selectHub", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-missing-owner",
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-gone",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-gone"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1262,10 +1244,7 @@ var _ = Describe("selectHub", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-owner-no-hub",
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
@@ -1286,10 +1265,7 @@ var _ = Describe("selectHub", func() {
 			volume: privatev1.Volume_builder{
 				Id: "vol-owner-lookup",
 				Spec: privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}

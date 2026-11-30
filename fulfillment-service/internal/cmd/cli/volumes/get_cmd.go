@@ -142,12 +142,17 @@ func renderVolume(w io.Writer, v *publicv1.Volume) error {
 // volumeOwnerLabel renders the volume's owner as a displayable
 // "TYPE/reference" label, or "-" when no workload owns the volume.
 func volumeOwnerLabel(v *publicv1.Volume) string {
-	owner := v.GetSpec().GetOwner()
-	if owner == nil || owner.GetReference() == "" {
-		return "-"
+	spec := v.GetSpec()
+	if ref := spec.GetComputeInstance(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("COMPUTE_INSTANCE/%s", ref.GetId())
 	}
-	ownerType := strings.TrimPrefix(owner.GetType().String(), "VOLUME_OWNER_TYPE_")
-	return fmt.Sprintf("%s/%s", ownerType, owner.GetReference())
+	if ref := spec.GetCluster(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("CLUSTER/%s", ref.GetId())
+	}
+	if ref := spec.GetBaremetalInstance(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("BAREMETAL_INSTANCE/%s", ref.GetId())
+	}
+	return "-"
 }
 
 const getShortHelp = `Get volume details`

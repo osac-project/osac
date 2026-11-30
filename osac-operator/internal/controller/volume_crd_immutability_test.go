@@ -56,11 +56,8 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 				Topology: &osacv1alpha1.VolumeTopology{
 					Segments: map[string]string{"osac.io/node": "worker-1"},
 				},
-				Owner: &osacv1alpha1.VolumeOwner{
-					Type:      osacv1alpha1.VolumeOwnerTypeComputeInstance,
-					Reference: "ci-original",
-				},
-				DiskImage: &osacv1alpha1.DiskImageReference{ID: "img-original"},
+				ComputeInstance: &osacv1alpha1.ComputeInstanceLocalReference{ID: "ci-original"},
+				DiskImage:       &osacv1alpha1.DiskImageReference{ID: "img-original"},
 				Target: &osacv1alpha1.VolumeTarget{
 					DiskKey:        "boot",
 					Namespace:      "vm-ns",
@@ -101,27 +98,41 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 
 	It("rejects changing the owner to a different value", func() {
 		updated := fetch()
-		updated.Spec.Owner = &osacv1alpha1.VolumeOwner{
-			Type:      osacv1alpha1.VolumeOwnerTypeComputeInstance,
-			Reference: "ci-other",
-		}
+		updated.Spec.ComputeInstance = &osacv1alpha1.ComputeInstanceLocalReference{ID: "ci-other"}
 		err := k8sClient.Update(testCtx, updated)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("owner is immutable"))
+		Expect(err.Error()).To(ContainSubstring("computeInstance owner is immutable"))
+	})
+
+	It("rejects adding a second owner arm", func() {
+		updated := fetch()
+		updated.Spec.Cluster = &osacv1alpha1.ClusterLocalReference{ID: "cl-added"}
+		err := k8sClient.Update(testCtx, updated)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("at most one owner"))
+	})
+
+	It("rejects moving between owner kinds", func() {
+		updated := fetch()
+		updated.Spec.ComputeInstance = nil
+		updated.Spec.Cluster = &osacv1alpha1.ClusterLocalReference{ID: "cl-moved"}
+		err := k8sClient.Update(testCtx, updated)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("immutable"))
 	})
 
 	DescribeTable("rejects removing an immutable optional field",
-		func(field string, clear func(spec *osacv1alpha1.VolumeSpec)) {
+		func(message string, clear func(spec *osacv1alpha1.VolumeSpec)) {
 			updated := fetch()
 			clear(&updated.Spec)
 			err := k8sClient.Update(testCtx, updated)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(field + " is immutable"))
+			Expect(err.Error()).To(ContainSubstring(message))
 		},
-		Entry("topology", "topology", func(spec *osacv1alpha1.VolumeSpec) { spec.Topology = nil }),
-		Entry("owner", "owner", func(spec *osacv1alpha1.VolumeSpec) { spec.Owner = nil }),
-		Entry("diskImage", "diskImage", func(spec *osacv1alpha1.VolumeSpec) { spec.DiskImage = nil }),
-		Entry("target", "target", func(spec *osacv1alpha1.VolumeSpec) { spec.Target = nil }),
+		Entry("topology", "topology is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.Topology = nil }),
+		Entry("computeInstance", "computeInstance owner is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.ComputeInstance = nil }),
+		Entry("diskImage", "diskImage is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.DiskImage = nil }),
+		Entry("target", "target is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.Target = nil }),
 	)
 
 	It("rejects adding an owner to an ownerless volume", func() {
@@ -144,13 +155,10 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 		updated := &osacv1alpha1.Volume{}
 		Expect(k8sClient.Get(testCtx,
 			types.NamespacedName{Name: ownerless.Name, Namespace: ownerless.Namespace}, updated)).To(Succeed())
-		updated.Spec.Owner = &osacv1alpha1.VolumeOwner{
-			Type:      osacv1alpha1.VolumeOwnerTypeComputeInstance,
-			Reference: "ci-added",
-		}
+		updated.Spec.ComputeInstance = &osacv1alpha1.ComputeInstanceLocalReference{ID: "ci-added"}
 		err := k8sClient.Update(testCtx, updated)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("owner is immutable"))
+		Expect(err.Error()).To(ContainSubstring("computeInstance owner is immutable"))
 	})
 
 	It("accepts an update that leaves the immutable spec fields unchanged", func() {

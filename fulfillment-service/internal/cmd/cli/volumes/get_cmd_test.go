@@ -97,10 +97,7 @@ var _ = Describe("volumes get", func() {
 			v := publicv1.Volume_builder{
 				Id: "vol-005",
 				Spec: publicv1.VolumeSpec_builder{
-					Owner: publicv1.VolumeOwner_builder{
-						Type:      publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-01a1",
-					}.Build(),
+					ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 				}.Build(),
 			}.Build()
 
@@ -123,9 +120,7 @@ var _ = Describe("volumes get", func() {
 			v := publicv1.Volume_builder{
 				Id: "vol-007",
 				Spec: publicv1.VolumeSpec_builder{
-					Owner: publicv1.VolumeOwner_builder{
-						Type: publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-					}.Build(),
+					ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{}.Build(),
 				}.Build(),
 			}.Build()
 

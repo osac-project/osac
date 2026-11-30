@@ -163,13 +163,10 @@ var _ = Describe("volumes list", func() {
 						Name: "my-volume",
 					}.Build(),
 					Spec: publicv1.VolumeSpec_builder{
-						StorageTier: "gold",
-						SizeGib:     100,
-						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: publicv1.VolumeOwner_builder{
-							Type:      publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-01a1",
-						}.Build(),
+						StorageTier:     "gold",
+						SizeGib:         100,
+						AccessMode:      publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 					}.Build(),
 					Status: publicv1.VolumeStatus_builder{
 						State: publicv1.VolumeState_VOLUME_STATE_AVAILABLE,

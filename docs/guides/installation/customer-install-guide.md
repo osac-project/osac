@@ -99,11 +99,13 @@ The OSAC platform chart is published as an OCI artifact at
 the [OSAC releases page](https://github.com/osac-project/osac/releases) by
 selecting a release with an `osac/v<VERSION>` tag. The repository also lists
 individual component releases, such as `osac-operator`; use the `osac/v` tag
-prefix to identify the umbrella chart. If its release page is not yet
-available, select the matching `osac/v<VERSION>` tag from the
-[OSAC tags page](https://github.com/osac-project/osac/tags), then confirm
-that the chart is available in OCI using `helm show chart` as described in
-[Section 3](#3-osac-component-versions).
+prefix to identify the umbrella chart. In the OSAC `0.4.0` release, the
+umbrella chart and every subchart it bundles share one version, so the
+component releases carry the same version as the umbrella chart. If its
+release page is not yet available, select the matching `osac/v<VERSION>` tag
+from the [OSAC tags page](https://github.com/osac-project/osac/tags), then
+confirm that the chart is available in OCI using `helm show chart` as
+described in [Section 3](#3-osac-component-versions).
 
 An umbrella release's `osac-release/v<VERSION>` tag and matching
 `osac/v<VERSION>` source tag point to the same commit. The source checkout
@@ -244,9 +246,9 @@ To install with provider networking, see
   machine where you run Helm, with your `kubeconfig`, so that machine needs
   `cluster-admin` access to the cluster (see
   [Section 11.1](#111-the-install-preflight-stops-the-installation)).
-- The `osac` CLI matching the selected chart's `fulfillment-service` version,
-  for postinstallation verification, hub registration, and day-2 operations
-  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly component versions
+- The `osac` CLI matching the selected chart version, for postinstallation
+  verification, hub registration, and day-2 operations
+  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly chart versions
   require Git and Go to build the CLI from source. The CLI is not required
   for the Helm installation.
 - `curl` and `jq`, for the private API calls that set up networking (see
@@ -724,13 +726,16 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
 | Keycloak | Not applicable | `26.6.4` |
-| OSAC web console chart | Pinned by the selected umbrella chart | Release-specific |
+| Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.4.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |
 
-The selected `osac` chart pins its subcharts through its `Chart.lock` file.
-Consult the release's dependency inventory for their exact versions. You can
-also inspect the published chart metadata:
+Starting with OSAC `0.4.0`, the `osac` umbrella chart and every subchart it
+bundles share one version in the published release: `0.4.0`. The chart's
+`Chart.lock` pins each subchart, and a later patch release can keep an older
+subchart version, so record the versions that the selected release reports
+instead of assuming they always match the umbrella version. Confirm them in
+the published chart metadata:
 
 ```console
 helm show chart "$OSAC_CHART" --version "$OSAC_RELEASE_VERSION"
@@ -2893,20 +2898,22 @@ oc get route -n <namespace>
 
 ### 8.2 Installing the `osac` CLI
 
-Use the CLI version matching the `fulfillment-service` subchart pinned by
-your selected `osac` chart. Find its version in the dependency inventory
-or chart metadata shown in [Section 3](#3-osac-component-versions), then set
-`FULFILLMENT_SERVICE_VERSION` to that value below. Component versions are
-independent of `OSAC_RELEASE_VERSION`:
+The `osac` CLI version must match the `fulfillment-service` subchart. In
+the `0.4.0` release every bundled subchart, including `fulfillment-service`,
+uses the same version as the umbrella chart (see
+[Section 3](#3-osac-component-versions)), so set
+`FULFILLMENT_SERVICE_VERSION` to `OSAC_RELEASE_VERSION`. If `helm show chart`
+reports a different `fulfillment-service` version for a later patch release,
+use that value instead:
 
 ```console
-export FULFILLMENT_SERVICE_VERSION="<fulfillment_service_version>"
+export FULFILLMENT_SERVICE_VERSION="$OSAC_RELEASE_VERSION"
 ```
 
-**Stable component version**
+**Stable chart version**
 
-For a stable `fulfillment-service` version, download its published CLI
-binary from the monorepo release. The following example is for Linux
+For a stable chart version, download the `fulfillment-service` CLI binary
+from the matching monorepo release. The following example is for Linux
 x86_64:
 
 ```console
@@ -2915,7 +2922,7 @@ curl --fail --location --show-error -o osac "https://github.com/osac-project/osa
   sudo mv osac /usr/local/bin/
 ```
 
-**Nightly component version**
+**Nightly chart version**
 
 Nightly builds publish charts and images, but no CLI binary release assets.
 If `FULFILLMENT_SERVICE_VERSION` contains `-nightly.`, build the CLI from

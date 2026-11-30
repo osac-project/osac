@@ -217,7 +217,8 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
-    resource(docs, "Namespace", "host-inventory")
+    bmh_namespace = resource(docs, "Namespace", "host-inventory")
+    assert bmh_namespace["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
     bmc_verbs = {verb for rule in bmc_role["rules"] for verb in rule.get("verbs", [])}
     assert not {"list", "watch"}.intersection(bmc_verbs)
 
@@ -351,7 +352,8 @@ def check_bmf_bcm() -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
-    resource(docs, "Namespace", "host-inventory")
+    bmh_namespace = resource(docs, "Namespace", "host-inventory")
+    assert bmh_namespace["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
     certs = resource(docs, "Secret", "osac-bcm-certs")
     assert "TEST-BCM-CERT" in str(certs)
     assert "TEST-BCM-KEY" in str(certs)

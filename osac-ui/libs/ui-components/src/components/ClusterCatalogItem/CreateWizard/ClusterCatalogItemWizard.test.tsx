@@ -371,6 +371,21 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
   });
 
+  it('resolves visible dependencies without scanning the full catalog', async () => {
+    const onList = vi.fn(() => ({ items: [METRICS], size: 1, total: 1000 }));
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [CORE, METRICS]);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    const metrics = await screen.findByRole('checkbox', { name: 'Metrics' });
+    await waitFor(() => expect(metrics).toBeEnabled());
+    await user.click(metrics);
+    expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    expect(onList).toHaveBeenCalledOnce();
+  });
+
   it('distinguishes loading from an empty eligible catalog', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -463,7 +478,7 @@ describe('ClusterCatalogItemWizard', () => {
       {
         onAddOnOperatorList: () => {
           attempts += 1;
-          if (attempts <= 2) {
+          if (attempts === 1) {
             throw new ConnectError('lookup unavailable', Code.Unavailable);
           }
           return { items: [CORE], size: 1, total: 1 };

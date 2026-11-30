@@ -1,7 +1,8 @@
 import { Alert, Button, Content, Stack, StackItem, Title } from '@patternfly/react-core';
 
-import { AddOnOperators, type ClusterCatalogItem } from '@osac/types';
+import { type AddOnOperator, AddOnOperators, type ClusterCatalogItem } from '@osac/types';
 
+import { cel } from '../../api/cel';
 import { useListAllResources } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
@@ -12,11 +13,13 @@ import { catalogFieldPolicyBehavior } from '../catalog/catalogFieldPolicyDisplay
 interface CatalogAddOnOperatorSummaryProps {
   item: ClusterCatalogItem;
   showHeading?: boolean;
+  resolveMetadata?: boolean;
 }
 
 const CatalogAddOnOperatorSummary = ({
   item,
   showHeading = false,
+  resolveMetadata = false,
 }: CatalogAddOnOperatorSummaryProps) => {
   const { t } = useTranslation();
   const policy = item.fields?.addOnOperators;
@@ -26,8 +29,12 @@ const CatalogAddOnOperatorSummary = ({
       : policy?.behavior.case === 'editable'
         ? (policy.behavior.value.defaultValue?.items ?? [])
         : [];
-  const { data, isPending, error, refetch } = useListAllResources(AddOnOperators, undefined, {
-    enabled: references.length > 0,
+  const ids = references.map((reference) => reference.id).filter(Boolean);
+  const filter = ids.length
+    ? cel<AddOnOperator>((builder) => builder.field('id').isIn(ids))
+    : undefined;
+  const { data, isPending, error, refetch } = useListAllResources(AddOnOperators, filter, {
+    enabled: resolveMetadata && ids.length > 0,
   });
   const operators = data?.items ?? [];
 
@@ -59,7 +66,7 @@ const CatalogAddOnOperatorSummary = ({
           <Content component="p">{t('No operators configured')}</Content>
         )}
       </StackItem>
-      {references.length && isPending && !error ? (
+      {resolveMetadata && ids.length && isPending && !error ? (
         <StackItem role="status">{t('Loading operator details…')}</StackItem>
       ) : null}
       {error ? (

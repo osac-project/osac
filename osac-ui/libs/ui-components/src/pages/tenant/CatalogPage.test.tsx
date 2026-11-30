@@ -467,7 +467,7 @@ describe('CatalogPage', () => {
     );
 
     const table = await screen.findByRole('grid', { name: 'Catalog items' });
-    expect(await within(table).findByText('GPU operator')).toBeInTheDocument();
+    expect(await within(table).findByText('gpu-stored')).toBeInTheDocument();
     const rows = within(table).getAllByRole('row');
     expect(rows[1]).toHaveTextContent('Locked');
     expect(rows[2]).toHaveTextContent('No operators configured');

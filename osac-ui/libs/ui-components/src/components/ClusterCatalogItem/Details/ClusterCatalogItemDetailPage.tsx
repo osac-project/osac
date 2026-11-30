@@ -61,7 +61,7 @@ export const ClusterCatalogItemDetailPage = () => {
                     <ClusterCatalogItemConfiguration item={item} />
                   </StackItem>
                   <StackItem>
-                    <CatalogAddOnOperatorSummary item={item} showHeading />
+                    <CatalogAddOnOperatorSummary item={item} showHeading resolveMetadata />
                   </StackItem>
                 </Stack>
               }

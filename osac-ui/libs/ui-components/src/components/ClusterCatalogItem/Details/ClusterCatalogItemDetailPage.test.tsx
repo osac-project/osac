@@ -4,7 +4,11 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AddOnOperatorSchema, ClusterCatalogItemSchema } from '@osac/types';
+import {
+  AddOnOperatorSchema,
+  type AddOnOperatorsListRequest,
+  ClusterCatalogItemSchema,
+} from '@osac/types';
 
 import ClusterCatalogItemDetailPage from './ClusterCatalogItemDetailPage';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -35,7 +39,7 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(screen.queryByRole('heading', { name: 'Storage' })).not.toBeInTheDocument();
   });
 
-  it('previews editable defaults from a later metadata page and falls back to stored references', async () => {
+  it('resolves only referenced operator metadata and falls back to stored names', async () => {
     const item = create(ClusterCatalogItemSchema, {
       id: 'catalog-cluster',
       metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
@@ -55,10 +59,14 @@ describe('ClusterCatalogItemDetailPage', () => {
         },
       },
     });
-    const addOnOperators = Array.from({ length: 100 }, (_, index) =>
-      create(AddOnOperatorSchema, { id: `filler-${index}`, title: `Filler ${index}` }),
-    );
-    addOnOperators.push(create(AddOnOperatorSchema, { id: 'later', title: 'Later operator' }));
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      expect(request.filter).toContain('this.id in ["later", "unavailable"]');
+      return {
+        items: [create(AddOnOperatorSchema, { id: 'later', title: 'Later operator' })],
+        size: 1,
+        total: 1,
+      };
+    });
 
     renderWithProviders(
       <Routes>
@@ -66,8 +74,9 @@ describe('ClusterCatalogItemDetailPage', () => {
       </Routes>,
       {
         routerEntries: ['/catalog/clusters/catalog-cluster'],
-        apiFixtures: { clusterCatalogItems: [item], addOnOperators },
+        apiFixtures: { clusterCatalogItems: [item] },
         session: { role: 'tenant-user' },
+        transportOverrides: { onAddOnOperatorList: onList },
       },
     );
 
@@ -75,6 +84,7 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(screen.getByText('stored-name')).toBeInTheDocument();
     expect(screen.getByText('Editable')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(onList).toHaveBeenCalledOnce();
   });
 
   it('retains stored operator names during a metadata error and retries the read', async () => {

@@ -785,10 +785,13 @@ export const createMockConnectTransport = (
           }
           const match = req.filter?.match(/\.contains\(("(?:[^"\\]|\\.)*")\)/);
           const search = match ? (JSON.parse(match[1]) as string).toLowerCase() : '';
+          const idMatch = req.filter?.match(/this\.id in \[([^\]]*)\]/);
+          const ids = idMatch ? (JSON.parse(`[${idMatch[1]}]`) as string[]) : undefined;
           const matching = addOnOperators.filter(
             (operator) =>
-              operator.title.toLowerCase().includes(search) ||
-              operator.metadata?.name.toLowerCase().includes(search),
+              (!ids || ids.includes(operator.id)) &&
+              (operator.title.toLowerCase().includes(search) ||
+                operator.metadata?.name.toLowerCase().includes(search)),
           );
           const items = matching.slice(
             req.offset ?? 0,

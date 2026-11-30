@@ -17,7 +17,8 @@ import { useField } from 'formik';
 import { type AddOnOperator, AddOnOperators } from '@osac/types';
 
 import { cel } from '../../api/cel';
-import { useListAllResources, useListResource } from '../../api/use-resource';
+import { useListResource } from '../../api/use-resource';
+import { useOperatorSelectionMetadata } from '../../api/v1/add-on-operators';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -56,19 +57,27 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
   });
-  const allQuery = useListAllResources(AddOnOperators);
-  const operators = allQuery.data?.items ?? [];
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);
+  const pageItems = pageQuery.data?.items ?? [];
+  const metadataQuery = useOperatorSelectionMetadata(
+    pageItems,
+    selectedIds,
+    !pageQuery.isFetching && !pageQuery.error,
+  );
+  const operators = metadataQuery.data ?? pageItems;
+  const metadataPending = metadataQuery.isPending;
   const requiredIds = requiredDependencyIds(operators, selectedIds);
   const disabledReasons = Object.fromEntries(
-    (pageQuery.data?.items ?? []).map((operator) => [
+    pageItems.map((operator) => [
       operator.id,
-      operatorDisabledReason(operators, selectedIds, operator.id, version, t),
+      metadataPending
+        ? t('Loading operator details…')
+        : operatorDisabledReason(operators, selectedIds, operator.id, version, t),
     ]),
   );
-  const error = pageQuery.error || allQuery.error;
-  const loading = pageQuery.isPending || allQuery.isPending;
+  const error = pageQuery.error || metadataQuery.error;
+  const loading = pageQuery.isFetching;
   const total = pageQuery.data?.total ?? 0;
 
   const toggle = (id: string) => {
@@ -115,7 +124,8 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 const displayName = operator
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
-                const required = requiredIds.has(reference.id);
+                const required =
+                  metadataPending || Boolean(metadataQuery.error) || requiredIds.has(reference.id);
                 return (
                   <Label
                     key={reference.id || reference.name}
@@ -161,7 +171,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 isInline
                 onClick={() => {
                   void pageQuery.refetch();
-                  void allQuery.refetch();
+                  void metadataQuery.refetch();
                 }}
               >
                 {t('Retry')}
@@ -176,8 +186,9 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </StackItem>
         ) : (
           <StackItem>
+            {metadataPending ? <span role="status">{t('Loading operator details…')}</span> : null}
             <AddOnOperatorPicker
-              operators={pageQuery.data?.items ?? []}
+              operators={pageItems}
               selectedIds={selectedIds}
               requiredDependencyIds={requiredIds}
               disabledReasons={disabledReasons}

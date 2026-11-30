@@ -1308,6 +1308,47 @@ printf 'new Kind credentials and unrelated context\\n'
         if self.log.exists():
             self.assertNotIn("create -f -", self.log.read_text())
 
+    def test_system_project_fixture_pins_the_selected_kind_context(self):
+        ambient = self.directory / "ambient.kubeconfig"
+        ambient.write_text("current-context: other-cluster\n")
+        kind_config = self.directory / "kind.kubeconfig"
+        kind_config.write_text("current-context: unrelated-kind-context\n")
+        self.write_command("kubectl", """
+printf 'kubectl %s\n' "$*" >> "$MOCK_LOG"
+case "$*" in
+  *'config view'*) echo 'current-context: kind-fixture' ;;
+  *'create -f -'*) cat >/dev/null; echo 'fixture-secret' ;;
+esac
+""")
+        self.write_command("helm", """
+if [[ "$*" == 'version --short' ]]; then echo v3.19.0; exit 0; fi
+printf 'helm %s\n' "$*" >> "$MOCK_LOG"
+""")
+        self.write_command("ginkgo", """
+printf 'ginkgo kubeconfig %s\n' "$KUBECONFIG" >> "$MOCK_LOG"
+printf 'ginkgo current %s\n' "$(cat "$KUBECONFIG")" >> "$MOCK_LOG"
+""")
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-C", str(INSTALLER), "test",
+             "PLATFORM=kind", "PROFILE=dev", "NS=osac", "SUITE=fulfillment",
+             "MAKE=true", "MAKE_COMMAND=true", "FULFILLMENT_SYSTEM_PROJECT_TEST=true",
+             "FULFILLMENT_IT_REPORT_DIR=", "JUNIT_REPORT_DIR=", "KIND_CLUSTER_NAME=fixture",
+             f"KUBECONFIG={ambient}", f"KIND_KUBECONFIG={kind_config}"],
+            env=self.env, text=True, capture_output=True, timeout=15,
+        )
+        self.assert_success(result)
+        commands = self.commands()
+        target = f"kubectl --kubeconfig {kind_config} --context kind-fixture"
+        apply = next(command for command in commands if "apply --server-side" in command)
+        self.assertTrue(apply.startswith(f"{target} apply "), apply)
+        self.assertIn(f"{target} config view --raw --minify --flatten", commands)
+        self.assertIn("ginkgo current current-context: kind-fixture", commands)
+        used_config = next(command.removeprefix("ginkgo kubeconfig ") for command in commands
+                           if command.startswith("ginkgo kubeconfig "))
+        self.assertNotEqual(Path(used_config), ambient)
+        self.assertFalse(Path(used_config).exists())
+        self.assertEqual(kind_config.read_text(), "current-context: unrelated-kind-context\n")
+
     def prepare_helm_dependencies(self):
         installer = self.directory / "installer"
         infra = installer / "charts/osac-infra"

@@ -376,6 +376,8 @@ func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
 		return errors.New("system project provisioning fixture is missing its client-secret key")
 	}
 	clientID := uuid.New()
+	// Keycloak may create the client even if the response fails.
+	t.systemProjectClientID = clientID
 	code, _, err := t.KeycloakAdminRequest(ctx, http.MethodPost, "/clients", map[string]any{
 		"id": clientID, "clientId": auth.SystemProjectProvisionerClientID, "secret": secret,
 		"enabled": true, "protocol": "openid-connect", "clientAuthenticatorType": "client-secret",
@@ -390,7 +392,6 @@ func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
 	if code != http.StatusCreated {
 		return fmt.Errorf("create system project provisioner in Keycloak: HTTP %d", code)
 	}
-	t.systemProjectClientID = clientID
 	store, err := auth.NewMemoryTokenStore().SetLogger(t.logger).Build()
 	if err != nil {
 		return err

@@ -1305,10 +1305,14 @@ ifeq ($(SYSTEM_PROJECT_FIXTURE),true)
 # must leave credential creation and cleanup unevaluated.
 	set -eu; \
 	test "$(PLATFORM)" = kind; \
+	project_kubeconfig=; \
 	project_secret="$$(python3 -c 'import json, secrets; print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"generateName": "osac-it-system-project-", "annotations": {"osac.openshift.io/tenant": "system"}}, "stringData": {"client-secret": secrets.token_hex(32)}}))' \
 		| kubectl $(KIND_KUBECTL_TARGET) -n "$(NS)" create -f - -o jsonpath='{.metadata.name}')"; \
 	cleanup_project_fixture() { \
 		test_status=$$?; \
+		if [ -n "$$project_kubeconfig" ]; then \
+			rm -f -- "$$project_kubeconfig" || test_status=1; \
+		fi; \
 		if helm upgrade osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 			$(INSTALL_HELM_TARGET) --namespace "$(NS)" --reuse-values \
 			--set service.systemProjectProvisioning.enabled=false --set-string service.systemProjectProvisioning.secretName= \
@@ -1323,9 +1327,11 @@ ifeq ($(SYSTEM_PROJECT_FIXTURE),true)
 	trap cleanup_project_fixture EXIT; \
 	$(MAKE_COMMAND) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES) --set service.systemProjectProvisioning.enabled=true --set-string service.systemProjectProvisioning.secretName=$$project_secret"; \
-	kubectl apply --server-side --field-manager=helm --force-conflicts \
+	kubectl $(KIND_KUBECTL_TARGET) apply --server-side --field-manager=helm --force-conflicts \
 		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml; \
-	(cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" \
+	project_kubeconfig="$$(mktemp)"; \
+	kubectl $(KIND_KUBECTL_TARGET) config view --raw --minify --flatten >"$$project_kubeconfig"; \
+	(cd ../fulfillment-service && KUBECONFIG="$$project_kubeconfig" KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" \
 		IT_SYSTEM_PROJECT_PROVISIONER_SECRET="$$project_secret" IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE="$(NS)" \
 		ginkgo run $(FULFILLMENT_SERVICE_ONLY_ARGS))
 else

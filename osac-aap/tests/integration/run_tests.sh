@@ -20,6 +20,10 @@ export POD_UID="00000000-0000-0000-0000-000000000000"
 # provides one. This is test-only data and is never used outside the suite.
 export OSAC_CLUSTER_UPGRADE_PULL_SECRET="${OSAC_CLUSTER_UPGRADE_PULL_SECRET:-$(printf '{"auths":{"quay.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$(openssl rand -hex 8)" "$(openssl rand -hex 8)" | base64)")}"
 
+# Test-only installer overrides are enabled in this local integration process.
+# Production AAP launches cannot select an arbitrary role/task through extra vars.
+export OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES=true
+
 # Suppress inventory parsing warnings
 export ANSIBLE_INVENTORY_UNPARSED_WARNING=False
 export ANSIBLE_LOCALHOST_WARNING=False
@@ -86,11 +90,13 @@ ROLE_TESTS=(
 
 ROLE_SCENARIO_TESTS=(
   "cluster_working_namespace:test_not_found"
+  "compute_instance_create:missing_target_namespace"
   "cluster_working_namespace:test_predefined"
   "cluster_working_namespace:test_found"
   "caas_core_lifecycle:install"
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
+  "compute_instance_create:user_data_sources"
   "compute_instance_create:volume_id_validation"
   "compute_instance_create:volume_id_annotations"
   "compute_instance_create:storage_tier_mapping"
@@ -192,7 +198,11 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
     if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
-    run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    if [ "$entry" = "compute_instance_create:user_data_sources" ]; then
+      "${ANSIBLE_PYTHON_INTERPRETER}" targets/compute_instance_create/files/user_data_api.py
+    else
+      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    fi
   ); then
     echo "  ✓ Passed"
     PASSED+=("$role:$scenario")
@@ -209,7 +219,9 @@ echo ""
 
 OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/ocp_virt_vm/tests/test.yml"
 
-for scenario in test_windows_userdata_sysprep test_windows_no_userdata test_linux_userdata_cloudinit; do
+for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
+    test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")
@@ -259,6 +271,18 @@ for scenario in test_empty test_populated test_no_items_key test_disabled test_n
 done
 echo "=== Running Storage Provider Dispatcher Unit Tests ==="
 echo ""
+
+# Verify that CSI namespace configuration is read from the AAP process environment.
+CSI_NAMESPACE_DEFAULTS_TEST="targets/storage_provider_csi_namespace_defaults/tasks/baseline.yml"
+if NETAPP_CSI_OPERATOR_NAMESPACE=trident-integration-test \
+  VAST_CSI_OPERATOR_NAMESPACE=vast-integration-test \
+  run_ansible_playbook "${CSI_NAMESPACE_DEFAULTS_TEST}"; then
+  echo "  ✓ CSI operator namespace environment overrides passed"
+  PASSED+=("storage_provider_namespace_defaults")
+else
+  echo "  ✗ CSI operator namespace environment overrides failed"
+  FAILED+=("storage_provider_namespace_defaults")
+fi
 
 # Validation-only tests for the storage_provider role's dispatcher logic -- no kind cluster
 # or mock VMS server required, so these run unconditionally (not gated behind

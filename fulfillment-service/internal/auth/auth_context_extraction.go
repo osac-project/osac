@@ -18,11 +18,12 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
 
 // ExtractAuthContext extracts an AuthContext from the validated JWT token.
-// This preserves all identity claims needed for OPA policy evaluation.
+// This preserves the claims needed for Role assignment.
 // This function is used by both GrpcAuthzInterceptor (for actual operations) and
 // SelfSubjectAccessReviews.Create (for hypothetical permission checks) to ensure
 // consistent identity extraction.
@@ -45,6 +46,12 @@ func ExtractAuthContext(token *jwt.Token) (*AuthContext, error) {
 		authContext.Groups = claimAsAnySlice(claims, "groups")
 	} else {
 		authContext.AuthMethod = "jwt"
+		authContext.Issuer, _ = claims["iss"].(string)
+		authContext.AuthorizedParty, _ = claims["azp"].(string)
+		authContext.ClientID, _ = claims["client_id"].(string)
+		if audiences, err := claims.GetAudience(); err == nil {
+			authContext.Audiences = audiences
+		}
 
 		username, _ := claims["preferred_username"].(string)
 		if username == "" {
@@ -68,8 +75,6 @@ func ExtractAuthContext(token *jwt.Token) (*AuthContext, error) {
 		if authContext.Organization == nil && tenant != "" {
 			authContext.Organization = []any{tenant}
 		}
-
-		authContext.Organizations = claimAsAnySlice(claims, "organizations")
 
 		if realmAccess, ok := claims["realm_access"].(map[string]any); ok {
 			authContext.RealmAccess = realmAccess

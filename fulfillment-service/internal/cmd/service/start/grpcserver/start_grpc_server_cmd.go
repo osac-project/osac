@@ -37,11 +37,13 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"k8s.io/klog/v2"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -151,6 +153,13 @@ func Cmd() *cobra.Command {
 		grpcAuthnTrustedTokenIssuersFlagHelp,
 	)
 	flags.StringVar(
+		&runner.args.aapSecretReaderIssuer,
+		"aap-secret-reader-issuer",
+		"",
+		"Trusted OIDC issuer for the AAP Secret reader grant. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, the grant requires an explicit selection.",
+	)
+	flags.StringVar(
 		&runner.args.tenancyLogic,
 		"tenancy-logic",
 		"default",
@@ -229,6 +238,7 @@ type runnerContext struct {
 		authType                 string
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
+		aapSecretReaderIssuer    string
 		tenancyLogic             string
 		tokenSignerCrt           string
 		tokenSignerKey           string
@@ -250,6 +260,12 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err := c.args.services.Validate(); err != nil {
 		return fmt.Errorf("invalid service flags: %w", err)
 	}
+	aapSecretReaderIssuer, err := auth.ResolveAAPSecretReaderIssuer(
+		c.args.trustedTokenIssuers, c.args.aapSecretReaderIssuer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to resolve AAP Secret reader issuer: %w", err)
+	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
@@ -258,7 +274,14 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
 		ExcludedIPv4CIDRs:   excludedIPv4CIDRs,
 		BareMetalEnabled:    c.args.services.BMaaS,
+		QuotaEnabled:        c.args.services.Quota,
 	}
+
+	// Publish the installation's networking settings before building any server. The quota
+	// check and the usage counters both derive their uncreated-kinds list from them, and the
+	// first server built freezes that list: publishing later would leave servers built
+	// earlier charging for resources this install never creates.
+	servers.SetInstallationNetworkingSettings(&networkingSettings)
 
 	// Get the context and create a cancellable version:
 	ctx, cancel := context.WithCancel(cmd.Context())
@@ -267,6 +290,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.logger = logging.LoggerFromContext(ctx)
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Configure the Kubernetes libraries to use the logger:
@@ -505,26 +529,44 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create default tenancy logic: %w", err)
 	}
 
+	// Prepare the transactions manager:
+	c.logger.InfoContext(ctx, "Creating transactions manager")
+	txManager, err := database.NewTxManager().
+		SetLogger(c.logger).
+		SetPool(dbPool).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create transactions manager: %w", err)
+	}
+
+	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+	if err != nil {
+		return fmt.Errorf("failed to create permission catalog: %w", err)
+	}
+
 	// Create the authorization evaluator:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
+		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
+		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create authorization evaluator: %w", err)
 	}
 
 	// Prepare the authorization interceptor:
-	c.logger.InfoContext(ctx, "Creating Rego authorization interceptor")
+	c.logger.InfoContext(ctx, "Creating authorization interceptor")
 	authzInterceptor, err := auth.NewGrpcAuthzInterceptor().
 		SetLogger(c.logger).
 		AddAnonymousMethodRegex(anonymousMethodsRegex).
 		SetMetadataFetcher(metadataFetcher).
 		SetProjectMembershipMetadataFetcher(pmMetadataFetcher).
 		SetEvaluator(evaluator).
+		SetStreamTxManager(txManager).
 		Build()
 	if err != nil {
-		return fmt.Errorf("failed to create Rego authorization interceptor: %w", err)
+		return fmt.Errorf("failed to create authorization interceptor: %w", err)
 	}
 
 	// Create the private attribution logic:
@@ -567,6 +609,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create JIT provisioning interceptor: %w", err)
 	}
 
+	// Resolve the billing provider once; this makes no provider call. It is resolved before the
+	// interceptor chain so that billing availability can be reported ahead of request validation:
+	billingProvider := newBillingProvider(os.Getenv, os.ReadFile, c.logger)
+
 	// Prepare the reference validation interceptor:
 	c.logger.InfoContext(ctx, "Creating reference validation interceptor")
 	referenceValidator, err := newReferenceValidator(c.logger, tenancyLogic, metricsRegisterer)
@@ -574,15 +620,26 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return err
 	}
 
-	// Prepare the transactions manager:
-	c.logger.InfoContext(ctx, "Creating transactions manager")
-	txManager, err := database.NewTxManager().
+	// Create the collector that reports the depth of the quota outbox. It counts on the pool
+	// the process already has, at scrape time, so a stuck outbox is visible in the metrics
+	// before the publisher exists:
+	c.logger.InfoContext(ctx, "Creating quota outbox collector")
+	_, err = metrics.NewQuotaOutboxCollector().
 		SetLogger(c.logger).
 		SetPool(dbPool).
+		SetRegisterer(metricsRegisterer).
 		Build()
 	if err != nil {
-		return fmt.Errorf("failed to create transactions manager: %w", err)
+		return fmt.Errorf("failed to create quota outbox collector: %w", err)
 	}
+
+	// Fail provider-dependent billing methods with the stable availability error before reference
+	// resolution. A disabled deployment must report BILLING_NOT_CONFIGURED even when the request names
+	// an account that cannot be resolved.
+	billingAvailabilityInterceptor := servers.NewBillingAvailabilityInterceptor(
+		billingProvider,
+		billingAssignmentMethods()...,
+	)
 
 	// Prepare the panic interceptor:
 	c.logger.InfoContext(ctx, "Creating panic interceptor")
@@ -649,6 +706,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			authnInterceptor.UnaryServer,
 			authzInterceptor.UnaryServer,
 			jitProvisioningInterceptor.UnaryServer,
+			billingAvailabilityInterceptor,
 			referenceValidator.UnaryServer,
 		),
 		grpc.ChainStreamInterceptor(
@@ -697,11 +755,8 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create public attribution logic: %w", err)
 	}
 
-	// Resolve the billing provider once; this makes no provider call:
-	billingProvider := newBillingProvider(os.Getenv, os.ReadFile, c.logger)
-
-	// Create the billing provider statuses servers:
-	c.logger.InfoContext(ctx, "Creating billing provider statuses servers")
+	// Create the private billing provider statuses server:
+	c.logger.InfoContext(ctx, "Creating private billing provider statuses server")
 	privateBillingProviderStatusesServer, err := servers.NewPrivateBillingProviderStatusesServer().
 		SetLogger(c.logger).
 		SetProvider(billingProvider).
@@ -709,19 +764,44 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to create private billing provider statuses server: %w", err)
 	}
-	billingProviderStatusesServer, err := servers.NewBillingProviderStatusesServer().
-		SetLogger(c.logger).
-		SetDelegate(privateBillingProviderStatusesServer).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create public billing provider statuses server: %w", err)
-	}
-	// The public and private services share the same private server so that they report the same last successful
-	// check.
-	// filterable-resource-exempt: singleton status read, no List RPC or CEL filter field
-	publicv1.RegisterBillingProviderStatusesServer(grpcServer, billingProviderStatusesServer)
 	// filterable-resource-exempt: singleton status read, no List RPC or CEL filter field
 	privatev1.RegisterBillingProviderStatusesServer(grpcServer, privateBillingProviderStatusesServer)
+
+	if err := registerBillingResourceServers(ctx, grpcServer, c.logger, billingProvider); err != nil {
+		return err
+	}
+	// Create the catalog pricing inputs servers:
+	c.logger.InfoContext(ctx, "Creating catalog pricing inputs servers")
+	privateCatalogPricingInputsServer, err := servers.NewPrivateCatalogPricingInputsServer().
+		SetLogger(c.logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private catalog pricing inputs server: %w", err)
+	}
+	// filterable-resource-exempt: derived aggregation over two existing catalog-item DAOs; the List RPC does have a
+	// CEL filter field, but it's evaluated in-memory against the aggregated rows (see
+	// filterCatalogPricingInputs in private_catalog_pricing_inputs_server.go), not through a DAO-backed
+	// GenericServer.List(), so it doesn't fit RegisterResourceServers's shared code path.
+	privatev1.RegisterCatalogPricingInputsServer(grpcServer, privateCatalogPricingInputsServer)
+
+	// Create the provider rate card items servers
+	c.logger.InfoContext(ctx, "Creating provider rate card items servers")
+	privateProviderRateCardItemsServer, err := servers.NewPrivateProviderRateCardItemsServer().
+		SetLogger(c.logger).
+		SetProvider(billingProvider).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private provider rate card items server: %w", err)
+	}
+	// filterable-resource-exempt: derived, provider-computed rows, not DB-backed; the List RPC does have a CEL
+	// filter field, but it's evaluated in-memory against the normalized rows (see filterProviderRateCardItems in
+	// private_provider_rate_card_items_server.go), not through a DAO-backed GenericServer.List(), so it doesn't
+	// fit RegisterResourceServers's shared code path.
+	privatev1.RegisterProviderRateCardItemsServer(grpcServer, privateProviderRateCardItemsServer)
 
 	// Create the capabilities servers:
 	c.logger.InfoContext(ctx, "Creating capabilities servers")
@@ -773,19 +853,34 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	tierResolver := newDAOTierResolver(storageTiersDAO, storageBackendsDAO)
 
+	// Create the worker that writes default-limit warnings. It runs with enforcement on or off.
+	c.logger.InfoContext(ctx, "Creating quota default limit scanner")
+	quotaDefaultLimitScanner, err := servers.NewQuotaDefaultLimitScanner().
+		SetLogger(c.logger).
+		SetTxManager(txManager).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create quota default limit scanner: %w", err)
+	}
+	shutdown.AddFunction("quota default limit scanner", 0, func(context.Context) error {
+		return quotaDefaultLimitScanner.Close()
+	})
+
 	// Register all filterable resources' public and private servers:
 	resourceServers, err := RegisterResourceServers(ctx, grpcServer, ResourceServerDeps{
-		Logger:                  c.logger,
-		PrivateAttributionLogic: privateAttributionLogic,
-		PublicAttributionLogic:  publicAttributionLogic,
-		TenancyLogic:            tenancyLogic,
-		MetricsRegisterer:       metricsRegisterer,
-		HubScheme:               hubScheme,
-		SecretStore:             secretStore,
-		TierResolver:            tierResolver,
-		PrivateUsersServer:      privateUsersServer,
-		Services:                c.args.services,
-		NetworkingSettings:      networkingSettings,
+		Logger:                   c.logger,
+		PrivateAttributionLogic:  privateAttributionLogic,
+		PublicAttributionLogic:   publicAttributionLogic,
+		TenancyLogic:             tenancyLogic,
+		MetricsRegisterer:        metricsRegisterer,
+		HubScheme:                hubScheme,
+		SecretStore:              secretStore,
+		TierResolver:             tierResolver,
+		PrivateUsersServer:       privateUsersServer,
+		PermissionCatalog:        permissionCatalog,
+		Services:                 c.args.services,
+		NetworkingSettings:       networkingSettings,
+		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,
 	})
 	if err != nil {
 		return err
@@ -977,10 +1072,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	return shutdown.Wait()
 }
 
-// anonymousMethodsRegex is regular expression for the methods that are considered public, including the capabilities,
-// JWKS, and health methods. These will skip authentication and authorization. gRPC reflection requires a valid JWT
-// and is authorized separately in authz.rego.
-const anonymousMethodsRegex = `^/(osac\.public\.v1\.(Capabilities/|JsonWebKeySet/)|grpc\.health\.).*$`
+var anonymousMethodsRegex = catalog.AnonymousMethodRegex()
 
 const shortHelp = `Starts the gRPC server`
 
@@ -990,7 +1082,7 @@ Starts the gRPC server.
 
 const grpcAuthnTypeFlagHelp = `
 _TYPE_ - **Deprecated and ignored.** The service now always uses
-the built-in JWKS authentication and Rego authorization. This flag
+the built-in JWKS authentication and Role authorization. This flag
 is accepted for backward compatibility but has no effect.
  auth service.`
 

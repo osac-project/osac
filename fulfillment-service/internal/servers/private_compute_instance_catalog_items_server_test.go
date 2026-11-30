@@ -941,6 +941,118 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Entry("accepts Windows XML on update", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, false, "<unattend/>", true, false),
 		)
 
+		DescribeTable("validates catalog user-data Secret types on Create and Update", func(
+			imageMode string, family privatev1.GuestOSFamily, sourceLocked bool, secretType privatev1.SecretType, invalid bool,
+		) {
+			var imagePolicy *privatev1.DiskImageReferenceFieldPolicy
+			if imageMode != "omitted" {
+				image, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Metadata: privatev1.Metadata_builder{Name: "secret-policy-image", Tenant: testTenant}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle: privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, GuestOsFamily: family,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				ref := privatev1.DiskImageReference_builder{Id: image.GetObject().GetId()}.Build()
+				imagePolicy = privatev1.DiskImageReferenceFieldPolicy_builder{Locked: ref}.Build()
+				if imageMode == "editable" {
+					imagePolicy = privatev1.DiskImageReferenceFieldPolicy_builder{
+						Editable: privatev1.EditableDiskImageReferenceField_builder{DefaultValue: ref}.Build(),
+					}.Build()
+				}
+			}
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{Name: "catalog-userdata", Tenant: testTenant}.Build(),
+				Type:     secretType, Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			for _, operation := range []string{"create", "update-source", "update-image"} {
+				if operation == "update-image" && imageMode != "locked" {
+					continue
+				}
+				By("saving the policy with " + operation)
+				source := privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{
+					Name: secret.GetObject().GetMetadata().GetName(),
+				}.Build()}.Build()
+				sourcePolicy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
+				if !sourceLocked {
+					sourcePolicy = privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build(),
+					}.Build()
+				}
+				fields := privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: cloneMessage(imagePolicy), UserDataSource: sourcePolicy,
+				}.Build()
+				item := privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "secret-policy-" + operation, Tenant: testTenant}.Build(),
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+				}.Build()
+				var saved *privatev1.ComputeInstanceCatalogItem
+				if operation != "create" {
+					// Keep the other field in storage to check the merged item for either mask.
+					mask := "fields.user_data_source"
+					initial := privatev1.ComputeInstanceCatalogItemFields_builder{DiskImage: cloneMessage(imagePolicy)}.Build()
+					if operation == "update-image" {
+						initial = privatev1.ComputeInstanceCatalogItemFields_builder{UserDataSource: cloneMessage(sourcePolicy)}.Build()
+						mask = "fields.disk_image"
+					}
+					item.SetFields(initial)
+					created, createErr := server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: item}.Build())
+					Expect(createErr).NotTo(HaveOccurred())
+					before := proto.Clone(created.GetObject()).(*privatev1.ComputeInstanceCatalogItem)
+					item.SetId(before.GetId())
+					item.SetFields(fields)
+					if operation == "update-image" {
+						fields.ClearUserDataSource()
+					} else {
+						fields.ClearDiskImage()
+					}
+					response, updateErr := server.Update(ctx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+						Object: item, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{mask}},
+					}.Build())
+					err, saved = updateErr, response.GetObject()
+					if invalid {
+						stored, getErr := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: before.GetId()}.Build())
+						Expect(getErr).NotTo(HaveOccurred())
+						Expect(proto.Equal(stored.GetObject(), before)).To(BeTrue())
+					}
+				} else {
+					item.SetFields(fields)
+					response, createErr := server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: item}.Build())
+					err, saved = createErr, response.GetObject()
+				}
+				if invalid {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("fields.user_data_source.secret"))
+					continue
+				}
+				Expect(err).NotTo(HaveOccurred())
+				stored, getErr := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: saved.GetId()}.Build())
+				Expect(getErr).NotTo(HaveOccurred())
+				storedSource := stored.GetObject().GetFields().GetUserDataSource().GetLocked()
+				if !sourceLocked {
+					storedSource = stored.GetObject().GetFields().GetUserDataSource().GetEditable().GetDefaultValue()
+				}
+				Expect(storedSource.GetSecret().GetId()).To(Equal(secret.GetObject().GetId()))
+				Expect(storedSource.GetSecret().GetName()).To(Equal("catalog-userdata"))
+			}
+		},
+			Entry("Windows image and locked Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("Windows image and default Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("rejects regular Secret for Windows", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, true),
+			Entry("rejects regular default for Windows", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, true),
+			Entry("Linux image and regular Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("rejects Windows Secret for Linux", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true),
+			Entry("editable Windows image and regular Secret", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("editable Linux image and Windows Secret", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("omitted image and regular Secret", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("omitted image and Windows Secret", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, false, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("unspecified OS and regular Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, false, privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("unspecified OS and Windows Secret", "locked", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, false),
+			Entry("rejects opaque Secret without image", "omitted", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, true, privatev1.SecretType_SECRET_TYPE_OPAQUE, true),
+			Entry("rejects SSH Secret with editable image", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, true),
+		)
+
 		Describe("Disk image validation in fields", func() {
 			It("Returns warning when fields default references a DEPRECATED disk image on Create", func() {
 				createDiskImageWithLifecycle("deprecated-di",

@@ -10,6 +10,7 @@
     "dev": "concurrently \"pnpm dev:proxy\" \"pnpm dev:frontend\"",
     "dev:proxy": "bash scripts/dev-proxy.sh",
     "dev:frontend": "pnpm --filter @osac/app-frontend run dev",
+    "dev:frontend-plugin": "pnpm --filter @osac/federation-demo-remote run dev",
     "build": "pnpm --filter @osac/app-frontend run build && cd proxy && go build -o osac-proxy .",
     "lint": "eslint \"{apps,libs}/*/src/**\" && prettier --check \"{apps,libs}/*/src/**/*.{js,jsx,ts,tsx}\" && pnpm run i18n",
     "format": "eslint --fix \"{apps,libs}/*/src/**/*.{ts,tsx}\" && prettier --write \"{apps,libs}/*/src/**/*.{js,jsx,ts,tsx}\"",
@@ -40,7 +41,8 @@
   },
   "pnpm": {
     "overrides": {
-      "@bufbuild/protobuf": "2.12.0"
+      "@bufbuild/protobuf": "2.12.0",
+      "ws": "8.23.1"
     }
   }
 }

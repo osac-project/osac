@@ -31,14 +31,14 @@ import (
 )
 
 type ServiceTenantTokenSourceBuilder struct {
-	logger               *slog.Logger
-	vaultAddress         string
-	parentNamespace      string
-	keycloakIssuerURL    string
-	keycloakClientID     string
-	keycloakClientSecret string
-	keycloakAudience     string
-	caPool               *trust.CertPool
+	logger                   *slog.Logger
+	vaultAddress             string
+	parentNamespace          string
+	keycloakIssuerURL        string
+	keycloakClientID         oauth.ClientID
+	keycloakClientSecretFile string
+	keycloakAudience         string
+	caPool                   *trust.CertPool
 }
 
 type ServiceTenantTokenSource struct {
@@ -84,12 +84,17 @@ func (b *ServiceTenantTokenSourceBuilder) SetKeycloakIssuerURL(value string) *Se
 }
 
 func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientID(value string) *ServiceTenantTokenSourceBuilder {
-	b.keycloakClientID = value
+	b.keycloakClientID.Value = value
 	return b
 }
 
-func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientSecret(value string) *ServiceTenantTokenSourceBuilder {
-	b.keycloakClientSecret = value
+func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientIDFile(path string) *ServiceTenantTokenSourceBuilder {
+	b.keycloakClientID.File = path
+	return b
+}
+
+func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientSecretFile(path string) *ServiceTenantTokenSourceBuilder {
+	b.keycloakClientSecretFile = path
 	return b
 }
 
@@ -120,12 +125,11 @@ func (b *ServiceTenantTokenSourceBuilder) Build() (result *ServiceTenantTokenSou
 		err = errors.New("keycloak issuer URL is mandatory")
 		return
 	}
-	if b.keycloakClientID == "" {
-		err = errors.New("keycloak client ID is mandatory")
+	if err = b.keycloakClientID.Validate("keycloak client ID"); err != nil {
 		return
 	}
-	if b.keycloakClientSecret == "" {
-		err = errors.New("keycloak client secret is mandatory")
+	if b.keycloakClientSecretFile == "" {
+		err = errors.New("keycloak client secret file is mandatory")
 		return
 	}
 
@@ -141,8 +145,9 @@ func (b *ServiceTenantTokenSourceBuilder) Build() (result *ServiceTenantTokenSou
 		SetLogger(b.logger).
 		SetFlow(oauth.CredentialsFlow).
 		SetIssuer(b.keycloakIssuerURL).
-		SetClientId(b.keycloakClientID).
-		SetClientSecret(b.keycloakClientSecret).
+		SetClientId(b.keycloakClientID.Value).
+		SetClientIdFile(b.keycloakClientID.File).
+		SetClientSecretFile(b.keycloakClientSecretFile).
 		SetAudience(b.keycloakAudience).
 		SetCaPool(b.caPool).
 		SetStore(tokenStore).

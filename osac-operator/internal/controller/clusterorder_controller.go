@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -194,6 +195,10 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	val, exists := instance.Annotations[osacManagementStateAnnotation]
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() && exists && val == ManagementStateUnmanaged {
 		log.Info("ignoring ClusterOrder due to management-state annotation", "management-state", val)
+		return ctrl.Result{}, nil
+	}
+	if instance.DeletionTimestamp.IsZero() && instance.HasVirtualMachineNodeSet() {
+		log.Info("VM worker provisioning is pending implementation")
 		return ctrl.Result{}, nil
 	}
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
@@ -406,7 +411,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
 		for _, c := range computed.Conditions {
-			if c.Type == v1alpha1.ConditionWorkersFailed ||
+			if c.Type == v1alpha1.ConditionWorkersFailed || c.Type == v1alpha1.ConditionWorkersStalled ||
 				(terminalPhase && c.Type == v1alpha1.ConditionProgressing) ||
 				(deleting && c.Type == v1alpha1.ConditionDeleting) ||
 				c.Type == string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady) {
@@ -1039,6 +1044,27 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 		return nil
 	}
 
+	index := slices.IndexFunc(instance.Spec.NodeRequests, func(request v1alpha1.NodeRequest) bool {
+		return request.NodeSet == nodeSet
+	})
+	if index < 0 {
+		log.Info("node pool has no requested NodeSet, will ignore it", "node_pool", nodePool.Name)
+		return nil
+	}
+	request := &instance.Spec.NodeRequests[index]
+
+	var requestedInstanceType string
+	switch {
+	case request.IsBareMetal():
+		requestedInstanceType = request.BareMetal.InstanceType
+	case request.IsVirtualMachine():
+		requestedInstanceType = request.VirtualMachine.InstanceType
+	}
+	if requestedInstanceType != instanceType {
+		log.Info("node pool instance type does not match the request", "node_pool", nodePool.Name)
+		return nil
+	}
+
 	// Skip the status update while observed replicas is zero.
 	// A newly created NodePool reports Status.Replicas == 0
 	// before any node joins.  Publishing zero would violate the
@@ -1079,13 +1105,13 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 	if nodeRequestStatus == nil {
 		instance.Status.NodeRequests = append(
 			instance.Status.NodeRequests,
-			v1alpha1.NodeRequestStatus{
-				NodeSet:   nodeSet,
-				BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: instanceType},
-			},
+			v1alpha1.NodeRequestStatus{NodeSet: nodeSet},
 		)
 		nodeRequestStatus = &instance.Status.NodeRequests[len(instance.Status.NodeRequests)-1]
 	}
+
+	nodeRequestStatus.BareMetal = request.BareMetal.DeepCopy()
+	nodeRequestStatus.VirtualMachine = request.VirtualMachine.DeepCopy()
 
 	// Update the selected `nodeRequests` item with the NodePool's
 	// observed replica count.  The zero-guard above ensures this
@@ -1289,7 +1315,6 @@ func (r *ClusterOrderReconciler) findNamespace(ctx context.Context, instance *v1
 func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.Request, instance *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting clusterorder")
-
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
@@ -1325,7 +1350,6 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	if err != nil || !done {
 		return cleanupResult, err
 	}
-
 	// Handle deprovisioning via provider
 	// Waits for provision job termination and polls deprovision job if needed
 	deprovisionResult, err := r.handleDeprovisioning(ctx, instance)

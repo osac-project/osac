@@ -31,6 +31,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -58,6 +59,7 @@ type PrivateVolumesServerBuilder struct {
 	metricsRegisterer prometheus.Registerer
 	tierResolver      TierResolverFunc
 	filterDesc        protoreflect.MessageDescriptor
+	diskImagesDao     *dao.GenericDAO[*privatev1.DiskImage]
 }
 
 var _ privatev1.VolumesServer = (*PrivateVolumesServer)(nil)
@@ -69,6 +71,7 @@ type PrivateVolumesServer struct {
 	generic          *GenericServer[*privatev1.Volume]
 	computeInstances *GenericServer[*privatev1.ComputeInstance]
 	tierResolver     TierResolverFunc
+	diskImagesDao    *dao.GenericDAO[*privatev1.DiskImage]
 }
 
 func NewPrivateVolumesServer() *PrivateVolumesServerBuilder {
@@ -121,6 +124,18 @@ func (b *PrivateVolumesServerBuilder) Build() (result *PrivateVolumesServer, err
 	// tierResolver is required only for the mutating Create path; the read-only public volumes
 	// server builds this delegate without one. Its absence is enforced in Create instead of here.
 
+	diskImagesDao := b.diskImagesDao
+	if diskImagesDao == nil {
+		diskImagesDao, err = dao.NewGenericDAO[*privatev1.DiskImage]().
+			SetLogger(b.logger).
+			SetTenancyLogic(b.tenancyLogic).
+			SetMetricsRegisterer(b.metricsRegisterer).
+			Build()
+		if err != nil {
+			return
+		}
+	}
+
 	generic, err := NewGenericServer[*privatev1.Volume]().
 		SetLogger(b.logger).
 		SetService(privatev1.Volumes_ServiceDesc.ServiceName).
@@ -148,6 +163,7 @@ func (b *PrivateVolumesServerBuilder) Build() (result *PrivateVolumesServer, err
 		generic:          generic,
 		computeInstances: computeInstances,
 		tierResolver:     b.tierResolver,
+		diskImagesDao:    diskImagesDao,
 	}
 	return
 }
@@ -197,7 +213,7 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 	// CSI callers may invoke Create with a status object, but vendor_context is
 	// populated only by the operator feedback path after vendor provisioning.
 	vol.GetStatus().SetVendorContext(nil)
-	vol.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_CREATING)
+	vol.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_PENDING)
 	vol.GetStatus().SetProvider(resolved.Provider)
 	vol.GetStatus().SetProtocol(resolved.Protocol)
 
@@ -205,6 +221,23 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
+			// Resolve the disk image reference to its canonical form before
+			// storing, through the same shared resolution the ComputeInstance
+			// flow uses: a name-only reference selects the image by name
+			// within the volume's tenant, an identifier selects it directly.
+			// The stored reference always carries the resolved identifier,
+			// whatever form the writer sent.
+			if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
+				diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao,
+					referenceScope{
+						tenant:  candidate.GetMetadata().GetTenant(),
+						project: candidate.GetMetadata().GetProject(),
+					}, ref, "")
+				if err != nil {
+					return err
+				}
+				candidate.GetSpec().SetDiskImage(canonicalDiskImageReference(diskImage))
+			}
 			inventory, err := computeinstance.IsComputeInstanceVolumeInventory(ctx,
 				func(ctx context.Context, id string) (*privatev1.ComputeInstance, error) {
 					var parent *privatev1.ComputeInstancesGetResponse
@@ -292,7 +325,10 @@ func (s *PrivateVolumesServer) Update(ctx context.Context,
 
 	// Merge the update into a clone of the existing object:
 	merged := cloneVolume(existing)
-	applyVolumeUpdate(merged, request.GetObject(), request.GetUpdateMask())
+	merged, err = s.applyVolumeUpdate(merged, request.GetObject(), request.GetUpdateMask())
+	if err != nil {
+		return
+	}
 
 	// Validate immutable fields:
 	err = validateVolumeImmutability(merged, existing)
@@ -312,51 +348,41 @@ func cloneVolume(v *privatev1.Volume) *privatev1.Volume {
 	return proto.Clone(v).(*privatev1.Volume)
 }
 
-// applyVolumeUpdate applies the update fields onto the base object, respecting the field mask.
+// applyVolumeUpdate applies the update fields onto the merged object, respecting the field mask.
 // If no mask is provided, all fields from the update are applied.
 // Field mask paths use the spec/status prefix (e.g., "spec.storage_tier", "status.state") per API conventions.
-func applyVolumeUpdate(base, update *privatev1.Volume, mask *fieldmaskpb.FieldMask) {
+// Mask application uses the generic path compiler shared with the generic update layer, so
+// exact paths and nested sub-field paths are handled uniformly: the requested values reach
+// validateVolumeImmutability, which rejects changed immutable fields and accepts repeats of
+// stored values.
+func (s *PrivateVolumesServer) applyVolumeUpdate(
+	merged, update *privatev1.Volume,
+	mask *fieldmaskpb.FieldMask,
+) (*privatev1.Volume, error) {
 	if mask == nil || len(mask.GetPaths()) == 0 {
-		proto.Merge(base, update)
-		return
+		proto.Merge(merged, update)
+		return merged, nil
 	}
-	for _, path := range mask.GetPaths() {
-		switch path {
-		case "spec.storage_tier":
-			base.GetSpec().SetStorageTier(update.GetSpec().GetStorageTier())
-		case "spec.size_gib":
-			base.GetSpec().SetSizeGib(update.GetSpec().GetSizeGib())
-		case "spec.access_mode":
-			base.GetSpec().SetAccessMode(update.GetSpec().GetAccessMode())
-		case "spec.topology":
-			if topology := update.GetSpec().GetTopology(); topology != nil {
-				base.GetSpec().SetTopology(proto.Clone(topology).(*privatev1.VolumeTopology))
-			} else {
-				base.GetSpec().SetTopology(nil)
-			}
-		case "spec.topology.segments":
-			if base.GetSpec().GetTopology() == nil {
-				base.GetSpec().SetTopology(&privatev1.VolumeTopology{})
-			}
-			src := update.GetSpec().GetTopology().GetSegments()
-			dst := make(map[string]string, len(src))
-			for k, v := range src {
-				dst[k] = v
-			}
-			base.GetSpec().GetTopology().SetSegments(dst)
-		case "status.provider":
-			base.GetStatus().SetProvider(update.GetStatus().GetProvider())
-		case "status.protocol":
-			base.GetStatus().SetProtocol(update.GetStatus().GetProtocol())
-		default:
-			// Unknown paths are handled by the generic update layer.
+	fieldPaths, err := s.generic.compilePaths(mask.GetPaths())
+	if err != nil {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid update mask: %s", err)
+	}
+	for _, fieldPath := range fieldPaths {
+		if value, ok := fieldPath.Get(update); ok {
+			fieldPath.Set(merged, value)
+		} else {
+			fieldPath.Clear(merged)
 		}
 	}
+	// Detach message and map values aliased from the request during the apply,
+	// mirroring the generic update layer's post-apply clone.
+	return cloneVolume(merged), nil
 }
 
 // validateVolumeImmutability checks that immutable volume fields have not been changed.
-// storage_tier, size_gib, access_mode, provider, and protocol are immutable after creation because
-// they are provisioned directly into the vendor CSI call and cannot be modified post-creation.
+// storage_tier, size_gib, access_mode, topology, owner, disk_image, disk_key, supplied_hub, provider, and protocol
+// are immutable after creation because they are provisioned directly into the vendor CSI call and
+// cannot be modified post-creation.
 func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 	if merged.GetSpec().GetStorageTier() != existing.GetSpec().GetStorageTier() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
@@ -374,6 +400,22 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.topology' is immutable and cannot be changed after creation")
 	}
+	if !volumeOwnersEqual(merged.GetSpec(), existing.GetSpec()) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.owner' is immutable and cannot be changed after creation")
+	}
+	if !proto.Equal(merged.GetSpec().GetDiskImage(), existing.GetSpec().GetDiskImage()) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.disk_image' is immutable and cannot be changed after creation")
+	}
+	if merged.GetSpec().GetDiskKey() != existing.GetSpec().GetDiskKey() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.disk_key' is immutable and cannot be changed after creation")
+	}
+	if merged.GetSpec().GetSuppliedHub() != existing.GetSpec().GetSuppliedHub() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.supplied_hub' is immutable and cannot be changed after creation")
+	}
 	if existing.GetStatus().GetProvider() != "" &&
 		merged.GetStatus().GetProvider() != existing.GetStatus().GetProvider() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
@@ -385,6 +427,19 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 			"field 'status.protocol' is immutable and cannot be changed after creation")
 	}
 	return nil
+}
+
+// volumeOwnersEqual compares the owner oneof arms of two volume specs. An
+// unset arm compares equal only to an unset arm, so adopting an owner,
+// changing the owner and clearing a set owner are all rejected by the
+// immutability check.
+func volumeOwnersEqual(merged, existing *privatev1.VolumeSpec) bool {
+	if merged.HasComputeInstance() != existing.HasComputeInstance() ||
+		merged.HasCluster() != existing.HasCluster() {
+		return false
+	}
+	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance()) &&
+		proto.Equal(merged.GetCluster(), existing.GetCluster())
 }
 
 func (s *PrivateVolumesServer) Delete(ctx context.Context,

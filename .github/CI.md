@@ -80,16 +80,36 @@ moved coverage.
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
 routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
 
-## Optional: Stretched VMaaS/BMaaS Netris
+## Stretched VMaaS/BMaaS networking
 
 The stretched networking suite checks shared-subnet connectivity between a
-ComputeInstance and a BareMetalInstance. Start it with `/test stretched-netris`
-or its checkbox in the pull request's E2E comment. It has a separate
-`E2E / Stretched Netris Full Install` line and uses the `full-ci`
-profile with `values/full-ci/netris.yaml`. The workflow provisions the Netris/EVPN infrastructure; the test
-itself checks OSAC networking behavior and is not backend-specific. The broad
-Netris `full` suite excludes `tests/e2e/networking/vmaas` and
-`tests/e2e/networking/bmaas` and includes this test.
+ComputeInstance and a BareMetalInstance. It has no GitHub Actions workflow and
+no line on the pull request: run it by hand against a Netris lab with
+`make e2e INFRA=netris DEPLOY_SUITE=full TEST_SUITE=stretched` in
+osac-test-infra, which uses the `full-ci` profile with
+`values/full-ci/netris.yaml`. The broad Netris `full` suite excludes
+`tests/e2e/networking/vmaas` and `tests/e2e/networking/bmaas` and includes
+this test.
+
+## Skipping the tests of one pull request (fast track)
+
+For a change that cannot wait, a member of the team named in `fast_track.team` of `.github/e2e-policy.yml` can skip every test
+of one pull request: Actions, **Fast track**, **Run workflow**, with the number of the pull request and a reason. Until the
+policy has that key nobody may, and the workflow refuses. The refusals, what it does and what it does not are in osac-ci's
+`docs/CALLERS.md` ("Fast track"); in short:
+
+- The `E2E` check of the head commit passes, titled `Fast track: skipped by <login>: <reason>`; the suites that run are
+  cancelled. The `CI` check is written as passed too, the same way (`fast_track.ci_check`: the form writes it with its own
+  token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
+  for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
+  check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
+  no leg.)
+- The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
+- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
+  everything while it is on.
+- It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
+  `.github/` or `CODEOWNERS` is never fast-tracked.
+- The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.
 
 ## Approvals after a rebase, and pull requests from forks
 
@@ -114,7 +134,7 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-aap/` | `ansible-lint`, integration test, Helm chart lint |
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
-| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck |
+| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
@@ -173,7 +193,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr-vmaas.yml`, see below). The line on the pull request follows that run (waiting for a runner, running, then passed
   or failed, with a link to its log); a suite the policy did not pick does not run and has no line.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-stretched-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -194,8 +214,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test vmaas-netris` starts the separate VMaaS Netris suite; `/test stretched-netris` starts the shared-subnet
-  connectivity test. Each requires a dedicated Netris lab. The rules they apply
+  `/test vmaas-netris` starts the separate VMaaS Netris suite. Each requires a dedicated Netris lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.

@@ -63,12 +63,6 @@ var _ = Describe("volumes create", func() {
 			Expect(flag.Usage).To(ContainSubstring("MODE"))
 		})
 
-		It("should register --project flag", func() {
-			cmd := createCmd()
-			flag := cmd.Flags().Lookup("project")
-			Expect(flag).NotTo(BeNil())
-			Expect(flag.Usage).To(ContainSubstring("PROJECT"))
-		})
 	})
 
 	Context("help text", func() {

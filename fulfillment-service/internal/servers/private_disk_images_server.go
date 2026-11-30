@@ -282,6 +282,8 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
 		case "spec.architecture":
 			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+		case "spec.uefi_secure_boot_compatible":
+			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
 		case "spec.deprecation":
 			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
 		case "spec.deprecation.deprecation_timestamp":

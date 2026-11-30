@@ -55,7 +55,6 @@ func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.Clu
 	if !controllerutil.ContainsFinalizer(co, bmWorkerFinalizer) {
 		return ctrl.Result{}, nil
 	}
-
 	log := ctrllog.FromContext(ctx)
 	log.Info("handling cluster deletion", "clusterOrder", co.Name)
 
@@ -146,6 +145,10 @@ func (r *Reconciler) reconcileTeardownWorkers(ctx context.Context, co *v1alpha1.
 		gone, err := r.cleanupWorker(ctx, co, &w)
 		if err != nil {
 			ctrllog.FromContext(ctx).Error(err, "cleaning up worker", "worker", w.Name)
+			if r.recorder != nil {
+				r.recorder.Eventf(co, nil, corev1.EventTypeWarning, "WorkerCleanupBlocked", "CleanupWorker",
+					"worker %s cleanup is pending: %v", w.Name, err)
+			}
 		}
 		if !gone {
 			kept = append(kept, w)

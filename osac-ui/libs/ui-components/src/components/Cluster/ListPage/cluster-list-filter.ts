@@ -1,4 +1,4 @@
-import { Cluster } from '@osac/types';
+import { type Cluster } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
 import { type ClusterStatusFilter, clusterStatusFilterToState } from './clusterDisplay';
@@ -10,6 +10,7 @@ export type ClusterListFilterCriteria = {
 };
 
 export const buildClusterListFilter = (
+  projectFilter: CelFilter<Cluster> | undefined,
   criteria: ClusterListFilterCriteria,
 ): CelFilter<Cluster> | undefined => {
   const search = criteria.search?.trim();
@@ -17,7 +18,7 @@ export const buildClusterListFilter = (
   const hasCriteria = Boolean(search || criteria.status || observedVersions !== undefined);
 
   if (!hasCriteria) {
-    return undefined;
+    return projectFilter;
   }
 
   return cel<Cluster>((filter) => {
@@ -42,6 +43,6 @@ export const buildClusterListFilter = (
       clauses.push(filter.field('status.observedVersion').isIn(observedVersions));
     }
 
-    return filter.and(...clauses);
+    return filter.and(projectFilter, ...clauses);
   });
 };

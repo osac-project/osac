@@ -483,6 +483,39 @@ var _ = Describe("Private compute instances server", func() {
 			return result.GetObject()
 		}
 
+		It("Rejects a defaulted network attachment when the tenant default networking is not ready", func() {
+			createTemplate("gate-not-ready")
+
+			tenantsDao := fixtureDAO[*privatev1.Tenant]()
+			tenantResponse, err := tenantsDao.Get().SetId(testTenant).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			tenant := tenantResponse.GetObject()
+			tenant.GetStatus().SetConditions([]*privatev1.TenantCondition{
+				privatev1.TenantCondition_builder{
+					Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+					Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					Reason:  proto.String("ResourcesPending"),
+					Message: proto.String(tenantDefaultNetworkingPendingDetail),
+				}.Build(),
+			})
+			_, err = tenantsDao.Update().SetObject(tenant).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: fmt.Sprintf("gate-not-ready-%s", uuid.NewString()[:8]),
+					}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "gate-not-ready"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(tenantDefaultNetworkingPendingMessage))
+		})
+
 		It("Creates object", func() {
 			// Create a template first
 			createTemplate("general.small")
@@ -2033,6 +2066,75 @@ var _ = Describe("Private compute instances server", func() {
 					Expect(response.GetObject().GetSpec().GetUserDataSource().HasInline()).To(BeFalse())
 				}
 			})
+
+			DescribeTable("checks catalog-provided Secret against the final caller-selected OS", func(
+				family privatev1.GuestOSFamily, secretType privatev1.SecretType, sourceLocked, invalid bool,
+			) {
+				image, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				image.GetObject().GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
+				_, err = server.diskImagesDao.Update().SetObject(image.GetObject()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				selectedImage, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "caller-selected-image",
+					Metadata: privatev1.Metadata_builder{
+						Name: "caller-selected-image", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle: privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, GuestOsFamily: family,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				secret := createUserDataSecret()
+				secret.SetType(secretType)
+				secret.SetData(map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+				_, err = server.secretsDao.Update().SetObject(secret).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				source := privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()}.Build()
+				policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
+				if !sourceLocked {
+					policy = privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build(),
+					}.Build()
+				}
+				catalogs, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+					SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				catalog, err := catalogs.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "secret-only-catalog", Tenant: testTenant}.Build(),
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields:    privatev1.ComputeInstanceCatalogItemFields_builder{UserDataSource: policy}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "catalog-secret-instance"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalog.GetObject().GetId()}.Build(),
+							DiskImage:   privatev1.DiskImageReference_builder{Id: "caller-selected-image"}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build()}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				if invalid {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected " + userDataSecretTypeForImage(selectedImage.GetObject()).String()))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+				Expect(response.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-image"))
+			},
+				Entry("Windows with locked Windows Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, false),
+				Entry("Linux with default regular Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, false),
+				Entry("rejects regular default for Windows", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, true),
+				Entry("rejects locked Windows Secret for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, true),
+			)
 
 			It("Creates compute instance with catalog item specified by name", func() {
 				createCICatalogItem("ci-cat-byname", true, nil)
@@ -4496,7 +4598,7 @@ var _ = Describe("Private compute instances server", func() {
 						Spec: privatev1.ComputeInstanceSpec_builder{
 							Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
 							InstanceType: privatev1.InstanceTypeReference_builder{Id: "standard-4-16"}.Build(),
-							DiskImage:    &privatev1.DiskImageReference{Id: diskImageKey},
+							DiskImage:    &privatev1.DiskImageReference{Id: diskImageKey, Tenant: "shared"},
 							BootDisk: privatev1.ComputeInstanceDisk_builder{
 								SizeGib:     proto.Int32(20),
 								StorageTier: privatev1.StorageTierReference_builder{Name: "standard"}.Build(),
@@ -4596,7 +4698,7 @@ var _ = Describe("Private compute instances server", func() {
 						Spec: privatev1.ComputeInstanceSpec_builder{
 							Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: "bare-template-di-by-name"}.Build(),
 							InstanceType: privatev1.InstanceTypeReference_builder{Id: "standard-4-16"}.Build(),
-							DiskImage:    &privatev1.DiskImageReference{Name: "di-by-name"},
+							DiskImage:    &privatev1.DiskImageReference{Name: "di-by-name", Tenant: "shared"},
 							BootDisk: privatev1.ComputeInstanceDisk_builder{
 								SizeGib:     proto.Int32(20),
 								StorageTier: privatev1.StorageTierReference_builder{Name: "standard"}.Build(),
@@ -5169,7 +5271,7 @@ var _ = Describe("Catalog materialized defaults", func() {
 		Entry("additional disk", true),
 	)
 
-	Describe("Windows user_data_source.inline validation on update", func() {
+	Describe("Windows user_data_source validation on update", func() {
 		var (
 			server   *PrivateComputeInstancesServer
 			subnetID string
@@ -5320,51 +5422,201 @@ var _ = Describe("Catalog materialized defaults", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("rejects invalid XML user_data_source.inline on update for a Windows instance", func() {
-			// Create a Windows instance with valid XML user_data_source.inline.
-			validXML := `<?xml version="1.0" encoding="utf-8"?><unattend><settings/></unattend>`
-			createResponse, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
-				Object: privatev1.ComputeInstance_builder{
+		DescribeTable("rejects a user-data Secret outside the ComputeInstance project",
+			func(byName bool) {
+				seedTenantProject(testTenant, "other-project")
+				secretResult, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: fmt.Sprintf("win-test-%s", uuid.NewString()[:8]),
+						Name:    fmt.Sprintf("win-cross-project-%s", uuid.NewString()[:8]),
+						Tenant:  testTenant,
+						Project: "other-project",
 					}.Build(),
-					Spec: privatev1.ComputeInstanceSpec_builder{
-						Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
-						UserDataSource: privatev1.UserDataSource_builder{Inline: &validXML}.Build(),
-						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
-							privatev1.ComputeNetworkAttachment_builder{
-								Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
-							}.Build(),
-						},
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			id := createResponse.GetObject().GetId()
+					Type: privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				secret := secretResult.GetObject()
 
-			// Update with invalid XML user_data_source.inline — should be rejected.
-			invalidXML := "not xml at all"
-			_, err = server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
-				Object: privatev1.ComputeInstance_builder{
-					Id: id,
-					Spec: privatev1.ComputeInstanceSpec_builder{
-						UserDataSource: privatev1.UserDataSource_builder{Inline: &invalidXML}.Build(),
+				ref := privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()
+				if byName {
+					ref = privatev1.SecretLocalReference_builder{
+						Name: secret.GetMetadata().GetName(),
+					}.Build()
+				}
+
+				_, err = server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   fmt.Sprintf("win-cross-project-%s", uuid.NewString()[:8]),
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Secret: ref}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+								}.Build(),
+							},
+						}.Build(),
 					}.Build(),
-				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{
-					Paths: []string{"spec.user_data_source"},
-				},
-			}.Build())
-			Expect(err).To(HaveOccurred())
-			st, ok := grpcstatus.FromError(err)
-			Expect(ok).To(BeTrue())
-			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("not well-formed XML"))
-		})
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("there is no secret"))
+			},
+			Entry("by ID", false),
+			Entry("by name", true),
+		)
+
+		DescribeTable("uses the stored ComputeInstance scope when validating an updated Secret",
+			func(tenant, project string, byName bool) {
+				ensureFixtureTenant(tenant)
+				if project != "" {
+					seedTenantProject(tenant, project)
+				}
+				secretResult, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:    fmt.Sprintf("win-scope-%s", uuid.NewString()[:8]),
+						Tenant:  tenant,
+						Project: project,
+					}.Build(),
+					Type: privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				secret := secretResult.GetObject()
+
+				validXML := `<?xml version="1.0" encoding="utf-8"?><unattend><settings/></unattend>`
+				created, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   fmt.Sprintf("win-scope-%s", uuid.NewString()[:8]),
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &validXML}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				ref := privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()
+				if byName {
+					ref = privatev1.SecretLocalReference_builder{
+						Name: secret.GetMetadata().GetName(),
+					}.Build()
+				}
+				_, err = server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id: created.GetObject().GetId(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							UserDataSource: privatev1.UserDataSource_builder{Secret: ref}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("there is no secret"))
+
+				stored, err := server.generic.dao.Get().SetId(created.GetObject().GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetSpec(), created.GetObject().GetSpec())).To(BeTrue())
+			},
+			Entry("other project by ID", testTenant, "other-project", false),
+			Entry("other project by name", testTenant, "other-project", true),
+			Entry("shared Secret", auth.SharedTenant, "", false),
+			Entry("other tenant", "other-tenant", "", false),
+		)
+
+		DescribeTable("rejects invalid XML user_data_source.inline on create for a Windows instance",
+			func(invalidXML, expectedMessage string) {
+				_, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "win-invalid-xml"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &invalidXML}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal("user_data_source.inline " + expectedMessage))
+				Expect(err.Error()).NotTo(ContainSubstring("xml-content-sentinel"))
+			},
+			Entry("empty inline", "", "is not well-formed XML"),
+			Entry("malformed XML", "<root>xml-content-sentinel", "is not well-formed XML"),
+			Entry("prohibited directive", "<!DOCTYPE root><root>xml-content-sentinel</root>", "contains a prohibited XML directive"),
+			Entry("UTF-16 declaration", `<?xml version="1.0" encoding="UTF-16"?><root>xml-content-sentinel</root>`, "has an unsupported encoding; UTF-8 is required"),
+		)
+
+		DescribeTable("rejects invalid XML user_data_source.inline on update for a Windows instance",
+			func(invalidXML, expectedMessage string) {
+				// Create a Windows instance with valid XML user_data_source.inline.
+				validXML := `<?xml version="1.0" encoding="utf-8"?><unattend><settings/></unattend>`
+				createResponse, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: fmt.Sprintf("win-test-%s", uuid.NewString()[:8]),
+						}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &validXML}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				id := createResponse.GetObject().GetId()
+				before, err := server.generic.dao.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				// Update with invalid XML user_data_source.inline — should be rejected.
+				_, err = server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id: id,
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &invalidXML}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{
+						Paths: []string{"spec.user_data_source"},
+					},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				st, ok := grpcstatus.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+				Expect(st.Message()).To(Equal("user_data_source.inline " + expectedMessage))
+				Expect(st.Message()).NotTo(ContainSubstring("xml-content-sentinel"))
+				after, err := server.generic.dao.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(after.GetObject(), before.GetObject())).To(BeTrue())
+			},
+			Entry("empty inline", "", "is not well-formed XML"),
+			Entry("plain text", "not xml at all", "is not well-formed XML"),
+			Entry("forbidden literal character", "<!--xml-content-sentinel\x00--><root/>", "is not well-formed XML"),
+			Entry("prohibited directive", "<!DOCTYPE root><root>xml-content-sentinel</root>", "contains a prohibited XML directive"),
+			Entry("UTF-16 declaration", `<?xml version="1.0" encoding="UTF-16"?><root>xml-content-sentinel</root>`, "has an unsupported encoding; UTF-8 is required"),
+		)
 
 		It("accepts valid XML user_data_source.inline on update for a Windows instance", func() {
 			// Create a Windows instance with valid XML user_data_source.inline.
-			validXML := `<?xml version="1.0" encoding="utf-8"?><unattend><settings/></unattend>`
+			validXML := "\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\" ?><unattend><settings/></unattend>"
 			createResponse, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
 				Object: privatev1.ComputeInstance_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -5382,10 +5634,11 @@ var _ = Describe("Catalog materialized defaults", func() {
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(createResponse.GetObject().GetSpec().GetUserDataSource().GetInline()).To(Equal(validXML))
 			id := createResponse.GetObject().GetId()
 
 			// Update with valid XML user_data_source.inline — should succeed.
-			updatedXML := `<?xml version="1.0" encoding="utf-8"?><unattend><settings pass="oobeSystem"/></unattend>`
+			updatedXML := `<?xml version="1.0" ?><unattend><a:b:c pass="oobeSystem"/></unattend>`
 			updateResponse, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 				Object: privatev1.ComputeInstance_builder{
 					Id: id,
@@ -5475,6 +5728,407 @@ var _ = Describe("Catalog materialized defaults", func() {
 			diskImage.GetSpec().SetLifecycle(privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE)
 			_, err = server.diskImagesDao.Update().SetObject(diskImage).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		Context("Secret-backed Windows updates", func() {
+			createSecret := func(secretType privatev1.SecretType, tenant string,
+				data map[string][]byte) *privatev1.Secret {
+				result, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   fmt.Sprintf("win-userdata-%s", uuid.NewString()[:8]),
+						Tenant: tenant,
+					}.Build(),
+					Type: secretType,
+					Data: data,
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return result.GetObject()
+			}
+			createSecretRef := func(secret *privatev1.Secret) *privatev1.SecretLocalReference {
+				return privatev1.SecretLocalReference_builder{
+					Id:   secret.GetId(),
+					Name: secret.GetMetadata().GetName(),
+				}.Build()
+			}
+			createInstance := func(secret *privatev1.Secret, templateID,
+				diskImageID string) *privatev1.ComputeInstance {
+				result, err := server.generic.dao.Create().SetObject(privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   fmt.Sprintf("win-secret-%s", uuid.NewString()[:8]),
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+						DiskImage:    privatev1.DiskImageReference_builder{Id: diskImageID}.Build(),
+						InstanceType: privatev1.InstanceTypeReference_builder{Id: "win-it"}.Build(),
+						UserDataSource: privatev1.UserDataSource_builder{
+							Secret: createSecretRef(secret),
+						}.Build(),
+						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+							privatev1.ComputeNetworkAttachment_builder{
+								Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+							}.Build(),
+						},
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return result.GetObject()
+			}
+			createWindowsInstance := func(secret *privatev1.Secret) *privatev1.ComputeInstance {
+				return createInstance(secret, "win-template", "win-disk-image")
+			}
+			updateSecret := func(instanceID string, ref *privatev1.SecretLocalReference) (
+				*privatev1.ComputeInstancesUpdateResponse, error) {
+				return server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id: instanceID,
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							UserDataSource: privatev1.UserDataSource_builder{Secret: ref}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{
+						Paths: []string{"spec.user_data_source"},
+					},
+				}.Build())
+			}
+			fetchInstance := func(instanceID string) *privatev1.ComputeInstance {
+				stored, err := server.generic.dao.Get().SetId(instanceID).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return stored.GetObject()
+			}
+			newWindowsSecret := func() *privatev1.Secret {
+				return createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+			}
+
+			DescribeTable("accepts an unchanged Windows Secret reference",
+				func(byName bool) {
+					secret := newWindowsSecret()
+					instance := createWindowsInstance(secret)
+					ref := privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()
+					if byName {
+						ref = privatev1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build()
+					}
+
+					response, err := updateSecret(instance.GetId(), ref)
+					Expect(err).ToNot(HaveOccurred())
+					resolved := response.GetObject().GetSpec().GetUserDataSource().GetSecret()
+					Expect(resolved.GetId()).To(Equal(secret.GetId()))
+					Expect(resolved.GetName()).To(Equal(secret.GetMetadata().GetName()))
+				},
+				Entry("by ID", false),
+				Entry("by name", true),
+			)
+
+			DescribeTable("rejects a conflicting name for the stored Windows Secret",
+				func(maskPath string) {
+					secret := newWindowsSecret()
+					instance := createWindowsInstance(secret)
+					before := fetchInstance(instance.GetId())
+					ref := privatev1.SecretLocalReference_builder{Name: "conflicting-secret-name"}.Build()
+					if maskPath == "spec.user_data_source" {
+						ref.SetId(secret.GetId())
+					}
+					candidate := proto.Clone(before).(*privatev1.ComputeInstance)
+					candidate.GetSpec().GetUserDataSource().SetSecret(ref)
+
+					_, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+						Object: candidate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{maskPath}},
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("user_data_source.secret is immutable"))
+					Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("ID and conflicting name", "spec.user_data_source"),
+				Entry("name child retaining the stored ID", "spec.user_data_source.secret.name"),
+			)
+
+			DescribeTable("validates switching from inline Windows user data to a Secret", func(secretType privatev1.SecretType) {
+				inline := "<unattend/>"
+				created, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: fmt.Sprintf("win-inline-secret-%s", uuid.NewString()[:8]),
+						}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template:       privatev1.ComputeInstanceTemplateReference_builder{Id: "win-template"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &inline}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				before := fetchInstance(created.GetObject().GetId())
+				secret := createSecret(secretType, testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+				response, err := updateSecret(created.GetObject().GetId(), createSecretRef(secret))
+				if secretType != privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_WINDOWS_USER_DATA"))
+					Expect(proto.Equal(fetchInstance(created.GetObject().GetId()), before)).To(BeTrue())
+					return
+				}
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).
+					To(Equal(secret.GetId()))
+				Expect(fetchInstance(created.GetObject().GetId()).GetSpec().GetUserDataSource().GetSecret().GetId()).
+					To(Equal(secret.GetId()))
+			},
+				Entry("accepts WINDOWS_USER_DATA", privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA),
+				Entry("rejects USER_DATA without persistence", privatev1.SecretType_SECRET_TYPE_USER_DATA),
+			)
+
+			It("accepts userdata of exactly the maximum size on a Windows Secret reference", func() {
+				secret := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+					map[string][]byte{
+						userDataSecretDataKey: []byte("<root>" + strings.Repeat("x", bareMetalInstanceUserDataMaxBytes-13) + "</root>"),
+					})
+				instance := createWindowsInstance(secret)
+
+				response, err := updateSecret(instance.GetId(), createSecretRef(secret))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).
+					To(Equal(secret.GetId()))
+			})
+
+			DescribeTable("rejects selected removal of the Windows Secret source without persistence",
+				func(mask *fieldmaskpb.FieldMask, source *privatev1.UserDataSource) {
+					instance := createWindowsInstance(newWindowsSecret())
+					before := fetchInstance(instance.GetId())
+					candidate := proto.Clone(before).(*privatev1.ComputeInstance)
+					candidate.GetSpec().SetUserDataSource(source)
+
+					_, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+						Object: candidate, UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("nil-mask replacement omits the source", nil, nil),
+				Entry("parent spec omits the source", &fieldmaskpb.FieldMask{Paths: []string{"spec"}}, nil),
+				Entry("exact source is absent", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}}, nil),
+				Entry("Secret child is absent", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret"}}, nil),
+				Entry("exact source is empty", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+					&privatev1.UserDataSource{}),
+				Entry("Secret reference is empty", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret"}},
+					privatev1.UserDataSource_builder{Secret: &privatev1.SecretLocalReference{}}.Build()),
+			)
+
+			It("rejects changing the reference to a missing Secret without mutating the instance",
+				func() {
+					secret := newWindowsSecret()
+					instance := createWindowsInstance(secret)
+
+					_, err := updateSecret(instance.GetId(),
+						privatev1.SecretLocalReference_builder{Id: uuid.NewString()}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(fetchInstance(instance.GetId()).GetSpec().GetUserDataSource().
+						GetSecret().GetId()).To(Equal(secret.GetId()))
+				})
+
+			It("allows updating an unrelated field", func() {
+				secret := newWindowsSecret()
+				instance := createWindowsInstance(secret)
+				before := proto.Clone(fetchInstance(instance.GetId()).GetSpec().GetUserDataSource()).(*privatev1.UserDataSource)
+				unselectedInline := "not XML"
+
+				response, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id: instance.GetId(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							RunStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &unselectedInline}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{
+						Paths: []string{"spec.run_strategy"},
+					},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetRunStrategy()).
+					To(Equal(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+				Expect(proto.Equal(fetchInstance(instance.GetId()).GetSpec().GetUserDataSource(), before)).To(BeTrue())
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+			})
+
+			It("treats an explicit empty mask as a no-op without resolving Windows user data", func() {
+				secret := newWindowsSecret()
+				instance := createWindowsInstance(secret)
+				before := fetchInstance(instance.GetId())
+				_, err := server.secretsDao.Delete().SetId(secret.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				unselectedInline := "not XML"
+
+				response, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Id: instance.GetId(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							UserDataSource: privatev1.UserDataSource_builder{Inline: &unselectedInline}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(response.GetObject(), before)).To(BeTrue())
+				Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+			})
+
+			It("rejects an unchanged Windows Secret outside the ComputeInstance project", func() {
+				seedTenantProject(testTenant, "other-project")
+				result, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:    fmt.Sprintf("win-secret-other-project-%s", uuid.NewString()[:8]),
+						Tenant:  testTenant,
+						Project: "other-project",
+					}.Build(),
+					Type: privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				secret := result.GetObject()
+				instance := createWindowsInstance(secret)
+
+				_, err = updateSecret(instance.GetId(), createSecretRef(secret))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("there is no secret"))
+				Expect(fetchInstance(instance.GetId()).GetSpec().GetUserDataSource().GetSecret().GetId()).
+					To(Equal(secret.GetId()))
+			})
+
+			DescribeTable("rejects an invalid unchanged Windows Secret selected by the update mask",
+				func(mask *fieldmaskpb.FieldMask) {
+					secret := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+						map[string][]byte{"other": []byte("value")})
+					instance := createWindowsInstance(secret)
+					before := fetchInstance(instance.GetId())
+
+					_, err := server.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+						Object:     proto.Clone(before).(*privatev1.ComputeInstance),
+						UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("non-empty 'userdata' entry"))
+					Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("nil mask", nil),
+				Entry("parent spec", &fieldmaskpb.FieldMask{Paths: []string{"spec"}}),
+				Entry("exact source", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}}),
+				Entry("Secret child", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret"}}),
+				Entry("Secret ID child", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret.id"}}),
+				Entry("Secret name child", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret.name"}}),
+			)
+
+			It("rejects changing the Secret reference", func() {
+				secret := newWindowsSecret()
+				instance := createWindowsInstance(secret)
+				replacement := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("replacement")})
+
+				_, err := updateSecret(instance.GetId(), createSecretRef(replacement))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("user_data_source.secret is immutable"))
+			})
+
+			DescribeTable("rejects an unchanged Secret with the wrong type for Windows",
+				func(secretType privatev1.SecretType, byName bool) {
+					secret := createSecret(secretType, testTenant,
+						map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+					instance := createWindowsInstance(secret)
+					before := proto.Clone(fetchInstance(instance.GetId())).(*privatev1.ComputeInstance)
+					ref := privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()
+					if byName {
+						ref = privatev1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build()
+					}
+
+					_, err := updateSecret(instance.GetId(), ref)
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_WINDOWS_USER_DATA"))
+					Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("USER_DATA by ID", privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+				Entry("USER_DATA by name", privatev1.SecretType_SECRET_TYPE_USER_DATA, true),
+				Entry("SSH public key", privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, false),
+				Entry("opaque", privatev1.SecretType_SECRET_TYPE_OPAQUE, false),
+			)
+
+			It("rejects an unchanged reference when the Secret no longer exists", func() {
+				secret := newWindowsSecret()
+				instance := createWindowsInstance(secret)
+				_, err := server.secretsDao.Delete().SetId(secret.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = updateSecret(instance.GetId(), createSecretRef(secret))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("there is no secret"))
+			})
+
+			DescribeTable("validates Secret scope and content",
+				func(tenant string, data map[string][]byte, expected string) {
+					secret := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, tenant, data)
+					instance := createWindowsInstance(secret)
+					before := fetchInstance(instance.GetId())
+
+					_, err := updateSecret(instance.GetId(), createSecretRef(secret))
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring(expected))
+					Expect(proto.Equal(fetchInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("empty userdata entry",
+					testTenant,
+					map[string][]byte{userDataSecretDataKey: {}},
+					"non-empty 'userdata' entry"),
+				Entry("oversized userdata entry",
+					testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte(strings.Repeat("x", bareMetalInstanceUserDataMaxBytes+1))},
+					"exceeds the maximum"),
+				Entry("shared tenant Secret",
+					auth.SharedTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+					"there is no secret"),
+			)
+
+			DescribeTable("rejects a WINDOWS_USER_DATA Secret without a Windows image",
+				func(family privatev1.GuestOSFamily) {
+					_, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+						Id: "userdata-linux-disk-image",
+						Metadata: privatev1.Metadata_builder{
+							Name:   "userdata-linux-disk-image",
+							Tenant: testTenant,
+						}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+							GuestOsFamily: family,
+						}.Build(),
+					}.Build()).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+					_, err = server.templatesDao.Create().SetObject(privatev1.ComputeInstanceTemplate_builder{
+						Id: "userdata-linux-template",
+						Metadata: privatev1.Metadata_builder{
+							Name:   "userdata-linux-template",
+							Tenant: testTenant,
+						}.Build(),
+						SpecDefaults: privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+							DiskImage: &privatev1.DiskImageReference{Id: "userdata-linux-disk-image"},
+						}.Build(),
+					}.Build()).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+
+					secret := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+						map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+					instance := createInstance(secret, "userdata-linux-template", "userdata-linux-disk-image")
+
+					_, err = updateSecret(instance.GetId(), createSecretRef(secret))
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_USER_DATA"))
+				},
+				Entry("Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX),
+				Entry("unspecified family", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED),
+			)
 		})
 	})
 })

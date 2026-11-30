@@ -9,6 +9,8 @@ export const TYPE_FILTER_VALUES = [
   'sshpublickey',
   'userdata',
   'value',
+  'breakglass',
+  'windows',
 ] as const;
 export type TypeFilterValue = (typeof TYPE_FILTER_VALUES)[number];
 
@@ -23,6 +25,8 @@ export const TYPE_FILTER_TO_ENUM: Record<TypeFilterValue, SecretType> = {
   sshpublickey: SecretType.SSH_PUBLIC_KEY,
   userdata: SecretType.USER_DATA,
   value: SecretType.VALUE,
+  breakglass: SecretType.BREAKGLASS_CREDENTIAL,
+  windows: SecretType.WINDOWS_USER_DATA,
 };
 
 export const getSecretType = (t: TFunction): Record<SecretType, string> => {
@@ -35,6 +39,8 @@ export const getSecretType = (t: TFunction): Record<SecretType, string> => {
     [SecretType.VALUE]: t('Value'),
     [SecretType.SSH_PUBLIC_KEY]: t('SSH public key'),
     [SecretType.SERVICE_ACCOUNT_CREDENTIAL]: t('Service account credential'),
+    [SecretType.WINDOWS_USER_DATA]: t('Windows user data'),
+    [SecretType.BREAKGLASS_CREDENTIAL]: t('Breakglass credential'),
   };
 };
 

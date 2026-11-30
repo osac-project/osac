@@ -94,30 +94,56 @@ message BareMetalInstanceCatalogItemsSignalResponse {
 
 service BareMetalInstanceCatalogItems {
   rpc List(BareMetalInstanceCatalogItemsListRequest) returns (BareMetalInstanceCatalogItemsListResponse) {
-    option (google.api.http) = {get: "/api/private/v1/baremetal_instance_catalog_items"};
+    option (google.api.http) = {
+      get: "/api/private/v1/bare_metal_instance_catalog_items"
+      additional_bindings {
+        get: "/api/private/v1/baremetal_instance_catalog_items"
+      }
+    };
   }
   rpc Get(BareMetalInstanceCatalogItemsGetRequest) returns (BareMetalInstanceCatalogItemsGetResponse) {
     option (google.api.http) = {
-      get: "/api/private/v1/baremetal_instance_catalog_items/{id}"
+      get: "/api/private/v1/bare_metal_instance_catalog_items/{id}"
       response_body: "object"
+      additional_bindings {
+        get: "/api/private/v1/baremetal_instance_catalog_items/{id}"
+        response_body: "object"
+      }
     };
   }
   rpc Create(BareMetalInstanceCatalogItemsCreateRequest) returns (BareMetalInstanceCatalogItemsCreateResponse) {
     option (google.api.http) = {
-      post: "/api/private/v1/baremetal_instance_catalog_items"
+      post: "/api/private/v1/bare_metal_instance_catalog_items"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        post: "/api/private/v1/baremetal_instance_catalog_items"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Update(BareMetalInstanceCatalogItemsUpdateRequest) returns (BareMetalInstanceCatalogItemsUpdateResponse) {
     option (google.api.http) = {
-      patch: "/api/private/v1/baremetal_instance_catalog_items/{object.id}"
+      patch: "/api/private/v1/bare_metal_instance_catalog_items/{object.id}"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        patch: "/api/private/v1/baremetal_instance_catalog_items/{object.id}"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Delete(BareMetalInstanceCatalogItemsDeleteRequest) returns (BareMetalInstanceCatalogItemsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/private/v1/baremetal_instance_catalog_items/{id}" response_body: "object"};
+    option (google.api.http) = {
+      delete: "/api/private/v1/bare_metal_instance_catalog_items/{id}"
+      response_body: "object"
+      additional_bindings {
+        delete: "/api/private/v1/baremetal_instance_catalog_items/{id}"
+        response_body: "object"
+      }
+    };
   }
 
   // Indicates that something changed in the object or the system that may require reconciling the object.

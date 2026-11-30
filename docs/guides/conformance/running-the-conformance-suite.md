@@ -30,8 +30,10 @@ pointing here instead of repeating these steps.
 ## Start here
 
 The suite runs the tests its profiles select and writes a report. A
-`conformant` report is the provider's evidence that the component works with
-that release. Support conditions are defined per domain; see
+`conformant` report means the named checks passed for the tests the run
+selected. It does not mean every test passed: read `tests[]` for each test
+result, and do not treat a non-blocking failure as a pass. Support conditions
+are defined per domain; see
 [Share the report and state support](#9-share-the-report-and-state-support).
 
 ## 1. What the suite does
@@ -144,7 +146,8 @@ echo "$digest"
 ```
 
 The commands below use `$digest`. The suite records its own digest as
-`suiteImageDigest` in the report.
+`suiteImageDigest` in the report. A local developer build is a diagnostic, not
+support evidence: it has no published digest.
 
 ### Prepare the run directory
 
@@ -192,7 +195,7 @@ With rootless Podman:
 ```sh
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
-  -v "$PWD/config:/config:ro:Z" \
+  -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
   "$IMAGE@$digest" run
 ```
@@ -358,6 +361,9 @@ Before onboarding or support, the Cloud Infrastructure Admin reviews the
 report:
 
 - `result` is `conformant`;
+- `tests[]` shows `pass` for every test the decision relies on. A
+  `conformant` result alone is not enough: a plan with no blocking test can be
+  `conformant` even when a non-blocking test failed;
 - `osacRelease` is the release to run;
 - `suiteImageDigest` is the digest published for that release.
 

@@ -1479,9 +1479,10 @@ Run the conformance suite for this OSAC release against your lab. The suite,
 its configuration, its report, and the meaning of each result are covered in
 [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
 
-A `conformant` report is part of your evidence for the release. It does not
-replace the end-to-end lab verification below. Attach the report to your
-manager design.
+A `conformant` report is evidence only when it covers a service profile with
+tests. Read its individual test results; a `conformant` result alone does not
+mean every test passed. It does not replace the end-to-end lab verification
+below.
 
 After a fix, build a new image, have the Cloud Infrastructure Admin roll it
 out (`aap.configAsCode.eeImage`), and rerun the suite.
@@ -1497,7 +1498,9 @@ go-live, verify end to end in the lab:
   networks;
 - a SecurityGroup rule allows traffic, its absence denies it, and a rule
   update takes effect;
-- deleting every resource leaves nothing in your backend for its API ID.
+- deleting every resource leaves nothing in your backend for its API ID;
+- when standard CaaS is enabled, a cluster's ingress reservation is stable
+  across retries and is released on delete, including a repeated release.
 
 ### Go-live checklist
 
@@ -1567,10 +1570,13 @@ go-live, verify end to end in the lab:
 - [ ] Image, settings, secrets, and registration manifest handed over.
 - [ ] OSAC installed with your manager.
 - [ ] End-to-end lab verification passed: VM-to-VM and gateway reachability,
-      NAT egress, ExternalIP ingress, SecurityGroup allow/deny, and deletes
-      leave nothing in your backend.
-- [ ] The conformance suite ran for this OSAC release, and a `conformant`
-      report is attached to your manager design.
+      NAT egress, ExternalIP ingress, SecurityGroup allow/deny, deletes leave
+      nothing in your backend, and, when CaaS is enabled, cluster ingress
+      reservation and release.
+- [ ] When this release ships the service profile your lab uses, a
+      `conformant` report that covers it is attached to your manager design.
+      If those profile tests are not available, the report cannot be produced;
+      the lab checks above are readiness checks, not support evidence.
 
 ## 7. Operate and change a manager
 
@@ -1618,7 +1624,10 @@ Hub objects your manager creates are not affected. A lost CR (for example after 
 
 1. Rebuild your image on the release's base image.
 2. Have the Cloud Infrastructure Admin roll it out.
-3. Rerun the conformance suite ([Run the conformance suite](#run-the-conformance-suite)).
+3. Repeat the [data-path checks](#verify-the-data-path), including CaaS
+   ingress reservation and release when CaaS is enabled, and rerun the
+   conformance suite when the release ships your service profile
+   ([Run the conformance suite](#run-the-conformance-suite)).
 
 The [installation guide](../installation/customer-install-guide.md#table-42-settings-fixed-at-installation) says which upgrades OSAC supports in place.
 
@@ -1626,7 +1635,9 @@ The [installation guide](../installation/customer-install-guide.md#table-42-sett
 
 1. Build a new image.
 2. Have the Cloud Infrastructure Admin roll it out.
-3. Rerun the conformance suite.
+3. Repeat the [data-path checks](#verify-the-data-path), including CaaS
+   ingress reservation and release when CaaS is enabled, and rerun the
+   conformance suite when it ships your service profile.
 
 New code handles state that older versions created for the same API IDs.
 

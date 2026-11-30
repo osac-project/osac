@@ -2858,11 +2858,14 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     workflow in [Section 6](#6-installation-workflows-by-service) for your
     service.
 
-15. Run the conformance suite. Run the release's suite against this
-    installation and read its report and named checks, as described in
+15. Run the conformance suite when the release ships tests for your service.
+    Run the release's suite against this installation and read its report and
+    named checks, as described in
     [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
-    A `conformant` report does not replace the data-path verification in
-    step 13. For every other service, step 14 remains the smoke test.
+    If the selected profiles have no tests, the suite exits `2` and writes no
+    report; that is not a pass. A `conformant` report does not replace the
+    data-path verification in step 13. For every other service, step 14
+    remains the smoke test.
 
 ---
 
@@ -3168,12 +3171,13 @@ reconciles the `ConfigMap` from those values.
 - Networking in a connected deployment, with one `NetworkClass`, IPv4 only.
   Provider networking supports VMaaS and the standard CaaS endpoint lifecycle
   only with a Fabric Manager that passes the networking conformance suite
-  profiles for each enabled service against this OSAC release. See
+  profiles for each enabled service in a `conformant` report for this OSAC
+  release. See
   [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
-  for the suite's current coverage. Until it covers those profiles, the
-  provider's lab verification, described in step 13 of
-  [Section 7](#7-verifying-the-installation), stands in for it. The report is
-  self-reported, and OSAC does not enforce this.
+  for the suite's current coverage. This release does not ship those profile
+  tests, so that report is not available yet; the lab checks in step 13 of
+  [Section 7](#7-verifying-the-installation) are readiness checks, not support
+  evidence. The report is self-reported, and OSAC does not enforce this.
 
 ### 9.2 Evaluation only
 

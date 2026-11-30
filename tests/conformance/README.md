@@ -95,18 +95,28 @@ plan is the deduplicated union of the selected profiles' selectors.
 
 ## Building from source (developers only)
 
-Operators use the published image, not a local build. To exercise a local
-change, build and tag it, then run the local image directly. Run the container
-from the directory that holds `config/` and `results/`:
+A local build is a diagnostic for a local change. It is not support evidence:
+it has no published digest and does not stand in for the release's suite image.
+
+Build from the repository root:
 
 ```sh
 podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+```
+
+Then run from the prepared run directory, which holds `config/`. Mount an
+empty per-run results directory, not the parent `results/` directory:
+
+```sh
+mkdir -p results/local-run
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
-  -v "$PWD/config:/config:ro:Z" \
-  -v "$PWD/results:/results:Z" \
+  -v "$PWD/config:/config:ro,Z" \
+  -v "$PWD/results/local-run:/results:Z" \
   osac-conformance:dev run
 ```
 
+Mounting the parent `results/` directory makes the suite see that directory's
+contents as a non-empty results directory, and it exits `2` without a report.
 A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
 

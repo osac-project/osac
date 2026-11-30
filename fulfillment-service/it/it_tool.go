@@ -103,6 +103,9 @@ type Tool struct {
 	jqTool          *jq.Tool
 	cliBinaryPath   string
 	userTokenSource auth.TokenSource
+
+	systemProjectConnection *grpc.ClientConn
+	systemProjectClientID   string
 }
 
 // ToolView contains the gRPC connections and HTTP clients that can be used to connect to the cluster. This is a
@@ -215,8 +218,12 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // Setup prepares the integration test environment. Assumes a pre-existing Kind cluster with
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
-func (t *Tool) Setup(ctx context.Context) error {
-	var err error
+func (t *Tool) Setup(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil && t.systemProjectClientID != "" {
+			err = errors.Join(err, t.cleanupSystemProjectProvisioner(ctx))
+		}
+	}()
 
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
@@ -316,6 +323,9 @@ func (t *Tool) Setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err = t.setupSystemProjectProvisioner(ctx); err != nil {
+		return err
+	}
 
 	// Create the test tenants:
 	err = t.createTenants(ctx)
@@ -349,6 +359,70 @@ func (t *Tool) Setup(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
+	name := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_SECRET")
+	if name == "" {
+		return nil
+	}
+	namespace := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE")
+	credential, err := t.kubeClientSet.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read system project provisioning fixture: %w", err)
+	}
+	secret := string(credential.Data["client-secret"])
+	if secret == "" {
+		return errors.New("system project provisioning fixture is missing its client-secret key")
+	}
+	clientID := uuid.New()
+	code, _, err := t.KeycloakAdminRequest(ctx, http.MethodPost, "/clients", map[string]any{
+		"id": clientID, "clientId": auth.SystemProjectProvisionerClientID, "secret": secret,
+		"enabled": true, "protocol": "openid-connect", "clientAuthenticatorType": "client-secret",
+		"serviceAccountsEnabled": true, "publicClient": false, "fullScopeAllowed": false,
+		"standardFlowEnabled": false, "implicitFlowEnabled": false, "directAccessGrantsEnabled": false,
+		"defaultClientScopes":  []string{"basic", "profile", auth.Audience, "service_account"},
+		"optionalClientScopes": []string{},
+	})
+	if err != nil {
+		return fmt.Errorf("create system project provisioner in Keycloak: %w", err)
+	}
+	if code != http.StatusCreated {
+		return fmt.Errorf("create system project provisioner in Keycloak: HTTP %d", code)
+	}
+	t.systemProjectClientID = clientID
+	store, err := auth.NewMemoryTokenStore().SetLogger(t.logger).Build()
+	if err != nil {
+		return err
+	}
+	tokens, err := oauth.NewTokenSource().SetLogger(t.logger).SetStore(store).SetCaPool(t.caPool).
+		SetIssuer(fmt.Sprintf("https://%s/realms/osac", keycloakAddr)).SetFlow(oauth.CredentialsFlow).
+		SetClientId(auth.SystemProjectProvisionerClientID).SetClientSecret(secret).Build()
+	if err != nil {
+		return err
+	}
+	t.systemProjectConnection, err = t.makeGrpcConn(internalServiceAddr, tokens)
+	return err
+}
+
+func (t *Tool) cleanupSystemProjectProvisioner(ctx context.Context) error {
+	var connectionErr, clientErr error
+	if t.systemProjectConnection != nil {
+		connectionErr = t.systemProjectConnection.Close()
+		t.systemProjectConnection = nil
+	}
+	if t.systemProjectClientID != "" {
+		code, _, err := t.KeycloakAdminRequest(ctx, http.MethodDelete, "/clients/"+t.systemProjectClientID, nil)
+		switch {
+		case err != nil:
+			clientErr = fmt.Errorf("delete system project provisioner in Keycloak: %w", err)
+		case code == http.StatusNoContent || code == http.StatusNotFound:
+			t.systemProjectClientID = ""
+		default:
+			clientErr = fmt.Errorf("delete system project provisioner in Keycloak: HTTP %d", code)
+		}
+	}
+	return errors.Join(connectionErr, clientErr)
 }
 
 // Connect opens API clients using identities and credentials prepared by Setup.
@@ -1866,6 +1940,9 @@ func (t *Tool) Close(ctx context.Context) error {
 // cleanup closes clients, optionally exports logs, then removes temporary files.
 func (t *Tool) cleanup(ctx context.Context, exportLogs bool) error {
 	var errs []error
+	if err := t.cleanupSystemProjectProvisioner(ctx); err != nil {
+		errs = append(errs, err)
+	}
 
 	// Close gRPC views:
 	if t.internalView != nil {

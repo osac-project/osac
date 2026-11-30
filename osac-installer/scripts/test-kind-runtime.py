@@ -1293,6 +1293,21 @@ printf 'new Kind credentials and unrelated context\\n'
         service_only = next(line for line in result.stdout.splitlines() if "--skip " in line)
         self.assertIn("ComputeInstance storage handoff", service_only)
 
+    def test_system_project_fixture_is_service_only_and_safe_to_preview(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-n", "-C", str(INSTALLER), "test",
+             "PLATFORM=kind", "PROFILE=dev", "NS=osac", "SUITE=fulfillment", "MAKE=true",
+             "FULFILLMENT_SYSTEM_PROJECT_TEST=true"],
+            env=self.env, text=True, capture_output=True, timeout=15,
+        )
+        self.assert_success(result)
+        self.assertEqual(result.stdout.count("ginkgo run "), 1)
+        self.assertIn("IT_SYSTEM_PROJECT_PROVISIONER_SECRET=", result.stdout)
+        self.assertIn("service.systemProjectProvisioning.enabled=true", result.stdout)
+        self.assertIn("service.systemProjectProvisioning.enabled=false", result.stdout)
+        if self.log.exists():
+            self.assertNotIn("create -f -", self.log.read_text())
+
     def prepare_helm_dependencies(self):
         installer = self.directory / "installer"
         infra = installer / "charts/osac-infra"

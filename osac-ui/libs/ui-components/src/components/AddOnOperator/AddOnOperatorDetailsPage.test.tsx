@@ -56,6 +56,12 @@ describe('AddOnOperatorDetailsPage', () => {
     }
     expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('Unpublished')).toBeInTheDocument();
+    const versions = screen.getByText('Status').closest('dl');
+    const related = screen.getByText('Dependencies').closest('dl');
+    expect(versions).toContainElement(screen.getByText('Minimum OpenShift version'));
+    expect(versions).toContainElement(screen.getByText('Maximum OpenShift version'));
+    expect(related).toContainElement(screen.getByText('Exclusions'));
+    expect(versions).not.toBe(related);
 
     await user.click(screen.getByRole('button', { name: 'Publish Operator alpha' }));
     await waitFor(() => expect(screen.getByText('Live')).toBeInTheDocument());

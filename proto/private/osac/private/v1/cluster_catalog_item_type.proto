@@ -25,36 +25,38 @@ import "osac/private/v1/metadata_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
-// A cluster catalog item defines a curated infrastructure offering that references an underlying cluster template.
-// Admins control typed resource-field and template-parameter policies, including locked values and defaults.
+// A Cluster Catalog Item selects a cluster template and defines locked values
+// and defaults for cluster fields and template parameters.
 //
 // buf:lint:ignore OSAC_OBJECT_SHAPE
 message ClusterCatalogItem {
-  // Unique identifier of the catalog item.
+  // Unique identifier of the Cluster Catalog Item.
   string id = 1;
 
+  // Name, ownership and lifecycle metadata.
   Metadata metadata = 2;
 
-  // Human friendly short description of the catalog item, suitable for displaying in one single line on a UI or CLI.
+  // Human friendly short description of the Cluster Catalog Item, suitable for displaying in one single line on a UI or CLI.
   string title = 3;
 
-  // Human friendly long description of the catalog item, using Markdown format.
+  // Human friendly long description of the Cluster Catalog Item, using Markdown format.
   string description = 4;
 
-  // Reference to the underlying cluster template that this catalog item references.
+  // Cluster template used to create clusters from this Cluster Catalog Item.
+  // Immutable after creation.
   ClusterTemplateReference template = 5 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).required = true
   ];
 
-  // Whether this catalog item is published.
+  // Whether this Cluster Catalog Item is published.
   bool published = 6;
 
   reserved 7, 8;
   reserved "tenant", "field_definitions";
 
-  // Policies that govern template parameters during resource creation.
+  // Policies for template parameters during cluster creation.
   map<string, TemplateParameterPolicy> template_parameters = 9;
 
   // Policies that govern cluster fields during resource creation.
@@ -63,21 +65,39 @@ message ClusterCatalogItem {
 
 // Groups the policies for governable cluster fields.
 message ClusterCatalogItemFields {
+  // Policy for `ClusterSpec.version` during cluster creation.
+  //
+  // A locked policy supplies the version and rejects a caller-supplied version.
+  // An editable policy allows a caller-supplied version and can supply a default.
+  // If neither the caller nor this policy supplies a version, creation uses the
+  // template default, then the system default (`is_default = true`).
   ClusterVersionReferenceFieldPolicy version = 1;
+
   // Reserved field number and name for the removed inline SSH-key policy.
   // Callers must use `ssh_key` with a Secret-reference policy instead.
   reserved 2;
   reserved "ssh_public_key";
+
+  // Policy for the Secret containing container registry credentials.
   SecretReferenceFieldPolicy pull_secret_secret = 3;
+
+  // Policies for the pod and service networks.
   ClusterNetworkFieldPolicies network = 4;
+
+  // Policy for the complete `ClusterSpec.node_sets` map.
   ClusterNodeSetMapPolicy node_sets = 5;
+
+  // Policy for automatic external access to the cluster API and application ingress.
   BoolFieldPolicy auto_external_ip_attachment = 6;
+
   // Policy for the cluster's subnet and security-group attachment.
   ClusterNetworkAttachmentFieldPolicy network_attachment = 7;
+
   // Policy for the cluster's add-on operators.
   AddOnOperatorReferenceListFieldPolicy add_on_operators = 8;
+
   // Policy for the SecretReference selecting the cluster's registered SSH
-  // public key. A shared catalog item may leave the field editable (making it
+  // public key. A shared Cluster Catalog Item may leave the field editable (making it
   // caller-supplied) but cannot lock or default a tenant-owned reference.
   FullSecretReferenceFieldPolicy ssh_key = 9;
 }
@@ -87,13 +107,17 @@ message ClusterNodeSetMapPolicy {
   oneof behavior {
     option (buf.validate.oneof).required = true;
 
+    // Fixed map used at cluster creation. A nonempty caller-supplied map is rejected.
     ClusterNodeSetMap locked = 1;
+
+    // Allow callers to supply their own complete map, with an optional default.
     EditableClusterNodeSetMap editable = 2;
   }
 }
 
-// Wraps the cluster node-set map for use in a field policy.
+// Complete node-set map supplied by a catalog policy.
 message ClusterNodeSetMap {
+  // Node sets keyed by name. At least one entry is required.
   map<string, ClusterCatalogNodeSet> items = 1 [(buf.validate.field).map.keys.string = {
     min_len: 1,
     max_len: 63,
@@ -101,9 +125,9 @@ message ClusterNodeSetMap {
   }];
 }
 
-// Defines one node set in a cluster catalog item's locked or default policy.
+// Defines one node set in a Cluster Catalog Item's locked or default policy.
 message ClusterCatalogNodeSet {
-  // Number of nodes in the set.
+  // Number of worker nodes. Must be greater than zero.
   int32 size = 2;
 
   // Bare metal instance type selected by this catalog policy.
@@ -112,22 +136,35 @@ message ClusterCatalogNodeSet {
 
 // Configures an editable cluster node-set map.
 message EditableClusterNodeSetMap {
+  // Map used when the caller omits node sets or supplies an empty map.
+  // A nonempty caller-supplied map replaces this default in full; entries are not merged.
   ClusterNodeSetMap default_value = 1;
 }
 
 // Groups policies for governable cluster network fields.
 message ClusterNetworkFieldPolicies {
+  // Policy for the pod network CIDR.
   StringFieldPolicy pod_cidr = 1;
+
+  // Policy for the service network CIDR.
   StringFieldPolicy service_cidr = 2;
 }
 
-// Reference to a ClusterCatalogItem resource.
+// Reference to a Cluster Catalog Item. Supply its ID, name or both.
 message ClusterCatalogItemReference {
+  // Unique identifier of the Cluster Catalog Item.
   string id = 1;
+
+  // Name of the Cluster Catalog Item.
   string name = 2;
+
+  // Project containing the Cluster Catalog Item.
   string project = 3;
+
+  // Resolve the reference in the shared tenant when true.
   bool shared = 4;
-  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
-  // the legacy shared selector can select the shared tenant.
+
+  // Tenant containing the Cluster Catalog Item. Defaults to the referring object's tenant unless
+  // `shared` is true. Set to `shared` to select a shared Cluster Catalog Item.
   string tenant = 5;
 }

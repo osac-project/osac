@@ -37,24 +37,26 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A cluster catalog item defines a curated infrastructure offering that references an underlying cluster template.
-// Admins control typed resource-field and template-parameter policies, including locked values and defaults.
+// A Cluster Catalog Item selects a cluster template and defines locked values
+// and defaults for cluster fields and template parameters.
 //
 // buf:lint:ignore OSAC_OBJECT_SHAPE
 type ClusterCatalogItem struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Unique identifier of the catalog item.
-	Id       string    `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Unique identifier of the Cluster Catalog Item.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name, ownership and lifecycle metadata.
 	Metadata *Metadata `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	// Human friendly short description of the catalog item, suitable for displaying in one single line on a UI or CLI.
+	// Human friendly short description of the Cluster Catalog Item, suitable for displaying in one single line on a UI or CLI.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Human friendly long description of the catalog item, using Markdown format.
+	// Human friendly long description of the Cluster Catalog Item, using Markdown format.
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// Reference to the underlying cluster template that this catalog item references.
+	// Cluster template used to create clusters from this Cluster Catalog Item.
+	// Immutable after creation.
 	Template *ClusterTemplateReference `protobuf:"bytes,5,opt,name=template,proto3" json:"template,omitempty"`
-	// Whether this catalog item is published.
+	// Whether this Cluster Catalog Item is published.
 	Published bool `protobuf:"varint,6,opt,name=published,proto3" json:"published,omitempty"`
-	// Policies that govern template parameters during resource creation.
+	// Policies for template parameters during cluster creation.
 	TemplateParameters map[string]*TemplateParameterPolicy `protobuf:"bytes,9,rep,name=template_parameters,json=templateParameters,proto3" json:"template_parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Policies that govern cluster fields during resource creation.
 	Fields        *ClusterCatalogItemFields `protobuf:"bytes,10,opt,name=fields,proto3" json:"fields,omitempty"`
@@ -211,18 +213,20 @@ func (x *ClusterCatalogItem) ClearFields() {
 type ClusterCatalogItem_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Unique identifier of the catalog item.
-	Id       string
+	// Unique identifier of the Cluster Catalog Item.
+	Id string
+	// Name, ownership and lifecycle metadata.
 	Metadata *Metadata
-	// Human friendly short description of the catalog item, suitable for displaying in one single line on a UI or CLI.
+	// Human friendly short description of the Cluster Catalog Item, suitable for displaying in one single line on a UI or CLI.
 	Title string
-	// Human friendly long description of the catalog item, using Markdown format.
+	// Human friendly long description of the Cluster Catalog Item, using Markdown format.
 	Description string
-	// Reference to the underlying cluster template that this catalog item references.
+	// Cluster template used to create clusters from this Cluster Catalog Item.
+	// Immutable after creation.
 	Template *ClusterTemplateReference
-	// Whether this catalog item is published.
+	// Whether this Cluster Catalog Item is published.
 	Published bool
-	// Policies that govern template parameters during resource creation.
+	// Policies for template parameters during cluster creation.
 	TemplateParameters map[string]*TemplateParameterPolicy
 	// Policies that govern cluster fields during resource creation.
 	Fields *ClusterCatalogItemFields
@@ -245,18 +249,28 @@ func (b0 ClusterCatalogItem_builder) Build() *ClusterCatalogItem {
 
 // Groups the policies for governable cluster fields.
 type ClusterCatalogItemFields struct {
-	state                    protoimpl.MessageState              `protogen:"hybrid.v1"`
-	Version                  *ClusterVersionReferenceFieldPolicy `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	PullSecretSecret         *SecretReferenceFieldPolicy         `protobuf:"bytes,3,opt,name=pull_secret_secret,json=pullSecretSecret,proto3" json:"pull_secret_secret,omitempty"`
-	Network                  *ClusterNetworkFieldPolicies        `protobuf:"bytes,4,opt,name=network,proto3" json:"network,omitempty"`
-	NodeSets                 *ClusterNodeSetMapPolicy            `protobuf:"bytes,5,opt,name=node_sets,json=nodeSets,proto3" json:"node_sets,omitempty"`
-	AutoExternalIpAttachment *BoolFieldPolicy                    `protobuf:"bytes,6,opt,name=auto_external_ip_attachment,json=autoExternalIpAttachment,proto3" json:"auto_external_ip_attachment,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Policy for `ClusterSpec.version` during cluster creation.
+	//
+	// A locked policy supplies the version and rejects a caller-supplied version.
+	// An editable policy allows a caller-supplied version and can supply a default.
+	// If neither the caller nor this policy supplies a version, creation uses the
+	// template default, then the system default (`is_default = true`).
+	Version *ClusterVersionReferenceFieldPolicy `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Policy for the Secret containing container registry credentials.
+	PullSecretSecret *SecretReferenceFieldPolicy `protobuf:"bytes,3,opt,name=pull_secret_secret,json=pullSecretSecret,proto3" json:"pull_secret_secret,omitempty"`
+	// Policies for the pod and service networks.
+	Network *ClusterNetworkFieldPolicies `protobuf:"bytes,4,opt,name=network,proto3" json:"network,omitempty"`
+	// Policy for the complete `ClusterSpec.node_sets` map.
+	NodeSets *ClusterNodeSetMapPolicy `protobuf:"bytes,5,opt,name=node_sets,json=nodeSets,proto3" json:"node_sets,omitempty"`
+	// Policy for automatic external access to the cluster API and application ingress.
+	AutoExternalIpAttachment *BoolFieldPolicy `protobuf:"bytes,6,opt,name=auto_external_ip_attachment,json=autoExternalIpAttachment,proto3" json:"auto_external_ip_attachment,omitempty"`
 	// Policy for the cluster's subnet and security-group attachment.
 	NetworkAttachment *ClusterNetworkAttachmentFieldPolicy `protobuf:"bytes,7,opt,name=network_attachment,json=networkAttachment,proto3" json:"network_attachment,omitempty"`
 	// Policy for the cluster's add-on operators.
 	AddOnOperators *AddOnOperatorReferenceListFieldPolicy `protobuf:"bytes,8,opt,name=add_on_operators,json=addOnOperators,proto3" json:"add_on_operators,omitempty"`
 	// Policy for the SecretReference selecting the cluster's registered SSH
-	// public key. A shared catalog item may leave the field editable (making it
+	// public key. A shared Cluster Catalog Item may leave the field editable (making it
 	// caller-supplied) but cannot lock or default a tenant-owned reference.
 	SshKey        *FullSecretReferenceFieldPolicy `protobuf:"bytes,9,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -467,17 +481,27 @@ func (x *ClusterCatalogItemFields) ClearSshKey() {
 type ClusterCatalogItemFields_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Version                  *ClusterVersionReferenceFieldPolicy
-	PullSecretSecret         *SecretReferenceFieldPolicy
-	Network                  *ClusterNetworkFieldPolicies
-	NodeSets                 *ClusterNodeSetMapPolicy
+	// Policy for `ClusterSpec.version` during cluster creation.
+	//
+	// A locked policy supplies the version and rejects a caller-supplied version.
+	// An editable policy allows a caller-supplied version and can supply a default.
+	// If neither the caller nor this policy supplies a version, creation uses the
+	// template default, then the system default (`is_default = true`).
+	Version *ClusterVersionReferenceFieldPolicy
+	// Policy for the Secret containing container registry credentials.
+	PullSecretSecret *SecretReferenceFieldPolicy
+	// Policies for the pod and service networks.
+	Network *ClusterNetworkFieldPolicies
+	// Policy for the complete `ClusterSpec.node_sets` map.
+	NodeSets *ClusterNodeSetMapPolicy
+	// Policy for automatic external access to the cluster API and application ingress.
 	AutoExternalIpAttachment *BoolFieldPolicy
 	// Policy for the cluster's subnet and security-group attachment.
 	NetworkAttachment *ClusterNetworkAttachmentFieldPolicy
 	// Policy for the cluster's add-on operators.
 	AddOnOperators *AddOnOperatorReferenceListFieldPolicy
 	// Policy for the SecretReference selecting the cluster's registered SSH
-	// public key. A shared catalog item may leave the field editable (making it
+	// public key. A shared Cluster Catalog Item may leave the field editable (making it
 	// caller-supplied) but cannot lock or default a tenant-owned reference.
 	SshKey *FullSecretReferenceFieldPolicy
 }
@@ -636,7 +660,9 @@ type ClusterNodeSetMapPolicy_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// Fields of oneof Behavior:
-	Locked   *ClusterNodeSetMap
+	// Fixed map used at cluster creation. A nonempty caller-supplied map is rejected.
+	Locked *ClusterNodeSetMap
+	// Allow callers to supply their own complete map, with an optional default.
 	Editable *EditableClusterNodeSetMap
 	// -- end of Behavior
 }
@@ -669,10 +695,12 @@ type isClusterNodeSetMapPolicy_Behavior interface {
 }
 
 type ClusterNodeSetMapPolicy_Locked struct {
+	// Fixed map used at cluster creation. A nonempty caller-supplied map is rejected.
 	Locked *ClusterNodeSetMap `protobuf:"bytes,1,opt,name=locked,proto3,oneof"`
 }
 
 type ClusterNodeSetMapPolicy_Editable struct {
+	// Allow callers to supply their own complete map, with an optional default.
 	Editable *EditableClusterNodeSetMap `protobuf:"bytes,2,opt,name=editable,proto3,oneof"`
 }
 
@@ -680,9 +708,10 @@ func (*ClusterNodeSetMapPolicy_Locked) isClusterNodeSetMapPolicy_Behavior() {}
 
 func (*ClusterNodeSetMapPolicy_Editable) isClusterNodeSetMapPolicy_Behavior() {}
 
-// Wraps the cluster node-set map for use in a field policy.
+// Complete node-set map supplied by a catalog policy.
 type ClusterNodeSetMap struct {
-	state         protoimpl.MessageState            `protogen:"hybrid.v1"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Node sets keyed by name. At least one entry is required.
 	Items         map[string]*ClusterCatalogNodeSet `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -727,6 +756,7 @@ func (x *ClusterNodeSetMap) SetItems(v map[string]*ClusterCatalogNodeSet) {
 type ClusterNodeSetMap_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// Node sets keyed by name. At least one entry is required.
 	Items map[string]*ClusterCatalogNodeSet
 }
 
@@ -738,10 +768,10 @@ func (b0 ClusterNodeSetMap_builder) Build() *ClusterNodeSetMap {
 	return m0
 }
 
-// Defines one node set in a cluster catalog item's locked or default policy.
+// Defines one node set in a Cluster Catalog Item's locked or default policy.
 type ClusterCatalogNodeSet struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Number of nodes in the set.
+	// Number of worker nodes. Must be greater than zero.
 	Size int32 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
 	// Bare metal instance type selected by this catalog policy.
 	BaremetalInstanceType *BareMetalInstanceTypeReference `protobuf:"bytes,3,opt,name=baremetal_instance_type,json=baremetalInstanceType,proto3" json:"baremetal_instance_type,omitempty"`
@@ -810,7 +840,7 @@ func (x *ClusterCatalogNodeSet) ClearBaremetalInstanceType() {
 type ClusterCatalogNodeSet_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Number of nodes in the set.
+	// Number of worker nodes. Must be greater than zero.
 	Size int32
 	// Bare metal instance type selected by this catalog policy.
 	BaremetalInstanceType *BareMetalInstanceTypeReference
@@ -827,8 +857,10 @@ func (b0 ClusterCatalogNodeSet_builder) Build() *ClusterCatalogNodeSet {
 
 // Configures an editable cluster node-set map.
 type EditableClusterNodeSetMap struct {
-	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	DefaultValue  *ClusterNodeSetMap     `protobuf:"bytes,1,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Map used when the caller omits node sets or supplies an empty map.
+	// A nonempty caller-supplied map replaces this default in full; entries are not merged.
+	DefaultValue  *ClusterNodeSetMap `protobuf:"bytes,1,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -883,6 +915,8 @@ func (x *EditableClusterNodeSetMap) ClearDefaultValue() {
 type EditableClusterNodeSetMap_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// Map used when the caller omits node sets or supplies an empty map.
+	// A nonempty caller-supplied map replaces this default in full; entries are not merged.
 	DefaultValue *ClusterNodeSetMap
 }
 
@@ -896,9 +930,11 @@ func (b0 EditableClusterNodeSetMap_builder) Build() *EditableClusterNodeSetMap {
 
 // Groups policies for governable cluster network fields.
 type ClusterNetworkFieldPolicies struct {
-	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	PodCidr       *StringFieldPolicy     `protobuf:"bytes,1,opt,name=pod_cidr,json=podCidr,proto3" json:"pod_cidr,omitempty"`
-	ServiceCidr   *StringFieldPolicy     `protobuf:"bytes,2,opt,name=service_cidr,json=serviceCidr,proto3" json:"service_cidr,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Policy for the pod network CIDR.
+	PodCidr *StringFieldPolicy `protobuf:"bytes,1,opt,name=pod_cidr,json=podCidr,proto3" json:"pod_cidr,omitempty"`
+	// Policy for the service network CIDR.
+	ServiceCidr   *StringFieldPolicy `protobuf:"bytes,2,opt,name=service_cidr,json=serviceCidr,proto3" json:"service_cidr,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -975,7 +1011,9 @@ func (x *ClusterNetworkFieldPolicies) ClearServiceCidr() {
 type ClusterNetworkFieldPolicies_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	PodCidr     *StringFieldPolicy
+	// Policy for the pod network CIDR.
+	PodCidr *StringFieldPolicy
+	// Policy for the service network CIDR.
 	ServiceCidr *StringFieldPolicy
 }
 
@@ -988,15 +1026,19 @@ func (b0 ClusterNetworkFieldPolicies_builder) Build() *ClusterNetworkFieldPolici
 	return m0
 }
 
-// Reference to a ClusterCatalogItem resource.
+// Reference to a Cluster Catalog Item. Supply its ID, name or both.
 type ClusterCatalogItemReference struct {
-	state   protoimpl.MessageState `protogen:"hybrid.v1"`
-	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Project string                 `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
-	Shared  bool                   `protobuf:"varint,4,opt,name=shared,proto3" json:"shared,omitempty"`
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Unique identifier of the Cluster Catalog Item.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name of the Cluster Catalog Item.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Project containing the Cluster Catalog Item.
+	Project string `protobuf:"bytes,3,opt,name=project,proto3" json:"project,omitempty"`
+	// Resolve the reference in the shared tenant when true.
+	Shared bool `protobuf:"varint,4,opt,name=shared,proto3" json:"shared,omitempty"`
+	// Tenant containing the Cluster Catalog Item. Defaults to the referring object's tenant unless
+	// `shared` is true. Set to `shared` to select a shared Cluster Catalog Item.
 	Tenant        string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1085,12 +1127,16 @@ func (x *ClusterCatalogItemReference) SetTenant(v string) {
 type ClusterCatalogItemReference_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Id      string
-	Name    string
+	// Unique identifier of the Cluster Catalog Item.
+	Id string
+	// Name of the Cluster Catalog Item.
+	Name string
+	// Project containing the Cluster Catalog Item.
 	Project string
-	Shared  bool
-	// Tenant where the referenced object lives. If omitted, the owner tenant is used;
-	// the legacy shared selector can select the shared tenant.
+	// Resolve the reference in the shared tenant when true.
+	Shared bool
+	// Tenant containing the Cluster Catalog Item. Defaults to the referring object's tenant unless
+	// `shared` is true. Set to `shared` to select a shared Cluster Catalog Item.
 	Tenant string
 }
 

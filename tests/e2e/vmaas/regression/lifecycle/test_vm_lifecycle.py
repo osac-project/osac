@@ -16,6 +16,8 @@ from tests.e2e.core.failures import Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
     allocate_worker_subnet,
+    assert_no_network_attachment,
+    assert_no_network_jobs,
     unique_name,
     wait_for_cr,
     wait_for_deletion,
@@ -65,6 +67,12 @@ class LifecycleVM:
     guest_snapshot: dict[str, str]
 
 
+def _assert_disabled_network(k8s: K8sClient, resource: str, name: str) -> None:
+    condition = k8s.get_condition(resource=resource, name=name, condition_type="Ready")
+    assert condition.get("status") == "True" and condition.get("reason") == "ProvisioningDisabled", condition
+    assert_no_network_jobs(k8s=k8s, resource=resource, name=name, context=f"{resource}/{name} disabled mode")
+
+
 def _wait_private_removal(grpc: GRPCClient, service: str, resource_id: str, kind: WaitResourceKind) -> None:
     def absent() -> bool:
         try:
@@ -89,7 +97,30 @@ def _wait_private_removal(grpc: GRPCClient, service: str, resource_id: str, kind
 
 
 @pytest.fixture
-def lifecycle_image(private_grpc: GRPCClient) -> Iterator[str]:
+def lifecycle_instance_type(private_cli: OsacCLI, cli: OsacCLI, private_grpc: GRPCClient) -> Iterator[str]:
+    name = unique_name("lifecycle-it")
+    instance_type_id = private_cli.create_instance_type(name=name, vcpus=1, memory_gib=2)
+    try:
+        description = stack.poll_or_fail(
+            fn=lambda: cli.describe_instance_type(name=name),
+            until=lambda output: re.search(r"(?m)^State:\s+ACTIVE\s*$", output) is not None,
+            description=f"InstanceType {name} ACTIVE via CLI",
+            hint="Check the public InstanceType state.",
+            resource_kind=WaitResourceKind.INSTANCE_TYPE,
+            resource_id=instance_type_id,
+            kind=Kind.STUCK_STATE,
+        )
+        assert re.search(r"(?m)^Name:\s+" + re.escape(name) + r"\s*$", description)
+        assert re.search(r"(?m)^vCPUs:\s+1\s*$", description)
+        assert re.search(r"(?m)^Memory \(GiB\):\s+2\s*$", description)
+        yield name
+    finally:
+        private_cli.delete_instance_type(name=name)
+        _wait_private_removal(private_grpc, "InstanceTypes", instance_type_id, WaitResourceKind.INSTANCE_TYPE)
+
+
+@pytest.fixture
+def lifecycle_image(private_grpc: GRPCClient) -> Iterator[tuple[str, str]]:
     """Create a shared image for the catalog and remove it after use."""
     with ExitStack() as cleanup:
         image_name = unique_name("lifecycle-image")
@@ -115,13 +146,33 @@ def lifecycle_image(private_grpc: GRPCClient) -> Iterator[str]:
             resource_id=image_id,
             kind=Kind.STUCK_STATE,
         )
-        yield image_name
+        image = private_grpc.call(service=f"{PRIVATE_API}.DiskImages/Get", data={"id": image_id})["object"]
+        assert image["spec"]["guestOsFamily"] == "GUEST_OS_FAMILY_LINUX"
+        yield image_name, image_id
 
 
 @pytest.fixture
-def lifecycle_network(grpc: GRPCClient, k8s_hub_client: K8sClient) -> Iterator[LifecycleNetwork]:
+def lifecycle_network(
+    grpc: GRPCClient, private_grpc: GRPCClient, k8s_hub_client: K8sClient, networking_provisioning_enabled: bool
+) -> Iterator[LifecycleNetwork]:
     """Create the VM's network dependencies and remove them in reverse order."""
-    network = allocate_worker_subnet()
+    if networking_provisioning_enabled:
+        pytest.fail("OSAC-6110 requires provider networking to be disabled")
+    existing_networks = []
+    offset = 0
+    while True:
+        page = private_grpc.call(service=f"{PRIVATE_API}.VirtualNetworks/List", data={"offset": offset, "limit": 100})
+        items = page.get("items", [])
+        existing_networks.extend(
+            ipaddress.ip_network(item["spec"]["ipv4Cidr"]) for item in items if item.get("spec", {}).get("ipv4Cidr")
+        )
+        offset += len(items)
+        if not items or offset >= int(page.get("total", len(items))):
+            break
+    while True:
+        network = allocate_worker_subnet()
+        if not any(network.overlaps(existing) for existing in existing_networks if existing.version == 4):
+            break
     with ExitStack() as cleanup:
         vn_id = grpc.create_virtual_network(name=unique_name("lifecycle-vn"), ipv4_cidr=str(network))
         vn_cr: str | None = None
@@ -129,6 +180,8 @@ def lifecycle_network(grpc: GRPCClient, k8s_hub_client: K8sClient) -> Iterator[L
         vn_cr = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=vn_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=vn_cr)
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=vn_id)
+        _assert_disabled_network(k8s_hub_client, "virtualnetwork", vn_cr)
+        assert grpc.get_virtual_network(vn_id=vn_id)["object"]["spec"]["ipv4Cidr"] == str(network)
 
         subnet_id = grpc.create_subnet(
             name=unique_name("lifecycle-subnet"), virtual_network=vn_id, ipv4_cidr=str(network)
@@ -138,6 +191,10 @@ def lifecycle_network(grpc: GRPCClient, k8s_hub_client: K8sClient) -> Iterator[L
         subnet_cr = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_id)
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_cr)
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
+        _assert_disabled_network(k8s_hub_client, "subnets.osac.openshift.io", subnet_cr)
+        subnet_spec = grpc.get_subnet(subnet_id=subnet_id)["object"]["spec"]
+        assert subnet_spec["virtualNetwork"]["id"] == vn_id
+        assert subnet_spec["ipv4Cidr"] == str(network)
 
         sg_id = grpc.create_security_group_with_rules(
             name=unique_name("lifecycle-sg"),
@@ -153,35 +210,36 @@ def lifecycle_network(grpc: GRPCClient, k8s_hub_client: K8sClient) -> Iterator[L
         sg_cr = wait_for_security_group_cr(k8s=k8s_hub_client, uuid=sg_id)
         wait_for_security_group_ready(k8s=k8s_hub_client, name=sg_cr)
         wait_for_grpc_security_group_ready(grpc=grpc, sg_id=sg_id)
+        _assert_disabled_network(k8s_hub_client, "securitygroups.osac.openshift.io", sg_cr)
+        sg_spec = grpc.get_security_group(sg_id=sg_id)["object"]["spec"]
+        assert sg_spec["virtualNetwork"]["id"] == vn_id
+        assert sg_spec["ingress"] == [
+            {"protocol": "PROTOCOL_TCP", "portFrom": 22, "portTo": 22, "ipv4Cidr": "0.0.0.0/0"},
+            {"protocol": "PROTOCOL_ICMP", "ipv4Cidr": "0.0.0.0/0"},
+        ]
+        assert sg_spec["egress"] == [{"protocol": "PROTOCOL_ALL", "ipv4Cidr": "0.0.0.0/0"}]
         yield LifecycleNetwork(cidr=str(network), subnet_id=subnet_id, security_group_id=sg_id)
 
 
 @pytest.fixture
 def lifecycle_catalog(
     grpc: GRPCClient,
+    cli: OsacCLI,
     private_grpc: GRPCClient,
     vm_template: str,
-    default_instance_type: str,
+    lifecycle_instance_type: str,
     default_storage_tier: str,
-    lifecycle_image: str,
+    lifecycle_image: tuple[str, str],
 ) -> Iterator[str]:
     """Publish the catalog item and remove it before its image is deleted."""
-    stack.poll_or_fail(
-        fn=lambda: private_grpc.get_instance_type(name=default_instance_type)["object"]["spec"].get("state", ""),
-        until=lambda state: state == "INSTANCE_TYPE_STATE_ACTIVE",
-        description=f"InstanceType {default_instance_type} ACTIVE",
-        hint="Check the shared InstanceType state.",
-        resource_kind=WaitResourceKind.INSTANCE_TYPE,
-        resource_id=default_instance_type,
-        kind=Kind.STUCK_STATE,
-    )
+    image_name, image_id = lifecycle_image
     fields = {
         "boot_disk": {
             "storage_tier": {"editable": {"default_value": {"name": default_storage_tier}}},
             "size_gib": {"editable": {"default_value": 10}},
         },
-        "disk_image": {"editable": {"default_value": {"name": lifecycle_image, "shared": True}}},
-        "instance_type": {"editable": {"default_value": {"name": default_instance_type, "shared": True}}},
+        "disk_image": {"editable": {"default_value": {"name": image_name, "shared": True}}},
+        "instance_type": {"editable": {"default_value": {"name": lifecycle_instance_type, "shared": True}}},
         "network_attachments": {"editable": {}},
         "run_strategy": {"editable": {}},
     }
@@ -191,6 +249,13 @@ def lifecycle_catalog(
     try:
         catalog = grpc.get_compute_instance_catalog_item(catalog_item_id=catalog_id)["object"]
         assert catalog["published"] is True
+        assert catalog["fields"]["bootDisk"]["sizeGib"]["editable"]["defaultValue"] == 10
+        image_ref = catalog["fields"]["diskImage"]["editable"]["defaultValue"]
+        assert image_ref.get("id") == image_id or image_ref.get("name") == image_name
+        listed = json.loads(cli._run("get", "computeinstancecatalogitem", catalog_id, "-o", "json"))
+        if isinstance(listed, dict):
+            listed = [listed]
+        assert any(item["id"] == catalog_id and item.get("published") is True for item in listed)
         yield catalog_id
     finally:
         private_grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_id, api=PRIVATE_API)
@@ -252,27 +317,44 @@ def _wait_for_api_state(grpc: GRPCClient, ci_id: str, state: str) -> None:
     )
 
 
+def _wait_for_cli_state(cli: OsacCLI, ci_id: str, state: str) -> None:
+    stack.poll_or_fail(
+        fn=lambda: json.loads(cli._run("get", "computeinstance", ci_id, "-o", "json"))["status"].get("state", ""),
+        until=lambda actual: actual == state,
+        description=f"ComputeInstance {ci_id} CLI state {state}",
+        hint="Check the ComputeInstance status shown by the CLI.",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=ci_id,
+        kind=Kind.STUCK_STATE,
+    )
+
+
 def test_catalog_vm_stop_start_restart_and_delete(
     lifecycle_vm: LifecycleVM,
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     k8s_virt_client: K8sClient,
-    networking_provisioning_enabled: bool,
     compute_instance_spec_editor: Callable[[dict[str, object]], None],
 ) -> None:
     ci_id, cr = lifecycle_vm.compute_instance_id, lifecycle_vm.compute_instance_cr
     wait_for_provision(k8s=k8s_hub_client, name=cr)
     wait_for_running(k8s=k8s_hub_client, name=cr)
     _wait_for_api_state(grpc, ci_id, "COMPUTE_INSTANCE_STATE_RUNNING")
+    _wait_for_cli_state(cli, ci_id, "COMPUTE_INSTANCE_STATE_RUNNING")
     vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
     assert vm_namespace
     lifecycle_vm.guest_snapshot["vm_namespace"] = vm_namespace
 
     obj = grpc.get_compute_instance(ci_id=ci_id)["object"]
-    attachment = obj["spec"]["networkAttachments"][0]
+    attachments = obj["spec"]["networkAttachments"]
+    assert len(attachments) == 1
+    attachment = attachments[0]
     assert attachment["subnet"]["id"] == lifecycle_vm.network.subnet_id
-    assert lifecycle_vm.network.security_group_id in [item["id"] for item in attachment["securityGroups"]]
+    assert [item["id"] for item in attachment["securityGroups"]] == [lifecycle_vm.network.security_group_id]
+    network_ready = k8s_hub_client.get_condition(resource="computeinstance", name=cr, condition_type="NetworkReady")
+    assert network_ready.get("status") == "True" and network_ready.get("reason") == "ProvisioningDisabled"
+    assert_no_network_attachment(k8s=k8s_hub_client, target_kind="ComputeInstance", target_id=ci_id)
 
     guest_ip = stack.poll_or_fail(
         fn=lambda: grpc.get_compute_instance(ci_id=ci_id)["object"].get("status", {}).get("internalIpAddress", ""),
@@ -283,17 +365,41 @@ def test_catalog_vm_stop_start_restart_and_delete(
         resource_id=ci_id,
         kind=Kind.STUCK_STATE,
     )
-    if networking_provisioning_enabled:
-        networks = [ipaddress.ip_network(lifecycle_vm.network.cidr)]
-    else:
-        network_config = json.loads(run(*k8s_virt_client.base_args(), "get", "network.config/cluster", "-o", "json"))
-        networks = [ipaddress.ip_network(item["cidr"]) for item in network_config["status"]["clusterNetwork"]]
+    network_config = json.loads(run(*k8s_virt_client.base_args(), "get", "network.config/cluster", "-o", "json"))
+    networks = [ipaddress.ip_network(item["cidr"]) for item in network_config["status"]["clusterNetwork"]]
     assert any(ipaddress.ip_address(guest_ip) in network for network in networks)
+
+    def default_interface_ip() -> str:
+        vmi = k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=cr)
+        interfaces = vmi.get("status", {}).get("interfaces", [])
+        return next((item.get("ipAddress", "") for item in interfaces if item.get("name") == "default"), "")
+
+    assert ipaddress.ip_address(guest_ip).version == 4
+    stack.poll_or_fail(
+        fn=default_interface_ip,
+        until=lambda address: address == guest_ip,
+        description=f"{cr} default VMI interface IP matches the API",
+        hint="Check the VMI default interface and ComputeInstance IP reporting.",
+        resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+        resource_id=cr,
+        kind=Kind.STUCK_STATE,
+    )
 
     for strategy, expected in (("Halted", "STOPPED"), ("Always", "RUNNING")):
         compute_instance_spec_editor({"run_strategy": strategy})
         cli.edit_compute_instance(uuid=ci_id)
         _wait_for_api_state(grpc, ci_id, f"COMPUTE_INSTANCE_STATE_{expected}")
+        _wait_for_cli_state(cli, ci_id, f"COMPUTE_INSTANCE_STATE_{expected}")
+        if strategy == "Halted":
+            stack.poll_or_fail(
+                fn=lambda: k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=cr),
+                until=lambda vmi: not vmi,
+                description=f"{cr} VMI removal after stop",
+                hint="Check the halted VM and its VMI.",
+                resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+                resource_id=cr,
+                kind=Kind.STUCK_STATE,
+            )
 
     previous_vmi = k8s_virt_client.get_vmi_creation_timestamp(vmi_namespace=vm_namespace, compute_instance_name=cr)
     assert previous_vmi
@@ -319,3 +425,4 @@ def test_catalog_vm_stop_start_restart_and_delete(
         kind=Kind.STUCK_STATE,
     )
     _wait_for_api_state(grpc, ci_id, "COMPUTE_INSTANCE_STATE_RUNNING")
+    _wait_for_cli_state(cli, ci_id, "COMPUTE_INSTANCE_STATE_RUNNING")

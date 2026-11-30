@@ -7,16 +7,19 @@ and reported internal IP, stops and starts the VM through `osac edit`, then
 requests a restart and waits for that VM's new VMI. Teardown deletes the VM,
 catalog item and networking resources and waits for their removal.
 
-The test uses the suite's existing tenant, InstanceType and storage tier
-fixtures and creates a shared DiskImage for its catalog item. Unlike the
+The test uses the suite's existing tenant and storage tier fixtures and creates
+a 1-vCPU/2-GiB InstanceType and shared DiskImage for its catalog item. Unlike the
 Ansible playbook, it does not create a tenant or reset a break-glass password.
-The test removes its shared DiskImage; the suite separately creates and
-removes its default InstanceType and DiskImage.
+The test removes its InstanceType and shared DiskImage; the suite separately
+creates and removes its default InstanceType and DiskImage.
 
-With provider networking enabled, the internal IP must be in the test Subnet.
-With provider networking disabled, it must be in the cluster pod network;
-this checks the fallback and does not prove tenant network isolation or guest
-connectivity. This test does not log in to the guest.
+Provider networking must be disabled. The test checks the logical network
+resources and their disabled conditions, verifies that no provider network
+jobs or VM NetworkAttachment were recorded, and checks the VMI's default
+network IP against the API and cluster pod network. This does not prove tenant
+network isolation or guest connectivity. This test does not log in to the guest.
+The subnet is checked against existing VirtualNetworks before creation; that
+check does not reserve the CIDR against a separate concurrent test session.
 
 From the repository root, run:
 

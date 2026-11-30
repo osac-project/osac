@@ -57,7 +57,12 @@ while :; do
   if ! terminating=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
     -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
     -o jsonpath='{.items[?(@.addressType=="IPv4")].endpoints[*].conditions.terminating}' 2>/dev/null); then
+    if (( SECONDS >= deadline )); then
+      echo "ERROR: endpointslice query for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} keeps failing after ${TIMEOUT_SECONDS}s" >&2
+      exit 1
+    fi
     echo "  endpointslice query failed; retrying discovery..." >&2
+    sleep 10
     continue
   fi
   if [[ -n "${gateway_ips// /}" && "${terminating}" != *"true"* ]]; then

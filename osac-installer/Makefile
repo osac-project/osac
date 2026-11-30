@@ -215,7 +215,12 @@ INGRESS_DRIVER ?= envoy
 GATEWAY_NAMESPACE ?= openshift-ingress
 # Release-qualified by default: gateway-namespace objects are shared between
 # releases and must not collide (the chart computes the same default).
-GATEWAY_NAME ?= osac-gateway-$(NS)
+# The CIO names the Gateway Service "<name>-<GatewayClass>"; the bridge
+# selects it by the kubernetes.io/service-name label (63-char value cap),
+# so the default truncates the namespace to keep the Service name bounded.
+# NS can be up to 63 chars; "osac-gateway-" (13) + 32 + "-openshift-default"
+# (18) = 63. A shorter class name or explicit GATEWAY_NAME can use more.
+GATEWAY_NAME ?= osac-gateway-$(shell printf '%.32s' '$(NS)')
 GATEWAY_CLASS_NAME ?= openshift-default
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values

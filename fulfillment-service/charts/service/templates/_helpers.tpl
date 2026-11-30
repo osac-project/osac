@@ -110,7 +110,7 @@ would otherwise fight over the same objects. An explicitly configured
 ingress.gatewayapi.gatewayName wins unchanged.
 */}}
 {{- define "fulfillment-api.gatewayName" -}}
-{{- .Values.ingress.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- .Values.ingress.gatewayapi.gatewayName | default (printf "osac-gateway-%.32s" .Release.Namespace) -}}
 {{- end -}}
 
 {{/*

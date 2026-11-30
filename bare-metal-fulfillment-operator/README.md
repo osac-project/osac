@@ -89,13 +89,15 @@ role and effective `targetedInstanceCreation` for the site.
 
 For a live check, prepare a Ready NoDpu host using the
 [Machine-a-Tron guide](https://github.com/kaponco/ncp-dsx-nico-deploy/blob/main/machine-a-tron-testing-guide.md).
-Enable the NICo REST API and give one fixture its own pool label. From this
-component, run the following with its inventory configuration and identifiers:
+On NICo v2.3.5, `dell_poweredge_r750` supports `dpu_per_host_count = 0`.
+Enable the NICo REST API, assign the Machine to a NICo Instance Type, and give
+it a dedicated test pool label. Create the test tenant’s allocation at that site,
+then grant it `targetedInstanceCreation` there. Run the test from this component.
 
 ```bash
-OSAC_NICO_SIMULATOR_CONFIG=/path/to/inventory.yaml \\
-OSAC_NICO_SIMULATOR_MACHINE_ID='MACHINE_ID' \\
-OSAC_NICO_SIMULATOR_TYPE_ID='INSTANCE_TYPE_UUID' \\
+OSAC_NICO_SIMULATOR_CONFIG=/path/to/inventory.yaml \
+OSAC_NICO_SIMULATOR_MACHINE_ID='MACHINE_ID' \
+OSAC_NICO_SIMULATOR_TYPE_ID='INSTANCE_TYPE_UUID' \
 go test ./internal/inventory -run '^TestNICoSimulatorInventory$' -count=1
 ```
 

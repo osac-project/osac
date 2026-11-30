@@ -265,7 +265,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
     gate.install()
     interrupted = False
     outcomes: tuple[TestOutcome, ...] = ()
-    error: ConfigError | None = None
+    error: Exception | None = None
     try:
         outcomes = runtime.tree.run(plan, context, keep=keep, interrupt=gate)
     except Interrupted as exc:
@@ -273,7 +273,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
         interrupted = True
     except KeyboardInterrupt:
         return 130
-    except ConfigError as exc:
+    except Exception as exc:
         error = exc
     finally:
         gate.restore()

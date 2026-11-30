@@ -40,13 +40,13 @@ def test_profile_create_is_pending_on_disk_before_it_is_created(tmp_path: Path) 
 
     operation_id = ledger.record_profile_pending(kind="Tenant", name=_NAME)
 
-    assert operation_id == "op-1"
+    assert operation_id.startswith("op-")
     document = yaml.safe_load((tmp_path / "profile-creates.yaml").read_text())
     assert document == {
         "runId": _RUN_ID,
         "creates": [
             {
-                "operationId": "op-1",
+                "operationId": operation_id,
                 "testId": "run-setup",
                 "kind": "Tenant",
                 "requestedName": _NAME,
@@ -113,6 +113,38 @@ def test_component_create_is_pending_then_created(tmp_path: Path) -> None:
     assert created.state is LedgerState.CREATED
 
 
+def test_failed_journal_write_rolls_back_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = Ledger(tmp_path, _RUN_ID)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ConfigError(["disk full"])
+
+    monkeypatch.setattr("tests.conformance.ledger._write", fail)
+    with pytest.raises(ConfigError):
+        ledger.record_profile_pending(kind="Tenant", name=_NAME)
+    with pytest.raises(ConfigError):
+        ledger.record_component_pending(task="create_subnet", api_id="api-1")
+
+    assert ledger.profile_creates() == ()
+    assert ledger.component_creates() == ()
+
+
+def test_failed_transition_write_leaves_pending_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = Ledger(tmp_path, _RUN_ID)
+    operation_id = ledger.record_profile_pending(kind="Tenant", name=_NAME)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ConfigError(["disk full"])
+
+    monkeypatch.setattr("tests.conformance.ledger._write", fail)
+    with pytest.raises(ConfigError):
+        ledger.mark_profile_created(operation_id, "tenant-uuid")
+
+    [entry] = ledger.profile_creates()
+    assert entry.state is LedgerState.PENDING
+    assert entry.api_id == ""
+
+
 def test_pending_leftovers_name_only_unresolved_profile_creates(tmp_path: Path) -> None:
     ledger = Ledger(tmp_path, _RUN_ID)
     created = ledger.record_profile_pending(kind="Tenant", name=_NAME)
@@ -142,6 +174,8 @@ def test_profile_create_rejects_invalid_arguments(tmp_path: Path) -> None:
         ledger.record_profile_pending(kind="Tenant", name=_NAME, scope="bogus")
     with pytest.raises(ConfigError):
         ledger.record_profile_pending(kind="Tenant", name=_NAME, test_id="")
+    with pytest.raises(ConfigError):
+        ledger.record_profile_pending(kind="Tenant", name="free-form")
 
     operation_id = ledger.record_profile_pending(kind="Tenant", name=_NAME)
     with pytest.raises(ConfigError):

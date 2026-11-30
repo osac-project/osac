@@ -8,7 +8,7 @@ import pytest
 
 from tests.conformance.cleanup import Cleanup
 from tests.conformance.errors import ConfigError
-from tests.conformance.ledger import Ledger
+from tests.conformance.ledger import Ledger, load_profile_creates
 
 _RUN_ID = "abcd1234"
 
@@ -92,6 +92,36 @@ def test_component_journal_leftovers_cover_pending_and_unregistered_creates(tmp_
 
     assert leftovers == ("create_subnet/pending-1", "create_subnet/orphan-1")
     assert deleted == ["registered-1"]
+
+
+def test_cleanup_reads_journals_written_by_multiple_writers(tmp_path: Path) -> None:
+    parent = Ledger(tmp_path, _RUN_ID)
+    child = Ledger(tmp_path, _RUN_ID)
+    parent_create = parent.record_profile_pending(kind="Tenant", name="osac-conformance-abcd1234")
+    child_create = child.record_profile_pending(kind="VirtualNetwork", name="osac-conformance-abcd1234-vn")
+    child.record_component_pending(task="create_subnet", api_id="api-1")
+    cleanup = Cleanup(parent)
+
+    assert cleanup.run() == (
+        f"pending-profile-create/{parent_create}",
+        f"pending-profile-create/{child_create}",
+        "create_subnet/api-1",
+    )
+    assert [entry.operation_id for entry in load_profile_creates(tmp_path / "profile-creates.yaml")] == [
+        parent_create,
+        child_create,
+    ]
+
+
+def test_pending_component_deleted_by_a_registered_deleter_is_not_a_leftover(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path, _RUN_ID)
+    ledger.record_component_pending(task="create_subnet", api_id="api-1")
+    deleted: list[str] = []
+    cleanup = Cleanup(ledger)
+    cleanup.add_component(task="create_subnet", api_id="api-1", delete=lambda: deleted.append("api-1"))
+
+    assert cleanup.run() == ()
+    assert deleted == ["api-1"]
 
 
 def test_component_delete_failure_becomes_a_leftover(tmp_path: Path) -> None:

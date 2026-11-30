@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import os
-from collections.abc import Mapping
+import tempfile
+import uuid
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -12,6 +17,7 @@ import yaml
 
 from tests.conformance import yamlio
 from tests.conformance.errors import ConfigError
+from tests.conformance.output import conformance_name
 
 PROFILE_JOURNAL = "profile-creates.yaml"
 COMPONENT_JOURNAL = "created-api-ids.yaml"
@@ -147,14 +153,38 @@ def load_component_creates(path: Path) -> tuple[ComponentCreate, ...]:
 
 
 def _write(path: Path, document: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(yaml.safe_dump(dict(document), sort_keys=False), encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{path.name}.tmp")
+        temporary.write_text(yaml.safe_dump(dict(document), sort_keys=False), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        raise ConfigError([f"{path.name} cannot be written: {exc}"]) from None
+
+
+def _lock_path(path: Path) -> Path:
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"osac-conformance-{digest}.lock"
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    lock = _lock_path(path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class Ledger:
-    """The run's create journals, written before each create is dispatched."""
+    """The run's create journals, written before each create is dispatched.
+
+    Multiple processes may record through separate instances: every write
+    reloads the journal under an exclusive lock and merges before replacing it.
+    """
 
     def __init__(self, results_dir: Path, run_id: str) -> None:
         if not run_id:
@@ -176,19 +206,24 @@ class Ledger:
         self, *, kind: str, name: str, test_id: str = "run-setup", scope: str = "test-tenant"
     ) -> str:
         source = "a profile create"
-        operation_id = f"op-{len(self._profiles) + 1}"
-        self._profiles.append(
-            ProfileCreate(
-                operation_id=operation_id,
-                test_id=_string(test_id, "testId", source),
-                kind=_string(kind, "kind", source),
-                requested_name=_string(name, "requestedName", source),
-                scope=_scope(scope, source),
-                state=LedgerState.PENDING,
-            )
+        requested_name = _string(name, "requestedName", source)
+        prefix = conformance_name(self.run_id)
+        if requested_name != prefix and not requested_name.startswith(f"{prefix}-"):
+            raise ConfigError([f"{source} must be named {prefix} or start with {prefix}-"])
+        entry = ProfileCreate(
+            operation_id=f"op-{uuid.uuid4().hex[:8]}",
+            test_id=_string(test_id, "testId", source),
+            kind=_string(kind, "kind", source),
+            requested_name=requested_name,
+            scope=_scope(scope, source),
+            state=LedgerState.PENDING,
         )
-        self._write_profiles()
-        return operation_id
+        with _locked(self.profile_path):
+            entries = list(self._read_profiles())
+            entries.append(entry)
+            self._write_profiles(entries)
+            self._profiles = entries
+        return entry.operation_id
 
     def mark_profile_created(self, operation_id: str, api_id: str) -> None:
         self._replace_profile(operation_id, LedgerState.CREATED, _string(api_id, "apiId", "a profile create"))
@@ -198,47 +233,63 @@ class Ledger:
 
     def record_component_pending(self, *, task: str, api_id: str) -> None:
         source = "a component create"
-        task = _string(task, "task", source)
-        api_id = _string(api_id, "apiId", source)
-        if any(entry.task == task and entry.api_id == api_id for entry in self._components):
-            raise ConfigError([f"component journal already holds {task}/{api_id}"])
-        self._components.append(ComponentCreate(task=task, api_id=api_id, state=LedgerState.PENDING))
-        self._write_components()
+        entry = ComponentCreate(
+            task=_string(task, "task", source), api_id=_string(api_id, "apiId", source), state=LedgerState.PENDING
+        )
+        with _locked(self.component_path):
+            entries = list(self._read_components())
+            if any(existing.task == entry.task and existing.api_id == entry.api_id for existing in entries):
+                raise ConfigError([f"component journal already holds {entry.task}/{entry.api_id}"])
+            entries.append(entry)
+            self._write_components(entries)
+            self._components = entries
 
     def mark_component_created(self, *, task: str, api_id: str) -> None:
-        for index, entry in enumerate(self._components):
-            if entry.task == task and entry.api_id == api_id:
-                if entry.state is not LedgerState.PENDING:
-                    raise ConfigError([f"component journal entry {task}/{api_id} is already {entry.state.value}"])
-                self._components[index] = replace(entry, state=LedgerState.CREATED)
-                self._write_components()
-                return
-        raise ConfigError([f"component journal has no entry {task}/{api_id}"])
+        with _locked(self.component_path):
+            entries = list(self._read_components())
+            for index, entry in enumerate(entries):
+                if entry.task == task and entry.api_id == api_id:
+                    if entry.state is not LedgerState.PENDING:
+                        raise ConfigError([f"component journal entry {task}/{api_id} is already {entry.state.value}"])
+                    entries[index] = replace(entry, state=LedgerState.CREATED)
+                    self._write_components(entries)
+                    self._components = entries
+                    return
+            raise ConfigError([f"component journal has no entry {task}/{api_id}"])
 
     def profile_creates(self) -> tuple[ProfileCreate, ...]:
-        return tuple(self._profiles)
+        return self._read_profiles() if self.profile_path.exists() else tuple(self._profiles)
 
     def component_creates(self) -> tuple[ComponentCreate, ...]:
-        return tuple(self._components)
+        return self._read_components() if self.component_path.exists() else tuple(self._components)
 
     def pending_leftovers(self) -> tuple[str, ...]:
         return tuple(
             f"pending-profile-create/{entry.operation_id}"
-            for entry in self._profiles
+            for entry in self.profile_creates()
             if entry.state is LedgerState.PENDING
         )
 
-    def _replace_profile(self, operation_id: str, state: LedgerState, api_id: str) -> None:
-        for index, entry in enumerate(self._profiles):
-            if entry.operation_id == operation_id:
-                if entry.state is not LedgerState.PENDING:
-                    raise ConfigError([f"profile journal entry {operation_id} is already {entry.state.value}"])
-                self._profiles[index] = replace(entry, state=state, api_id=api_id)
-                self._write_profiles()
-                return
-        raise ConfigError([f"profile journal has no operation {operation_id}"])
+    def _read_profiles(self) -> tuple[ProfileCreate, ...]:
+        return load_profile_creates(self.profile_path) if self.profile_path.exists() else ()
 
-    def _write_profiles(self) -> None:
+    def _read_components(self) -> tuple[ComponentCreate, ...]:
+        return load_component_creates(self.component_path) if self.component_path.exists() else ()
+
+    def _replace_profile(self, operation_id: str, state: LedgerState, api_id: str) -> None:
+        with _locked(self.profile_path):
+            entries = list(self._read_profiles())
+            for index, entry in enumerate(entries):
+                if entry.operation_id == operation_id:
+                    if entry.state is not LedgerState.PENDING:
+                        raise ConfigError([f"profile journal entry {operation_id} is already {entry.state.value}"])
+                    entries[index] = replace(entry, state=state, api_id=api_id)
+                    self._write_profiles(entries)
+                    self._profiles = entries
+                    return
+            raise ConfigError([f"profile journal has no operation {operation_id}"])
+
+    def _write_profiles(self, entries: list[ProfileCreate]) -> None:
         _write(
             self.profile_path,
             {
@@ -253,19 +304,18 @@ class Ledger:
                         "state": entry.state.value,
                         "apiId": entry.api_id,
                     }
-                    for entry in self._profiles
+                    for entry in entries
                 ],
             },
         )
 
-    def _write_components(self) -> None:
+    def _write_components(self, entries: list[ComponentCreate]) -> None:
         _write(
             self.component_path,
             {
                 "runId": self.run_id,
                 "creates": [
-                    {"task": entry.task, "apiId": entry.api_id, "state": entry.state.value}
-                    for entry in self._components
+                    {"task": entry.task, "apiId": entry.api_id, "state": entry.state.value} for entry in entries
                 ],
             },
         )

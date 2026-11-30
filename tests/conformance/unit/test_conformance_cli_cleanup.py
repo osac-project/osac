@@ -15,7 +15,7 @@ from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, Result, RunContext, TestIdentity, TestOutcome
-from tests.conformance.output import OutputSink
+from tests.conformance.output import OutputSink, conformance_name
 from tests.conformance.redact import Redactor
 
 
@@ -122,10 +122,13 @@ def test_producers_recording_through_context_ledger_reach_leftovers(
 ) -> None:
     identity = _identity()
     outcome = TestOutcome(identity, Result.PASS, 0.1, "", tmp_path)
+    recorded: dict[str, str] = {}
 
     def register(context: RunContext) -> None:
         assert context.ledger is not None
-        context.ledger.record_profile_pending(kind="Tenant", name="osac-conformance-test")
+        recorded["operation"] = context.ledger.record_profile_pending(
+            kind="Tenant", name=conformance_name(context.run_id)
+        )
         context.ledger.record_component_pending(task="create_subnet", api_id="api-1")
 
     tree = _FakeTree((outcome,), register=register)
@@ -134,7 +137,7 @@ def test_producers_recording_through_context_ledger_reach_leftovers(
 
     assert code == 1
     report = _report(tmp_path)
-    assert report["leftovers"] == ["pending-profile-create/op-1", "create_subnet/api-1"]
+    assert report["leftovers"] == [f"pending-profile-create/{recorded['operation']}", "create_subnet/api-1"]
     assert _find_check(report, "no-leftovers")["result"] == "fail"
 
 
@@ -254,7 +257,9 @@ def test_keep_does_not_retain_objects_after_an_informing_failure(
     assert _report(tmp_path)["leftovers"] == []
 
 
-def test_timeout_outcome_still_runs_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_blocking_fail_with_a_timeout_message_still_runs_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     deleted: list[str] = []
     identity = _identity()
     outcome = TestOutcome(identity, Result.FAIL, 0.1, "job timed out after 30m", tmp_path)
@@ -309,6 +314,24 @@ def test_mid_run_process_error_logs_a_failed_delete_without_a_report(
     assert code == 2
     assert not (tmp_path / "conformance-report.yaml").exists()
     assert "cleanup: could not delete Tenant/tenant-1: delete failed" in (tmp_path / "conformance.log").read_text()
+
+
+def test_unexpected_runner_exception_still_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    identity = _identity()
+    outcome = TestOutcome(identity, Result.PASS, 0.1, "", tmp_path)
+    tree = _FakeTree(
+        (outcome,),
+        register=lambda context: context.cleanup.add_osac(
+            kind="Tenant", api_id="tenant-1", delete=lambda: deleted.append("tenant-1")
+        ),
+        error=OSError("disk full"),
+    )
+
+    with pytest.raises(OSError):
+        _run(tmp_path, tree, monkeypatch)
+
+    assert deleted == ["tenant-1"]
 
 
 def test_first_interrupt_cleans_up_and_writes_a_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

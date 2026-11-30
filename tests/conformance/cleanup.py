@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from tests.conformance.errors import ConfigError
-from tests.conformance.ledger import LedgerState
+from tests.conformance.ledger import (
+    ComponentCreate,
+    LedgerState,
+    ProfileCreate,
+    load_component_creates,
+    load_profile_creates,
+)
 
 if TYPE_CHECKING:
     from tests.conformance.ledger import Ledger
@@ -45,18 +51,21 @@ class Cleanup:
         if self._leftovers is not None:
             return self._leftovers
         registered = {item.ref for item in self._items}
+        profiles = self._profile_entries()
+        components = self._component_entries()
         leftovers = list(self._ledger.pending_leftovers())
-        for entry in self._ledger.profile_creates():
+        for entry in profiles:
             ref = f"{entry.kind}/{entry.api_id}"
             if entry.state is LedgerState.CREATED and ref not in registered and ref not in leftovers:
                 leftovers.append(ref)
-        for entry in self._ledger.component_creates():
+        for entry in components:
             ref = f"{entry.task}/{entry.api_id}"
             unresolved = entry.state is LedgerState.PENDING or (
                 entry.state is LedgerState.CREATED and ref not in registered
             )
             if unresolved and ref not in leftovers:
                 leftovers.append(ref)
+        deleted: set[str] = set()
         for item in reversed(self._items):
             if item.keepable and keep_osac:
                 self._log(f"cleanup: kept {item.ref}")
@@ -71,8 +80,17 @@ class Cleanup:
                     leftovers.append(item.ref)
             else:
                 self._log(f"cleanup: deleted {item.ref}")
-        self._leftovers = tuple(leftovers)
+                deleted.add(item.ref)
+        self._leftovers = tuple(ref for ref in leftovers if ref not in deleted)
         return self._leftovers
+
+    def _profile_entries(self) -> tuple[ProfileCreate, ...]:
+        path = self._ledger.profile_path
+        return load_profile_creates(path) if path.exists() else self._ledger.profile_creates()
+
+    def _component_entries(self) -> tuple[ComponentCreate, ...]:
+        path = self._ledger.component_path
+        return load_component_creates(path) if path.exists() else self._ledger.component_creates()
 
     def _log(self, text: str) -> None:
         if self._output is not None:

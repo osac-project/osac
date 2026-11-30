@@ -208,6 +208,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterTemplates.Items).To(HaveLen(1))
 		Expect(clusterTemplates.Items[0].ID).To(Equal(clusterTemplateID))
+		Expect(clusterTemplates.Items[0].Tenant).To(Equal("shared"))
 
 		clusterTemplate, err := callMCPTool[mcpserver.GetResourceOutput](
 			ctx, session, "get_resource", mcpserver.GetResourceInput{
@@ -217,8 +218,9 @@ var _ = Describe("MCP catalog offering administration", func() {
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterTemplate.Resource).To(SatisfyAll(
-			HaveLen(3),
+			HaveLen(4),
 			HaveKeyWithValue("id", clusterTemplateID),
+			HaveKeyWithValue("tenant", "shared"),
 		))
 
 		clusterItem := createClusterCatalogItemFixture(ctx, publicConn, publicv1.ClusterCatalogItem_builder{
@@ -379,6 +381,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(listedTemplates.Items).To(ConsistOf(mcpserver.ResourceSummary{
 			ID:      bareMetalTemplateID,
 			Name:    bareMetalTemplateMetadata.GetName(),
+			Tenant:  bareMetalTemplateMetadata.GetTenant(),
 			Version: bareMetalTemplateMetadata.GetVersion(),
 		}))
 
@@ -392,6 +395,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(bareMetalTemplate.Resource).To(Equal(map[string]any{
 			"id":      bareMetalTemplateID,
 			"name":    bareMetalTemplateMetadata.GetName(),
+			"tenant":  bareMetalTemplateMetadata.GetTenant(),
 			"version": float64(bareMetalTemplateMetadata.GetVersion()),
 		}))
 

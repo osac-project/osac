@@ -20,12 +20,10 @@ OSAC has four service-tier switches:
 | BMaaS | `global.services.bmaas.enabled` | true | Bare-metal instances and bare-metal instance types |
 | MaaS | `global.services.maas.enabled` | true | MaaS enablement signal; no MaaS gRPC services or operator controller currently exist |
 
-The DiskImages API is shared by the VMaaS and BMaaS tiers instead of belonging
-to one of them. Every valid configuration enables at least one of VMaaS or
-BMaaS, directly or through the CaaS dependency, so the DiskImages API is
-always available, including for the ClusterVersion disk image reference. As
-defense in depth, the server still rejects DiskImages requests if it is ever
-started with both VMaaS and BMaaS disabled.
+The DiskImages API is available when either VMaaS or BMaaS is enabled. This
+includes valid CaaS configurations, which need DiskImages for ClusterVersion
+disk image references. In a MaaS-only configuration, fulfillment-service
+does not register the public or private DiskImages API.
 
 The default values keep all service tiers enabled. A service is disabled by
 setting its enabled value to false in the umbrella chart values:
@@ -113,7 +111,6 @@ The umbrella chart validates the service combination before it creates or
 updates workloads:
 
 - CaaS can be enabled only when VMaaS or BMaaS is also enabled.
-- MaaS can be enabled only when CaaS is enabled.
 - At least one service tier must be enabled; an all-false configuration is
   rejected.
 
@@ -121,28 +118,37 @@ These rules are expressed in the chart's `values.schema.json`. Helm applies
 them to both `helm install` and `helm upgrade`. An invalid combination fails
 schema validation before the release is deployed or updated.
 
-For example, this configuration is invalid because CaaS has no compute
-backing service:
+To check service combinations offline, build the umbrella chart dependencies
+with `make -C osac-installer helm-osac-deps` from the repository root. These
+examples use the chart's CI values file to supply the other required settings.
+
+This configuration is invalid because CaaS has no compute backing service:
 
 ```bash
 helm template osac osac-installer/charts/osac \
+  -f osac-installer/charts/osac/ci/default-values.yaml \
   --set global.services.caas.enabled=true \
   --set global.services.vmaas.enabled=false \
   --set global.services.bmaas.enabled=false
 ```
 
-This configuration is invalid because MaaS requires CaaS:
+MaaS can be enabled on its own or alongside VMaaS or BMaaS with CaaS disabled.
+The following MaaS-only combination passes service enablement validation:
 
 ```bash
 helm template osac osac-installer/charts/osac \
-  --set global.services.maas.enabled=true \
-  --set global.services.caas.enabled=false
+  -f osac-installer/charts/osac/ci/default-values.yaml \
+  --set global.services.caas.enabled=false \
+  --set global.services.vmaas.enabled=false \
+  --set global.services.bmaas.enabled=false \
+  --set global.services.maas.enabled=true
 ```
 
 This configuration is invalid because no service tier is enabled:
 
 ```bash
 helm template osac osac-installer/charts/osac \
+  -f osac-installer/charts/osac/ci/default-values.yaml \
   --set global.services.caas.enabled=false \
   --set global.services.vmaas.enabled=false \
   --set global.services.bmaas.enabled=false \
@@ -155,13 +161,11 @@ enable flags are set, then validates the resulting flags before creating the
 server. The current error messages are:
 
 - invalid service flags: CaaS requires at least one of VMaaS or BMaaS
-- invalid service flags: MaaS requires CaaS
 - invalid service flags: at least one of CaaS, VMaaS, BMaaS, or MaaS must be
   enabled
 
 The current osac-operator startup validation checks the CaaS dependency on at
-least one compute controller. MaaS has no operator controller, so the MaaS
-dependency is enforced by the Helm schema and fulfillment-service validation.
+least one compute controller.
 
 ## Install with selected services
 

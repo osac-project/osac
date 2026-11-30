@@ -77,9 +77,6 @@ func (f *Flags) Validate() error {
 	if f.CaaS && !f.VMaaS && !f.BMaaS {
 		return fmt.Errorf("CaaS requires at least one of VMaaS or BMaaS")
 	}
-	if f.MaaS && !f.CaaS {
-		return fmt.Errorf("MaaS requires CaaS")
-	}
 	return nil
 }
 

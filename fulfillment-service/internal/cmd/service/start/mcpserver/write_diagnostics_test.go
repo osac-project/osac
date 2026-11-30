@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,8 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -219,5 +222,72 @@ var _ = Describe("MCP write diagnostics", func() {
 		Expect(diagnostics[0].Action).To(Equal("create"))
 		Expect(diagnostics[0].Timestamp).ToNot(BeZero())
 		Expect(diagnostics[0].Duration).To(BeNumerically(">", 0))
+	})
+
+	It("correlates SDK schema validation failures", func(ctx context.Context) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		projects := &mockProjectsClient{createFunc: func(
+			_ context.Context, _ *publicv1.ProjectsCreateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ProjectsCreateResponse, error) {
+			Fail("Create should not be called for an invalid schema")
+			return nil, nil
+		}}
+		logs := &bytes.Buffer{}
+		exchangeCalls := 0
+		server := startWriteDiagnosticsServer(newValidator(ctrl), projects, logs, &exchangeCalls)
+		session := connectWriteDiagnosticsClient(ctx, server.URL)
+
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "create_project",
+			Arguments: map[string]any{"name": 7},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.IsError).To(BeTrue())
+		Expect(result.Content).To(HaveLen(1))
+		text, ok := result.Content[0].(*mcp.TextContent)
+		Expect(ok).To(BeTrue())
+		var envelope map[string]any
+		Expect(json.Unmarshal([]byte(text.Text), &envelope)).To(Succeed())
+		requestID, ok := envelope["request_id"].(string)
+		Expect(ok).To(BeTrue())
+		Expect(requestID).ToNot(BeEmpty())
+		Expect(envelope["category"]).To(Equal("invalid_request"))
+		Expect(envelope["grpc_code"]).To(Equal("InvalidArgument"))
+		Expect(envelope["details"]).To(ContainElement(ContainSubstring("/properties/name")))
+		Expect(exchangeCalls).To(Equal(0))
+
+		diagnostics := decodeWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(1))
+		Expect(diagnostics[0].RequestID).To(Equal(requestID))
+		Expect(diagnostics[0].Tool).To(Equal("create_project"))
+		Expect(diagnostics[0].Action).To(Equal("create"))
+		Expect(diagnostics[0].GRPCCode).To(Equal("InvalidArgument"))
+	})
+
+	It("logs the original gRPC code when a safe error maps it", func() {
+		logs := &bytes.Buffer{}
+		handler := withWriteDiagnostics(
+			slog.New(slog.NewJSONHandler(logs, nil)), "create_compute_instance",
+			func(
+				_ context.Context, _ *mcp.CallToolRequest, _ CreateComputeInstanceInput,
+			) (*mcp.CallToolResult, CreateComputeInstanceOutput, error) {
+				return nil, CreateComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(
+					status.Error(codes.InvalidArgument, "there is no secret with identifier or name 'missing'"),
+				)
+			},
+		)
+
+		_, _, err := handler(context.Background(), nil, CreateComputeInstanceInput{})
+		var envelope *toolError
+		Expect(errors.As(err, &envelope)).To(BeTrue())
+		Expect(envelope.GRPCCode).To(Equal("NotFound"))
+		Expect(envelope.OriginalGRPCCode).To(Equal("InvalidArgument"))
+
+		diagnostics := decodeWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(1))
+		Expect(diagnostics[0].GRPCCode).To(Equal("InvalidArgument"))
+		Expect(logs.String()).ToNot(ContainSubstring("missing"))
 	})
 })

@@ -35,12 +35,13 @@ func toolCallContext(ctx context.Context) (context.Context, context.CancelFunc) 
 }
 
 type toolError struct {
-	RequestID string   `json:"request_id"`
-	Category  string   `json:"category"`
-	GRPCCode  string   `json:"grpc_code"`
-	Message   string   `json:"message"`
-	Retryable bool     `json:"retryable"`
-	Details   []string `json:"details"`
+	RequestID        string   `json:"request_id"`
+	Category         string   `json:"category"`
+	GRPCCode         string   `json:"grpc_code"`
+	OriginalGRPCCode string   `json:"-"`
+	Message          string   `json:"message"`
+	Retryable        bool     `json:"retryable"`
+	Details          []string `json:"details"`
 }
 
 func (e *toolError) Error() string {
@@ -79,7 +80,7 @@ func safeTokenExchangeError(err error) error {
 	)
 }
 
-func safeInvalidRequestError(err error) error {
+func safeInvalidRequestError(err error) *toolError {
 	envelope := newToolError(
 		"invalid_request",
 		"InvalidArgument",

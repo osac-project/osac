@@ -853,8 +853,13 @@ func handleDeleteComputeInstance(
 
 // safeComputeInstanceWriteAPIError maps write errors to safe MCP envelopes.
 func safeComputeInstanceWriteAPIError(err error) error {
+	originalCode := status.Code(err).String()
 	if reference, ok := missingSecretReferenceFromAPIError(err); ok {
-		return safeMissingSecretReferenceError(reference)
+		safeError := safeMissingSecretReferenceError(reference)
+		setOriginalGRPCCode(safeError, originalCode)
+		return safeError
 	}
-	return safePublicAPIError(err)
+	safeError := safePublicAPIError(err)
+	setOriginalGRPCCode(safeError, originalCode)
+	return safeError
 }

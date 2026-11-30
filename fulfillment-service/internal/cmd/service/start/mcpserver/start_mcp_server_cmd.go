@@ -397,6 +397,7 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		deps.Logger = slog.Default()
 	}
 	registry.logger = deps.Logger
+	server.AddReceivingMiddleware(registry.writeDiagnosticsMiddleware())
 	registerReadTool(registry, &mcp.Tool{
 		Name:        "check_connection",
 		Description: "Use this tool to report the signed-in caller's identity and ComputeInstances List, Create, and Update permissions. It does not verify Get or Delete permissions.",
@@ -675,6 +676,7 @@ type typedToolRegistry struct {
 	server     *mcp.Server
 	logger     *slog.Logger
 	registered map[string]struct{}
+	writeTools map[string]struct{}
 }
 
 type toolAnnotationContract struct {
@@ -689,7 +691,11 @@ type writeToolContract struct {
 }
 
 func newTypedToolRegistry(server *mcp.Server) typedToolRegistry {
-	return typedToolRegistry{server: server, registered: make(map[string]struct{})}
+	return typedToolRegistry{
+		server:     server,
+		registered: make(map[string]struct{}),
+		writeTools: make(map[string]struct{}),
+	}
 }
 
 func (r typedToolRegistry) toolNames() []string {
@@ -724,6 +730,7 @@ func registerWriteTool[In any, Out any](
 		destructive: contract.Destructive,
 		idempotent:  contract.Idempotent,
 	}, handler)
+	registry.writeTools[tool.Name] = struct{}{}
 }
 
 func registerTypedTool[In any, Out any](

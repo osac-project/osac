@@ -13,6 +13,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+type writeRequestIDContextKey struct{}
+
 type writeResult struct {
 	RequestID string `json:"request_id"`
 }
@@ -27,7 +29,10 @@ func withWriteDiagnostics[In any, Out any](
 	return func(
 		ctx context.Context, request *mcp.CallToolRequest, input In,
 	) (*mcp.CallToolResult, Out, error) {
-		requestID := uuid.NewString()
+		requestID, ok := writeRequestIDFromContext(ctx)
+		if !ok {
+			requestID = uuid.NewString()
+		}
 		started := time.Now()
 		result, output, err := handler(ctx, request, input)
 		if err != nil {
@@ -35,20 +40,80 @@ func withWriteDiagnostics[In any, Out any](
 		} else {
 			setWriteRequestID(&output, requestID)
 		}
-		if logger != nil {
-			logger.Log(
-				ctx,
-				slog.LevelInfo,
-				"MCP write result",
-				slog.String("request_id", requestID),
-				slog.String("tool", toolName),
-				slog.String("action", writeAction(toolName)),
-				slog.Time("timestamp", started),
-				slog.Duration("duration", time.Since(started)),
-				slog.String("grpc_code", writeGRPCCode(err)),
-			)
-		}
+		logWriteDiagnostic(ctx, logger, requestID, toolName, started, err)
 		return result, output, err
+	}
+}
+
+func withWriteRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, writeRequestIDContextKey{}, requestID)
+}
+
+func writeRequestIDFromContext(ctx context.Context) (string, bool) {
+	requestID, ok := ctx.Value(writeRequestIDContextKey{}).(string)
+	return requestID, ok
+}
+
+func logWriteDiagnostic(
+	ctx context.Context, logger *slog.Logger, requestID, toolName string, started time.Time, err error,
+) {
+	if logger == nil {
+		return
+	}
+	logger.Log(
+		context.WithoutCancel(ctx),
+		slog.LevelInfo,
+		"MCP write result",
+		slog.String("request_id", requestID),
+		slog.String("tool", toolName),
+		slog.String("action", writeAction(toolName)),
+		slog.Time("timestamp", started),
+		slog.Duration("duration", time.Since(started)),
+		slog.String("grpc_code", writeGRPCCode(err)),
+	)
+}
+
+func setOriginalGRPCCode(err error, grpcCode string) {
+	var envelope *toolError
+	if errors.As(err, &envelope) {
+		envelope.OriginalGRPCCode = grpcCode
+	}
+}
+
+func (r typedToolRegistry) writeDiagnosticsMiddleware() mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method != "tools/call" {
+				return next(ctx, method, req)
+			}
+			call, ok := req.(*mcp.CallToolRequest)
+			if !ok {
+				return next(ctx, method, req)
+			}
+			if _, write := r.writeTools[call.Params.Name]; !write {
+				return next(ctx, method, req)
+			}
+			requestID := uuid.NewString()
+			started := time.Now()
+			result, err := next(withWriteRequestID(ctx, requestID), method, req)
+			if err != nil {
+				return result, err
+			}
+			toolResult, ok := result.(*mcp.CallToolResult)
+			if !ok || !toolResult.IsError {
+				return result, err
+			}
+			var envelope *toolError
+			if errors.As(toolResult.GetError(), &envelope) {
+				return result, err
+			}
+			envelope = safeInvalidRequestError(toolResult.GetError())
+			envelope.RequestID = requestID
+			envelope.OriginalGRPCCode = codes.InvalidArgument.String()
+			toolResult.Content = []mcp.Content{&mcp.TextContent{Text: envelope.Error()}}
+			logWriteDiagnostic(ctx, r.logger, requestID, call.Params.Name, started, envelope)
+			return toolResult, nil
+		}
 	}
 }
 
@@ -79,6 +144,9 @@ func writeGRPCCode(err error) string {
 	}
 	var envelope *toolError
 	if errors.As(err, &envelope) {
+		if envelope.OriginalGRPCCode != "" {
+			return envelope.OriginalGRPCCode
+		}
 		return envelope.GRPCCode
 	}
 	return status.Code(err).String()

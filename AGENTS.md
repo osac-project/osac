@@ -6,6 +6,12 @@ Open Sovereign AI Cloud provides self-service sovereign AI infrastructure.
 Read applicable `AGENTS.md` files from root to target, including every affected
 component for cross-component work. Consider downstream consumers.
 
+## Design template
+
+- The design template is `enhancement-proposals/guidelines/design_template.md`.
+  It is the only one. If it is missing, stop and report it rather than falling
+  back to another layout.
+
 ## Architecture and components
 
 Clients reach fulfillment's tenant-scoped public API, which wraps private

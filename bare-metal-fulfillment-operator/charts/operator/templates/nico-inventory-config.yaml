@@ -8,30 +8,13 @@
 {{- if .Values.bcm.enabled }}
 {{- fail "nico.enabled and bcm.enabled are mutually exclusive" }}
 {{- end }}
-{{- if not .Values.nico.url }}
-{{- fail "nico.enabled is true but nico.url is not set" }}
-{{- end }}
-{{- if not .Values.nico.org }}
-{{- fail "nico.enabled is true but nico.org is not set" }}
-{{- end }}
-{{- if not .Values.nico.credentials.tokenUrl }}
-{{- fail "nico.enabled is true but nico.credentials.tokenUrl is not set" }}
-{{- end }}
-{{- if not .Values.nico.credentials.clientId }}
-{{- fail "nico.enabled is true but nico.credentials.clientId is not set" }}
-{{- end }}
-{{- if not .Values.nico.credentials.clientSecret }}
-{{- fail "nico.enabled is true but nico.credentials.clientSecret is not set" }}
-{{- end }}
 {{- if not .Values.nico.machinePoolSelector }}
-{{- fail "nico.enabled is true but nico.machinePoolSelector is empty; the machine pool must be dedicated to OSAC" }}
+{{- fail "nico.machinePoolSelector is required" }}
 {{- end }}
-{{- $nicoURL := lower .Values.nico.url }}
-{{- if not (or (hasPrefix "https://" $nicoURL) (hasPrefix "http://" $nicoURL)) }}
-{{- fail "nico.url must start with http:// or https://" }}
+{{- range $key, $url := dict "url" .Values.nico.url "credentials.tokenUrl" .Values.nico.credentials.tokenUrl }}
+{{- if not (or (hasPrefix "https://" $url) (and $.Values.nico.allowInsecureHTTP (hasPrefix "http://" $url))) }}
+{{- fail (printf "nico.%s requires HTTPS unless nico.allowInsecureHTTP=true" $key) }}
 {{- end }}
-{{- if and (hasPrefix "http://" $nicoURL) (not .Values.nico.allowInsecureHTTP) }}
-{{- fail "nico.url uses HTTP; set nico.allowInsecureHTTP=true to allow HTTP" }}
 {{- end }}
 apiVersion: v1
 kind: Secret
@@ -42,6 +25,7 @@ metadata:
     {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
 type: Opaque
 stringData:
+  client-secret: {{ required "nico.credentials.clientSecret is required" .Values.nico.credentials.clientSecret | quote }}
   inventory.yaml: |
     name: nico-inventory
     type: nico
@@ -49,17 +33,15 @@ stringData:
     options:
       nico:
         url: {{ .Values.nico.url | quote }}
-        org: {{ .Values.nico.org | quote }}
+        org: {{ required "nico.org is required" .Values.nico.org | quote }}
         {{- if .Values.nico.siteId }}
         siteId: {{ .Values.nico.siteId | quote }}
         {{- end }}
         allowInsecureHTTP: {{ .Values.nico.allowInsecureHTTP }}
         credentials:
           tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
-          clientId: {{ .Values.nico.credentials.clientId | quote }}
-          clientSecret: {{ .Values.nico.credentials.clientSecret | quote }}
+          clientId: {{ required "nico.credentials.clientId is required" .Values.nico.credentials.clientId | quote }}
+          clientSecretFile: "/etc/osac/inventory/client-secret"
         machinePoolSelector:
-          {{- range $key, $value := .Values.nico.machinePoolSelector }}
-          {{ $key }}: {{ $value | quote }}
-          {{- end }}
+          {{- toYaml .Values.nico.machinePoolSelector | nindent 10 }}
 {{- end }}

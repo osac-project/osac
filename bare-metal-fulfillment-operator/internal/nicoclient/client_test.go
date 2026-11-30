@@ -139,6 +139,30 @@ var _ = Describe("NICo client", func() {
 	})
 
 	Describe("ListMachines", func() {
+		It("stops on a full final page when NICo reports the total", func() {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					writeToken(w)
+					return
+				}
+				calls++
+				if calls > 1 {
+					http.Error(w, "unexpected page", http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("X-Pagination", fmt.Sprintf("{\"total\":%d}", DefaultPageSize))
+				_ = json.NewEncoder(w).Encode(make([]Machine, DefaultPageSize))
+			}))
+			defer server.Close()
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+			machines, err := client.ListMachines(GinkgoT().Context(), MachineQuery{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(machines).To(HaveLen(DefaultPageSize))
+			Expect(calls).To(Equal(1))
+		})
+
 		It("follows pagination and forwards machine filters", func() {
 			var pages []string
 			var query map[string][]string

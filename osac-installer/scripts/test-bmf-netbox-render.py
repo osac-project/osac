@@ -603,6 +603,31 @@ def preflight_report(docs: list[dict[str, Any]]) -> dict[str, Any]:
     raise AssertionError("no preflight report ConfigMap rendered")
 
 
+def check_nico_inventory() -> None:
+    args = (
+        "--values", str(OSAC_CHART / "ci/default-values.yaml"),
+        "--set", "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "--set", "bmf.nico.url=https://nico.example,bmf.nico.org=osac",
+        "--set", "bmf.nico.credentials.tokenUrl=https://idp.example/token",
+        "--set", "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
+        "--set-string", "bmf.nico.machinePoolSelector.pool=osac",
+    )
+    docs = render("osac", OSAC_CHART, *args)
+    secret_name = "osac-inventory-config"
+    config = embedded_config(docs, secret_name, "inventory.yaml")
+    assert config["type"] == "nico"
+    options = config["options"]["nico"]
+    assert options["machinePoolSelector"] == {"pool": "osac"}
+    assert options["credentials"]["clientSecretFile"] == "/etc/osac/inventory/client-secret"
+    assert resource(docs, "Secret", secret_name)["stringData"]["client-secret"] == "test"
+    pod = resource(docs, "Deployment", "bmf-operator-controller-manager")["spec"]["template"]
+    changed = render("osac", OSAC_CHART, *args, "--set-string", "bmf.nico.machinePoolSelector.pool=new")
+    new_pod = resource(changed, "Deployment", "bmf-operator-controller-manager")["spec"]["template"]
+    checksum = "checksum/inventory-config"
+    assert pod["metadata"]["annotations"][checksum] != new_pod["metadata"]["annotations"][checksum]
+    assert_helm_failure("cannot both be true", "osac", OSAC_CHART, *args, "--set", "bmf.testBackend.metal3.enabled=true")
+
+
 def check_osac_wiring(temp_dir: pathlib.Path) -> None:
     values_path = temp_dir / "osac-netbox-values.yaml"
     values_path.write_text(OSAC_NETBOX_VALUES, encoding="utf-8")
@@ -716,6 +741,7 @@ def main() -> None:
         check_bmf_ca_bundle_is_opt_in()
         check_bmf_custom_token_key(netbox_values)
         check_bmf_without_ca(netbox_values)
+        check_nico_inventory()
         check_bmf_metal3()
         check_bmf_bcm()
         check_bmf_invalid_values(netbox_values)

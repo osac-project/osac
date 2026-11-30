@@ -37,6 +37,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
 const (
@@ -116,7 +119,7 @@ type MachineInterface struct {
 	IsPrimary  bool   `json:"isPrimary,omitempty"`
 }
 
-// MachineMetadata is the provider-only machine detail block.
+// MachineMetadata contains the hardware discovered for a Machine.
 type MachineMetadata struct {
 	NetworkInterfaces []NetworkInterface `json:"networkInterfaces,omitempty"`
 }
@@ -154,9 +157,8 @@ type Client struct {
 	http    *http.Client
 	cfg     Config
 
-	mu          sync.Mutex
-	token       string
-	tokenExpiry time.Time
+	mu    sync.Mutex
+	token *oauth2.Token
 }
 
 // New validates cfg and returns a client.
@@ -168,9 +170,10 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid nico url: %w", err)
 	}
-	if base.Scheme != "https" && !(cfg.AllowInsecureHTTP && base.Scheme == "http") {
+	if !validScheme(base.Scheme, cfg.AllowInsecureHTTP) {
 		return nil, fmt.Errorf("nico url must use https (got %q); set allowInsecureHTTP for local development", base.Scheme)
 	}
+
 	if cfg.Org == "" {
 		return nil, errors.New("nico org is required")
 	}
@@ -181,7 +184,7 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid nico tokenUrl: %w", err)
 	}
-	if tokenURL.Scheme != "https" && !(cfg.AllowInsecureHTTP && tokenURL.Scheme == "http") {
+	if !validScheme(tokenURL.Scheme, cfg.AllowInsecureHTTP) {
 		return nil, fmt.Errorf("nico tokenUrl must use https (got %q)", tokenURL.Scheme)
 	}
 	if cfg.ClientID == "" {
@@ -215,37 +218,50 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
+func validScheme(scheme string, allowHTTP bool) bool {
+	return scheme == "https" || (allowHTTP && scheme == "http")
+}
+
 // ListMachines returns every machine matching query, following pagination.
 func (c *Client) ListMachines(ctx context.Context, query MachineQuery) ([]Machine, error) {
+	params := url.Values{"pageSize": {fmt.Sprint(DefaultPageSize)}}
+	if query.SiteID != "" {
+		params.Set("siteId", query.SiteID)
+	}
+	if query.InstanceTypeID != "" {
+		params.Set("instanceTypeId", query.InstanceTypeID)
+	}
+	for _, status := range query.Status {
+		params.Add("status", status)
+	}
 	var machines []Machine
 	for page := 1; page <= maxPages; page++ {
-		params := url.Values{}
 		params.Set("pageNumber", fmt.Sprint(page))
-		params.Set("pageSize", fmt.Sprint(DefaultPageSize))
-		if query.SiteID != "" {
-			params.Set("siteId", query.SiteID)
-		}
-		if query.InstanceTypeID != "" {
-			params.Set("instanceTypeId", query.InstanceTypeID)
-		}
-		for _, status := range query.Status {
-			params.Add("status", status)
-		}
-
 		var batch []Machine
-		if err := c.doGET(ctx, "/machine", params, &batch); err != nil {
+		header, err := c.doGET(ctx, "/machine", params, &batch)
+		if err != nil {
 			return nil, err
 		}
 		machines = append(machines, batch...)
-		if len(batch) < DefaultPageSize {
+		if raw := header.Get("X-Pagination"); raw != "" {
+			var pagination struct{ Total *int }
+			if err := json.Unmarshal([]byte(raw), &pagination); err != nil || pagination.Total == nil || *pagination.Total < 0 {
+				return nil, errors.New("invalid NICo X-Pagination total")
+			}
+			if len(machines) >= *pagination.Total {
+				return machines, nil
+			}
+			if len(batch) == 0 {
+				return nil, fmt.Errorf("empty NICo page before advertised total %d", *pagination.Total)
+			}
+		} else if len(batch) < DefaultPageSize {
 			return machines, nil
 		}
 	}
-	return machines, fmt.Errorf("machine listing exceeded %d pages", maxPages)
+	return nil, fmt.Errorf("machine listing exceeded %d pages", maxPages)
 }
 
-// GetMachine returns one machine. includeMetadata requests provider-only detail
-// such as BMC and NIC inventory.
+// GetMachine returns a Machine and optionally its discovered hardware.
 func (c *Client) GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*Machine, error) {
 	if machineID == "" {
 		return nil, errors.New("machine id is required")
@@ -255,7 +271,7 @@ func (c *Client) GetMachine(ctx context.Context, machineID string, includeMetada
 		params.Set("includeMetadata", "true")
 	}
 	var machine Machine
-	if err := c.doGET(ctx, "/machine/"+url.PathEscape(machineID), params, &machine); err != nil {
+	if _, err := c.doGET(ctx, "/machine/"+url.PathEscape(machineID), params, &machine); err != nil {
 		return nil, err
 	}
 	return &machine, nil
@@ -272,80 +288,71 @@ func (c *Client) PatchMachineLabels(ctx context.Context, machineID string, label
 	}{Labels: labels}
 
 	var machine Machine
-	if err := c.do(ctx, http.MethodPatch, "/machine/"+url.PathEscape(machineID), nil, body, &machine); err != nil {
+	if _, err := c.do(ctx, http.MethodPatch, "/machine/"+url.PathEscape(machineID), nil, body, &machine); err != nil {
 		return nil, err
 	}
 	return &machine, nil
 }
 
 // doGET performs a GET with bounded retries on transient failures.
-func (c *Client) doGET(ctx context.Context, path string, params url.Values, out any) error {
-	var lastErr error
-	for attempt := 1; attempt <= maxGETAttempts; attempt++ {
-		if err := c.do(ctx, http.MethodGet, path, params, nil, out); err != nil {
-			lastErr = err
-			if !isRetryable(err) || attempt == maxGETAttempts {
-				return err
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(initialBackoff * time.Duration(attempt)):
-			}
-			continue
+func (c *Client) doGET(ctx context.Context, path string, params url.Values, out any) (http.Header, error) {
+	for attempt := 1; ; attempt++ {
+		header, err := c.do(ctx, http.MethodGet, path, params, nil, out)
+		if err == nil || !isRetryable(err) || attempt == maxGETAttempts {
+			return header, err
 		}
-		return nil
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(initialBackoff * time.Duration(attempt)):
+		}
 	}
-	return lastErr
 }
 
-func (c *Client) do(ctx context.Context, method, path string, params url.Values, body, out any) error {
-	token, err := c.accessToken(ctx)
+func (c *Client) do(ctx context.Context, method, path string, params url.Values, body, out any) (http.Header, error) {
+	token, err := c.accessToken(ctx, "")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	status, payload, err := c.doOnce(ctx, method, path, params, body, token)
+	resp, payload, err := c.doOnce(ctx, method, path, params, body, token)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	if status == http.StatusUnauthorized {
-		token, err = c.refreshToken(ctx)
+	if resp.StatusCode == http.StatusUnauthorized {
+		token, err = c.accessToken(ctx, token)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		status, payload, err = c.doOnce(ctx, method, path, params, body, token)
+		resp, payload, err = c.doOnce(ctx, method, path, params, body, token)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-
-	if status < 200 || status > 299 {
-		return decodeAPIError(status, payload)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, decodeAPIError(resp.StatusCode, payload)
 	}
-	if out == nil || len(payload) == 0 {
-		return nil
+	if out != nil && len(payload) > 0 {
+		if err := json.Unmarshal(payload, out); err != nil {
+			return nil, fmt.Errorf("decoding nico response: %w", err)
+		}
 	}
-	if err := json.Unmarshal(payload, out); err != nil {
-		return fmt.Errorf("decoding nico response: %w", err)
-	}
-	return nil
+	return resp.Header, nil
 }
 
 // doOnce performs a single request and always closes the response body, so a
 // retry cannot leak the previous connection.
-func (c *Client) doOnce(ctx context.Context, method, path string, params url.Values, body any, token string) (int, []byte, error) {
+func (c *Client) doOnce(ctx context.Context, method, path string, params url.Values, body any, token string) (*http.Response, []byte, error) {
 	resp, err := c.send(ctx, method, path, params, body, token)
 	if err != nil {
-		return 0, nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, fmt.Errorf("reading nico response: %w", err)
+		return nil, nil, fmt.Errorf("reading nico response: %w", err)
 	}
-	return resp.StatusCode, payload, nil
+	return resp, payload, nil
 }
 
 func (c *Client) send(ctx context.Context, method, path string, params url.Values, body any, token string) (*http.Response, error) {
@@ -381,22 +388,12 @@ func (c *Client) send(ctx context.Context, method, path string, params url.Value
 	return resp, nil
 }
 
-func (c *Client) accessToken(ctx context.Context) (string, error) {
+func (c *Client) accessToken(ctx context.Context, rejected string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token != "" && time.Now().Before(c.tokenExpiry.Add(-tokenRefreshSkew)) {
-		return c.token, nil
+	if c.token != nil && c.token.AccessToken != rejected && time.Now().Add(tokenRefreshSkew).Before(c.token.Expiry) {
+		return c.token.AccessToken, nil
 	}
-	return c.fetchTokenLocked(ctx)
-}
-
-func (c *Client) refreshToken(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.fetchTokenLocked(ctx)
-}
-
-func (c *Client) fetchTokenLocked(ctx context.Context) (string, error) {
 	secret := c.cfg.ClientSecret
 	if c.cfg.ClientSecretFile != "" {
 		data, err := os.ReadFile(c.cfg.ClientSecretFile)
@@ -408,49 +405,22 @@ func (c *Client) fetchTokenLocked(ctx context.Context) (string, error) {
 	if secret == "" {
 		return "", errors.New("nico client secret is empty")
 	}
-
-	form := url.Values{}
-	form.Set("grant_type", "client_credentials")
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("building nico token request: %w", err)
+	grant := clientcredentials.Config{
+		ClientID: c.cfg.ClientID, ClientSecret: secret, TokenURL: c.cfg.TokenURL, AuthStyle: oauth2.AuthStyleInHeader,
 	}
-	req.SetBasicAuth(c.cfg.ClientID, secret)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := c.http.Do(req)
+	token, err := grant.Token(context.WithValue(ctx, oauth2.HTTPClient, c.http))
 	if err != nil {
+		var response *oauth2.RetrieveError
+		if errors.As(err, &response) && response.Response != nil {
+			return "", fmt.Errorf("nico token request failed with status %d", response.Response.StatusCode)
+		}
 		return "", fmt.Errorf("requesting nico access token: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	payload, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("reading nico token response: %w", err)
+	if token.Expiry.IsZero() {
+		token.Expiry = time.Now().Add(fallbackTokenTTL)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("nico token request failed with status %d", resp.StatusCode)
-	}
-
-	var tokenResp struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-	}
-	if err := json.Unmarshal(payload, &tokenResp); err != nil {
-		return "", fmt.Errorf("decoding nico token response: %w", err)
-	}
-	if tokenResp.AccessToken == "" {
-		return "", errors.New("nico token response did not include an access token")
-	}
-
-	ttl := time.Duration(tokenResp.ExpiresIn) * time.Second
-	if ttl <= 0 {
-		ttl = fallbackTokenTTL
-	}
-	c.token = tokenResp.AccessToken
-	c.tokenExpiry = time.Now().Add(ttl)
-	return c.token, nil
+	c.token = token
+	return token.AccessToken, nil
 }
 
 func decodeAPIError(statusCode int, payload []byte) error {

@@ -67,13 +67,37 @@ options:
       pool: osac
 ```
 
-The NICo backend claims a machine by writing the `BareMetalInstance` UID to the
-machine label `osac.openshift.io/bare-metal-instance-id`. NICo does not enforce
-that label against other consumers, so `machinePoolSelector` must identify a pool
-dedicated to this operator. Host selection filters `BareMetalInstanceType`
-`host_label_selector` entries as follows: `instanceTypeId` maps to the
-provider-side machine filter, `managedBy` and `provisionState` are handled
-client-side, and every other key must match a machine label.
+Set the private BareMetalInstanceType selector
+`spec.host_label_selector.match_labels.instanceTypeId` to the NICo Instance Type UUID.
+BMF sends it to the Machine list endpoint together with Ready status and the
+configured site. A Machine must have every installation pool label and be
+unassigned. After selection, BMF reads it again before writing its claim.
+An existing owner can retry and release after a pool label changes. Dedicate
+the pool to this BMF installation because NICo labels do not lock out other
+consumers.
+
+With `pool: osac`, a claimed Machine uses two of NICo's ten label pairs. The
+second is `osac.openshift.io/bare-metal-instance-id`. A BareMetalPool-created
+instance also writes `osac.openshift.io/bareMetalPoolId`. Each distinct profile
+label, additional pool label and optional logical-port MAC map takes one slot.
+The Instance Type UUID and default manager use no slots. BMF passes over Machines
+that would exceed the limit.
+
+This adapter covers inventory. Running the full operator with NICo also requires
+a management backend. For inventory the NICo identity needs the tenant-admin
+role and effective `targetedInstanceCreation` for the site.
+
+For a live check, prepare a Ready NoDpu host using the
+[Machine-a-Tron guide](https://github.com/kaponco/ncp-dsx-nico-deploy/blob/main/machine-a-tron-testing-guide.md).
+Enable the NICo REST API and give one fixture its own pool label. From this
+component, run the following with its inventory configuration and identifiers:
+
+```bash
+OSAC_NICO_SIMULATOR_CONFIG=/path/to/inventory.yaml \\
+OSAC_NICO_SIMULATOR_MACHINE_ID='MACHINE_ID' \\
+OSAC_NICO_SIMULATOR_TYPE_ID='INSTANCE_TYPE_UUID' \\
+go test ./internal/inventory -run '^TestNICoSimulatorInventory$' -count=1
+```
 
 ### Logical port MAC mappings
 

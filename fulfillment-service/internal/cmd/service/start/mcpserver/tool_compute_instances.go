@@ -194,13 +194,17 @@ func handleCreateComputeInstance(
 				if getErr == nil && verified != nil && verified.GetObject() != nil &&
 					verified.GetObject().GetId() == createID {
 					created := verified.GetObject()
-					return nil, CreateComputeInstanceOutput{
+					output := CreateComputeInstanceOutput{
 						ID:      created.GetId(),
 						Version: created.GetMetadata().GetVersion(),
 						State:   created.GetStatus().GetState().String(),
-					}, nil
+					}
+					output.setOriginalGRPCCode(status.Code(err).String())
+					return nil, output, nil
 				}
-				return nil, CreateComputeInstanceOutput{}, safeUnknownOutcomeError("ComputeInstance", createID)
+				unknownOutcome := safeUnknownOutcomeError("ComputeInstance", createID)
+				setOriginalGRPCCode(unknownOutcome, status.Code(err).String())
+				return nil, CreateComputeInstanceOutput{}, unknownOutcome
 			}
 			return nil, CreateComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}

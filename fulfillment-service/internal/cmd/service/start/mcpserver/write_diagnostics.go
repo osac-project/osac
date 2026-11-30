@@ -16,11 +16,20 @@ import (
 type writeRequestIDContextKey struct{}
 
 type writeResult struct {
-	RequestID string `json:"request_id"`
+	RequestID        string `json:"request_id"`
+	originalGRPCCode string `json:"-"`
 }
 
 func (result *writeResult) setRequestID(requestID string) {
 	result.RequestID = requestID
+}
+
+func (result *writeResult) setOriginalGRPCCode(grpcCode string) {
+	result.originalGRPCCode = grpcCode
+}
+
+func (result writeResult) immediateGRPCCode() string {
+	return result.originalGRPCCode
 }
 
 func withWriteDiagnostics[In any, Out any](
@@ -40,7 +49,7 @@ func withWriteDiagnostics[In any, Out any](
 		} else {
 			setWriteRequestID(&output, requestID)
 		}
-		logWriteDiagnostic(ctx, logger, requestID, toolName, started, err)
+		logWriteDiagnostic(ctx, logger, requestID, toolName, started, err, output)
 		return result, output, err
 	}
 }
@@ -55,7 +64,12 @@ func writeRequestIDFromContext(ctx context.Context) (string, bool) {
 }
 
 func logWriteDiagnostic(
-	ctx context.Context, logger *slog.Logger, requestID, toolName string, started time.Time, err error,
+	ctx context.Context,
+	logger *slog.Logger,
+	requestID, toolName string,
+	started time.Time,
+	err error,
+	output any,
 ) {
 	if logger == nil {
 		return
@@ -69,8 +83,17 @@ func logWriteDiagnostic(
 		slog.String("action", writeAction(toolName)),
 		slog.Time("timestamp", started),
 		slog.Duration("duration", time.Since(started)),
-		slog.String("grpc_code", writeGRPCCode(err)),
+		slog.String("grpc_code", writeOutcomeGRPCCode(err, output)),
 	)
+}
+
+func writeOutcomeGRPCCode(err error, output any) string {
+	if result, ok := output.(interface {
+		immediateGRPCCode() string
+	}); ok && result.immediateGRPCCode() != "" {
+		return result.immediateGRPCCode()
+	}
+	return writeGRPCCode(err)
 }
 
 func setOriginalGRPCCode(err error, grpcCode string) {
@@ -111,7 +134,7 @@ func (r typedToolRegistry) writeDiagnosticsMiddleware() mcp.Middleware {
 			envelope.RequestID = requestID
 			envelope.OriginalGRPCCode = codes.InvalidArgument.String()
 			toolResult.Content = []mcp.Content{&mcp.TextContent{Text: envelope.Error()}}
-			logWriteDiagnostic(ctx, r.logger, requestID, call.Params.Name, started, envelope)
+			logWriteDiagnostic(ctx, r.logger, requestID, call.Params.Name, started, envelope, nil)
 			return toolResult, nil
 		}
 	}

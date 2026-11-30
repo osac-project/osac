@@ -72,6 +72,30 @@ func mcpWriteErrorRequestID(err error, category, grpcCode string) string {
 	return envelope.RequestID
 }
 
+func mcpUserID(ctx context.Context, username string) string {
+	GinkgoHelper()
+	users := privatev1.NewUsersClient(tool.InternalView().AdminConn())
+	filter := fmt.Sprintf("this.spec.username == %q", username)
+	response, err := users.List(ctx, privatev1.UsersListRequest_builder{
+		Filter: &filter, Limit: proto.Int32(1),
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	Expect(response.GetSize()).To(Equal(int32(1)))
+	return response.GetItems()[0].GetId()
+}
+
+func mcpWriteDiagnosticsByRequestID(
+	diagnostics []mcpWriteDiagnostic,
+) map[string][]mcpWriteDiagnostic {
+	byRequestID := make(map[string][]mcpWriteDiagnostic, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		byRequestID[diagnostic.RequestID] = append(
+			byRequestID[diagnostic.RequestID], diagnostic,
+		)
+	}
+	return byRequestID
+}
+
 var _ = Describe("MCP write diagnostics", func() {
 	It("correlates sanitized write diagnostics with caller-facing results", func(ctx context.Context) {
 		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
@@ -105,14 +129,7 @@ var _ = Describe("MCP write diagnostics", func() {
 			deleteProject(cleanupCtx, adminProjects, createdProject.ID)
 		})
 
-		users := privatev1.NewUsersClient(adminConn)
-		userFilter := fmt.Sprintf("this.spec.username == %q", username)
-		userResponse, err := users.List(ctx, privatev1.UsersListRequest_builder{
-			Filter: &userFilter, Limit: proto.Int32(1),
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(userResponse.GetSize()).To(Equal(int32(1)))
-		userID := userResponse.GetItems()[0].GetId()
+		userID := mcpUserID(ctx, username)
 
 		initialProject, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
 			Id: createdProject.ID,
@@ -174,21 +191,6 @@ var _ = Describe("MCP write diagnostics", func() {
 		})
 		failedRequestID := mcpWriteErrorRequestID(err, "invalid_request", "InvalidArgument")
 
-		benTokenSource, err := tool.makeKeycloakTokenSource(ctx, "ben", usersPassword)
-		Expect(err).ToNot(HaveOccurred())
-		benSession := connectMCPTokenSource(ctx, httpServer.URL, "write-diagnostics-cross-tenant", benTokenSource)
-		_, err = callMCPTool[mcpserver.ProjectOutput](ctx, benSession, "update_project", mcpserver.UpdateProjectInput{
-			ID:    createdProject.ID,
-			Title: projectStringPointer("Rejected cross-tenant title"),
-		})
-		crossTenantRequestID := mcpWriteErrorRequestID(err, "authorization", "PermissionDenied")
-
-		afterDenial, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
-			Id: createdProject.ID,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(afterDenial.GetObject().GetMetadata().GetCreator()).To(Equal(userID))
-
 		deletedNetwork, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
 			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
 				ResourceType: mcpserver.NetworkResourceTypeVirtualNetwork,
@@ -200,10 +202,10 @@ var _ = Describe("MCP write diagnostics", func() {
 		Expect(deletedNetwork.ID).To(Equal(createdNetwork.ID))
 
 		diagnostics := decodeMCPWriteDiagnostics(logs)
-		Expect(diagnostics).To(HaveLen(6))
+		Expect(diagnostics).To(HaveLen(5))
 		requestIDs := []string{
 			createdProject.RequestID, updatedProject.RequestID, createdNetwork.RequestID,
-			failedRequestID, crossTenantRequestID, deletedNetwork.RequestID,
+			failedRequestID, deletedNetwork.RequestID,
 		}
 		uniqueRequestIDs := make(map[string]struct{}, len(requestIDs))
 		for _, requestID := range requestIDs {
@@ -228,12 +230,9 @@ var _ = Describe("MCP write diagnostics", func() {
 		Expect(diagnostics[3].Tool).To(Equal("create_project"))
 		Expect(diagnostics[3].Action).To(Equal("create"))
 		Expect(diagnostics[3].GRPCCode).To(Equal("InvalidArgument"))
-		Expect(diagnostics[4].Tool).To(Equal("update_project"))
-		Expect(diagnostics[4].Action).To(Equal("update"))
-		Expect(diagnostics[4].GRPCCode).To(Equal("PermissionDenied"))
-		Expect(diagnostics[5].Tool).To(Equal("delete_network_resource"))
-		Expect(diagnostics[5].Action).To(Equal("delete"))
-		Expect(diagnostics[5].GRPCCode).To(Equal("OK"))
+		Expect(diagnostics[4].Tool).To(Equal("delete_network_resource"))
+		Expect(diagnostics[4].Action).To(Equal("delete"))
+		Expect(diagnostics[4].GRPCCode).To(Equal("OK"))
 
 		logContents := logs.String()
 		Expect(logContents).ToNot(ContainSubstring(rawToken))
@@ -246,5 +245,195 @@ var _ = Describe("MCP write diagnostics", func() {
 		if config.Secret != "" {
 			Expect(logContents).ToNot(ContainSubstring(config.Secret))
 		}
+	})
+
+	It("correlates writes across independent MCP instances and writers", func(ctx context.Context) {
+		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
+		rawToken, err := tokenSource.Token(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		logs := &bytes.Buffer{}
+		configureLogger := func(deps mcpserver.ServerDeps) mcpserver.ServerDeps {
+			deps.Logger = slog.New(slog.NewJSONHandler(logs, nil))
+			return deps
+		}
+		initialServer := startInProcessMCPServerWithDeps(
+			ctx, "fulfillment-mcp-write-diagnostics-initial", configureLogger,
+		)
+		creatorSession := connectMCPTokenSource(
+			ctx, initialServer.URL, "write-diagnostics-creator", tokenSource,
+		)
+
+		projectTitle := "Independent instance project title"
+		projectName := ndUniqueName("mcp-write-diagnostics-independent")
+		createdProject, err := callMCPTool[mcpserver.ProjectOutput](
+			ctx, creatorSession, "create_project", mcpserver.CreateProjectInput{
+				Name: projectName, Title: projectTitle,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(createdProject.RequestID).ToNot(BeEmpty())
+
+		adminConn := tool.InternalView().AdminConn()
+		adminProjects := privatev1.NewProjectsClient(adminConn)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			deleteProject(cleanupCtx, adminProjects, createdProject.ID)
+		})
+		creatorID := mcpUserID(ctx, username)
+		initialProject, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			Id: createdProject.ID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(initialProject.GetObject().GetMetadata().GetTenant()).To(Equal(tenant))
+		Expect(initialProject.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
+
+		secondWriterUsername := sshKeyProjectOwnerUsername
+		grantMCPDiscoveryTenantAdmin(ctx, secondWriterUsername)
+		secondWriterID := mcpUserID(ctx, secondWriterUsername)
+		Expect(secondWriterID).ToNot(Equal(creatorID))
+		secondWriterTokenSource, err := tool.makeKeycloakTokenSource(
+			ctx, secondWriterUsername, usersPassword,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		secondServer := startInProcessMCPServerWithDeps(
+			ctx, "fulfillment-mcp-write-diagnostics-second", configureLogger,
+		)
+		secondWriterSession := connectMCPTokenSource(
+			ctx, secondServer.URL, "write-diagnostics-second-writer", secondWriterTokenSource,
+		)
+
+		secondWriterUpdate, err := callMCPTool[mcpserver.ProjectOutput](
+			ctx, secondWriterSession, "update_project", mcpserver.UpdateProjectInput{
+				ID:    createdProject.ID,
+				Title: projectStringPointer("Second writer updated title"),
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(secondWriterUpdate.RequestID).ToNot(BeEmpty())
+		afterSecondWriter, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			Id: createdProject.ID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(afterSecondWriter.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
+
+		Expect(secondWriterSession.Close()).To(Succeed())
+		secondServer.Close()
+		replacementServer := startInProcessMCPServerWithDeps(
+			ctx, "fulfillment-mcp-write-diagnostics-replacement", configureLogger,
+		)
+		replacementSession := connectMCPTokenSource(
+			ctx, replacementServer.URL, "write-diagnostics-replacement", tokenSource,
+		)
+		replacementUpdate, err := callMCPTool[mcpserver.ProjectOutput](
+			ctx, replacementSession, "update_project", mcpserver.UpdateProjectInput{
+				ID:    createdProject.ID,
+				Title: projectStringPointer("Replacement instance updated title"),
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(replacementUpdate.RequestID).ToNot(BeEmpty())
+		afterReplacement, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			Id: createdProject.ID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(afterReplacement.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
+
+		diagnostics := decodeMCPWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(3))
+		requestIDs := []string{
+			createdProject.RequestID, secondWriterUpdate.RequestID,
+			replacementUpdate.RequestID,
+		}
+		uniqueRequestIDs := make(map[string]struct{}, len(requestIDs))
+		for _, requestID := range requestIDs {
+			uniqueRequestIDs[requestID] = struct{}{}
+		}
+		Expect(uniqueRequestIDs).To(HaveLen(len(requestIDs)))
+		byRequestID := mcpWriteDiagnosticsByRequestID(diagnostics)
+		Expect(byRequestID).To(HaveLen(len(requestIDs)))
+		for _, requestID := range requestIDs {
+			Expect(byRequestID[requestID]).To(HaveLen(1))
+			Expect(byRequestID[requestID][0].Message).To(Equal("MCP write result"))
+			Expect(byRequestID[requestID][0].GRPCCode).To(Equal("OK"))
+		}
+
+		logContents := logs.String()
+		Expect(logContents).ToNot(ContainSubstring(rawToken.Access))
+		Expect(logContents).ToNot(ContainSubstring(username))
+		Expect(logContents).ToNot(ContainSubstring(secondWriterUsername))
+		Expect(logContents).ToNot(ContainSubstring(tenant))
+		Expect(logContents).ToNot(ContainSubstring(createdProject.ID))
+		Expect(logContents).ToNot(ContainSubstring(projectTitle))
+	})
+
+	It("keeps cross-tenant write denial in a separate diagnostic", func(ctx context.Context) {
+		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
+		rawToken, err := tokenSource.Token(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		logs := &bytes.Buffer{}
+		httpServer := startInProcessMCPServerWithDeps(
+			ctx, "fulfillment-mcp-write-diagnostics-cross-tenant", func(
+				deps mcpserver.ServerDeps,
+			) mcpserver.ServerDeps {
+				deps.Logger = slog.New(slog.NewJSONHandler(logs, nil))
+				return deps
+			},
+		)
+		creatorSession := connectMCPTokenSource(
+			ctx, httpServer.URL, "write-diagnostics-cross-tenant-creator", tokenSource,
+		)
+
+		projectTitle := "Cross-tenant denial project title"
+		projectName := ndUniqueName("mcp-write-diagnostics-cross-tenant")
+		createdProject, err := callMCPTool[mcpserver.ProjectOutput](
+			ctx, creatorSession, "create_project", mcpserver.CreateProjectInput{
+				Name: projectName, Title: projectTitle,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+
+		adminConn := tool.InternalView().AdminConn()
+		adminProjects := privatev1.NewProjectsClient(adminConn)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			deleteProject(cleanupCtx, adminProjects, createdProject.ID)
+		})
+		creatorID := mcpUserID(ctx, username)
+
+		benTokenSource, err := tool.makeKeycloakTokenSource(ctx, "ben", usersPassword)
+		Expect(err).ToNot(HaveOccurred())
+		benSession := connectMCPTokenSource(
+			ctx, httpServer.URL, "write-diagnostics-cross-tenant-ben", benTokenSource,
+		)
+		_, err = callMCPTool[mcpserver.ProjectOutput](ctx, benSession, "update_project", mcpserver.UpdateProjectInput{
+			ID:    createdProject.ID,
+			Title: projectStringPointer("Rejected cross-tenant title"),
+		})
+		deniedRequestID := mcpWriteErrorRequestID(err, "authorization", "PermissionDenied")
+
+		afterDenial, err := adminProjects.Get(ctx, privatev1.ProjectsGetRequest_builder{
+			Id: createdProject.ID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(afterDenial.GetObject().GetMetadata().GetCreator()).To(Equal(creatorID))
+		Expect(afterDenial.GetObject().GetSpec().GetTitle()).To(Equal(projectTitle))
+
+		diagnostics := decodeMCPWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(2))
+		byRequestID := mcpWriteDiagnosticsByRequestID(diagnostics)
+		Expect(byRequestID).To(HaveLen(2))
+		Expect(byRequestID[createdProject.RequestID]).To(HaveLen(1))
+		Expect(byRequestID[createdProject.RequestID][0].GRPCCode).To(Equal("OK"))
+		Expect(byRequestID[deniedRequestID]).To(HaveLen(1))
+		Expect(byRequestID[deniedRequestID][0].Tool).To(Equal("update_project"))
+		Expect(byRequestID[deniedRequestID][0].Action).To(Equal("update"))
+		Expect(byRequestID[deniedRequestID][0].GRPCCode).To(Equal("PermissionDenied"))
+
+		logContents := logs.String()
+		Expect(logContents).ToNot(ContainSubstring(rawToken.Access))
+		Expect(logContents).ToNot(ContainSubstring(username))
+		Expect(logContents).ToNot(ContainSubstring(tenant))
+		Expect(logContents).ToNot(ContainSubstring(createdProject.ID))
+		Expect(logContents).ToNot(ContainSubstring(projectTitle))
 	})
 })

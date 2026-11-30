@@ -182,33 +182,38 @@ func safePrerequisiteError(kind, id string, err error) error {
 }
 
 func safePublicAPIError(err error) error {
+	originalCode := status.Code(err).String()
+	var envelope *toolError
 	switch status.Code(err) {
 	case codes.InvalidArgument:
-		return newToolError("invalid_request", "InvalidArgument", "The request arguments were rejected. Correct the request and try again.", false)
+		envelope = newToolError("invalid_request", "InvalidArgument", "The request arguments were rejected. Correct the request and try again.", false)
 	case codes.Unauthenticated:
-		return newToolError("authentication", "Unauthenticated", "OSAC authentication failed. Sign in again and retry.", false)
+		envelope = newToolError("authentication", "Unauthenticated", "OSAC authentication failed. Sign in again and retry.", false)
 	case codes.PermissionDenied:
-		return newToolError("authorization", "PermissionDenied", "The caller is not authorized for this operation. Request the needed access.", false)
+		envelope = newToolError("authorization", "PermissionDenied", "The caller is not authorized for this operation. Request the needed access.", false)
 	case codes.NotFound:
-		return newToolError("not_found", "NotFound", "The requested OSAC resource was not found.", false)
+		envelope = newToolError("not_found", "NotFound", "The requested OSAC resource was not found.", false)
 	case codes.AlreadyExists:
-		return newToolError("conflict", "AlreadyExists", "The resource already exists or conflicts with current state. Resolve the conflict and retry.", false)
+		envelope = newToolError("conflict", "AlreadyExists", "The resource already exists or conflicts with current state. Resolve the conflict and retry.", false)
 	case codes.Aborted:
-		return newToolError("conflict", "Aborted", "The operation conflicted with current OSAC state. Review the resource before retrying.", false)
+		envelope = newToolError("conflict", "Aborted", "The operation conflicted with current OSAC state. Review the resource before retrying.", false)
 	case codes.FailedPrecondition:
-		return newToolError("protocol_incompatible", "FailedPrecondition", "The request is incompatible with the current OSAC service. Update the client and retry.", false)
+		envelope = newToolError("protocol_incompatible", "FailedPrecondition", "The request is incompatible with the current OSAC service. Update the client and retry.", false)
 	case codes.ResourceExhausted:
-		return newToolError("rate_limited", "ResourceExhausted", "The OSAC service is busy. Wait and retry.", true)
+		envelope = newToolError("rate_limited", "ResourceExhausted", "The OSAC service is busy. Wait and retry.", true)
 	case codes.Canceled:
-		return newToolError("service_unavailable", "Canceled", "The OSAC request was canceled before completion.", false)
+		envelope = newToolError("service_unavailable", "Canceled", "The OSAC request was canceled before completion.", false)
 	case codes.DeadlineExceeded:
-		return newToolError("service_unavailable", "DeadlineExceeded", "The OSAC request timed out. Retry after checking service status.", true)
+		envelope = newToolError("service_unavailable", "DeadlineExceeded", "The OSAC request timed out. Retry after checking service status.", true)
 	case codes.Unavailable:
-		return newToolError("service_unavailable", "Unavailable", "The OSAC service is currently unavailable. Retry after checking service status.", true)
+		envelope = newToolError("service_unavailable", "Unavailable", "The OSAC service is currently unavailable. Retry after checking service status.", true)
 	default:
 		if errors.Is(err, context.DeadlineExceeded) {
-			return newToolError("service_unavailable", "DeadlineExceeded", "The OSAC request timed out. Retry after checking service status.", true)
+			envelope = newToolError("service_unavailable", "DeadlineExceeded", "The OSAC request timed out. Retry after checking service status.", true)
+		} else {
+			envelope = newToolError("upstream_failure", "Unknown", "The OSAC request failed. Use the request ID when reporting the issue.", false)
 		}
-		return newToolError("upstream_failure", "Unknown", "The OSAC request failed. Use the request ID when reporting the issue.", false)
 	}
+	setOriginalGRPCCode(envelope, originalCode)
+	return envelope
 }

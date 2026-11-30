@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,7 @@ func startWriteDiagnosticsServer(
 		*exchangeCalls++
 		return "api-token", nil
 	})
+
 	handler, err := NewHandler(
 		ServerDeps{
 			ProjectsClient: projects,
@@ -63,6 +65,222 @@ func startWriteDiagnosticsServer(
 	DeferCleanup(func() { server.Close() })
 	return server
 }
+
+func newValidator(ctrl *gomock.Controller) auth.JwtValidator {
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "alice", "exp": float64(time.Now().Add(time.Hour).Unix()),
+	})
+	validator := auth.NewMockJwtValidator(ctrl)
+	validator.EXPECT().Validate(gomock.Any(), "raw-bearer-value").Return(token, nil).AnyTimes()
+	return validator
+}
+
+var _ = Describe("MCP write diagnostics", func() {
+	It("logs the immediate status of a remapped project write", func(ctx context.Context) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		projects := &mockProjectsClient{createFunc: func(
+			_ context.Context, _ *publicv1.ProjectsCreateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ProjectsCreateResponse, error) {
+			return nil, status.Error(codes.Internal, "private upstream project detail")
+		}}
+		logs := &bytes.Buffer{}
+		exchangeCalls := 0
+		server := startWriteDiagnosticsServer(newValidator(ctrl), projects, logs, &exchangeCalls)
+		session := connectWriteDiagnosticsClient(ctx, server.URL)
+
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "create_project",
+			Arguments: CreateProjectInput{Name: "remapped.project", Title: "Remapped title"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.IsError).To(BeTrue())
+		text, ok := result.Content[0].(*mcp.TextContent)
+		Expect(ok).To(BeTrue())
+		var envelope map[string]any
+		Expect(json.Unmarshal([]byte(text.Text), &envelope)).To(Succeed())
+		requestID, ok := envelope["request_id"].(string)
+		Expect(ok).To(BeTrue())
+		Expect(requestID).ToNot(BeEmpty())
+		Expect(envelope["category"]).To(Equal("upstream_failure"))
+		Expect(envelope["grpc_code"]).To(Equal("Unknown"))
+
+		diagnostics := decodeWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(1))
+		Expect(diagnostics[0].RequestID).To(Equal(requestID))
+		Expect(diagnostics[0].Tool).To(Equal("create_project"))
+		Expect(diagnostics[0].Action).To(Equal("create"))
+		Expect(diagnostics[0].GRPCCode).To(Equal("Internal"))
+		Expect(logs.String()).ToNot(ContainSubstring("private upstream project detail"))
+	})
+
+	It("logs the immediate status of a compute create recovered by read-back", func(ctx context.Context) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		instances := &mockComputeInstancesClient{
+			createFunc: func(
+				_ context.Context, request *publicv1.ComputeInstancesCreateRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstancesCreateResponse, error) {
+				return nil, status.Error(codes.ResourceExhausted, "private response-limit detail")
+			},
+			getFunc: func(
+				_ context.Context, request *publicv1.ComputeInstancesGetRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstancesGetResponse, error) {
+				return publicv1.ComputeInstancesGetResponse_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id: request.GetId(),
+						Metadata: publicv1.Metadata_builder{
+							Version: 3,
+						}.Build(),
+						Status: publicv1.ComputeInstanceStatus_builder{
+							State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						}.Build(),
+					}.Build(),
+				}.Build(), nil
+			},
+		}
+		catalogItems := &mockComputeInstanceCatalogItemsClient{
+			getFunc: func(
+				_ context.Context, request *publicv1.ComputeInstanceCatalogItemsGetRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstanceCatalogItemsGetResponse, error) {
+				return publicv1.ComputeInstanceCatalogItemsGetResponse_builder{
+					Object: publicv1.ComputeInstanceCatalogItem_builder{
+						Id: request.GetId(), Published: true,
+					}.Build(),
+				}.Build(), nil
+			},
+		}
+		logs := &bytes.Buffer{}
+		exchanger := TokenExchangerFunc(func(_ context.Context, _ string, _ *jwt.Token) (string, error) {
+			return "api-token", nil
+		})
+		handler, err := NewHandler(
+			ServerDeps{
+				ComputeInstanceCatalogItemsClient: catalogItems,
+				ComputeInstancesClient:            instances,
+				Logger:                            slog.New(slog.NewJSONHandler(logs, nil)),
+			},
+			newValidator(ctrl), "", "", exchanger,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+		session := connectWriteDiagnosticsClient(ctx, server.URL)
+
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "create_compute_instance",
+			Arguments: CreateComputeInstanceInput{
+				Name: "recovered-vm", CatalogItem: "catalog-item",
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.IsError).To(BeFalse())
+		encoded, err := json.Marshal(result.StructuredContent)
+		Expect(err).ToNot(HaveOccurred())
+		var output CreateComputeInstanceOutput
+		Expect(json.Unmarshal(encoded, &output)).To(Succeed())
+		Expect(output.RequestID).ToNot(BeEmpty())
+		Expect(output.ID).ToNot(BeEmpty())
+
+		diagnostics := decodeWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(1))
+		Expect(diagnostics[0].RequestID).To(Equal(output.RequestID))
+		Expect(diagnostics[0].Tool).To(Equal("create_compute_instance"))
+		Expect(diagnostics[0].Action).To(Equal("create"))
+		Expect(diagnostics[0].GRPCCode).To(Equal("ResourceExhausted"))
+		Expect(logs.String()).ToNot(ContainSubstring("private response-limit detail"))
+	})
+
+	It("exchanges each write through the production OAuth client", func(ctx context.Context) {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		incoming := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"iss": "https://issuer.example.com", "sub": "alice",
+			"exp": float64(time.Now().Add(time.Hour).Unix()),
+		})
+		validator := auth.NewMockJwtValidator(ctrl)
+		validator.EXPECT().Validate(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, token string) (*jwt.Token, error) {
+				switch token {
+				case "raw-bearer-value", "api-token-1", "api-token-2":
+					return incoming, nil
+				default:
+					return nil, fmt.Errorf("unexpected token %q", token)
+				}
+			},
+		).AnyTimes()
+
+		var subjectTokens []string
+		oauthServer := httptest.NewTLSServer(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			Expect(request.ParseForm()).To(Succeed())
+			subjectTokens = append(subjectTokens, request.Form.Get("subject_token"))
+			apiToken := fmt.Sprintf("api-token-%d", len(subjectTokens))
+			writer.Header().Set("Content-Type", "application/json")
+			Expect(json.NewEncoder(writer).Encode(map[string]string{
+				"access_token":      apiToken,
+				"token_type":        "Bearer",
+				"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+			})).To(Succeed())
+		}))
+		DeferCleanup(oauthServer.Close)
+
+		exchanger, err := newOAuthTokenExchanger(
+			oauthServer.URL, "mcp-client", "oauth-secret", oauthServer.Client(), validator,
+		)
+		Expect(err).ToNot(HaveOccurred())
+
+		var forwardedTokens []string
+		projects := &mockProjectsClient{createFunc: func(
+			ctx context.Context, request *publicv1.ProjectsCreateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ProjectsCreateResponse, error) {
+			forwardedTokens = append(forwardedTokens, forwardedToken(ctx))
+			return publicv1.ProjectsCreateResponse_builder{
+				Object: publicv1.Project_builder{
+					Id: "project-" + request.GetObject().GetMetadata().GetName(),
+					Metadata: publicv1.Metadata_builder{
+						Name: request.GetObject().GetMetadata().GetName(), Version: 1,
+					}.Build(),
+				}.Build(),
+			}.Build(), nil
+		}}
+		logs := &bytes.Buffer{}
+		handler, err := NewHandler(
+			ServerDeps{
+				ProjectsClient: projects,
+				Logger:         slog.New(slog.NewJSONHandler(logs, nil)),
+			},
+			validator, "", "", exchanger,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+		session := connectWriteDiagnosticsClient(ctx, server.URL)
+
+		first, firstResult := callWriteDiagnosticsProject(ctx, session, "first.project")
+		second, secondResult := callWriteDiagnosticsProject(ctx, session, "second.project")
+
+		Expect(firstResult.IsError).To(BeFalse())
+		Expect(secondResult.IsError).To(BeFalse())
+		Expect(subjectTokens).To(Equal([]string{"raw-bearer-value", "raw-bearer-value"}))
+		Expect(forwardedTokens).To(Equal([]string{
+			"Bearer api-token-1", "Bearer api-token-2",
+		}))
+		Expect(first.RequestID).ToNot(Equal(second.RequestID))
+		diagnostics := decodeWriteDiagnostics(logs)
+		Expect(diagnostics).To(HaveLen(2))
+		Expect(diagnostics[0].RequestID).To(Equal(first.RequestID))
+		Expect(diagnostics[1].RequestID).To(Equal(second.RequestID))
+		Expect(logs.String()).ToNot(ContainSubstring("raw-bearer-value"))
+		Expect(logs.String()).ToNot(ContainSubstring("api-token-1"))
+		Expect(logs.String()).ToNot(ContainSubstring("api-token-2"))
+	})
+
+})
 
 func connectWriteDiagnosticsClient(ctx context.Context, endpoint string) *mcp.ClientSession {
 	httpClient := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -115,15 +333,6 @@ func decodeWriteDiagnostics(logs *bytes.Buffer) []capturedWriteDiagnostic {
 }
 
 var _ = Describe("MCP write diagnostics", func() {
-	newValidator := func(ctrl *gomock.Controller) auth.JwtValidator {
-		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"sub": "alice", "exp": float64(time.Now().Add(time.Hour).Unix()),
-		})
-		validator := auth.NewMockJwtValidator(ctrl)
-		validator.EXPECT().Validate(gomock.Any(), "raw-bearer-value").Return(token, nil).AnyTimes()
-		return validator
-	}
-
 	It("returns fresh request IDs and sanitized diagnostics for successful writes", func(ctx context.Context) {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)

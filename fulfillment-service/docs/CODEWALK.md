@@ -1,11 +1,10 @@
 # Codewalk: request lifecycle
 
-This document explains how four parts of the fulfillment service fit together: why there is a
-single data model instead of the usual DTO/domain/persistence split, how the gRPC transaction
-interceptor works and why it exists, how a `Create` call turns into a Kubernetes custom resource on
-a workload cluster, and how tenant and project deletion proceeds through child cleanup while
-finalizers are retained. Read this after [docs/API.md](API.md), which covers the public/private API
-split referenced throughout.
+This document explains why the fulfillment service uses a single data model, how the gRPC
+transaction interceptor works, when request validation runs, how a `Create` call turns into a
+Kubernetes custom resource on a workload cluster, and how tenant and project deletion proceeds
+through child cleanup while finalizers are retained. Read this after [docs/API.md](API.md), which
+covers the public/private API split referenced throughout.
 
 File paths below link to `main`; if you're reading this from a different branch or commit, the
 line numbers in the linked files may have moved.
@@ -102,6 +101,23 @@ by the type system. A handler that panics is rolled back before the panic propag
 Use `Tx.OnCommit` for work that must only happen once a change is stored, such as logging it. It
 never runs after a rollback or a failed commit.
 
+**Quota enforcement rides the same transaction.** Every create or update of a quota-annotated kind
+(except types) that a private server sends through the generic server passes one quota gate.
+Opening the gate locks the tenant's row in `tenants` (`FOR NO KEY UPDATE`, before any other row),
+and closing it runs the quota check after the fill-in: it prices the request from the annotations,
+counts the tenant's usage from the database, and refuses with `QUOTA_EXCEEDED` when a scope would
+go over a limit. Because the check and the write share the request's transaction, a refused
+request writes nothing, and the tenant lock serializes two concurrent requests in one tenant so
+they cannot both pass the check at READ COMMITTED. A request that crosses a warning threshold
+writes its warning to `quota_outbox` in the same transaction.
+
+The check runs before the write and adds the request's price to the tenant's usage. A resource the
+operator creates for an admitted parent adds nothing, because the check subtracts the room the
+parent's ask already reserved for it: the counter prices each parent row as its ask beyond what
+OSAC has already created for it, so a linked child converts reserved room into an existing row and
+moves no total. Only creates the system makes net this way, so a user cannot claim a parent and get
+room for free. A child beyond its parent's ask still adds its full price.
+
 ### Event delivery and reconciliation recovery
 
 Watch events notify controllers that an object may need reconciliation. Controllers read the
@@ -142,6 +158,17 @@ for latency, but every controller is written to tolerate a missed or replayed wa
 relist will eventually re-deliver the same state. Here it means the interesting failure mode isn't
 "lost update" (the periodic sync heals that) but "stale until the next sync", bounded by
 `syncInterval` when synchronization is enabled.
+
+## Request validation
+
+The gRPC [Protovalidate interceptor](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/validation/protovalidate_interceptor.go)
+checks `Create` requests against their protobuf constraints before invoking the handler.
+
+For `Update`, the interceptor leaves protobuf validation to the server. When a request includes
+`update_mask`, [`GenericServer`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/servers/generic_server.go)
+copies the stored object, applies the selected fields, and validates the merged result before saving
+it. Required fields outside the mask keep their stored values and are validated with the updated
+fields.
 
 ## End-to-end flow: `Create` for a `BareMetalInstance`
 

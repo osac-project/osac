@@ -15,12 +15,16 @@ package it
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
 	"github.com/kelseyhightower/envconfig"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	"github.com/onsi/ginkgo/v2/dsl/reporting"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -53,6 +57,17 @@ func TestIntegration(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Integration")
 }
+
+var _ = reporting.ReportBeforeEach(func(report types.SpecReport) {
+	if report.State.Is(types.SpecStateSkipped | types.SpecStatePending) {
+		return
+	}
+
+	fmt.Printf("\n[RUN] %s > %s\n",
+		strings.Join(report.ContainerHierarchyTexts, " > "),
+		report.LeafNodeText,
+	)
+})
 
 var _ = BeforeSuite(func() {
 	var err error

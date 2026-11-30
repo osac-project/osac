@@ -34,6 +34,8 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+const windowsUserDataSecretMaxBytes = 64 * 1024
+
 type PrivateSecretsServerBuilder struct {
 	logger            *slog.Logger
 	attributionLogic  auth.AttributionLogic
@@ -302,6 +304,7 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 	}
 
 	persistInVault := existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT &&
+		updateIncludesField(request.GetUpdateMask(), "data") &&
 		len(request.GetObject().GetData()) > 0
 	var data map[string][]byte
 	if persistInVault {
@@ -376,8 +379,8 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 	return
 }
 
-// authorizePlatformSecretManagement restricts reads and mutations of shared and system Secrets to
-// platform administrators and controllers. Shared metadata remains listable for template references;
+// authorizePlatformSecretManagement requires universal tenant scope to read or mutate shared and
+// system Secrets. Shared metadata remains listable for template references;
 // system metadata is hidden by tenant visibility filtering.
 func (s *PrivateSecretsServer) authorizePlatformSecretManagement(ctx context.Context, secret *privatev1.Secret) error {
 	if secret == nil {
@@ -409,6 +412,9 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 }
 
 func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (bool, error) {
+	if auth.IsAAPSecretReader(ctx) {
+		return false, nil
+	}
 	if auth.IsTenantAdmin(ctx) || auth.IsControllerServiceAccount(ctx) {
 		return true, nil
 	}
@@ -521,9 +527,12 @@ func (s *PrivateSecretsServer) validateSecretCreate(secret *privatev1.Secret) er
 	if secret.GetType() == privatev1.SecretType_SECRET_TYPE_UNSPECIFIED {
 		secret.SetType(privatev1.SecretType_SECRET_TYPE_OPAQUE)
 	}
-
 	switch secret.GetBackend() {
 	case privatev1.SecretBackend_SECRET_BACKEND_HUB:
+		if secret.GetType() == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"secret type %s does not support the HUB backend", secret.GetType())
+		}
 		if err := s.validateHubSecretCreate(secret); err != nil {
 			return err
 		}
@@ -573,7 +582,8 @@ func (s *PrivateSecretsServer) validateSecretUpdate(_ context.Context,
 	if !dataUpdated {
 		return nil
 	}
-	if existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_USER_DATA {
+	if existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_USER_DATA ||
+		existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'data' is immutable for secrets of type %s", existingSecret.GetType())
 	}
@@ -596,7 +606,7 @@ func validateSecretData(secretType privatev1.SecretType, data map[string][]byte)
 		key = ".dockerconfigjson"
 	case privatev1.SecretType_SECRET_TYPE_KUBECONFIG:
 		key = "kubeconfig"
-	case privatev1.SecretType_SECRET_TYPE_USER_DATA:
+	case privatev1.SecretType_SECRET_TYPE_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA:
 		key = "userdata"
 	case privatev1.SecretType_SECRET_TYPE_VALUE:
 		key = "value"
@@ -616,6 +626,25 @@ func validateSecretData(secretType privatev1.SecretType, data map[string][]byte)
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"secret type %s has invalid data[%q]: %s", secretType, key, err)
 		}
+	}
+	if secretType == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
+		return validateWindowsUserDataSecret(data[key], isPureXMLNoDTD)
+	}
+	return nil
+}
+
+// validateWindowsUserDataSecret checks size and XML after validateSecretData
+// has enforced the required non-empty userdata key.
+func validateWindowsUserDataSecret(value []byte, xmlValidator func([]byte) error) error {
+	if len(value) > windowsUserDataSecretMaxBytes {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"secret type %s data[%q] exceeds the maximum of %d bytes",
+			privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, userDataSecretDataKey,
+			windowsUserDataSecretMaxBytes)
+	}
+	if err := xmlValidator(value); err != nil {
+		return mapWindowsXMLValidationError(err, fmt.Sprintf("secret type %s data[%q]",
+			privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, userDataSecretDataKey))
 	}
 	return nil
 }

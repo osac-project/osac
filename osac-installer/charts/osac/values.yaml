@@ -347,6 +347,8 @@ aap:
     eeImage: ""
     projectGitUri: ""
     projectGitBranch: ""
+    # Override with the internal API Route when AAP runs on a separate cluster.
+    fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
   instanceGroups:
@@ -511,6 +513,10 @@ bmf:
     tokenValue: ""
     caCert: ""
     clientAllowInsecureHTTP: false
+    # Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory
+    # backend creates. The NetBox device custom field
+    # osac_bmc_certificate_verification overrides it per device.
+    enableBMCCertificateVerification: true
   metal3:
     enabled: false
     # Namespace where Metal3 inventory reads BareMetalHost resources.

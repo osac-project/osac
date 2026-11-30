@@ -15,8 +15,7 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 
 _AGENT_PROVIDER_ID = "agent://osac-order-agent/6b0b0c1e-0000-4000-8000-000000000000"
 # A credential an operator could echo back in the message of a failed condition.
-# Built at runtime from non-secret fragments, like FAKE_JWT in
-# tests/unit/test_e2e_failure_plugin.py, so no recognizable bearer token is
+# Built at runtime from non-secret fragments, so no recognizable bearer token is
 # committed for scanners and reviewers to chase: it decodes to nothing, and
 # sanitize_text still has a quoted credential to redact.
 _FAKE_QUOTED_CREDENTIAL = "Bearer " + ".".join(["eyJ" + "a" * 20, "eyJ" + "b" * 20, "c" * 20])
@@ -49,6 +48,33 @@ def _hosted_cluster(
 
 def _hosted_control_plane(*, failing: str = "False") -> dict[str, object]:
     return {"status": {"conditions": [{"type": "ClusterVersionFailing", "status": failing}]}}
+
+
+def test_wait_for_grpc_removal_polls_the_exact_instance_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.get_compute_instance.side_effect = [
+        {"object": {"id": "test-vm"}},
+        runner.CommandFailed(69, ["grpcurl"], stderr="ERROR:\n  Code: NotFound"),
+    ]
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+
+    helpers.wait_for_grpc_removal(grpc=grpc, uuid="test-vm")
+
+    assert grpc.get_compute_instance.call_args_list == [call(ci_id="test-vm"), call(ci_id="test-vm")]
+
+
+def test_wait_for_grpc_removal_propagates_other_rpc_errors() -> None:
+    grpc = Mock()
+    error = runner.CommandFailed(
+        71, ["grpcurl"], stderr="ERROR:\n  Code: PermissionDenied\n  Message:\n  Code: NotFound"
+    )
+    grpc.get_compute_instance.side_effect = error
+
+    with pytest.raises(runner.CommandFailed) as exc_info:
+        helpers.wait_for_grpc_removal(grpc=grpc, uuid="test-vm")
+
+    assert exc_info.value is error
+    grpc.get_compute_instance.assert_called_once_with(ci_id="test-vm")
 
 
 def test_wait_for_cluster_ready_fails_immediately_on_failed_order(monkeypatch: pytest.MonkeyPatch) -> None:

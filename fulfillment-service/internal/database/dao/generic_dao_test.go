@@ -162,7 +162,7 @@ var _ = Describe("Generic DAO", func() {
 			Expect(tx.QueryRow(ctx, "select current_setting($1, true)", "osac.test").Scan(&stored)).To(Succeed())
 			return stored
 		}
-		Expect(readSetting()).To(Equal(`"O'Reilly"`))
+		Expect(readSetting()).To(Equal("O'Reilly"))
 
 		value = (*string)(nil)
 		_, err = generic.Update().SetObject(response.GetObject()).Do(ctx)

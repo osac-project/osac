@@ -197,7 +197,7 @@ var _ = Describe("Reference selector normalization", func() {
 
 		BeforeEach(func() {
 			ctx = context.Background()
-			db, err := server.NewInstance().Build()
+			db, err := databaseServer(ctx).NewInstance().Build()
 			Expect(err).ToNot(HaveOccurred())
 			DeferCleanup(db.Close)
 			pool, err := db.Pool(ctx)

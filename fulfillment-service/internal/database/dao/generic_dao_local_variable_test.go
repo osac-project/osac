@@ -56,15 +56,17 @@ var _ = Describe("Generic DAO local variables", func() {
 		}.Build()
 	})
 
-	It("sets multiple JSON values before create", func() {
+	It("sets text and JSON values before create", func() {
+		type namedString string
 		cases := []struct {
-			name  string
-			value any
-			json  string
+			name    string
+			value   any
+			encoded string
 		}{
 			{"message", testsv1.Metadata_builder{CreationTimestamp: &timestamppb.Timestamp{}}.Build(),
 				`{"creation_timestamp":"1970-01-01T00:00:00Z"}`},
-			{"text", "O'Reilly", `"O'Reilly"`},
+			{"text", "O'Reilly", "O'Reilly"},
+			{"named_text", namedString("hello"), "hello"},
 			{"number", 42, `42`},
 			{"flag", true, `true`},
 			{"cleared", nil, ""},
@@ -81,7 +83,7 @@ var _ = Describe("Generic DAO local variables", func() {
 				calls = append(calls, tc.name)
 				return tc.value, nil
 			})
-			settings = append(settings, tx.EXPECT().Exec(ctx, setConfig, "osac."+tc.name, tc.json))
+			settings = append(settings, tx.EXPECT().Exec(ctx, setConfig, "osac."+tc.name, tc.encoded))
 		}
 		settings = append(settings, tx.EXPECT().QueryRow(ctx, gomock.Regex(`insert into objects`), gomock.Any()).
 			Return(localVariableRow(func(...any) error { return nil })))
@@ -112,12 +114,12 @@ var _ = Describe("Generic DAO local variables", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		gomock.InOrder(
-			tx.EXPECT().Exec(ctx, setConfig, "osac.test", `"inner"`),
+			tx.EXPECT().Exec(ctx, setConfig, "osac.test", "inner"),
 			tx.EXPECT().Exec(ctx, "set local osac.signal = 'on'"),
 			tx.EXPECT().Exec(ctx, gomock.Regex(`update objects`), object.GetId()).
 				Return(pgconn.NewCommandTag("UPDATE 1"), nil),
 			tx.EXPECT().Exec(ctx, "set local osac.signal = 'off'"),
-			tx.EXPECT().Exec(ctx, setConfig, "osac.test", `"outer"`),
+			tx.EXPECT().Exec(ctx, setConfig, "osac.test", "outer"),
 			tx.EXPECT().Exec(ctx, setConfig, "osac.nested", "true"),
 			tx.EXPECT().QueryRow(ctx, gomock.Regex(`insert into objects`), gomock.Any()).
 				Return(localVariableRow(func(...any) error { return nil })),

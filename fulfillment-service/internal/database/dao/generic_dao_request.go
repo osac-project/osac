@@ -87,6 +87,9 @@ func (r *request[O]) marshalLocalVariable(value any) ([]byte, error) {
 		}
 		return r.dao.marshalOptions.Marshal(message)
 	}
+	if reflected.Kind() == reflect.String {
+		return []byte(reflected.String()), nil
+	}
 	return json.Marshal(value)
 }
 

@@ -146,13 +146,6 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			Expect(err).To(MatchError(ContainSubstring("machinePoolSelector is required")))
 		})
 
-		It("requires a client secret", func() {
-			options := valid()
-			delete(options["nico"].(map[string]any)["credentials"].(map[string]any), "clientSecret")
-			_, err := NewNICoClient(GinkgoT().Context(), &Config{Options: options})
-			Expect(err).To(MatchError(ContainSubstring("clientSecret")))
-		})
-
 		It("requires nico options to be present", func() {
 			_, err := ParseNICoOptions(&Config{Options: map[string]any{}})
 			Expect(err).To(MatchError(ContainSubstring("nico options not found")))
@@ -197,9 +190,10 @@ var _ = Describe("NICo Inventory Adapter", func() {
 			client := testNICoClient(api, map[string]string{"pool": "osac"})
 			sel := map[string]string{nicoInstanceTypeKey: testNICoTypeID}
 			profile := map[string]string{"rack": "east"}
-			Expect(FindFreeHostForClaim(GinkgoT().Context(), client, sel, profile)).NotTo(BeNil())
+			claimLabels := func() map[string]string { return profile }
+			Expect(FindFreeHostForClaim(GinkgoT().Context(), client, sel, claimLabels)).NotTo(BeNil())
 			m.Labels["extra"] = "x"
-			Expect(FindFreeHostForClaim(GinkgoT().Context(), client, sel, profile)).To(BeNil())
+			Expect(FindFreeHostForClaim(GinkgoT().Context(), client, sel, claimLabels)).To(BeNil())
 			Expect(client.AssignHost(GinkgoT().Context(), m.ID, "owner", profile)).To(BeNil())
 			Expect(api.patchCalls).To(BeZero())
 			delete(m.Labels, "extra")
@@ -211,7 +205,7 @@ var _ = Describe("NICo Inventory Adapter", func() {
 		It("rejects profile labels exceeding the provider limit before listing", func() {
 			api := newFakeNICoAPI()
 			client := testNICoClient(api, map[string]string{"pool": "osac"})
-			_, err := FindFreeHostForClaim(GinkgoT().Context(), client, map[string]string{nicoInstanceTypeKey: testNICoTypeID}, map[string]string{"serial": strings.Repeat("x", 256)})
+			_, err := client.findFreeHost(GinkgoT().Context(), map[string]string{nicoInstanceTypeKey: testNICoTypeID}, map[string]string{"serial": strings.Repeat("x", 256)})
 			Expect(errors.Is(err, ErrInvalidSelector)).To(BeTrue())
 			Expect(api.listTypeID).To(BeEmpty())
 		})

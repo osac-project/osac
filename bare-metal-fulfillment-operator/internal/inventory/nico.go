@@ -57,9 +57,9 @@ const (
 var ErrInvalidSelector = errors.New("invalid host selector")
 
 // FindFreeHostForClaim accounts for NICo's limit on Machine labels.
-func FindFreeHostForClaim(ctx context.Context, client Client, selector, labels map[string]string) (*Host, error) {
+func FindFreeHostForClaim(ctx context.Context, client Client, selector map[string]string, claimLabels func() map[string]string) (*Host, error) {
 	if nico, ok := client.(*NICoClient); ok {
-		return nico.findFreeHost(ctx, selector, labels)
+		return nico.findFreeHost(ctx, selector, claimLabels())
 	}
 	return client.FindFreeHost(ctx, selector)
 }
@@ -196,17 +196,15 @@ func matchesNICoSelector(labels, selector map[string]string) bool {
 		return false
 	}
 	for key, want := range selector {
-		switch key {
-		case nicoInstanceTypeKey, ManagedByLabel:
+		if key == nicoInstanceTypeKey || key == ManagedByLabel {
 			continue
-		case provisionStateKey:
-			if nicoProfileValue(labels, key, shared.OsacDefaultProvisionStateValue) != want {
-				return false
-			}
-		default:
-			if nicoProfileValue(labels, key, "") != want {
-				return false
-			}
+		}
+		fallback := ""
+		if key == provisionStateKey {
+			fallback = shared.OsacDefaultProvisionStateValue
+		}
+		if nicoProfileValue(labels, key, fallback) != want {
+			return false
 		}
 	}
 	return true
@@ -248,9 +246,7 @@ func fitsNICoLabels(existing, additions map[string]string) bool {
 	return count <= nicoMaxMachineLabels
 }
 
-// AssignHost records the BareMetalInstance UID as the machine claim label and
-// preserves every existing label, because NICo replaces the whole label set.
-func (c *NICoClient) AssignHost(ctx context.Context, inventoryHostID string, bareMetalInstanceID string, labels map[string]string) (*Host, error) {
+func (c *NICoClient) getMachineForClaim(ctx context.Context, inventoryHostID, bareMetalInstanceID string) (*nicoclient.Machine, error) {
 	if inventoryHostID == "" {
 		return nil, fmt.Errorf("invalid input: inventoryHostID is empty")
 	}
@@ -264,6 +260,16 @@ func (c *NICoClient) AssignHost(ctx context.Context, inventoryHostID string, bar
 			return nil, nil
 		}
 		return nil, fmt.Errorf("failed to get nico machine %s: %w", inventoryHostID, err)
+	}
+	return machine, nil
+}
+
+// AssignHost records the BareMetalInstance UID as the machine claim label and
+// preserves every existing label, because NICo replaces the whole label set.
+func (c *NICoClient) AssignHost(ctx context.Context, inventoryHostID string, bareMetalInstanceID string, labels map[string]string) (*Host, error) {
+	machine, err := c.getMachineForClaim(ctx, inventoryHostID, bareMetalInstanceID)
+	if err != nil || machine == nil {
+		return nil, err
 	}
 
 	claim := machine.Labels[NICoInstanceIDLabel]
@@ -304,19 +310,9 @@ func (c *NICoClient) AssignHost(ctx context.Context, inventoryHostID string, bar
 
 // UnassignHost clears the claim only when this BareMetalInstance owns it.
 func (c *NICoClient) UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error {
-	if inventoryHostID == "" {
-		return fmt.Errorf("invalid input: inventoryHostID is empty")
-	}
-	if bareMetalInstanceID == "" {
-		return fmt.Errorf("invalid input: bareMetalInstanceID is empty")
-	}
-
-	machine, err := c.api.GetMachine(ctx, inventoryHostID, false)
-	if err != nil {
-		if nicoclient.IsNotFound(err) {
-			return nil
-		}
-		return fmt.Errorf("failed to get nico machine %s: %w", inventoryHostID, err)
+	machine, err := c.getMachineForClaim(ctx, inventoryHostID, bareMetalInstanceID)
+	if err != nil || machine == nil {
+		return err
 	}
 
 	if machine.Labels[NICoInstanceIDLabel] != bareMetalInstanceID {

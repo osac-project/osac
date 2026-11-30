@@ -267,12 +267,17 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		return ctrl.Result{}, nil
 	}
 
-	combinedLabels := make(map[string]string)
-	maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryLabels)
-	maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
-	if poolID, ok := bareMetalInstance.GetPoolID(); ok {
-		combinedLabels[shared.OsacBareMetalPoolIDLabel] = poolID
+	claimLabels := func() map[string]string {
+		labels := make(map[string]string)
+		maps.Copy(labels, bareMetalInstance.Spec.InventoryLabels)
+		// Persistent labels override non-persistent labels with the same key.
+		maps.Copy(labels, bareMetalInstance.Spec.InventoryPersistentLabels)
+		if poolID, ok := bareMetalInstance.GetPoolID(); ok {
+			labels[shared.OsacBareMetalPoolIDLabel] = poolID
+		}
+		return labels
 	}
+
 	if bareMetalInstance.Spec.ExternalHostID == "" {
 		// Validate that Selector.HostSelector is non-empty. This is a defensive
 		// check — the fulfillment-service API requires a non-empty host label
@@ -295,7 +300,7 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		// Clone selector labels without additional fields
 		matchExpressions := maps.Clone(bareMetalInstance.Spec.Selector.HostSelector)
 
-		inventoryHost, err := inventory.FindFreeHostForClaim(ctx, r.InventoryClient, matchExpressions, combinedLabels)
+		inventoryHost, err := inventory.FindFreeHostForClaim(ctx, r.InventoryClient, matchExpressions, claimLabels)
 		if err != nil {
 			if errors.Is(err, inventory.ErrInvalidSelector) {
 				bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
@@ -347,16 +352,15 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
 		string(bareMetalInstance.UID),
-		combinedLabels,
+		claimLabels(),
 	)
 	if err != nil {
 		log.Error(err, "Failed to assign host", "InventoryHostID", bareMetalInstance.Spec.ExternalHostID)
 		return ctrl.Result{}, err
 	}
 	if inventoryHost == nil {
-		log.Info("Selected host is no longer available", "InventoryHostID", hostID)
+		log.Info("Host is acquired by a different BareMetalInstance, unsetting ExternalHostID", "InventoryHostID", hostID)
 		bareMetalInstance.Spec.ExternalHostID = ""
-		bareMetalInstance.Spec.ExternalHostName = ""
 		if err = r.Update(ctx, bareMetalInstance); err != nil {
 			log.Error(err, "Failed to update BareMetalInstance CR")
 			return ctrl.Result{}, err

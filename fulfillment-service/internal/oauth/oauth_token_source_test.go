@@ -21,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -421,6 +422,26 @@ var _ = Describe("Token source", func() {
 			Expect(err).To(MatchError(io.ErrUnexpectedEOF))
 			Expect(err.Error()).NotTo(ContainSubstring(dummy))
 			Expect(logs.String()).NotTo(ContainSubstring(dummy))
+		})
+
+		It("scrubs the form-encoded secret echoed by the token endpoint", func() {
+			const secret = "a+b/c=="
+			encoded := url.QueryEscape(secret)
+			Expect(os.WriteFile(path, []byte(secret), 0o600)).To(Succeed())
+			server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(http.StatusBadRequest, endpointError{
+				ErrorCode:        "invalid_client",
+				ErrorDescription: "echoed credential: " + encoded,
+			}, http.Header{"Content-Type": {"application/json"}}))
+			source, err := builder.Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = source.Token(ctx)
+			Expect(err).To(MatchError(ContainSubstring("[redacted]")))
+			Expect(err.Error()).NotTo(ContainSubstring(encoded))
+			Expect(err.Error()).NotTo(ContainSubstring(secret))
+			Expect(logs.String()).To(ContainSubstring("[redacted]"))
+			Expect(logs.String()).NotTo(ContainSubstring(encoded))
+			Expect(logs.String()).NotTo(ContainSubstring(secret))
 		})
 
 		It("does not log or return a credential echoed by the token endpoint", func() {

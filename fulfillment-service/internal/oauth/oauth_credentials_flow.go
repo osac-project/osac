@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,8 +121,12 @@ func (f *credentialsFlow) reportGrantError(ctx context.Context, err error, secre
 	if f.source.clientSecretFile == "" {
 		return err
 	}
+	// A provider may echo the credential in its error description, either as
+	// the raw value or as it appeared in the form encoded request body.
 	message := err.Error()
-	if scrubbed := strings.ReplaceAll(message, secret, "[redacted]"); scrubbed != message {
+	scrubbed := strings.ReplaceAll(message, secret, "[redacted]")
+	scrubbed = strings.ReplaceAll(scrubbed, url.QueryEscape(secret), "[redacted]")
+	if scrubbed != message {
 		// Do not wrap an error that still holds the original credential.
 		err = errors.New(scrubbed)
 	}

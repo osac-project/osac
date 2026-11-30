@@ -162,6 +162,17 @@ spec:
                   "Always" keeps the instance powered on; "Halted" powers it off.
                   When empty, the operator will not manage the host's power state.
                 type: string
+              secureBoot:
+                description: |-
+                  SecureBoot is the Secure Boot mode for the instance.
+                  It is immutable after creation; an empty value and absence are
+                  equivalent and preserve legacy CR behavior.
+                enum:
+                - Disabled
+                - Preferred
+                - Required
+                - ""
+                type: string
               selector:
                 description: Selector defines host selection filters. HostSelector
                   is required for label-based host selection.
@@ -207,6 +218,9 @@ spec:
             - message: networkAttachments are immutable after creation
               rule: has(self.networkAttachments) == has(oldSelf.networkAttachments)
                 && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)
+            - message: secureBoot is immutable
+              rule: '(has(self.secureBoot) ? self.secureBoot : "") == (has(oldSelf.secureBoot)
+                ? oldSelf.secureBoot : "")'
           status:
             description: BareMetalInstanceStatus defines the observed state of BareMetalInstance.
             properties:
@@ -478,6 +492,11 @@ spec:
                   - Halted
                 description: RunStrategy is the observed power state of the instance.
                 type: string
+              secureBootRequested:
+                description: |-
+                  SecureBootRequested is the persisted provider Secure Boot request.
+                  False is distinct from absence; absence means no decision was stored.
+                type: boolean
             type: object
         type: object
         x-kubernetes-validations:

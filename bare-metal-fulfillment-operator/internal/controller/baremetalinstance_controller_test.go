@@ -96,6 +96,8 @@ type mockManagementClient struct {
 	setPowerStateFunc     func(ctx context.Context, hostID string, target management.PowerState) error
 	triggerRestartFunc    func(ctx context.Context, hostID string) error
 	isRestartCompleteFunc func(ctx context.Context, hostID string) (bool, error)
+	capabilities          management.ProviderCapabilities
+	capabilitiesCalls     int
 }
 
 func (m *mockManagementClient) GetPowerState(ctx context.Context, hostID string) (*management.PowerStatus, error) {
@@ -124,6 +126,11 @@ func (m *mockManagementClient) IsRestartComplete(ctx context.Context, hostID str
 		return m.isRestartCompleteFunc(ctx, hostID)
 	}
 	return true, nil
+}
+
+func (m *mockManagementClient) Capabilities() management.ProviderCapabilities {
+	m.capabilitiesCalls++
+	return m.capabilities
 }
 
 // mockProvisioningProvider implements provisioning.ProvisioningProvider for testing

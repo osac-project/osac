@@ -270,6 +270,15 @@ service:
     headers: false
     bodies: false
   vault:
+    # Select workload only after preparing and verifying all parent and tenant roles.
+    authMode: keycloak
+    # During prepare, switch the data path independently of the controller.
+    prepareGrpcAuthMode: keycloak
+    workloadIssuer: ""
+    # Optional trusted JWKS endpoint when backend OIDC discovery is unavailable.
+    workloadJWKSURL: ""
+    # ConfigMap in this release namespace with a ca.crt key. Empty uses system roots.
+    workloadIssuerCAConfigMap: kube-root-ca.crt
     # Vault API endpoint. Points to the osac-infra namespace by default,
     # where bundled OpenBao is deployed after OSAC-4916. Leave empty to
     # disable Vault integration entirely (no --vault-endpoint flag is

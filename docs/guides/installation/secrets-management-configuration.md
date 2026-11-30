@@ -31,6 +31,9 @@ infrastructure layer is already installed.
 
 ## Prerequisites
 
+The Keycloak-specific steps apply to legacy Vault login. For direct login see
+[Authenticate Fulfillment workloads directly to Vault](#authenticate-fulfillment-workloads-directly-to-vault).
+
 Check these prerequisites with the administrators of Vault and
 [Keycloak](../keycloak-configuration.md):
 
@@ -122,6 +125,151 @@ The projected Secret must be writable only by cluster administrators. Its value
 is bound into each tenant's Vault role on reconcile, so anyone who can change it
 can change which client those roles trust. The token cache is in memory, so a
 values change that switches the ID source restarts the pod and clears it.
+
+## Authenticate Fulfillment workloads directly to Vault
+
+The default `keycloak` mode uses the static credential described below. To opt
+in to `workload` mode, first verify that the backend can validate the cluster's
+RS256 service-account JWTs. OSAC does not use Keycloak or TokenReview for this
+login. Do not use a Kubernetes legacy service-account-token Secret.
+
+Use the actual HTTPS `iss` for this cluster. Vault must be able to discover
+its keys over verified HTTPS, **without** a Kubernetes API bearer token. If
+OIDC discovery requires authentication, set `workloadJWKSURL` to a trusted
+HTTPS mirror of this issuer's public JWKS. The mirror must follow key rotation.
+Do not enable anonymous access to the Kubernetes API. Use a distinct issuer
+or trust boundary per cluster, and protect the configured key source. Both
+controller-created tenant mounts and the administrator-managed parent mount
+must trust the same issuer, verification keys, and key-source CA.
+
+For a new deployment, configure `service.vault` in the platform values file:
+
+```yaml
+service:
+  vault:
+    authMode: workload
+    workloadIssuer: https://kubernetes.default.svc.cluster.local # use the actual issuer
+    workloadIssuerCAConfigMap: kube-root-ca.crt # ca.crt for discovery, not the Vault server CA
+    keycloakClientId: ""
+    credentials: []
+```
+
+Retain the normal Vault endpoint, namespace, engine mounts and Vault server
+CA settings. For a public CA, an empty `workloadIssuerCAConfigMap` uses the
+backend's system roots. Supply the same trust settings under `bundledVault` in
+the **infra** values file for bundled OpenBao, with `authMode: workload`.
+The top-level `osacNamespace` must match the platform release namespace.
+The installer Makefile uses the same namespace for both, and the login probe
+below verifies the parent role binding. Bundle bootstrap owns the parent role.
+The controller owns the roles in tenant namespaces. The endpoint should serve
+requests directly (active Vault or request forwarding), not redirect them to a
+different server.
+
+For **external Vault Enterprise**, a Vault administrator first creates the
+parent namespace and installs the `lifecycle` policy documented in [Prepare
+Vault](#prepare-vault). Reserve the `osac-workload` JWT mount exclusively for
+OSAC. From the admin workstation, with `VAULT_ADDR` and TLS trust configured:
+
+```sh
+vault auth enable -namespace=osac -path=osac-workload jwt
+vault write -namespace=osac auth/osac-workload/config \
+  bound_issuer="$WORKLOAD_ISSUER" oidc_discovery_url="$WORKLOAD_ISSUER" \
+  oidc_discovery_ca_pem=@issuer-ca.pem jwt_supported_algs=RS256
+vault write -namespace=osac auth/osac-workload/role/lifecycle \
+  role_type=jwt user_claim=sub bound_audiences=osac-vault \
+  bound_subject="system:serviceaccount:${OSAC_RELEASE_NAMESPACE}:fulfillment-vault-controller" \
+  token_policies=lifecycle token_ttl=600 token_explicit_max_ttl=600 \
+  clock_skew_leeway=-1 expiration_leeway=-1 not_before_leeway=-1
+```
+
+For a JWKS mirror substitute `jwks_url` and `jwks_ca_pem` for the two discovery
+settings and keep `bound_issuer`. Do not overwrite a mount shared by other
+applications. Do not grant Kubernetes token-review or broad Kubernetes RBAC to
+these accounts. Restrict who can create pods using the accounts or request
+tokens for them. The regular Kubernetes API token and CA used by Fulfillment's
+existing Kubernetes authentication are separate from the Vault-only projection.
+
+The controller uses `fulfillment-vault-controller` only for lifecycle login.
+The `fulfillment-vault-grpc` identity gets a distinct Vault token per tenant,
+with `tenant-kv-access` in that namespace. The pod gets a projected token with
+audience `osac-vault` and requested lifetime 600 seconds. Each new Vault login
+rereads the projection. The backend independently issues a Vault lease capped
+at 600 seconds. Verify actual Kubernetes token lifetimes and synchronize clocks.
+Deleting a pod does not revoke an offline-verifiable JWT or an existing Vault
+lease immediately. User authorization at the Fulfillment API is unchanged.
+
+### Upgrade, verify, and roll back
+
+1. Inventory existing tenants, including `system` and `shared`. Back up the
+   legacy auth configuration and identify all users of the Keycloak client.
+   Keep legacy roles and credentials usable until retirement. Reserve distinct
+   `jwt` (legacy) and `osac-workload` mounts.
+2. Configure the new parent workload role first. For bundled OpenBao use
+   `bundledVault.authMode: prepare`, preserving the Keycloak settings. Check
+   that bootstrap completed and the role has the exact controller subject.
+   Install the platform with `service.vault.authMode: prepare`, the issuer
+   settings, existing legacy credentials, and `prepareGrpcAuthMode: keycloak`.
+   The controller still uses legacy login and provisions both child roles.
+3. Gate rollout on successful reconcile of **every** tenant. Verify both mounts
+   and `auth/osac-workload/role/service-access` for each child: issuer, exact
+   `system:serviceaccount:<release>:fulfillment-vault-grpc` subject, audience,
+   lease cap and `tenant-kv-access`. Include tenants created during migration.
+   Run positive and negative login probes before switching traffic. Do not
+   substitute a delay or a pod readiness check for this inventory.
+4. Switch `prepareGrpcAuthMode` to `workload` to canary the gRPC path while the
+   controller maintains both roles. Verify tenant onboarding, real secret
+   CRUD and cross-tenant denial. Switch `service.vault.authMode` to `workload`
+   and clear `credentials` and `keycloakClientId`. Confirm all replicas use the
+   dedicated service accounts and neither Deployment has a `vault-credentials`
+   mount. For bundled OpenBao switch `bundledVault.authMode` to `workload`.
+5. Before retirement, roll back by restoring `prepare` with legacy credentials
+   and `prepareGrpcAuthMode: workload`. Wait for legacy role coverage,
+   especially for tenants created in workload-only mode. Switch the gRPC
+   server back to `keycloak`, verify CRUD, then restore legacy-only mode. Do
+   not recreate namespaces, KV engines or data during rollback.
+6. After the rollback window, retire legacy parent and child login roles and
+   revoke or expire outstanding leases under the old method. Disable old auth
+   mounts **only** when exclusively owned by OSAC and approved for removal.
+   Verify that old client JWTs can no longer log in. Delete a dedicated Vault
+   Keycloak credential only after checking all consumers. Dev/CI profiles can
+   share the client with the controller API or IdP path: remove its Vault grants,
+   not the shared client. After retirement, a Helm rollback alone cannot
+   restore legacy access.
+
+### Compatibility evidence
+
+From `fulfillment-service/`, run the isolated backend compatibility check with
+`OSAC_TEST_VAULT_BINARY=/absolute/path/to/bao go test -count=1 -run '^TestWorkloadBackendCompatibility$' ./internal/vault`.
+It starts an ephemeral TLS dev server and a local test issuer. OpenBao 2.6.2
+passed this backend matrix. Vault Enterprise and live Kubernetes projection
+need separate environment-specific verification. Use a licensed
+namespace-capable `vault` binary for the Enterprise run. The test covers
+backend JWT validation, signing-key rollover, tenant provisioning, KV,
+legacy-to-workload migration, rollback, and legacy login retirement. It does not validate a cluster's actual issuer reachability,
+projection refresh, or admission and RBAC configuration.
+
+For a prepared disposable cluster, run this probe from `osac-installer/` with
+an explicitly selected Kubernetes context and permission to request test tokens
+for the two service accounts. Set `VAULT_TOKEN` to a token with `read` access
+to `auth/osac-workload/role/lifecycle` in the parent Vault namespace. The probe
+uses that token only to read the role, not to test logins. Substitute the
+existing release, parent and tenant namespaces. The probe uses real Kubernetes
+TokenRequests and verified Vault TLS. It does not print token values.
+
+```sh
+python3 scripts/check-vault-workload-logins.py --context "$DISPOSABLE_CONTEXT" \
+  --namespace "$OSAC_RELEASE_NAMESPACE" --vault-address "$VAULT_ADDR" \
+  --ca-file "$VAULT_CACERT" --parent osac --tenant "$TEST_TENANT"
+```
+
+Before production rollout, test the deployed Fulfillment onboarding and secret
+suites on an authorized disposable cluster for each supported backend. Observe
+continued secret access after kubelet rotates a token without restarting the
+pod. Verify wrong audience, expired and wrong-account tokens fail, controller
+tokens lack direct KV rights, gRPC tokens lack lifecycle rights, and a token
+issued in one tenant cannot access a sibling namespace. Rehearse the migration
+and rollback with existing data. A successful local render or TLS dev-server
+test is not evidence of a live Enterprise or Kubernetes cutover.
 
 ## Prepare Vault
 

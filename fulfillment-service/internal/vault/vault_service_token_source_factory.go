@@ -21,8 +21,7 @@ import (
 )
 
 // NewServiceTenantTokenSourceFromConfig creates a TenantTokenSource that
-// authenticates to Vault using Keycloak client credentials and caches Vault
-// tokens per tenant. It reads the secret file only for a client credentials grant.
+// caches Vault leases per tenant. A cache miss uses the configured JWT source.
 func NewServiceTenantTokenSourceFromConfig(
 	logger *slog.Logger,
 	base BaseConfig,
@@ -37,7 +36,7 @@ func NewServiceTenantTokenSourceFromConfig(
 		slog.String("namespace", base.Namespace),
 	)
 
-	source, err := NewServiceTenantTokenSource().
+	builder := NewServiceTenantTokenSource().
 		SetLogger(logger).
 		SetVaultAddress(base.Endpoint).
 		SetParentNamespace(base.Namespace).
@@ -46,8 +45,9 @@ func NewServiceTenantTokenSourceFromConfig(
 		SetKeycloakClientIDFile(base.KeycloakClientIDFile).
 		SetKeycloakClientSecretFile(base.KeycloakClientSecretFile).
 		SetKeycloakAudience(base.KeycloakAudience).
-		SetCaPool(caPool).
-		Build()
+		SetCaPool(caPool)
+	builder.workloadTokenFile = base.WorkloadTokenFile
+	source, err := builder.Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create service tenant token source: %w", err)
 	}

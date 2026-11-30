@@ -1073,6 +1073,39 @@
           "type": "object",
           "description": "Vault-compatible secret store configuration",
           "properties": {
+            "authMode": {
+              "type": "string",
+              "enum": [
+                "keycloak",
+                "prepare",
+                "workload"
+              ],
+              "default": "keycloak",
+              "description": "Prepare keeps legacy login and provisions parallel workload JWT roles. Workload uses only projected identities."
+            },
+            "prepareGrpcAuthMode": {
+              "type": "string",
+              "enum": [
+                "keycloak",
+                "workload"
+              ],
+              "default": "keycloak",
+              "description": "gRPC server login mode while the controller prepares both sets of tenant roles."
+            },
+            "workloadIssuer": {
+              "type": "string",
+              "pattern": "^$|^https://",
+              "description": "Exact Kubernetes service-account issuer. Required in prepare and workload modes."
+            },
+            "workloadJWKSURL": {
+              "type": "string",
+              "pattern": "^$|^https://",
+              "description": "Optional trusted JWKS URL instead of discovery. Tokens must still match workloadIssuer."
+            },
+            "workloadIssuerCAConfigMap": {
+              "type": "string",
+              "description": "ConfigMap in the release namespace containing ca.crt for issuer or JWKS TLS. Empty uses system roots."
+            },
             "endpoint": {
               "type": "string",
               "description": "Vault API endpoint URL. Supports Helm tpl so {{ .Release.Namespace }} expands to the install namespace (e.g. https://openbao.{{ .Release.Namespace }}.svc.cluster.local:8200). Leave empty to disable Vault integration."

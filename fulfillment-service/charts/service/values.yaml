@@ -247,6 +247,15 @@ idp:
 # Vault configuration is mandatory. The service validates configuration at startup and
 # reports transient Vault connectivity failures from affected APIs without exiting.
 vault:
+  # Select workload only after preparing and verifying all parent and tenant roles.
+  authMode: keycloak
+  # During prepare, switch the data path independently of the controller.
+  prepareGrpcAuthMode: keycloak
+  workloadIssuer: ""
+  # Optional trusted JWKS endpoint when backend OIDC discovery is unavailable.
+  workloadJWKSURL: ""
+  # ConfigMap in this release namespace with a ca.crt key. Empty uses system roots.
+  workloadIssuerCAConfigMap: kube-root-ca.crt
 
   # Vault API endpoint URL (e.g., http://openbao.openbao.svc.cluster.local:8200).
   endpoint: ""

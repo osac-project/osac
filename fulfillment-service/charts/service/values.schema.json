@@ -2,6 +2,44 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "vault": {
+      "type": "object",
+      "properties": {
+        "authMode": {
+          "type": "string",
+          "enum": [
+            "keycloak",
+            "prepare",
+            "workload"
+          ],
+          "default": "keycloak",
+          "description": "Prepare keeps legacy login and provisions parallel workload JWT roles. Workload uses only projected identities."
+        },
+        "prepareGrpcAuthMode": {
+          "type": "string",
+          "enum": [
+            "keycloak",
+            "workload"
+          ],
+          "default": "keycloak",
+          "description": "gRPC server login mode while the controller prepares both sets of tenant roles."
+        },
+        "workloadIssuer": {
+          "type": "string",
+          "pattern": "^$|^https://",
+          "description": "Exact Kubernetes service-account issuer. Required in prepare and workload modes."
+        },
+        "workloadJWKSURL": {
+          "type": "string",
+          "pattern": "^$|^https://",
+          "description": "Optional trusted JWKS URL instead of discovery. Tokens must still match workloadIssuer."
+        },
+        "workloadIssuerCAConfigMap": {
+          "type": "string",
+          "description": "ConfigMap in the release namespace containing ca.crt for issuer or JWKS TLS. Empty uses system roots."
+        }
+      }
+    },
     "global": {
       "type": "object",
       "properties": {

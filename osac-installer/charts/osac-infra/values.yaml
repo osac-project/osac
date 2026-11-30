@@ -236,6 +236,13 @@ bundledPostgres:
 # --- Bundled OpenBao (dev/CI only) ---
 # Vault-compatible secret store for testing and CI. Not for production.
 bundledVault:
+  # Select workload only after preparing and verifying all parent and tenant roles.
+  authMode: keycloak
+  workloadIssuer: ""
+  # Optional trusted JWKS endpoint when backend OIDC discovery is unavailable.
+  workloadJWKSURL: ""
+  # ConfigMap in this release namespace with a ca.crt key. Empty uses system roots.
+  workloadIssuerCAConfigMap: kube-root-ca.crt
   enabled: false
   image: "ghcr.io/openbao/openbao:2.6.2"
   # Default podSecurityContext omits a hardcoded UID so that OpenShift's
@@ -256,7 +263,7 @@ bundledVault:
       memory: 256Mi
   # --- Bootstrap configuration ---
   # keycloakIssuerUrl: Keycloak OIDC issuer URL for JWT auth bootstrap.
-  # Required when bundledVault is enabled. On OpenShift this must be the
+  # Required in keycloak and prepare modes. On OpenShift this must be the
   # external route URL (not the internal service URL) to avoid OIDC discovery
   # issuer mismatch.
   keycloakIssuerUrl: ""

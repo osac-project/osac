@@ -44,7 +44,12 @@ from tests.e2e.core.metering import (
 )
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
-from tests.e2e.networking.teardown import teardown_external_ip, teardown_external_ip_attachment, teardown_nat
+from tests.e2e.networking.teardown import (
+    ResourceRemovalWindow,
+    teardown_external_ip,
+    teardown_external_ip_attachment,
+    teardown_nat,
+)
 from tests.e2e.networking.vmaas import stack
 
 _LOG = logging.getLogger(__name__)
@@ -78,7 +83,8 @@ def external_ip_bills_allocation_through_deletion(
     # Resolve the CR before any delete can remove it: the deletion assertions
     # below need its recorded deletion timestamp.
     eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
-    release_observed: datetime | None = None
+    release_window: ResourceRemovalWindow | None = None
+    initial_cr_present: datetime | None = None
     try:
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr_name)
 
@@ -114,6 +120,9 @@ def external_ip_bills_allocation_through_deletion(
         )
         assert_contiguous_exact_seconds(events, "ExternalIP")
     finally:
+        cr_check_started = datetime.now(UTC)
+        if k8s_hub_client.is_present(resource="externalip", name=eip_cr_name):
+            initial_cr_present = cr_check_started
         deletion_recorded = delete_recording_timestamp(
             k8s_hub_client,
             resource="externalip",
@@ -122,10 +131,9 @@ def external_ip_bills_allocation_through_deletion(
             resource_kind=WaitResourceKind.EXTERNAL_IP,
         )
         try:
-            # The shared teardown waits for both API and CR removal; the CR's
-            # finalizer does not disappear until provider cleanup completes.
-            teardown_external_ip(grpc, k8s_hub_client, eip_id, "billing ExternalIP")
-            release_observed = datetime.now(UTC)
+            release_window = teardown_external_ip(
+                grpc, k8s_hub_client, eip_id, "billing ExternalIP", initial_cr_present=initial_cr_present
+            )
         except Exception as exc:
             # Preserve a failure from the test body; a successful test will
             # fail below if cleanup never confirms release.
@@ -135,7 +143,7 @@ def external_ip_bills_allocation_through_deletion(
         "the ExternalIP CR never got a deletion timestamp, so no deletion time was recorded"
     )
 
-    assert release_observed is not None, "the ExternalIP API record and CR were not both observed gone"
+    assert release_window is not None, "the ExternalIP API record and CR were not both observed gone"
 
     # Allocation stays billable while the provider releases the address. The
     # shared check waits for the net interval and bounds it against confirmed
@@ -145,7 +153,7 @@ def external_ip_bills_allocation_through_deletion(
         resource_id=eip_id,
         resource_name="ExternalIP",
         deletion=deletion_recorded,
-        release_observed=release_observed,
+        release_window=release_window,
     )
 
     # The whole life stays billed: the heartbeats collapse into contiguous net
@@ -342,7 +350,8 @@ def nat_gateway_bills_allocation(
     eip_cr_name = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
     nat_id: str | None = None
     nat_cr_name: str | None = None
-    release_observed: datetime | None = None
+    release_window: ResourceRemovalWindow | None = None
+    initial_cr_present: datetime | None = None
     try:
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr_name)
         # The server accepts the NATGateway only once the API, not only the CR, says ALLOCATED.
@@ -408,6 +417,10 @@ def nat_gateway_bills_allocation(
         )
         assert_contiguous_exact_seconds(events, "NATGateway")
     finally:
+        if nat_id is not None:
+            cr_check_started = datetime.now(UTC)
+            if nat_cr_name is not None and k8s_hub_client.is_present(resource="natgateway", name=nat_cr_name):
+                initial_cr_present = cr_check_started
         deletion_recorded = (
             _delete_nat_gateway(grpc, k8s_hub_client, nat_id=nat_id, cr_name=nat_cr_name)
             if nat_id is not None
@@ -415,10 +428,10 @@ def nat_gateway_bills_allocation(
         )
         if nat_id is not None:
             try:
-                # Require the API object and CR to be absent before anchoring
-                # the final allocation interval to provider release.
-                teardown_nat(grpc, k8s_hub_client, {"nat_id": nat_id})
-                release_observed = datetime.now(UTC)
+                # Capture the CR removal window while waiting for API and CR cleanup.
+                release_window = teardown_nat(
+                    grpc, k8s_hub_client, {"nat_id": nat_id}, initial_cr_present=initial_cr_present
+                )
             except Exception as exc:
                 _LOG.warning("billing NATGateway %s release was not confirmed: %s", nat_id, exc)
         try:
@@ -432,7 +445,7 @@ def nat_gateway_bills_allocation(
         assert deletion_recorded is not None, (
             "the NATGateway CR was never deleted, so no deletion timestamp was recorded"
         )
-        assert release_observed is not None, "the NATGateway API object and CR were not both observed gone"
+        assert release_window is not None, "the NATGateway API object and CR were not both observed gone"
 
         # Allocation remains billable while finalizers release the gateway.
         billing_end = _wait_for_allocation_billing_end(
@@ -440,7 +453,7 @@ def nat_gateway_bills_allocation(
             resource_id=nat_id,
             resource_name="NATGateway",
             deletion=deletion_recorded,
-            release_observed=release_observed,
+            release_window=release_window,
         )
 
         # The billed life is exact: the heartbeats collapse into contiguous net
@@ -459,13 +472,25 @@ def nat_gateway_bills_allocation(
 
 
 def _wait_for_allocation_billing_end(
-    metering: MeteringCollector, *, resource_id: str, resource_name: str, deletion: datetime, release_observed: datetime
+    metering: MeteringCollector,
+    *,
+    resource_id: str,
+    resource_name: str,
+    deletion: datetime,
+    release_window: ResourceRemovalWindow,
 ) -> datetime:
-    """Wait for allocation billing to settle and bound its end to provider release."""
+    """Wait for allocation billing to settle around the provider-release observation window."""
     billing_end = metering.wait_for_billing_end(resource_id, deletion=deletion, late_meters={"allocation"})
-    assert billing_end <= release_observed + RELEASE_STAMP_TOLERANCE, (
+    last_cr_present = release_window.last_cr_present
+    assert last_cr_present is not None, f"{resource_name} CR was never observed present before release"
+    assert billing_end >= last_cr_present - CR_STAMP_TOLERANCE, (
+        f"{resource_name} allocation billing ended at {billing_end.isoformat()} before the CR was "
+        f"last observed present at {last_cr_present.isoformat()}"
+    )
+    assert billing_end <= release_window.first_cr_absent + RELEASE_STAMP_TOLERANCE, (
         f"{resource_name} allocation billed until {billing_end.isoformat()}, more than "
-        f"{RELEASE_STAMP_TOLERANCE} after API and CR removal was observed at {release_observed.isoformat()}"
+        f"{RELEASE_STAMP_TOLERANCE} after the CR was first observed absent at "
+        f"{release_window.first_cr_absent.isoformat()}"
     )
     return billing_end
 

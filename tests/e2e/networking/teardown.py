@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, NamedTuple
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
@@ -19,6 +20,13 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 POLL_DELAY = 2
 CHILD_RETRIES = 150
 FABRIC_RETRIES = 300
+
+
+class ResourceRemovalWindow(NamedTuple):
+    """Conservative timestamps bracketing when the CR disappeared during teardown."""
+
+    last_cr_present: datetime | None
+    first_cr_absent: datetime
 
 
 def nat_gateway_ids(grpc: GRPCClient) -> list[str]:
@@ -43,15 +51,20 @@ def wait_owned_gone(
     cr_gone: Callable[[], bool],
     resource_kind: WaitResourceKind,
     resource_id: str,
+    initial_cr_present: datetime | None = None,
     delete: Callable[[], object] | None = None,
     retries: int = CHILD_RETRIES,
     delay: int = POLL_DELAY,
-) -> None:
-    """Poll until API and K8s CR are gone. Re-issue delete while they linger."""
+) -> ResourceRemovalWindow:
+    """Poll until API and CR are gone, returning the last-present/first-absent CR observations."""
 
     last_error: list[str] = []
+    last_cr_present = initial_cr_present
+    first_cr_absent: datetime | None = None
 
     def _tick() -> bool:
+        nonlocal first_cr_absent, last_cr_present
+
         if delete is not None:
             # Already gone, or still deprovisioning: the next tick re-checks. A rejected delete is kept so
             # that a timeout can name it.
@@ -59,7 +72,16 @@ def wait_owned_gone(
                 delete()
             except Exception as exc:
                 last_error[:] = [describe_delete_error(exc)]
-        return bool(api_gone()) and bool(cr_gone())
+        is_api_gone = bool(api_gone())
+        cr_check_started = datetime.now(UTC)
+        is_cr_gone = bool(cr_gone())
+        if is_cr_gone:
+            if first_cr_absent is None:
+                first_cr_absent = datetime.now(UTC)
+        else:
+            last_cr_present = cr_check_started
+            first_cr_absent = None
+        return is_api_gone and is_cr_gone
 
     try:
         poll_until(
@@ -77,14 +99,18 @@ def wait_owned_gone(
         if last_error:
             raise TimeoutError(f"{exc} Last delete error: {last_error[0]}") from exc
         raise
+    assert first_cr_absent is not None
+    return ResourceRemovalWindow(last_cr_present, first_cr_absent)
 
 
-def teardown_nat(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
+def teardown_nat(
+    grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any], *, initial_cr_present: datetime | None = None
+) -> ResourceRemovalWindow | None:
     nat_id = net.get("nat_id")
     if not nat_id:
         return
     vnet_name = net.get("vnet_name") or nat_id
-    wait_owned_gone(
+    return wait_owned_gone(
         description=f"{vnet_name} NATGateway gone",
         api_gone=lambda nid=nat_id: nid not in nat_gateway_ids(grpc),
         cr_gone=lambda nid=nat_id: _cr_absent(k8s, "natgateway", nid),
@@ -92,6 +118,7 @@ def teardown_nat(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> None:
         retries=FABRIC_RETRIES,
         resource_kind=WaitResourceKind.NAT_GATEWAY,
         resource_id=nat_id,
+        initial_cr_present=initial_cr_present,
     )
 
 
@@ -102,19 +129,22 @@ def teardown_nat_eip(grpc: GRPCClient, k8s: K8sClient, net: dict[str, Any]) -> N
     teardown_external_ip(grpc, k8s, eip_id, f"{net.get('vnet_name') or eip_id} NAT EIP")
 
 
-def teardown_external_ip(grpc: GRPCClient, k8s: K8sClient, eip_id: str, label: str) -> None:
+def teardown_external_ip(
+    grpc: GRPCClient, k8s: K8sClient, eip_id: str, label: str, *, initial_cr_present: datetime | None = None
+) -> ResourceRemovalWindow:
     """Delete an ExternalIP until its API record and CR are gone.
 
     The server refuses the delete while an attachment or NATGateway record still points at it, so the delete is
     re-issued until the dependent record is gone too.
     """
-    wait_owned_gone(
+    return wait_owned_gone(
         description=f"{label} ExternalIP {eip_id} gone",
         api_gone=lambda: eip_id not in grpc.list_external_ip_ids(),
         cr_gone=lambda: _cr_absent(k8s, "externalip", eip_id),
         delete=lambda: grpc.delete_external_ip(external_ip_id=eip_id),
         resource_kind=WaitResourceKind.EXTERNAL_IP,
         resource_id=eip_id,
+        initial_cr_present=initial_cr_present,
     )
 
 

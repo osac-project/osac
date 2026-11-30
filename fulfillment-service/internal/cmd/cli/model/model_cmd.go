@@ -34,29 +34,28 @@ import (
 	"github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// Cmd creates the Cloud Provider Admin model-management command group.
-func Cmd() *cobra.Command {
-	result := &cobra.Command{
-		Use:                   "model",
-		Aliases:               []string{"models"},
-		Short:                 "Manage MaaS model deployments",
-		Long:                  "Manage local MaaS model deployments on the registered AI Grid Hub.",
-		DisableFlagsInUseLine: true,
-	}
-	result.AddCommand(listCmd())
-	result.AddCommand(getCmd())
-	result.AddCommand(createCmd())
-	result.AddCommand(updateCmd())
-	result.AddCommand(deleteCmd())
-	result.AddCommand(placementClustersCmd())
-	return result
-}
+// ListCmd creates `osac get models`.
+func ListCmd() *cobra.Command { return listCmd() }
+
+// GetCmd creates `osac get model ID`.
+func GetCmd() *cobra.Command { return getCmd() }
+
+// CreateCmd creates `osac create model`.
+func CreateCmd() *cobra.Command { return createCmd() }
+
+// EditCmd creates `osac edit model`.
+func EditCmd() *cobra.Command { return editCmd() }
+
+// DeleteCmd creates `osac delete model ID`.
+func DeleteCmd() *cobra.Command { return deleteCmd() }
+
+// PlacementClustersCmd creates `osac get model-placement-clusters`.
+func PlacementClustersCmd() *cobra.Command { return placementClustersCmd() }
 
 func listCmd() *cobra.Command {
 	var offset, limit int32
 	result := &cobra.Command{
-		Use:                   "list",
-		Aliases:               []string{"ls"},
+		Use:                   "models",
 		Short:                 "List MaaS model deployments",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
@@ -84,7 +83,7 @@ func listCmd() *cobra.Command {
 
 func getCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                   "get ID",
+		Use:                   "model ID",
 		Short:                 "Get a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.ExactArgs(1),
@@ -106,7 +105,7 @@ func getCmd() *cobra.Command {
 func createCmd() *cobra.Command {
 	var filename string
 	result := &cobra.Command{
-		Use:                   "create -f FILE",
+		Use:                   "model -f FILE",
 		Short:                 "Create a MaaS model deployment from a JSON object",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
@@ -134,12 +133,12 @@ func createCmd() *cobra.Command {
 	return result
 }
 
-func updateCmd() *cobra.Command {
+func editCmd() *cobra.Command {
 	var filename, mask string
 	var lock bool
 	result := &cobra.Command{
-		Use:                   "update -f FILE --update-mask PATH[,PATH...]",
-		Short:                 "Update supported settings on a MaaS model deployment",
+		Use:                   "model -f FILE --update-mask PATH[,PATH...]",
+		Short:                 "Edit supported settings on a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -181,7 +180,7 @@ func updateCmd() *cobra.Command {
 
 func deleteCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                   "delete ID",
+		Use:                   "model ID",
 		Short:                 "Delete a MaaS model deployment",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.ExactArgs(1),
@@ -202,7 +201,7 @@ func deleteCmd() *cobra.Command {
 
 func placementClustersCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                   "placement-clusters",
+		Use:                   "model-placement-clusters",
 		Short:                 "List eligible AI Grid inference clusters",
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.NoArgs,

@@ -384,14 +384,33 @@ var _ = Describe("CLI root --project flag", func() {
 	})
 })
 
-var _ = Describe("CLI MaaS subscription command", func() {
-	It("registers provider-admin subscription management", func() {
+var _ = Describe("CLI MaaS verb-first commands", func() {
+	It("registers model and subscription commands below verbs", func() {
 		cmd, err := Root()
 		Expect(err).NotTo(HaveOccurred())
+		for _, path := range [][]string{
+			{"create", "model"},
+			{"get", "models"},
+			{"get", "model"},
+			{"get", "model-placement-clusters"},
+			{"edit", "model"},
+			{"delete", "model"},
+			{"create", "subscription"},
+			{"get", "subscriptions"},
+			{"get", "subscription"},
+			{"edit", "subscription"},
+			{"delete", "subscription"},
+		} {
+			if _, _, err := cmd.Find(path); err != nil {
+				Expect(err).NotTo(HaveOccurred(), "command path %v should be registered", path)
+			}
+		}
 		var names []string
 		for _, sub := range cmd.Commands() {
 			names = append(names, sub.Name())
 		}
-		Expect(names).To(ContainElement("subscription"))
+		for _, name := range []string{"model", "models", "subscription", "subscriptions"} {
+			Expect(names).NotTo(ContainElement(name), "root command %q should not be registered", name)
+		}
 	})
 })

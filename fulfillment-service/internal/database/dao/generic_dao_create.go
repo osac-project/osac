@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 )
@@ -103,6 +104,11 @@ func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O],
 	if err != nil {
 		return
 	}
+	var provisionedColumn, provisionedValue string
+	if r.dao.table == "projects" && auth.IsSystemProjectProvisioner(ctx) && auth.IsReservedSystemProject(tenant, name, project) {
+		provisionedColumn = ", system_provisioned"
+		provisionedValue = ", true"
+	}
 	sql := fmt.Sprintf(
 		`
 		insert into %s (
@@ -114,7 +120,7 @@ func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O],
 			project,
 			labels,
 			annotations,
-			data
+			data%s
 		) values (
 		 	$1,
 		 	$2,
@@ -124,7 +130,7 @@ func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O],
 			$6,
 			$7,
 			$8,
-			$9
+			$9%s
 		)
 		returning
 			creation_timestamp,
@@ -132,6 +138,8 @@ func (r *CreateRequest[O]) do(ctx context.Context) (response *CreateResponse[O],
 			version
 		`,
 		r.dao.table,
+		provisionedColumn,
+		provisionedValue,
 	)
 	var (
 		creationTs time.Time

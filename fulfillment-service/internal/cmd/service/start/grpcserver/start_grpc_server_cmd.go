@@ -159,6 +159,10 @@ func Cmd() *cobra.Command {
 		"Trusted OIDC issuer for the AAP Secret reader grant. Defaults to the sole trusted issuer. "+
 			"With multiple trusted issuers, the grant requires an explicit selection.",
 	)
+	flags.BoolVar(&runner.args.systemProjectProvisioningEnabled, "system-project-provisioning-enabled", false,
+		"Allow the tenant reconciler to provision reserved system projects.")
+	flags.StringVar(&runner.args.systemProjectProvisionerIssuer, "system-project-provisioner-issuer", "",
+		"Trusted OIDC issuer for the system project provisioner. Defaults to the sole trusted issuer.")
 	flags.StringVar(
 		&runner.args.tenancyLogic,
 		"tenancy-logic",
@@ -248,8 +252,10 @@ type runnerContext struct {
 		vaultBase                vault.BaseConfig
 		services                 *services.Flags
 
-		networkingProvisioningEnabled bool
-		networkingExcludedIPv4CIDRs   []string
+		networkingProvisioningEnabled    bool
+		networkingExcludedIPv4CIDRs      []string
+		systemProjectProvisioningEnabled bool
+		systemProjectProvisionerIssuer   string
 	}
 }
 
@@ -265,6 +271,15 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	)
 	if err != nil {
 		return fmt.Errorf("failed to resolve AAP Secret reader issuer: %w", err)
+	}
+	var systemProjectProvisionerIssuer string
+	if c.args.systemProjectProvisioningEnabled {
+		systemProjectProvisionerIssuer, err = auth.ResolveSystemProjectProvisionerIssuer(
+			c.args.trustedTokenIssuers, c.args.systemProjectProvisionerIssuer,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to resolve system Project provisioner issuer: %w", err)
+		}
 	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
@@ -550,6 +565,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
 		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
+		SetSystemProjectProvisionerIssuer(systemProjectProvisionerIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create authorization evaluator: %w", err)

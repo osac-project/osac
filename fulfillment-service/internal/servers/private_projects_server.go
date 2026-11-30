@@ -20,12 +20,15 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -187,9 +190,73 @@ func (s *PrivateProjectsServer) Create(ctx context.Context,
 	}
 	metadata.SetProject(project)
 
-	// Call the generic server to create the project:
-	err = s.generic.Create(ctx, request, &response)
+	if auth.IsSystemProjectProvisioner(ctx) {
+		if !auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
+			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the provisioner can only create a tenant system project")
+		}
+		return s.createSystemProject(ctx, request)
+	}
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
+		func(_ context.Context, _, candidate *privatev1.Project) error {
+			meta := candidate.GetMetadata()
+			if auth.IsReservedSystemProject(meta.GetTenant(), meta.GetName(), meta.GetProject()) ||
+				auth.IsInReservedSystemProjectScope(meta.GetTenant(), meta.GetProject()) {
+				return grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
+			}
+			return nil
+		})
 	return
+}
+
+func (s *PrivateProjectsServer) createSystemProject(ctx context.Context,
+	request *privatev1.ProjectsCreateRequest) (response *privatev1.ProjectsCreateResponse, err error) {
+	tenant := request.GetObject().GetMetadata().GetTenant()
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.ReportError(&err)
+
+	// Serialize with tenant deletion before touching the project row.
+	var active bool
+	err = tx.QueryRow(ctx, `select deletion_timestamp = 'epoch' from tenants where name = $1 for no key update`, tenant).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the system project requires an active tenant")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock tenant for system project creation: %w", err)
+	}
+
+	subject := *auth.SubjectFromContext(ctx)
+	subject.Tenant = tenant
+	subject.Tenants = collections.NewSet(tenant)
+	ctx = auth.ContextWithSubject(ctx, &subject)
+	createErr := tx.Savepoint(ctx, func(ctx context.Context) error {
+		return s.generic.Create(ctx, request, &response)
+	})
+	if grpcstatus.Code(createErr) != grpccodes.AlreadyExists {
+		return response, createErr
+	}
+
+	var id string
+	var provisioned bool
+	err = tx.QueryRow(ctx, `select id, system_provisioned, deletion_timestamp = 'epoch'
+		from projects where tenant = $1 and name = $2::ltree and project = ''::ltree for no key update`,
+		tenant, auth.SystemProjectName).Scan(&id, &provisioned, &active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, createErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read existing system project: %w", err)
+	}
+	if !provisioned || !active {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "an existing project occupies the reserved system name")
+	}
+	existing, err := s.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
+	if err != nil {
+		return nil, err
+	}
+	return privatev1.ProjectsCreateResponse_builder{Object: existing.GetObject()}.Build(), nil
 }
 
 func (s *PrivateProjectsServer) Update(ctx context.Context,

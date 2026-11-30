@@ -1,10 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AddOnOperators as PublicAddOnOperators } from '@osac/types';
 import {
   AddOnOperatorSchema as PrivateAddOnOperatorSchema,
   type AddOnOperatorsListRequest as PrivateAddOnOperatorsListRequest,
@@ -62,21 +60,21 @@ describe('AddOnOperatorsPage', () => {
     expect(within(alphaRow).queryByRole('switch')).not.toBeInTheDocument();
   });
 
-  it('publishes only the masked field, shows progress, and refreshes private and public queries', async () => {
+  it('publishes only the generated masked field, shows progress, and refreshes private queries', async () => {
     const operator = makeOperator('alpha');
     let release: () => void = () => undefined;
     const pending = new Promise<void>((resolve) => {
       release = resolve;
     });
     const requests: PrivateAddOnOperatorsUpdateRequest[] = [];
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
-    });
-    queryClient.setQueryData([PublicAddOnOperators.typeName, 'list', {}], { items: [] });
+    const listRequests = vi.fn();
     const { user } = renderWithProviders(<AddOnOperatorsPage />, {
       apiFixtures: { privateAddOnOperators: [operator] },
-      queryClient,
       transportOverrides: {
+        onPrivateAddOnOperatorList: () => {
+          listRequests();
+          return { items: [operator], size: 1, total: 1 };
+        },
         onPrivateAddOnOperatorUpdate: async (request) => {
           requests.push(request);
           await pending;
@@ -99,9 +97,7 @@ describe('AddOnOperatorsPage', () => {
 
     act(() => release());
     await waitFor(() => expect(publication).toBeChecked());
-    expect(
-      queryClient.getQueryState([PublicAddOnOperators.typeName, 'list', {}])?.isInvalidated,
-    ).toBe(true);
+    await waitFor(() => expect(listRequests).toHaveBeenCalledTimes(2));
   });
 
   it('unpublishes through the table action menu', async () => {

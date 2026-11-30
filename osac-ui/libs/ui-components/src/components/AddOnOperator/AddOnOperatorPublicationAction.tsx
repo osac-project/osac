@@ -11,15 +11,11 @@ import {
 } from '@patternfly/react-core';
 import { EllipsisVIcon } from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
 
-import { AddOnOperators as PublicAddOnOperators } from '@osac/types';
 import {
   type AddOnOperator as PrivateAddOnOperator,
   AddOnOperators as PrivateAddOnOperators,
 } from '@osac/types/private';
-import {
-  useInvalidateServiceQueries,
-  useUpdateResource,
-} from '@osac/ui-components/api/use-resource';
+import { useUpdateResource } from '@osac/ui-components/api/use-resource';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -35,10 +31,7 @@ const AddOnOperatorPublicationAction = ({
 }: AddOnOperatorPublicationActionProps) => {
   const { t } = useTranslation();
   const { allowed } = usePermissions(PrivateAddOnOperators, 'update');
-  const invalidate = useInvalidateServiceQueries();
-  const { mutate, isPending, error } = useUpdateResource(PrivateAddOnOperators, {
-    onSuccess: () => invalidate(PublicAddOnOperators),
-  });
+  const { mutate, isPending, error } = useUpdateResource(PrivateAddOnOperators);
   const [open, setOpen] = useState(false);
   const published = operator.published === true;
   const name = operator.title || operator.id;
@@ -54,7 +47,6 @@ const AddOnOperatorPublicationAction = ({
   const update = (nextPublished: boolean) => {
     mutate({
       object: { id: operator.id, published: nextPublished },
-      updateMask: { paths: ['published'] },
     });
     setOpen(false);
   };

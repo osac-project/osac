@@ -259,16 +259,23 @@ var _ = Describe("Private bare metal instance types server", func() {
 			DescribeTable("rejects declaration updates after creation",
 				func(initial, updated *bool, path *string) {
 					object := create(initial)
+					// Unmasked updates merge into the stored object and proto.Merge
+					// appends repeated fields, so repeating the stored ports here would
+					// give the immutability check an independent rejection cause.
+					var networkPorts []*privatev1.BareMetalNetworkPortSpec
+					if path != nil {
+						networkPorts = []*privatev1.BareMetalNetworkPortSpec{
+							privatev1.BareMetalNetworkPortSpec_builder{Name: "data-0", Role: "fabric", Type: "Ethernet", Speed: "25Gbps"}.Build(),
+						}
+					}
 					request := privatev1.BareMetalInstanceTypesUpdateRequest_builder{
 						Object: privatev1.BareMetalInstanceType_builder{
 							Id: object.GetId(),
 							Spec: privatev1.BareMetalInstanceTypeSpec_builder{
 								Hardware: privatev1.BareMetalHardwareSpec_builder{
-									Cpu:    privatev1.BareMetalCPUSpec_builder{Cores: 8, Architecture: "amd64", ThreadsPerCore: 2}.Build(),
-									Memory: privatev1.BareMetalMemorySpec_builder{TotalGb: 32}.Build(),
-									NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
-										privatev1.BareMetalNetworkPortSpec_builder{Name: "data-0", Role: "fabric", Type: "Ethernet", Speed: "25Gbps"}.Build(),
-									},
+									Cpu:                     privatev1.BareMetalCPUSpec_builder{Cores: 8, Architecture: "amd64", ThreadsPerCore: 2}.Build(),
+									Memory:                  privatev1.BareMetalMemorySpec_builder{TotalGb: 32}.Build(),
+									NetworkPorts:            networkPorts,
 									UefiSecureBootSupported: updated,
 								}.Build(),
 							}.Build(),
@@ -294,6 +301,31 @@ var _ = Describe("Private bare metal instance types server", func() {
 				Entry("masked hardware message", nil, secureBootPtr(true), pathPtr("spec.hardware")),
 				Entry("unmasked merge", secureBootPtr(false), secureBootPtr(true), nil),
 			)
+
+			It("accepts an unmasked update that does not change the declaration", func() {
+				object := create(secureBootPtr(false))
+				// Ports are omitted for the same merge-append reason as above; the
+				// stored list must survive the merge untouched.
+				response, err := server.Update(ctx, privatev1.BareMetalInstanceTypesUpdateRequest_builder{
+					Object: privatev1.BareMetalInstanceType_builder{
+						Id: object.GetId(),
+						Spec: privatev1.BareMetalInstanceTypeSpec_builder{
+							Description: "Changed",
+							Hardware: privatev1.BareMetalHardwareSpec_builder{
+								Cpu:                     privatev1.BareMetalCPUSpec_builder{Cores: 8, Architecture: "amd64", ThreadsPerCore: 2}.Build(),
+								Memory:                  privatev1.BareMetalMemorySpec_builder{TotalGb: 32}.Build(),
+								UefiSecureBootSupported: secureBootPtr(false),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetDescription()).To(Equal("Changed"))
+				hardware := stored(object.GetId())
+				Expect(hardware.HasUefiSecureBootSupported()).To(BeTrue())
+				Expect(hardware.GetUefiSecureBootSupported()).To(BeFalse())
+				Expect(hardware.GetNetworkPorts()).To(HaveLen(1))
+			})
 
 			DescribeTable("preserves the declaration on unrelated updates",
 				func(declaration *bool, declared bool, value bool) {

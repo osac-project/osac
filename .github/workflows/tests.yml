@@ -280,7 +280,7 @@ jobs:
         env:
           CONTAINER_TOOL: docker
           MCP_TEST_ENABLED: "true"
-          FULFILLMENT_IT_REPORT_DIR: ${{ github.workspace }}/it-logs/timings
+          FULFILLMENT_IT_REPORT_DIR: ${{ github.workspace }}/it-logs/ginkgo-reports
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null

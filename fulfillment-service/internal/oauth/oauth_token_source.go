@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -784,28 +783,8 @@ func (s *TokenSource) runFlow(ctx context.Context) (result *auth.Token, err erro
 // sendForm sends a request containing a set of fields and returns the response. The request should be a struct with
 // `url` tags that will be used to encode the request into a URL encoded form. If the response code is 200 it writes
 // the result into the given response, which should be a pointer to a struct that has JSON tags. If the response code
-// is not 200 then an error is returned. For inline credentials, the error can be an endpointError.
-func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, result any) (err error) {
-	var status int
-	if s.clientSecretFile != "" {
-		// The provider or transport may include credentials in diagnostic text.
-		// Return only locally generated diagnostics for these requests.
-		defer func() {
-			switch {
-			case err == nil:
-			case ctx.Err() != nil:
-				err = ctx.Err()
-			case isTimeoutError(err):
-				err = errors.New("token endpoint request timed out")
-			case status == http.StatusOK:
-				err = errors.New("token endpoint returned an invalid response")
-			case status != 0:
-				err = fmt.Errorf("token endpoint request failed (HTTP %d)", status)
-			default:
-				err = errors.New("token endpoint request failed before receiving a response")
-			}
-		}()
-	}
+// is not 200 then an error is returned. A decoded OAuth error response is returned as an endpointError.
+func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, result any) error {
 	values, err := query.Values(form)
 	if err != nil {
 		return err
@@ -822,7 +801,6 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 	if err != nil {
 		return err
 	}
-	status = response.StatusCode
 	defer func() {
 		err := response.Body.Close()
 		if err != nil && s.clientSecretFile == "" {
@@ -834,9 +812,6 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 			)
 		}
 	}()
-	if s.clientSecretFile != "" && status != http.StatusOK {
-		return errors.New("unsuccessful token endpoint response")
-	}
 	switch response.StatusCode {
 	case http.StatusOK:
 		contentType := response.Header.Get("Content-Type")
@@ -894,30 +869,25 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 	}
 }
 
-// isTimeoutError reports whether err is a network timeout, such as the
-// http.Client.Timeout firing while the caller's context is still live.
-func isTimeoutError(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
 func (s *TokenSource) sendTokenForm(ctx context.Context,
 	request tokenEndpointRequest) (response tokenEndpointResponse, err error) {
 	err = s.sendForm(ctx, s.tokenEndpoint, &request, &response)
-	if err != nil {
-		if s.clientSecretFile == "" {
-			// Log only non-sensitive request metadata. Logging the whole request
-			// relies on the "!" redaction convention, which secret scanners
-			// cannot verify.
-			s.logger.ErrorContext(
-				ctx,
-				"Failed to send token form",
-				slog.String("endpoint", s.tokenEndpoint),
-				slog.String("grant_type", request.GrantType),
-				slog.Any("error", err),
-			)
-		}
+	if err == nil {
 		return
+	}
+	// Pass only safe fields to logging so disabling redaction never logs the form.
+	details := slog.Any("!request", map[string]any{
+		"endpoint":   s.tokenEndpoint,
+		"grant_type": request.GrantType,
+		"audience":   request.Audience,
+		"scopes":     request.Scope,
+		"client_id":  request.ClientId,
+	})
+	if s.clientSecretFile != "" {
+		// The credentials flow logs the error after scrubbing the secret.
+		s.logger.DebugContext(ctx, "Token form request details", details)
+	} else {
+		s.logger.ErrorContext(ctx, "Failed to send token form", details, slog.Any("error", err))
 	}
 	return
 }

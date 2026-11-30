@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 )
@@ -44,7 +45,8 @@ const maxClientSecretFileSize = 1 << 20 // 1 MiB
 // remains authoritative for the bytes actually read. The configured path and
 // its symlink targets must be owned by trusted administrators: a path swapped
 // between the checks can still block the open.
-func readClientSecretFile(path string) (string, error) {
+func (f *credentialsFlow) readClientSecretFile() (string, error) {
+	path := f.source.clientSecretFile
 	cleanPath := filepath.Clean(path)
 	info, err := os.Stat(cleanPath)
 	if err != nil {
@@ -65,6 +67,10 @@ func readClientSecretFile(path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("'%s' is not a regular file", path)
 	}
+	if size := info.Size(); size > maxClientSecretFileSize {
+		return "", fmt.Errorf("'%s' is %d bytes, exceeding the maximum client secret file size (%d bytes)",
+			path, size, maxClientSecretFileSize)
+	}
 	data, readErr := io.ReadAll(io.LimitReader(file, maxClientSecretFileSize+1))
 	if data != nil {
 		defer clear(data)
@@ -73,15 +79,16 @@ func readClientSecretFile(path string) (string, error) {
 		return "", readErr
 	}
 	if len(data) > maxClientSecretFileSize {
-		return "", fmt.Errorf("'%s' exceeds the maximum client secret file size (%d bytes)", path, maxClientSecretFileSize)
+		return "", fmt.Errorf("'%s' is at least %d bytes, exceeding the maximum client secret file size (%d bytes)",
+			path, len(data), maxClientSecretFileSize)
 	}
 	return string(bytes.TrimSpace(data)), nil
 }
 
 func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err error) {
 	secret := f.source.clientSecret
-	if path := f.source.clientSecretFile; path != "" {
-		secret, err = readClientSecretFile(path)
+	if f.source.clientSecretFile != "" {
+		secret, err = f.readClientSecretFile()
 		if err != nil {
 			return nil, fmt.Errorf("failed to read client secret file: %w", err)
 		}
@@ -98,7 +105,7 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 	}
 	tokenResponse, err := f.source.sendTokenForm(ctx, tokenRequest)
 	if err != nil {
-		return
+		return nil, f.reportGrantError(ctx, err, secret)
 	}
 	result = &auth.Token{
 		Access:  tokenResponse.AccessToken,
@@ -106,4 +113,21 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 		Expiry:  f.source.secondsToTime(tokenResponse.ExpiresIn),
 	}
 	return
+}
+
+// reportGrantError logs file-backed grant failures without the credential.
+func (f *credentialsFlow) reportGrantError(ctx context.Context, err error, secret string) error {
+	if f.source.clientSecretFile == "" {
+		return err
+	}
+	message := err.Error()
+	if scrubbed := strings.ReplaceAll(message, secret, "[redacted]"); scrubbed != message {
+		// Do not wrap an error that still holds the original credential.
+		err = errors.New(scrubbed)
+	}
+	f.logger.ErrorContext(ctx, "Failed to send token form",
+		slog.String("endpoint", f.source.tokenEndpoint),
+		slog.Any("error", err),
+	)
+	return err
 }

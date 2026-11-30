@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -32,6 +33,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
@@ -328,9 +330,12 @@ var _ = Describe("Token source", func() {
 			Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 			Expect(os.Remove(path)).To(Succeed())
 
-			Expect(os.WriteFile(path, make([]byte, maxClientSecretFileSize+1), 0o600)).To(Succeed())
+			const oversized = maxClientSecretFileSize + 42
+			Expect(os.WriteFile(path, make([]byte, oversized), 0o600)).To(Succeed())
 			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("exceeds the maximum client secret file size")))
+			Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
+				"is %d bytes, exceeding the maximum client secret file size (%d bytes)", oversized, maxClientSecretFileSize,
+			))))
 			Expect(grants.Load()).To(BeZero())
 		})
 
@@ -382,14 +387,14 @@ var _ = Describe("Token source", func() {
 			Expect(grants.Load()).To(Equal(int32(2)))
 		})
 
-		It("sanitizes transport timeouts and unreadable success responses", func() {
+		It("preserves HTTP client timeout errors", func() {
 			const dummy = "file-credential-test-value"
 			Expect(os.WriteFile(path, []byte(dummy), 0o600)).To(Succeed())
 
-			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				time.Sleep(500 * time.Millisecond)
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"access_token":"access","expires_in":3600}`))
+			release := make(chan struct{})
+			DeferCleanup(func() { close(release) })
+			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				<-release
 			}))
 			transport := http.DefaultTransport.(*http.Transport).Clone()
 			transport.TLSClientConfig = &tls.Config{RootCAs: caPool.Pool()}
@@ -399,14 +404,21 @@ var _ = Describe("Token source", func() {
 			}).Build()
 			Expect(err).NotTo(HaveOccurred())
 			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("token endpoint request timed out")))
+			Expect(err).To(MatchError(context.DeadlineExceeded))
 			Expect(err.Error()).NotTo(ContainSubstring(dummy))
+			Expect(logs.String()).NotTo(ContainSubstring(dummy))
+		})
+
+		It("preserves JSON decode errors for truncated success responses", func() {
+			const dummy = "file-credential-test-value"
+			Expect(os.WriteFile(path, []byte(dummy), 0o600)).To(Succeed())
 
 			server.RouteToHandler(http.MethodPost, "/token", RespondWith(http.StatusOK, `{"access_token":`,
 				http.Header{"Content-Type": {"application/json"}}))
-			Expect(source.Invalidate(ctx)).To(Succeed())
+			source, err := builder.Build()
+			Expect(err).NotTo(HaveOccurred())
 			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("token endpoint returned an invalid response")))
+			Expect(err).To(MatchError(io.ErrUnexpectedEOF))
 			Expect(err.Error()).NotTo(ContainSubstring(dummy))
 			Expect(logs.String()).NotTo(ContainSubstring(dummy))
 		})
@@ -416,15 +428,29 @@ var _ = Describe("Token source", func() {
 			Expect(os.WriteFile(path, []byte(dummy), 0o600)).To(Succeed())
 			server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(http.StatusBadRequest, endpointError{
 				ErrorCode:        "invalid_client",
-				ErrorDescription: "echoed credential: " + dummy,
+				ErrorDescription: "echoed credential: " + dummy + " and " + dummy,
 			}, http.Header{"Content-Type": {"application/json"}}))
-			source, err := builder.Build()
-			Expect(err).NotTo(HaveOccurred())
 
-			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("HTTP 400")))
-			Expect(err.Error()).NotTo(ContainSubstring(dummy))
-			Expect(logs.String()).NotTo(ContainSubstring(dummy))
+			for _, redact := range []bool{true, false} {
+				logs.Reset()
+				testLogger, err := logging.NewLogger().SetWriter(&logs).SetLevel("debug").SetRedact(redact).Build()
+				Expect(err).NotTo(HaveOccurred())
+				source, err := builder.SetLogger(testLogger).Build()
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = source.Token(ctx)
+				const scrubbed = "invalid_client: echoed credential: [redacted] and [redacted]"
+				Expect(err).To(MatchError(ContainSubstring(scrubbed)))
+				Expect(err.Error()).NotTo(ContainSubstring(dummy))
+				Expect(logs.String()).To(ContainSubstring(scrubbed))
+				Expect(logs.String()).NotTo(ContainSubstring(dummy))
+				if redact {
+					Expect(logs.String()).To(ContainSubstring(`"request":"***"`))
+				} else {
+					Expect(logs.String()).To(ContainSubstring(`"client_id":"my_client"`))
+					Expect(logs.String()).NotTo(ContainSubstring(`"client_secret"`))
+				}
+			}
 		})
 	})
 

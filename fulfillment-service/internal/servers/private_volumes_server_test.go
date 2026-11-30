@@ -219,7 +219,7 @@ var _ = Describe("Private volumes server", func() {
 			return response.GetObject()
 		}
 
-		createVolumeWithTarget := func(diskKey, namespace, dataVolumeName string) *privatev1.Volume {
+		createVolumeWithTarget := func(diskKey string) *privatev1.Volume {
 			response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
 				Object: privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -229,11 +229,7 @@ var _ = Describe("Private volumes server", func() {
 						StorageTier: "gold",
 						SizeGib:     100,
 						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Target: privatev1.VolumeTarget_builder{
-							DiskKey:        diskKey,
-							Namespace:      namespace,
-							DataVolumeName: dataVolumeName,
-						}.Build(),
+						DiskKey:     proto.String(diskKey),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -260,11 +256,8 @@ var _ = Describe("Private volumes server", func() {
 							Id:   "img-original",
 							Name: "rhel-10",
 						}.Build(),
-						Target: privatev1.VolumeTarget_builder{
-							DiskKey:        "boot",
-							Namespace:      "vm-ns",
-							DataVolumeName: "vm-root-disk",
-						}.Build(),
+						DiskKey:     proto.String("boot"),
+						SuppliedHub: "hub-stored",
 					}.Build(),
 					Status: privatev1.VolumeStatus_builder{
 						State:    privatev1.VolumeState_VOLUME_STATE_PENDING,
@@ -361,20 +354,19 @@ var _ = Describe("Private volumes server", func() {
 				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(BeEmpty())
 			})
 
-			It("applies nested disk_image and target fields, preserving stored siblings", func() {
+			It("applies nested disk_image fields and scalar placement fields, preserving stored siblings", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
 						DiskImage: privatev1.DiskImageReference_builder{Name: "fedora"}.Build(),
-						Target:    privatev1.VolumeTarget_builder{Namespace: "other-ns"}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.disk_image.name", "spec.target.namespace")
+				merged, err := apply(update, "spec.disk_image.name", "spec.disk_key")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(merged.GetSpec().GetDiskImage().GetName()).To(Equal("fedora"))
 				Expect(merged.GetSpec().GetDiskImage().GetId()).To(Equal("img-original"))
-				Expect(merged.GetSpec().GetTarget().GetNamespace()).To(Equal("other-ns"))
-				Expect(merged.GetSpec().GetTarget().GetDiskKey()).To(Equal("boot"))
+				Expect(merged.GetSpec().GetDiskKey()).To(BeEmpty())
+				Expect(merged.GetSpec().GetSuppliedHub()).To(Equal("hub-stored"))
 			})
 
 			It("keeps a repeated nested value equal to the stored object", func() {
@@ -1144,14 +1136,10 @@ var _ = Describe("Private volumes server", func() {
 				privatev1.VolumeSpec_builder{
 					DiskImage: privatev1.DiskImageReference_builder{Id: "img-other"}.Build(),
 				}.Build()),
-			Entry("target", "spec.target",
-				func() *privatev1.Volume { return createVolumeWithTarget("boot", "vm-ns", "vm-root-disk") },
+			Entry("disk_key", "spec.disk_key",
+				func() *privatev1.Volume { return createVolumeWithTarget("boot") },
 				privatev1.VolumeSpec_builder{
-					Target: privatev1.VolumeTarget_builder{
-						DiskKey:        "disk-1",
-						Namespace:      "vm-ns",
-						DataVolumeName: "vm-root-disk",
-					}.Build(),
+					DiskKey: proto.String("disk-1"),
 				}.Build()),
 		)
 
@@ -1211,18 +1199,14 @@ var _ = Describe("Private volumes server", func() {
 			Expect(st.Message()).To(ContainSubstring("immutable"))
 		})
 
-		It("Rejects updates that change the target", func() {
-			created := createVolumeWithTarget("boot", "vm-namespace", "vm-root-disk")
+		It("Rejects updates that change the disk key", func() {
+			created := createVolumeWithTarget("boot")
 
 			_, err := server.Update(ctx, privatev1.VolumesUpdateRequest_builder{
 				Object: privatev1.Volume_builder{
 					Id: created.GetId(),
 					Spec: privatev1.VolumeSpec_builder{
-						Target: privatev1.VolumeTarget_builder{
-							DiskKey:        "disk-1",
-							Namespace:      "vm-namespace",
-							DataVolumeName: "vm-root-disk",
-						}.Build(),
+						DiskKey: proto.String("disk-1"),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1230,7 +1214,27 @@ var _ = Describe("Private volumes server", func() {
 			st, ok := status.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(codes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("spec.target"))
+			Expect(st.Message()).To(ContainSubstring("spec.disk_key"))
+			Expect(st.Message()).To(ContainSubstring("immutable"))
+		})
+
+		It("Rejects updates that change the supplied hub", func() {
+			created := createVolumeWithTarget("boot")
+
+			_, err := server.Update(ctx, privatev1.VolumesUpdateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Id: created.GetId(),
+					Spec: privatev1.VolumeSpec_builder{
+						DiskKey:     proto.String("boot"),
+						SuppliedHub: "hub-other",
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := status.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(codes.InvalidArgument))
+			Expect(st.Message()).To(ContainSubstring("spec.supplied_hub"))
 			Expect(st.Message()).To(ContainSubstring("immutable"))
 		})
 

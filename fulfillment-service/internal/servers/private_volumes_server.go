@@ -355,7 +355,7 @@ func (s *PrivateVolumesServer) applyVolumeUpdate(
 }
 
 // validateVolumeImmutability checks that immutable volume fields have not been changed.
-// storage_tier, size_gib, access_mode, topology, owner, disk_image, target, provider, and protocol
+// storage_tier, size_gib, access_mode, topology, owner, disk_image, disk_key, supplied_hub, provider, and protocol
 // are immutable after creation because they are provisioned directly into the vendor CSI call and
 // cannot be modified post-creation.
 func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
@@ -383,9 +383,13 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.disk_image' is immutable and cannot be changed after creation")
 	}
-	if !proto.Equal(merged.GetSpec().GetTarget(), existing.GetSpec().GetTarget()) {
+	if merged.GetSpec().GetDiskKey() != existing.GetSpec().GetDiskKey() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.target' is immutable and cannot be changed after creation")
+			"field 'spec.disk_key' is immutable and cannot be changed after creation")
+	}
+	if merged.GetSpec().GetSuppliedHub() != existing.GetSpec().GetSuppliedHub() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.supplied_hub' is immutable and cannot be changed after creation")
 	}
 	if existing.GetStatus().GetProvider() != "" &&
 		merged.GetStatus().GetProvider() != existing.GetStatus().GetProvider() {

@@ -1,8 +1,5 @@
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  Button,
   Card,
   CardBody,
   CardTitle,
@@ -10,12 +7,20 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  Divider,
+  Flex,
+  FlexItem,
   Label,
+  List,
+  ListItem,
+  PageSection,
+  Stack,
+  StackItem,
 } from '@patternfly/react-core';
 
 import { AddOnOperators as PrivateAddOnOperators } from '@osac/types/private';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
-import ListPage from '@osac/ui-components/components/Page/ListPage';
+import { ResourceDetailHeader } from '@osac/ui-components/components/Resource/ResourceDetailHeader';
 import ResourceDetailsPage from '@osac/ui-components/components/Resource/ResourceDetailsPage';
 import UnauthorizedErrorState from '@osac/ui-components/components/Resource/UnauthorizedErrorState';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
@@ -27,7 +32,6 @@ const LIST_ROUTE = '/admin/infrastructure/add-on-operators';
 
 const AddOnOperatorDetailsPage = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { operatorId = '' } = useParams<{ operatorId: string }>();
   const { allowed } = usePermissions(PrivateAddOnOperators, 'get');
   const { data, isLoading, error, refetch } = useGetResource(
@@ -36,7 +40,7 @@ const AddOnOperatorDetailsPage = () => {
     { enabled: allowed && Boolean(operatorId) },
   );
   const operator = data?.object;
-  const name = operator?.title || operatorId;
+  const name = operator?.title || t('Add-on operator');
 
   if (!allowed) {
     return <UnauthorizedErrorState headingLevel="h1" />;
@@ -53,69 +57,91 @@ const AddOnOperatorDetailsPage = () => {
       resourceLabel={t('add-on operator')}
     >
       {operator && (
-        <ListPage
-          title={name}
-          description={operator.description}
-          actions={<AddOnOperatorPublicationAction operator={operator} variant="button" />}
-          breadcrumb={
-            <Breadcrumb>
-              <BreadcrumbItem>
-                <Button variant="link" isInline onClick={() => navigate(LIST_ROUTE)}>
-                  {t('Add-on operators')}
-                </Button>
-              </BreadcrumbItem>
-              <BreadcrumbItem isActive>{name}</BreadcrumbItem>
-            </Breadcrumb>
-          }
-        >
-          <Card>
-            <CardTitle>{t('Details')}</CardTitle>
-            <CardBody>
-              <DescriptionList isCompact columnModifier={{ default: '2Col' }}>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Name')}</DescriptionListTerm>
-                  <DescriptionListDescription>{name}</DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('ID')}</DescriptionListTerm>
-                  <DescriptionListDescription>{operator.id}</DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    <Label color={operator.published ? 'green' : undefined}>
-                      {operator.published ? t('Live') : t('Unpublished')}
-                    </Label>
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Minimum OpenShift version')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    {operator.minOcpVersion || '—'}
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Maximum OpenShift version')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    {operator.maxOcpVersion || '—'}
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Dependencies')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    {operator.dependencies.map((dependency) => dependency.name).join(', ') || '—'}
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Exclusions')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    {operator.exclusions.map((exclusion) => exclusion.name).join(', ') || '—'}
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-              </DescriptionList>
-            </CardBody>
-          </Card>
-        </ListPage>
+        <>
+          <PageSection hasBodyWrapper={false}>
+            <Stack hasGutter>
+              <StackItem>
+                <Flex
+                  justifyContent={{ default: 'justifyContentSpaceBetween' }}
+                  alignItems={{ default: 'alignItemsFlexStart' }}
+                  flexWrap={{ default: 'wrap' }}
+                  spaceItems={{ default: 'spaceItemsMd' }}
+                >
+                  <FlexItem>
+                    <ResourceDetailHeader
+                      parents={[{ to: LIST_ROUTE, label: t('Add-on operators') }]}
+                      resourceName={name}
+                      description={operator.description}
+                    />
+                  </FlexItem>
+                  <FlexItem>
+                    <AddOnOperatorPublicationAction operator={operator} variant="button" />
+                  </FlexItem>
+                </Flex>
+              </StackItem>
+              <StackItem>
+                <Divider />
+              </StackItem>
+            </Stack>
+          </PageSection>
+          <PageSection hasBodyWrapper={false}>
+            <Card>
+              <CardTitle>{t('Details')}</CardTitle>
+              <CardBody>
+                <DescriptionList isCompact columnModifier={{ default: '2Col' }}>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      <Label color={operator.published ? 'green' : undefined}>
+                        {operator.published ? t('Live') : t('Unpublished')}
+                      </Label>
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Minimum OpenShift version')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {operator.minOcpVersion || '—'}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Maximum OpenShift version')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {operator.maxOcpVersion || '—'}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Dependencies')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {operator.dependencies.length > 0 ? (
+                        <List>
+                          {operator.dependencies.map((dependency, index) => (
+                            <ListItem key={`${dependency.id}-${index}`}>{dependency.name}</ListItem>
+                          ))}
+                        </List>
+                      ) : (
+                        '—'
+                      )}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Exclusions')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {operator.exclusions.length > 0 ? (
+                        <List>
+                          {operator.exclusions.map((exclusion, index) => (
+                            <ListItem key={`${exclusion.id}-${index}`}>{exclusion.name}</ListItem>
+                          ))}
+                        </List>
+                      ) : (
+                        '—'
+                      )}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                </DescriptionList>
+              </CardBody>
+            </Card>
+          </PageSection>
+        </>
       )}
     </ResourceDetailsPage>
   );

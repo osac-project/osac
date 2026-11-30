@@ -220,6 +220,45 @@ describe('AddOnOperatorsPage', () => {
     expect(await screen.findByRole('link', { name: 'Operator 12' })).toBeInTheDocument();
   });
 
+  it('returns to the last valid page when a completed response is out of range', async () => {
+    const operators = Array.from({ length: 12 }, (_unused, index) =>
+      makeOperator(String(index + 1).padStart(2, '0')),
+    );
+    const requests: PrivateAddOnOperatorsListRequest[] = [];
+    renderWithProviders(<AddOnOperatorsPage />, {
+      routerEntries: ['/admin/infrastructure/add-on-operators?page=5'],
+      transportOverrides: {
+        onPrivateAddOnOperatorList: (request) => {
+          requests.push(request);
+          const items = operators.slice(request.offset ?? 0, (request.offset ?? 0) + 10);
+          return { items, size: items.length, total: operators.length };
+        },
+      },
+    });
+
+    expect(await screen.findByRole('link', { name: 'Operator 11' })).toBeInTheDocument();
+    expect(requests.map((request) => request.offset)).toEqual([40, 10]);
+    expect(screen.queryByRole('heading', { name: 'No add-on operators found' })).toBeNull();
+  });
+
+  it('keeps the empty state without refetching when the total is zero', async () => {
+    const requests: PrivateAddOnOperatorsListRequest[] = [];
+    renderWithProviders(<AddOnOperatorsPage />, {
+      routerEntries: ['/admin/infrastructure/add-on-operators?page=5'],
+      transportOverrides: {
+        onPrivateAddOnOperatorList: (request) => {
+          requests.push(request);
+          return { items: [], size: 0, total: 0 };
+        },
+      },
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: 'No add-on operators found' }),
+    ).toBeInTheDocument();
+    expect(requests.map((request) => request.offset)).toEqual([40]);
+  });
+
   it('shows an empty state and retries a failed list request', async () => {
     const attempts = vi.fn();
     const { user } = renderWithProviders(<AddOnOperatorsPage />, {

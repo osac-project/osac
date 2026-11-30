@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   EmptyState,
@@ -51,6 +52,28 @@ const AddOnOperatorsPage = () => {
   const loading = isLoading || isPlaceholderData;
   const operators = data?.items ?? [];
   const total = data?.total ?? 0;
+
+  useEffect(() => {
+    if (!allowed || loading || error || !data || total === 0) {
+      return;
+    }
+
+    const lastPage = Math.ceil(total / PAGE_SIZE);
+    if (page > lastPage) {
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          if (lastPage === 1) {
+            next.delete(PAGE_PARAM);
+          } else {
+            next.set(PAGE_PARAM, String(lastPage));
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [allowed, data, error, loading, page, setSearchParams, total]);
 
   const setSearch = (value: string) => {
     setSearchParams(

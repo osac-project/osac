@@ -16,8 +16,14 @@ const renderDetails = (
     description: 'An operator for clusters',
     minOcpVersion: '4.17',
     maxOcpVersion: '4.19',
-    dependencies: [{ id: 'dependency', name: 'Dependency' }],
-    exclusions: [{ id: 'excluded', name: 'Excluded' }],
+    dependencies: [
+      { id: 'dependency', name: 'Dependency' },
+      { id: 'dependency-two', name: 'Second dependency' },
+    ],
+    exclusions: [
+      { id: 'excluded', name: 'Excluded' },
+      { id: 'excluded-two', name: 'Second exclusion' },
+    ],
     published: false,
   }),
 ) =>
@@ -42,8 +48,12 @@ describe('AddOnOperatorDetailsPage', () => {
     expect(screen.getByText('An operator for clusters')).toBeInTheDocument();
     expect(screen.getByText('4.17')).toBeInTheDocument();
     expect(screen.getByText('4.19')).toBeInTheDocument();
-    expect(screen.getByText('Dependency')).toBeInTheDocument();
-    expect(screen.getByText('Excluded')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add-on operators' })).toBeInTheDocument();
+    expect(screen.queryByText('Name')).not.toBeInTheDocument();
+    expect(screen.queryByText('ID')).not.toBeInTheDocument();
+    for (const name of ['Dependency', 'Second dependency', 'Excluded', 'Second exclusion']) {
+      expect(screen.getByText(name).closest('li')).toBeInTheDocument();
+    }
     expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('Unpublished')).toBeInTheDocument();
 

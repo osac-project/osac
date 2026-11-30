@@ -86,7 +86,9 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 			body, err := io.ReadAll(response.Body)
 			return body, response.StatusCode, err
 		}
-		expectNames := func(g Gomega, item map[string]any, fixture billingfake.AccountSpec, assigned bool) {
+		// Discovery adopts the provider external ID into the empty attribution token, so the token equals it before
+		// and after assignment.
+		expectNames := func(g Gomega, item map[string]any, fixture billingfake.AccountSpec) {
 			GinkgoHelper()
 			for _, key := range []string{"correlation_id", "external_billing_account_id", "provider_external_id", "provider_account_reference"} {
 				g.Expect(item).ToNot(HaveKey(key))
@@ -95,11 +97,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 			g.Expect(status).To(HaveKeyWithValue("display_name", fixture.Name))
 			g.Expect(status).To(HaveKeyWithValue("provider_external_id", fixture.ExternalID))
 			g.Expect(status).ToNot(HaveKey("correlation_id"))
-			if assigned {
-				g.Expect(status).To(HaveKeyWithValue("external_billing_account_id", fixture.ExternalID))
-			} else {
-				g.Expect(status).ToNot(HaveKey("external_billing_account_id"), "discovery must not establish attribution")
-			}
+			g.Expect(status).To(HaveKeyWithValue("external_billing_account_id", fixture.ExternalID))
 			g.Expect(status).To(HaveKeyWithValue("provider_account_reference", fixture.ID))
 		}
 		routes := []struct {
@@ -122,7 +120,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 					items, err := decodeREST(body)
 					g.Expect(err).ToNot(HaveOccurred())
 					g.Expect(items).To(HaveLen(1))
-					expectNames(g, items[0], fixture, false)
+					expectNames(g, items[0], fixture)
 					id, ok := items[0]["id"].(string)
 					g.Expect(ok).To(BeTrue())
 					g.Expect(id).ToNot(BeEmpty())
@@ -132,7 +130,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 			}
 		}
 
-		By("establishing attribution by assigning each account to a fresh tenant")
+		By("assigning each discovered account to a fresh tenant")
 		assignments := privatev1.NewTenantBillingAssignmentsClient(tool.InternalView().AdminConn())
 		var tenant string
 		for _, id := range accountIDs {
@@ -173,7 +171,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 			for i, fixture := range fixtures {
 				item, ok := byID[accountIDs[i]]
 				Expect(ok).To(BeTrue(), "missing account %s", accountIDs[i])
-				expectNames(Default, item, fixture, true)
+				expectNames(Default, item, fixture)
 			}
 
 			By("rejecting the former field name in filters at " + route.path)
@@ -199,7 +197,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 				items := billingCLIItems(ctx, home, "billingaccount", format, typeName, accountIDs[i])
 				Expect(items).To(HaveLen(1))
 				Expect(items[0]).To(HaveKeyWithValue("id", accountIDs[i]))
-				expectNames(Default, items[0], fixture, true)
+				expectNames(Default, items[0], fixture)
 			}
 			table := expectBillingCLITable(ctx, home, "billingaccount", headers, 1, accountIDs[i])
 			row := strings.Fields(strings.SplitN(table, "\n", 2)[1])

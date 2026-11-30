@@ -40,15 +40,18 @@ Accounts and assignments use the standard `id`, `metadata`, `spec`, `status` env
   not the OSAC `id` or display label.
 - `status.external_billing_account_id` is the optional, locally retained, provider-agnostic
   attribution token, not an M360 account ID, tenant ID or credential. Absence and a present
-  empty value are distinct, and stored raw values are not trimmed or rewritten. It can be
-  established only while assigning an account, including when the assignment is `PENDING` and
-  no provider account carries it yet.
+  empty value are distinct, and stored raw values are not trimmed or rewritten. Discovery adopts a
+  nonblank provider external ID into an absent or blank token. Assignment generates a token when
+  neither side has one, including when the assignment is `PENDING` and no provider account carries
+  it yet.
 - The private-only `status.provider_external_id` is the raw provider-reported external ID,
   separate from the assignment token. Discovery retains each account by its native identity even
   if multiple accounts report the same external ID. Administrators can inspect the reported
   values or filter on `this.status.provider_external_id` to find accounts reporting an exact
   value. A new observation reflects provider corrections; absence clears the observed ID.
-  Discovery records no conflict status and never reserves an assignment token.
+  Discovery records no conflict status and never overwrites, clears or generates an attribution
+  token. Assignment reports a provider value that differs from an established token as
+  `BILLING_CORRELATION_ID_CONFLICT`.
 - Assignments use `metadata.tenant` for tenant ownership and a typed `spec.billing_account`
   reference, accepting `id`, `name` or both; both billing-account selectors must agree. Responses
   retain canonical identities even after tenant deletion. The owner is also recorded in the
@@ -179,7 +182,9 @@ Canonical short types are `billingaccount`/`billingaccounts`,
 `billingproviderstatus`/`billingproviderstatuses`; fully qualified private names also work. Private
 mode prefers private descriptors for short names. The former `billing-accounts`,
 `tenant-billing-assignments`, `billing-provider-status` and `tba` names are retired, as are
-billing-specific `--limit`/`--offset` flags and per-page notices.
+billing-specific `--limit`/`--offset` flags and per-page notices. Generic `get` sends no page limit,
+so it returns the server's default first page of 100 items; listing beyond that is tracked by
+OSAC-8148.
 
 Account keys match OSAC ID or stable metadata name, not display label, private native identity or
 attribution token. Accounts ignore selected tenant/project filters; assignments retain selected

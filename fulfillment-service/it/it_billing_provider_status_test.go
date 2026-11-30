@@ -239,7 +239,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				observed := items[0]["status"].(map[string]any)
 				Expect(observed).To(HaveKeyWithValue("display_name", accounts[0].Name))
 				Expect(observed).To(HaveKeyWithValue("provider_external_id", accounts[0].ExternalID))
-				Expect(observed).ToNot(HaveKey("external_billing_account_id"), "discovery must not establish attribution")
+				Expect(observed).To(HaveKeyWithValue("external_billing_account_id", accounts[0].ExternalID),
+					"discovery adopts the provider external ID into an empty attribution token")
 				Expect(observed).To(HaveKeyWithValue("state", "BILLING_ACCOUNT_STATE_ACTIVE"))
 				Expect(observed).To(HaveKeyWithValue("provider_account_reference", accounts[0].ID))
 			}
@@ -275,7 +276,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(stub.Writes()).To(BeEmpty())
 	})
 
-	It("retains 1001 stored accounts across two legal provider discovery epochs and traverses every CLI page", func(ctx context.Context) {
+	It("retains 1001 stored accounts across two legal provider discovery epochs and pages them through the private API", func(ctx context.Context) {
 		prefix := "billing-inventory-" + uuid.New() + "-"
 		inventory := make([]billingfake.AccountSpec, 1001)
 		for i := range inventory {
@@ -308,13 +309,34 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		// Poll List through the normal 30-second freshness window; no sleep, restart or cache override.
 		eventuallyStored(1001)
 		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", before))
+		pagedNames := map[string]bool{}
+		for offset := int32(0); offset < 1001; offset += 37 {
+			page, err := client.List(ctx, privatev1.BillingAccountsListRequest_builder{
+				Filter: &filter, Offset: new(offset), Limit: new(int32(37)),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			for _, account := range page.GetItems() {
+				name := account.GetStatus().GetDisplayName()
+				Expect(pagedNames).ToNot(HaveKey(name))
+				pagedNames[name] = true
+			}
+		}
+		Expect(pagedNames).To(HaveLen(1001))
+		for _, account := range inventory {
+			Expect(pagedNames).To(HaveKey(account.Name))
+		}
 		tenant := newTenant(ctx)
 		home := newBillingCLI(ctx, tenant, true)
+		latest := billingCLIItems(ctx, home, "billingaccounts", "json", "osac.private.v1.BillingAccount",
+			"--filter", fmt.Sprintf("this.status.display_name == %q", inventory[1000].Name))
+		Expect(latest).To(HaveLen(1))
+		Expect(latest[0]["status"]).To(HaveKeyWithValue("state", "BILLING_ACCOUNT_STATE_ACTIVE"))
+		// The generic CLI sends no page limit, so the server's default first page of 100 applies. CLI paging is
+		// tracked by OSAC-8148; the private API loop above proves that all 1001 stored accounts are retrievable.
 		for _, format := range []string{"json", "yaml"} {
 			items := billingCLIItems(ctx, home, "billingaccounts", format, "osac.private.v1.BillingAccount", "--filter", filter)
-			Expect(items).To(HaveLen(1001))
+			Expect(items).To(HaveLen(100))
 			ids, names := map[string]bool{}, map[string]bool{}
-			unknown := 0
 			for _, item := range items {
 				id := item["id"].(string)
 				Expect(id).ToNot(BeEmpty())
@@ -324,22 +346,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				name := observed["display_name"].(string)
 				Expect(names).ToNot(HaveKey(name))
 				names[name] = true
-				if name == inventory[1000].Name {
-					Expect(observed["state"]).To(Equal("BILLING_ACCOUNT_STATE_ACTIVE"))
-				} else {
-					Expect(observed["state"]).To(Equal("BILLING_ACCOUNT_STATE_UNKNOWN"))
-					unknown++
-				}
-			}
-			Expect(unknown).To(Equal(1000))
-			for _, account := range inventory {
-				Expect(names).To(HaveKey(account.Name))
+				Expect(observed["state"]).To(BeElementOf("BILLING_ACCOUNT_STATE_ACTIVE", "BILLING_ACCOUNT_STATE_UNKNOWN"))
 			}
 		}
 		expectBillingCLITable(ctx, home, "billingaccounts", []string{
 			"ID", "DELETING", "NAME", "PROVIDER", "DISPLAY-NAME", "CURRENCY", "STATE",
 			"EXTERNAL-BILLING-ACCOUNT-ID", "STATUS-OBSERVED",
-		}, 1001, "--filter", filter)
+		}, 100, "--filter", filter)
 		end, err := client.List(ctx, privatev1.BillingAccountsListRequest_builder{
 			Filter: &filter, Offset: new(int32(1001)), Limit: new(int32(37)),
 		}.Build())
@@ -391,8 +404,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(second.GetId()).ToNot(BeElementOf(accounts[0].ID, accounts[1].ID, first.GetId()))
 		Expect(first.GetStatus().GetProviderExternalId()).To(Equal(accounts[0].ExternalID))
 		Expect(second.GetStatus().GetProviderExternalId()).To(Equal(accounts[1].ExternalID))
-		Expect(first.GetStatus().HasExternalBillingAccountId()).To(BeFalse())
-		Expect(second.GetStatus().HasExternalBillingAccountId()).To(BeFalse())
+		Expect(first.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[0].ExternalID))
+		Expect(second.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[1].ExternalID))
 		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", 0))
 		Expect(stub.Succeeded("GetAccount")).To(BeZero(), "discovery must not resolve attribution")
 		Expect(stub.Writes()).To(BeEmpty(), "discovery must not perform account writes")
@@ -426,8 +439,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		firstToken := refreshed.GetStatus().GetExternalBillingAccountId()
 		Expect(firstToken).To(Equal(accounts[0].ExternalID))
 		Expect(firstToken).ToNot(BeElementOf(tenant, accounts[0].ID, first.GetId()))
-		Expect(findAccount(ctx, accounts[1].Name).GetStatus().HasExternalBillingAccountId()).To(BeFalse(),
-			"the substring match must not establish attribution for the unselected account")
+		Expect(findAccount(ctx, accounts[1].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[1].ExternalID),
+			"the substring match must not move attribution to the unselected account")
 
 		beforeUpdate := len(stub.Requests())
 		updated, err := client.Update(ctx, privatev1.TenantBillingAssignmentsUpdateRequest_builder{

@@ -76,11 +76,39 @@ describe('operator selection', () => {
     );
   });
 
+  it('compares prerelease versions without discarding prerelease bounds', () => {
+    const preview = create(AddOnOperatorSchema, {
+      id: 'preview',
+      minOcpVersion: '4.18.0-rc.2',
+      maxOcpVersion: '4.18.0-rc.4',
+    });
+    expect(operatorDisabledReason([preview], [], 'preview', '4.18.0-rc.1', t)).toContain(
+      'incompatible',
+    );
+    expect(operatorDisabledReason([preview], [], 'preview', '4.18.0-rc.3', t)).toBeUndefined();
+    expect(operatorDisabledReason([preview], [], 'preview', '4.18.0-rc.5', t)).toContain(
+      'incompatible',
+    );
+    const release = create(AddOnOperatorSchema, { id: 'release', minOcpVersion: '4.18.0' });
+    expect(operatorDisabledReason([release], [], 'release', '4.18.0-rc.1', t)).toContain(
+      'incompatible',
+    );
+    expect(operatorDisabledReason([release], [], 'release', '4.18', t)).toBeUndefined();
+  });
+
   it('keeps missing dependency choices unavailable while preserving stored references', () => {
     const operators = [metrics];
     expect(operatorDisabledReason(operators, [], 'metrics', undefined, t)).toContain('unavailable');
     const stored = [{ id: 'missing', name: 'missing', tenant: 'shared', project: '' }];
     expect(toggleOperatorSelection(operators, stored, 'unknown')).toEqual(stored);
+  });
+
+  it('does not treat an empty ID as every name-only reference', () => {
+    const stored = [
+      { id: '', name: 'core', tenant: 'shared', project: '' },
+      { id: '', name: 'metrics', tenant: 'shared', project: '' },
+    ];
+    expect(toggleOperatorSelection([], stored, '')).toEqual(stored);
   });
 
   it('resolves name-only dependencies and exclusions within the operator scope', () => {

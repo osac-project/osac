@@ -99,6 +99,15 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
     void helpers.setValue(next);
   };
 
+  const removeReference = (reference: OperatorReferenceValue) => {
+    if (reference.id) {
+      toggle(reference.id);
+      return;
+    }
+    setAnnouncement('');
+    void helpers.setValue(selected.filter((candidate) => candidate !== reference));
+  };
+
   return (
     <FormGroup
       label={t('Add-on operators')}
@@ -119,7 +128,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </Content>
           {selected.length ? (
             <LabelGroup aria-label={t('Selected operators')} numLabels={selected.length}>
-              {selected.map((reference) => {
+              {selected.map((reference, index) => {
                 const operator = operators.find((candidate) => candidate.id === reference.id);
                 const displayName = operator
                   ? operatorDisplayName(operator)
@@ -128,10 +137,10 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                   metadataPending || Boolean(metadataQuery.error) || requiredIds.has(reference.id);
                 return (
                   <Label
-                    key={reference.id || reference.name}
+                    key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
                     color={required ? 'grey' : 'blue'}
                     title={required ? t('Required by another selected operator') : undefined}
-                    onClose={required ? undefined : () => toggle(reference.id)}
+                    onClose={required ? undefined : () => removeReference(reference)}
                     closeBtnAriaLabel={t('Remove {{name}}', { name: displayName })}
                   >
                     {displayName}

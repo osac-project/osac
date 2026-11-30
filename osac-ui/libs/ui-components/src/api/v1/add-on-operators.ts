@@ -17,7 +17,7 @@ export const useOperatorSelectionMetadata = (
 
   return useResourceQuery(
     AddOnOperators,
-    ['selection-metadata', seedIds],
+    ['selection-metadata', seedIds, page],
     async (signal) => {
       const operators = new Map(page.map((operator) => [operator.id, operator]));
       const missing = new Set<string>();
@@ -43,12 +43,8 @@ export const useOperatorSelectionMetadata = (
         const filter = cel<AddOnOperator>((builder) =>
           builder.and(
             builder.field('metadata.name').equals(name),
-            owner.metadata?.tenant
-              ? builder.field('metadata.tenant').equals(owner.metadata.tenant)
-              : undefined,
-            owner.metadata?.project
-              ? builder.field('metadata.project').equals(owner.metadata.project)
-              : undefined,
+            builder.field('metadata.tenant').equals(owner.metadata?.tenant ?? ''),
+            builder.field('metadata.project').equals(owner.metadata?.project ?? ''),
           ),
         );
         const response = await client.list({ filter, limit: 100 }, { signal });

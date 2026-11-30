@@ -579,6 +579,7 @@ export type MockTransportOverrides = {
   onClusterVersionList?: (
     req: ClusterVersionsListRequest,
   ) => MessageInitShape<typeof ClusterVersionsListResponseSchema>;
+  onClusterVersionGet?: () => { object?: ClusterVersion } | Promise<{ object?: ClusterVersion }>;
   onIdentityProviderCreate?: (
     req: IdentityProvidersCreateRequest,
   ) => IdentityProvidersCreateResponse;
@@ -968,9 +969,10 @@ export const createMockConnectTransport = (
             ),
           };
         },
-        get: (req) => ({
-          object: clusterVersions.find((i) => i.id === req.id),
-        }),
+        get: (req) =>
+          overrides.onClusterVersionGet?.() ?? {
+            object: clusterVersions.find((i) => i.id === req.id),
+          },
       });
 
       router.service(VirtualNetworks, {

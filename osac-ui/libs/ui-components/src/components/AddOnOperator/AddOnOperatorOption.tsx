@@ -116,7 +116,7 @@ const AddOnOperatorOption = ({
           {versionWarning ? (
             <StackItem>
               <Label
-                id={disabledReason === versionWarning ? reasonId : undefined}
+                id={!disabledReason || disabledReason === versionWarning ? reasonId : undefined}
                 status="warning"
                 isCompact
               >

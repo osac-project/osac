@@ -51,7 +51,16 @@ const operatorListLabel = (
   operators: ClusterCatalogItemValues['addOnOperators']['value'],
 ): string =>
   operators.length
-    ? operators.map((operator) => operator.name || operator.id).join(', ')
+    ? operators
+        .map((operator) => {
+          const scope = [operator.tenant, operator.project].filter(Boolean).join('/');
+          const details = [scope, operator.id !== operator.name ? operator.id : '']
+            .filter(Boolean)
+            .join(', ');
+          const name = operator.name || operator.id;
+          return details ? `${name} (${details})` : name;
+        })
+        .join(', ')
     : t('No operators selected');
 
 const catalogEditChanges = (

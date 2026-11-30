@@ -98,12 +98,14 @@ export const requiredDependencyIds = (
 };
 
 const incompatibleVersion = (operator: AddOnOperator, version?: string): boolean => {
-  const selected = version && coerce(version);
+  const selected = version && coerce(version, { includePrerelease: true });
   if (!selected) {
     return false;
   }
-  const minimum = operator.minOcpVersion && coerce(operator.minOcpVersion);
-  const maximum = operator.maxOcpVersion && coerce(operator.maxOcpVersion);
+  const minimum =
+    operator.minOcpVersion && coerce(operator.minOcpVersion, { includePrerelease: true });
+  const maximum =
+    operator.maxOcpVersion && coerce(operator.maxOcpVersion, { includePrerelease: true });
   return Boolean((minimum && lt(selected, minimum)) || (maximum && gt(selected, maximum)));
 };
 
@@ -193,6 +195,9 @@ export const toggleOperatorSelection = (
   selected: OperatorReferenceValue[],
   id: string,
 ): OperatorReferenceValue[] => {
+  if (!id) {
+    return selected;
+  }
   if (selected.some((reference) => reference.id === id)) {
     if (
       requiredDependencyIds(

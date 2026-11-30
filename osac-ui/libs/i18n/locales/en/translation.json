@@ -332,6 +332,7 @@
   "Cores are required": "Cores are required",
   "Cores: {{cores}}": "Cores: {{cores}}",
   "Could not load add-on operators": "Could not load add-on operators",
+  "Could not load cluster version details": "Could not load cluster version details",
   "Could not load cluster version filter options": "Could not load cluster version filter options",
   "Could not load cluster versions": "Could not load cluster versions",
   "Could not load disk image": "Could not load disk image",

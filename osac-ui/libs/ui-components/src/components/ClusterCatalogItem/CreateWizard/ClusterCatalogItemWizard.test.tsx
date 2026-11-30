@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AddOnOperator,
   AddOnOperatorSchema,
+  type AddOnOperatorsListRequest,
   type BareMetalInstanceType,
   type ClusterCatalogItem,
   ClusterCatalogItemSchema,
@@ -311,7 +312,9 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByRole('switch', { name: 'Locked' })).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByText('metrics, core')).toBeInTheDocument();
+    expect(
+      screen.getByText('metrics (shared/platform), core (shared/platform)'),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
@@ -343,6 +346,30 @@ describe('ClusterCatalogItemWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Remove Core' }));
     expect(screen.getByText('0 selected')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Core' })).not.toBeChecked();
+  });
+
+  it('removes only the closed name-only reference chip', async () => {
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        addOnOperators: {
+          behavior: {
+            case: 'locked',
+            value: { items: [{ name: 'first' }, { name: 'second' }] },
+          },
+        },
+      },
+    });
+    const { user } = renderWizard(item);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Remove first' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.queryByText('first')).not.toBeInTheDocument();
+    expect(screen.getByText('second')).toBeInTheDocument();
   });
 
   it('searches and pages choices, including keyboard selection', async () => {
@@ -384,6 +411,71 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
     expect(onList).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes required and disabled states when the visible page changes under the same IDs', async () => {
+    const trace = create(AddOnOperatorSchema, { id: 'trace', title: 'Trace' });
+    const metricsWithoutCore = create(AddOnOperatorSchema, {
+      id: 'metrics',
+      title: 'Metrics',
+      metadata: METRICS.metadata,
+    });
+    const traceWithMissing = create(AddOnOperatorSchema, {
+      id: 'trace',
+      title: 'Trace',
+      dependencies: [{ id: 'missing', name: 'Missing' }],
+    });
+    let listCount = 0;
+    const onList = vi.fn(() => {
+      listCount += 1;
+      const items =
+        listCount === 1 ? [CORE, METRICS, trace] : [CORE, metricsWithoutCore, traceWithMissing];
+      return { items, size: items.length, total: items.length };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [CORE, METRICS]);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'x');
+    await waitFor(() => expect(onList).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole('button', { name: 'Remove Core' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Trace' })).toBeDisabled());
+    expect(screen.getByText('Required operator Missing is unavailable')).toBeInTheDocument();
+  });
+
+  it('resolves name-only dependencies within an empty project scope', async () => {
+    const core = create(AddOnOperatorSchema, {
+      id: 'core-empty-project',
+      title: 'Core',
+      metadata: { name: 'core', tenant: 'shared', project: '' },
+    });
+    const dependent = create(AddOnOperatorSchema, {
+      id: 'dependent',
+      title: 'Dependent',
+      metadata: { name: 'dependent', tenant: 'shared', project: '' },
+      dependencies: [{ name: 'core' }],
+    });
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      if (request.filter?.includes('this.metadata.name == "core"')) {
+        expect(request.filter).toContain('this.metadata.tenant == "shared"');
+        expect(request.filter).toContain('this.metadata.project == ""');
+        return { items: [core], size: 1, total: 1 };
+      }
+      return { items: [dependent], size: 1, total: 1 };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, [core, dependent]);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Dependent' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    await user.click(checkbox);
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
   });
 
   it('distinguishes loading from an empty eligible catalog', async () => {
@@ -459,6 +551,101 @@ describe('ClusterCatalogItemWizard', () => {
       'id',
       other.getAttribute('aria-describedby'),
     );
+  });
+
+  it('describes the warning for an already selected incompatible operator', async () => {
+    const gpu = create(AddOnOperatorSchema, {
+      id: 'gpu',
+      title: 'GPU',
+      minOcpVersion: '4.18',
+    });
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        version: { behavior: { case: 'locked', value: { id: 'version-1' } } },
+        addOnOperators: {
+          behavior: { case: 'locked', value: { items: [{ id: 'gpu', name: 'gpu' }] } },
+        },
+      },
+    });
+    const { user } = renderWizard(item, {}, [gpu]);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'GPU' });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeEnabled();
+    const warning = await screen.findByText('GPU is incompatible with OpenShift 4.17.0');
+    expect(warning.closest('.pf-v6-c-label')).toHaveAttribute(
+      'id',
+      checkbox.getAttribute('aria-describedby'),
+    );
+  });
+
+  it('does not use a cluster version resource name as a compatibility version', async () => {
+    const gpu = create(AddOnOperatorSchema, {
+      id: 'gpu',
+      title: 'GPU',
+      minOcpVersion: '4.18',
+    });
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        version: {
+          behavior: { case: 'locked', value: { id: 'missing-version', name: '4-17-0' } },
+        },
+      },
+    });
+    const { user } = renderWizard(item, {}, [gpu]);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'GPU' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    expect(screen.queryByText(/GPU is incompatible/)).not.toBeInTheDocument();
+  });
+
+  it('shows a version lookup error and retries compatibility checking', async () => {
+    const gpu = create(AddOnOperatorSchema, {
+      id: 'gpu',
+      title: 'GPU',
+      minOcpVersion: '4.18',
+    });
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        version: { behavior: { case: 'locked', value: { id: 'version-1' } } },
+      },
+    });
+    let attempts = 0;
+    const { user } = renderWizard(
+      item,
+      {
+        onClusterVersionGet: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new ConnectError('version lookup unavailable', Code.Unavailable);
+          }
+          return { object: VERSION };
+        },
+      },
+      [gpu],
+    );
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Could not load cluster version details')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByText('GPU is incompatible with OpenShift 4.17.0'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'GPU' })).toBeDisabled();
   });
 
   it('keeps stored references visible during a read error and retries', async () => {
@@ -579,6 +766,40 @@ describe('ClusterCatalogItemWizard', () => {
     });
     expect(request.object?.metadata).toBeUndefined();
     expect(request.updateMask?.paths).not.toContain('metadata.tenant');
+  });
+
+  it('distinguishes same-name operators from different scopes in edit review', async () => {
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        addOnOperators: {
+          behavior: {
+            case: 'locked',
+            value: {
+              items: [{ id: 'old-gpu', name: 'gpu', tenant: 'shared', project: 'platform' }],
+            },
+          },
+        },
+      },
+    });
+    const replacement = create(AddOnOperatorSchema, {
+      id: 'new-gpu',
+      metadata: { name: 'gpu', tenant: 'other', project: 'science' },
+    });
+    const { user } = renderWizard(item, {}, [replacement]);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove gpu' }));
+    const checkbox = screen.getByRole('checkbox', { name: 'gpu' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(screen.getByText('gpu (shared/platform, old-gpu)')).toBeInTheDocument();
+    expect(screen.getByText('gpu (other/science, new-gpu)')).toBeInTheDocument();
   });
 
   it('stays on Review with entered values after a failed submit', async () => {

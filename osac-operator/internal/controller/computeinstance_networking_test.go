@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -186,7 +187,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Expect(k8sClient.Status().Update(ctx, subnet)).To(Succeed())
 	}
 
-	createVM := func(f *ciFixture, namespace string, vmiPhase kubevirtv1.VirtualMachineInstancePhase, interfaces ...kubevirtv1.VirtualMachineInstanceNetworkInterface) {
+	createVM := func(f *ciFixture, namespace string, vmiPhase kubevirtv1.VirtualMachineInstancePhase, interfaces ...kubevirtv1.VirtualMachineInstanceNetworkInterface) *kubevirtv1.VirtualMachineInstance {
 		GinkgoHelper()
 		labels := map[string]string{osacComputeInstanceNameLabel: f.key.Name}
 		vm := &kubevirtv1.VirtualMachine{
@@ -210,6 +211,7 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		}
 		Expect(k8sClient.Create(ctx, vmi)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, vmi) })
+		return vmi
 	}
 
 	It("creates the NetworkAttachment before the VM and waits for its vm_attachment", func() {
@@ -355,13 +357,17 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		Expect(launch.vars).NotTo(HaveKey("manager"))
 
 		f.aap.finish(computeInstanceProvisionTask, "successful", "")
-		createVM(f, vmNamespace, kubevirtv1.Running,
-			kubevirtv1.VirtualMachineInstanceNetworkInterface{MAC: "02:00:00:00:00:01", IPs: []string{"10.9.0.40"}},
+		vmi := createVM(f, vmNamespace, kubevirtv1.Running,
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "guest", MAC: "02:00:00:00:00:01", IPs: []string{"10.9.0.40"}},
+			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "secondary", MAC: "02:00:00:00:00:03", IPs: []string{"10.9.0.200", "10.9.0.30", "10.9.0.31"}},
 			kubevirtv1.VirtualMachineInstanceNetworkInterface{Name: "tenant", MAC: "02:00:00:00:00:02", IPs: []string{"fd00::5", "10.9.0.200", "10.9.0.20"}},
 		)
+		vmi.Spec.Domain.Devices.Interfaces = []kubevirtv1.Interface{{Name: "tenant"}, {Name: "secondary"}}
+		Expect(k8sClient.Update(ctx, vmi)).To(Succeed())
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{
-				Name: "tenant", IPAddress: "10.9.0.20", MACAddress: "02:00:00:00:00:02",
+			g.Expect(ci.Status.Interfaces).To(Equal([]osacv1alpha1.ComputeInstanceInterfaceStatus{
+				{Name: "tenant", IPAddress: "10.9.0.20", MACAddress: "02:00:00:00:00:02"},
+				{Name: "secondary", IPAddress: "10.9.0.30", MACAddress: "02:00:00:00:00:03"},
 			}))
 			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(Equal([]osacv1alpha1.ComputeNetworkAttachmentStatus{{
 				SubnetRef: "vmaas-flow-subnet", IPAddress: "10.9.0.20",
@@ -551,6 +557,13 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 				g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 				g.Expect(res.RequeueAfter).NotTo(BeZero(), "polls until the range returns")
 			}, 1500*time.Millisecond, 200*time.Millisecond).Should(Succeed())
+
+			By("dropping the old IP when the VMI no longer reports it")
+			vmi := &kubevirtv1.VirtualMachineInstance{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "vmaas-blip-net", Name: f.key.Name}, vmi)).To(Succeed())
+			vmi.Status.Interfaces[0].IPs = []string{"10.9.0.30"}
+			Expect(k8sClient.Update(ctx, vmi)).To(Succeed())
+			expectNoAddress(f)
 		})
 
 		It("warns once the VM has had no usable address for ten minutes while the range is unknown", func() {
@@ -850,8 +863,9 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 		vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Name: f.key.Name, Namespace: ns}}
 		Expect(k8sClient.Delete(ctx, vmi)).To(Succeed())
 		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
-			g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{
-				Name: "default", MACAddress: "02:aa:00:00:00:04",
+			g.Expect(ci.Status.Interfaces).To(Equal([]osacv1alpha1.ComputeInstanceInterfaceStatus{
+				{Name: "default", MACAddress: "02:aa:00:00:00:04"},
+				{Name: "other", MACAddress: "02:00:00:00:00:01"},
 			}))
 		})
 	})
@@ -977,24 +991,24 @@ func networkJob(ci *osacv1alpha1.ComputeInstance, task string) *osacv1alpha1.Net
 }
 
 var _ = Describe("ComputeInstance address selection", func() {
-	vmi := &kubevirtv1.VirtualMachineInstance{Status: kubevirtv1.VirtualMachineInstanceStatus{
-		Interfaces: []kubevirtv1.VirtualMachineInstanceNetworkInterface{
-			{Name: "guest", IPs: []string{"10.9.0.9"}},
-			{Name: "tenant", IP: "10.9.0.30", IPs: []string{"fd00::1", "010.9.0.3", "192.0.2.1", "10.9.0.21"}},
-		},
-	}}
+	iface := kubevirtv1.VirtualMachineInstanceNetworkInterface{
+		Name: "tenant", IP: "10.9.0.30", IPs: []string{"fd00::1", "010.9.0.3", "192.0.2.1", "10.9.0.21"},
+	}
 
-	It("takes the first canonical IPv4 address of the named interface in the range", func() {
-		Expect(firstIPv4OfInterface(vmi, "tenant", []string{"10.9.0.0/25"})).To(Equal("10.9.0.21"))
+	It("takes the first canonical IPv4 address in the range", func() {
+		Expect(firstIPv4OfInterface(iface, func(_ string, addr netip.Addr) bool {
+			return addressInCIDRs(addr, []string{"10.9.0.0/25"})
+		})).To(Equal("10.9.0.21"))
 	})
 
-	It("ignores other interfaces", func() {
-		Expect(firstIPv4OfInterface(vmi, "tenant", []string{"10.9.0.8/29"})).To(BeEmpty())
-		Expect(firstIPv4OfInterface(vmi, "default", nil)).To(BeEmpty())
+	It("falls back to the scalar IP when none of the list addresses match", func() {
+		Expect(firstIPv4OfInterface(iface, func(_ string, addr netip.Addr) bool {
+			return addressInCIDRs(addr, []string{"10.9.0.30/32"})
+		})).To(Equal("10.9.0.30"))
 	})
 
 	It("takes any IPv4 address without a range", func() {
-		Expect(firstIPv4OfInterface(vmi, "tenant", nil)).To(Equal("192.0.2.1"))
+		Expect(firstIPv4OfInterface(iface, nil)).To(Equal("192.0.2.1"))
 	})
 
 	It("reads the bound address from the NetworkAttachment task input", func() {
@@ -1005,33 +1019,14 @@ var _ = Describe("ComputeInstance address selection", func() {
 	})
 })
 
-var _ = Describe("ComputeInstance validated address kept without a range", func() {
-	vmiWith := func(addresses ...string) *kubevirtv1.VirtualMachineInstance {
-		return &kubevirtv1.VirtualMachineInstance{Status: kubevirtv1.VirtualMachineInstanceStatus{
-			Interfaces: []kubevirtv1.VirtualMachineInstanceNetworkInterface{{Name: "tenant", IPs: addresses}},
-		}}
-	}
-	instanceWith := func(subnet, address string) *osacv1alpha1.ComputeInstance {
+var _ = Describe("ComputeInstance previously validated attachment address", func() {
+	It("uses only an address validated for the same Subnet", func() {
 		ci := &osacv1alpha1.ComputeInstance{}
-		if address != "" {
-			ci.Status.ComputeNetworkAttachmentStatuses = []osacv1alpha1.ComputeNetworkAttachmentStatus{{SubnetRef: subnet, IPAddress: address}}
-		}
-		return ci
-	}
-
-	It("keeps the address of the same Subnet that the VM still reports", func() {
-		Expect(keepsValidatedAddress(instanceWith("subnet-a", "10.9.0.20"), vmiWith("10.9.0.20"), "subnet-a")).To(BeTrue())
-	})
-
-	It("does not keep an address validated for another Subnet", func() {
-		Expect(keepsValidatedAddress(instanceWith("subnet-b", "10.9.0.20"), vmiWith("10.9.0.20"), "subnet-a")).To(BeFalse())
-	})
-
-	It("does not keep an address the VM no longer reports", func() {
-		Expect(keepsValidatedAddress(instanceWith("subnet-a", "10.9.0.20"), vmiWith("10.9.0.30"), "subnet-a")).To(BeFalse())
-	})
-
-	It("keeps nothing without a validated address", func() {
-		Expect(keepsValidatedAddress(instanceWith("subnet-a", ""), vmiWith("10.9.0.20"), "subnet-a")).To(BeFalse())
+		Expect(validatedAttachmentAddress(ci, "subnet-a")).To(BeEmpty())
+		ci.Status.ComputeNetworkAttachmentStatuses = []osacv1alpha1.ComputeNetworkAttachmentStatus{{
+			SubnetRef: "subnet-a", IPAddress: "10.9.0.20",
+		}}
+		Expect(validatedAttachmentAddress(ci, "subnet-a")).To(Equal("10.9.0.20"))
+		Expect(validatedAttachmentAddress(ci, "subnet-b")).To(BeEmpty())
 	})
 })

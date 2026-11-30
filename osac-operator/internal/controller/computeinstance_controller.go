@@ -890,8 +890,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 
 	if !enabled {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		address := firstIPv4OfInterface(vmi, vmNetworkDefault, nil)
-		instance.Status.Interfaces = observedVMIInterfaces(vmi, vmNetworkDefault, address)
+		instance.Status.Interfaces, _ = observedVMIInterfaces(vmi, vmNetworkDefault, nil)
 		return ctrl.Result{}, nil
 	}
 
@@ -904,18 +903,18 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	address := ""
-	if len(overlay) > 0 {
-		address = firstIPv4OfInterface(vmi, vmNetworkTenant, overlay)
-	}
-	if address == "" && len(overlay) == 0 && keepsValidatedAddress(instance, vmi, subnetID) {
-		// The range went away under a VM whose validated address is still reported.
-		// Keep projecting that address and don't change readiness. Only new addresses wait.
-		instance.Status.Interfaces = observedVMIInterfaces(vmi, vmNetworkTenant, instance.Status.ComputeNetworkAttachmentStatuses[0].IPAddress)
+	oldAddress := validatedAttachmentAddress(instance, subnetID)
+	interfaces, address := observedVMIInterfaces(vmi, vmNetworkTenant, func(name string, ip netip.Addr) bool {
+		if len(overlay) == 0 {
+			return name == vmNetworkTenant && ip.String() == oldAddress
+		}
+		return addressInCIDRs(ip, overlay)
+	})
+	instance.Status.Interfaces = interfaces
+	if len(overlay) == 0 && address != "" {
+		// The range went away, but the primary NIC still reports its last validated address.
 		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 	}
-	oldAddress := instance.GetIPAddress()
-	instance.Status.Interfaces = observedVMIInterfaces(vmi, vmNetworkTenant, address)
 	if address == "" {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
 		if len(overlay) == 0 {
@@ -1004,15 +1003,13 @@ func (r *ComputeInstanceReconciler) runningVMI(ctx context.Context, instance *v1
 	return vmi, nil
 }
 
-// keepsValidatedAddress reports whether the published address was validated against the Subnet
-// with this ID and the VM still reports it.
-func keepsValidatedAddress(instance *v1alpha1.ComputeInstance, vmi *kubevirtv1.VirtualMachineInstance, subnetID string) bool {
+// validatedAttachmentAddress returns the address previously accepted for this Subnet.
+func validatedAttachmentAddress(instance *v1alpha1.ComputeInstance, subnetID string) string {
 	statuses := instance.Status.ComputeNetworkAttachmentStatuses
-	if len(statuses) != 1 || statuses[0].SubnetRef != subnetID || statuses[0].IPAddress == "" {
-		return false
+	if len(statuses) != 1 || statuses[0].SubnetRef != subnetID {
+		return ""
 	}
-	previous := statuses[0].IPAddress
-	return firstIPv4OfInterface(vmi, vmNetworkTenant, []string{previous + "/32"}) == previous
+	return statuses[0].IPAddress
 }
 
 // subnetOverlayCIDRs returns the overlay range of the Subnet with the given
@@ -1035,39 +1032,61 @@ func (r *ComputeInstanceReconciler) subnetOverlayCIDRs(ctx context.Context, subn
 
 // configuredVMInterfaces reports a MAC explicitly present in the VM template when
 // there is no running VMI. A previous VMI's dynamically assigned MAC is not authoritative.
-func configuredVMInterfaces(vm *kubevirtv1.VirtualMachine, name string) []v1alpha1.ComputeInstanceInterfaceStatus {
+func configuredVMInterfaces(vm *kubevirtv1.VirtualMachine, primary string) []v1alpha1.ComputeInstanceInterfaceStatus {
 	if vm == nil || vm.Spec.Template == nil || !vm.DeletionTimestamp.IsZero() {
 		return nil
 	}
+	var statuses []v1alpha1.ComputeInstanceInterfaceStatus
 	for _, iface := range vm.Spec.Template.Spec.Domain.Devices.Interfaces {
-		if iface.Name == name {
-			if mac := canonicalInterfaceMAC(iface.MacAddress); mac != "" {
-				return []v1alpha1.ComputeInstanceInterfaceStatus{{Name: name, MACAddress: mac}}
+		if mac := canonicalInterfaceMAC(iface.MacAddress); iface.Name != "" && mac != "" {
+			status := v1alpha1.ComputeInstanceInterfaceStatus{Name: iface.Name, MACAddress: mac}
+			if iface.Name == primary {
+				statuses = slices.Insert(statuses, 0, status)
+			} else {
+				statuses = append(statuses, status)
 			}
 		}
 	}
-	return nil
+	return statuses
 }
 
-// observedVMIInterfaces reports the OSAC-managed interface, excluding guest-only interfaces.
-// Pair the accepted IP with the MAC from the same status entry. Before an IP is accepted,
-// a MAC alone is still useful to consumers.
-func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, name, ip string) []v1alpha1.ComputeInstanceInterfaceStatus {
-	if vmi == nil || !vmi.DeletionTimestamp.IsZero() {
-		return nil
+// observedVMIInterfaces projects named NICs declared in the VMI spec (including the
+// OSAC-provisioned primary NIC). Each IP and MAC come from the same VMI status entry.
+// The primary IP is also returned separately for attachment reconciliation.
+func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, primary string,
+	acceptIP func(string, netip.Addr) bool) ([]v1alpha1.ComputeInstanceInterfaceStatus, string) {
+	configured := map[string]bool{primary: true}
+	for _, iface := range vmi.Spec.Domain.Devices.Interfaces {
+		if iface.Name != "" {
+			configured[iface.Name] = true
+		}
 	}
+	var statuses []v1alpha1.ComputeInstanceInterfaceStatus
+	var primaryIP string
 	for _, iface := range vmi.Status.Interfaces {
-		if iface.Name != name || (ip != "" && iface.IP != ip && !slices.Contains(iface.IPs, ip)) {
+		if !configured[iface.Name] {
 			continue
 		}
 		status := v1alpha1.ComputeInstanceInterfaceStatus{
-			Name: name, IPAddress: ip, MACAddress: canonicalInterfaceMAC(iface.MAC),
+			Name:       iface.Name,
+			IPAddress:  firstIPv4OfInterface(iface, acceptIP),
+			MACAddress: canonicalInterfaceMAC(iface.MAC),
 		}
-		if status.IPAddress != "" || status.MACAddress != "" {
-			return []v1alpha1.ComputeInstanceInterfaceStatus{status}
+		if status.IPAddress == "" && status.MACAddress == "" {
+			continue
 		}
+		delete(configured, iface.Name)
+		if iface.Name == primary {
+			primaryIP = status.IPAddress
+			statuses = slices.Insert(statuses, 0, status)
+			continue
+		}
+		statuses = append(statuses, status)
 	}
-	return nil
+	if !vmi.DeletionTimestamp.IsZero() {
+		return nil, primaryIP
+	}
+	return statuses, primaryIP
 }
 
 func canonicalInterfaceMAC(value string) string {
@@ -1078,26 +1097,16 @@ func canonicalInterfaceMAC(value string) string {
 	return mac.String()
 }
 
-// firstIPv4OfInterface returns the first canonical IPv4 address of the VMI
-// interface with the given name; with cidrs, only an address inside one of
-// them. Other interfaces (including guest-only ones) are ignored.
-func firstIPv4OfInterface(vmi *kubevirtv1.VirtualMachineInstance, name string, cidrs []string) string {
-	for _, iface := range vmi.Status.Interfaces {
-		if iface.Name != name {
+// firstIPv4OfInterface selects one canonical IPv4 address, trying the VMI's
+// address list first and its scalar IP as a fallback.
+func firstIPv4OfInterface(iface kubevirtv1.VirtualMachineInstanceNetworkInterface, acceptIP func(string, netip.Addr) bool) string {
+	for _, candidate := range append(slices.Clone(iface.IPs), iface.IP) {
+		address, err := netip.ParseAddr(candidate)
+		if err != nil || !address.Is4() || address.String() != candidate {
 			continue
 		}
-		candidates := append([]string{}, iface.IPs...)
-		if iface.IP != "" {
-			candidates = append(candidates, iface.IP)
-		}
-		for _, candidate := range candidates {
-			address, err := netip.ParseAddr(candidate)
-			if err != nil || !address.Is4() || address.String() != candidate {
-				continue
-			}
-			if cidrs == nil || addressInCIDRs(address, cidrs) {
-				return candidate
-			}
+		if acceptIP == nil || acceptIP(iface.Name, address) {
+			return candidate
 		}
 	}
 	return ""

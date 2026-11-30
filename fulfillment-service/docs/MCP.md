@@ -55,9 +55,9 @@ page sizes are rejected before a public API call.
 
 List and Get results use the same narrow resource summary projection. A
 summary can contain only an ID, DNS-safe name, version, deterministic state,
-and, where applicable, a typed reference kind. It never returns free-text
-titles or descriptions, annotations, status messages, credentials, provider
-data, or raw protobuf JSON.
+and, where applicable, a typed reference kind or a template's owning tenant.
+It never returns free-text titles or descriptions, annotations, status messages,
+credentials, provider data, or raw protobuf JSON.
 
 ## Write diagnostics
 
@@ -206,10 +206,10 @@ catalog offering before retrying an update or publication after a stale-version
 conflict. These tools return only the offering ID, name, version, and
 publication state.
 
-Use `list_resources` or `get_resource` with `cluster_template` or
-`bare_metal_instance_template` to discover the immutable template ID required
-by the corresponding `create_catalog_offering` kind. These summaries return
-only the template ID, name, and version.
+Use `list_resources` or `get_resource` with `compute_instance_template`,
+`cluster_template`, or `bare_metal_instance_template` to discover a template
+before creating an offering. Pass the summary's `id` and `tenant` as
+`template_id` and `template_tenant` to `create_catalog_offering`.
 
 `publish_catalog_offering` is a separate destructive-hinted tool. It sends only
 the `published` field with the current version and `lock=true`; Fulfillment

@@ -321,7 +321,31 @@ var _ = Describe("catalog offering family dispatch", func() {
 	)
 })
 var _ = Describe("handleCreateCatalogOffering", func() {
-	It("Creates an unpublished offering with the caller's token", func() {
+	It("Creates an unpublished offering from a discovered shared template with the caller's token", func() {
+		templates := &mockComputeInstanceTemplatesClient{
+			listFunc: func(
+				_ context.Context, _ *publicv1.ComputeInstanceTemplatesListRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstanceTemplatesListResponse, error) {
+				return publicv1.ComputeInstanceTemplatesListResponse_builder{
+					Size:  1,
+					Total: 1,
+					Items: []*publicv1.ComputeInstanceTemplate{
+						publicv1.ComputeInstanceTemplate_builder{
+							Id:       "template-1",
+							Metadata: publicv1.Metadata_builder{Tenant: "shared"}.Build(),
+						}.Build(),
+					},
+				}.Build(), nil
+			},
+		}
+		ctx := context.Background()
+		request := requestWithToken(catalogOfferingTokenFixture)
+		list := handleListResources(newResourceRegistry(ServerDeps{ComputeInstanceTemplatesClient: templates}))
+		_, discovered, err := list(ctx, request, ListResourcesInput{ResourceType: ResourceTypeComputeInstanceTemplate})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(discovered.Items).To(HaveLen(1))
+		template := discovered.Items[0]
+
 		var capturedToken string
 		var capturedObject *publicv1.ComputeInstanceCatalogItem
 		computeItems := &mockComputeInstanceCatalogOfferingsClient{
@@ -344,13 +368,13 @@ var _ = Describe("handleCreateCatalogOffering", func() {
 
 		handler := handleCreateCatalogOffering(catalogOfferingClients{computeInstances: computeItems})
 		_, output, err := handler(
-			context.Background(), requestWithToken(catalogOfferingTokenFixture), CreateCatalogOfferingInput{
+			ctx, request, CreateCatalogOfferingInput{
 				Kind:           CatalogOfferingKindComputeInstance,
 				Name:           " offering ",
 				Title:          "Compute offering",
 				Description:    "A governed offering",
-				TemplateID:     " template-1 ",
-				TemplateTenant: " shared ",
+				TemplateID:     " " + template.ID + " ",
+				TemplateTenant: " " + template.Tenant + " ",
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())

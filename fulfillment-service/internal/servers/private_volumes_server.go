@@ -375,7 +375,7 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.topology' is immutable and cannot be changed after creation")
 	}
-	if !proto.Equal(merged.GetSpec().GetOwner(), existing.GetSpec().GetOwner()) {
+	if !volumeOwnersEqual(merged.GetSpec(), existing.GetSpec()) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.owner' is immutable and cannot be changed after creation")
 	}
@@ -398,6 +398,21 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 			"field 'status.protocol' is immutable and cannot be changed after creation")
 	}
 	return nil
+}
+
+// volumeOwnersEqual compares the owner oneof arms of two volume specs. An
+// unset arm compares equal only to an unset arm, so adopting an owner,
+// moving between owner kinds and clearing a set owner are all rejected by
+// the immutability check.
+func volumeOwnersEqual(merged, existing *privatev1.VolumeSpec) bool {
+	if merged.HasComputeInstance() != existing.HasComputeInstance() ||
+		merged.HasCluster() != existing.HasCluster() ||
+		merged.HasBaremetalInstance() != existing.HasBaremetalInstance() {
+		return false
+	}
+	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance()) &&
+		proto.Equal(merged.GetCluster(), existing.GetCluster()) &&
+		proto.Equal(merged.GetBaremetalInstance(), existing.GetBaremetalInstance())
 }
 
 func (s *PrivateVolumesServer) Delete(ctx context.Context,

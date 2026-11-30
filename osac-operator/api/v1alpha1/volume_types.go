@@ -27,26 +27,44 @@ type VolumeTopology struct {
 	Segments map[string]string `json:"segments,omitempty"`
 }
 
-// VolumeOwnerType identifies the kind of workload that owns a volume.
-// +kubebuilder:validation:Enum=ComputeInstance
-type VolumeOwnerType string
-
-const (
-	// VolumeOwnerTypeComputeInstance marks a volume owned by a ComputeInstance.
-	VolumeOwnerTypeComputeInstance VolumeOwnerType = "ComputeInstance"
-)
-
-// VolumeOwner identifies the fulfillment workload that owns this volume.
-type VolumeOwner struct {
-	// Type is the kind of workload that owns the volume.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=ComputeInstance
-	Type VolumeOwnerType `json:"type"`
-
-	// Reference is the fulfillment record identifier of the owning workload.
+// ComputeInstanceLocalReference identifies the ComputeInstance that owns a
+// volume. It follows the OSAC localReference standard and is carried
+// verbatim from the ComputeInstance reference.
+type ComputeInstanceLocalReference struct {
+	// ID is the ComputeInstance API identifier.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
-	Reference string `json:"reference"`
+	ID string `json:"id"`
+
+	// Name is the ComputeInstance name, carried for observability.
+	// +kubebuilder:validation:Optional
+	Name string `json:"name,omitempty"`
+}
+
+// ClusterLocalReference identifies the Cluster that owns a volume. It
+// follows the OSAC localReference standard.
+type ClusterLocalReference struct {
+	// ID is the Cluster API identifier.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+
+	// Name is the Cluster name, carried for observability.
+	// +kubebuilder:validation:Optional
+	Name string `json:"name,omitempty"`
+}
+
+// BareMetalInstanceLocalReference identifies the BareMetalInstance that owns
+// a volume. It follows the OSAC localReference standard.
+type BareMetalInstanceLocalReference struct {
+	// ID is the BareMetalInstance API identifier.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	ID string `json:"id"`
+
+	// Name is the BareMetalInstance name, carried for observability.
+	// +kubebuilder:validation:Optional
+	Name string `json:"name,omitempty"`
 }
 
 // DiskImageReference identifies a DiskImage catalog object that a volume is
@@ -98,7 +116,10 @@ type VolumeTarget struct {
 // absent from the old or the new object, so removing and re-adding the field
 // would bypass the value check.
 // +kubebuilder:validation:XValidation:rule="has(self.topology) == has(oldSelf.topology) && (!has(self.topology) || self.topology == oldSelf.topology)",message="topology is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.owner) == has(oldSelf.owner) && (!has(self.owner) || self.owner == oldSelf.owner)",message="owner is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance) || self.computeInstance == oldSelf.computeInstance)",message="computeInstance owner is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster) || self.cluster == oldSelf.cluster)",message="cluster owner is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.baremetalInstance) == has(oldSelf.baremetalInstance) && (!has(self.baremetalInstance) || self.baremetalInstance == oldSelf.baremetalInstance)",message="baremetalInstance owner is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) + (has(self.baremetalInstance) ? 1 : 0) <= 1",message="at most one owner may be set"
 // +kubebuilder:validation:XValidation:rule="has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage) || self.diskImage == oldSelf.diskImage)",message="diskImage is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.target) == has(oldSelf.target) && (!has(self.target) || self.target == oldSelf.target)",message="target is immutable"
 type VolumeSpec struct {
@@ -133,13 +154,20 @@ type VolumeSpec struct {
 	// +kubebuilder:validation:Optional
 	Topology *VolumeTopology `json:"topology,omitempty"`
 
-	// Owner identifies the fulfillment workload that owns this volume.
-	// Set only by the VMaaS provisioning path; CaaS volumes are owned by
-	// their CaaS cluster, for which a dedicated owner type is future
-	// work — today this field distinguishes VMaaS volumes only. Immutable
-	// after creation.
-	// +kubebuilder:validation:Optional
-	Owner *VolumeOwner `json:"owner,omitempty"`
+	// Owner: the workload that owns this volume's lifecycle. At most one
+	// owner field may be set; unset means a standalone volume. Once set,
+	// the owner is immutable — no owner-to-owner moves and no un-adopting.
+	// CaaS volumes are owned by their CaaS cluster, for which a dedicated
+	// owner arm is future work.
+	ComputeInstance *ComputeInstanceLocalReference `json:"computeInstance,omitempty"`
+
+	// Cluster that owns this volume. See the computeInstance field for
+	// owner semantics.
+	Cluster *ClusterLocalReference `json:"cluster,omitempty"`
+
+	// BareMetalInstance that owns this volume. See the computeInstance
+	// field for owner semantics.
+	BareMetalInstance *BareMetalInstanceLocalReference `json:"baremetalInstance,omitempty"`
 
 	// DiskImage references the DiskImage catalog object the volume is
 	// provisioned from. Absent for blank disks. Immutable after creation.

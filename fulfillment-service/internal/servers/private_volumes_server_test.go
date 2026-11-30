@@ -186,13 +186,10 @@ var _ = Describe("Private volumes server", func() {
 						Name: "owned-volume",
 					}.Build(),
 					Spec: privatev1.VolumeSpec_builder{
-						StorageTier: "gold",
-						SizeGib:     100,
-						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: reference,
-						}.Build(),
+						StorageTier:     "gold",
+						SizeGib:         100,
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: reference}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -258,10 +255,7 @@ var _ = Describe("Private volumes server", func() {
 						Topology: privatev1.VolumeTopology_builder{
 							Segments: map[string]string{"zone": "z1", "rack": "r1"},
 						}.Build(),
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-original",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-original"}.Build(),
 						DiskImage: privatev1.DiskImageReference_builder{
 							Id:   "img-original",
 							Name: "rhel-10",
@@ -292,18 +286,15 @@ var _ = Describe("Private volumes server", func() {
 			It("merges the whole update when no mask is provided", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						SizeGib: 200,
-						Owner:   privatev1.VolumeOwner_builder{Reference: "ci-merged"}.Build(),
+						SizeGib:         200,
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-merged"}.Build(),
 					}.Build(),
 				}.Build()
 
 				merged, err := apply(update)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(merged.GetSpec().GetSizeGib()).To(Equal(int64(200)))
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(Equal("ci-merged"))
-				// Merge semantics keep zero-value siblings from the stored object:
-				Expect(merged.GetSpec().GetOwner().GetType()).To(Equal(
-					privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(Equal("ci-merged"))
 				Expect(merged.GetSpec().GetStorageTier()).To(Equal("gold"))
 			})
 
@@ -316,7 +307,7 @@ var _ = Describe("Private volumes server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(merged.GetSpec().GetStorageTier()).To(Equal("silver"))
 				Expect(merged.GetSpec().GetSizeGib()).To(Equal(int64(100)))
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(Equal("ci-original"))
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(Equal("ci-original"))
 			})
 
 			It("applies masked status fields", func() {
@@ -332,49 +323,42 @@ var _ = Describe("Private volumes server", func() {
 			It("replaces the owner for the exact mask path", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-other",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.owner")
+				merged, err := apply(update, "spec.compute_instance")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(Equal("ci-other"))
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(Equal("ci-other"))
 			})
 
 			It("clears the owner for the exact mask path when the update omits it", func() {
 				update := privatev1.Volume_builder{}.Build()
 
-				merged, err := apply(update, "spec.owner")
+				merged, err := apply(update, "spec.compute_instance")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(merged.GetSpec().GetOwner()).To(BeNil())
+				Expect(merged.GetSpec().GetComputeInstance()).To(BeNil())
 			})
 
 			It("applies a nested owner field, preserving stored siblings", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{Reference: "ci-other"}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.owner.reference")
+				merged, err := apply(update, "spec.compute_instance.id")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(Equal("ci-other"))
-				Expect(merged.GetSpec().GetOwner().GetType()).To(Equal(
-					privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(Equal("ci-other"))
 			})
 
 			It("clears a nested owner field when the update omits the owner", func() {
 				update := privatev1.Volume_builder{}.Build()
 
-				merged, err := apply(update, "spec.owner.reference")
+				merged, err := apply(update, "spec.compute_instance.id")
 				Expect(err).ToNot(HaveOccurred())
-				Expect(merged.GetSpec().GetOwner()).ToNot(BeNil())
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(BeEmpty())
-				Expect(merged.GetSpec().GetOwner().GetType()).To(Equal(
-					privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
+				Expect(merged.GetSpec().GetComputeInstance()).ToNot(BeNil())
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(BeEmpty())
 			})
 
 			It("applies nested disk_image and target fields, preserving stored siblings", func() {
@@ -396,11 +380,11 @@ var _ = Describe("Private volumes server", func() {
 			It("keeps a repeated nested value equal to the stored object", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{Reference: "ci-original"}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-original"}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.owner.reference")
+				merged, err := apply(update, "spec.compute_instance.id")
 				Expect(err).ToNot(HaveOccurred())
 				Expect(validateVolumeImmutability(merged, storedVolume())).To(Succeed())
 			})
@@ -408,11 +392,11 @@ var _ = Describe("Private volumes server", func() {
 			It("routes a nested owner change to the immutability check", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{Reference: "ci-other"}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.owner.reference")
+				merged, err := apply(update, "spec.compute_instance.id")
 				Expect(err).ToNot(HaveOccurred())
 				immutableErr := validateVolumeImmutability(merged, storedVolume())
 				Expect(immutableErr).To(HaveOccurred())
@@ -523,21 +507,18 @@ var _ = Describe("Private volumes server", func() {
 			It("detaches values aliased from the request", func() {
 				update := privatev1.Volume_builder{
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-other",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 						Topology: privatev1.VolumeTopology_builder{
 							Segments: map[string]string{"zone": "z9"},
 						}.Build(),
 					}.Build(),
 				}.Build()
 
-				merged, err := apply(update, "spec.owner", "spec.topology.segments")
+				merged, err := apply(update, "spec.compute_instance", "spec.topology.segments")
 				Expect(err).ToNot(HaveOccurred())
-				update.GetSpec().GetOwner().SetReference("ci-mutated")
+				update.GetSpec().GetComputeInstance().SetId("ci-mutated")
 				update.GetSpec().GetTopology().SetSegments(map[string]string{"zone": "mutated"})
-				Expect(merged.GetSpec().GetOwner().GetReference()).To(Equal("ci-other"))
+				Expect(merged.GetSpec().GetComputeInstance().GetId()).To(Equal("ci-other"))
 				Expect(merged.GetSpec().GetTopology().GetSegments()).To(Equal(
 					map[string]string{"zone": "z9"}))
 			})
@@ -1073,12 +1054,10 @@ var _ = Describe("Private volumes server", func() {
 						Name: "unspecified-owner-volume",
 					}.Build(),
 					Spec: privatev1.VolumeSpec_builder{
-						StorageTier: "gold",
-						SizeGib:     100,
-						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: privatev1.VolumeOwner_builder{
-							Reference: "ci-01a1",
-						}.Build(),
+						StorageTier:     "gold",
+						SizeGib:         100,
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1086,7 +1065,7 @@ var _ = Describe("Private volumes server", func() {
 			st, ok := status.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(codes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("owner"))
+			Expect(st.Message()).To(ContainSubstring("non-empty id"))
 		})
 
 		It("Rejects creation of a volume whose disk image has no ID", func() {
@@ -1120,10 +1099,7 @@ var _ = Describe("Private volumes server", func() {
 				Object: privatev1.Volume_builder{
 					Id: created.GetId(),
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-other",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1150,16 +1126,18 @@ var _ = Describe("Private volumes server", func() {
 				st, ok := status.FromError(err)
 				Expect(ok).To(BeTrue())
 				Expect(st.Code()).To(Equal(codes.InvalidArgument))
-				Expect(st.Message()).To(ContainSubstring(maskPath))
+				expected := maskPath
+				if maskPath == "spec.compute_instance" {
+					// The immutability error labels the owner concept, not the arm.
+					expected = "spec.owner"
+				}
+				Expect(st.Message()).To(ContainSubstring(expected))
 				Expect(st.Message()).To(ContainSubstring("immutable"))
 			},
-			Entry("owner", "spec.owner",
+			Entry("owner", "spec.compute_instance",
 				func() *privatev1.Volume { return createVolumeWithOwner("ci-original") },
 				privatev1.VolumeSpec_builder{
-					Owner: privatev1.VolumeOwner_builder{
-						Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-						Reference: "ci-other",
-					}.Build(),
+					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 				}.Build()),
 			Entry("disk_image", "spec.disk_image",
 				func() *privatev1.Volume { return createVolumeWithDiskImage("img-original") },
@@ -1184,16 +1162,13 @@ var _ = Describe("Private volumes server", func() {
 				Object: privatev1.Volume_builder{
 					Id: created.GetId(),
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-original",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-original"}.Build(),
 					}.Build(),
 				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.owner"}},
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.compute_instance"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetOwner().GetReference()).To(Equal("ci-original"))
+			Expect(updateResponse.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal("ci-original"))
 		})
 
 		It("Rejects updates that add an owner to an ownerless volume", func() {
@@ -1203,10 +1178,7 @@ var _ = Describe("Private volumes server", func() {
 				Object: privatev1.Volume_builder{
 					Id: created.GetId(),
 					Spec: privatev1.VolumeSpec_builder{
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-added",
-						}.Build(),
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-added"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

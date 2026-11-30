@@ -342,16 +342,16 @@ func (t *task) delete(ctx context.Context) (err error) {
 	return controllers.RequeueAfterKubernetesDeletion("volume")
 }
 
-// selectHub assigns a hub to the volume. A volume that carries an owner
-// inherits the hub of the owning workload — its Volume CR is co-located
-// with the owner's CR — and the reconcile fails closed while the owner's
-// hub cannot be resolved. Ownerless volumes are independent, so the
-// reconciler picks a hub randomly from the available hubs (same as
-// ComputeInstance).
+// selectHub assigns a hub to the volume. A volume whose owner is a
+// ComputeInstance inherits the hub of the owning instance — its Volume CR is
+// co-located with the owner's CR — and the reconcile fails closed while the
+// owner's hub cannot be resolved. Volumes without a ComputeInstance owner
+// are independent, so the reconciler picks a hub randomly from the available
+// hubs (same as ComputeInstance).
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.volume.GetStatus().GetHub()
 	if t.hubId == "" {
-		if owner := t.volume.GetSpec().GetOwner(); owner != nil {
+		if owner := t.volume.GetSpec().GetComputeInstance(); owner != nil {
 			hubId, err := t.ownerHub(ctx, owner)
 			if err != nil {
 				return err
@@ -382,21 +382,21 @@ func (t *task) selectHub(ctx context.Context) error {
 	return nil
 }
 
-// ownerHub resolves the hub of the workload that owns the volume. It
+// ownerHub resolves the hub of the ComputeInstance that owns the volume. It
 // returns a retryable error — the reconcile is requeued — when the owner
 // cannot be fetched or has no hub assigned yet. An owner that belongs to a
 // different tenant or project than the volume fails the reconcile
 // permanently: the mismatch never resolves on retry.
-func (t *task) ownerHub(ctx context.Context, owner *privatev1.VolumeOwner) (string, error) {
+func (t *task) ownerHub(ctx context.Context, owner *privatev1.ComputeInstanceLocalReference) (string, error) {
 	if t.r.computeInstancesClient == nil {
-		return "", fmt.Errorf("ComputeInstances client is required to resolve the owning workload %q", owner.GetReference())
+		return "", fmt.Errorf("ComputeInstances client is required to resolve the owning workload %q", owner.GetId())
 	}
 	response, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
-		Id: owner.GetReference(),
+		Id: owner.GetId(),
 	}.Build())
 	if err != nil {
 		return "", controllers.RequeueAfter(
-			fmt.Errorf("failed to get the owning compute instance %q: %w", owner.GetReference(), err),
+			fmt.Errorf("failed to get the owning compute instance %q: %w", owner.GetId(), err),
 			requeueOwnerHubDelay,
 		)
 	}
@@ -406,7 +406,7 @@ func (t *task) ownerHub(ctx context.Context, owner *privatev1.VolumeOwner) (stri
 		return "", fmt.Errorf(
 			"%w: owning compute instance %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
 			errOwnerScopeMismatch,
-			owner.GetReference(),
+			owner.GetId(),
 			instance.GetMetadata().GetTenant(), instance.GetMetadata().GetProject(),
 			t.volume.GetMetadata().GetTenant(), t.volume.GetMetadata().GetProject(),
 		)
@@ -414,7 +414,7 @@ func (t *task) ownerHub(ctx context.Context, owner *privatev1.VolumeOwner) (stri
 	hubId := instance.GetStatus().GetHub()
 	if hubId == "" {
 		return "", controllers.RequeueAfter(
-			fmt.Errorf("owning compute instance %q has no hub assigned", owner.GetReference()),
+			fmt.Errorf("owning compute instance %q has no hub assigned", owner.GetId()),
 			requeueOwnerHubDelay,
 		)
 	}
@@ -512,31 +512,52 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	}
 
 	return osacv1alpha1.VolumeSpec{
-		StorageTier: t.volume.GetSpec().GetStorageTier(),
-		SizeGiB:     t.volume.GetSpec().GetSizeGib(),
-		AccessMode:  protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
-		Topology:    topology,
-		Owner:       protoOwnerToCRD(t.volume.GetSpec().GetOwner()),
-		DiskImage:   protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
-		Target:      protoTargetToCRD(t.volume.GetSpec().GetTarget()),
+		StorageTier:       t.volume.GetSpec().GetStorageTier(),
+		SizeGiB:           t.volume.GetSpec().GetSizeGib(),
+		AccessMode:        protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
+		Topology:          topology,
+		ComputeInstance:   protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
+		Cluster:           protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
+		BareMetalInstance: protoBareMetalInstanceRefToCRD(t.volume.GetSpec().GetBaremetalInstance()),
+		DiskImage:         protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
+		Target:            protoTargetToCRD(t.volume.GetSpec().GetTarget()),
 	}
 }
 
-// protoOwnerToCRD converts the proto VolumeOwner to the CRD VolumeOwner.
-func protoOwnerToCRD(source *privatev1.VolumeOwner) *osacv1alpha1.VolumeOwner {
+// protoComputeInstanceRefToCRD converts the proto ComputeInstanceLocalReference to
+// the CRD ComputeInstanceLocalReference, carrying the reference verbatim.
+func protoComputeInstanceRefToCRD(source *privatev1.ComputeInstanceLocalReference) *osacv1alpha1.ComputeInstanceLocalReference {
 	if source == nil {
 		return nil
 	}
-	owner := &osacv1alpha1.VolumeOwner{
-		Reference: source.GetReference(),
+	return &osacv1alpha1.ComputeInstanceLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
 	}
-	switch source.GetType() {
-	case privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE:
-		owner.Type = osacv1alpha1.VolumeOwnerTypeComputeInstance
-	default:
-		owner.Type = ""
+}
+
+// protoClusterRefToCRD converts the proto ClusterLocalReference to the CRD
+// ClusterLocalReference, carrying the reference verbatim.
+func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1.ClusterLocalReference {
+	if source == nil {
+		return nil
 	}
-	return owner
+	return &osacv1alpha1.ClusterLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
+	}
+}
+
+// protoBareMetalInstanceRefToCRD converts the proto BareMetalInstanceLocalReference
+// to the CRD BareMetalInstanceLocalReference, carrying the reference verbatim.
+func protoBareMetalInstanceRefToCRD(source *privatev1.BareMetalInstanceLocalReference) *osacv1alpha1.BareMetalInstanceLocalReference {
+	if source == nil {
+		return nil
+	}
+	return &osacv1alpha1.BareMetalInstanceLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
+	}
 }
 
 // protoDiskImageToCRD converts the proto DiskImageReference to the CRD

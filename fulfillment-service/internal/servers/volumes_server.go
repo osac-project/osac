@@ -243,7 +243,9 @@ func (s *VolumesServer) Create(ctx context.Context,
 	// The owner is assigned by the system when a workload owns the volume;
 	// a caller-supplied owner must never reach the stored object, because a
 	// stored owner drives hub selection for the volume.
-	if publicVolume.GetSpec().HasOwner() {
+	if publicVolume.GetSpec().HasComputeInstance() ||
+		publicVolume.GetSpec().HasCluster() ||
+		publicVolume.GetSpec().HasBaremetalInstance() {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.owner' is set by the system and cannot be provided by callers")
 	}

@@ -119,6 +119,13 @@ var _ = Describe("System project visibility", func() {
 					Expect(page.GetItems()).To(HaveLen(1))
 					Expect(page.GetItems()[0].GetId()).To(Equal(ordinarySecret))
 				}
+
+				page, err = secrets.List(actor, publicv1.SecretsListRequest_builder{
+					Limit: new(limit), Filter: new("this.metadata.project == 'system'"),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(page.GetTotal()).To(BeZero())
+				Expect(page.GetItems()).To(BeEmpty())
 			}
 			_, err := projects.Get(actor, publicv1.ProjectsGetRequest_builder{Id: hiddenProject}.Build())
 			Expect(status.Code(err)).To(Equal(codes.NotFound))

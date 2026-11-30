@@ -21,10 +21,11 @@ _HELM_SELECTOR = "owner=helm,status=deployed"
 _GZIP_MAGIC = b"\x1f\x8b"
 
 
-def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable[..., str] = run) -> str:
+def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable[..., str] | None = None) -> str:
     """The deployed OSAC umbrella chart version in the target namespace."""
+    command = run_command or run
     try:
-        output = run_command(
+        output = command(
             "kubectl",
             "--kubeconfig",
             str(kubeconfig),
@@ -56,7 +57,7 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
     return releases[0][0]
 
 
-def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] = run) -> None:
+def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] | None = None) -> None:
     """Raise ConfigError unless the configured, installed, and image releases agree."""
     installed = installed_release(config.target_kubeconfig, config.target_namespace, run_command=run_command)
     checks: list[str] = []

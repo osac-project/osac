@@ -8,8 +8,13 @@ import pytest
 import yaml
 
 from tests.conformance import cli
-from tests.conformance.cli import _parser, main
+from tests.conformance.catalog import Catalog, ProfileDefinition
+from tests.conformance.cli import Runtime, _parser, main
 from tests.conformance.errors import ConfigError
+from tests.conformance.model import Classification, Selector, TestIdentity
+from tests.conformance.output import OutputSink
+from tests.conformance.redact import Redactor
+from tests.conformance.testing import make_config
 
 
 def test_unknown_command_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
@@ -100,6 +105,7 @@ def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monke
         )
     )
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "suite_image_release", lambda *_args, **_kwargs: "1.4.0")
     args = _parser().parse_args(
         ["list", "--config", "conformance.yaml", "--results", str(tmp_path / "results"), "--catalog", str(catalog)]
     )
@@ -107,6 +113,7 @@ def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monke
     runtime = cli._build_runtime(args)
 
     assert runtime.config.path == config.resolve()
+    assert runtime.suite_image_release == "1.4.0"
 
 
 def test_duplicate_keys_in_a_plan_are_a_config_error(tmp_path: Path) -> None:
@@ -126,3 +133,80 @@ def test_a_malformed_url_is_a_config_error_not_a_crash(tmp_path: Path, capsys: p
     assert main(["list", "--config", str(config), "--results", str(tmp_path / "results")]) == 2
 
     assert "absolute URL with a host" in capsys.readouterr().err
+
+
+_TEST = TestIdentity(
+    id="test_sample.py::test_passes",
+    name="test_passes",
+    nodeid="test_sample.py::test_passes",
+    labels=frozenset({"conformance_generic"}),
+    profiles=(),
+    classification=Classification.BLOCKING,
+)
+
+
+class _Tree:
+    def __init__(self) -> None:
+        self.collected = False
+        self.ran = False
+
+    def collect(self) -> list[TestIdentity]:
+        self.collected = True
+        return [_TEST]
+
+    def run(self, *_args: object, **_kwargs: object) -> tuple[object, ...]:
+        self.ran = True
+        return ()
+
+
+def _runtime(tmp_path: Path) -> tuple[Runtime, _Tree, Path]:
+    results = tmp_path / "results"
+    redactor = Redactor()
+    tree = _Tree()
+    runtime = Runtime(
+        config=make_config(tmp_path),
+        catalog=Catalog(
+            selectors={"generic": Selector("generic", "marker", ("conformance_generic",))},
+            profiles={"generic": ProfileDefinition("generic", ("generic",))},
+        ),
+        tree=tree,  # type: ignore[arg-type]
+        results=results,
+        redactor=redactor,
+        output=OutputSink(results, redactor),
+        suite_image_release="0.0.1",
+    )
+    return runtime, tree, results
+
+
+def test_run_refuses_a_release_mismatch_before_collecting(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, tree, results = _runtime(tmp_path)
+
+    calls: list[tuple[object, str]] = []
+
+    def fail(config: object, release: str, **_kwargs: object) -> None:
+        calls.append((config, release))
+        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
+
+    monkeypatch.setattr(cli, "verify_releases", fail)
+
+    assert main(["run"], runtime=runtime) == 2
+
+    assert calls == [(runtime.config, "0.0.1")]
+    assert not tree.collected
+    assert not tree.ran
+    assert "does not match the suite image release" in capsys.readouterr().err
+    assert list(results.iterdir()) == []
+
+
+def test_list_does_not_read_the_target_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime, _tree, results = _runtime(tmp_path)
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("list must not read the target release")
+
+    monkeypatch.setattr(cli, "verify_releases", unexpected)
+
+    assert main(["list"], runtime=runtime) == 0
+    assert (results / "conformance-plan.yaml").exists()

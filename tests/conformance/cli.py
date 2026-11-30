@@ -18,11 +18,12 @@ from tests.conformance.cleaner import Cleaner
 from tests.conformance.config import Config, load_config
 from tests.conformance.diagnostics import DiagnosticsCollector
 from tests.conformance.errors import CommandLineError, ConfigError
-from tests.conformance.image import suite_image_digest
+from tests.conformance.image import suite_image_digest, suite_image_release
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
 from tests.conformance.redact import Redactor
+from tests.conformance.release import verify_releases
 from tests.conformance.report import write_junit, write_report
 from tests.conformance.selection import assign_profiles, compute_plan, plan_from_names
 from tests.conformance.testtree import PytestTestTree, TestTree
@@ -41,6 +42,7 @@ class Runtime:
     redactor: Redactor
     output: OutputSink
     suite_image_digest: str = ""
+    suite_image_release: str = ""
 
 
 class _Parser(argparse.ArgumentParser):
@@ -157,6 +159,7 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
     results = Path(args.results)
     _check_results(results)
     redactor = redactor_for_config(config)
+    socket_path = Path(args.runtime_socket) if args.runtime_socket is not None else None
     return Runtime(
         config=config,
         catalog=catalog,
@@ -165,7 +168,8 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
         results=results,
         redactor=redactor,
         output=OutputSink(results, redactor),
-        suite_image_digest=suite_image_digest(Path(args.runtime_socket) if args.runtime_socket is not None else None),
+        suite_image_digest=suite_image_digest(socket_path),
+        suite_image_release=suite_image_release(socket_path),
     )
 
 
@@ -237,6 +241,7 @@ def _run_list(runtime: Runtime) -> int:
 
 
 def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
+    verify_releases(runtime.config, runtime.suite_image_release)
     selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
     raw = runtime.tree.collect()
     tests = assign_profiles(raw, runtime.catalog, selected_profiles)

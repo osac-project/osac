@@ -1,4 +1,5 @@
 ---
+# Reference baseline marker; behavior unchanged.
 # The generic networking playbook (network manager contract §4.3). Every
 # networking job template runs it. It calls one task file of the manager role
 # recorded on the resource; the role alone decides results and errors.

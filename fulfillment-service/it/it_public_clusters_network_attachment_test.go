@@ -13,6 +13,8 @@ language governing permissions and limitations under the License.
 
 package it
 
+// Reference baseline marker; behavior unchanged.
+
 import (
 	"context"
 	"fmt"

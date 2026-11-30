@@ -24,6 +24,7 @@ ROOT_DIR := $(shell git rev-parse --show-toplevel)
 INSTALLER_DIR := $(ROOT_DIR)/osac-installer
 CONTAINER_TOOL ?= podman
 override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
+# Reference baseline marker; behavior unchanged.
 LOG_LEVEL ?= info
 PROCS ?= 4
 GINKGO_ARGS ?= --label-filter=caas-it

@@ -216,11 +216,10 @@ GATEWAY_NAMESPACE ?= openshift-ingress
 # Release-qualified by default: gateway-namespace objects are shared between
 # releases and must not collide (the chart computes the same default).
 # The CIO names the Gateway Service "<name>-<GatewayClass>"; the bridge
-# selects it by the kubernetes.io/service-name label (63-char value cap),
-# so the default truncates the namespace to keep the Service name bounded.
-# NS can be up to 63 chars; "osac-gateway-" (13) + 32 + "-openshift-default"
-# (18) = 63. A shorter class name or explicit GATEWAY_NAME can use more.
-GATEWAY_NAME ?= osac-gateway-$(shell printf '%.32s' '$(NS)')
+# selects it by the kubernetes.io/service-name label (63-char value cap).
+# The recipe checks the derived length after NS validation; namespaces
+# longer than 32 chars need an explicit, shorter GATEWAY_NAME.
+GATEWAY_NAME ?= osac-gateway-$(NS)
 GATEWAY_CLASS_NAME ?= openshift-default
 # One source of truth shared by install-osac, install-dry-run and the
 # input-validation gate: the driver is ALWAYS passed so an instance-values
@@ -1033,6 +1032,11 @@ endif
 		kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
 	fi; \
 	if [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		gw_svc_name="$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)"; \
+		if [ "$${#gw_svc_name}" -gt 63 ]; then \
+			echo "ERROR: the Gateway Service name '$${gw_svc_name}' is $${#gw_svc_name} characters (label values cap at 63). Set a shorter GATEWAY_NAME; the default needs a namespace of at most 32 characters." >&2; \
+			exit 1; \
+		fi; \
 		gwclass_err=$$(oc get gatewayclass "$(GATEWAY_CLASS_NAME)" 2>&1 >/dev/null) || { \
 			case "$$gwclass_err" in *"(NotFound)"*) \
 				echo "ERROR: GatewayClass $(GATEWAY_CLASS_NAME) not found. The gatewayapi driver needs the CIO-managed Gateway API; run install-infra with gatewayapi.enabled=true first." >&2 ;; \

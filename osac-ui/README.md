@@ -116,15 +116,23 @@ Routes exposed per grid:
 
 `idp` is **required** on every grid entry: silent SSO needs the hub OAuth
 IdP that federates to the same Keycloak host and realm the browser logged
-into during OSAC login.
+into during OSAC login. The proxy cannot prove that federation from
+`grids.json` alone — hub deploy/verify tooling must assert IdP issuer ==
+this hub’s Keycloak realm URL (same host and realm). In AI Grid env-setup
+that check lives in `verify/12-hub-federation.sh` (IdP name present,
+`openID.issuer` matches recorded `osacIssuer`, issuer is the hub Keycloak
+route `/realms/<realm>`; override the route name with `KEYCLOAK_ROUTE` on
+labs that are not stock `maas-keycloak`).
 
-Contract for API callers: when no token is cached (or the hub rejected one),
-fetch/XHR requests receive `401` with an `X-Grid-Login-URL` header pointing
-at the silent login route — the embedder should navigate the browser there.
-Top-level browser navigations are redirected automatically. Upstream `403`
-responses pass through unchanged. For hub endpoints with self-signed
-certificates, set `GRIDS_TLS_CA_FILE`, or use the development-only
-`GRIDS_TLS_INSECURE=1`.
+Contract for API callers (Control Panel / embedders): when no token is
+cached (or the hub rejected one), fetch/XHR requests receive `401` with an
+`X-Grid-Login-URL` header pointing at the silent login route — the
+**embedder** must navigate the browser there (this repo does not ship a
+grids SPA). Top-level browser navigations are redirected automatically.
+Upstream `403` responses pass through unchanged so inaccessible grids are
+reported by the consumer, not broken by the proxy. For hub endpoints with
+self-signed certificates, set `GRIDS_TLS_CA_FILE`, or use the
+development-only `GRIDS_TLS_INSECURE=1`.
 
 ## Documentation
 

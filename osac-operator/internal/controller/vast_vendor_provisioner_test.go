@@ -38,6 +38,7 @@ type fakeCSIClient struct {
 	createReq  *csi.CreateVolumeRequest
 	createResp *csi.CreateVolumeResponse
 	createErr  error
+	onCreate   func()
 
 	deleteReq *csi.DeleteVolumeRequest
 	deleteErr error
@@ -45,6 +46,9 @@ type fakeCSIClient struct {
 
 func (f *fakeCSIClient) CreateVolume(_ context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
 	f.createReq = in
+	if f.onCreate != nil {
+		f.onCreate()
+	}
 	return f.createResp, f.createErr
 }
 

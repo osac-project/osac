@@ -19,6 +19,7 @@
       username: "{{ vast_username }}"
       password: "{{ vast_password }}"
     validate_certs: "{{ vast_storage_validate_certs }}"
+    ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
     timeout: "{{ vast_storage_api_timeout | int }}"
     status_code: [200, 201]
   register: _vast_admin_auth
@@ -47,6 +48,7 @@
         headers:
           Authorization: "Bearer {{ _vast_admin_auth.json.access }}"
         validate_certs: "{{ vast_storage_validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
         timeout: "{{ vast_storage_api_timeout | int }}"
         status_code: [200]
       register: _vast_manager_lookup
@@ -64,6 +66,7 @@
         headers:
           Authorization: "Bearer {{ _vast_admin_auth.json.access }}"
         validate_certs: "{{ vast_storage_validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
         timeout: "{{ vast_storage_api_timeout | int }}"
         status_code: [200, 204, 404]
       register: _vast_manager_delete_result
@@ -78,6 +81,7 @@
         headers:
           Authorization: "Bearer {{ _vast_admin_auth.json.access }}"
         validate_certs: "{{ vast_storage_validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
         timeout: "{{ vast_storage_api_timeout | int }}"
         status_code: [200]
       register: _vast_role_lookup
@@ -94,6 +98,7 @@
         headers:
           Authorization: "Bearer {{ _vast_admin_auth.json.access }}"
         validate_certs: "{{ vast_storage_validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
         timeout: "{{ vast_storage_api_timeout | int }}"
         status_code: [200, 204, 404]
       register: _vast_role_delete_result

@@ -351,6 +351,8 @@ aap:
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
+    # Set to the CA ConfigMap in the worker namespace when using a custom bundle.
+    storageCaBundleConfigMap: ""
   instanceGroups:
     clusterFulfillment:
       enabled: false

@@ -85,7 +85,7 @@
             | selectattr('name', 'equalto', 'ca-bundle')
             | map(attribute='configMap')
             | selectattr('name', 'equalto', 'ca-bundle')
-            | selectattr('optional', 'equalto', false)
+            | selectattr('optional', 'equalto', true)
             | list | length == 1
           - >-
             (_pod.spec.volumes | selectattr('name', 'equalto', 'ca-bundle')
@@ -93,11 +93,11 @@
             == [{'key': 'bundle.pem', 'path': 'bundle.pem'}]
           - >-
             _pod.spec.containers[0].env
-            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE'])
-            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem', '/etc/ca-bundle/bundle.pem']
+            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'OSAC_STORAGE_CA_BUNDLE_PATH'])
+            | list | length == 0
         fail_msg: >-
           Compute-instance operations run the VM just-in-time storage dispatch,
-          so the pod must mount and use the trust-manager CA bundle for storage TLS.
+          so the pod must mount the default CA bundle optionally without setting worker-wide trust overrides.
 
 - name: Compute-instance pod spec with remote kubeconfig
   hosts: localhost
@@ -106,6 +106,7 @@
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     osac_sa_name: osac-sa
     remote_cluster_kubeconfig_secret_name: remote-cluster-kubeconfig
+    storage_ca_configmap: tenant-storage-roots
     remote_cluster_kubeconfig_secret_key: kubeconfig
     _template_path: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap/templates/compute-instance-operations-ig.j2
@@ -120,6 +121,13 @@
         that:
           - "_pod_spec_remote is search('remote-cluster-kubeconfig')"
           - "_pod_spec_remote is search('OSAC_REMOTE_CLUSTER_KUBECONFIG')"
+          - >-
+            ((_pod_spec_remote | from_yaml).spec.volumes | selectattr('name', 'equalto', 'ca-bundle') | first).configMap
+            == {'name': 'tenant-storage-roots', 'optional': false, 'items': [{'key': 'bundle.pem', 'path': 'bundle.pem'}]}
+          - >-
+            (_pod_spec_remote | from_yaml).spec.containers[0].env
+            | selectattr('name', 'equalto', 'OSAC_STORAGE_CA_BUNDLE_PATH')
+            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem']
         fail_msg: Expected remote cluster kubeconfig mount when secret name is set
 
 - name: Storage operations pod spec without remote kubeconfig
@@ -191,7 +199,7 @@
             | selectattr('name', 'equalto', 'ca-bundle')
             | map(attribute='configMap')
             | selectattr('name', 'equalto', 'ca-bundle')
-            | selectattr('optional', 'equalto', false)
+            | selectattr('optional', 'equalto', true)
             | list | length == 1
           - >-
             (_storage_pod.spec.volumes | selectattr('name', 'equalto', 'ca-bundle')
@@ -199,10 +207,10 @@
             == [{'key': 'bundle.pem', 'path': 'bundle.pem'}]
           - >-
             _storage_pod.spec.containers[0].env
-            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE'])
-            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem', '/etc/ca-bundle/bundle.pem']
+            | selectattr('name', 'in', ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'OSAC_STORAGE_CA_BUNDLE_PATH'])
+            | list | length == 0
         fail_msg: >-
-          Storage operations must mount and use the trust-manager CA bundle for storage TLS.
+          Storage operations must mount the default CA bundle optionally without setting worker-wide trust overrides.
 
 - name: Storage operations pod spec with remote kubeconfig
   hosts: localhost
@@ -211,6 +219,7 @@
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     osac_sa_name: osac-sa
     remote_cluster_kubeconfig_secret_name: remote-cluster-kubeconfig
+    storage_ca_configmap: tenant-storage-roots
     remote_cluster_kubeconfig_secret_key: kubeconfig
     _template_path: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap/templates/storage-operations-ig.j2
@@ -243,6 +252,13 @@
             | selectattr('value', 'equalto', '/etc/osac/remote-cluster-kubeconfig')
             | list | length == 1
           - "_storage_pod_spec_remote is not search('compute-instance-operations-ig')"
+          - >-
+            (_storage_pod_remote.spec.volumes | selectattr('name', 'equalto', 'ca-bundle') | first).configMap
+            == {'name': 'tenant-storage-roots', 'optional': false, 'items': [{'key': 'bundle.pem', 'path': 'bundle.pem'}]}
+          - >-
+            _storage_pod_remote.spec.containers[0].env
+            | selectattr('name', 'equalto', 'OSAC_STORAGE_CA_BUNDLE_PATH')
+            | map(attribute='value') | list == ['/etc/ca-bundle/bundle.pem']
         fail_msg: >-
           Storage operations must mount and export the configured remote kubeconfig
           without including compute-instance credentials.

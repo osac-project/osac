@@ -16,7 +16,9 @@ netapp_storage_san_type: "{{ lookup('env', 'NETAPP_SAN_TYPE') | default('fcp', t
 # Path to the cluster-installed PEM CA bundle. When present and
 # netapp_storage_validate_certs is true, used to populate
 # TridentBackendConfig.spec.trustedCACertificate. Configurable via NETAPP_CA_BUNDLE_PATH.
-netapp_storage_ca_bundle_path: "{{ lookup('env', 'NETAPP_CA_BUNDLE_PATH') | default('/etc/ca-bundle/bundle.pem', true) }}"
+netapp_storage_ca_bundle_path: >-
+  {{ lookup('env', 'NETAPP_CA_BUNDLE_PATH') or lookup('env', 'OSAC_STORAGE_CA_BUNDLE_PATH')
+     or '/etc/ca-bundle/bundle.pem' }}
 
 # Keep TLS certificate verification enabled unless OSAC_STORAGE_VALIDATE_CERTS is
 # explicitly set to "false" (e.g. for a lab ONTAP endpoint with a self-signed

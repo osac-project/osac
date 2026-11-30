@@ -19,11 +19,22 @@ vast_storage_config_namespace: >-
 vast_storage_validate_certs: >-
   {{ (lookup('env', 'OSAC_STORAGE_VALIDATE_CERTS') | trim | lower) != 'false' }}
 
+# Explicit paths are passed through even if missing so verification fails.
+# Only the default worker mount is optional.
+vast_storage_ca_bundle_path: "{{ lookup('env', 'OSAC_STORAGE_CA_BUNDLE_PATH') }}"
+_vast_worker_ca_path: /etc/ca-bundle/bundle.pem
+_vast_mounted_ca_path: "{{ _vast_worker_ca_path if _vast_worker_ca_path is exists else '' }}"
+_vast_uri_ca_path: >-
+  {{ vast_storage_ca_bundle_path or lookup('env', 'SSL_CERT_FILE') or _vast_mounted_ca_path }}
+_vast_requests_ca_path: >-
+  {{ vast_storage_ca_bundle_path or lookup('env', 'REQUESTS_CA_BUNDLE')
+     or lookup('env', 'CURL_CA_BUNDLE') or _vast_uri_ca_path }}
+
 # Requests' environment can override the VMS client's Session.verify setting.
-# Clear both CA environment overrides for the VMS calls on explicit opt-out.
+# Set trust for VMS calls only, or clear both overrides for explicit opt-out.
 _vast_vms_tls_environment: >-
-  {{ {} if (vast_storage_validate_certs | bool)
-     else {'REQUESTS_CA_BUNDLE': '', 'CURL_CA_BUNDLE': ''} }}
+  {{ ({'REQUESTS_CA_BUNDLE': _vast_requests_ca_path} if _vast_requests_ca_path else {})
+     if (vast_storage_validate_certs | bool) else {'REQUESTS_CA_BUNDLE': '', 'CURL_CA_BUNDLE': ''} }}
 
 # API timeout (seconds) passed to the vastdata.vms modules via the vms: connection dict.
 vast_storage_api_timeout: 30

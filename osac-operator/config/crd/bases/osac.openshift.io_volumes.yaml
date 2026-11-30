@@ -227,6 +227,12 @@ spec:
                   phase last changed.
                 format: date-time
                 type: string
+              vastCreateBackendID:
+                description: |-
+                  VASTCreateBackendID pins an in-flight VAST CreateVolume to its selected
+                  backend until the vendor volume ID is saved. It is recovery state and
+                  carries no vendor volume ID or attach parameters.
+                type: string
               vendorContext:
                 additionalProperties:
                   type: string

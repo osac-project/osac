@@ -41,6 +41,7 @@
           username: "{{ _vast_vms_conn.username }}"
           password: "{{ _vast_vms_conn.password }}"
         validate_certs: "{{ _vast_vms_conn.validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (_vast_vms_conn.validate_certs | bool) else omit }}"
         timeout: "{{ _vast_vms_conn.timeout | int }}"
         status_code: [200, 201]
       register: _vast_qos_auth
@@ -53,6 +54,7 @@
         headers:
           Authorization: "Bearer {{ _vast_qos_auth.json.access }}"
         validate_certs: "{{ _vast_vms_conn.validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (_vast_vms_conn.validate_certs | bool) else omit }}"
         timeout: "{{ _vast_vms_conn.timeout | int }}"
         status_code: [200]
       loop: "{{ _vast_qos_tiers }}"
@@ -74,6 +76,7 @@
         headers:
           Authorization: "Bearer {{ _vast_qos_auth.json.access }}"
         validate_certs: "{{ _vast_vms_conn.validate_certs }}"
+        ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (_vast_vms_conn.validate_certs | bool) else omit }}"
         timeout: "{{ _vast_vms_conn.timeout | int }}"
         status_code: [200, 201]
       loop: "{{ _vast_qos_check_results.results }}"

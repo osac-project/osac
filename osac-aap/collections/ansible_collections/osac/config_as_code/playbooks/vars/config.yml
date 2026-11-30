@@ -30,6 +30,7 @@ osac_sa_name: "{{ lookup('env', 'AAP_OSAC_SERVICE_ACCOUNT', default='osac-sa') }
 aap_ee_image_pull: "{{ lookup('env', 'AAP_EE_IMAGE_PULL', default='always') }}"
 license_manifest_path: "{{ lookup('env', 'LICENSE_MANIFEST_PATH', default='/var/secrets/config-as-code-manifest/license.zip') }}"
 remote_cluster_kubeconfig_secret_name: "{{ lookup('env', 'REMOTE_CLUSTER_KUBECONFIG_SECRET_NAME', default='') }}"
+storage_ca_configmap: "{{ lookup('env', 'OSAC_STORAGE_CA_CONFIGMAP', default='') }}"
 remote_cluster_kubeconfig_secret_key: "{{ lookup('env', 'REMOTE_CLUSTER_KUBECONFIG_SECRET_KEY', default='kubeconfig') }}"
 osac_publish_templates_enabled: "{{ lookup('env', 'OSAC_PUBLISH_TEMPLATES_ENABLED', default='true') | bool }}"
 osac_import_agents_enabled: "{{ lookup('env', 'OSAC_IMPORT_AGENTS_ENABLED', default='false') | bool }}"

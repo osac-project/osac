@@ -36,13 +36,23 @@ to `true`. AAP passes the setting as `OSAC_STORAGE_VALIDATE_CERTS` through the
 `dev-full` installer passes the same value to the AWX job environment. The
 development profiles set it to `false` for lab endpoints.
 
-AAP workers mount the `ca-bundle` ConfigMap read-only at
-`/etc/ca-bundle/bundle.pem`. VAST HTTPS clients and the NetApp Trident backend
-configuration use that bundle. Replace any worker `VAST_VALIDATE_CERTS` or
+Storage and compute workers mount the `ca-bundle` ConfigMap when available.
+For private storage trust, set `aap.configAsCode.storageCaBundleConfigMap`
+to the ConfigMap name in the worker namespace. Match the infrastructure
+chart's `certs.caBundle.configMap` when using its trust-manager Bundle. The
+named ConfigMap and its `bundle.pem` key are required for those workers.
+Standalone AAP administrators can set `OSAC_STORAGE_CA_CONFIGMAP` in the
+config-as-code environment and must supply the ConfigMap in the worker namespace.
+
+VAST uses the mounted CA file when available and verifies against the
+execution environment's trusted roots otherwise. A dedicated NetApp backend
+requires a CA file to configure Trident verification. An execution environment
+with a separately mounted CA file can set `OSAC_STORAGE_CA_BUNDLE_PATH` for
+both providers. Replace any worker `VAST_VALIDATE_CERTS` or
 `NETAPP_VALIDATE_CERTS` entries with the Helm setting, or set
 `OSAC_STORAGE_VALIDATE_CERTS` directly in manually managed worker ConfigMaps.
-For private storage CAs, see the procedure for adding CA roots to the shared
-bundle. [Shared CA bundle procedure](../../docs/guides/installation/helm-deployment-guide.md#adding-ca-roots-to-the-shared-bundle-at-runtime)
+For private CA installation and NetApp rotation, use the shared bundle
+procedure. [Shared CA bundle procedure](../../docs/guides/installation/helm-deployment-guide.md#adding-ca-roots-to-the-shared-bundle-at-runtime)
 
 ## ConfigMap Variables
 

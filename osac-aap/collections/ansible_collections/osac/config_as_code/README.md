@@ -131,10 +131,12 @@ use this kubeconfig when it is configured; without it, they use the worker's
 default cluster context. ClusterOrder storage continues to use the per-job
 `admin_kubeconfig`.
 
-Both the storage and compute instance groups mount the shared `ca-bundle`
-ConfigMap at `/etc/ca-bundle` and use `bundle.pem` for VAST and NetApp
-management TLS. `OSAC_STORAGE_VALIDATE_CERTS` defaults to enabled. Set it to
-`false` only for development or test endpoints.
+Both the storage and compute instance groups mount the default `ca-bundle`
+ConfigMap at `/etc/ca-bundle` when it is available. Set
+`OSAC_STORAGE_CA_CONFIGMAP` in the config-as-code environment to require a
+particular ConfigMap and its `bundle.pem` key in the worker namespace.
+`OSAC_STORAGE_VALIDATE_CERTS` defaults to enabled. Set it to `false` only
+for development or test endpoints.
 
 ## Deploy a local AAP installation using CRC
 

@@ -127,6 +127,12 @@ type VolumeStatus struct {
 	// +kubebuilder:validation:Optional
 	VendorVolumeID string `json:"vendorVolumeID,omitempty"`
 
+	// VASTCreateBackendID pins an in-flight VAST CreateVolume to its selected
+	// backend until the vendor volume ID is saved. It is recovery state and
+	// carries no vendor volume ID or attach parameters.
+	// +kubebuilder:validation:Optional
+	VASTCreateBackendID string `json:"vastCreateBackendID,omitempty"`
+
 	// Provider identifies the registered VendorProvisioner implementation selected for this volume.
 	// Resolved during tier resolution at creation time.
 	// +kubebuilder:validation:Optional

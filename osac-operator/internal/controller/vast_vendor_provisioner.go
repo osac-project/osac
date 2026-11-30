@@ -147,7 +147,11 @@ func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
-	creds, err := p.readTenantCreds(ctx, req.Tenant, req.VendorContext[vendorContextBackendIDKey])
+	backendID := req.vastCreateBackendID
+	if backendID == "" {
+		backendID = req.VendorContext[vendorContextBackendIDKey]
+	}
+	creds, err := p.readTenantCreds(ctx, req.Tenant, backendID)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
@@ -183,6 +187,11 @@ func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	}
 	creds.applyVipPool(csiReq.Parameters)
 
+	if req.checkpointVASTCreate != nil {
+		if err := req.checkpointVASTCreate(creds.backendID); err != nil {
+			return VendorCreateVolumeResponse{}, err
+		}
+	}
 	resp, err := cli.CreateVolume(ctx, csiReq)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q: %w", req.Name, err)

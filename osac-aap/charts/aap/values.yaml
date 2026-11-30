@@ -38,6 +38,8 @@ configAsCode:
   projectGitBranch: ""
   remoteClusterKubeconfigSecretName: ""
   remoteClusterKubeconfigSecretKey: kubeconfig
+  # An empty name keeps the default ca-bundle mount optional.
+  storageCaBundleConfigMap: ""
   manifest:
     create: false
     data: {}

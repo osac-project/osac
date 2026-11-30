@@ -57,25 +57,26 @@ const (
 // authorization code flow, device flow, or resource owner password credentials flow to obtain and automatically renew
 // access tokens.
 type TokenSourceBuilder struct {
-	logger       *slog.Logger
-	store        auth.TokenStore
-	flow         Flow
-	listener     FlowListener
-	issuer       string
-	clientId     string
-	clientSecret string
-	username     string
-	password     string
-	scopes       []string
-	audience     string
-	insecure     bool
-	caPool       *trust.CertPool
-	interactive  bool
-	timeout      time.Duration
-	httpClient   *http.Client
-	openFunc     func(ctx context.Context, url string) error
-	pollInterval time.Duration
-	redirectUri  string
+	logger           *slog.Logger
+	store            auth.TokenStore
+	flow             Flow
+	listener         FlowListener
+	issuer           string
+	clientId         string
+	clientSecret     string
+	clientSecretFile string
+	username         string
+	password         string
+	scopes           []string
+	audience         string
+	insecure         bool
+	caPool           *trust.CertPool
+	interactive      bool
+	timeout          time.Duration
+	httpClient       *http.Client
+	openFunc         func(ctx context.Context, url string) error
+	pollInterval     time.Duration
+	redirectUri      string
 }
 
 type TokenSource struct {
@@ -86,6 +87,7 @@ type TokenSource struct {
 	issuer           string
 	clientId         string
 	clientSecret     string
+	clientSecretFile string
 	username         string
 	password         string
 	scopes           []string
@@ -182,9 +184,16 @@ func (b *TokenSourceBuilder) SetClientId(value string) *TokenSourceBuilder {
 	return b
 }
 
-// SetClientSecret sets the client secret. This is mandatory for client credentials flow and optional for other flows.
+// SetClientSecret sets an inline client secret. The client credentials flow requires this or a secret file.
 func (b *TokenSourceBuilder) SetClientSecret(value string) *TokenSourceBuilder {
 	b.clientSecret = value
+	return b
+}
+
+// SetClientSecretFile sets the path read for each client credentials grant.
+// It cannot be combined with SetClientSecret or used with other flows.
+func (b *TokenSourceBuilder) SetClientSecretFile(path string) *TokenSourceBuilder {
+	b.clientSecretFile = path
 	return b
 }
 
@@ -328,6 +337,7 @@ func (b *TokenSourceBuilder) Build() (result *TokenSource, err error) {
 		issuer:           b.issuer,
 		clientId:         b.clientId,
 		clientSecret:     b.clientSecret,
+		clientSecretFile: b.clientSecretFile,
 		username:         b.username,
 		password:         b.password,
 		scopes:           resolved.scopes,
@@ -362,12 +372,20 @@ type resolvedConfig struct {
 
 // validateFlowParameters validates per-flow parameter requirements.
 func (b *TokenSourceBuilder) validateFlowParameters() error {
+	if b.clientSecretFile != "" {
+		if b.clientSecret != "" {
+			return errors.New("inline client secret and client secret file are mutually exclusive")
+		}
+		if b.flow != CredentialsFlow {
+			return errors.New("client secret file is only supported for the client credentials flow")
+		}
+	}
 	switch b.flow {
 	case CredentialsFlow:
 		if b.clientId == "" {
 			return errors.New("client identifier is mandatory for the client credentials flow")
 		}
-		if b.clientSecret == "" {
+		if b.clientSecret == "" && b.clientSecretFile == "" {
 			return errors.New("client secret is mandatory for the client credentials flow")
 		}
 	case CodeFlow:
@@ -765,8 +783,7 @@ func (s *TokenSource) runFlow(ctx context.Context) (result *auth.Token, err erro
 // sendForm sends a request containing a set of fields and returns the response. The request should be a struct with
 // `url` tags that will be used to encode the request into a URL encoded form. If the response code is 200 it writes
 // the result into the given response, which should be a pointer to a struct that has JSON tags. If the response code
-// is not 200 then an error is returned. The error will be of type `endpointError` if the server returned a valid JSON
-// error response with at least the `error` field. Otherwise will be a generic error.
+// is not 200 then an error is returned. A decoded OAuth error response is returned as an endpointError.
 func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, result any) error {
 	values, err := query.Values(form)
 	if err != nil {
@@ -786,7 +803,7 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 	}
 	defer func() {
 		err := response.Body.Close()
-		if err != nil {
+		if err != nil && s.clientSecretFile == "" {
 			s.logger.ErrorContext(
 				ctx,
 				"Failed to close response body",
@@ -855,15 +872,22 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 func (s *TokenSource) sendTokenForm(ctx context.Context,
 	request tokenEndpointRequest) (response tokenEndpointResponse, err error) {
 	err = s.sendForm(ctx, s.tokenEndpoint, &request, &response)
-	if err != nil {
-		s.logger.ErrorContext(
-			ctx,
-			"Failed to send token form",
-			slog.String("endpoint", s.tokenEndpoint),
-			slog.Any("!request", request),
-			slog.Any("error", err),
-		)
+	if err == nil {
 		return
+	}
+	// Pass only safe fields to logging so disabling redaction never logs the form.
+	details := slog.Any("!request", map[string]any{
+		"endpoint":   s.tokenEndpoint,
+		"grant_type": request.GrantType,
+		"audience":   request.Audience,
+		"scopes":     request.Scope,
+		"client_id":  request.ClientId,
+	})
+	if s.clientSecretFile != "" {
+		// The credentials flow logs the error after scrubbing the secret.
+		s.logger.DebugContext(ctx, "Token form request details", details)
+	} else {
+		s.logger.ErrorContext(ctx, "Failed to send token form", details, slog.Any("error", err))
 	}
 	return
 }

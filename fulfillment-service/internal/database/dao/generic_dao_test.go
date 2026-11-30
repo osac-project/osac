@@ -95,7 +95,7 @@ var _ = Describe("Generic DAO", func() {
 		DeferCleanup(ctrl.Finish)
 
 		// Prepare the database pool:
-		db, err := databaseServer(ctx).NewInstance().Build()
+		db, err := server.NewInstance().Build()
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(db.Close)
 		pool, err := db.Pool(ctx)

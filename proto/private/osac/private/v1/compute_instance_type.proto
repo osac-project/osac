@@ -262,6 +262,9 @@ message ComputeInstanceStatus {
   // reasons.
   repeated ComputeInstanceCondition conditions = 2;
 
+  reserved 3;
+  reserved "internal_ip_address";
+
   // LastRestartedAt records when the last restart was initiated by the controller.
   //
   // This is set to `spec.restart_requested_at` when the controller processes a restart request.

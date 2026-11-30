@@ -1044,6 +1044,7 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	var responseObject O
 	if isDryRun(ctx) {
 		s.restoreStoredUpdateMetadata(currentObject, tmpObject)
+		dao.CanonicalizeSharedTenantSelectors(tmpObject.ProtoReflect())
 		responseObject = tmpObject
 	} else if !s.equivalentObjects(tmpObject, currentObject) {
 		updateResponse, err := s.dao.Update().

@@ -978,6 +978,49 @@ var _ = Describe("Private cluster versions server", func() {
 			})
 		})
 
+		DescribeTable("normalizes shared references consistently in dry-run and real updates", func(legacy bool) {
+			current := createCV("reference-preview", "4.18.0")
+			image := createAvailableDiskImage("reference-preview-image")
+			ref := privatev1.DiskImageReference_builder{Id: image.GetId()}.Build()
+			if legacy {
+				ref.SetShared(true)
+			} else {
+				ref.SetTenant(auth.SharedTenant)
+			}
+			request := privatev1.ClusterVersionsUpdateRequest_builder{
+				Object: privatev1.ClusterVersion_builder{
+					Id:   current.GetId(),
+					Spec: privatev1.ClusterVersionSpec_builder{DiskImage: ref}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.disk_image"}},
+			}.Build()
+			requestBefore := proto.Clone(request)
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			var changes int
+			Expect(tx.QueryRow(ctx, `select count(*) from changes`).Scan(&changes)).To(Succeed())
+
+			preview, err := server.Update(dryRunCtx(), request)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(preview.GetObject().GetMetadata().GetVersion()).To(Equal(current.GetMetadata().GetVersion()))
+			stored, err := server.Get(ctx, &privatev1.ClusterVersionsGetRequest{Id: current.GetId()})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(stored.GetObject(), current)).To(BeTrue())
+			var after int
+			Expect(tx.QueryRow(ctx, `select count(*) from changes`).Scan(&after)).To(Succeed())
+			Expect(after).To(Equal(changes))
+			Expect(proto.Equal(request, requestBefore)).To(BeTrue(), "normalization must not mutate the request")
+
+			updated, err := server.Update(ctx, request)
+			Expect(err).ToNot(HaveOccurred())
+			committedRef := updated.GetObject().GetSpec().GetDiskImage()
+			Expect(committedRef.GetTenant()).To(Equal(auth.SharedTenant))
+			Expect(committedRef.GetShared()).To(BeTrue())
+			Expect(updated.GetObject().GetMetadata().GetVersion()).To(Equal(current.GetMetadata().GetVersion() + 1))
+			Expect(proto.Equal(preview.GetObject().GetSpec().GetDiskImage(), committedRef)).To(BeTrue(),
+				"preview and real update must return the same canonical reference selectors")
+		}, Entry("explicit shared tenant", false), Entry("legacy shared selector", true))
+
 		Describe("Default swap", func() {
 			It("previews a dry-run default swap without changing either version", func() {
 				first, err := server.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{

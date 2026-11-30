@@ -114,17 +114,23 @@ files the tests read under `config/` and name them by their container paths.
 
 The suite image reference is
 `ghcr.io/osac-project/osac-conformance:<release>`, where `<release>` is the
-chart version installed on the target. The release pipeline does not build or
-publish this image yet, so verify the pull before you use it. If the pull
-fails, do not run a cached image: that release does not ship a suite image.
-Until the pipeline publishes it, use the local developer build in the
-[suite README](../../../tests/conformance/README.md).
+chart version installed on the target. The current release workflow does not
+build this image. Verify the pull before you use it; if it fails, do not run a
+cached image. Until the release publishes it, use the local developer build in
+the [suite README](../../../tests/conformance/README.md).
+
+Set the shared values once, then use either runtime:
 
 ```sh
 OSAC_RELEASE_VERSION="${OSAC_RELEASE_VERSION:?set this to the version you installed}"
 IMAGE=ghcr.io/osac-project/osac-conformance:$OSAC_RELEASE_VERSION
+```
+
+With Podman:
+
+```sh
 if ! podman pull "$IMAGE"; then
-  echo "no published conformance image for OSAC $OSAC_RELEASE_VERSION" >&2
+  echo "cannot pull $IMAGE; check the release tag and registry access" >&2
   exit 1
 fi
 digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
@@ -136,7 +142,7 @@ With Docker, resolve the digest from the repository digest instead:
 
 ```sh
 if ! docker pull "$IMAGE"; then
-  echo "no published conformance image for OSAC $OSAC_RELEASE_VERSION" >&2
+  echo "cannot pull $IMAGE; check the release tag and registry access" >&2
   exit 1
 fi
 reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
@@ -168,15 +174,25 @@ Write `config/conformance.yaml` as shown in
 umask 077
 SERVICE_ACCOUNT="osac-admin"   # replace with your service account
 NAMESPACE="osac"               # replace with the OSAC namespace
-cp target-hub.kubeconfig config/hub.kubeconfig
-chmod 600 config/hub.kubeconfig
+rm -f config/hub.kubeconfig
+if ! cp target-hub.kubeconfig config/hub.kubeconfig; then
+  echo "cannot copy target-hub.kubeconfig to config/hub.kubeconfig" >&2
+  exit 1
+fi
+if ! chmod 600 config/hub.kubeconfig; then
+  echo "cannot set permissions on config/hub.kubeconfig" >&2
+  exit 1
+fi
 if ! kubectl --kubeconfig config/hub.kubeconfig create token \
     "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/admin-token; then
   rm -f config/admin-token
   echo "cannot create the token from config/hub.kubeconfig" >&2
   exit 1
 fi
-chmod 600 config/admin-token
+if ! chmod 600 config/admin-token; then
+  echo "cannot set permissions on config/admin-token" >&2
+  exit 1
+fi
 ```
 
 Use a kubeconfig for the target hub only, not your full kubeconfig with

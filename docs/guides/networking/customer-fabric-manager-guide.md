@@ -83,7 +83,7 @@ Read part 1 first. It explains how OSAC uses your manager. Then follow parts 2 t
 3. **All tasks built.** The 16 VMaaS task files exist, plus the physical worker path and both CaaS ingress files if the deployment enables CaaS ([3. Build your manager](#3-build-your-manager)).
 4. **All tasks tested.** Every task passes without OSAC ([4. Test your tasks](#4-test-your-tasks)).
 5. **Handed over.** The Cloud Infrastructure Admin has what the install needs ([5. Hand over your manager](#5-hand-over-your-manager)).
-6. **Live.** Your manager passes the conformance suite in an OSAC lab and you go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
+6. **Live.** Your manager passes the lab data-path checks and, when the release ships your service profile, the conformance suite. Then you go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
 
 Part 7 is for running the manager.
 
@@ -349,7 +349,7 @@ You build and test without OSAC. You hand your manager over before OSAC is insta
 - **While you build.** Write and test the tasks ([3. Build your manager](#3-build-your-manager), [4. Test your tasks](#4-test-your-tasks)) and your manager design.
 - **Before the OSAC install.** Agree on the shared values with the Cloud Infrastructure Admin, and prepare your fabric. Hand over your image, settings, secrets, and registration manifest ([5. Hand over your manager](#5-hand-over-your-manager)).
 - **During the install.** The Cloud Infrastructure Admin installs OSAC with your manager, following the [OSAC installation guide](../installation/customer-install-guide.md#44-installing-with-provider-networking).
-- **After the install.** Run the conformance suite, then go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
+- **After the install.** Repeat the lab data-path checks and, when the release ships your service profile, run the conformance suite. Then go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
 
 The shared values are fixed once OSAC is installed ([Shared values](#agree-on-the-shared-values-and-prepare-your-fabric)). Choose them with care, and size the VNI range with headroom. The Acme tasks read that range as `ACME_FABRIC_VNI_RANGE`, so agree on it now, unless your fabric allocates VNIs itself.
 
@@ -1485,7 +1485,9 @@ mean every test passed. It does not replace the end-to-end lab verification
 below.
 
 After a fix, build a new image, have the Cloud Infrastructure Admin roll it
-out (`aap.configAsCode.eeImage`), and rerun the suite.
+out (`aap.configAsCode.eeImage`), repeat the applicable
+[data-path checks](#verify-the-data-path), and rerun the conformance suite
+when the release ships your service profile.
 
 ### Verify the data path
 

@@ -104,19 +104,21 @@ Build from the repository root:
 podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
 ```
 
-Then run from the prepared run directory, which holds `config/`. Mount an
-empty per-run results directory, not the parent `results/` directory:
+Then run from the prepared run directory, which holds `config/`. Use a fresh
+per-run results directory each time, not the parent `results/` directory:
 
 ```sh
-mkdir -p results/local-run
+mkdir -p results
+run_dir=$(mktemp -d results/run-XXXXXX)
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -v "$PWD/config:/config:ro,Z" \
-  -v "$PWD/results/local-run:/results:Z" \
+  -v "$PWD/$run_dir:/results:Z" \
   osac-conformance:dev run
 ```
 
-Mounting the parent `results/` directory makes the suite see that directory's
-contents as a non-empty results directory, and it exits `2` without a report.
+Mounting the parent `results/` directory, or reusing a previous per-run
+directory, makes the suite see a non-empty results directory and exit `2`
+without a report.
 A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
 

@@ -1,0 +1,152 @@
+"""Agreement between the configured, installed, and suite image releases."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import gzip
+import json
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from tests.conformance.config import Config
+from tests.conformance.errors import ConfigError
+from tests.e2e.core.runner import run
+
+UMBRELLA_CHART_NAME = "osac"
+SUITE_IMAGE_RELEASE_ENV = "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE"
+SUITE_IMAGE_RELEASE_LABEL = "org.osac.conformance.release"
+
+_HELM_SELECTOR = "owner=helm,status=deployed"
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable[..., str] = run) -> str:
+    """The deployed OSAC umbrella chart version in the target namespace."""
+    try:
+        output = run_command(
+            "kubectl",
+            "--kubeconfig",
+            str(kubeconfig),
+            "get",
+            "secrets",
+            "-n",
+            namespace,
+            "-l",
+            _HELM_SELECTOR,
+            "-o",
+            "json",
+            timeout=60,
+        )
+    except Exception as exc:
+        raise ConfigError([f"cannot read the OSAC release installed in namespace {namespace!r}: {exc}"]) from None
+    releases = sorted(_umbrella_releases(output, namespace))
+    if not releases:
+        raise ConfigError(
+            [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}"]
+        )
+    if len(releases) > 1:
+        listed = ", ".join(f"helm release {name!r} (chart {version!r})" for version, name in releases)
+        raise ConfigError(
+            [
+                f"more than one deployed Helm release for chart {UMBRELLA_CHART_NAME!r} "
+                f"found in namespace {namespace!r}: {listed}"
+            ]
+        )
+    return releases[0][0]
+
+
+def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] = run) -> None:
+    """Raise ConfigError unless the configured, installed, and image releases agree."""
+    installed = installed_release(config.target_kubeconfig, config.target_namespace, run_command=run_command)
+    checks: list[str] = []
+    if config.osac_release != installed:
+        checks.append(
+            f"osacRelease {config.osac_release!r} does not match the OSAC release installed "
+            f"in namespace {config.target_namespace!r}: {installed!r}"
+        )
+    if not suite_image_release:
+        checks.append(
+            f"osacRelease {config.osac_release!r} cannot be compared: the suite image release is unknown; "
+            f"set {SUITE_IMAGE_RELEASE_ENV} or label the image {SUITE_IMAGE_RELEASE_LABEL}"
+        )
+    elif config.osac_release != suite_image_release:
+        checks.append(
+            f"osacRelease {config.osac_release!r} does not match the suite image release {suite_image_release!r}"
+        )
+    if checks:
+        raise ConfigError(checks)
+
+
+def _umbrella_releases(output: str, namespace: str) -> list[tuple[str, str]]:
+    try:
+        data = json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise ConfigError([f"cannot read the Helm releases in namespace {namespace!r}: {exc}"]) from None
+    items = data.get("items") if isinstance(data, Mapping) else None
+    if not isinstance(items, list):
+        raise ConfigError([f"cannot read the Helm releases in namespace {namespace!r}: no items list"])
+    releases: list[tuple[str, str]] = []
+    for item in items:
+        secret_data = item.get("data") if isinstance(item, Mapping) else None
+        entry = secret_data.get("release") if isinstance(secret_data, Mapping) else None
+        if not isinstance(entry, str) or not entry:
+            continue
+        try:
+            identity = _release_identity(entry, item)
+        except ValueError as exc:
+            raise ConfigError([f"cannot decode the deployed Helm release in namespace {namespace!r}: {exc}"]) from None
+        if identity is None:
+            continue
+        chart, version, release = identity
+        if chart == UMBRELLA_CHART_NAME:
+            releases.append((version, release))
+    return releases
+
+
+def _release_identity(encoded: str, item: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    document = _release_document(encoded)
+    chart = document.get("chart")
+    metadata = chart.get("metadata") if isinstance(chart, Mapping) else None
+    if not isinstance(metadata, Mapping):
+        return None
+    name = metadata.get("name")
+    version = metadata.get("version")
+    if not isinstance(name, str) or not isinstance(version, str) or not version:
+        return None
+    release = document.get("name")
+    if not isinstance(release, str) or not release:
+        release = _secret_release_name(item)
+    return name, version, release
+
+
+def _secret_release_name(item: Mapping[str, Any]) -> str:
+    metadata = item.get("metadata")
+    name = metadata.get("name") if isinstance(metadata, Mapping) else None
+    # A Helm release secret is named ``sh.helm.release.v1.<release>.v<revision>``.
+    if isinstance(name, str) and name.startswith("sh.helm.release.v1."):
+        return name.removeprefix("sh.helm.release.v1.").rsplit(".v", 1)[0]
+    return ""
+
+
+def _release_document(encoded: str) -> Mapping[str, Any]:
+    # Helm stores base64(gzip(json)); kubectl renders Secret data base64-encoded
+    # again, so accept one or two layers and stop as soon as the payload is gzip.
+    try:
+        raw = encoded.encode()
+        for _ in range(2):
+            try:
+                raw = base64.b64decode(raw, validate=True)
+            except (binascii.Error, ValueError):
+                break
+            if raw.startswith(_GZIP_MAGIC):
+                break
+        if raw.startswith(_GZIP_MAGIC):
+            raw = gzip.decompress(raw)
+        document = json.loads(raw)
+    except (binascii.Error, gzip.BadGzipFile, json.JSONDecodeError, OSError, ValueError) as exc:
+        raise ValueError(str(exc)) from None
+    if not isinstance(document, Mapping):
+        raise ValueError("the release is not a mapping")
+    return document

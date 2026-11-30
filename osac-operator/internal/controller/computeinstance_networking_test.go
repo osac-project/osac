@@ -834,6 +834,26 @@ var _ = Describe("ComputeInstance VMaaS networking", func() {
 			g.Expect(ci.Status.ComputeNetworkAttachmentStatuses).To(BeEmpty())
 			g.Expect(condition(ci, osacv1alpha1.ComputeInstanceConditionReady).Status).To(Equal(metav1.ConditionTrue))
 		})
+
+		By("reporting a MAC configured on the VM, but not a stale runtime address, without a VMI")
+		vm := &kubevirtv1.VirtualMachine{}
+		Expect(k8sClient.Get(ctx, f.key, vm)).To(Succeed())
+		vm.Spec.Template = &kubevirtv1.VirtualMachineInstanceTemplateSpec{
+			Spec: kubevirtv1.VirtualMachineInstanceSpec{Domain: kubevirtv1.DomainSpec{
+				Devices: kubevirtv1.Devices{Interfaces: []kubevirtv1.Interface{
+					{Name: "other", MacAddress: "02:00:00:00:00:01"},
+					{Name: "default", MacAddress: "02:AA:00:00:00:04"},
+				}},
+			}},
+		}
+		Expect(k8sClient.Update(ctx, vm)).To(Succeed())
+		vmi := &kubevirtv1.VirtualMachineInstance{ObjectMeta: metav1.ObjectMeta{Name: f.key.Name, Namespace: ns}}
+		Expect(k8sClient.Delete(ctx, vmi)).To(Succeed())
+		reconcileUntil(f, func(g Gomega, ci *osacv1alpha1.ComputeInstance) {
+			g.Expect(ci.Status.Interfaces).To(ConsistOf(osacv1alpha1.ComputeInstanceInterfaceStatus{
+				Name: "default", MACAddress: "02:aa:00:00:00:04",
+			}))
+		})
 	})
 
 	It("deprovisions in the Tenant namespace with provider networking disabled", func() {

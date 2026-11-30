@@ -1201,8 +1201,9 @@ type ComputeInstanceStatus_builder struct {
 	// Latest provisioning failure retained while a retry is pending or running, or after a terminal failure.
 	// The system removes this field when provisioning succeeds, is cancelled for deletion, or starts for a new configuration.
 	LastProvisioningFailure *ComputeInstanceProvisioningFailure
-	// Observed addresses on the running VM's OSAC-managed interfaces.
-	// A MAC can be reported before IP discovery. The list is empty during deletion.
+	// Addresses on the VM's OSAC-managed interfaces. A MAC can be reported before IP discovery.
+	// Without a running VMI, only MACs configured in the VM template are reported.
+	// The list is empty during deletion.
 	Interfaces []*ComputeInstanceInterfaceStatus
 }
 
@@ -1224,7 +1225,7 @@ func (b0 ComputeInstanceStatus_builder) Build() *ComputeInstanceStatus {
 	return m0
 }
 
-// Observed addresses for one guest-facing VM interface.
+// Addresses for one guest-facing VM interface.
 type ComputeInstanceInterfaceStatus struct {
 	state                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Name       string                 `protobuf:"bytes,1,opt,name=name,proto3"`
@@ -1299,7 +1300,7 @@ type ComputeInstanceInterfaceStatus_builder struct {
 	Name string
 	// IPv4 address accepted by the ComputeInstance controller, if known.
 	IpAddress string
-	// Canonical guest-facing MAC reported by the VMI, if known.
+	// Canonical guest-facing MAC reported by the VMI or configured in the VM template, if known.
 	MacAddress string
 }
 

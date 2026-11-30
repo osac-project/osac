@@ -379,7 +379,8 @@ type ComputeInstanceStatus struct {
 	// +kubebuilder:validation:Optional
 	ComputeNetworkAttachmentStatuses []ComputeNetworkAttachmentStatus `json:"computeNetworkAttachmentStatuses,omitempty"`
 
-	// Interfaces reports the running VMI's OSAC-managed interfaces, independent of attachment readiness.
+	// Interfaces reports addresses of OSAC-managed interfaces, independent of attachment readiness.
+	// Without a running VMI, only MACs configured in the VM template are reported.
 	// +kubebuilder:validation:Optional
 	Interfaces []ComputeInstanceInterfaceStatus `json:"interfaces,omitempty"`
 
@@ -389,7 +390,7 @@ type ComputeInstanceStatus struct {
 	ExternalIPAddress string `json:"externalIPAddress,omitempty"`
 }
 
-// ComputeInstanceInterfaceStatus reports addresses observed on one guest-facing VMI interface.
+// ComputeInstanceInterfaceStatus reports addresses of one guest-facing VM interface.
 type ComputeInstanceInterfaceStatus struct {
 	// Name is the interface name from the VMI network definition.
 	Name string `json:"name"`
@@ -398,7 +399,7 @@ type ComputeInstanceInterfaceStatus struct {
 	// +kubebuilder:validation:Optional
 	IPAddress string `json:"ipAddress,omitempty"`
 
-	// MACAddress is the canonical guest-facing MAC reported by the VMI, if known.
+	// MACAddress is the canonical guest-facing MAC reported by the VMI or configured in the VM template.
 	// +kubebuilder:validation:Optional
 	MACAddress string `json:"macAddress,omitempty"`
 }

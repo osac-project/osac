@@ -294,12 +294,13 @@ message ComputeInstanceStatus {
   // The system removes this field when provisioning succeeds, is cancelled for deletion, or starts for a new configuration.
   optional ComputeInstanceProvisioningFailure last_provisioning_failure = 13;
 
-  // Observed addresses on the running VM's OSAC-managed interfaces.
-  // A MAC can be reported before IP discovery. The list is empty during deletion.
+  // Addresses on the VM's OSAC-managed interfaces. A MAC can be reported before IP discovery.
+  // Without a running VMI, only MACs configured in the VM template are reported.
+  // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
 }
 
-// Observed addresses for one guest-facing VM interface.
+// Addresses for one guest-facing VM interface.
 message ComputeInstanceInterfaceStatus {
   // Interface name from the VMI network definition.
   string name = 1;
@@ -307,7 +308,7 @@ message ComputeInstanceInterfaceStatus {
   // IPv4 address accepted by the ComputeInstance controller, if known.
   string ip_address = 2;
 
-  // Canonical guest-facing MAC reported by the VMI, if known.
+  // Canonical guest-facing MAC reported by the VMI or configured in the VM template, if known.
   string mac_address = 3;
 }
 

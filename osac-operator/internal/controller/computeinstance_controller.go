@@ -877,7 +877,11 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 	failed := na != nil && networkAttachmentFailed(na)
 	if vmi == nil {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		instance.Status.Interfaces = nil
+		name := vmNetworkDefault
+		if enabled {
+			name = vmNetworkTenant
+		}
+		instance.Status.Interfaces = configuredVMInterfaces(kv, name)
 		if enabled && !failed {
 			r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonVMNotRunning, "the VM is not running")
 		}
@@ -1029,6 +1033,22 @@ func (r *ComputeInstanceReconciler) subnetOverlayCIDRs(ctx context.Context, subn
 	return list.Items[0].Status.IPAM.OverlayIPv4CIDRs, nil
 }
 
+// configuredVMInterfaces reports a MAC explicitly present in the VM template when
+// there is no running VMI. A previous VMI's dynamically assigned MAC is not authoritative.
+func configuredVMInterfaces(vm *kubevirtv1.VirtualMachine, name string) []v1alpha1.ComputeInstanceInterfaceStatus {
+	if vm == nil || vm.Spec.Template == nil || !vm.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	for _, iface := range vm.Spec.Template.Spec.Domain.Devices.Interfaces {
+		if iface.Name == name {
+			if mac := canonicalInterfaceMAC(iface.MacAddress); mac != "" {
+				return []v1alpha1.ComputeInstanceInterfaceStatus{{Name: name, MACAddress: mac}}
+			}
+		}
+	}
+	return nil
+}
+
 // observedVMIInterfaces reports the OSAC-managed interface, excluding guest-only interfaces.
 // Pair the accepted IP with the MAC from the same status entry. Before an IP is accepted,
 // a MAC alone is still useful to consumers.
@@ -1040,15 +1060,22 @@ func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, name, ip stri
 		if iface.Name != name || (ip != "" && iface.IP != ip && !slices.Contains(iface.IPs, ip)) {
 			continue
 		}
-		status := v1alpha1.ComputeInstanceInterfaceStatus{Name: name, IPAddress: ip}
-		if mac, err := net.ParseMAC(iface.MAC); err == nil && len(mac) == 6 {
-			status.MACAddress = mac.String()
+		status := v1alpha1.ComputeInstanceInterfaceStatus{
+			Name: name, IPAddress: ip, MACAddress: canonicalInterfaceMAC(iface.MAC),
 		}
 		if status.IPAddress != "" || status.MACAddress != "" {
 			return []v1alpha1.ComputeInstanceInterfaceStatus{status}
 		}
 	}
 	return nil
+}
+
+func canonicalInterfaceMAC(value string) string {
+	mac, err := net.ParseMAC(value)
+	if err != nil || len(mac) != 6 {
+		return ""
+	}
+	return mac.String()
 }
 
 // firstIPv4OfInterface returns the first canonical IPv4 address of the VMI

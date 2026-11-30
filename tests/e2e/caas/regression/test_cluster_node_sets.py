@@ -200,8 +200,10 @@ def test_cluster_create_with_two_node_sets(
                 timeouts=upgrade_timeouts,
                 on_poll=on_poll,
             )
-            upgrade.wait_for_final_hypershift(
-                grpc=grpc, k8s=k8s_hub_client, refs=refs, target=target_release, target_image=target["image"]
+            upgrade.assert_final_hypershift(
+                current=upgrade.snapshot(grpc=grpc, k8s=k8s_hub_client, refs=refs),
+                target=target_release,
+                target_image=target["image"],
             )
             logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - accepted_at))
         capture_snapshot(request.config, request.node.nodeid)

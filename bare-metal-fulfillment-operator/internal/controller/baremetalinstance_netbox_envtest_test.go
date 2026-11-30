@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ import (
 	metal3api "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+	gowiremock "github.com/wiremock/go-wiremock"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -259,6 +261,67 @@ var _ = Describe("BareMetalInstance NetBox Integration", func() {
 			Expect(bmi.Spec.HostClass).To(Equal(metal3HostClass))
 			Expect(bmi.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
 			Expect(bmi.IsStatusConditionTrue(v1alpha1.HostConditionAllocated)).To(BeTrue())
+		})
+
+		It("records the MAC of a requested interface from the second NetBox page", func() {
+			const (
+				deviceID = 42
+				path     = "/api/dcim/interfaces/"
+				port     = "data-0"
+				mac      = "52:54:00:16:04:83"
+			)
+			configure(netboxmock.Device{ID: deviceID, Status: "staged", CustomFields: netboxDeviceFields(16)})
+
+			// Serve one interface per page so the BMI's requested port is only on page two.
+			pages := []struct {
+				result map[string]any
+				next   any
+			}{
+				{
+					result: netboxmock.InterfacePayload(501, deviceID, "management", ""),
+					next:   fmt.Sprintf("%s%s?device_id=%d&limit=100&offset=1", server.URL, path, deviceID),
+				},
+				{result: netboxmock.InterfacePayload(502, deviceID, port, mac)},
+			}
+			for offset, page := range pages {
+				stub := gowiremock.Get(gowiremock.URLPathEqualTo(path)).AtPriority(1).
+					WithHeader("Authorization", gowiremock.EqualTo("Bearer "+testNetBoxToken)).
+					WithQueryParam("device_id", gowiremock.EqualTo(strconv.Itoa(deviceID))).
+					WithQueryParam("offset", gowiremock.EqualTo(strconv.Itoa(offset))).
+					WillReturnResponse(gowiremock.OK().WithHeader("Content-Type", "application/json").
+						WithJSONBody(map[string]any{
+							"count": len(pages), "next": page.next, "previous": nil, "results": []any{page.result},
+						}))
+				data, err := json.Marshal(stub)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = admin(ctx, http.MethodPost, "/__admin/mappings", data)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			reconciler := newNetBoxReconciler(server, newNetBoxCredentialsReader(deviceID))
+			reconciler.NetworkingEnabled = true
+			Expect(k8sClient.Create(ctx, &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: bmiName, Namespace: netboxTestNS,
+					Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": bmiName},
+				},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					Selector:   v1alpha1.HostSelectorSpec{HostSelector: selector},
+					TemplateID: shared.OsacNoopTemplate,
+					NetworkAttachments: []v1alpha1.BareMetalNetworkAttachment{
+						{SubnetRef: "subnet-netbox", Interface: port, Primary: true},
+					},
+				},
+			})).To(Succeed())
+			driveToAllocatedIn(reconciler, netboxTestNS, bmiName, hostname)
+
+			requests := requestsFor(http.MethodGet, path)
+			Expect(requests).To(HaveLen(2))
+			Expect(requests[0].Query.Get("offset")).To(Equal("0"))
+			Expect(requests[1].Query.Get("offset")).To(Equal("1"))
+			statuses := getBMIInNS(netboxTestNS, bmiName).Status.NetworkAttachmentStatuses
+			Expect(statuses).To(HaveLen(1))
+			Expect(statuses[0].MACAddress).To(Equal(mac))
 		})
 
 		It("releases the NetBox claim when the BareMetalInstance is deleted (TC-INT-002)", func() {

@@ -70,3 +70,27 @@ func DevicePayload(id int, name, status string, customFields map[string]any) map
 		"inventory_item_count":      0,
 	}
 }
+
+// InterfacePayload returns the dcim.interface response shape required by the SDK.
+//
+//nolint:goconst // Keep the JSON keys visible in the wire fixture.
+func InterfacePayload(id, deviceID int, name, primaryMAC string) map[string]any {
+	var primary any
+	if primaryMAC != "" {
+		primary = map[string]any{
+			"id": 701, "url": "/api/dcim/mac-addresses/701/", "display": primaryMAC, "mac_address": primaryMAC,
+		}
+	}
+	return map[string]any{
+		"id": id, "url": "/api/dcim/interfaces/" + strconv.Itoa(id) + "/", "display": name,
+		"device": map[string]any{
+			"id":      deviceID,
+			"url":     "/api/dcim/devices/" + strconv.Itoa(deviceID) + "/",
+			"display": "host-" + strconv.Itoa(deviceID),
+		},
+		"name": name, "type": map[string]any{"value": "1000base-t", "label": "1000BASE-T (1GE)"},
+		"link_peers": []any{}, "connected_endpoints_reachable": false,
+		"count_ipaddresses": 0, "count_fhrp_groups": 0, "_occupied": false,
+		"primary_mac_address": primary,
+	}
+}

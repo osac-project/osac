@@ -241,7 +241,7 @@ func (f *Fixture) RequestsFor(ctx context.Context, method, path string) ([]Reque
 		return nil, fmt.Errorf("decode WireMock request journal: %w", err)
 	}
 	slices.Reverse(journal.Requests) // WireMock returns the newest request first.
-	var requests []Request
+	requests := make([]Request, 0, len(journal.Requests))
 	for _, event := range journal.Requests {
 		if !event.WasMatched || event.Request.Method != method {
 			continue

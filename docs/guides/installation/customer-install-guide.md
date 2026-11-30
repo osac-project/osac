@@ -2847,20 +2847,26 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     `READY` means the managers accepted the configuration, not that traffic
     flows, and the install preflight checks no networking. See
     [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
-    for what step 15's report proves. With provider networking enabled, prove
-    the data path with test VMs: traffic between two VMs, a VM reaching its
-    gateway, NAT egress through a NATGateway, and ingress through an attached
-    ExternalIP. When standard CaaS is enabled, also create a cluster and
-    confirm its ingress reservation is stable across retries and is released
-    when the cluster is deleted, including a repeated release.
+    for what step 15's report proves. With provider networking and VMaaS
+    enabled, prove the data path with test VMs: traffic between two VMs, a VM
+    reaching its gateway, NAT egress through a NATGateway, ingress through an
+    attached ExternalIP, and recovery of a create that stayed PENDING while
+    the backend was unreachable. If your fabric enforces SecurityGroups, also
+    verify that a rule allows traffic, its absence denies it, and a rule
+    update takes effect. When standard CaaS is enabled, also create a cluster
+    and confirm its ingress reservation is stable across retries and is
+    released when the cluster is deleted, including a repeated release. When
+    VMaaS is disabled, the VM checks do not apply: for a CaaS-only
+    installation, verify the cluster checks above and confirm the cluster's
+    API and `*.apps` endpoints answer and pod egress uses the NATGateway.
 
 14. Run a service smoke test, as described in the Verification section of the
     workflow in [Section 6](#6-installation-workflows-by-service) for your
     service.
 
-15. Run the conformance suite when the release ships tests for your service.
-    Run the release's suite against this installation and read its report and
-    named checks, as described in
+15. When the release ships tests for your service, run the conformance suite
+    against this installation and read its report and named checks, as
+    described in
     [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
     If the selected profiles have no tests, the suite exits `2` and writes no
     report; that is not a pass. A `conformant` report does not replace the
@@ -3177,7 +3183,9 @@ reconciles the `ConfigMap` from those values.
   for the suite's current coverage. This release does not ship those profile
   tests, so that report is not available yet; the lab checks in step 13 of
   [Section 7](#7-verifying-the-installation) are readiness checks, not support
-  evidence. The report is self-reported, and OSAC does not enforce this.
+  evidence. For a CaaS-only installation, step 13 covers the cluster checks
+  instead of the VM checks. The report is self-reported, and OSAC does not
+  enforce this.
 
 ### 9.2 Evaluation only
 

@@ -175,8 +175,10 @@ umask 077
 SERVICE_ACCOUNT="osac-admin"   # replace with your service account
 NAMESPACE="osac"               # replace with the OSAC namespace
 rm -f config/hub.kubeconfig
-if ! cp target-hub.kubeconfig config/hub.kubeconfig; then
-  echo "cannot copy target-hub.kubeconfig to config/hub.kubeconfig" >&2
+if ! kubectl --kubeconfig target-hub.kubeconfig config view \
+    --flatten --minify --raw > config/hub.kubeconfig; then
+  rm -f config/hub.kubeconfig
+  echo "cannot flatten target-hub.kubeconfig into config/hub.kubeconfig" >&2
   exit 1
 fi
 if ! chmod 600 config/hub.kubeconfig; then
@@ -195,11 +197,17 @@ if ! chmod 600 config/admin-token; then
 fi
 ```
 
-Use a kubeconfig for the target hub only, not your full kubeconfig with
-unrelated clusters. Use a dedicated service account with the least access the
-suite needs. Create a token long enough for a full run. Deleting the token
-file does not revoke the token: it stays valid until it expires, so revoke it
-from the cluster when the run ends if your policy requires that.
+Stage a self-contained kubeconfig for the target hub only, not your full
+kubeconfig with unrelated clusters. `--flatten` embeds the referenced
+certificate data, so the file still works after it moves into `config/` and
+inside the suite container. Use static credentials (a token or client
+certificate), or an exec plugin whose binary is present in the suite image; a
+host-only exec plugin cannot authenticate in the container.
+
+Use a dedicated service account with the least access the suite needs. Create
+a token long enough for a full run. Deleting the token file does not revoke
+the token: it stays valid until it expires, so revoke it from the cluster when
+the run ends if your policy requires that.
 
 ### Run the container
 
@@ -220,15 +228,15 @@ With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and prepare
 both mounts for UID 1001 first:
 
 ```sh
-chown -R 1001:0 config results/2026-11-29-full
-chmod 600 config/hub.kubeconfig config/admin-token
+sudo chown -R 1001:0 config results/2026-11-29-full
+sudo chmod 600 config/hub.kubeconfig config/admin-token
 ```
 
 With Docker, prepare both mounts for UID 1001 first, then run:
 
 ```sh
-chown -R 1001:0 config results/2026-11-29-full
-chmod 600 config/hub.kubeconfig config/admin-token
+sudo chown -R 1001:0 config results/2026-11-29-full
+sudo chmod 600 config/hub.kubeconfig config/admin-token
 docker run --rm --user 1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -v "$PWD/config:/config:ro" \

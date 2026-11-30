@@ -1498,9 +1498,16 @@ go-live, verify end to end in the lab:
 - a VM reaches an outside address through a NATGateway;
 - an ExternalIP attached to a VM accepts ingress from outside the tenant
   networks;
-- a SecurityGroup rule allows traffic, its absence denies it, and a rule
-  update takes effect;
-- deleting every resource leaves nothing in your backend for its API ID;
+- if your fabric enforces SecurityGroups, a rule allows traffic, its absence
+  denies it, a rule update takes effect, and traffic that crosses your
+  switches is enforced. If your manager has documented SecurityGroup no-ops,
+  skip this check;
+- the VirtualNetwork and Subnet exist on your fabric with route targets
+  `0:<VNI>`, and a second Subnet's `l2_vni` is routed in the IP-VRF;
+- deleting every resource leaves no live object in your backend for its API
+  ID; a tombstone that rejects late writes may remain;
+- with your backend unreachable, a create stays PENDING with your message and
+  the next retry time, and becomes READY once the backend is back;
 - when standard CaaS is enabled, a cluster's ingress reservation is stable
   across retries and is released on delete, including a repeated release.
 
@@ -1572,8 +1579,9 @@ go-live, verify end to end in the lab:
 - [ ] Image, settings, secrets, and registration manifest handed over.
 - [ ] OSAC installed with your manager.
 - [ ] End-to-end lab verification passed: VM-to-VM and gateway reachability,
-      NAT egress, ExternalIP ingress, SecurityGroup allow/deny, deletes leave
-      nothing in your backend, and, when CaaS is enabled, cluster ingress
+      NAT egress, ExternalIP ingress, fabric route targets and second-Subnet
+      routing, retry recovery, clean deletes, SecurityGroup allow/deny when
+      your manager enforces them, and, when CaaS is enabled, cluster ingress
       reservation and release.
 - [ ] When this release ships the service profile your lab uses, a
       `conformant` report that covers it is attached to your manager design.

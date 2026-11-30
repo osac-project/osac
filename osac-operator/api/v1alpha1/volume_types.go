@@ -238,6 +238,12 @@ type VolumeStatus struct {
 	// ProvisionedSizeGiB is the capacity last committed on the vendor array.
 	// +kubebuilder:validation:Optional
 	ProvisionedSizeGiB int64 `json:"provisionedSizeGiB,omitempty"`
+
+	// VMNamespace is the workload namespace recorded before creating storage
+	// for a ComputeInstance-owned volume.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	VMNamespace string `json:"vmNamespace,omitempty"`
 }
 
 // +kubebuilder:object:root=true

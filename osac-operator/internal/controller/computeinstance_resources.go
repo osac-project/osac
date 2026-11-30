@@ -54,6 +54,29 @@ func (r *ComputeInstanceReconciler) getTenant(ctx context.Context, instance *v1a
 	return tenant, nil
 }
 
+func tenantVMNamespace(tenant *v1alpha1.Tenant) string {
+	if tenant.Status.Namespace != "" {
+		return tenant.Status.Namespace
+	}
+	return tenant.Name
+}
+
+func getComputeInstanceNetworkAttachment(ctx context.Context, reader client.Reader, namespace, id string) (*v1alpha1.NetworkAttachment, error) {
+	key := client.ObjectKey{
+		Namespace: namespace,
+		Name:      v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, ""),
+	}
+	attachment := &v1alpha1.NetworkAttachment{}
+	return attachment, reader.Get(ctx, key, attachment)
+}
+
+func vmAttachmentNamespace(attachment *v1alpha1.NetworkAttachment) string {
+	if attachment.Status.VMAttachment == nil {
+		return ""
+	}
+	return attachment.Status.VMAttachment.Namespace
+}
+
 func labelSelectorFromComputeInstanceInstance(instance *v1alpha1.ComputeInstance) client.MatchingLabels {
 	return client.MatchingLabels{
 		osacComputeInstanceNameLabel: instance.GetName(),

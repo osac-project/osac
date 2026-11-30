@@ -41,13 +41,6 @@ import (
 
 var _ = Describe("VM disk RBAC", func() {
 	It("allows DataVolume and StorageClass management and read-only PVC access", func() {
-		crdOptions := envtest.CRDInstallOptions{
-			Paths: []string{filepath.Join("..", "..", "test", "integration", "testdata", "datavolumes.yaml")},
-		}
-		_, err := envtest.InstallCRDs(cfg, crdOptions)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { Expect(envtest.UninstallCRDs(cfg, crdOptions)).To(Succeed()) })
-
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		role := &rbacv1.ClusterRole{}

@@ -485,12 +485,9 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		if err != nil || wait {
 			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, err
 		}
-		vmNamespace = na.Status.VMAttachment.Namespace
+		vmNamespace = vmAttachmentNamespace(na)
 	} else {
-		vmNamespace = tenant.Status.Namespace
-		if vmNamespace == "" {
-			vmNamespace = tenant.GetName()
-		}
+		vmNamespace = tenantVMNamespace(tenant)
 		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionNetworkReady, metav1.ConditionTrue,
 			networktask.MessageNetworkingDisabled, v1alpha1.ReasonProvisioningDisabled)
 	}
@@ -744,10 +741,9 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		return nil, true, nil
 	}
 
-	name := v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")
-	na := &v1alpha1.NetworkAttachment{}
-	err := r.Get(ctx, client.ObjectKey{Namespace: r.NetworkingNamespace, Name: name}, na)
+	na, err := getComputeInstanceNetworkAttachment(ctx, r.Client, r.NetworkingNamespace, id)
 	if apierrors.IsNotFound(err) {
+		name := v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")
 		attachment := instance.Spec.NetworkAttachments[0]
 		na = &v1alpha1.NetworkAttachment{
 			ObjectMeta: metav1.ObjectMeta{
@@ -773,7 +769,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		return nil, true, nil
 	}
 	if err != nil {
-		return nil, true, fmt.Errorf("get NetworkAttachment %s: %w", name, err)
+		return nil, true, fmt.Errorf("get NetworkAttachment for ComputeInstance %s: %w", id, err)
 	}
 
 	if networkAttachmentFailed(na) {
@@ -782,7 +778,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		// apply failure the VM stays and its status is still reported.
 		return na, na.Status.VMAttachment == nil, nil
 	}
-	if na.Status.VMAttachment == nil || na.Status.VMAttachment.Namespace == "" {
+	if vmAttachmentNamespace(na) == "" {
 		message := networkAttachmentReadyMessage(na)
 		if message == "" {
 			message = "waiting for the network attachment"

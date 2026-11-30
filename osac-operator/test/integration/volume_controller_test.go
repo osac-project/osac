@@ -18,6 +18,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -25,6 +26,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 
 	"github.com/osac-project/osac/osac-operator/test/utils"
 )
@@ -127,6 +130,47 @@ var _ = Describe("Volume controller startup", func() {
 		}, 30*time.Second, time.Second).Should(Succeed())
 	})
 })
+
+// Called with the two-Kind fixture's deployed operator and a resolved tenant tier.
+func verifyRemoteVolumeProvisioning(remoteKubeconfig, tenant, class string) {
+	name := "vm-disk-" + uniqueSuffix()
+	diskName := "ci-" + name + "-data-1"
+	_, err := runKubectlWithKubeconfig(remoteKubeconfig, "create", "namespace", tenant)
+	Expect(err).NotTo(HaveOccurred())
+	uid, err := createMgmtFixtureFromYAML(fmt.Sprintf(`apiVersion: osac.openshift.io/v1alpha1
+kind: Volume
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+  labels:
+    osac.openshift.io/volume-uuid: %[1]s
+  annotations:
+    osac.openshift.io/tenant: %[3]s
+spec:
+  storageTier: gold
+  sizeGiB: 1
+  accessMode: ReadWriteOnce
+  computeInstance: {id: %[1]s}
+  diskKey: data-1
+`, name, operatorNamespace, tenant))
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() {
+		Expect(removeMgmtResourceFinalizers("volumes.osac.openshift.io", name, uid)).To(Succeed())
+		Expect(deleteMgmtObjectByUID("osac.openshift.io/v1alpha1", "Volume", operatorNamespace, name, uid)).To(Succeed())
+	})
+
+	Eventually(func(g Gomega) {
+		out, err := runKubectlWithKubeconfig(
+			remoteKubeconfig, "get", "datavolumes.cdi.kubevirt.io", diskName, "-n", tenant, "-o", "json",
+		)
+		g.Expect(err).NotTo(HaveOccurred())
+		var disk cdiv1.DataVolume
+		g.Expect(json.Unmarshal(out, &disk)).To(Succeed())
+		g.Expect(disk.Annotations).To(HaveKeyWithValue("osac.openshift.io/storage-volume-id", name))
+		g.Expect(disk.Spec.Source.Blank).NotTo(BeNil())
+		g.Expect(disk.Spec.Storage.StorageClassName).To(HaveValue(Equal(class)))
+	}, time.Minute, time.Second).Should(Succeed())
+}
 
 func operatorDeploymentEnv(name string) string {
 	path := fmt.Sprintf(`{.items[0].spec.template.spec.containers[0].env[?(@.name=="%s")].value}`, name)

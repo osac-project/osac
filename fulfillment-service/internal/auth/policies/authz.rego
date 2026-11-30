@@ -34,6 +34,28 @@ aap_secret_read_allowed if {
   grpc_method == "/osac.private.v1.Secrets/Get"
 }
 
+is_system_project_provisioner_client if {
+  input.auth.identity.authnMethod == "jwt"
+  input.auth.identity.azp == data.system_project_provisioner_client_id
+}
+
+is_system_project_provisioner_client if {
+  input.auth.identity.authnMethod == "jwt"
+  input.auth.identity.client_id == data.system_project_provisioner_client_id
+}
+
+system_project_provisioning_allowed if {
+  input.auth.identity.authnMethod == "jwt"
+  not is_managed_service_account_candidate
+  data.system_project_provisioner_issuer != ""
+  input.auth.identity.iss == data.system_project_provisioner_issuer
+  data.system_project_provisioner_audience in input.auth.identity.aud
+  input.auth.identity.azp == data.system_project_provisioner_client_id
+  input.auth.identity.client_id == data.system_project_provisioner_client_id
+  subject_name == concat("", ["service-account-", data.system_project_provisioner_client_id])
+  grpc_method == "/osac.private.v1.Projects/Create"
+}
+
 # A managed-client marker suppresses all legacy JWT role and group grants. The
 # marker is based on signed claims; policy grants require a current database
 # resolution by the authorization evaluator.
@@ -46,6 +68,7 @@ default is_managed_service_account_valid := false
 is_managed_service_account_valid if {
   is_managed_service_account_candidate
   not is_aap_secret_reader_client
+  not is_system_project_provisioner_client
   input.auth.identity.authnMethod == "jwt"
   input.auth.identity.managed_service_account_claims_valid == true
   input.auth.identity.managed_service_account_valid == true
@@ -54,6 +77,7 @@ is_managed_service_account_valid if {
 is_legacy_principal if {
   not is_managed_service_account_candidate
   not is_aap_secret_reader_client
+  not is_system_project_provisioner_client
 }
 
 allow if {
@@ -67,6 +91,8 @@ allow if {
 }
 
 allow if aap_secret_read_allowed
+
+allow if system_project_provisioning_allowed
 
 # Emergency service accounts are Kubernetes service accounts that are allowed to act as administrators in case of
 # emergency situations where it isn't possible to get a valid JWT token from the identity provider. The full service
@@ -740,6 +766,9 @@ subject_user = input.auth.identity.username if {
 }
 subject_user = subject_name if {
   aap_secret_read_allowed
+}
+subject_user = subject_name if {
+  system_project_provisioning_allowed
 }
 subject_user = split(input.auth.identity.user.username, ":")[3] if {
   input.auth.identity.authnMethod == "serviceaccount"

@@ -111,6 +111,9 @@ func (p *DefaultTenancyLogic) DetermineVisibility(ctx context.Context) (result *
 	// Start by adding the shared tenant and the tenants from the subject. Tenants from the subject are visible even
 	// when the user has no project memberships in them; memberships only grant additional projects.
 	builder := NewVisibility()
+	if subject.SystemProjectProvisioner {
+		return builder.AddVisibleProject(subject.Tenant, SystemProjectName).Build()
+	}
 	builder.AddVisibleTenant(SharedTenant)
 	builder.AddVisibleTenants(subject.Tenants.Inclusions()...)
 	if subject.ManagedServiceAccount {

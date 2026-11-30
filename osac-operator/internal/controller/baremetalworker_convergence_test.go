@@ -1745,9 +1745,10 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		// Cleanup proceeds; the unavailable prerequisite is still reported instead of
 		// silently completing the invocation.
 		for i := 0; i < 4 && len(fc.DeleteCalls()) == 0; i++ {
-			_, err = run()
+			result, err = run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 		}
-		Expect(err).To(HaveOccurred())
 		Expect(fc.DeleteCalls()).To(ContainElement(retiring.BareMetalInstance.ID))
 		Expect(ignition.Calls()).To(Equal(fetches), "cleanup must not fetch discovery ignition")
 		Expect(fc.CreateCalls()).To(HaveLen(creates))
@@ -1848,8 +1849,10 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		}.Build())
 		creates, deletes := len(fc.CreateCalls()), len(fc.DeleteCalls())
 
-		_, err := run()
-		Expect(err).To(HaveOccurred())
+		wait, err := run()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wait.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(wait.RequeueAfter).To(BeNumerically("<=", 30*time.Second))
 		latest := getOrder()
 		Expect(latest.Status.ReadyWorkers).To(HaveValue(Equal(int32(0))))
 		Expect(latest.Status.DesiredWorkers).To(HaveValue(Equal(int32(2))))

@@ -597,6 +597,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.bmf_image_artifact_id }}
           path: ${{ runner.temp }}
+          merge-multiple: true  # Extract the ID-selected artifact directly into runner.temp.
 
       - name: Load BMF test images into Kind
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != ''

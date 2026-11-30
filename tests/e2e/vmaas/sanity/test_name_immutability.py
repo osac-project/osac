@@ -8,7 +8,7 @@ import pytest
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import assert_grpc_method_unavailable
 
-pytestmark = pytest.mark.sanity
+pytestmark = [pytest.mark.sanity, pytest.mark.conformance_networking]
 
 
 class TestVirtualNetworkCrudOnly:

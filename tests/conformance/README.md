@@ -23,6 +23,7 @@ says whether a failure can fail a check.
 | `conformance_bmaas` | selected by the `bmaas` selector (`baremetal` profile) |
 | `conformance_caas` | selected by the `caas` selector (`cluster` profile) |
 | `conformance_netris` | selected by the `netris` selector (`netris` profile) |
+| `conformance_networking` | selected by the `networking` selector (`networking` profile) |
 | `conformance_non_blocking` | a failure is reported in `tests[]` but never fails a check; tests are blocking by default |
 
 A non-blocking settings check:
@@ -76,6 +77,9 @@ selectors:
   - id: netris
     type: marker
     markers: [conformance_netris]
+  - id: networking
+    type: marker
+    markers: [conformance_networking]
 
 profiles:
   - id: generic
@@ -88,6 +92,8 @@ profiles:
     selectors: [caas]
   - id: netris
     selectors: [netris]
+  - id: networking
+    selectors: [networking]
 ```
 
 `generic` always applies, even when the configuration does not name it. The

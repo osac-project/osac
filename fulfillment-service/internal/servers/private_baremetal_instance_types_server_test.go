@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -197,6 +198,144 @@ var _ = Describe("Private bare metal instance types server", func() {
 					Expect(string(data)).ToNot(ContainSubstring("network-class-id"))
 					Expect(projected.GetSpec().ProtoReflect().GetUnknown()).To(BeEmpty())
 					Expect(projected.GetSpec().GetDescription()).To(Equal("Original description"))
+				}
+			})
+		})
+
+		Describe("Secure boot declaration", func() {
+			secureBootPtr := func(value bool) *bool {
+				return &value
+			}
+			pathPtr := func(value string) *string {
+				return &value
+			}
+			create := func(secureBoot *bool) *privatev1.BareMetalInstanceType {
+				response, err := server.Create(ctx, privatev1.BareMetalInstanceTypesCreateRequest_builder{
+					Object: privatev1.BareMetalInstanceType_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: fmt.Sprintf("secure-boot-%s", uuid.NewString()[:8]),
+						}.Build(),
+						Spec: privatev1.BareMetalInstanceTypeSpec_builder{
+							Description: "Original description",
+							Hardware: privatev1.BareMetalHardwareSpec_builder{
+								Cpu:    privatev1.BareMetalCPUSpec_builder{Cores: 8, Architecture: "amd64", ThreadsPerCore: 2}.Build(),
+								Memory: privatev1.BareMetalMemorySpec_builder{TotalGb: 32}.Build(),
+								NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
+									privatev1.BareMetalNetworkPortSpec_builder{Name: "data-0", Role: "fabric", Type: "Ethernet", Speed: "25Gbps"}.Build(),
+								},
+								UefiSecureBootSupported: secureBoot,
+							}.Build(),
+							HostLabelSelector: privatev1.BareMetalLabelSelector_builder{
+								MatchLabels: map[string]string{"profile": "secure-boot"},
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+			stored := func(id string) *privatev1.BareMetalHardwareSpec {
+				response, err := server.Get(ctx, privatev1.BareMetalInstanceTypesGetRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject().GetSpec().GetHardware()
+			}
+
+			DescribeTable("persists the create-time declaration",
+				func(declaration *bool, declared bool, value bool) {
+					object := create(declaration)
+					for _, hardware := range []*privatev1.BareMetalHardwareSpec{
+						object.GetSpec().GetHardware(),
+						stored(object.GetId()),
+					} {
+						Expect(hardware.HasUefiSecureBootSupported()).To(Equal(declared))
+						Expect(hardware.GetUefiSecureBootSupported()).To(Equal(value))
+					}
+				},
+				Entry("omitted", nil, false, false),
+				Entry("true", secureBootPtr(true), true, true),
+				Entry("false", secureBootPtr(false), true, false),
+			)
+
+			DescribeTable("rejects declaration updates after creation",
+				func(initial, updated *bool, path *string) {
+					object := create(initial)
+					request := privatev1.BareMetalInstanceTypesUpdateRequest_builder{
+						Object: privatev1.BareMetalInstanceType_builder{
+							Id: object.GetId(),
+							Spec: privatev1.BareMetalInstanceTypeSpec_builder{
+								Hardware: privatev1.BareMetalHardwareSpec_builder{
+									Cpu:    privatev1.BareMetalCPUSpec_builder{Cores: 8, Architecture: "amd64", ThreadsPerCore: 2}.Build(),
+									Memory: privatev1.BareMetalMemorySpec_builder{TotalGb: 32}.Build(),
+									NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
+										privatev1.BareMetalNetworkPortSpec_builder{Name: "data-0", Role: "fabric", Type: "Ethernet", Speed: "25Gbps"}.Build(),
+									},
+									UefiSecureBootSupported: updated,
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}
+					if path != nil {
+						request.UpdateMask = &fieldmaskpb.FieldMask{Paths: []string{*path}}
+					}
+					_, err := server.Update(ctx, request.Build())
+					Expect(err).To(HaveOccurred())
+					status, ok := grpcstatus.FromError(err)
+					Expect(ok).To(BeTrue())
+					Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
+					Expect(status.Message()).To(ContainSubstring("spec.hardware"))
+					Expect(status.Message()).To(ContainSubstring("immutable"))
+					hardware := stored(object.GetId())
+					Expect(hardware.HasUefiSecureBootSupported()).To(Equal(initial != nil))
+					Expect(hardware.GetUefiSecureBootSupported()).To(Equal(initial != nil && *initial))
+				},
+				Entry("masked leaf sets true", nil, secureBootPtr(true), pathPtr("spec.hardware.uefi_secure_boot_supported")),
+				Entry("masked leaf changes to false", secureBootPtr(true), secureBootPtr(false), pathPtr("spec.hardware.uefi_secure_boot_supported")),
+				Entry("masked leaf clears", secureBootPtr(true), nil, pathPtr("spec.hardware.uefi_secure_boot_supported")),
+				Entry("masked hardware message", nil, secureBootPtr(true), pathPtr("spec.hardware")),
+				Entry("unmasked merge", secureBootPtr(false), secureBootPtr(true), nil),
+			)
+
+			DescribeTable("preserves the declaration on unrelated updates",
+				func(declaration *bool, declared bool, value bool) {
+					object := create(declaration)
+					response, err := server.Update(ctx, privatev1.BareMetalInstanceTypesUpdateRequest_builder{
+						Object: privatev1.BareMetalInstanceType_builder{
+							Id:   object.GetId(),
+							Spec: privatev1.BareMetalInstanceTypeSpec_builder{Description: "Changed"}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.description"}},
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					for _, hardware := range []*privatev1.BareMetalHardwareSpec{
+						response.GetObject().GetSpec().GetHardware(),
+						stored(object.GetId()),
+					} {
+						Expect(hardware.HasUefiSecureBootSupported()).To(Equal(declared))
+						Expect(hardware.GetUefiSecureBootSupported()).To(Equal(value))
+					}
+				},
+				Entry("declared true", secureBootPtr(true), true, true),
+				Entry("absent", nil, false, false),
+			)
+
+			It("exposes the declaration through the public API", func() {
+				publicServer, err := NewBareMetalInstanceTypesServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				for _, object := range []*privatev1.BareMetalInstanceType{
+					create(nil),
+					create(secureBootPtr(true)),
+					create(secureBootPtr(false)),
+				} {
+					got, err := publicServer.Get(ctx, publicv1.BareMetalInstanceTypesGetRequest_builder{Id: object.GetId()}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					expected := object.GetSpec().GetHardware()
+					hardware := got.GetObject().GetSpec().GetHardware()
+					Expect(hardware.HasUefiSecureBootSupported()).To(Equal(expected.HasUefiSecureBootSupported()))
+					Expect(hardware.GetUefiSecureBootSupported()).To(Equal(expected.GetUefiSecureBootSupported()))
 				}
 			})
 		})

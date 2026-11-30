@@ -500,7 +500,7 @@ bmf:
     enabled: false
     url: ""
     org: ""
-    # Optional site scope for machine listing. Machine identifiers are site-local.
+    # Optional NICo site UUID. Set it to restrict this installation to one site.
     siteId: ""
     hostClass: "nico"
     # Permits a plain http:// nico.url and tokenUrl; local development only.
@@ -509,8 +509,7 @@ bmf:
       tokenUrl: ""
       clientId: ""
       clientSecret: ""
-    # Labels identifying the machine pool dedicated to OSAC. Required: an empty
-    # selector would let the operator claim any machine visible to the tenant.
+    # Required labels identifying the Machines this installation may claim.
     machinePoolSelector: {}
   secretAPI:
     url: "https://fulfillment-internal-api:8001"

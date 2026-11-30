@@ -81,7 +81,7 @@ nico:
   enabled: false
   url: ""
   org: ""
-  # Optional site scope for machine listing. Machine identifiers are site-local.
+  # Optional NICo site UUID. Set it to restrict this installation to one site.
   siteId: ""
   hostClass: "nico"
   # Permits a plain http:// nico.url and tokenUrl; local development only.
@@ -90,8 +90,7 @@ nico:
     tokenUrl: ""
     clientId: ""
     clientSecret: ""
-  # Labels identifying the machine pool dedicated to OSAC. Required: an empty
-  # selector would let the operator claim any machine visible to the tenant.
+  # Required labels identifying the Machines this installation may claim.
   machinePoolSelector: {}
 
 metal3:

@@ -215,9 +215,9 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. make lvms-optional-path-render-test
 
-    - name: Test BMF NetBox rendering
+    - name: Test BMF backend rendering
       working-directory: osac-installer
-      run: uv run --project .. make bmf-netbox-render-test
+      run: uv run --project .. make bmf-render-test
 
     - name: Test chart name independence
       working-directory: osac-installer

@@ -56,7 +56,7 @@ options:
   nico:
     url: https://nico-rest-api.nico.svc.cluster.local
     org: osac
-    # Optional: machine identifiers are site-local.
+    # Optional NICo site UUID for this installation.
     siteId: 60189e9c-7d12-438c-b9ca-6998d9c364b1
     credentials:
       tokenUrl: https://keycloak.example.com/realms/nico/protocol/openid-connect/token
@@ -69,9 +69,11 @@ options:
 
 Set the private BareMetalInstanceType selector
 `spec.host_label_selector.match_labels.instanceTypeId` to the NICo Instance Type UUID.
-BMF sends it to the Machine list endpoint together with Ready status and the
-configured site. A Machine must have every installation pool label and be
-unassigned. After selection, BMF reads it again before writing its claim.
+Each NICo Instance Type belongs to one site. With `siteId` empty, requests for
+different types can use different sites the tenant has access to. Set `siteId`
+to restrict discovery to one site for all types. BMF selects Ready, unassigned
+Machines with every installation pool label and reads the Machine again before
+writing its claim.
 An existing owner can retry and release after a pool label changes. Dedicate
 the pool to this BMF installation because NICo labels do not lock out other
 consumers.

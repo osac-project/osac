@@ -451,7 +451,7 @@ jobs:
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
-          uv run --project . python osac-installer/scripts/test-bmf-netbox-render.py --live-lookup-only
+          uv run --project . python osac-installer/scripts/test-bmf-render.py --live-lookup-only
 
       - name: Run integration tests
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'

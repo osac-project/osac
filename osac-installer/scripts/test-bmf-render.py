@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the BMF NetBox, osac-infra, and umbrella Helm render contracts."""
+"""Check BMF Helm rendering across the operator, infrastructure, and umbrella charts."""
 
 from __future__ import annotations
 
@@ -725,7 +725,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    with tempfile.TemporaryDirectory(prefix="bmf-netbox-render-") as temp:
+    with tempfile.TemporaryDirectory(prefix="bmf-render-") as temp:
         temp_dir = pathlib.Path(temp)
         netbox_values = temp_dir / "netbox-values.yaml"
         netbox_values.write_text(BMF_NETBOX_VALUES, encoding="utf-8")
@@ -750,7 +750,7 @@ def main() -> None:
         check_infra_netbox_disabled()
         check_osac_wiring(temp_dir)
 
-    print("BMF NetBox Helm render checks passed.")
+    print("BMF Helm render checks passed.")
 
 
 if __name__ == "__main__":

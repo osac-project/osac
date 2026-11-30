@@ -16,13 +16,11 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 interface AddOnOperatorPublicationActionProps {
   operator: PrivateAddOnOperator;
   variant: 'switch' | 'button';
-  showLabel?: boolean;
 }
 
 const AddOnOperatorPublicationAction = ({
   operator,
   variant,
-  showLabel = true,
 }: AddOnOperatorPublicationActionProps) => {
   const { t } = useTranslation();
   const { allowed } = usePermissions(PrivateAddOnOperators, 'update');
@@ -54,7 +52,7 @@ const AddOnOperatorPublicationAction = ({
         <Switch
           id={'add-on-operator-publication-' + operator.id}
           aria-label={t('Publish {{name}}', { name })}
-          label={showLabel ? (published ? t('Published') : t('Unpublished')) : undefined}
+          label={published ? t('Published') : t('Unpublished')}
           isChecked={published}
           isDisabled={isPending}
           onChange={(_event, checked) => update(checked)}

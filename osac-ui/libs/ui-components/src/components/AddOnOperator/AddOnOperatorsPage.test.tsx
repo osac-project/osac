@@ -43,6 +43,8 @@ describe('AddOnOperatorsPage', () => {
     await user.click(screen.getByRole('button', { name: 'List view' }));
     const alphaRow = screen.getByRole('row', { name: /Operator alpha/ });
     const betaRow = screen.getByRole('row', { name: /Operator beta/ });
+    expect(within(alphaRow).getByText('Unpublished')).toBeInTheDocument();
+    expect(within(betaRow).getByText('Published')).toBeInTheDocument();
     expect(within(alphaRow).getByRole('link', { name: 'Operator alpha' })).toHaveAttribute(
       'href',
       '/admin/infrastructure/add-on-operators/alpha',
@@ -121,6 +123,7 @@ describe('AddOnOperatorsPage', () => {
     expect(within(row).getByRole('status')).toHaveTextContent('Unpublishing...');
     act(() => release());
     await waitFor(() => expect(publication).not.toBeChecked());
+    expect(within(row).getByText('Unpublished')).toBeInTheDocument();
     expect(within(row).queryByRole('status')).not.toBeInTheDocument();
     expect(operator.published).toBe(false);
   });

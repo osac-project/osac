@@ -18,7 +18,7 @@ const AddOnOperatorsTable = ({ operators }: AddOnOperatorsTableProps) => {
       <Thead>
         <Tr>
           <Th>{t('Name')}</Th>
-          <Th textCenter>{t('Publication')}</Th>
+          <Th>{t('Publication')}</Th>
           <Th>{t('Minimum OpenShift version')}</Th>
           <Th>{t('Maximum OpenShift version')}</Th>
         </Tr>
@@ -33,12 +33,8 @@ const AddOnOperatorsTable = ({ operators }: AddOnOperatorsTableProps) => {
                 {operator.title || operator.id}
               </Link>
             </Td>
-            <Td dataLabel={t('Publication')} textCenter>
-              <AddOnOperatorPublicationAction
-                operator={operator}
-                variant="switch"
-                showLabel={false}
-              />
+            <Td dataLabel={t('Publication')}>
+              <AddOnOperatorPublicationAction operator={operator} variant="switch" />
             </Td>
             <Td dataLabel={t('Minimum OpenShift version')}>{operator.minOcpVersion || '—'}</Td>
             <Td dataLabel={t('Maximum OpenShift version')}>{operator.maxOcpVersion || '—'}</Td>

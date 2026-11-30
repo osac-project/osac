@@ -79,7 +79,7 @@ The configuration is one YAML file:
 
 ```yaml
 # conformance.yaml
-osacRelease: "0.0.18"                  # must equal the suite image tag
+osacRelease: "REPLACE_WITH_INSTALLED_VERSION"   # must equal the suite image tag
 profiles: [netris]
 target:
   namespace: osac                      # defaults to osac when omitted
@@ -110,14 +110,21 @@ files the tests read under `config/` and name them by their container paths.
 
 ### Get the image and its digest
 
-The image reference is
-`ghcr.io/osac-project/osac-conformance:<release>`. The tag equals
-`osacRelease`.
+The suite image reference is
+`ghcr.io/osac-project/osac-conformance:<release>`, where `<release>` is the
+chart version installed on the target. The release pipeline does not build or
+publish this image yet, so verify the pull before you use it. If the pull
+fails, do not run a cached image: that release does not ship a suite image.
+Until the pipeline publishes it, use the local developer build in the
+[suite README](../../../tests/conformance/README.md).
 
 ```sh
-OSAC_RELEASE_VERSION=0.0.18
+OSAC_RELEASE_VERSION="${OSAC_RELEASE_VERSION:?set this to the version you installed}"
 IMAGE=ghcr.io/osac-project/osac-conformance:$OSAC_RELEASE_VERSION
-podman pull "$IMAGE"
+if ! podman pull "$IMAGE"; then
+  echo "no published conformance image for OSAC $OSAC_RELEASE_VERSION" >&2
+  exit 1
+fi
 digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
 test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
 echo "$digest"
@@ -126,7 +133,10 @@ echo "$digest"
 With Docker, resolve the digest from the repository digest instead:
 
 ```sh
-docker pull "$IMAGE"
+if ! docker pull "$IMAGE"; then
+  echo "no published conformance image for OSAC $OSAC_RELEASE_VERSION" >&2
+  exit 1
+fi
 reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
 digest="${reference##*@}"
 test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; }
@@ -156,8 +166,14 @@ umask 077
 SERVICE_ACCOUNT="osac-admin"   # replace with your service account
 NAMESPACE="osac"               # replace with the OSAC namespace
 cp target-hub.kubeconfig config/hub.kubeconfig
-kubectl create token "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/admin-token
-chmod 600 config/hub.kubeconfig config/admin-token
+chmod 600 config/hub.kubeconfig
+if ! kubectl --kubeconfig config/hub.kubeconfig create token \
+    "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/admin-token; then
+  rm -f config/admin-token
+  echo "cannot create the token from config/hub.kubeconfig" >&2
+  exit 1
+fi
+chmod 600 config/admin-token
 ```
 
 Use a kubeconfig for the target hub only, not your full kubeconfig with
@@ -202,11 +218,18 @@ docker run --rm --user 1001 \
 ```
 
 `chown` keeps the credentials owned by the container UID at mode `600`; do not
-make them world-readable. If you cannot `chown`, grant UID 1001 read access to
-the two files and write access to the results directory with a POSIX ACL, for
-example `setfacl -m u:1001:r-- config/hub.kubeconfig config/admin-token` and
-`setfacl -R -m u:1001:rwx results/2026-11-29-full`. With rootless Podman and
-`keep-id`, the host user already owns the files and no change is needed.
+make them world-readable. If you cannot `chown`, grant UID 1001 traverse on
+`config/`, read on every file the suite reads, and write on the results
+directory with POSIX ACLs, for example:
+
+```sh
+setfacl -m u:1001:x config
+setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/admin-token
+setfacl -R -m u:1001:rwx results/2026-11-29-full
+```
+
+With rootless Podman and `keep-id`, the host user already owns the files and
+no change is needed.
 
 Notes:
 

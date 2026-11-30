@@ -95,13 +95,20 @@ plan is the deduplicated union of the selected profiles' selectors.
 
 ## Building from source (developers only)
 
-Operators do not build the image. To exercise a local change, build and tag it
-with `-t <name>:<tag>`, then run it as described in the provider guide:
+Operators use the published image, not a local build. To exercise a local
+change, build and tag it, then run the local image directly. Run the container
+from the directory that holds `config/` and `results/`:
 
 ```sh
 podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
-IMAGE=osac-conformance:dev
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -v "$PWD/config:/config:ro:Z" \
+  -v "$PWD/results:/results:Z" \
+  osac-conformance:dev run
 ```
+
+A local build has no registry digest, so `suiteImageDigest` is empty unless
+you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
 
 ## Harness tests
 

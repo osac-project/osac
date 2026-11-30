@@ -829,10 +829,6 @@ func grantErrorCause(err error, operation string) error {
 
 func decodeGrantResponse(response *http.Response, result any) error {
 	status := response.StatusCode
-	// Drain a bounded remainder so a failed grant can reuse the connection.
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8<<10))
-	}()
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if status == http.StatusOK {
 		if mediaType != "application/json" {

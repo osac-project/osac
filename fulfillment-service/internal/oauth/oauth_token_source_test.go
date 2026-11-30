@@ -477,15 +477,15 @@ var _ = Describe("Token source", func() {
 		})
 
 		It("allowlists failure diagnostics for inline and mounted credentials even with log redaction disabled", func() {
-			const secret = "a+b/c=="
+			const testClientSecret = "a+b/c=="
 			const privateDetail = "provider-private-diagnostic"
-			Expect(os.WriteFile(path, []byte(secret), 0o600)).To(Succeed())
+			Expect(os.WriteFile(path, []byte(testClientSecret), 0o600)).To(Succeed())
 			testLogger, err := logging.NewLogger().SetWriter(&logs).SetLevel("debug").SetRedact(false).Build()
 			Expect(err).NotTo(HaveOccurred())
 			builder.SetLogger(testLogger)
 			for _, fileBacked := range []bool{true, false} {
 				if !fileBacked {
-					builder.SetClientSecretFile("").SetClientSecret(secret)
+					builder.SetClientSecretFile("").SetClientSecret(testClientSecret)
 				}
 				source, err := builder.Build()
 				Expect(err).NotTo(HaveOccurred())
@@ -502,12 +502,12 @@ var _ = Describe("Token source", func() {
 					logs.Reset()
 					server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(tc.status, endpointError{
 						ErrorCode:        tc.code,
-						ErrorDescription: privateDetail + " " + secret + " " + url.QueryEscape(secret),
+						ErrorDescription: privateDetail + " " + testClientSecret + " " + url.QueryEscape(testClientSecret),
 					}, http.Header{"Content-Type": {"application/json"}}))
 					_, err = source.Token(ctx)
 					Expect(err).To(MatchError(ContainSubstring(tc.want)))
 					Expect(logs.String()).To(ContainSubstring(tc.want))
-					for _, value := range []string{privateDetail, secret, url.QueryEscape(secret)} {
+					for _, value := range []string{privateDetail, testClientSecret, url.QueryEscape(testClientSecret)} {
 						Expect(err.Error()).NotTo(ContainSubstring(value))
 						Expect(logs.String()).NotTo(ContainSubstring(value))
 					}

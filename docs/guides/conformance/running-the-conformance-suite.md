@@ -67,9 +67,9 @@ You need:
 - a runner with Podman or Docker, and network access from the runner to the
   target installation's hub;
 - the target installation's hub kubeconfig;
-- an admin token for the fulfillment API and the internal API URL. The
-  configuration requires both, even though the tests in this release read the
-  hub and not the fulfillment API.
+- a service-account token for the fulfillment API and the internal API URL.
+  The configuration requires both, even though the tests in this release read
+  the hub and not the fulfillment API.
 
 The suite runs as UID 1001 in its container. With rootless Podman,
 `--userns=keep-id:uid=1001,gid=1001` maps it to your user so it can write the
@@ -87,7 +87,7 @@ target:
   namespace: osac                      # defaults to osac when omitted
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
-  tokenFile: /config/admin-token       # admin token for the fulfillment API
+  tokenFile: /config/suite-token       # service-account token for the API
 ```
 
 Paths in `conformance.yaml` are paths inside the container, not on the runner.
@@ -102,7 +102,7 @@ file.
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
-| `target.tokenFile` | A file holding an admin token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
+| `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
 
 Unknown keys are ignored. This release defines no per-domain configuration
 section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the
@@ -171,38 +171,42 @@ Write `config/conformance.yaml` as shown in
 `config/`:
 
 ```sh
+(
+set -e
 umask 077
-SERVICE_ACCOUNT="osac-admin"   # replace with your service account
-NAMESPACE="osac"               # replace with the OSAC namespace
-rm -f config/hub.kubeconfig
-if ! kubectl --kubeconfig target-hub.kubeconfig config view \
-    --flatten --minify --raw > config/hub.kubeconfig; then
-  rm -f config/hub.kubeconfig
-  echo "cannot flatten target-hub.kubeconfig into config/hub.kubeconfig" >&2
-  exit 1
-fi
-if ! chmod 600 config/hub.kubeconfig; then
-  echo "cannot set permissions on config/hub.kubeconfig" >&2
-  exit 1
-fi
-if ! kubectl --kubeconfig config/hub.kubeconfig create token \
-    "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/admin-token; then
-  rm -f config/admin-token
-  echo "cannot create the token from config/hub.kubeconfig" >&2
-  exit 1
-fi
-if ! chmod 600 config/admin-token; then
-  echo "cannot set permissions on config/admin-token" >&2
-  exit 1
-fi
+SERVICE_ACCOUNT="osac-conformance"   # replace with your service account
+NAMESPACE="osac"                     # replace with the OSAC namespace
+ADMIN_KUBECONFIG="admin-hub.kubeconfig"
+trap 'rm -f "$ADMIN_KUBECONFIG"' EXIT
+
+rm -f config/hub.kubeconfig config/suite-token
+kubectl --kubeconfig target-hub.kubeconfig config view \
+  --flatten --minify --raw > "$ADMIN_KUBECONFIG"
+kubectl --kubeconfig "$ADMIN_KUBECONFIG" create token \
+  "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/suite-token
+
+server=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify \
+  -o jsonpath='{.clusters[0].cluster.server}')
+ca=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify --raw \
+  -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+kubectl config set-cluster conformance --server="$server" \
+  --certificate-authority-data="$ca" --embed-certs=true \
+  --kubeconfig=config/hub.kubeconfig
+kubectl config set-credentials conformance \
+  --token="$(cat config/suite-token)" --kubeconfig=config/hub.kubeconfig
+kubectl config set-context conformance --cluster=conformance \
+  --user=conformance --kubeconfig=config/hub.kubeconfig
+kubectl config use-context conformance --kubeconfig=config/hub.kubeconfig
+chmod 600 config/hub.kubeconfig config/suite-token
+)
 ```
 
-Stage a self-contained kubeconfig for the target hub only, not your full
-kubeconfig with unrelated clusters. `--flatten` embeds the referenced
-certificate data, so the file still works after it moves into `config/` and
-inside the suite container. Use static credentials (a token or client
-certificate), or an exec plugin whose binary is present in the suite image; a
-host-only exec plugin cannot authenticate in the container.
+The administrator kubeconfig is used only to create the token and is removed
+when the block exits. `config/hub.kubeconfig` is rebuilt with the
+service-account token, so the suite never receives the administrator
+credentials. The staged kubeconfig is self-contained: `--flatten` embeds the
+certificate data, and static bearer-token credentials mean the suite container
+does not need a host-only exec plugin.
 
 Use a dedicated service account with the least access the suite needs. Create
 a token long enough for a full run. Deleting the token file does not revoke
@@ -224,19 +228,21 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   "$IMAGE@$digest" run
 ```
 
-With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and prepare
-both mounts for UID 1001 first:
+With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and grant UID
+1001 access to both mounts with ACLs:
 
 ```sh
-sudo chown -R 1001:0 config results/2026-11-29-full
-sudo chmod 600 config/hub.kubeconfig config/admin-token
+setfacl -m u:1001:x config
+setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/suite-token
+setfacl -R -m u:1001:rwx results/2026-11-29-full
 ```
 
-With Docker, prepare both mounts for UID 1001 first, then run:
+With Docker, grant the same access first, then run:
 
 ```sh
-sudo chown -R 1001:0 config results/2026-11-29-full
-sudo chmod 600 config/hub.kubeconfig config/admin-token
+setfacl -m u:1001:x config
+setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/suite-token
+setfacl -R -m u:1001:rwx results/2026-11-29-full
 docker run --rm --user 1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -v "$PWD/config:/config:ro" \
@@ -244,19 +250,11 @@ docker run --rm --user 1001 \
   "$IMAGE@$digest" run
 ```
 
-`chown` keeps the credentials owned by the container UID at mode `600`; do not
-make them world-readable. If you cannot `chown`, grant UID 1001 traverse on
-`config/`, read on every file the suite reads, and write on the results
-directory with POSIX ACLs, for example:
-
-```sh
-setfacl -m u:1001:x config
-setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/admin-token
-setfacl -R -m u:1001:rwx results/2026-11-29-full
-```
-
-With rootless Podman and `keep-id`, the host user already owns the files and
-no change is needed.
+The ACLs give UID 1001 only the access it needs. Your user keeps ownership of
+the credentials and results, so you can read the report after the run and no
+credentials are handed to whatever host user has UID 1001. With rootless
+Podman and `keep-id`, the host user already owns the files and no change is
+needed.
 
 Notes:
 
@@ -360,7 +358,7 @@ result and exit code.
   and can name resources that belong to other Tenants. Do not share it
   automatically. Share it only under the operator's normal data-handling
   rules.
-- Redaction covers the secret values the suite reads (the admin token and
+- Redaction covers the secret values the suite reads (the service-account token and
   kubeconfig credentials) and the internal hostnames it reads (the API host
   and each kubeconfig server address). It also applies to `tests[].message`
   in the report. It does **not** claim to detect secrets it does not read in

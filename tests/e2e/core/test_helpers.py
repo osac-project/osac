@@ -13,6 +13,7 @@ from tests.e2e.core import k8s_client as k8s_client_module
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas import networking_lifecycle_helpers
+from tests.e2e.vmaas.regression.lifecycle import test_vm_lifecycle
 
 _AGENT_PROVIDER_ID = "agent://osac-order-agent/6b0b0c1e-0000-4000-8000-000000000000"
 # A credential an operator could echo back in the message of a failed condition.
@@ -76,6 +77,38 @@ def test_wait_for_grpc_removal_propagates_other_rpc_errors() -> None:
 
     assert exc_info.value is error
     grpc.get_compute_instance.assert_called_once_with(ci_id="test-vm")
+
+
+def test_lifecycle_private_removal_polls_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.call.side_effect = [{"object": {"id": "test-image"}}, runner.CommandFailed(69, ["grpcurl"])]
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    test_vm_lifecycle._wait_private_removal(grpc, "DiskImages", "test-image", WaitResourceKind.DISK_IMAGE)
+
+    assert grpc.call.call_args_list == [call(service="osac.private.v1.DiskImages/Get", data={"id": "test-image"})] * 2
+    sleep.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize("returncode", [1, 71])
+def test_lifecycle_private_removal_propagates_other_rpc_errors(
+    monkeypatch: pytest.MonkeyPatch, returncode: int
+) -> None:
+    grpc = Mock()
+    error = runner.CommandFailed(
+        returncode, ["grpcurl"], stderr="ERROR:\n  Code: PermissionDenied\n  Message:\n  Code: NotFound"
+    )
+    grpc.call.side_effect = error
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    with pytest.raises(runner.CommandFailed) as exc_info:
+        test_vm_lifecycle._wait_private_removal(grpc, "DiskImages", "test-image", WaitResourceKind.DISK_IMAGE)
+
+    assert exc_info.value is error
+    grpc.call.assert_called_once_with(service="osac.private.v1.DiskImages/Get", data={"id": "test-image"})
+    sleep.assert_not_called()
 
 
 @pytest.mark.parametrize(

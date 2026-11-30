@@ -51,6 +51,8 @@ from tests.e2e.vmaas.networking_lifecycle_helpers import (
 
 pytestmark = pytest.mark.regression
 
+_GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
+
 
 @dataclass(frozen=True)
 class LifecycleNetwork:
@@ -78,8 +80,7 @@ def _wait_private_removal(grpc: GRPCClient, service: str, resource_id: str, kind
         try:
             response = grpc.call(service=f"{PRIVATE_API}.{service}/Get", data={"id": resource_id})
         except subprocess.CalledProcessError as exc:
-            output = f"{exc.stdout or ''}\n{exc.stderr or ''}"
-            if re.search(r"(?m)^\s*Code:\s*NotFound\s*$", output):
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
                 return True
             raise
         assert response["object"]["id"] == resource_id
@@ -93,6 +94,7 @@ def _wait_private_removal(grpc: GRPCClient, service: str, resource_id: str, kind
         resource_kind=kind,
         resource_id=resource_id,
         kind=Kind.STUCK_STATE,
+        retry_on_error=False,
     )
 
 

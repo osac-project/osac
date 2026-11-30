@@ -119,24 +119,6 @@ message VolumeTopology {
   map<string, string> segments = 1;
 }
 
-// Placement of the provisioned storage for an owned volume, supplied by the
-// owner's provisioning flow when the volume is created. Visible only through
-// the private API.
-message VolumeTarget {
-  option (cleanapi.message).private = true;
-
-  // Disk key on the owning workload ("boot", "disk-1", ...).
-  string disk_key = 1 [(buf.validate.field).string.min_len = 1];
-
-  // Namespace where the provisioned storage is created — for a ComputeInstance,
-  // the namespace its virtual machine runs in.
-  string namespace = 2 [(buf.validate.field).string.min_len = 1];
-
-  // Deterministic name of the provisioned storage object that the owner's
-  // workload references.
-  string data_volume_name = 3 [(buf.validate.field).string.min_len = 1];
-}
-
 // Defines the desired configuration for a Volume. All fields are immutable after creation.
 message VolumeSpec {
   // Name of the StorageTier that determines which provider and protocol serve this volume.
@@ -198,9 +180,18 @@ message VolumeSpec {
   // Absent for blank disks. Visible only through the private API.
   DiskImageReference disk_image = 8 [(cleanapi.field).private = true];
 
-  // Provisioning placement for owned volumes. Visible only through the
-  // private API.
-  VolumeTarget target = 9 [(cleanapi.field).private = true];
+  // Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
+  // of the owner's disks this volume is; the volume reconciler resolves the
+  // provisioning placement from the owner's published placement map using it.
+  // Absent for volumes without a ComputeInstance owner. Visible only through
+  // the private API.
+  optional string disk_key = 9 [(buf.validate.field).string.min_len = 1, (cleanapi.field).private = true];
+
+  // Hub supplied by the writer for owner kinds whose hub cannot be calculated
+  // from the owner's record. Ignored when the owner kind is calculable (a
+  // ComputeInstance owner resolves its hub from the owner's status); trusted
+  // otherwise. Visible only through the private API.
+  string supplied_hub = 10 [(cleanapi.field).private = true];
 }
 
 // Represents the current operational state of a Volume.

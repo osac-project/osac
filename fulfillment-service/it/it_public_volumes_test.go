@@ -339,6 +339,84 @@ var _ = Describe("Public volumes API", func() {
 		Expect(getResp.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal(owners[0].GetId()))
 	})
 
+	// TC-REQ1-01: Public List renders the stored owner of an owned volume
+	// and omits the field for ownerless volumes — the list-path half of the
+	// owner-visibility contract; Get-path visibility and the rejection
+	// behavior are covered above.
+	It("lists the owner of an owned volume and omits it for ownerless volumes", func() {
+		// Owned volumes are created by the system through the private API.
+		// The admin conn defaults to the "shared" tenant, which cannot hold
+		// tenant-scoped objects, so the tenant of the public user is set
+		// explicitly.
+		ownedName := fmt.Sprintf("owned-list-vol-%s", uuid.New()[24:32])
+		created, err := privateVolumesClient.Create(ctx,
+			privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   ownedName,
+						Tenant: "users",
+					}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier: tierName,
+						SizeGib:     10,
+						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						Owner: privatev1.VolumeOwner_builder{
+							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
+							Reference: "ci-01a1",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		ownedId := created.GetObject().GetId()
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			_, deleteErr := privateVolumesClient.Delete(cleanupCtx,
+				privatev1.VolumesDeleteRequest_builder{Id: ownedId}.Build())
+			Expect(deleteErr).ToNot(HaveOccurred())
+		})
+
+		ownerlessName := fmt.Sprintf("ownerless-list-vol-%s", uuid.New()[24:32])
+		ownerless, err := publicVolumesClient.Create(ctx,
+			publicv1.VolumesCreateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name: ownerlessName,
+					}.Build(),
+					Spec: publicv1.VolumeSpec_builder{
+						StorageTier: tierName,
+						SizeGib:     10,
+						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					}.Build(),
+				}.Build(),
+			}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		ownerlessId := ownerless.GetObject().GetId()
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			_, deleteErr := publicVolumesClient.Delete(cleanupCtx,
+				publicv1.VolumesDeleteRequest_builder{Id: ownerlessId}.Build())
+			Expect(deleteErr).ToNot(HaveOccurred())
+		})
+
+		ownedFilter := fmt.Sprintf("this.metadata.name == %q", ownedName)
+		ownedListed, err := publicVolumesClient.List(ctx,
+			publicv1.VolumesListRequest_builder{Filter: &ownedFilter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ownedListed.GetTotal()).To(Equal(int32(1)))
+		Expect(ownedListed.GetItems()).To(HaveLen(1))
+		ownedOwner := ownedListed.GetItems()[0].GetSpec().GetOwner()
+		Expect(ownedOwner).NotTo(BeNil())
+		Expect(ownedOwner.GetType()).To(Equal(publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
+		Expect(ownedOwner.GetReference()).To(Equal("ci-01a1"))
+
+		ownerlessFilter := fmt.Sprintf("this.metadata.name == %q", ownerlessName)
+		ownerlessListed, err := publicVolumesClient.List(ctx,
+			publicv1.VolumesListRequest_builder{Filter: &ownerlessFilter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ownerlessListed.GetTotal()).To(Equal(int32(1)))
+		Expect(ownerlessListed.GetItems()).To(HaveLen(1))
+		Expect(ownerlessListed.GetItems()[0].GetSpec().GetOwner()).To(BeNil())
+	})
+
 	It("rejects reserved metadata atomically and preserves private values on public replacement", func() {
 		rejectedName := fmt.Sprintf("metadata-rejected-%s", uuid.New()[24:32])
 		_, err := publicVolumesClient.Create(ctx, publicv1.VolumesCreateRequest_builder{

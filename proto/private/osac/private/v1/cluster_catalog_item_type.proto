@@ -18,7 +18,7 @@ package osac.private.v1;
 import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
-import "osac/private/v1/baremetal_instance_type_type.proto";
+import "osac/private/v1/cluster_worker_type.proto";
 import "osac/private/v1/cluster_template_type.proto";
 import "osac/private/v1/field_policy_type.proto";
 import "osac/private/v1/metadata_type.proto";
@@ -127,11 +127,19 @@ message ClusterNodeSetMap {
 
 // Defines one node set in a Cluster Catalog Item's locked or default policy.
 message ClusterCatalogNodeSet {
+  reserved 3;
+  reserved "baremetal_instance_type";
+
   // Number of worker nodes. Must be greater than zero.
   int32 size = 2;
 
-  // Bare metal instance type selected by this catalog policy.
-  BareMetalInstanceTypeReference baremetal_instance_type = 3;
+  oneof worker {
+    option (buf.validate.oneof).required = true;
+
+    ClusterBareMetalWorkers bare_metal = 4;
+
+    ClusterVirtualMachineWorkers virtual_machine = 5;
+  }
 }
 
 // Configures an editable cluster node-set map.

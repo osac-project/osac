@@ -20,11 +20,11 @@ import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
 import "osac/public/v1/add_on_operator_type.proto";
-import "osac/public/v1/baremetal_instance_type_type.proto";
 import "osac/public/v1/cluster_catalog_item_type.proto";
 import "osac/public/v1/cluster_common_type.proto";
 import "osac/public/v1/cluster_template_type.proto";
 import "osac/public/v1/cluster_version_type.proto";
+import "osac/public/v1/cluster_worker_type.proto";
 import "osac/public/v1/condition_status_type.proto";
 import "osac/public/v1/metadata_type.proto";
 import "osac/public/v1/secret_type.proto";
@@ -46,6 +46,14 @@ message Cluster {
 
 // Desired configuration of an OpenShift cluster.
 message ClusterSpec {
+  option (buf.validate.message).cel = {
+    id: "cluster_spec.homogeneous_workers"
+    message: "mixed bare-metal and virtual-machine node sets are not supported"
+    expression:
+      "!this.node_sets.exists(k, has(this.node_sets[k].bare_metal)) || "
+      "!this.node_sets.exists(k, has(this.node_sets[k].virtual_machine))"
+  };
+
   reserved 4;
   reserved "pull_secret";
 
@@ -78,23 +86,37 @@ message ClusterSpec {
   //
   // At least one node set is required after creation defaults are applied.
   // You can add or remove node sets, but at least one must remain.
+  // The cluster's worker kind cannot be changed, even when replacing its node sets.
   //
   // For example, set `node_sets` to:
   //
   // ```json
   // {
   //   "cpu": {
-  //     "baremetal_instance_type": {"name": "acme-1tb"},
+  //     "bare_metal": {
+  //       "instance_type": {
+  //         "name": "acme-1tb",
+  //         "tenant": "shared"
+  //       }
+  //     },
   //     "size": 3
   //   },
   //   "gpu": {
-  //     "baremetal_instance_type": {"name": "acme-1tb-h100"},
+  //     "bare_metal": {
+  //       "instance_type": {
+  //         "name": "acme-1tb-h100",
+  //         "tenant": "shared"
+  //       }
+  //     },
   //     "size": 3
   //   }
   // }
   // ```
   //
-  // Quota: for each node set, as many hosts as its size, of the node set's bare metal instance type.
+  // Cluster quota applies to both worker kinds. Virtual-machine workers do not count
+  // toward compute resource quotas.
+  //
+  // Quota: for each bare-metal node set, as many hosts as its size, of the selected instance type.
   map<string, ClusterNodeSet> node_sets = 3 [(buf.validate.field).map.keys.string = {
     min_len: 1,
     max_len: 63,
@@ -144,9 +166,11 @@ message ClusterSpec {
   // The complete attachment, including subnet and security group references, is immutable after creation.
   ClusterNetworkAttachment network_attachment = 9 [(google.api.field_behavior) = IMMUTABLE];
 
-  // When true, the system automatically creates two ExternalIPs and two ExternalIPAttachments
-  // (one for the API server endpoint, one for the ingress endpoint) during cluster creation.
+  // When true and provider networking is enabled, the system creates two ExternalIPs:
+  // one for the API server endpoint and one for the ingress endpoint.
   // The ExternalIP pool is selected automatically based on available capacity.
+  // Attachments are created once the cluster endpoints are ready. VM-backed clusters
+  // retain the addresses without attachments while cluster provisioning is unsupported.
   //
   // Immutable after creation.
   //
@@ -394,33 +418,38 @@ enum ClusterConditionType {
   CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_BLOCKED = 6;
 }
 
-// Defines a set of cluster nodes sharing the same bare metal instance type.
+// A group of worker nodes that can be scaled independently.
 message ClusterNodeSet {
-  reserved 1;
-  reserved "host_type";
+  reserved 1, 3, 4, 5;
+  reserved "host_type", "fabric_interface", "baremetal_instance_type", "version";
 
   // Desired number of worker nodes. Required for a new node set.
   // Can be changed after creation.
   optional int32 size = 2 [(buf.validate.field).int32.gt = 0];
 
-  // BareMetalInstanceType (hardware profile) for the nodes in this set.
-  //
-  // Immutable after creation.
-  BareMetalInstanceTypeReference baremetal_instance_type = 4 [(google.api.field_behavior) = IMMUTABLE];
+  oneof worker {
+    option (buf.validate.oneof).required = true;
 
-  // Reserved field number and name for the removed node-set version field.
-  // The selected reference now lives in ClusterNodeSetStatus.version.
-  reserved 5;
-  reserved "version";
+    ClusterBareMetalWorkers bare_metal = 6 [(google.api.field_behavior) = IMMUTABLE];
+
+    ClusterVirtualMachineWorkers virtual_machine = 7 [(google.api.field_behavior) = IMMUTABLE];
+  }
 }
 
 // Observed state of one cluster node set. Read-only.
 message ClusterNodeSetStatus {
+  reserved 3, 4;
+  reserved "fabric_interface", "baremetal_instance_type";
+
   // Number of nodes most recently observed for this set.
   optional int32 size = 2 [(buf.validate.field).int32.gt = 0];
 
-  // BareMetalInstanceType most recently observed for this set.
-  BareMetalInstanceTypeReference baremetal_instance_type = 4;
+  // Absent until the worker configuration has been reported.
+  oneof worker {
+    ClusterBareMetalWorkers bare_metal = 7;
+
+    ClusterVirtualMachineWorkers virtual_machine = 8;
+  }
 
   // OpenShift version observed on this node set.
   string observed_version = 6 [(google.api.field_behavior) = OUTPUT_ONLY];

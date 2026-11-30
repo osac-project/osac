@@ -33,9 +33,9 @@ var _ = Describe("Cluster request capacity", func() {
 			Expect(spec.GetNodeSets()).To(HaveLen(1))
 			compute := spec.GetNodeSets()["compute"]
 			Expect(compute.GetSize()).To(Equal(workers))
-			Expect(compute.GetBaremetalInstanceType().GetName()).To(Equal(group.InstanceTypeName))
-			Expect(compute.GetBaremetalInstanceType().GetTenant()).To(Equal("shared"))
-			Expect(compute.GetBaremetalInstanceType().GetShared()).To(BeFalse())
+			Expect(compute.GetBareMetal().GetInstanceType().GetName()).To(Equal(group.InstanceTypeName))
+			Expect(compute.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
+			Expect(compute.GetBareMetal().GetInstanceType().GetShared()).To(BeFalse())
 			Expect(group.Inventory.Hosts).To(HaveLen(capacity))
 		},
 		Entry("one worker from a larger pool", 2, int32(1), false),

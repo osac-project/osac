@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -85,8 +86,13 @@ type function struct {
 	clustersClient        privatev1.ClustersClient
 	hubsClient            privatev1.HubsClient
 	clusterVersionsClient privatev1.ClusterVersionsClient
+	securityGroupsClient  securityGroupsLister
 	secretsClient         privatev1.SecretsClient
 	maskCalculator        *masks.Calculator
+}
+
+type securityGroupsLister interface {
+	List(context.Context, *privatev1.SecurityGroupsListRequest, ...grpc.CallOption) (*privatev1.SecurityGroupsListResponse, error)
 }
 
 type task struct {
@@ -143,6 +149,7 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		clustersClient:        privatev1.NewClustersClient(b.connection),
 		hubsClient:            privatev1.NewHubsClient(b.connection),
 		clusterVersionsClient: privatev1.NewClusterVersionsClient(b.connection),
+		securityGroupsClient:  privatev1.NewSecurityGroupsClient(b.connection),
 		secretsClient:         privatev1.NewSecretsClient(b.connection),
 		hubCache:              b.hubCache,
 		maskCalculator:        masks.NewCalculator().Build(),
@@ -259,7 +266,7 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	// Prepare the changes to the spec:
-	spec, err := t.buildSpec(ctx)
+	spec, err := t.buildSpec(ctx, object == nil)
 	if err != nil {
 		if errors.Is(err, errClusterVersionNotFound) {
 			t.r.logger.ErrorContext(
@@ -326,11 +333,30 @@ func (t *task) update(ctx context.Context) error {
 			slog.String("name", object.GetName()),
 		)
 	} else {
-		if !equalNetworkAttachment(object.Spec.NetworkAttachment, spec.NetworkAttachment) {
+		automaticSecurityGroupID := ""
+		automaticSecurityGroupLookupOK := true
+		if t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() {
+			// The automatic group is deliberately omitted from buildSpec on an
+			// existing order. Resolve its canonical ID only for the diagnostic;
+			// lookup failure must not make an otherwise valid update fail.
+			var lookupErr error
+			automaticSecurityGroupID, lookupErr = t.automaticClusterSecurityGroupID(ctx)
+			if lookupErr != nil {
+				automaticSecurityGroupLookupOK = false
+				t.r.logger.WarnContext(ctx, "Skipping automatic SecurityGroup drift diagnostic",
+					slog.Any("error", lookupErr))
+			}
+		}
+		if automaticSecurityGroupLookupOK &&
+			!equivalentNetworkAttachment(object.Spec.NetworkAttachment, spec.NetworkAttachment, automaticSecurityGroupID) {
 			t.r.logger.WarnContext(ctx, "Private and stored network attachments differ; preserving stored network attachment on existing ClusterOrder",
 				slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
 		}
-		spec.NetworkAttachment = object.Spec.NetworkAttachment
+		if object.Spec.NetworkAttachment != nil {
+			spec.NetworkAttachment = object.Spec.NetworkAttachment.DeepCopy()
+		} else {
+			spec.NetworkAttachment = nil
+		}
 		update := object.DeepCopy()
 		update.Spec = spec
 		if update.Annotations == nil {
@@ -410,7 +436,7 @@ func (t *task) validateTenant() error {
 
 // buildSpec constructs the spec for the Kubernetes ClusterOrder object based on the
 // cluster from the database.
-func (t *task) buildSpec(ctx context.Context) (osacv1alpha1.ClusterOrderSpec, error) {
+func (t *task) buildSpec(ctx context.Context, includeAutomaticSecurityGroup bool) (osacv1alpha1.ClusterOrderSpec, error) {
 	templateParameters, err := utils.ConvertTemplateParametersToJSON(t.cluster.GetSpec().GetTemplateParameters())
 	if err != nil {
 		return osacv1alpha1.ClusterOrderSpec{}, err
@@ -425,10 +451,11 @@ func (t *task) buildSpec(ctx context.Context) (osacv1alpha1.ClusterOrderSpec, er
 		NodeRequests:                   t.prepareNodeRequests(),
 		AddOnOperators:                 operatorNames,
 		SupportsAutomaticCaaSEndpoints: t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints(),
+		IngressAllocatedAddress:        t.cluster.GetSpec().GetIngressAllocatedAddress(),
 	}
 
 	// Add explicit spec fields if present:
-	if err = t.addExplicitFields(ctx, &spec); err != nil {
+	if err = t.addExplicitFields(ctx, &spec, includeAutomaticSecurityGroup); err != nil {
 		return osacv1alpha1.ClusterOrderSpec{}, err
 	}
 	if err = t.addNodeReleaseImages(ctx, &spec); err != nil {
@@ -465,7 +492,30 @@ func equalNetworkAttachment(left, right *osacv1alpha1.ClusterNetworkAttachment) 
 	return apiequality.Semantic.DeepEqual(left, right)
 }
 
-func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.ClusterOrderSpec) error {
+// equivalentNetworkAttachment treats an automatically persisted Cluster
+// SecurityGroup as equivalent when buildSpec omits it on a later update. The
+// stored attachment is still preserved below; this comparison only controls
+// the drift warning.
+func equivalentNetworkAttachment(left, right *osacv1alpha1.ClusterNetworkAttachment, automaticSecurityGroupID string) bool {
+	if equalNetworkAttachment(left, right) {
+		return true
+	}
+	if left == nil || right == nil || left.SubnetRef != right.SubnetRef {
+		return false
+	}
+	if automaticSecurityGroupID == "" || len(left.SecurityGroupRefs) != len(right.SecurityGroupRefs)+1 {
+		return false
+	}
+	for i, ref := range right.SecurityGroupRefs {
+		if left.SecurityGroupRefs[i] != ref {
+			return false
+		}
+	}
+	// The automatic group is appended after the caller-supplied groups.
+	return left.SecurityGroupRefs[len(left.SecurityGroupRefs)-1] == automaticSecurityGroupID
+}
+
+func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.ClusterOrderSpec, includeAutomaticSecurityGroup bool) error {
 	clusterSpec := t.cluster.GetSpec()
 	if clusterSpec.HasPullSecretSecret() {
 		pullSecret, err := t.resolvePullSecret(ctx, clusterSpec.GetPullSecretSecret())
@@ -506,16 +556,54 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Cluster
 		na := clusterSpec.GetNetworkAttachment()
 		cna := &osacv1alpha1.ClusterNetworkAttachment{}
 		if subnet := na.GetSubnet(); subnet != nil {
-			cna.SubnetRef = subnet.GetName()
+			cna.SubnetRef = controllers.RefKeyStr(subnet)
 		}
 		for _, sg := range na.GetSecurityGroups() {
-			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, sg.GetName())
+			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, controllers.RefKeyStr(sg))
 		}
 		if cna.SubnetRef != "" {
+			if clusterSpec.GetSupportsAutomaticCaasEndpoints() && includeAutomaticSecurityGroup {
+				securityGroupID, err := t.automaticClusterSecurityGroupID(ctx)
+				if err != nil {
+					return fmt.Errorf("resolving automatic Cluster SecurityGroup: %w", err)
+				}
+				cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, securityGroupID)
+			}
 			spec.NetworkAttachment = cna
 		}
 	}
 	return nil
+}
+
+func (t *task) automaticClusterSecurityGroupID(ctx context.Context) (string, error) {
+	if t.r.securityGroupsClient == nil {
+		return "", errors.New("SecurityGroups client is not configured")
+	}
+	name := "auto-sg-" + t.cluster.GetId()
+	filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.tenant == %q", name,
+		t.cluster.GetMetadata().GetTenant())
+	response, err := t.r.securityGroupsClient.List(ctx, privatev1.SecurityGroupsListRequest_builder{
+		Filter: &filter,
+	}.Build())
+	if err != nil {
+		switch status.Code(err) {
+		case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+			return "", controllers.RequeueAfter(err, time.Second)
+		}
+		return "", err
+	}
+	if len(response.GetItems()) != 1 {
+		return "", fmt.Errorf("expected one automatic SecurityGroup named %q, found %d",
+			name, len(response.GetItems()))
+	}
+	group := response.GetItems()[0]
+	labels := group.GetMetadata().GetLabels()
+	if group.GetMetadata().GetCreator() != systemCreator || labels["osac.openshift.io/auto-created"] != "true" ||
+		labels["osac.openshift.io/auto-created-for"] != t.cluster.GetId() ||
+		labels["osac.openshift.io/auto-created-kind"] != "cluster" {
+		return "", fmt.Errorf("SecurityGroup %q does not have the expected Cluster ownership metadata", group.GetId())
+	}
+	return group.GetId(), nil
 }
 
 // resolvePullSecret fetches the referenced Secret via the private API and returns the
@@ -618,6 +706,41 @@ func (t *task) delete(ctx context.Context) (err error) {
 		}
 		// For transient errors (network, timeout, etc.), continue retrying
 		return
+	}
+	// Fulfillment owns deletion ordering. An unmanaged ClusterOrder is not
+	// reconciled by osac-operator, so its DNS hold cannot be released while
+	// CleanupExternalAccess waits for the attachment/IP finalizers. Reclaim
+	// management on the deletion path and let the next pass perform the normal
+	// DNS-before-ExternalIP ordering.
+	if object, objectErr := t.getKubeObject(ctx); objectErr != nil {
+		return objectErr
+	} else if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
+		object.GetAnnotations()["osac.openshift.io/management-state"] == "unmanaged" &&
+		object.GetDeletionTimestamp() == nil {
+		base := object.DeepCopy()
+		annotations := object.GetAnnotations()
+		delete(annotations, "osac.openshift.io/management-state")
+		object.SetAnnotations(annotations)
+		if patchErr := t.hubClient.Patch(ctx, object,
+			clnt.MergeFromWithOptions(base, clnt.MergeFromWithOptimisticLock{})); patchErr != nil {
+			if apierrors.IsConflict(patchErr) {
+				return controllers.RequeueAtInterval(patchErr, time.Second)
+			}
+			return patchErr
+		}
+		return controllers.RequeueAtInterval(errors.New("reclaimed unmanaged ClusterOrder for deletion cleanup"), time.Second)
+	}
+
+	// Fulfillment owns automatic ExternalIPAttachment and ExternalIP records.
+	// Delete them before the ClusterOrder so its controller can remove DNS holds
+	// while the order still exists. The automatic Cluster SecurityGroup remains
+	// for the post-ClusterOrder cleanup below.
+	externalAccessComplete, cleanupErr := t.r.networkingCleanup.CleanupExternalAccess(ctx, t.cluster.GetId())
+	if cleanupErr != nil {
+		return controllers.RequeueAfter(cleanupErr, time.Second)
+	}
+	if !externalAccessComplete {
+		return controllers.RequeueAfterNetworkingCleanup()
 	}
 
 	// Delete the K8S object:

@@ -118,11 +118,12 @@ type trackKey struct {
 }
 
 type tracking struct {
-	attempt    int32
-	observedAt time.Time // launch or first observation of the attempt's job
-	emptySince time.Time // first time the attempt was seen Running without jobID
-	failures   int       // consecutive failures since the last success or new input
-	retryAt    time.Time
+	attempt      int32
+	observedAt   time.Time // launch or first observation of the attempt's job
+	emptySince   time.Time // first time the attempt was seen Running without jobID
+	failures     int       // consecutive failures since the last success or new input
+	retryAt      time.Time
+	inputAddress string
 }
 
 // New creates an Engine. c writes status (resourceVersion-conditional
@@ -311,6 +312,7 @@ func (e *Engine) state(obj v1alpha1.NetworkTaskObject, task string, manager v1al
 		t.attempt = attempt
 		t.observedAt = time.Time{}
 		t.emptySince = time.Time{}
+		t.inputAddress = ""
 	}
 	return t
 }
@@ -351,6 +353,11 @@ func (e *Engine) launch(ctx context.Context, obj v1alpha1.NetworkTaskObject, req
 		if err := req.BeforeLaunch(); err != nil {
 			return Outcome{}, err
 		}
+		// BeforeLaunch may enrich the status entry with launch input that must
+		// survive the subsequent JobID write (for example, a DNS address).
+		if stored := FindJob(obj.GetNetworkJobs(), req.Task, req.Manager); stored != nil {
+			entry = *stored
+		}
 	}
 	// The status update is conditional on the resourceVersion the object was
 	// read at: a conflict, or a stale cached object, launches nothing.
@@ -365,12 +372,24 @@ func (e *Engine) launch(ctx context.Context, obj v1alpha1.NetworkTaskObject, req
 	now := e.clock.Now()
 	t.observedAt = now
 	log.Info("Launching network task", "task", req.Task, "manager", req.Manager, "attempt", attempt)
-	return e.launchJob(ctx, obj, req, entry, t)
+	return e.launchJob(ctx, obj, req, entry, t, false)
 }
 
 // launchJob calls AAP for an entry already recorded as Running and writes the jobID.
-func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, t *tracking) (Outcome, error) {
+func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, t *tracking, resubmission bool) (Outcome, error) {
 	log := ctrllog.FromContext(ctx)
+	previousInputAddress := entry.InputAddress
+	if resubmission && req.BeforeLaunch != nil {
+		if err := req.BeforeLaunch(); err != nil {
+			return Outcome{}, err
+		}
+		if stored := FindJob(obj.GetNetworkJobs(), req.Task, req.Manager); stored != nil {
+			entry = *stored
+		}
+		if err := e.client.Status().Update(ctx, obj); err != nil {
+			return Outcome{}, err
+		}
+	}
 	label := e.label(obj, req, entry.Attempt)
 	t.observedAt = e.clock.Now()
 	labelID, err := e.aap.EnsureLabel(ctx, e.cfg.Organization, label)
@@ -404,6 +423,10 @@ func (e *Engine) launchJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, 
 		return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 	}
 	entry.JobID = strconv.Itoa(resp.JobID)
+	t.inputAddress = entry.InputAddress
+	if resubmission && previousInputAddress != "" && t.inputAddress == "" {
+		t.inputAddress = previousInputAddress
+	}
 	return e.write(ctx, obj, entry, e.cfg.PollInterval)
 }
 
@@ -443,6 +466,9 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 			return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 		}
 		if found != "" {
+			if t.inputAddress != "" {
+				entry.InputAddress = t.inputAddress
+			}
 			entry.JobID = found
 			return e.write(ctx, obj, entry, time.Second)
 		}
@@ -462,7 +488,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 			return e.write(ctx, obj, entry, e.cfg.PollInterval)
 		}
 		log.Info("Job of a Running entry not found by its label; launching it", "task", req.Task, "manager", req.Manager, "attempt", entry.Attempt)
-		return e.launchJob(ctx, obj, req, entry, t)
+		return e.launchJob(ctx, obj, req, entry, t, true)
 	}
 	job, err := e.aap.GetJob(ctx, entry.JobID)
 	if err != nil {
@@ -583,10 +609,21 @@ func (e *Engine) resolveByLabel(ctx context.Context, obj v1alpha1.NetworkTaskObj
 		return "", nil
 	}
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].ID < jobs[j].ID })
+	duplicateCancellationPending := false
 	for _, extra := range jobs[1:] {
-		if err := e.aap.CancelJob(ctx, strconv.Itoa(extra.ID)); err != nil {
-			ctrllog.FromContext(ctx).Info("Failed to cancel a duplicate job", "jobID", extra.ID, "error", err.Error())
+		if extra.Status == aapSuccessful || extra.Status == aapFailed ||
+			extra.Status == aapError || extra.Status == aapCanceled {
+			continue
 		}
+		if err := e.aap.CancelJob(ctx, strconv.Itoa(extra.ID)); err != nil {
+			return "", fmt.Errorf("cancel duplicate AAP job %d: %w", extra.ID, err)
+		}
+		// AAP cancellation is asynchronous (HTTP 202). Keep the network task
+		// pending until a later label scan confirms this duplicate is terminal.
+		duplicateCancellationPending = true
+	}
+	if duplicateCancellationPending {
+		return "", errors.New("duplicate AAP job cancellation is pending")
 	}
 	return strconv.Itoa(jobs[0].ID), nil
 }
@@ -775,6 +812,29 @@ func (e *Engine) CancelForDelete(ctx context.Context, obj v1alpha1.NetworkTaskOb
 	return false, cancelPollInterval, nil
 }
 
+// CancelTaskForDelete applies the delete-wins cancellation protocol to one
+// non-cleanup task without touching sibling tasks on the same object. It is
+// used by endpoint replacement/deletion paths that must release one DNS hold
+// while leaving the other endpoint's publication untouched.
+func (e *Engine) CancelTaskForDelete(
+	ctx context.Context, obj v1alpha1.NetworkTaskObject, kind, task string, manager v1alpha1.NetworkJobManager,
+) (bool, time.Duration, error) {
+	entry := FindJob(obj.GetNetworkJobs(), task, manager)
+	if entry == nil || IsCleanupTask(entry.Task) {
+		return true, 0, nil
+	}
+	changed, done := e.cancelEntryForDelete(ctx, obj, kind, *entry)
+	if changed {
+		if err := e.client.Status().Update(ctx, obj); err != nil {
+			return false, 0, err
+		}
+	}
+	if done {
+		return true, 0, nil
+	}
+	return false, cancelPollInterval, nil
+}
+
 // cancelEntryForDelete advances the cancel of one non-cleanup entry in memory.
 // It reports whether the entry changed and whether its job no longer runs.
 func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkTaskObject, kind string, entry v1alpha1.NetworkJobStatus) (bool, bool) {
@@ -787,12 +847,34 @@ func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkT
 	changed := false
 	switch {
 	case entry.State == v1alpha1.NetworkJobStateRetrying:
-		return cancelled()
+		// A retry marker can coexist with an AAP launch whose JobID was not
+		// persisted yet. Resolve the label before declaring it cancelled so a
+		// late publish cannot escape the delete fence.
 	case entry.State == v1alpha1.NetworkJobStateRunning:
 	case entry.State == v1alpha1.NetworkJobStateCancelled && entry.JobID == "":
 		// Cancelled while its job was absent: a job AAP creates later is cancelled too.
 	default:
-		return false, true
+		// Terminal entries with a recorded JobID still need the duplicate-label
+		// fence below. AAP can expose a second launch after the recorded job has
+		// completed, and deletion must not release the target before that launch
+		// is cancelled or observed terminal.
+		if entry.JobID == "" {
+			return false, true
+		}
+	}
+	// A terminal recorded entry can still have a late-visible duplicate under
+	// the same attempt label. Fence those jobs before releasing deletion.
+	if entry.JobID != "" {
+		done, err := e.cancelDuplicateJobs(ctx, obj,
+			Request{Task: entry.Task, Manager: entry.Manager, Kind: kind}, entry.Attempt, entry.JobID)
+		if err != nil {
+			log.Error(err, "failed to cancel duplicate AAP jobs", "task", entry.Task,
+				"attempt", entry.Attempt, "jobID", entry.JobID)
+			return changed, false
+		}
+		if !done {
+			return changed, false
+		}
 	}
 	if entry.JobID == "" {
 		req := Request{Task: entry.Task, Manager: entry.Manager, Kind: kind}
@@ -836,6 +918,30 @@ func (e *Engine) cancelEntryForDelete(ctx context.Context, obj v1alpha1.NetworkT
 		e.cancelJob(ctx, entry.JobID)
 		return changed, false
 	}
+}
+
+// cancelDuplicateJobs cancels every nonterminal job for an attempt label other
+// than keepID and reports completion only after a later label scan observes all
+// duplicates terminal. AAP cancellation is asynchronous (HTTP 202).
+func (e *Engine) cancelDuplicateJobs(
+	ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, attempt int32, keepID string,
+) (bool, error) {
+	jobs, err := e.aap.ListJobsByLabel(ctx, e.label(obj, req, attempt))
+	if err != nil {
+		return false, err
+	}
+	pending := false
+	for _, job := range jobs {
+		if strconv.Itoa(job.ID) == keepID || job.Status == aapSuccessful ||
+			job.Status == aapFailed || job.Status == aapError || job.Status == aapCanceled {
+			continue
+		}
+		if err := e.aap.CancelJob(ctx, strconv.Itoa(job.ID)); err != nil {
+			return false, err
+		}
+		pending = true
+	}
+	return !pending, nil
 }
 
 // Forget drops the in-memory state of an object, for example after its

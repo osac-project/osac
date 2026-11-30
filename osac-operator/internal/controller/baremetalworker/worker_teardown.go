@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -54,6 +55,10 @@ func (r *Reconciler) handleVerifiedClusterDeletion(ctx context.Context, co *v1al
 func (r *Reconciler) handleClusterDeletion(ctx context.Context, co *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(co, bmWorkerFinalizer) {
 		return ctrl.Result{}, nil
+	}
+	if co.Spec.SupportsAutomaticCaaSEndpoints && !apimeta.IsStatusConditionTrue(co.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		return ctrl.Result{RequeueAfter: teardownRequeueInterval}, nil
 	}
 
 	log := ctrllog.FromContext(ctx)
@@ -146,6 +151,10 @@ func (r *Reconciler) reconcileTeardownWorkers(ctx context.Context, co *v1alpha1.
 		gone, err := r.cleanupWorker(ctx, co, &w)
 		if err != nil {
 			ctrllog.FromContext(ctx).Error(err, "cleaning up worker", "worker", w.Name)
+			if r.recorder != nil {
+				r.recorder.Eventf(co, nil, corev1.EventTypeWarning, "WorkerCleanupBlocked", "CleanupWorker",
+					"worker %s cleanup is pending: %v", w.Name, err)
+			}
 		}
 		if !gone {
 			kept = append(kept, w)

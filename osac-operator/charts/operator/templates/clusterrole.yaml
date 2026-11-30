@@ -23,7 +23,6 @@ rules:
   resources:
   - secrets
   verbs:
-  - create
   - get
   - list
   - watch
@@ -99,6 +98,22 @@ rules:
   - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - agent-install.openshift.io
+  resources:
+  - nmstateconfigs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - capi-provider.agent-install.openshift.io
+  resources:
+  - agentmachines
+  verbs:
+  - get
+  - list
   - watch
 - apiGroups:
   - hypershift.openshift.io

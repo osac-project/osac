@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -42,6 +43,13 @@ import (
 )
 
 const bareMetalInstanceUserDataMaxBytes = 64 * 1024
+
+const (
+	clusterAPIIDAnnotation        = "osac.openshift.io/cluster-api-id"
+	clusterOrderUUIDLabel         = "osac.openshift.io/clusterorder-uuid"
+	caasAgentCleanupFinalizer     = "osac.openshift.io/caas-agent-cleanup"
+	caasTeardownHandoffAnnotation = "osac.openshift.io/caas-teardown-handoff"
+)
 
 func validateBareMetalUserData(userData []byte) error {
 	if len(userData) > bareMetalInstanceUserDataMaxBytes {
@@ -74,6 +82,7 @@ type PrivateBareMetalInstancesServer struct {
 	virtualNetworksDao      *dao.GenericDAO[*privatev1.VirtualNetwork]
 	networkClassesDao       *dao.GenericDAO[*privatev1.NetworkClass]
 	securityGroupsDao       *dao.GenericDAO[*privatev1.SecurityGroup]
+	clustersDao             *dao.GenericDAO[*privatev1.Cluster]
 	diskImagesDao           *dao.GenericDAO[*privatev1.DiskImage]
 	externalIPPoolDao       *dao.GenericDAO[*privatev1.ExternalIPPool]
 	externalIPDao           *dao.GenericDAO[*privatev1.ExternalIP]
@@ -201,6 +210,11 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		return
 	}
 
+	clustersDao, err := newGuardDAO[*privatev1.Cluster](b.logger)
+	if err != nil {
+		return
+	}
+
 	diskImagesDao, err := dao.NewGenericDAO[*privatev1.DiskImage]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
@@ -273,6 +287,7 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		virtualNetworksDao:      virtualNetworksDao,
 		networkClassesDao:       networkClassesDao,
 		securityGroupsDao:       securityGroupsDao,
+		clustersDao:             clustersDao,
 		diskImagesDao:           diskImagesDao,
 		externalIPPoolDao:       externalIPPoolDao,
 		externalIPDao:           externalIPDao,
@@ -352,6 +367,22 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err = s.validateSpec(candidate); err != nil {
 		return
 	}
+	// A CaaS worker create must acquire its owning Cluster row before any
+	// network-attachment resolution can lock the Subnet. Cluster deletion uses
+	// the same Cluster -> Subnet order; keeping it here prevents the inverse
+	// worker-create order from deadlocking teardown.
+	if clusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]; clusterID != "" {
+		if !auth.IsControllerServiceAccount(ctx) {
+			return nil, grpcstatus.Error(grpccodes.InvalidArgument,
+				"osac.openshift.io/cluster-api-id is accepted only for private CaaS worker creates")
+		}
+		if _, err = lockRecord(ctx, s.clustersDao, clusterID); err != nil {
+			if grpcstatus.Code(err) == grpccodes.NotFound {
+				return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "Cluster '%s' does not exist", clusterID)
+			}
+			return nil, err
+		}
+	}
 	ref := candidate.GetSpec().GetInstanceType()
 	if ref == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "spec.instance_type is mandatory")
@@ -365,7 +396,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err != nil {
 		return
 	}
-	if err = s.applyDefaultNetworkAttachments(ctx, candidate, instanceType); err != nil {
+	if err = s.applyDefaultNetworkAttachmentsForCreate(ctx, candidate, instanceType); err != nil {
 		return
 	}
 	if err = s.validateNetworkAttachments(candidate, instanceType); err != nil {
@@ -410,6 +441,9 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if err = validateNetworkingHubReferences(canonicalHubID, hubReferences...); err != nil {
 			return
 		}
+	}
+	if err = s.validateCaaSWorkerCreate(ctx, candidate); err != nil {
+		return nil, err
 	}
 
 	if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
@@ -458,6 +492,20 @@ func (s *PrivateBareMetalInstancesServer) resolveCreationSource(ctx context.Cont
 func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 	request *privatev1.BareMetalInstancesUpdateRequest) (response *privatev1.BareMetalInstancesUpdateResponse, err error) {
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.BareMetalInstance) error {
+		currentClusterID := current.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+		candidateClusterID := candidate.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]
+		currentHandoff := current.GetMetadata().GetAnnotations()[caasTeardownHandoffAnnotation]
+		candidateHandoff := candidate.GetMetadata().GetAnnotations()[caasTeardownHandoffAnnotation]
+		currentOrderID := current.GetMetadata().GetLabels()[clusterOrderUUIDLabel]
+		candidateOrderID := candidate.GetMetadata().GetLabels()[clusterOrderUUIDLabel]
+		if !auth.IsControllerServiceAccount(ctx) &&
+			(currentClusterID != candidateClusterID || currentOrderID != candidateOrderID ||
+				currentHandoff != candidateHandoff ||
+				slices.Contains(current.GetMetadata().GetFinalizers(), caasAgentCleanupFinalizer) !=
+					slices.Contains(candidate.GetMetadata().GetFinalizers(), caasAgentCleanupFinalizer)) {
+			return grpcstatus.Error(grpccodes.InvalidArgument,
+				"CaaS worker ownership metadata can only be changed by the controller")
+		}
 		if err := s.validateAndResolveUserDataSecret(
 			ctx,
 			candidate.GetSpec(),
@@ -765,6 +813,16 @@ func (s *PrivateBareMetalInstancesServer) applyDefaultNetworkAttachments(
 
 	bmi.GetSpec().SetNetworkAttachments([]*privatev1.BareMetalNetworkAttachment{attachment})
 	return nil
+}
+
+func (s *PrivateBareMetalInstancesServer) applyDefaultNetworkAttachmentsForCreate(
+	ctx context.Context, bmi *privatev1.BareMetalInstance, instanceType *privatev1.BareMetalInstanceType,
+) error {
+	clusterWorker := bmi.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation] != ""
+	if clusterWorker && !s.settings.ProvisioningEnabled {
+		return nil
+	}
+	return s.applyDefaultNetworkAttachments(ctx, bmi, instanceType)
 }
 
 // needsDefaultSubnetLookup reports whether completing an attachment requires

@@ -58,6 +58,12 @@ const (
 	// billingPollRequestTimeout bounds each call made inside a polling loop, so Eventually can interrupt a stuck
 	// request instead of waiting for the outer spec context.
 	billingPollRequestTimeout = 30 * time.Second
+	// billingIngressRefreshProbes is how many consecutive one-second probes the readiness gate requires after a
+	// rollout. The ingress proxy reaches the headless grpc-server Service through a STRICT_DNS round-robin cluster
+	// (charts/service/templates/ingress-proxy/_config.yaml.tpl), which keeps the cached address of the pod it is
+	// replacing until its DNS answer expires. Envoy's default dns_refresh_rate is five seconds, so ten consecutive
+	// successes span at least two refreshes: a shorter gate can pass while requests still fail with UNAVAILABLE.
+	billingIngressRefreshProbes = 10
 )
 
 // configureBillingStub starts the TLS stub and points the deployed grpc-server at it through the real M360 settings.
@@ -108,6 +114,9 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 		if patch.deploymentUID == "" {
 			return nil
 		}
+		// The next spec starts as soon as this cleanup returns, so wait for the ingress to stop routing to the pod
+		// this restore replaced before letting it in.
+		waitBillingAPIsReady(ctx)
 		// Deployment availability doesn't guarantee the ingress has refreshed the headless-service endpoints.
 		return wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, billingStubRequestTimeout)
@@ -131,7 +140,7 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 	}
 	Expect(patch.updateDeployment(ctx, kube, current)).To(Succeed())
 	Expect(rolloutBillingDeployment(ctx, kube)).To(Succeed())
-	waitBillingPublicAPIReady(ctx)
+	waitBillingAPIsReady(ctx)
 }
 
 type billingStubPatch struct {
@@ -324,16 +333,36 @@ func readBillingDeployment(ctx context.Context, kube crclient.Client) (*appsv1.D
 	return current, kube.Get(ctx, billingDeploymentKey(), current)
 }
 
-// waitBillingPublicAPIReady waits for the public proxy path after rollout without warming billing discovery or
-// touching the provider request trace. Capabilities.Get is also the integration tool's gRPC readiness probe.
-func waitBillingPublicAPIReady(ctx context.Context) {
+// waitBillingAPIsReady waits for both proxied API paths after the rollout without warming billing discovery or
+// touching the provider request trace, and requires that readiness to hold for a full ingress refresh interval.
+// Deployment availability is not enough: the ingress proxy fronts the headless grpc-server Service with a STRICT_DNS
+// round-robin cluster, so it keeps routing to the pod being replaced until its cached DNS answer expires. A request
+// made as soon as the Deployment reports available can therefore fail with UNAVAILABLE while the API itself is
+// healthy. Capabilities.Get is also the integration tool's gRPC readiness probe.
+func waitBillingAPIsReady(ctx context.Context) {
 	GinkgoHelper()
 	readyCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	client := publicv1.NewCapabilitiesClient(tool.ExternalView().AdminConn())
-	Eventually(readyCtx, func() error {
-		_, err := client.Get(readyCtx, publicv1.CapabilitiesGetRequest_builder{}.Build())
+	public := publicv1.NewCapabilitiesClient(tool.ExternalView().AdminConn())
+	private := privatev1.NewCapabilitiesClient(tool.InternalView().AdminConn())
+	probe := func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, billingStubRequestTimeout)
+		defer cancel()
+		_, err := public.Get(ctx, publicv1.CapabilitiesGetRequest_builder{}.Build())
+		if err != nil {
+			return err
+		}
+		_, err = private.Get(ctx, privatev1.CapabilitiesGetRequest_builder{}.Build())
 		return err
+	}
+	consecutive := 0
+	Eventually(readyCtx, func(g Gomega) {
+		if err := probe(readyCtx); err != nil {
+			consecutive = 0
+			g.Expect(err).ToNot(HaveOccurred())
+		}
+		consecutive++
+		g.Expect(consecutive).To(BeNumerically(">=", billingIngressRefreshProbes))
 	}, time.Minute, time.Second).Should(Succeed())
 }
 

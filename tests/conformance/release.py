@@ -12,11 +12,10 @@ from typing import Any
 
 from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
+from tests.conformance.image import SUITE_IMAGE_RELEASE_ENV, SUITE_IMAGE_RELEASE_LABEL
 from tests.e2e.core.runner import run
 
 UMBRELLA_CHART_NAME = "osac"
-SUITE_IMAGE_RELEASE_ENV = "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE"
-SUITE_IMAGE_RELEASE_LABEL = "org.osac.conformance.release"
 
 _HELM_SELECTOR = "owner=helm,status=deployed"
 _GZIP_MAGIC = b"\x1f\x8b"

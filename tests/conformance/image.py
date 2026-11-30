@@ -1,12 +1,14 @@
-"""Read the suite image digest from the local container runtime.
+"""Read the suite image digest and release identity from the local container runtime.
 
 The suite is not tied to one container runtime. Podman and Docker both expose
-an HTTP API over a unix socket, so the lookup inspects the container the suite
+an HTTP API over a unix socket, so the lookups inspect the container the suite
 runs in through whichever socket it can reach. Podman's libpod endpoint is
 tried first, then the Docker-compatible endpoint that both runtimes serve.
 
-An explicit ``OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`` always wins. That lets an
-operator supply the digest without mounting a runtime socket at all.
+An explicit ``OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`` always wins for the digest.
+The release identity is ``OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`` first, then the
+``org.osac.conformance.release`` image label, then the image tag. Both let an
+operator answer without mounting a runtime socket at all.
 """
 
 from __future__ import annotations
@@ -16,10 +18,13 @@ import json
 import os
 import shutil
 import socket
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+
+SUITE_IMAGE_RELEASE_ENV = "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE"
+SUITE_IMAGE_RELEASE_LABEL = "org.osac.conformance.release"
 
 _RUNTIME_COMMANDS = ("podman", "docker")
 _DEFAULT_SOCKETS = (Path("/run/podman/podman.sock"), Path("/var/run/docker.sock"))
@@ -134,10 +139,7 @@ def container_inspect(socket_path: Path, container_id: str) -> Mapping[str, Any]
     return None
 
 
-def suite_image_digest(socket_path: Path | None = None, *, container_id: str | None = None) -> str:
-    explicit = os.environ.get("OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST", "")
-    if explicit:
-        return explicit
+def _inspections(socket_path: Path | None, container_id: str | None) -> Iterator[tuple[Path, Mapping[str, Any]]]:
     container = container_id or socket.gethostname()
     for candidate in runtime_sockets(socket_path):
         try:
@@ -145,7 +147,72 @@ def suite_image_digest(socket_path: Path | None = None, *, container_id: str | N
         except (OSError, http.client.HTTPException):
             continue
         if isinstance(data, Mapping):
-            digest = _digest(data, candidate)
-            if digest:
-                return digest
+            yield candidate, data
+
+
+def suite_image_digest(socket_path: Path | None = None, *, container_id: str | None = None) -> str:
+    explicit = os.environ.get("OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST", "")
+    if explicit:
+        return explicit
+    for candidate, data in _inspections(socket_path, container_id):
+        digest = _digest(data, candidate)
+        if digest:
+            return digest
     return ""
+
+
+def suite_image_release(socket_path: Path | None = None, *, container_id: str | None = None) -> str:
+    """The suite image release identity: explicit setting, image label, or image tag."""
+    explicit = os.environ.get(SUITE_IMAGE_RELEASE_ENV, "")
+    if explicit:
+        return explicit
+    for candidate, data in _inspections(socket_path, container_id):
+        labelled = _image_release_label(candidate, data)
+        if labelled:
+            return labelled
+        tag = _tag(_reference(data))
+        if tag:
+            return tag
+    return ""
+
+
+def _reference(data: Mapping[str, Any]) -> str:
+    name = data.get("ImageName")
+    if isinstance(name, str) and name:
+        return name
+    config = data.get("Config")
+    reference = config.get("Image") if isinstance(config, Mapping) else None
+    return reference if isinstance(reference, str) else ""
+
+
+def _tag(reference: str) -> str:
+    last = reference.rsplit("/", 1)[-1]
+    if "@" in last or last.startswith("sha256:"):
+        return ""
+    _, separator, tag = last.rpartition(":")
+    return tag if separator else ""
+
+
+def _labels(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    config = data.get("Config")
+    labels = config.get("Labels") if isinstance(config, Mapping) else None
+    if not isinstance(labels, Mapping):
+        labels = data.get("Labels")
+    return labels if isinstance(labels, Mapping) else {}
+
+
+def _image_release_label(socket_path: Path, data: Mapping[str, Any]) -> str:
+    labelled = _labels(data).get(SUITE_IMAGE_RELEASE_LABEL)
+    if isinstance(labelled, str) and labelled:
+        return labelled
+    reference = _reference(data)
+    if not reference:
+        return ""
+    try:
+        image = _get(socket_path, _IMAGE_API.format(image=quote(reference, safe="")))
+    except (OSError, http.client.HTTPException):
+        return ""
+    if not isinstance(image, Mapping):
+        return ""
+    labelled = _labels(image).get(SUITE_IMAGE_RELEASE_LABEL)
+    return labelled if isinstance(labelled, str) else ""

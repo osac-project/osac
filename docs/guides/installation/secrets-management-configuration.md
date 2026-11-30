@@ -50,6 +50,34 @@ Check these prerequisites with the administrators of Vault and
   The installer provides `osac-controller` and its credentials for dev/CI; you
   can keep using them there without creating a dedicated client.
 
+To read the client ID from the existing credential volume, leave
+`service.vault.keycloakClientId` empty and project a second item named
+`client-id`. For example:
+
+```yaml
+service:
+  vault:
+    keycloakClientId: ""
+    credentials:
+      - secret:
+          name: fulfillment-vault-credentials
+          items:
+            - {key: client-id, param: client-id}
+            - {key: client-secret, param: client-secret}
+```
+
+Once Kubernetes projects an update, the next client credentials grant uses
+the current ID and secret. Fresh cached tokens remain usable until renewal.
+If changing the client identity, coordinate the Keycloak credentials and Vault
+`azp` bindings with the cutover. The controller uses the current ID when it
+configures a tenant role. Changing the mounted file alone does not rewrite
+existing tenant roles or the externally managed lifecycle role.
+
+The projected Secret must be writable only by cluster administrators. Its value
+is bound into each tenant's Vault role on reconcile, so anyone who can change it
+can change which client those roles trust. The token cache is in memory, so a
+values change that switches the ID source restarts the pod and clears it.
+
 ## Prepare Vault
 
 Create the parent namespace, enable JWT authentication there, and grant a

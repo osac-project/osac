@@ -331,31 +331,34 @@ var _ = Describe("Token source", func() {
 			Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 			Expect(os.Remove(path)).To(Succeed())
 
-			const oversized = maxClientSecretFileSize + 42
+			const oversized = maxCredentialFileSize + 42
 			Expect(os.WriteFile(path, make([]byte, oversized), 0o600)).To(Succeed())
 			_, err = source.Token(ctx)
 			Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(
-				"is %d bytes, exceeding the maximum client secret file size (%d bytes)", oversized, maxClientSecretFileSize,
+				"is %d bytes, exceeding the maximum client secret file size (%d bytes)", oversized, maxCredentialFileSize,
 			))))
 			Expect(grants.Load()).To(BeZero())
 		})
 
-		It("reads a Kubernetes projected secret symlink and picks up its rotation", func() {
+		It("reads a Kubernetes projected credential pair and picks up its rotation", func() {
 			dir := GinkgoT().TempDir()
 			linkPath := filepath.Join(dir, "client-secret")
+			idPath := filepath.Join(dir, "client-id")
 
-			writeVersion := func(name, value string) {
+			writeVersion := func(name, id, value string) {
 				versionDir := filepath.Join(dir, name)
 				Expect(os.Mkdir(versionDir, 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(versionDir, "client-id"), []byte(id+"\n"), 0o600)).To(Succeed())
 				Expect(os.WriteFile(filepath.Join(versionDir, "client-secret"), []byte(value), 0o600)).To(Succeed())
 			}
 			// Kubernetes projects a Secret as "client-secret -> ..data/client-secret"
 			// and "..data -> ..<timestamp>", so the reader must follow both links.
-			writeVersion("..2026_11_27_15_00_00.000000000", "initial-value")
+			writeVersion("..2026_11_27_15_00_00.000000000", "first-client", "initial-value")
 			Expect(os.Symlink("..2026_11_27_15_00_00.000000000", filepath.Join(dir, "..data"))).To(Succeed())
 			Expect(os.Symlink(filepath.Join("..data", "client-secret"), linkPath)).To(Succeed())
+			Expect(os.Symlink(filepath.Join("..data", "client-id"), idPath)).To(Succeed())
 
-			source, err := builder.SetClientSecretFile(linkPath).Build()
+			source, err := builder.SetClientId("").SetClientIdFile(idPath).SetClientSecretFile(linkPath).Build()
 			Expect(err).NotTo(HaveOccurred())
 
 			var grants atomic.Int32
@@ -363,12 +366,15 @@ var _ = Describe("Token source", func() {
 				defer GinkgoRecover()
 				switch grants.Add(1) {
 				case 1:
+					Expect(r.FormValue("client_id")).To(Equal("first-client"))
 					Expect(r.FormValue("client_secret")).To(Equal("initial-value"))
 				case 2:
+					Expect(r.FormValue("client_id")).To(Equal("second-client"))
 					Expect(r.FormValue("client_secret")).To(Equal("rotated-value"))
 				default:
 					Fail("unexpected token grant")
 				}
+				Expect(r.FormValue("grant_type")).To(Equal("client_credentials"))
 				w.Header().Set("Content-Type", "application/json")
 				_, err := fmt.Fprint(w, `{"access_token":"access","expires_in":3600}`)
 				Expect(err).NotTo(HaveOccurred())
@@ -379,13 +385,37 @@ var _ = Describe("Token source", func() {
 
 			// Rotation replaces the ..data symlink atomically; the visible file
 			// link stays in place.
-			writeVersion("..2026_11_27_15_05_00.000000000", "rotated-value")
+			writeVersion("..2026_11_27_15_05_00.000000000", "second-client", "rotated-value")
 			Expect(os.Symlink("..2026_11_27_15_05_00.000000000", filepath.Join(dir, "..data_tmp"))).To(Succeed())
 			Expect(os.Rename(filepath.Join(dir, "..data_tmp"), filepath.Join(dir, "..data"))).To(Succeed())
-			Expect(source.Invalidate(ctx)).To(Succeed())
+			// A cached refresh token belongs to the old client, not the rotated ID.
+			Expect(store.Save(ctx, &auth.Token{Access: "expired", Refresh: "old-refresh", Expiry: time.Now()})).To(Succeed())
 			_, err = source.Token(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(grants.Load()).To(Equal(int32(2)))
+		})
+
+		It("requires exactly one ID source and only accepts file IDs for client credentials", func() {
+			_, err := builder.SetClientIdFile(path).Build()
+			Expect(err).To(MatchError(ContainSubstring("mutually exclusive")))
+			_, err = builder.SetClientId("").SetFlow(DeviceFlow).Build()
+			Expect(err).To(MatchError(ContainSubstring("client identifier file is only supported")))
+		})
+
+		It("uses a cached token without the ID file and rejects missing or blank IDs when a grant is needed", func() {
+			source, err := builder.SetClientId("").SetClientIdFile(path).
+				SetClientSecretFile("").SetClientSecret("inline-secret").Build()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(store.Save(ctx, &auth.Token{Access: "cached", Expiry: time.Now().Add(time.Hour)})).To(Succeed())
+			token, err := source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal("cached"))
+			Expect(source.Invalidate(ctx)).To(Succeed())
+			_, err = source.Token(ctx)
+			Expect(err).To(MatchError(ContainSubstring("failed to read client identifier file")))
+			Expect(os.WriteFile(path, []byte(" \n"), 0o600)).To(Succeed())
+			_, err = source.Token(ctx)
+			Expect(err).To(MatchError(ContainSubstring("client identifier file is empty")))
 		})
 
 		It("preserves HTTP client timeout errors", func() {
@@ -424,66 +454,90 @@ var _ = Describe("Token source", func() {
 			Expect(logs.String()).NotTo(ContainSubstring(dummy))
 		})
 
-		It("scrubs the form-encoded secret echoed by the token endpoint", func() {
-			const secret = "a+b/c=="
-			encoded := url.QueryEscape(secret)
-			Expect(os.WriteFile(path, []byte(secret), 0o600)).To(Succeed())
-			server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(http.StatusBadRequest, endpointError{
-				ErrorCode:        "invalid_client",
-				ErrorDescription: "echoed credential: " + encoded,
-			}, http.Header{"Content-Type": {"application/json"}}))
+		It("does not relay token endpoint headers or redirect errors", func() {
+			const privateDetail = "private-header-marker"
+			Expect(os.WriteFile(path, []byte("secret"), 0o600)).To(Succeed())
 			source, err := builder.Build()
 			Expect(err).NotTo(HaveOccurred())
-
-			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("***")))
-			Expect(err.Error()).NotTo(ContainSubstring(encoded))
-			Expect(err.Error()).NotTo(ContainSubstring(secret))
-			Expect(logs.String()).To(ContainSubstring("***"))
-			Expect(logs.String()).NotTo(ContainSubstring(encoded))
-			Expect(logs.String()).NotTo(ContainSubstring(secret))
-		})
-
-		It("leaves an error intact when there is no secret to scrub", func() {
-			flow := &credentialsFlow{
-				source: &TokenSource{
-					logger:           logger,
-					tokenEndpoint:    "https://issuer.example.com/token",
-					clientSecretFile: path,
-				},
-				logger: logger,
-			}
-			cause := fmt.Errorf("invalid_request: malformed form")
-			Expect(flow.reportGrantError(ctx, cause, "")).To(MatchError(cause))
-		})
-
-		It("does not log or return a credential echoed by the token endpoint", func() {
-			const dummy = "file-credential-test-value"
-			Expect(os.WriteFile(path, []byte(dummy), 0o600)).To(Succeed())
-			server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(http.StatusBadRequest, endpointError{
-				ErrorCode:        "invalid_client",
-				ErrorDescription: "echoed credential: " + dummy + " and " + dummy,
-			}, http.Header{"Content-Type": {"application/json"}}))
-
-			for _, redact := range []bool{true, false} {
+			for _, tc := range []struct {
+				status int
+				header http.Header
+				want   string
+			}{
+				{http.StatusOK, http.Header{"Content-Type": {"text/" + privateDetail}}, "non-JSON success response"},
+				{http.StatusFound, http.Header{"Location": {"/" + privateDetail + "%zz"}}, "token endpoint request failed"},
+			} {
 				logs.Reset()
-				testLogger, err := logging.NewLogger().SetWriter(&logs).SetLevel("debug").SetRedact(redact).Build()
-				Expect(err).NotTo(HaveOccurred())
-				source, err := builder.SetLogger(testLogger).Build()
-				Expect(err).NotTo(HaveOccurred())
-
+				server.RouteToHandler(http.MethodPost, "/token", RespondWith(tc.status, "", tc.header))
 				_, err = source.Token(ctx)
-				const scrubbed = "invalid_client: echoed credential: *** and ***"
-				Expect(err).To(MatchError(ContainSubstring(scrubbed)))
-				Expect(err.Error()).NotTo(ContainSubstring(dummy))
-				Expect(logs.String()).To(ContainSubstring(scrubbed))
-				Expect(logs.String()).NotTo(ContainSubstring(dummy))
-				if redact {
-					Expect(logs.String()).To(ContainSubstring(`"request":"***"`))
-				} else {
-					Expect(logs.String()).To(ContainSubstring(`"client_id":"my_client"`))
-					Expect(logs.String()).NotTo(ContainSubstring(`"client_secret"`))
+				Expect(err).To(MatchError(ContainSubstring(tc.want)))
+				Expect(err.Error()).NotTo(ContainSubstring(privateDetail))
+				Expect(logs.String()).NotTo(ContainSubstring(privateDetail))
+			}
+		})
+
+		It("allowlists failure diagnostics for inline and mounted credentials even with log redaction disabled", func() {
+			const secret = "a+b/c=="
+			const privateDetail = "provider-private-diagnostic"
+			Expect(os.WriteFile(path, []byte(secret), 0o600)).To(Succeed())
+			testLogger, err := logging.NewLogger().SetWriter(&logs).SetLevel("debug").SetRedact(false).Build()
+			Expect(err).NotTo(HaveOccurred())
+			builder.SetLogger(testLogger)
+			for _, fileBacked := range []bool{true, false} {
+				if !fileBacked {
+					builder.SetClientSecretFile("").SetClientSecret(secret)
 				}
+				source, err := builder.Build()
+				Expect(err).NotTo(HaveOccurred())
+				for _, tc := range []struct {
+					status int
+					code   string
+					want   string
+				}{
+					{http.StatusBadRequest, "invalid_scope", "HTTP 400): invalid_scope"},
+					{http.StatusUnauthorized, "invalid_client", "HTTP 401): invalid_client"},
+					{http.StatusBadRequest, privateDetail, "HTTP 400)"},
+					{http.StatusBadGateway, privateDetail, "HTTP 502)"},
+				} {
+					logs.Reset()
+					server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(tc.status, endpointError{
+						ErrorCode:        tc.code,
+						ErrorDescription: privateDetail + " " + secret + " " + url.QueryEscape(secret),
+					}, http.Header{"Content-Type": {"application/json"}}))
+					_, err = source.Token(ctx)
+					Expect(err).To(MatchError(ContainSubstring(tc.want)))
+					Expect(logs.String()).To(ContainSubstring(tc.want))
+					for _, value := range []string{privateDetail, secret, url.QueryEscape(secret)} {
+						Expect(err.Error()).NotTo(ContainSubstring(value))
+						Expect(logs.String()).NotTo(ContainSubstring(value))
+					}
+				}
+			}
+		})
+
+		It("keeps token values out of diagnostics when a refresh fails and a new grant succeeds", func() {
+			const oldRefresh = "old-refresh-sensitive"
+			const access = "new-access-sensitive"
+			const refresh = "new-refresh-sensitive"
+			Expect(store.Save(ctx, &auth.Token{Access: "expired", Refresh: oldRefresh, Expiry: time.Now()})).To(Succeed())
+			Expect(os.WriteFile(path, []byte("client-secret"), 0o600)).To(Succeed())
+			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.FormValue("grant_type") == "refresh_token" {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprintf(w, `{"error":"invalid_grant","error_description":%q}`, oldRefresh)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"access_token":%q,"refresh_token":%q,"expires_in":3600}`, access, refresh)
+			}))
+			source, err := builder.Build()
+			Expect(err).NotTo(HaveOccurred())
+			token, err := source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal(access))
+			Expect(logs.String()).To(ContainSubstring("invalid_grant"))
+			for _, value := range []string{oldRefresh, access, refresh} {
+				Expect(logs.String()).NotTo(ContainSubstring(value))
 			}
 		})
 	})

@@ -2120,7 +2120,7 @@ var _ = Describe("Clusters server", func() {
 
 		Describe("BareMetalInstanceType", func() {
 			DescribeTable("resolves public CaaS NodeSet hardware without validating reference selectors",
-				func(id, name string, shared bool, project string) {
+				func(instanceType *publicv1.BareMetalInstanceTypeReference, expectedTenant string) {
 					request := publicv1.ClustersCreateRequest_builder{
 						Object: publicv1.Cluster_builder{
 							Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("caas-shared-%s", uuid.NewString()[:8])}.Build(),
@@ -2128,10 +2128,8 @@ var _ = Describe("Clusters server", func() {
 								Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 								NodeSets: map[string]*publicv1.ClusterNodeSet{
 									"workers": publicv1.ClusterNodeSet_builder{
-										Size: proto.Int32(2),
-										BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-											Id: id, Name: name, Project: project, Tenant: map[bool]string{true: "shared"}[shared],
-										}.Build(),
+										Size:                  proto.Int32(2),
+										BaremetalInstanceType: instanceType,
 									}.Build(),
 								},
 							}.Build(),
@@ -2144,18 +2142,25 @@ var _ = Describe("Clusters server", func() {
 					ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType()
 					Expect(ref.GetId()).To(Equal("bmit_standard"))
 					Expect(ref.GetName()).To(Equal("test-bmit-standard"))
-					if shared {
-						Expect(ref.GetTenant()).To(Equal("shared"))
-					} else {
-						Expect(ref.GetTenant()).To(BeEmpty())
-					}
-					Expect(ref.GetProject()).To(Equal(project))
+					Expect(ref.GetTenant()).To(Equal(expectedTenant))
+					Expect(ref.GetShared()).To(Equal(expectedTenant == auth.SharedTenant))
+					Expect(ref.GetProject()).To(Equal(instanceType.GetProject()))
 				},
-				Entry("accepts an explicitly shared name", "", "test-bmit-standard", true, ""),
-				Entry("accepts an explicitly shared ID", "bmit_standard", "", true, ""),
-				Entry("resolves a name with omitted tenant", "", "test-bmit-standard", false, ""),
-				Entry("resolves an ID with omitted tenant", "bmit_standard", "", false, ""),
-				Entry("resolves an ID with a project selector", "bmit_standard", "", true, "other"),
+				Entry("accepts an explicitly shared name", publicv1.BareMetalInstanceTypeReference_builder{
+					Name: "test-bmit-standard", Tenant: auth.SharedTenant,
+				}.Build(), auth.SharedTenant),
+				Entry("accepts an explicitly shared ID", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard", Tenant: auth.SharedTenant,
+				}.Build(), auth.SharedTenant),
+				Entry("resolves a name with omitted tenant", publicv1.BareMetalInstanceTypeReference_builder{
+					Name: "test-bmit-standard",
+				}.Build(), ""),
+				Entry("resolves an ID with omitted tenant", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard",
+				}.Build(), ""),
+				Entry("resolves a legacy shared ID with a project selector", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard", Shared: true, Project: "other",
+				}.Build(), auth.SharedTenant),
 			)
 
 			It("rejects missing BMIT IDs for public CaaS NodeSets", func() {

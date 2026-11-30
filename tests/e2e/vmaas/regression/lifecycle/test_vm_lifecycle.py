@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ from tests.e2e.core.helpers import (
     wait_for_grpc_virtual_network_ready,
     wait_for_new_vmi,
     wait_for_provision,
+    wait_for_restart,
     wait_for_running,
     wait_for_security_group_cr,
     wait_for_security_group_ready,
@@ -64,16 +67,15 @@ class LifecycleVM:
 
 def _wait_private_removal(grpc: GRPCClient, service: str, resource_id: str, kind: WaitResourceKind) -> None:
     def absent() -> bool:
-        page_token = ""
-        while True:
-            page = grpc.call(
-                service=f"{PRIVATE_API}.{service}/List", data={"pageToken": page_token} if page_token else None
-            )
-            if any(item["id"] == resource_id for item in page.get("items", [])):
-                return False
-            page_token = page.get("nextPageToken", "")
-            if not page_token:
+        try:
+            response = grpc.call(service=f"{PRIVATE_API}.{service}/Get", data={"id": resource_id})
+        except subprocess.CalledProcessError as exc:
+            output = f"{exc.stdout or ''}\n{exc.stderr or ''}"
+            if re.search(r"(?m)^\s*Code:\s*NotFound\s*$", output):
                 return True
+            raise
+        assert response["object"]["id"] == resource_id
+        return False
 
     stack.poll_or_fail(
         fn=absent,
@@ -299,8 +301,21 @@ def test_catalog_vm_stop_start_restart_and_delete(
     restart_at = next_restart_timestamp(previous_restart)
     compute_instance_spec_editor({"restart_requested_at": restart_at})
     cli.edit_compute_instance(uuid=ci_id)
+    wait_for_restart(k8s=k8s_hub_client, name=cr, initial=previous_restart, restart_ts=restart_at)
     new_vmi = wait_for_new_vmi(
         k8s=k8s_virt_client, vmi_namespace=vm_namespace, compute_instance_name=cr, initial_timestamp=previous_vmi
     )
     assert new_vmi > previous_vmi
+    stack.poll_or_fail(
+        fn=lambda: k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=cr),
+        until=lambda vmi: (
+            vmi.get("metadata", {}).get("creationTimestamp") == new_vmi
+            and vmi.get("status", {}).get("phase") == "Running"
+        ),
+        description=f"{cr} replacement VMI Running",
+        hint="Check the replacement VMI and its pod.",
+        resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+        resource_id=cr,
+        kind=Kind.STUCK_STATE,
+    )
     _wait_for_api_state(grpc, ci_id, "COMPUTE_INSTANCE_STATE_RUNNING")

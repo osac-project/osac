@@ -459,7 +459,7 @@ func (r *request[O]) unmarshalData(data []byte, object O) error {
 	if err := r.dao.unmarshalOptions.Unmarshal(data, object); err != nil {
 		return err
 	}
-	canonicalizeSharedTenantSelectors(object.ProtoReflect())
+	CanonicalizeSharedTenantSelectors(object.ProtoReflect())
 	return nil
 }
 

@@ -32,6 +32,20 @@ func TestController(t *testing.T) {
 	RunSpecs(t, "Controller command")
 }
 
+var _ = Describe("System Project provisioning flags", func() {
+	It("defaults to disabled", func() {
+		enabled, err := Cmd().Flags().GetBool("system-project-provisioning-enabled")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(enabled).To(BeFalse())
+	})
+
+	It("requires a dedicated credential file when enabled", func() {
+		command := Cmd()
+		command.SetArgs([]string{"--system-project-provisioning-enabled"})
+		Expect(command.Execute()).To(MatchError(ContainSubstring("--system-project-provisioner-secret-file")))
+	})
+})
+
 var _ = Describe("Controller event filters", func() {
 	It("compiles and evaluates the FabricDomain event filter", func() {
 		env, err := cel.NewEnv(

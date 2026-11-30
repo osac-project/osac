@@ -139,6 +139,10 @@ func Cmd() *cobra.Command {
 		"",
 		authClientSecretFileFlagHelp,
 	)
+	flags.BoolVar(&runner.args.systemProjectProvisioningEnabled, "system-project-provisioning-enabled", false,
+		"Provision a reserved system project during tenant onboarding.")
+	flags.StringVar(&runner.args.systemProjectProvisionerSecretFile, "system-project-provisioner-secret-file", "",
+		"File containing the dedicated system project provisioner client secret.")
 	flags.StringVar(
 		&runner.args.idpProvider,
 		"idp-provider",
@@ -219,8 +223,10 @@ type runnerContext struct {
 		vaultBase            vault.BaseConfig
 		vaultLifecycle       vault.LifecycleConfig
 
-		networkingProvisioningEnabled bool
-		networkingExcludedIPv4CIDRs   []string
+		networkingProvisioningEnabled      bool
+		networkingExcludedIPv4CIDRs        []string
+		systemProjectProvisioningEnabled   bool
+		systemProjectProvisionerSecretFile string
 	}
 	client *grpc.ClientConn
 }
@@ -232,6 +238,9 @@ const fabricDomainEventFilter = "has(event.fabric_domain) || (has(event.virtual_
 // run runs the `start controllers` command.
 func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:gocyclo
 	var err error
+	if r.args.systemProjectProvisioningEnabled && r.args.systemProjectProvisionerSecretFile == "" {
+		return fmt.Errorf("flag '--system-project-provisioner-secret-file' is required when provisioning system projects")
+	}
 
 	// Get the context:
 	ctx, cancel := context.WithCancel(cmd.Context())
@@ -347,6 +356,15 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC client: %w", err)
+	}
+	var systemProjectCreator privatev1.ProjectsClient
+	if r.args.systemProjectProvisioningEnabled {
+		connection, err := r.createSystemProjectConnection(caPool, userAgent)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = connection.Close() }()
+		systemProjectCreator = privatev1.NewProjectsClient(connection)
 	}
 	if err := networking.CheckRemoteInstallationProvisioning(
 		ctx, privatev1.NewInstallationSettingsClient(r.client), r.args.networkingProvisioningEnabled,
@@ -1102,6 +1120,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
 		SetConnection(r.client).
+		SetSystemProjectCreator(systemProjectCreator).
 		SetIdpManager(idpManager).
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
@@ -1458,7 +1477,10 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		slog.String("!client_id", clientId),
 		slog.String("!client_secret", clientSecret),
 	)
+	return r.buildClientTokenSource(caPool, issuerUrl, clientId, clientSecret)
+}
 
+func (r *runnerContext) buildClientTokenSource(caPool *trust.CertPool, issuerURL, clientID, clientSecret string) (auth.TokenSource, error) {
 	// Create a token store that saves the token in memory:
 	tokenStore, err := auth.NewMemoryTokenStore().
 		SetLogger(r.logger).
@@ -1467,23 +1489,44 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		return nil, fmt.Errorf("failed to create token store: %w", err)
 	}
 
-	// Create an token source:
 	tokenSource, err := oauth.NewTokenSource().
 		SetLogger(r.logger).
 		SetStore(tokenStore).
 		SetCaPool(caPool).
-		SetIssuer(issuerUrl).
+		SetIssuer(issuerURL).
 		SetFlow(oauth.CredentialsFlow).
-		SetClientId(clientId).
+		SetClientId(clientID).
 		SetClientSecret(clientSecret).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token source: %w", err)
 	}
+	return tokenSource, nil
+}
 
-	// Return the token source:
-	result = tokenSource
-	return
+func (r *runnerContext) createSystemProjectConnection(caPool *trust.CertPool, userAgent string) (*grpc.ClientConn, error) {
+	secret, err := r.readTrimmedFile(r.args.systemProjectProvisionerSecretFile)
+	if err != nil {
+		return nil, fmt.Errorf("read system project provisioner credentials: %w", err)
+	}
+	issuerURL := r.args.authIssuerUrl
+	if issuerURL == "" {
+		issuerURL, err = r.readTrimmedFile(r.args.authIssuerUrlFile)
+		if err != nil {
+			return nil, fmt.Errorf("read system project provisioner issuer: %w", err)
+		}
+	}
+	tokenSource, err := r.buildClientTokenSource(caPool, issuerURL, auth.SystemProjectProvisionerClientID, secret)
+	if err != nil {
+		return nil, fmt.Errorf("build system project provisioner token source: %w", err)
+	}
+	connection, err := network.NewGrpcClient().SetLogger(r.logger).
+		SetFlags(r.flags, network.GrpcClientName).SetCaPool(caPool).
+		SetTokenSource(tokenSource).SetUserAgent(userAgent).Build()
+	if err != nil {
+		return nil, fmt.Errorf("build system project provisioner connection: %w", err)
+	}
+	return connection, nil
 }
 
 // createIDPClient creates the IDP client. The IDP URL and credentials are mandatory.

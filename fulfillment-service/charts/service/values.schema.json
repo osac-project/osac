@@ -2,6 +2,22 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "systemProjectProvisioning": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "secretName": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": { "enabled": { "const": true } },
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": { "secretName": { "minLength": 1 } },
+        "required": ["secretName"]
+      }
+    },
     "global": {
       "type": "object",
       "properties": {

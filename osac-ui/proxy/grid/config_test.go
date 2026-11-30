@@ -32,7 +32,7 @@ func TestLoadConfig_Valid(t *testing.T) {
 		 "clientID":"ai-grid-proxy","idp":"osac"},
 		{"id":"grid2","hubURL":"http://console2.apps.example.com",
 		 "oauthURL":"http://oauth-openshift2.apps.example.com",
-		 "clientID":"other"}
+		 "clientID":"other","idp":"osac"}
 	]}`)
 	grids, err := LoadConfig(path)
 	if err != nil {
@@ -42,6 +42,9 @@ func TestLoadConfig_Valid(t *testing.T) {
 		t.Fatalf("expected 2 grids, got %d", len(grids))
 	}
 	g := grids["grid1"]
+	if g.IdP != "osac" {
+		t.Errorf("expected idp=osac, got %q", g.IdP)
+	}
 	if g.AuthorizeEndpoint() != "https://oauth-openshift.apps.example.com/oauth/authorize" {
 		t.Errorf("unexpected authorize endpoint: %s", g.AuthorizeEndpoint())
 	}
@@ -52,12 +55,14 @@ func TestLoadConfig_Valid(t *testing.T) {
 
 func TestLoadConfig_RejectsInvalidEntries(t *testing.T) {
 	cases := map[string]string{
-		"missing id":       `{"grids":[{"hubURL":"https://h","oauthURL":"https://o","clientID":"c"}]}`,
-		"bad id":           `{"grids":[{"id":"a b","hubURL":"https://h","oauthURL":"https://o","clientID":"c"}]}`,
-		"relative URL":     `{"grids":[{"id":"g","hubURL":"h","oauthURL":"https://o","clientID":"c"}]}`,
-		"missing clientID": `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o"}]}`,
-		"duplicate id": `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","clientID":"c"},
-			{"id":"g","hubURL":"https://h2","oauthURL":"https://o2","clientID":"c2"}]}`,
+		"missing id":       `{"grids":[{"hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"bad id":           `{"grids":[{"id":"a b","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"relative URL":     `{"grids":[{"id":"g","hubURL":"h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"missing clientID": `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","idp":"osac"}]}`,
+		"missing idp":      `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","clientID":"c"}]}`,
+		"empty idp":        `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"  "}]}`,
+		"duplicate id": `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"},
+			{"id":"g","hubURL":"https://h2","oauthURL":"https://o2","clientID":"c2","idp":"osac"}]}`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {

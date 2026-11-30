@@ -314,11 +314,13 @@ func TestProxy_ForwardsWithStrippedPathAndBearer(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	env.handler.Grids["grid1"] = Grid{
-		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c",
+		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
 	}
 
 	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
 
+	// Perses console BFF uses a double-/api prefix; the proxy must forward it
+	// verbatim after stripping /api/grids/<id>.
 	rec := env.do(t, http.MethodGet,
 		"/api/grids/grid1/perses/api/api/v1/dashboards",
 		sessionCookie("provider-admin"))
@@ -333,6 +335,75 @@ func TestProxy_ForwardsWithStrippedPathAndBearer(t *testing.T) {
 	}
 	if gotCookie {
 		t.Error("expected OSAC session cookie not to be forwarded upstream")
+	}
+}
+
+func TestProxy_ForwardsPersesDatasourcePath(t *testing.T) {
+	env := newTestEnv(t)
+
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(srv.Close)
+	env.handler.Grids["grid1"] = Grid{
+		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
+	}
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
+
+	// A second Perses-like path proves the relay is generic forward, not a
+	// dashboards one-off.
+	rec := env.do(t, http.MethodGet,
+		"/api/grids/grid1/perses/api/api/v1/projects/demo/datasources",
+		sessionCookie("provider-admin"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if gotPath != "/perses/api/api/v1/projects/demo/datasources" {
+		t.Errorf("expected verbatim Perses path after prefix strip, got %s", gotPath)
+	}
+	if gotAuth != "Bearer sha256~hubtoken" {
+		t.Errorf("expected hub bearer token, got %q", gotAuth)
+	}
+}
+
+func TestProxy_ReusesReverseProxyPerGrid(t *testing.T) {
+	env := newTestEnv(t)
+
+	var hits int
+	var gotAuths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		gotAuths = append(gotAuths, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	env.handler.Grids["grid1"] = Grid{
+		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
+	}
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
+
+	for i := 0; i < 2; i++ {
+		rec := env.do(t, http.MethodGet,
+			"/api/grids/grid1/api/v1/user",
+			sessionCookie("provider-admin"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200, got %d", i+1, rec.Code)
+		}
+	}
+	if hits != 2 {
+		t.Fatalf("expected 2 upstream hits, got %d", hits)
+	}
+	for i, auth := range gotAuths {
+		if auth != "Bearer sha256~hubtoken" {
+			t.Errorf("request %d: expected Bearer hub token, got %q", i+1, auth)
+		}
+	}
+	if _, ok := env.handler.proxies.Load("grid1"); !ok {
+		t.Error("expected ReverseProxy cached for grid1 after first request")
 	}
 }
 
@@ -412,12 +483,11 @@ func TestProxy_ConsoleRootForwards(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	env.handler.Grids["grid1"] = Grid{
-		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c",
+		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
 	}
 	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
 
-	// "Open console" in the SPA opens /api/grids/<id>/ — a wildcard tail
-	// that is empty after the prefix strip.
+	// Console root opens /api/grids/<id>/ — empty wildcard after prefix strip.
 	rec := env.do(t, http.MethodGet, "/api/grids/grid1/", sessionCookie("provider-admin"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for console root, got %d", rec.Code)

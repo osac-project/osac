@@ -23,8 +23,9 @@ type Grid struct {
 	// Supplied via the mounted grids config file, never in source.
 	ClientSecret string `json:"clientSecret,omitempty"`
 	// IdP is the hub OAuth identity-provider name federated to the OSAC
-	// Keycloak. When empty, the hub default login is used.
-	IdP string `json:"idp,omitempty"`
+	// Keycloak (required). Silent SSO depends on this IdP pointing at the
+	// same Keycloak host and realm the browser used for OSAC login.
+	IdP string `json:"idp"`
 }
 
 // AuthorizeEndpoint returns the hub OAuth authorization endpoint.
@@ -56,6 +57,9 @@ func (g Grid) validate() error {
 	}
 	if g.ClientID == "" {
 		return fmt.Errorf("grid %q: clientID is required", g.ID)
+	}
+	if strings.TrimSpace(g.IdP) == "" {
+		return fmt.Errorf("grid %q: idp is required", g.ID)
 	}
 	return nil
 }

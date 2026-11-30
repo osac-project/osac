@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -38,10 +39,21 @@ const (
 	// defaultCacheTTL is used when the hub does not report expires_in.
 	defaultCacheTTL = 1 * time.Hour
 
-	// gridLoginHeader tells the SPA where to send the browser when a grid
-	// token is missing or was rejected (401) upstream.
+	// gridLoginHeader tells the embedder where to send the browser when a
+	// grid token is missing or was rejected (401) upstream.
 	gridLoginHeader = "X-Grid-Login-URL"
 )
+
+// proxyRequestState carries per-request values into a cached ReverseProxy's
+// Director and ModifyResponse via the request context.
+type proxyRequestState struct {
+	session string
+	gridID  string
+	token   string
+	prefix  string
+}
+
+type proxyStateKey struct{}
 
 // gridFlowCookie holds the per-flow state, keyed by OAuth state (CSRF).
 type gridFlowCookie struct {
@@ -67,6 +79,10 @@ type Handler struct {
 	// ProxyTransport is the http.RoundTripper for forwarded grid requests.
 	// If nil, http.DefaultTransport is used.
 	ProxyTransport http.RoundTripper
+
+	// proxies caches one ReverseProxy per grid ID. Director/ModifyResponse
+	// read per-request state from the request context (see proxyRequestState).
+	proxies sync.Map // map[string]*httputil.ReverseProxy
 }
 
 // Login handles GET /api/grids/{gridID}/login — starts the hub OAuth
@@ -220,8 +236,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 // hub's console BFF with the cached hub token as the Authorization header.
 //
 // Without a cached token (or after an upstream 401 invalidated one) it
-// responds 401 with the X-Grid-Login-URL header so the SPA can send the
-// browser through the silent login flow.
+// responds 401 with the X-Grid-Login-URL header so the embedder can send
+// the browser through the silent login flow.
 func (h *Handler) Proxy(w http.ResponseWriter, r *http.Request) {
 	gridID := chi.URLParam(r, "gridID")
 	grid, ok := h.Grids[gridID]
@@ -242,68 +258,108 @@ func (h *Handler) Proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hubURL, err := url.Parse(strings.TrimSuffix(grid.HubURL, "/"))
+	proxy, err := h.reverseProxyFor(grid)
 	if err != nil {
 		log.WithError(err).Errorf("invalid hubURL for grid %q", gridID)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
+	state := &proxyRequestState{
+		session: session,
+		gridID:  gridID,
+		token:   token,
+		prefix:  "/api/grids/" + gridID,
+	}
+	proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyStateKey{}, state)))
+}
+
+// reverseProxyFor returns a cached ReverseProxy for the grid. Per-request
+// path rewrite, Bearer injection, and 401 recovery read proxyRequestState
+// from the request context so the same proxy is safe under concurrency.
+func (h *Handler) reverseProxyFor(grid Grid) (*httputil.ReverseProxy, error) {
+	if cached, ok := h.proxies.Load(grid.ID); ok {
+		return cached.(*httputil.ReverseProxy), nil
+	}
+
+	hubURL, err := url.Parse(strings.TrimSuffix(grid.HubURL, "/"))
+	if err != nil {
+		return nil, err
+	}
+
 	proxy := httputil.NewSingleHostReverseProxy(hubURL)
 	proxy.Transport = h.ProxyTransport
+	baseDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		h.directGridRequest(baseDirector, hubURL, req)
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		return h.modifyUnauthorizedResponse(resp)
+	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		gridID := ""
+		if state, ok := r.Context().Value(proxyStateKey{}).(*proxyRequestState); ok && state != nil {
+			gridID = state.gridID
+		}
 		log.WithError(err).Warnf("grid %q upstream request failed", gridID)
 		http.Error(w, "grid upstream unavailable", http.StatusBadGateway)
 	}
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		if resp.StatusCode == http.StatusUnauthorized {
-			// Token rejected upstream: drop it so the next request goes
-			// through the silent login flow again.
-			h.Cache.Invalidate(session, gridID)
-			if isBrowserNavigation(r) {
-				// Rewrite the response into a redirect to the silent login
-				// so top-level navigations recover seamlessly.
-				if body := resp.Body; body != nil {
-					if err := body.Close(); err != nil {
-						log.WithError(err).Warn("failed to close upstream 401 body")
-					}
-				}
-				resp.Body = io.NopCloser(strings.NewReader(""))
-				resp.ContentLength = 0
-				resp.Header.Del("Content-Length")
-				resp.StatusCode = http.StatusFound
-				resp.Header.Set("Location", loginRedirectTarget(gridID, r))
-			} else {
-				resp.Header.Set(gridLoginHeader, gridLoginPath(gridID))
-			}
-		}
-		// 403 (and every other status) passes through unchanged: a grid the
-		// user cannot access is reported, not broken. The SPA can tell the
-		// grid from the request URL and hide/report it accordingly.
+
+	actual, _ := h.proxies.LoadOrStore(grid.ID, proxy)
+	return actual.(*httputil.ReverseProxy), nil
+}
+
+// directGridRequest strips the /api/grids/<id> prefix, injects the hub Bearer
+// token, and drops cookies / forwarded-for so the hub sees only the proxy.
+// Path after the prefix is forwarded verbatim (including Perses
+// /perses/api/api/... double-api quirk).
+func (h *Handler) directGridRequest(baseDirector func(*http.Request), hubURL *url.URL, req *http.Request) {
+	baseDirector(req)
+	state, _ := req.Context().Value(proxyStateKey{}).(*proxyRequestState)
+	if state == nil {
+		return
+	}
+	req.URL.Path = singleLeadingSlash(strings.TrimPrefix(req.URL.Path, state.prefix))
+	// Only adjust RawPath when the request carried one (escaped form);
+	// inventing one that doesn't encode Path would be ignored by the
+	// http stack anyway.
+	if req.URL.RawPath != "" {
+		req.URL.RawPath = singleLeadingSlash(strings.TrimPrefix(req.URL.RawPath, state.prefix))
+	}
+	req.Host = hubURL.Host
+	req.Header.Del("Authorization")
+	req.Header.Set("Authorization", "Bearer "+state.token)
+	req.Header.Del("Cookie")
+	req.Header.Del("X-Forwarded-For")
+}
+
+// modifyUnauthorizedResponse recovers from upstream 401 by invalidating the
+// cached hub token and either redirecting (browser navigation) or setting
+// X-Grid-Login-URL (fetch/XHR). Other statuses, including 403, pass through.
+func (h *Handler) modifyUnauthorizedResponse(resp *http.Response) error {
+	if resp.StatusCode != http.StatusUnauthorized {
 		return nil
 	}
-
-	director := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		director(req)
-		// Strip the /api/grids/<gridID> prefix; everything after it is
-		// forwarded verbatim (this preserves the console BFF's paths,
-		// including the /perses/api/api/... double-api quirk).
-		prefix := "/api/grids/" + gridID
-		req.URL.Path = singleLeadingSlash(strings.TrimPrefix(req.URL.Path, prefix))
-		// Only adjust RawPath when the request carried one (escaped form);
-		// inventing one that doesn't encode Path would be ignored by the
-		// http stack anyway.
-		if req.URL.RawPath != "" {
-			req.URL.RawPath = singleLeadingSlash(strings.TrimPrefix(req.URL.RawPath, prefix))
-		}
-		req.Host = hubURL.Host
-		req.Header.Del("Authorization")
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Del("Cookie")
-		req.Header.Del("X-Forwarded-For")
+	state, _ := resp.Request.Context().Value(proxyStateKey{}).(*proxyRequestState)
+	if state == nil {
+		return nil
 	}
-	proxy.ServeHTTP(w, r)
+	h.Cache.Invalidate(state.session, state.gridID)
+	if isBrowserNavigation(resp.Request) {
+		if body := resp.Body; body != nil {
+			if err := body.Close(); err != nil {
+				log.WithError(err).Warn("failed to close upstream 401 body")
+			}
+		}
+		resp.Body = io.NopCloser(strings.NewReader(""))
+		resp.ContentLength = 0
+		resp.Header.Del("Content-Length")
+		resp.StatusCode = http.StatusFound
+		resp.Header.Set("Location", loginRedirectTarget(state.gridID, resp.Request))
+		return nil
+	}
+	resp.Header.Set(gridLoginHeader, gridLoginPath(state.gridID))
+	return nil
 }
 
 // exchangeCode trades the hub OAuth authorization code for a hub token.
@@ -388,7 +444,7 @@ func (h *Handler) callbackURI(r *http.Request, gridID string) string {
 
 // writeGridUnauthorized responds to a token-less request. Browser navigations
 // are redirected straight into the silent login flow; API calls (fetch/XHR)
-// get a 401 with the X-Grid-Login-URL header so the SPA can navigate.
+// get a 401 with the X-Grid-Login-URL header so the embedder can navigate.
 func (h *Handler) writeGridUnauthorized(w http.ResponseWriter, r *http.Request, gridID string) {
 	if isBrowserNavigation(r) {
 		http.Redirect(w, r, loginRedirectTarget(gridID, r), http.StatusFound)

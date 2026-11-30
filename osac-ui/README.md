@@ -105,25 +105,26 @@ Routes exposed per grid:
   flow. With the browser holding OSAC Keycloak SSO cookies (the normal case
   after OSAC login), the flow completes silently.
 - `GET /api/grids/<id>/callback` — exchanges the code, caches the
-  `(user, grid)` hub token (TTL capped at 8 h; hub tokens cannot be
+  `(session, grid)` hub token (TTL capped at 8 h; hub tokens cannot be
   refreshed), and returns to the `redirect` target.
 - `/api/grids/<id>/*` — forwarded to the grid hub's console BFF with the
   hub token as `Authorization: Bearer`. The path after the grid prefix is
-  forwarded verbatim.
+  forwarded verbatim (including the Perses `/perses/api/api/...` double-api
+  quirk).
 - `GET /api/grids` — the grid IDs the proxy is configured for (IDs only; hub
-  URLs and credentials stay server-side). The SPA's AI Grids page lists them
-  and probes each grid's access through `/api/grids/<id>/api/v1/user`:
-  connected, sign-in required (a "Sign in" action goes to the silent login
-  and returns to the page), no access (reported, not hidden), or
-  unreachable.
+  URLs, credentials, and IdP names stay server-side).
+
+`idp` is **required** on every grid entry: silent SSO needs the hub OAuth
+IdP that federates to the same Keycloak host and realm the browser logged
+into during OSAC login.
 
 Contract for API callers: when no token is cached (or the hub rejected one),
 fetch/XHR requests receive `401` with an `X-Grid-Login-URL` header pointing
-at the silent login route — the SPA should navigate the browser there.
+at the silent login route — the embedder should navigate the browser there.
 Top-level browser navigations are redirected automatically. Upstream `403`
-responses pass through unchanged: a grid the user cannot access is reported,
-not broken. For hub endpoints with self-signed certificates, set
-`GRIDS_TLS_CA_FILE`, or use the development-only `GRIDS_TLS_INSECURE=1`.
+responses pass through unchanged. For hub endpoints with self-signed
+certificates, set `GRIDS_TLS_CA_FILE`, or use the development-only
+`GRIDS_TLS_INSECURE=1`.
 
 ## Documentation
 

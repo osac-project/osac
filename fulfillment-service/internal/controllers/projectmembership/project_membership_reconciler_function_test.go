@@ -30,6 +30,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
+	"github.com/osac-project/osac/fulfillment-service/internal/masks"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -153,6 +154,27 @@ var _ = Describe("Update with FAILED state", func() {
 
 	AfterEach(func() {
 		ctrl.Finish()
+	})
+
+	It("leaves a reserved project's membership unsynchronized", func() {
+		project := privatev1.Project_builder{
+			Id:       "reserved-project",
+			Metadata: privatev1.Metadata_builder{Name: "system", Tenant: "acme"}.Build(),
+		}.Build()
+		membership := privatev1.ProjectMembership_builder{
+			Metadata: privatev1.Metadata_builder{
+				Tenant: "acme", Project: "system", Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+			}.Build(),
+			Spec: privatev1.ProjectMembershipSpec_builder{
+				Users: userRefs("tenant-user"), Role: privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_MANAGER,
+			}.Build(),
+		}.Build()
+		functionObj.maskCalculator = masks.NewCalculator().Build()
+		mockProjectsClient.EXPECT().Get(gomock.Any(), gomock.Any()).Return(&privatev1.ProjectsGetResponse{Object: project}, nil)
+		mockProjectMembershipsClient.EXPECT().Update(gomock.Any(), gomock.Any()).Return(&privatev1.ProjectMembershipsUpdateResponse{}, nil)
+		Expect(functionObj.Run(ctx, membership)).To(Succeed())
+		Expect(membership.GetStatus().GetState()).To(Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED))
+		Expect(membership.GetStatus().GetUsers()).To(BeEmpty())
 	})
 
 	It("should use diff path when FAILED with previous users", func() {

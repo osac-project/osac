@@ -28,6 +28,8 @@ NODE_POOL_LIMIT_SECONDS_PER_NODE = 30 * 60
 POLL_SECONDS = 20
 BASELINE_POLL_SECONDS = 10
 BASELINE_RETRIES = 60
+FINAL_HYPERSHIFT_POLL_SECONDS = 10
+FINAL_HYPERSHIFT_RETRIES = 60
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +55,21 @@ def _version_tuple(value: str) -> tuple[int, int, int]:
     return int(major), int(minor), int(patch)
 
 
+def assert_target_compatible(*, source_version: str, target_version: str) -> None:
+    """Match Fulfillment's positive direction and three-minor skew rules."""
+    source = _version_tuple(source_version)
+    target = _version_tuple(target_version)
+    assert target > source, f"Upgrade target {target_version!r} must be newer than source {source_version!r}"
+    assert target[1] <= source[1] or target[1] - source[1] <= 3, (
+        f"Upgrade target {target_version!r} exceeds the three-minor skew from {source_version!r}"
+    )
+
+
 def catalog_target(
     *, private_grpc: GRPCClient, source_version: str, target_version: str, target_image: str, disk_image: str
 ) -> tuple[dict[str, str], bool]:
     """Reuse an eligible immutable target, or create the configured one."""
-    assert _version_tuple(target_version) > _version_tuple(source_version), (
-        f"Upgrade target {target_version!r} must be newer than source {source_version!r}"
-    )
+    assert_target_compatible(source_version=source_version, target_version=target_version)
     listed = private_grpc.call(service="osac.private.v1.ClusterVersions/List", emit_defaults=True)
     matches = [item for item in listed.get("items", []) if item.get("spec", {}).get("version") == target_version]
     if matches:
@@ -319,3 +329,78 @@ def wait_for_upgrade(
             outstanding = [deadline for name, deadline in pool_deadlines.items() if name not in completed_pools]
             next_deadline = min(outstanding) if outstanding else max(pool_deadlines.values())
         time.sleep(min(POLL_SECONDS, max(0, next_deadline - now)))
+
+
+def assert_final_hypershift(*, current: dict[str, Any], target: str, target_image: str) -> None:
+    """Correlate public success with healthy owned HostedCluster and NodePools."""
+    order_image = current["order"].get("spec", {}).get("releaseImage")
+    assert order_image == target_image, f"ClusterOrder release image is {order_image!r}"
+    hosted = current["hosted"]
+    hosted_image = hosted.get("spec", {}).get("release", {}).get("image")
+    assert hosted_image == target_image, f"HostedCluster release image is {hosted_image!r}"
+    history = hosted.get("status", {}).get("version", {}).get("history", [])
+    newest = history[0] if history else {}
+    assert newest.get("version") == target and newest.get("state") == "Completed", (
+        f"HostedCluster newest history is {newest.get('version')!r}/{newest.get('state')!r}"
+    )
+    assert condition(hosted, "Available").get("status") == "True", "HostedCluster is not Available"
+    assert condition(hosted, "Degraded").get("status") != "True", "HostedCluster is Degraded"
+    for node_set, pool in current["pools"].items():
+        image = pool.get("spec", {}).get("release", {}).get("image")
+        version = pool.get("status", {}).get("version")
+        assert image == target_image, f"{node_set} NodePool image is {image!r}"
+        assert version == target, f"{node_set} NodePool version is {version!r}"
+        assert condition(pool, "UpdatingVersion").get("status") != "True", (
+            f"{node_set} NodePool still reports UpdatingVersion"
+        )
+        assert condition(pool, "Ready").get("status") == "True", f"{node_set} NodePool is not Ready"
+        assert condition(pool, "AllMachinesReady").get("status") == "True", (
+            f"{node_set} NodePool machines are not all ready"
+        )
+        assert pool.get("status", {}).get("replicas") == pool.get("spec", {}).get("replicas"), (
+            f"{node_set} NodePool ready replicas differ from desired"
+        )
+
+
+def wait_for_final_hypershift(
+    *, grpc: GRPCClient, k8s: K8sClient, refs: ClusterRefs, target: str, target_image: str
+) -> dict[str, Any]:
+    """Bound the final direct CR correlation after public success."""
+    last_failure = "no final HyperShift observation"
+
+    def ready(current: dict[str, Any]) -> bool:
+        nonlocal last_failure
+        try:
+            assert_final_hypershift(current=current, target=target, target_image=target_image)
+        except AssertionError as exc:
+            last_failure = str(exc)
+            return False
+        return True
+
+    try:
+        return poll_until(
+            fn=lambda: snapshot(grpc=grpc, k8s=k8s, refs=refs),
+            until=ready,
+            retries=FINAL_HYPERSHIFT_RETRIES,
+            delay=FINAL_HYPERSHIFT_POLL_SECONDS,
+            description="owned HostedCluster and NodePools at the target release and healthy",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.CLUSTER_ORDER,
+            resource_id=refs.co_name,
+        )
+    except StuckState:
+        raise E2EFailure(
+            Kind.STUCK_STATE, f"HyperShift final state did not converge: {last_failure}", ids={"cluster": refs.uuid}
+        ) from None
+
+
+def new_provision_jobs(*, before: dict[str, Any], after: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return new owned ClusterOrder job identifiers and states as diagnostics."""
+    previous = {
+        job.get("jobID") for job in before["order"].get("status", {}).get("provisioningJobs", []) if job.get("jobID")
+    }
+    return [
+        (job["jobID"], str(job.get("status", job.get("state", ""))))
+        for job in after["order"].get("status", {}).get("provisioningJobs", [])
+        if job.get("type") == "provision" and job.get("jobID") and job["jobID"] not in previous
+    ]

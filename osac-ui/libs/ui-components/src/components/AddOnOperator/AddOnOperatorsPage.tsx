@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -107,6 +108,10 @@ const AddOnOperatorsPage = () => {
     return <UnauthorizedErrorState headingLevel="h1" />;
   }
 
+  const clearAllFilters = () => {
+    setSearch('');
+  };
+
   return (
     <ListPage
       title={t('Add-on operators')}
@@ -115,11 +120,7 @@ const AddOnOperatorsPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            filteredText={!loading && !error ? t('Operators: {{total}}', { total }) : undefined}
-            isFiltered={Boolean(search)}
-            onClearAllFilters={() => setSearch('')}
-          >
+          <ListPageToolbar isFiltered={Boolean(search)} onClearAllFilters={clearAllFilters}>
             <Toolbar>
               <ToolbarContent>
                 <ToolbarItem>
@@ -159,9 +160,16 @@ const AddOnOperatorsPage = () => {
                   headingLevel="h2"
                 >
                   <EmptyStateBody>
-                    {search
-                      ? t('Try a different search term.')
-                      : t('No add-on operators are available yet.')}
+                    {search ? (
+                      <>
+                        {t('Try a different search term.')}{' '}
+                        <Button variant="link" isInline onClick={clearAllFilters}>
+                          {t('Clear all filters')}
+                        </Button>
+                      </>
+                    ) : (
+                      t('No add-on operators are available yet.')
+                    )}
                   </EmptyStateBody>
                 </EmptyState>
               ) : viewType === 'cards' ? (

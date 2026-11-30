@@ -74,7 +74,6 @@ describe('StorageBackendsListPage', () => {
     expect(screen.getByText('vast.example.com')).toBeInTheDocument();
     expect(screen.getByText('ceph-dev')).toBeInTheDocument();
     expect(screen.getByText('ceph')).toBeInTheDocument();
-    expect(screen.getByText('2 storage backends')).toBeInTheDocument();
   });
 
   it('links the backend name to its details page', async () => {

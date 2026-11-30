@@ -181,9 +181,8 @@ var _ = Describe("Public volumes server", func() {
 						StorageTier: "gold",
 						SizeGib:     100,
 						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-01a1",
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{
+							Id: "ci-01a1",
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -195,24 +194,23 @@ var _ = Describe("Public volumes server", func() {
 				Id: owned.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(getOwned.GetObject().GetSpec().GetOwner().GetType()).
-				To(Equal(publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
-			Expect(getOwned.GetObject().GetSpec().GetOwner().GetReference()).To(Equal("ci-01a1"))
+			Expect(getOwned.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal("ci-01a1"))
+			Expect(getOwned.GetObject().GetSpec().HasCluster()).To(BeFalse())
 
 			getOwnerless, err := publicServer.Get(ctx, publicv1.VolumesGetRequest_builder{
 				Id: ownerless.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(getOwnerless.GetObject().GetSpec().GetOwner()).To(BeNil())
+			Expect(getOwnerless.GetObject().GetSpec().GetComputeInstance()).To(BeNil())
 
 			listResponse, err := publicServer.List(ctx, publicv1.VolumesListRequest_builder{}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			owners := map[string]*publicv1.VolumeOwner{}
+			owners := map[string]*publicv1.ComputeInstanceLocalReference{}
 			for _, item := range listResponse.GetItems() {
-				owners[item.GetMetadata().GetName()] = item.GetSpec().GetOwner()
+				owners[item.GetMetadata().GetName()] = item.GetSpec().GetComputeInstance()
 			}
 			Expect(owners["owned-vol"]).NotTo(BeNil())
-			Expect(owners["owned-vol"].GetReference()).To(Equal("ci-01a1"))
+			Expect(owners["owned-vol"].GetId()).To(Equal("ci-01a1"))
 			Expect(owners).To(HaveKey("ownerless-vol"))
 			Expect(owners["ownerless-vol"]).To(BeNil())
 		})
@@ -351,13 +349,10 @@ var _ = Describe("Public volumes server", func() {
 						Name: "spoofed-owner-volume",
 					}.Build(),
 					Spec: publicv1.VolumeSpec_builder{
-						StorageTier: "standard-block",
-						SizeGib:     100,
-						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: publicv1.VolumeOwner_builder{
-							Type:      publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-01a1",
-						}.Build(),
+						StorageTier:     "standard-block",
+						SizeGib:         100,
+						AccessMode:      publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

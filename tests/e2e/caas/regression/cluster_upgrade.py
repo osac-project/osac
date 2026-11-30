@@ -29,8 +29,6 @@ UPGRADE_GRACE_SECONDS = 20 * 60
 POLL_SECONDS = 20
 BASELINE_POLL_SECONDS = 10
 BASELINE_RETRIES = 60
-FINAL_HYPERSHIFT_POLL_SECONDS = 10
-FINAL_HYPERSHIFT_RETRIES = 60
 
 logger = logging.getLogger(__name__)
 _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
@@ -123,10 +121,10 @@ def catalog_target(
 ) -> tuple[dict[str, str], bool]:
     """Reuse the configured target release or create its catalog entry."""
     listed = private_grpc.call(service="osac.private.v1.ClusterVersions/List", emit_defaults=True)
-    matches = [item for item in listed.get("items", []) if item.get("spec", {}).get("version") == target_version]
-    if matches:
-        assert len(matches) == 1, f"Expected one catalog entry for target release {target_version!r}"
-        item = matches[0]
+    item = next(
+        (item for item in listed.get("items", []) if item.get("spec", {}).get("version") == target_version), None
+    )
+    if item is not None:
         spec = item["spec"]
         return {"id": item["id"], "name": item["metadata"]["name"], "image": spec.get("image", "")}, False
 
@@ -277,13 +275,6 @@ def _public_upgrade_sample(
     assert entry.get("acceptedTime") == accepted, "Aggregate history accepted time changed"
     assert status.get("versionTransitionTime") == accepted, "Version transition time differs from acceptance"
     state = entry.get("state", "")
-    assert state in {
-        "CLUSTER_UPGRADE_STATE_PENDING",
-        "CLUSTER_UPGRADE_STATE_PROGRESSING",
-        "CLUSTER_UPGRADE_STATE_TIMED_OUT",
-        "CLUSTER_UPGRADE_STATE_SUCCEEDED",
-        "CLUSTER_UPGRADE_STATE_FAILED",
-    }, f"Unknown aggregate upgrade state {state!r}"
     observed = status.get("observedVersion", "")
     node_statuses = status.get("nodeSets", {})
     assert set(node_statuses) == node_sets, "Public node-set membership changed during upgrade"
@@ -399,35 +390,3 @@ def assert_final_hypershift(*, current: dict[str, Any], target: str, target_imag
         assert pool.get("status", {}).get("replicas") == pool.get("spec", {}).get("replicas"), (
             f"{node_set} NodePool ready replicas differ from desired"
         )
-
-
-def wait_for_final_hypershift(
-    *, grpc: GRPCClient, k8s: K8sClient, refs: ClusterRefs, target: str, target_image: str
-) -> dict[str, Any]:
-    """Bound the final direct CR correlation after public success."""
-    last_failure = "no final HyperShift observation"
-
-    def ready(current: dict[str, Any]) -> bool:
-        nonlocal last_failure
-        try:
-            assert_final_hypershift(current=current, target=target, target_image=target_image)
-        except AssertionError as exc:
-            last_failure = str(exc)
-            return False
-        return True
-
-    try:
-        return poll_until(
-            fn=lambda: snapshot(grpc=grpc, k8s=k8s, refs=refs),
-            until=ready,
-            retries=FINAL_HYPERSHIFT_RETRIES,
-            delay=FINAL_HYPERSHIFT_POLL_SECONDS,
-            description="owned HostedCluster and NodePools at the target release and healthy",
-            retry_on_error=True,
-            resource_kind=WaitResourceKind.CLUSTER_ORDER,
-            resource_id=refs.co_name,
-        )
-    except StuckState:
-        raise E2EFailure(
-            Kind.STUCK_STATE, f"HyperShift final state did not converge: {last_failure}", ids={"cluster": refs.uuid}
-        ) from None

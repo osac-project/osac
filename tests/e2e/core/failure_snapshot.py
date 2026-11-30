@@ -3,13 +3,11 @@
 A source is a callable `fn(directory, window)` registered by name, optionally for some failure kinds only.
 Sources run concurrently under a total time budget and can never fail the test: an exception, or running
 past the budget, is written to `snapshot-errors.txt`. Everything written passes the sanitizer. Sources write
-through `write_text`/`write_json`. CaaS reads only the referenced guest kubeconfig Secret, in memory,
-and passes that credential to the guest client through stdin.
+through `write_text`/`write_json`.
 """
 
 from __future__ import annotations
 
-import base64
 import concurrent.futures
 import hashlib
 import json
@@ -29,7 +27,7 @@ from typing import Any
 from tests.e2e.core.failures import Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import CommandFailed, run
+from tests.e2e.core.runner import run
 from tests.e2e.core.sanitize import sanitize_obj, sanitize_text
 
 logger = logging.getLogger(__name__)
@@ -40,7 +38,6 @@ MAX_SNAPSHOTS_PER_WORKER = 12
 BUDGET_S = 60.0
 MAX_WORKERS = 6
 SOURCE_COMMAND_TIMEOUT_S = 30
-CAAS_COMMAND_TIMEOUT_S = 5
 CHECKPOINT_BUDGET_S = 10.0
 GUEST_KINDS = (Kind.TRAFFIC_BLOCKED, Kind.TEST_SSH_FAILED, Kind.UNCLASSIFIED, Kind.ASSERTION)
 # The capture time and the boot time first, so the dump lines up with the logs and a reboot shows.
@@ -78,11 +75,13 @@ class Window:
     `started_at` is the start of the failed test. `logs_since` is where the logs begin: the start of the failed
     test's module, because ordered suites build the failing resources in earlier tests, and logs from the failed
     test alone (often under a second) miss how they were built.
+    `failure_at` bounds failure-only logs and is unset for pre-delete checkpoints.
     """
 
     started_at: datetime
     logs_since: datetime | None = None
     deadline: float | None = None
+    failure_at: datetime | None = None
 
     @property
     def log_start(self) -> datetime:
@@ -139,8 +138,75 @@ def record_error(directory: Path, name: str, message: str) -> None:
         handle.write(line + "\n")
 
 
-def _safe(name: str) -> str:
+def safe_filename(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", name)[:80]
+
+
+def collect_k8s_state(
+    directory: Path,
+    name: str,
+    command: Callable[..., str],
+    project: Callable[[dict[str, Any]], dict[str, Any]],
+    *args: str,
+) -> dict[str, Any]:
+    """Collect one Kubernetes object/list and return the raw value for follow-up discovery."""
+    try:
+        data = json.loads(command("get", *args, "-o", "json"))
+        write_json(directory, f"{name}.json", project(data))
+        return data
+    except Exception as exc:
+        record_error(directory, name, f"resource unavailable ({type(exc).__name__})")
+        return {}
+
+
+def pod_logs(
+    directory: Path,
+    prefix: str,
+    namespace: str,
+    pods: dict[str, Any],
+    command: Callable[..., str],
+    window: Window,
+    *,
+    skip_container: Callable[[str, str], bool] | None = None,
+) -> None:
+    """Collect current and previous logs for containers in a previously read pod list."""
+    since = window.log_start.isoformat().replace("+00:00", "Z")
+    for pod in pods.get("items", []):
+        if not isinstance(pod, dict) or not isinstance(metadata := pod.get("metadata"), dict):
+            record_error(directory, prefix, "malformed pod omitted")
+            continue
+        name = metadata.get("name")
+        if not isinstance(name, str):
+            record_error(directory, prefix, "malformed pod omitted")
+            continue
+        spec = pod.get("spec") or {}
+        if not isinstance(spec, dict):
+            record_error(directory, name, "malformed pod spec omitted")
+            continue
+        for container in [*spec.get("containers", []), *spec.get("initContainers", [])]:
+            if not isinstance(container, dict) or not isinstance(container.get("name"), str):
+                record_error(directory, name, "malformed container omitted")
+                continue
+            container_name = container["name"]
+            if skip_container is not None and skip_container(namespace, container_name):
+                continue
+            pod_name = safe_filename(name)
+            if pod_name != name:
+                pod_name = f"{pod_name[:63]}-{hashlib.sha256(name.encode()).hexdigest()[:16]}"
+            for previous in (False, True):
+                filename = f"{prefix}__{pod_name}__{safe_filename(container_name)}__{'previous' if previous else 'current'}"
+                try:
+                    window.timeout()
+                    text = command(
+                        "logs", name, "-n", namespace, "-c", container_name,
+                        "--timestamps", f"--since-time={since}", "--tail=2000",
+                        *( ["--previous"] if previous else []),
+                    )
+                    write_text(directory, f"{filename}.log", text)
+                except Exception as exc:
+                    record_error(directory, filename, f"pod log unavailable ({type(exc).__name__})")
+                if window.deadline is not None and time.monotonic() >= window.deadline:
+                    return
 
 
 class Snapshotter:
@@ -170,6 +236,7 @@ class Snapshotter:
         logs_since: datetime | None = None,
         *,
         checkpoint: bool = False,
+        failure_at: datetime | None = None,
     ) -> str:
         """Capture a failure or a pre-delete checkpoint; return its path relative to the output."""
         count = self._checkpoints if checkpoint else self._taken
@@ -180,9 +247,10 @@ class Snapshotter:
         else:
             self._taken += 1
         category = "snapshots" if checkpoint else "failures"
-        relative = f"{category}/{self.worker}/{count + 1:02d}-{_safe(test)}"
+        relative = f"{category}/{self.worker}/{count + 1:02d}-{safe_filename(test)}"
         directory = self.output_dir / relative
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        captured_at = datetime.now(UTC)
         write_json(
             directory,
             "snapshot.json" if checkpoint else "failure.json",
@@ -191,11 +259,16 @@ class Snapshotter:
                 "test": test,
                 "kind": None if checkpoint else str(kind),
                 "snapshot": relative,
-                "captured_at": datetime.now(UTC).isoformat(),
+                "captured_at": captured_at.isoformat(),
             },
         )
         budget = min(self.budget_s, CHECKPOINT_BUDGET_S) if checkpoint else self.budget_s
-        window = Window(started_at, logs_since=logs_since, deadline=time.monotonic() + budget)
+        window = Window(
+            started_at,
+            logs_since=logs_since,
+            deadline=time.monotonic() + budget,
+            failure_at=None if checkpoint else failure_at or captured_at,
+        )
         self._run_sources(directory, window, self.sources.for_kind(kind))
         self._scrub(directory)
         return relative
@@ -297,342 +370,6 @@ def logs_source(k8s: K8sClient, namespace: str) -> SourceFn:
     return source
 
 
-def _resource_state(value: dict[str, Any]) -> dict[str, Any]:
-    """Keep approved identity, ownership, status and guest networking configuration."""
-    if "items" in value:
-        return {
-            "apiVersion": value.get("apiVersion"),
-            "kind": value.get("kind"),
-            "items": [_resource_state(item) for item in value["items"]],
-        }
-    metadata = value.get("metadata") or {}
-    identity = {
-        key: metadata[key]
-        for key in (
-            "name",
-            "namespace",
-            "uid",
-            "resourceVersion",
-            "generation",
-            "creationTimestamp",
-            "deletionTimestamp",
-            "deletionGracePeriodSeconds",
-            "labels",
-            "ownerReferences",
-            "finalizers",
-        )
-        if key in metadata
-    }
-    identity["annotations"] = {
-        key: item
-        for key, item in (metadata.get("annotations") or {}).items()
-        if key in ("osac.openshift.io/tenant", "osac.openshift.io/owner-reference")
-    }
-    kind = value.get("kind")
-    status = value.get("status") or {}
-    status_fields = {
-        "ClusterOrder": (
-            "observedVersion",
-            "upgradeObservation",
-            "phase",
-            "phaseTransitionTime",
-            "conditions",
-            "clusterReference",
-            "nodeRequests",
-            "provisioningJobs",
-            "clusterStorageJobs",
-            "addOnOperatorJobs",
-            "fulfillmentTrustBundleHash",
-            "desiredConfigVersion",
-            "apiEndpoint",
-            "ingressEndpoint",
-            "apiURL",
-            "consoleURL",
-            "apiDNSRecordsPublishedTime",
-            "apiDNSHostedClusterName",
-            "ingressDNSHostedClusterName",
-            "ingressAllocatedAddress",
-            "jobs",
-            "desiredWorkers",
-            "currentWorkers",
-            "readyWorkers",
-            "workers",
-        ),
-        "Agent": ("conditions", "progress", "validationsInfo"),
-        "InfraEnv": ("conditions", "agentLabelSelector", "createdTime"),
-        "HostedCluster": (
-            "conditions",
-            "version",
-            "controlPlaneVersion",
-            "controlPlaneEndpoint",
-            "kubeconfig",
-            "ignitionEndpoint",
-        ),
-        "HostedControlPlane": (
-            "conditions",
-            "ready",
-            "initialized",
-            "externalManagedControlPlane",
-            "controlPlaneEndpoint",
-            "releaseImage",
-            "version",
-            "controlPlaneVersion",
-            "versionStatus",
-            "lastReleaseImageTransitionTime",
-            "kubeConfig",
-            "nodeCount",
-            "initialization",
-        ),
-        "NodePool": ("conditions", "replicas", "version", "nodesInfo"),
-        "Node": ("conditions", "addresses", "capacity", "allocatable", "nodeInfo"),
-        "Pod": (
-            "phase",
-            "conditions",
-            "reason",
-            "message",
-            "hostIP",
-            "hostIPs",
-            "podIP",
-            "podIPs",
-            "startTime",
-            "containerStatuses",
-            "initContainerStatuses",
-            "ephemeralContainerStatuses",
-            "qosClass",
-        ),
-        "CertificateSigningRequest": ("conditions",),
-        "ClusterVersion": ("conditions", "desired", "history", "observedGeneration"),
-        "ClusterOperator": ("conditions", "versions", "relatedObjects"),
-        "Service": ("conditions", "loadBalancer"),
-        "IPAddressPool": ("assignedIPv4", "assignedIPv6", "availableIPv4", "availableIPv6"),
-        "L2Advertisement": (),
-        "EndpointSlice": (),
-        "Event": (),
-    }.get(kind, ())
-    status = {key: status[key] for key in status_fields if key in status}
-    if kind == "Agent":
-        debug = (value.get("status") or {}).get("debugInfo") or {}
-        status["debugInfo"] = {key: debug[key] for key in ("state", "stateInfo") if key in debug}
-    elif kind == "CertificateSigningRequest":
-        status = {"conditions": status.get("conditions", [])}
-    result = {"apiVersion": value.get("apiVersion"), "kind": kind, "metadata": identity, "status": status}
-    safe_spec = {
-        "CertificateSigningRequest": ("username", "groups", "signerName", "usages"),
-        "Service": ("type", "clusterIP", "loadBalancerIP", "externalTrafficPolicy", "ports", "selector"),
-        "IPAddressPool": ("addresses", "autoAssign", "avoidBuggyIPs"),
-        "L2Advertisement": ("ipAddressPools", "ipAddressPoolSelectors", "interfaces", "nodeSelectors"),
-        "NodePool": ("clusterName", "replicas"),
-    }.get(kind, ())
-    if safe_spec:
-        result["spec"] = {key: item for key, item in value.get("spec", {}).items() if key in safe_spec}
-    for key in (
-        "addressType",
-        "endpoints",
-        "ports",
-        "involvedObject",
-        "reason",
-        "message",
-        "type",
-        "firstTimestamp",
-        "lastTimestamp",
-        "eventTime",
-        "count",
-        "series",
-    ):
-        if key in value:
-            result[key] = value[key]
-    return result
-
-
-def _collect_state(directory: Path, name: str, command: Callable[..., str], *args: str) -> dict[str, Any]:
-    try:
-        data = json.loads(command("get", *args, "-o", "json"))
-        write_json(directory, f"{name}.json", _resource_state(data))
-        return data
-    except Exception as exc:
-        record_error(directory, name, f"{type(exc).__name__}: {exc}")
-        return {}
-
-
-def _pod_logs(
-    directory: Path, prefix: str, namespace: str, pods: dict[str, Any], command: Callable[..., str], window: Window
-) -> None:
-    since = window.log_start.isoformat().replace("+00:00", "Z")
-    for pod in pods.get("items", []):
-        name = pod["metadata"]["name"]
-        pod_name = _safe(name)
-        if pod_name != name:
-            # Preserve identity when a long pod name is shortened for the filename.
-            pod_name = f"{pod_name[:63]}-{hashlib.sha256(name.encode()).hexdigest()[:16]}"
-        spec = pod.get("spec", {})
-        for container in [*spec.get("containers", []), *spec.get("initContainers", [])]:
-            for previous in (False, True):
-                filename = f"{prefix}__{pod_name}__{_safe(container['name'])}__{'previous' if previous else 'current'}"
-                try:
-                    window.timeout()
-                    text = command(
-                        "logs",
-                        name,
-                        "-n",
-                        namespace,
-                        "-c",
-                        container["name"],
-                        "--timestamps",
-                        f"--since-time={since}",
-                        "--tail=2000",
-                        *(["--previous"] if previous else []),
-                    )
-                    write_text(directory, f"{filename}.log", text)
-                except Exception as exc:
-                    record_error(directory, filename, f"{type(exc).__name__}: {exc}")
-                if window.deadline is not None and time.monotonic() >= window.deadline:
-                    return
-
-
-def _hosted_references(orders: dict[str, Any]) -> list[tuple[str, str]]:
-    return sorted(
-        {
-            (ref["namespace"], ref["hostedClusterName"])
-            for order in orders.get("items", [])
-            if (ref := (order.get("status") or {}).get("clusterReference") or {}).get("namespace")
-            and ref.get("hostedClusterName")
-        }
-    )
-
-
-def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
-    """CaaS resources and hosted/controller namespace logs while the test's workers still exist."""
-
-    def source(directory: Path, window: Window) -> None:
-        def command(*args: str) -> str:
-            return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
-
-        orders = _collect_state(
-            directory, "caas-clusterorders", command, "clusterorders.osac.openshift.io", "-n", namespace
-        )
-        agent_namespace = os.environ.get("OSAC_AGENT_NAMESPACE") or namespace
-        for resource, target in (
-            ("agents.agent-install.openshift.io", agent_namespace),
-            ("infraenvs.agent-install.openshift.io", namespace),
-        ):
-            _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
-        namespaces = {
-            namespace,
-            agent_namespace,
-            "multicluster-engine",
-            "hypershift",
-            *os.environ.get("OSAC_LOG_NAMESPACES", "").split(),
-        }
-        hosted_namespaces = set()
-        for hosted_namespace, name in _hosted_references(orders):
-            hosted_namespaces.update((hosted_namespace, f"{hosted_namespace}-{name}"))
-            for resource, target in (
-                ("hostedclusters.hypershift.openshift.io", hosted_namespace),
-                ("nodepools.hypershift.openshift.io", hosted_namespace),
-                ("hostedcontrolplanes.hypershift.openshift.io", f"{hosted_namespace}-{name}"),
-            ):
-                _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
-        namespaces.update(hosted_namespaces)
-        pods_by_namespace = {}
-        for target in sorted(namespaces, key=lambda target: (target not in hosted_namespaces, target)):
-            prefix = f"caas-{target}"
-            pods_by_namespace[target] = _collect_state(directory, f"{prefix}-pods", command, "pods", "-n", target)
-            _collect_state(directory, f"{prefix}-events", command, "events", "-n", target)
-        for target, pods in pods_by_namespace.items():
-            _pod_logs(directory, f"caas-{target}", target, pods, command, window)
-
-    return source
-
-
-def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
-    """One-shot guest reads using only each referenced HCP credential, held in memory."""
-
-    def source(directory: Path, window: Window) -> None:
-        __tracebackhide__ = True
-
-        def management(*args: str) -> str:
-            return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
-
-        orders = json.loads(management("get", "clusterorders.osac.openshift.io", "-n", namespace, "-o", "json"))
-        references = _hosted_references(orders)
-        if not references:
-            record_error(directory, "caas-guest", "skipped: ClusterOrders have no hosted-cluster references")
-        for hosted_namespace, name in references:
-            hcp_namespace = f"{hosted_namespace}-{name}"
-            prefix = f"guest-{hcp_namespace}"
-            try:
-                hcp = json.loads(management("get", "hostedcontrolplane", name, "-n", hcp_namespace, "-o", "json"))
-                reference = (hcp.get("status") or {}).get("kubeConfig") or {}
-                if not reference.get("name") or not reference.get("key"):
-                    record_error(directory, prefix, "HostedControlPlane has no kubeconfig reference")
-                    continue
-                secret = json.loads(management("get", "secret", reference["name"], "-n", hcp_namespace, "-o", "json"))
-                kubeconfig = base64.b64decode(secret["data"][reference["key"]], validate=True)
-                if not kubeconfig:
-                    record_error(directory, prefix, "referenced guest kubeconfig is empty")
-                    continue
-            except Exception as exc:
-                record_error(directory, prefix, f"guest credential unavailable ({type(exc).__name__})")
-                continue
-
-            def guest(*args: str, binary: str = "kubectl", credential: bytes = kubeconfig) -> str:
-                __tracebackhide__ = True
-                argv = [binary, "--kubeconfig=/dev/stdin", *args]
-                try:
-                    result = subprocess.run(
-                        argv,
-                        input=credential,
-                        capture_output=True,
-                        timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S),
-                        check=False,
-                    )
-                except subprocess.TimeoutExpired:
-                    raise TimeoutError("guest API command timed out") from None
-                if result.returncode:
-                    raise CommandFailed(result.returncode, argv, stderr=result.stderr)
-                return result.stdout.decode()
-
-            nodes = {}
-            for resource, scope in (
-                ("nodes", ()),
-                ("certificatesigningrequests.certificates.k8s.io", ()),
-                ("events", ("-A",)),
-                ("clusterversions.config.openshift.io", ()),
-                ("clusteroperators.config.openshift.io", ()),
-                ("services", ("-n", "openshift-ingress")),
-                ("endpointslices.discovery.k8s.io", ("-n", "openshift-ingress")),
-                ("ipaddresspools.metallb.io", ("-n", "metallb-system")),
-                ("l2advertisements.metallb.io", ("-n", "metallb-system")),
-            ):
-                data = _collect_state(directory, f"{prefix}-{resource}", guest, resource, *scope)
-                if resource == "nodes":
-                    nodes = data
-            guest_pods = {
-                target: _collect_state(directory, f"{prefix}-{target}-pods", guest, "pods", "-n", target)
-                for target in ("openshift-ingress", "metallb-system")
-            }
-            for node in nodes.get("items", []):
-                node_name = node["metadata"]["name"]
-                try:
-                    text = guest(
-                        "adm",
-                        "node-logs",
-                        node_name,
-                        "--unit=kubelet",
-                        "--unit=crio",
-                        "--tail=300",
-                        f"--since={window.log_start.astimezone(UTC).strftime('%Y-%m-%d %H:%M:%S')}",
-                        binary="oc",
-                    )
-                    write_text(directory, f"{prefix}-{_safe(node_name)}-node.log", text)
-                except Exception as exc:
-                    record_error(directory, f"{prefix}:{node_name}", f"{type(exc).__name__}: {exc}")
-            for target, pods in guest_pods.items():
-                _pod_logs(directory, f"{prefix}-{target}", target, pods, guest, window)
-
-    return source
-
-
 def fabric_source(command: str | None = None) -> SourceFn | None:
     """Run the backend's own snapshot command. None when `OSAC_E2E_FABRIC_SNAPSHOT_CMD` is unset."""
     command = command if command is not None else os.environ.get(FABRIC_COMMAND_ENV, "")
@@ -674,7 +411,7 @@ def guest_source(guests: Callable[[], list[tuple[str, Callable[[str, int], tuple
             except Exception as exc:
                 record_error(directory, f"guest:{name}", f"{type(exc).__name__}: {exc}")
             else:
-                write_text(directory, f"guest-{_safe(name)}.txt", f"exit status {status}\n{output}\n")
+                write_text(directory, f"guest-{safe_filename(name)}.txt", f"exit status {status}\n{output}\n")
 
     return source
 

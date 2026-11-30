@@ -3,6 +3,8 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Page, SkipToContent } from '@patternfly/react-core';
 
 import { ServiceTier } from '@osac/types';
+import AddOnOperatorDetailsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorDetailsPage';
+import AddOnOperatorsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorsPage';
 import BareMetalCatalogLaunchPage from '@osac/ui-components/components/BareMetalInstance/CreateWizard/BareMetalCatalogLaunchPage';
 import BareMetalInstanceCatalogItemDetailPage from '@osac/ui-components/components/BareMetalInstanceCatalogItem/Details/BareMetalInstanceCatalogItemDetailPage';
 import { CatalogItemCreatePage } from '@osac/ui-components/components/CatalogItem/CatalogItemCreatePage';
@@ -219,6 +221,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <StorageRoutes />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/infrastructure/add-on-operators"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorsPage />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/infrastructure/add-on-operators/:operatorId"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorDetailsPage />
+              </ServiceRoute>
             </ShellRoute>
           }
         />

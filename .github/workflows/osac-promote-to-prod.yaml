@@ -549,8 +549,13 @@ jobs:
     # Same gating shape as the old promote-chart job it replaces: see
     # that reasoning, still accurate here.
     needs: [resolve-and-verify, promote-image]
+    # resolve-and-verify writes chart-ready before some of its own checks can
+    # still exit 1, and a job's outputs survive its failure, so require the
+    # job itself to have succeeded: a release it rejected must not push the
+    # production marker tag or start chart builds.
     if: |
       always() &&
+      needs.resolve-and-verify.result == 'success' &&
       needs.resolve-and-verify.outputs.chart-ready == 'true' &&
       (
         needs.resolve-and-verify.outputs.image-ready != 'true' ||

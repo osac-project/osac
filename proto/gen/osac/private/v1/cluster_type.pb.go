@@ -44,11 +44,16 @@ const (
 type AddOnOperatorInstallState int32
 
 const (
+	// Installation state is unknown.
 	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_UNSPECIFIED AddOnOperatorInstallState = 0
-	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_PENDING     AddOnOperatorInstallState = 1
-	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_INSTALLING  AddOnOperatorInstallState = 2
-	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_INSTALLED   AddOnOperatorInstallState = 3
-	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_FAILED      AddOnOperatorInstallState = 4
+	// Installation has not started.
+	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_PENDING AddOnOperatorInstallState = 1
+	// Installation is in progress.
+	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_INSTALLING AddOnOperatorInstallState = 2
+	// Installation completed successfully.
+	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_INSTALLED AddOnOperatorInstallState = 3
+	// Installation failed. See the status message for details.
+	AddOnOperatorInstallState_ADD_ON_OPERATOR_INSTALL_STATE_FAILED AddOnOperatorInstallState = 4
 )
 
 // Enum value maps for AddOnOperatorInstallState.
@@ -161,9 +166,9 @@ const (
 	ClusterState_CLUSTER_STATE_UNSPECIFIED ClusterState = 0
 	// Indicates that the cluster isn't ready yet.
 	ClusterState_CLUSTER_STATE_PROGRESSING ClusterState = 1
-	// Indicates indicates that the cluster is ready.
+	// The cluster is ready to use.
 	ClusterState_CLUSTER_STATE_READY ClusterState = 2
-	// Indicates indicates that the cluster is unusable.
+	// The cluster is unusable.
 	ClusterState_CLUSTER_STATE_FAILED ClusterState = 3
 	// The cluster is being deprovisioned.
 	//
@@ -224,7 +229,7 @@ type ClusterConditionType int32
 const (
 	// Unspecified indicates that the condition is unknown.
 	//
-	// This will never be appear in the `spec.conditions` field of a cluster.
+	// This value does not appear in `status.conditions`.
 	ClusterConditionType_CLUSTER_CONDITION_TYPE_UNSPECIFIED ClusterConditionType = 0
 	// Indicates that the cluster isn't completely ready yet.
 	//
@@ -294,16 +299,16 @@ func (x ClusterConditionType) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Contains the details of the cluster.
-//
-// The `spec` contains the desired details, and may be modified by the user. The `status` contains the current status of
-// the cluster, is provided by the system and can't be modified by the user.
+// An OpenShift cluster, including its desired configuration and observed state.
 type Cluster struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Unique identifier of the cluster.
-	Id            string         `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Metadata      *Metadata      `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	Spec          *ClusterSpec   `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name, ownership and lifecycle metadata.
+	Metadata *Metadata `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// Desired cluster configuration.
+	Spec *ClusterSpec `protobuf:"bytes,3,opt,name=spec,proto3" json:"spec,omitempty"`
+	// Observed cluster state and access details. Read-only.
 	Status        *ClusterStatus `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -415,10 +420,13 @@ type Cluster_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// Unique identifier of the cluster.
-	Id       string
+	Id string
+	// Name, ownership and lifecycle metadata.
 	Metadata *Metadata
-	Spec     *ClusterSpec
-	Status   *ClusterStatus
+	// Desired cluster configuration.
+	Spec *ClusterSpec
+	// Observed cluster state and access details. Read-only.
+	Status *ClusterStatus
 }
 
 func (b0 Cluster_builder) Build() *Cluster {
@@ -432,110 +440,55 @@ func (b0 Cluster_builder) Build() *Cluster {
 	return m0
 }
 
-// The spec contains the details of a cluster as desired by the user.
+// Desired configuration of an OpenShift cluster.
 type ClusterSpec struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Reference to the cluster template. Either `template` or `catalog_item` is required on create.
+	// Cluster template used for provisioning.
 	//
-	// Mutually exclusive with `catalog_item` on Create. For catalog-created clusters, the server
-	// populates this reference from the catalog item.
-	//
-	// This can't be modified after the cluster is created.
+	// On creation, supply either `template` or `catalog_item`, not both.
+	// For a cluster created from a Cluster Catalog Item, the response includes
+	// that item's template. Immutable after creation.
 	Template *ClusterTemplateReference `protobuf:"bytes,1,opt,name=template,proto3" json:"template,omitempty"`
 	// Values of the template parameters.
 	//
-	// When using the HTTP+JSON version of the API the values must be represented as documented in the (ProtoJSON format
-	// document)[https://protobuf.dev/programming-guides/json]. For example, if the template has a `number_of_gpus`
-	// parameter of integer type, the complete cluster should be represented like this:
+	// Use the parameter names and types declared by the selected cluster template.
+	// Represent values using the [ProtoJSON format](https://protobuf.dev/programming-guides/json).
+	// For a template declaring a `base_domain` string parameter, set `template_parameters` to:
 	//
 	// ```json
 	//
 	//	{
-	//	  "spec": {
-	//	    "template_id": "123",
-	//	    "template_parameters": {
-	//	      "number_of_gpus": {
-	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//	        "value": 3
-	//	      }
-	//	    }
+	//	  "base_domain": {
+	//	    "@type": "type.googleapis.com/google.protobuf.StringValue",
+	//	    "value": "example.com"
 	//	  }
 	//	}
 	//
 	// ```
-	//
-	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
-	//
-	// | Type                           | Value                                             |
-	// |--------------------------------|---------------------------------------------------|
-	// | Boolean                        | `type.googleapis.com/google.protobuf.BoolValue`   |
-	// | Integer number, 32 bits        | `type.googleapis.com/google.protobuf.Int32Value`  |
-	// | Integer number, 64 bits        | `type.googleapis.com/google.protobuf.Int64Value`  |
-	// | Floating point number, 32 bits | `type.googleapis.com/google.protobuf.FloatValue`  |
-	// | Floating point number, 64 bits | `type.googleapis.com/google.protobuf.DoubleValue` |
-	// | String                         | `type.googleapis.com/google.protobuf.StringValue` |
-	// | Timestamp                      | `type.googleapis.com/google.protobuf.Timestamp`   |
-	// | Duration                       | `type.googleapis.com/google.protobuf.Duration`    |
-	// | Array of bytes                 | `type.googleapis.com/google.protobuf.BytesValue`  |
-	// | Any JSON value                 | `type.googleapis.com/google.protobuf.Value`       |
 	//
 	// These parameters can't be modified after the cluster is created.
 	TemplateParameters map[string]*anypb.Any `protobuf:"bytes,2,rep,name=template_parameters,json=templateParameters,proto3" json:"template_parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Desired node sets of the cluster.
+	// Desired node sets, keyed by name within the cluster.
 	//
-	// At creation, supply at least one node set with a positive size and a BareMetalInstanceType reference,
-	// or select a catalog item whose node-set policy supplies the map. Templates do not select hardware.
-	// Users may later change the size of an existing node set.
+	// At least one node set is required after creation defaults are applied.
+	// You can add or remove node sets, but at least one must remain.
 	//
-	// The key of the map is the unique identifier of the node set for this cluster.
-	//
-	// For example, a cluster with CPU and GPU node sets could be represented like this:
+	// For example, set `node_sets` to:
 	//
 	// ```json
 	//
 	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	    "node_sets": {
-	//	      "compute": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb"},
-	//	        "size": 3
-	//	      },
-	//	      "gpu": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb-h100"},
-	//	        "size": 3
-	//	      }
-	//	    }
+	//	  "cpu": {
+	//	    "baremetal_instance_type": {"name": "acme-1tb"},
+	//	    "size": 3
 	//	  },
-	//	  "status": {
-	//	    "state": "CLUSTER_STATE_READY",
-	//	    "node_sets": {
-	//	      "compute": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb"},
-	//	        "size": 3
-	//	      },
-	//	      "gpu": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb-h100"},
-	//	        "size": 3
-	//	      }
-	//	    }
+	//	  "gpu": {
+	//	    "baremetal_instance_type": {"name": "acme-1tb-h100"},
+	//	    "size": 3
 	//	  }
 	//	}
 	//
 	// ```
-	//
-	// The user cannot change `baremetal_instance_type` on an existing node set.
-	//
-	// The user will be allowed to add new node sets.
-	//
-	// The user will be allowed to remove existing node sets, except when only one node set remains. Clusters
-	// must have at least one node set.
-	//
-	// The user will be allowed to update `size` field.
-	//
-	// If at any time the system can't allocate the number of nodes requested by the user, because of permissions, quota,
-	// availability of resources or system errors, the cluster will be marked as degraded, and the details will be in the
-	// `DEGRADED` condition.
 	//
 	// Quota: for each node set, as many hosts as its size, of the node set's bare metal instance type.
 	NodeSets map[string]*ClusterNodeSet `protobuf:"bytes,3,rep,name=node_sets,json=nodeSets,proto3" json:"node_sets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -543,23 +496,23 @@ type ClusterSpec struct {
 	// `authorized_keys` file on cluster worker nodes.
 	//
 	// The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
-	// data["public_key"] entry. The reference is resolved to its canonical values.
+	// `data["public_key"]` entry.
 	// If not provided, the provider's default SSH key is used.
 	SshKey *SecretReference `protobuf:"bytes,15,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
-	// Reference to a ClusterVersion resource.
-	//
-	// The version is resolved with the following precedence:
-	//
-	//  1. Explicit `spec.version` provided by the user.
-	//  2. Template `spec_defaults.version` (template path) or catalog item policy default (catalog-item path).
-	//  3. System default (`is_default = true`).
+	// Reference to the ClusterVersion requested for the cluster.
 	//
 	// The referenced ClusterVersion must exist, be enabled, and not be in `OBSOLETE` state.
+	// If omitted during creation, a default version is selected.
+	// Update this field to request a whole-cluster upgrade.
 	Version *ClusterVersionReference `protobuf:"bytes,6,opt,name=version,proto3" json:"version,omitempty"`
 	// Cluster networking configuration.
 	Network *ClusterNetwork `protobuf:"bytes,7,opt,name=network,proto3,oneof" json:"network,omitempty"`
-	// Reference to a cluster catalog item. Mutually exclusive with template on Create; retained as immutable provenance afterward.
-	// When set, the server fetches the catalog item and applies its typed field policies.
+	// Cluster Catalog Item used to create the cluster.
+	//
+	// Its policies control which cluster fields and template parameters callers can set.
+	// They also supply locked values and defaults.
+	// On creation, supply either `catalog_item` or `template`, not both.
+	// Immutable after creation.
 	CatalogItem *ClusterCatalogItemReference `protobuf:"bytes,8,opt,name=catalog_item,json=catalogItem,proto3" json:"catalog_item,omitempty"`
 	// Network attachment connecting this cluster to a tenant subnet. Clients may
 	// omit this field.
@@ -576,7 +529,7 @@ type ClusterSpec struct {
 	// (one for the API server endpoint, one for the ingress endpoint) during cluster creation.
 	// The ExternalIP pool is selected automatically based on available capacity.
 	//
-	// This field is immutable after creation — it cannot be changed on update.
+	// Immutable after creation.
 	//
 	// Quota: two external IP addresses, one for the cluster's API and one for its apps.
 	AutoExternalIpAttachment *bool `protobuf:"varint,10,opt,name=auto_external_ip_attachment,json=autoExternalIpAttachment,proto3,oneof" json:"auto_external_ip_attachment,omitempty"`
@@ -588,8 +541,7 @@ type ClusterSpec struct {
 	PullSecretSecret *SecretLocalReference `protobuf:"bytes,11,opt,name=pull_secret_secret,json=pullSecretSecret,proto3" json:"pull_secret_secret,omitempty"`
 	// Add-on operators requested for the cluster. The field is immutable after creation.
 	AddOnOperators []*AddOnOperatorReference `protobuf:"bytes,12,rep,name=add_on_operators,json=addOnOperators,proto3" json:"add_on_operators,omitempty"`
-	// Resolved from the selected ClusterTemplate so the operator can select the
-	// matching ClusterOrder endpoint lifecycle without depending on template IDs.
+	// Whether the selected template supports automatic API and ingress ExternalIPs.
 	SupportsAutomaticCaasEndpoints bool `protobuf:"varint,16,opt,name=supports_automatic_caas_endpoints,json=supportsAutomaticCaasEndpoints,proto3" json:"supports_automatic_caas_endpoints,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
@@ -843,107 +795,52 @@ func (x *ClusterSpec) ClearPullSecretSecret() {
 type ClusterSpec_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Reference to the cluster template. Either `template` or `catalog_item` is required on create.
+	// Cluster template used for provisioning.
 	//
-	// Mutually exclusive with `catalog_item` on Create. For catalog-created clusters, the server
-	// populates this reference from the catalog item.
-	//
-	// This can't be modified after the cluster is created.
+	// On creation, supply either `template` or `catalog_item`, not both.
+	// For a cluster created from a Cluster Catalog Item, the response includes
+	// that item's template. Immutable after creation.
 	Template *ClusterTemplateReference
 	// Values of the template parameters.
 	//
-	// When using the HTTP+JSON version of the API the values must be represented as documented in the (ProtoJSON format
-	// document)[https://protobuf.dev/programming-guides/json]. For example, if the template has a `number_of_gpus`
-	// parameter of integer type, the complete cluster should be represented like this:
+	// Use the parameter names and types declared by the selected cluster template.
+	// Represent values using the [ProtoJSON format](https://protobuf.dev/programming-guides/json).
+	// For a template declaring a `base_domain` string parameter, set `template_parameters` to:
 	//
 	// ```json
 	//
 	//	{
-	//	  "spec": {
-	//	    "template_id": "123",
-	//	    "template_parameters": {
-	//	      "number_of_gpus": {
-	//	        "@type": "type.googleapis.com/google.protobuf.Int32Value",
-	//	        "value": 3
-	//	      }
-	//	    }
+	//	  "base_domain": {
+	//	    "@type": "type.googleapis.com/google.protobuf.StringValue",
+	//	    "value": "example.com"
 	//	  }
 	//	}
 	//
 	// ```
-	//
-	// The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
-	//
-	// | Type                           | Value                                             |
-	// |--------------------------------|---------------------------------------------------|
-	// | Boolean                        | `type.googleapis.com/google.protobuf.BoolValue`   |
-	// | Integer number, 32 bits        | `type.googleapis.com/google.protobuf.Int32Value`  |
-	// | Integer number, 64 bits        | `type.googleapis.com/google.protobuf.Int64Value`  |
-	// | Floating point number, 32 bits | `type.googleapis.com/google.protobuf.FloatValue`  |
-	// | Floating point number, 64 bits | `type.googleapis.com/google.protobuf.DoubleValue` |
-	// | String                         | `type.googleapis.com/google.protobuf.StringValue` |
-	// | Timestamp                      | `type.googleapis.com/google.protobuf.Timestamp`   |
-	// | Duration                       | `type.googleapis.com/google.protobuf.Duration`    |
-	// | Array of bytes                 | `type.googleapis.com/google.protobuf.BytesValue`  |
-	// | Any JSON value                 | `type.googleapis.com/google.protobuf.Value`       |
 	//
 	// These parameters can't be modified after the cluster is created.
 	TemplateParameters map[string]*anypb.Any
-	// Desired node sets of the cluster.
+	// Desired node sets, keyed by name within the cluster.
 	//
-	// At creation, supply at least one node set with a positive size and a BareMetalInstanceType reference,
-	// or select a catalog item whose node-set policy supplies the map. Templates do not select hardware.
-	// Users may later change the size of an existing node set.
+	// At least one node set is required after creation defaults are applied.
+	// You can add or remove node sets, but at least one must remain.
 	//
-	// The key of the map is the unique identifier of the node set for this cluster.
-	//
-	// For example, a cluster with CPU and GPU node sets could be represented like this:
+	// For example, set `node_sets` to:
 	//
 	// ```json
 	//
 	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	    "node_sets": {
-	//	      "compute": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb"},
-	//	        "size": 3
-	//	      },
-	//	      "gpu": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb-h100"},
-	//	        "size": 3
-	//	      }
-	//	    }
+	//	  "cpu": {
+	//	    "baremetal_instance_type": {"name": "acme-1tb"},
+	//	    "size": 3
 	//	  },
-	//	  "status": {
-	//	    "state": "CLUSTER_STATE_READY",
-	//	    "node_sets": {
-	//	      "compute": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb"},
-	//	        "size": 3
-	//	      },
-	//	      "gpu": {
-	//	        "baremetal_instance_type": {"name": "acme-1tb-h100"},
-	//	        "size": 3
-	//	      }
-	//	    }
+	//	  "gpu": {
+	//	    "baremetal_instance_type": {"name": "acme-1tb-h100"},
+	//	    "size": 3
 	//	  }
 	//	}
 	//
 	// ```
-	//
-	// The user cannot change `baremetal_instance_type` on an existing node set.
-	//
-	// The user will be allowed to add new node sets.
-	//
-	// The user will be allowed to remove existing node sets, except when only one node set remains. Clusters
-	// must have at least one node set.
-	//
-	// The user will be allowed to update `size` field.
-	//
-	// If at any time the system can't allocate the number of nodes requested by the user, because of permissions, quota,
-	// availability of resources or system errors, the cluster will be marked as degraded, and the details will be in the
-	// `DEGRADED` condition.
 	//
 	// Quota: for each node set, as many hosts as its size, of the node set's bare metal instance type.
 	NodeSets map[string]*ClusterNodeSet
@@ -951,23 +848,23 @@ type ClusterSpec_builder struct {
 	// `authorized_keys` file on cluster worker nodes.
 	//
 	// The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
-	// data["public_key"] entry. The reference is resolved to its canonical values.
+	// `data["public_key"]` entry.
 	// If not provided, the provider's default SSH key is used.
 	SshKey *SecretReference
-	// Reference to a ClusterVersion resource.
-	//
-	// The version is resolved with the following precedence:
-	//
-	//  1. Explicit `spec.version` provided by the user.
-	//  2. Template `spec_defaults.version` (template path) or catalog item policy default (catalog-item path).
-	//  3. System default (`is_default = true`).
+	// Reference to the ClusterVersion requested for the cluster.
 	//
 	// The referenced ClusterVersion must exist, be enabled, and not be in `OBSOLETE` state.
+	// If omitted during creation, a default version is selected.
+	// Update this field to request a whole-cluster upgrade.
 	Version *ClusterVersionReference
 	// Cluster networking configuration.
 	Network *ClusterNetwork
-	// Reference to a cluster catalog item. Mutually exclusive with template on Create; retained as immutable provenance afterward.
-	// When set, the server fetches the catalog item and applies its typed field policies.
+	// Cluster Catalog Item used to create the cluster.
+	//
+	// Its policies control which cluster fields and template parameters callers can set.
+	// They also supply locked values and defaults.
+	// On creation, supply either `catalog_item` or `template`, not both.
+	// Immutable after creation.
 	CatalogItem *ClusterCatalogItemReference
 	// Network attachment connecting this cluster to a tenant subnet. Clients may
 	// omit this field.
@@ -984,7 +881,7 @@ type ClusterSpec_builder struct {
 	// (one for the API server endpoint, one for the ingress endpoint) during cluster creation.
 	// The ExternalIP pool is selected automatically based on available capacity.
 	//
-	// This field is immutable after creation — it cannot be changed on update.
+	// Immutable after creation.
 	//
 	// Quota: two external IP addresses, one for the cluster's API and one for its apps.
 	AutoExternalIpAttachment *bool
@@ -996,8 +893,7 @@ type ClusterSpec_builder struct {
 	PullSecretSecret *SecretLocalReference
 	// Add-on operators requested for the cluster. The field is immutable after creation.
 	AddOnOperators []*AddOnOperatorReference
-	// Resolved from the selected ClusterTemplate so the operator can select the
-	// matching ClusterOrder endpoint lifecycle without depending on template IDs.
+	// Whether the selected template supports automatic API and ingress ExternalIPs.
 	SupportsAutomaticCaasEndpoints bool
 }
 
@@ -1020,12 +916,15 @@ func (b0 ClusterSpec_builder) Build() *ClusterSpec {
 	return m0
 }
 
-// The per-operator status contains the installation state of one add-on operator.
+// Installation status of one add-on operator.
 type AddOnOperatorStatus struct {
-	state         protoimpl.MessageState    `protogen:"hybrid.v1"`
-	Name          string                    `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	State         AddOnOperatorInstallState `protobuf:"varint,2,opt,name=state,proto3,enum=osac.private.v1.AddOnOperatorInstallState" json:"state,omitempty"`
-	Message       string                    `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"` // Empty on success; bounded error summary on failure.
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Name of the add-on operator.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Current installation state.
+	State AddOnOperatorInstallState `protobuf:"varint,2,opt,name=state,proto3,enum=osac.private.v1.AddOnOperatorInstallState" json:"state,omitempty"`
+	// Error summary when installation fails. Empty on success.
+	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1091,8 +990,11 @@ func (x *AddOnOperatorStatus) SetMessage(v string) {
 type AddOnOperatorStatus_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Name    string
-	State   AddOnOperatorInstallState
+	// Name of the add-on operator.
+	Name string
+	// Current installation state.
+	State AddOnOperatorInstallState
+	// Error summary when installation fails. Empty on success.
 	Message string
 }
 
@@ -1106,49 +1008,17 @@ func (b0 AddOnOperatorStatus_builder) Build() *AddOnOperatorStatus {
 	return m0
 }
 
-// The status contains the details of the cluster provided by the system.
+// Observed cluster state, access details and upgrade history. Read-only.
 type ClusterStatus struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Indicates the overall state of the cluster.
 	State ClusterState `protobuf:"varint,1,opt,name=state,proto3,enum=osac.private.v1.ClusterState" json:"state,omitempty"`
-	// Contains a list of conditions that describe in detail the status of the cluster.
+	// Readiness, progress and failure details. Each condition type appears at most once.
 	//
-	// For example, an cluster that is ready could be represented like this (when converted to JSON):
-	//
-	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	  },
-	//	  "status": {
-	//	    "state": "CLUSTER_STATE_READY",
-	//	    "conditions": [
-	//	      {
-	//	        "type": "CLUSTER_CONDITION_TYPE_READY",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:15:59+00:00",
-	//	        "message": "The cluster is ready to use",
-	//	      },
-	//	      {
-	//	        "type": "CLUSTER_CONDITION_TYPE_FAILED",
-	//	        "status": "CONDITION_STATUS_FALSE",
-	//	        "last_transition_time": "2025-03-12 20:10:59+00:00"
-	//	      }
-	//	    ]
-	//	  }
-	//	}
-	//
-	// In this example the `READY` condition is true. That tells us that the cluster is ready to use via the API URL
-	// provided in the `status.api_url` field.
-	//
-	// The `FAILED` condition is false. That tells us that the cluster is *not* failed.
-	//
-	// Note that in this example, to make it shorter, only one condition appears. In general all the conditions (except
-	// `UNSPECIFIED`) will appear exactly once.
-	//
-	// Check the documentation of the values of the `ClusterConditionType` enumerated type to see possible conditions and
-	// reasons.
+	// A condition's status says whether it applies; its reason and message provide details.
+	// See `ClusterConditionType` for the available conditions.
 	Conditions []*ClusterCondition `protobuf:"bytes,2,rep,name=conditions,proto3" json:"conditions,omitempty"`
-	// URL of te API server of the cluster.
+	// URL of the cluster's Kubernetes API server.
 	//
 	// This will be empty if the cluster isn't ready.
 	ApiUrl string `protobuf:"bytes,3,opt,name=api_url,json=apiUrl,proto3" json:"api_url,omitempty"`
@@ -1156,32 +1026,17 @@ type ClusterStatus struct {
 	//
 	// This will be empty if the cluster isn't ready or the console isn't enabled.
 	ConsoleUrl string `protobuf:"bytes,4,opt,name=console_url,json=consoleUrl,proto3" json:"console_url,omitempty"`
-	// Current node sets of the cluster.
-	//
-	// This is the current status of the node sets. It will be different to `spec.node_sets` when there is a change that
-	// is in progress, or if the system can't apply the changes requested by the user.
-	//
-	// The key of the map is the unique identifier of the node set for this cluster.
+	// Observed worker groups, keyed by the same names as `spec.node_sets`.
+	// May differ from the desired configuration while changes are in progress or cannot be applied.
 	NodeSets map[string]*ClusterNodeSetStatus `protobuf:"bytes,5,rep,name=node_sets,json=nodeSets,proto3" json:"node_sets,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Internal API server VIP allocated by MetalLB for the cluster.
-	//
-	// This is the cluster-internal address used as the DNAT target for external access. It differs from `api_url`, which
-	// is the external URL used by clients to reach the API server.
-	//
-	// This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+	// Private IP address of the cluster's API endpoint. Empty until available.
+	// Use `api_url` to access the API from outside the cluster network.
 	ApiEndpoint string `protobuf:"bytes,6,opt,name=api_endpoint,json=apiEndpoint,proto3" json:"api_endpoint,omitempty"`
-	// Internal ingress VIP allocated by MetalLB for the cluster.
-	//
-	// This is the cluster-internal address used as the DNAT target for external access. It differs from `console_url`,
-	// which is the external URL for the cluster console.
-	//
-	// This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+	// Private IP address of the cluster's application ingress endpoint. Empty until available.
+	// Use `console_url` to access the OpenShift console.
 	IngressEndpoint string `protobuf:"bytes,7,opt,name=ingress_endpoint,json=ingressEndpoint,proto3" json:"ingress_endpoint,omitempty"`
-	// Records when the cluster entered its current state, as reported by the provisioning backend.
-	// This is the authoritative timestamp of the state transition, suitable for billing interval
-	// calculations.
-	//
-	// This will be empty if no state transition has been reported yet.
+	// Time the cluster entered its current state.
+	// Absent until a state transition has been reported.
 	StateTransitionTime *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=state_transition_time,json=stateTransitionTime,proto3,oneof" json:"state_transition_time,omitempty"`
 	// Reference to a Secret containing the cluster's kubeconfig.
 	//
@@ -1193,24 +1048,19 @@ type ClusterStatus struct {
 	PasswordSecret *SecretLocalReference `protobuf:"bytes,10,opt,name=password_secret,json=passwordSecret,proto3" json:"password_secret,omitempty"`
 	// Identifier of the hub that was selected for this cluster.
 	Hub string `protobuf:"bytes,11,opt,name=hub,proto3" json:"hub,omitempty"`
-	// Per-operator installation state, synced from the ClusterOrder's
-	// AddOnOperatorJobs via the feedback controller.
+	// Installation status of the cluster's add-on operators.
 	AddOnOperators []*AddOnOperatorStatus `protobuf:"bytes,12,rep,name=add_on_operators,json=addOnOperators,proto3" json:"add_on_operators,omitempty"`
 	// OpenShift version observed on the hosted control plane.
 	ObservedVersion string `protobuf:"bytes,13,opt,name=observed_version,json=observedVersion,proto3" json:"observed_version,omitempty"`
 	// Whole-cluster upgrade history, newest first.
 	UpgradeHistory []*ClusterUpgradeHistoryEntry `protobuf:"bytes,15,rep,name=upgrade_history,json=upgradeHistory,proto3" json:"upgrade_history,omitempty"`
-	// Records when fulfillment accepted a change to spec.version. This is the authoritative
-	// timestamp of the version transition: metering splits version-dimensioned usage at this
-	// time. It is set in the same transaction that applies the new version and is not re-stamped
-	// while the version stays the same.
-	//
-	// This will be empty if spec.version has never changed since creation.
+	// Time of the most recently accepted change to `spec.version`.
+	// Absent if the requested version has not changed since creation.
 	VersionTransitionTime *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=version_transition_time,json=versionTransitionTime,proto3,oneof" json:"version_transition_time,omitempty"`
-	// Current server-owned upgrade attempt for the whole cluster.
+	// Identifier of the current whole-cluster upgrade attempt.
 	UpgradeAttemptId string `protobuf:"bytes,17,opt,name=upgrade_attempt_id,json=upgradeAttemptId,proto3" json:"upgrade_attempt_id,omitempty"`
-	// Detailed state for the current upgrade attempt. Terminal attempts clear
-	// this field while their aggregate history entry is retained.
+	// Progress of the current upgrade attempt. Cleared when the attempt ends;
+	// the result remains in `upgrade_history`.
 	ActiveUpgradeAttempt *ClusterUpgradeAttemptState `protobuf:"bytes,18,opt,name=active_upgrade_attempt,json=activeUpgradeAttempt,proto3" json:"active_upgrade_attempt,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -1488,44 +1338,12 @@ type ClusterStatus_builder struct {
 
 	// Indicates the overall state of the cluster.
 	State ClusterState
-	// Contains a list of conditions that describe in detail the status of the cluster.
+	// Readiness, progress and failure details. Each condition type appears at most once.
 	//
-	// For example, an cluster that is ready could be represented like this (when converted to JSON):
-	//
-	//	{
-	//	  "id": "123",
-	//	  "spec": {
-	//	  },
-	//	  "status": {
-	//	    "state": "CLUSTER_STATE_READY",
-	//	    "conditions": [
-	//	      {
-	//	        "type": "CLUSTER_CONDITION_TYPE_READY",
-	//	        "status": "CONDITION_STATUS_TRUE",
-	//	        "last_transition_time": "2025-03-12 20:15:59+00:00",
-	//	        "message": "The cluster is ready to use",
-	//	      },
-	//	      {
-	//	        "type": "CLUSTER_CONDITION_TYPE_FAILED",
-	//	        "status": "CONDITION_STATUS_FALSE",
-	//	        "last_transition_time": "2025-03-12 20:10:59+00:00"
-	//	      }
-	//	    ]
-	//	  }
-	//	}
-	//
-	// In this example the `READY` condition is true. That tells us that the cluster is ready to use via the API URL
-	// provided in the `status.api_url` field.
-	//
-	// The `FAILED` condition is false. That tells us that the cluster is *not* failed.
-	//
-	// Note that in this example, to make it shorter, only one condition appears. In general all the conditions (except
-	// `UNSPECIFIED`) will appear exactly once.
-	//
-	// Check the documentation of the values of the `ClusterConditionType` enumerated type to see possible conditions and
-	// reasons.
+	// A condition's status says whether it applies; its reason and message provide details.
+	// See `ClusterConditionType` for the available conditions.
 	Conditions []*ClusterCondition
-	// URL of te API server of the cluster.
+	// URL of the cluster's Kubernetes API server.
 	//
 	// This will be empty if the cluster isn't ready.
 	ApiUrl string
@@ -1533,32 +1351,17 @@ type ClusterStatus_builder struct {
 	//
 	// This will be empty if the cluster isn't ready or the console isn't enabled.
 	ConsoleUrl string
-	// Current node sets of the cluster.
-	//
-	// This is the current status of the node sets. It will be different to `spec.node_sets` when there is a change that
-	// is in progress, or if the system can't apply the changes requested by the user.
-	//
-	// The key of the map is the unique identifier of the node set for this cluster.
+	// Observed worker groups, keyed by the same names as `spec.node_sets`.
+	// May differ from the desired configuration while changes are in progress or cannot be applied.
 	NodeSets map[string]*ClusterNodeSetStatus
-	// Internal API server VIP allocated by MetalLB for the cluster.
-	//
-	// This is the cluster-internal address used as the DNAT target for external access. It differs from `api_url`, which
-	// is the external URL used by clients to reach the API server.
-	//
-	// This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+	// Private IP address of the cluster's API endpoint. Empty until available.
+	// Use `api_url` to access the API from outside the cluster network.
 	ApiEndpoint string
-	// Internal ingress VIP allocated by MetalLB for the cluster.
-	//
-	// This is the cluster-internal address used as the DNAT target for external access. It differs from `console_url`,
-	// which is the external URL for the cluster console.
-	//
-	// This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+	// Private IP address of the cluster's application ingress endpoint. Empty until available.
+	// Use `console_url` to access the OpenShift console.
 	IngressEndpoint string
-	// Records when the cluster entered its current state, as reported by the provisioning backend.
-	// This is the authoritative timestamp of the state transition, suitable for billing interval
-	// calculations.
-	//
-	// This will be empty if no state transition has been reported yet.
+	// Time the cluster entered its current state.
+	// Absent until a state transition has been reported.
 	StateTransitionTime *timestamppb.Timestamp
 	// Reference to a Secret containing the cluster's kubeconfig.
 	//
@@ -1570,24 +1373,19 @@ type ClusterStatus_builder struct {
 	PasswordSecret *SecretLocalReference
 	// Identifier of the hub that was selected for this cluster.
 	Hub string
-	// Per-operator installation state, synced from the ClusterOrder's
-	// AddOnOperatorJobs via the feedback controller.
+	// Installation status of the cluster's add-on operators.
 	AddOnOperators []*AddOnOperatorStatus
 	// OpenShift version observed on the hosted control plane.
 	ObservedVersion string
 	// Whole-cluster upgrade history, newest first.
 	UpgradeHistory []*ClusterUpgradeHistoryEntry
-	// Records when fulfillment accepted a change to spec.version. This is the authoritative
-	// timestamp of the version transition: metering splits version-dimensioned usage at this
-	// time. It is set in the same transaction that applies the new version and is not re-stamped
-	// while the version stays the same.
-	//
-	// This will be empty if spec.version has never changed since creation.
+	// Time of the most recently accepted change to `spec.version`.
+	// Absent if the requested version has not changed since creation.
 	VersionTransitionTime *timestamppb.Timestamp
-	// Current server-owned upgrade attempt for the whole cluster.
+	// Identifier of the current whole-cluster upgrade attempt.
 	UpgradeAttemptId string
-	// Detailed state for the current upgrade attempt. Terminal attempts clear
-	// this field while their aggregate history entry is retained.
+	// Progress of the current upgrade attempt. Cleared when the attempt ends;
+	// the result remains in `upgrade_history`.
 	ActiveUpgradeAttempt *ClusterUpgradeAttemptState
 }
 
@@ -1620,10 +1418,9 @@ type ClusterUpgradeAttemptState struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// State of the hosted control plane in the current attempt.
 	ControlPlane *ClusterUpgradeControlPlaneState `protobuf:"bytes,1,opt,name=control_plane,json=controlPlane,proto3" json:"control_plane,omitempty"`
-	// State for each existing NodePool retained in the accepted edit.
+	// Upgrade progress of each participating node set.
 	NodeSets []*ClusterUpgradeNodeSetState `protobuf:"bytes,2,rep,name=node_sets,json=nodeSets,proto3" json:"node_sets,omitempty"`
-	// Time the frozen NodePool batch was released for upgrade. Its presence is
-	// the attempt-wide scheduling gate.
+	// Time upgrades were scheduled for the participating node sets. Absent until scheduled.
 	NodeSetsScheduledTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=node_sets_scheduled_time,json=nodeSetsScheduledTime,proto3" json:"node_sets_scheduled_time,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -1714,10 +1511,9 @@ type ClusterUpgradeAttemptState_builder struct {
 
 	// State of the hosted control plane in the current attempt.
 	ControlPlane *ClusterUpgradeControlPlaneState
-	// State for each existing NodePool retained in the accepted edit.
+	// Upgrade progress of each participating node set.
 	NodeSets []*ClusterUpgradeNodeSetState
-	// Time the frozen NodePool batch was released for upgrade. Its presence is
-	// the attempt-wide scheduling gate.
+	// Time upgrades were scheduled for the participating node sets. Absent until scheduled.
 	NodeSetsScheduledTime *timestamppb.Timestamp
 }
 
@@ -1734,14 +1530,19 @@ func (b0 ClusterUpgradeAttemptState_builder) Build() *ClusterUpgradeAttemptState
 // Phase of the hosted control plane in a cluster upgrade attempt. A timeout is
 // a warning about this phase, not a phase transition.
 type ClusterUpgradeControlPlaneState struct {
-	state               protoimpl.MessageState `protogen:"hybrid.v1"`
-	State               ClusterUpgradeState    `protobuf:"varint,1,opt,name=state,proto3,enum=osac.private.v1.ClusterUpgradeState" json:"state,omitempty"`
-	Message             string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	AcceptedTime        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=accepted_time,json=acceptedTime,proto3" json:"accepted_time,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Current control-plane upgrade state.
+	State ClusterUpgradeState `protobuf:"varint,1,opt,name=state,proto3,enum=osac.private.v1.ClusterUpgradeState" json:"state,omitempty"`
+	// Human-readable progress or failure details.
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// Time the upgrade attempt was accepted.
+	AcceptedTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=accepted_time,json=acceptedTime,proto3" json:"accepted_time,omitempty"`
+	// Time the control plane entered its current upgrade state.
 	StateTransitionTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=state_transition_time,json=stateTransitionTime,proto3" json:"state_transition_time,omitempty"`
-	TimeoutTime         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=timeout_time,json=timeoutTime,proto3" json:"timeout_time,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Time the control-plane upgrade was reported as timed out. Absent until a timeout occurs.
+	TimeoutTime   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=timeout_time,json=timeoutTime,proto3" json:"timeout_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ClusterUpgradeControlPlaneState) Reset() {
@@ -1860,11 +1661,16 @@ func (x *ClusterUpgradeControlPlaneState) ClearTimeoutTime() {
 type ClusterUpgradeControlPlaneState_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	State               ClusterUpgradeState
-	Message             string
-	AcceptedTime        *timestamppb.Timestamp
+	// Current control-plane upgrade state.
+	State ClusterUpgradeState
+	// Human-readable progress or failure details.
+	Message string
+	// Time the upgrade attempt was accepted.
+	AcceptedTime *timestamppb.Timestamp
+	// Time the control plane entered its current upgrade state.
 	StateTransitionTime *timestamppb.Timestamp
-	TimeoutTime         *timestamppb.Timestamp
+	// Time the control-plane upgrade was reported as timed out. Absent until a timeout occurs.
+	TimeoutTime *timestamppb.Timestamp
 }
 
 func (b0 ClusterUpgradeControlPlaneState_builder) Build() *ClusterUpgradeControlPlaneState {
@@ -1879,20 +1685,24 @@ func (b0 ClusterUpgradeControlPlaneState_builder) Build() *ClusterUpgradeControl
 	return m0
 }
 
-// Phase of one NodePool in a cluster upgrade attempt. A timeout is a warning
-// about this phase, not a phase transition.
+// Upgrade progress of one participating node set. A timeout warns that the current
+// phase exceeded its expected duration; observation continues.
 type ClusterUpgradeNodeSetState struct {
-	state     protoimpl.MessageState `protogen:"hybrid.v1"`
-	NodeSetId string                 `protobuf:"bytes,1,opt,name=node_set_id,json=nodeSetId,proto3" json:"node_set_id,omitempty"`
-	// Node count frozen from the accepted update candidate. The completion
-	// timeout starts when this node set first reports progress.
-	TimeoutNodeCount    int32                  `protobuf:"varint,2,opt,name=timeout_node_count,json=timeoutNodeCount,proto3" json:"timeout_node_count,omitempty"`
-	State               ClusterUpgradeState    `protobuf:"varint,3,opt,name=state,proto3,enum=osac.private.v1.ClusterUpgradeState" json:"state,omitempty"`
-	Message             string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Name of the node set in the cluster's `node_sets` map.
+	NodeSetId string `protobuf:"bytes,1,opt,name=node_set_id,json=nodeSetId,proto3" json:"node_set_id,omitempty"`
+	// Node count at upgrade acceptance, used to determine the allowed upgrade duration.
+	TimeoutNodeCount int32 `protobuf:"varint,2,opt,name=timeout_node_count,json=timeoutNodeCount,proto3" json:"timeout_node_count,omitempty"`
+	// Current node-set upgrade state.
+	State ClusterUpgradeState `protobuf:"varint,3,opt,name=state,proto3,enum=osac.private.v1.ClusterUpgradeState" json:"state,omitempty"`
+	// Human-readable progress or failure details.
+	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// Time the node set entered its current upgrade state.
 	StateTransitionTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=state_transition_time,json=stateTransitionTime,proto3" json:"state_transition_time,omitempty"`
-	TimeoutTime         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=timeout_time,json=timeoutTime,proto3" json:"timeout_time,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Time the node-set upgrade was reported as timed out. Absent until a timeout occurs.
+	TimeoutTime   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=timeout_time,json=timeoutTime,proto3" json:"timeout_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ClusterUpgradeNodeSetState) Reset() {
@@ -2011,14 +1821,18 @@ func (x *ClusterUpgradeNodeSetState) ClearTimeoutTime() {
 type ClusterUpgradeNodeSetState_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// Name of the node set in the cluster's `node_sets` map.
 	NodeSetId string
-	// Node count frozen from the accepted update candidate. The completion
-	// timeout starts when this node set first reports progress.
-	TimeoutNodeCount    int32
-	State               ClusterUpgradeState
-	Message             string
+	// Node count at upgrade acceptance, used to determine the allowed upgrade duration.
+	TimeoutNodeCount int32
+	// Current node-set upgrade state.
+	State ClusterUpgradeState
+	// Human-readable progress or failure details.
+	Message string
+	// Time the node set entered its current upgrade state.
 	StateTransitionTime *timestamppb.Timestamp
-	TimeoutTime         *timestamppb.Timestamp
+	// Time the node-set upgrade was reported as timed out. Absent until a timeout occurs.
+	TimeoutTime *timestamppb.Timestamp
 }
 
 func (b0 ClusterUpgradeNodeSetState_builder) Build() *ClusterUpgradeNodeSetState {
@@ -2049,7 +1863,7 @@ type ClusterUpgradeHistoryEntry struct {
 	State ClusterUpgradeState `protobuf:"varint,5,opt,name=state,proto3,enum=osac.private.v1.ClusterUpgradeState" json:"state,omitempty"`
 	// Human-readable explanation of the aggregate state, including any component reason.
 	Message string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
-	// Identifier correlating the aggregate entry with private operator feedback.
+	// Unique identifier of this upgrade attempt.
 	AttemptId     string `protobuf:"bytes,7,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2194,7 +2008,7 @@ type ClusterUpgradeHistoryEntry_builder struct {
 	State ClusterUpgradeState
 	// Human-readable explanation of the aggregate state, including any component reason.
 	Message string
-	// Identifier correlating the aggregate entry with private operator feedback.
+	// Unique identifier of this upgrade attempt.
 	AttemptId string
 }
 
@@ -2219,15 +2033,13 @@ type ClusterCondition struct {
 	Type ClusterConditionType `protobuf:"varint,1,opt,name=type,proto3,enum=osac.private.v1.ClusterConditionType" json:"type,omitempty"`
 	// Indicates the status of the condition.
 	Status ConditionStatus `protobuf:"varint,2,opt,name=status,proto3,enum=osac.private.v1.ConditionStatus" json:"status,omitempty"`
-	// This time is the last time that the condition was updated.
+	// Time of the condition's last transition.
 	LastTransitionTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_transition_time,json=lastTransitionTime,proto3" json:"last_transition_time,omitempty"`
-	// Contains a the reason of the condition in a format suitable for use by programs.
+	// Machine-readable reason for the condition.
 	//
 	// The possible values will be documented in the object that contains the condition.
 	Reason *string `protobuf:"bytes,4,opt,name=reason,proto3,oneof" json:"reason,omitempty"`
-	// Contains a text giving more details of the condition.
-	//
-	// This will usually be progress reports, or error messages, and are intended for use by humans, to debug problems.
+	// Human-readable progress or failure details.
 	Message       *string `protobuf:"bytes,5,opt,name=message,proto3,oneof" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2353,15 +2165,13 @@ type ClusterCondition_builder struct {
 	Type ClusterConditionType
 	// Indicates the status of the condition.
 	Status ConditionStatus
-	// This time is the last time that the condition was updated.
+	// Time of the condition's last transition.
 	LastTransitionTime *timestamppb.Timestamp
-	// Contains a the reason of the condition in a format suitable for use by programs.
+	// Machine-readable reason for the condition.
 	//
 	// The possible values will be documented in the object that contains the condition.
 	Reason *string
-	// Contains a text giving more details of the condition.
-	//
-	// This will usually be progress reports, or error messages, and are intended for use by humans, to debug problems.
+	// Human-readable progress or failure details.
 	Message *string
 }
 
@@ -2380,7 +2190,8 @@ func (b0 ClusterCondition_builder) Build() *ClusterCondition {
 // Defines a set of cluster nodes sharing the same bare metal instance type.
 type ClusterNodeSet struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Number of nodes of the set.
+	// Desired number of worker nodes. Required for a new node set.
+	// Can be changed after creation.
 	Size *int32 `protobuf:"varint,2,opt,name=size,proto3,oneof" json:"size,omitempty"`
 	// Name of the network port on the BareMetalInstanceType used for tenant fabric traffic.
 	//
@@ -2479,7 +2290,8 @@ func (x *ClusterNodeSet) ClearBaremetalInstanceType() {
 type ClusterNodeSet_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Number of nodes of the set.
+	// Desired number of worker nodes. Required for a new node set.
+	// Can be changed after creation.
 	Size *int32
 	// Name of the network port on the BareMetalInstanceType used for tenant fabric traffic.
 	//
@@ -2503,7 +2315,7 @@ func (b0 ClusterNodeSet_builder) Build() *ClusterNodeSet {
 	return m0
 }
 
-// Records the server-owned state of one cluster node set.
+// Observed state of one cluster node set. Read-only.
 type ClusterNodeSetStatus struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Number of nodes most recently observed for this set.
@@ -2514,8 +2326,8 @@ type ClusterNodeSetStatus struct {
 	BaremetalInstanceType *BareMetalInstanceTypeReference `protobuf:"bytes,4,opt,name=baremetal_instance_type,json=baremetalInstanceType,proto3" json:"baremetal_instance_type,omitempty"`
 	// OpenShift version observed on this node set.
 	ObservedVersion string `protobuf:"bytes,6,opt,name=observed_version,json=observedVersion,proto3" json:"observed_version,omitempty"`
-	// ClusterVersion selected for this node set. Fulfillment owns this value;
-	// callers cannot set or change it through spec.node_sets.
+	// ClusterVersion selected for this node set. Read-only; upgrades are requested through
+	// the cluster's `spec.version`.
 	Version       *ClusterVersionReference `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2645,8 +2457,8 @@ type ClusterNodeSetStatus_builder struct {
 	BaremetalInstanceType *BareMetalInstanceTypeReference
 	// OpenShift version observed on this node set.
 	ObservedVersion string
-	// ClusterVersion selected for this node set. Fulfillment owns this value;
-	// callers cannot set or change it through spec.node_sets.
+	// ClusterVersion selected for this node set. Read-only; upgrades are requested through
+	// the cluster's `spec.version`.
 	Version *ClusterVersionReference
 }
 
@@ -2662,11 +2474,13 @@ func (b0 ClusterNodeSetStatus_builder) Build() *ClusterNodeSetStatus {
 	return m0
 }
 
-// Local reference to a Cluster resource.
+// Reference to a cluster in the same tenant and project. Supply its ID, name or both.
 type ClusterLocalReference struct {
-	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Unique identifier of the cluster.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Name of the cluster.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2721,7 +2535,9 @@ func (x *ClusterLocalReference) SetName(v string) {
 type ClusterLocalReference_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Id   string
+	// Unique identifier of the cluster.
+	Id string
+	// Name of the cluster.
 	Name string
 }
 

@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from tests.conformance.cleanup import Cleanup
     from tests.conformance.config import Config
+    from tests.conformance.ledger import Ledger
     from tests.conformance.output import OutputSink
     from tests.conformance.redact import Redactor
 
@@ -56,6 +58,8 @@ class RunContext:
     tenant: str | None = None
     redactor: Redactor | None = None
     output: OutputSink | None = None
+    ledger: Ledger | None = None
+    cleanup: Cleanup | None = None
 
 
 @dataclass(frozen=True)

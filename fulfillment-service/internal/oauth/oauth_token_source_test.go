@@ -436,12 +436,25 @@ var _ = Describe("Token source", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			_, err = source.Token(ctx)
-			Expect(err).To(MatchError(ContainSubstring("[redacted]")))
+			Expect(err).To(MatchError(ContainSubstring("***")))
 			Expect(err.Error()).NotTo(ContainSubstring(encoded))
 			Expect(err.Error()).NotTo(ContainSubstring(secret))
-			Expect(logs.String()).To(ContainSubstring("[redacted]"))
+			Expect(logs.String()).To(ContainSubstring("***"))
 			Expect(logs.String()).NotTo(ContainSubstring(encoded))
 			Expect(logs.String()).NotTo(ContainSubstring(secret))
+		})
+
+		It("leaves an error intact when there is no secret to scrub", func() {
+			flow := &credentialsFlow{
+				source: &TokenSource{
+					logger:           logger,
+					tokenEndpoint:    "https://issuer.example.com/token",
+					clientSecretFile: path,
+				},
+				logger: logger,
+			}
+			cause := fmt.Errorf("invalid_request: malformed form")
+			Expect(flow.reportGrantError(ctx, cause, "")).To(MatchError(cause))
 		})
 
 		It("does not log or return a credential echoed by the token endpoint", func() {
@@ -460,7 +473,7 @@ var _ = Describe("Token source", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				_, err = source.Token(ctx)
-				const scrubbed = "invalid_client: echoed credential: [redacted] and [redacted]"
+				const scrubbed = "invalid_client: echoed credential: *** and ***"
 				Expect(err).To(MatchError(ContainSubstring(scrubbed)))
 				Expect(err.Error()).NotTo(ContainSubstring(dummy))
 				Expect(logs.String()).To(ContainSubstring(scrubbed))

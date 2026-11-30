@@ -116,16 +116,23 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 	return
 }
 
+// redactedSecret matches the mark the logger uses for redacted fields.
+const redactedSecret = "***"
+
 // reportGrantError logs file-backed grant failures without the credential.
 func (f *credentialsFlow) reportGrantError(ctx context.Context, err error, secret string) error {
 	if f.source.clientSecretFile == "" {
 		return err
 	}
 	// A provider may echo the credential in its error description, either as
-	// the raw value or as it appeared in the form encoded request body.
+	// the raw value or as it appeared in the form encoded request body. Guard
+	// against an empty secret, which would match between every character.
 	message := err.Error()
-	scrubbed := strings.ReplaceAll(message, secret, "[redacted]")
-	scrubbed = strings.ReplaceAll(scrubbed, url.QueryEscape(secret), "[redacted]")
+	scrubbed := message
+	if secret != "" {
+		scrubbed = strings.ReplaceAll(scrubbed, secret, redactedSecret)
+		scrubbed = strings.ReplaceAll(scrubbed, url.QueryEscape(secret), redactedSecret)
+	}
 	if scrubbed != message {
 		// Do not wrap an error that still holds the original credential.
 		err = errors.New(scrubbed)

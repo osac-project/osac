@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from typing import Any
 
 import pytest
 
-from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     assert_grpc_rejected,
     unique_name,
@@ -17,8 +18,15 @@ from tests.e2e.core.helpers import (
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
+from tests.e2e.core.runner import poll_until, run
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
+
+# The topology segment the LVMS provisioner requires: a node-local volume pins
+# its node, and the cluster under test is single-node. The CSI-driver-style
+# volume create carries it, like test_volume_metering.py does.
+NODE_TOPOLOGY_SEGMENT = "osac.io/node"
 
 
 def verify_datavolume_storage_classes(
@@ -912,3 +920,164 @@ def test_compute_instance_empty_additional_disks_disables_catalog_item_default(
             wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
     finally:
         grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)
+
+
+def _public_volumes_by_name(grpc: GRPCClient, name: str) -> list[dict[str, Any]]:
+    """Public Volumes/List results whose name matches exactly."""
+    response: dict[str, Any] = grpc.call(
+        service=f"{PUBLIC_API}.Volumes/List", data={"filter": f'this.metadata.name == "{name}"'}
+    )
+    return response.get("items") or []
+
+
+def _volume_gone(grpc: GRPCClient, volume_id: str) -> bool:
+    try:
+        grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": volume_id})
+    except subprocess.CalledProcessError:
+        return True
+    return False
+
+
+def _delete_volume(grpc: GRPCClient, k8s: K8sClient, *, volume_id: str) -> None:
+    """Delete a volume through the private API, then wait for its Volume CR
+    (located by the volume-uuid label, so a CR that was never created needs no
+    special case) and its API record to disappear."""
+    volume_label = f"osac.openshift.io/volume-uuid={volume_id}"
+    with contextlib.suppress(Exception):
+        grpc.call(service=f"{PRIVATE_API}.Volumes/Delete", data={"id": volume_id})
+    poll_until(
+        fn=lambda: k8s.is_absent_by_label(resource="volumes.osac.openshift.io", label=volume_label),
+        until=lambda gone: gone is True,
+        retries=60,
+        delay=5,
+        description=f"{volume_id} Volume CR deletion",
+        resource_kind=WaitResourceKind.VOLUME,
+        resource_id=volume_id,
+    )
+    poll_until(
+        fn=lambda: _volume_gone(grpc, volume_id),
+        until=lambda gone: gone is True,
+        retries=60,
+        delay=5,
+        description=f"{volume_id} volume removed",
+        resource_kind=WaitResourceKind.VOLUME,
+        resource_id=volume_id,
+    )
+
+
+def test_compute_instance_volume_owner_visible_in_public_api(
+    cli: OsacCLI,
+    grpc: GRPCClient,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    vm_template: str,
+    default_network_attachment: dict[str, object],
+    default_storage_tier: str,
+    default_instance_type: str,
+    jwt_tenant: str,
+) -> None:
+    """Verify that volume get/list shows the owning ComputeInstance for VMaaS
+    volumes and no owner for CaaS/CSI volumes (TC-REQ1-01).
+
+    The owned volume is created through the private API — the channel the
+    ComputeInstance provisioning path uses and the only one allowed to write
+    spec.owner — with its owner referencing a real, provisioned ComputeInstance.
+    The ownerless volume is created the way the OSAC CSI driver creates one:
+    private API with the node topology segment and no owner.
+    """
+    name = unique_name("e2e-ci-owner")
+    uuid = cli.create_compute_instance(
+        name=name,
+        template=vm_template,
+        instance_type=default_instance_type,
+        network_attachments=[default_network_attachment],
+        boot_disk_storage_tier=default_storage_tier,
+        additional_disks=[{"size_gib": 1, "storage_tier": {"name": default_storage_tier}}],
+    )
+
+    ci_name = None
+    try:
+        ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=uuid)
+        wait_for_provision(k8s=k8s_hub_client, name=ci_name)
+
+        owned_id: str | None = None
+        csi_id: str | None = None
+        try:
+            owned_name = unique_name("e2e-owned-vol")
+            owned = private_grpc.call(
+                service=f"{PRIVATE_API}.Volumes/Create",
+                data={
+                    "object": {
+                        "metadata": {"name": owned_name, "tenant": jwt_tenant},
+                        "spec": {
+                            "storageTier": default_storage_tier,
+                            "sizeGib": 1,
+                            "accessMode": "VOLUME_ACCESS_MODE_READ_WRITE_ONCE",
+                            "owner": {"type": "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE", "reference": uuid},
+                        },
+                    }
+                },
+            )
+            owned_id = owned["object"]["id"]
+
+            node = run("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}")
+            csi_name = unique_name("e2e-csi-vol")
+            csi_volume = private_grpc.call(
+                service=f"{PRIVATE_API}.Volumes/Create",
+                data={
+                    "object": {
+                        "metadata": {"name": csi_name, "tenant": jwt_tenant},
+                        "spec": {
+                            "storageTier": default_storage_tier,
+                            "sizeGib": 1,
+                            "accessMode": "VOLUME_ACCESS_MODE_READ_WRITE_ONCE",
+                            "topology": {"segments": {NODE_TOPOLOGY_SEGMENT: node}},
+                        },
+                    }
+                },
+            )
+            csi_id = csi_volume["object"]["id"]
+
+            # The owned (VMaaS) volume renders its owner on both public paths.
+            owner = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": owned_id})["object"]["spec"].get("owner")
+            assert owner, f"owned volume {owned_id} shows no owner through public Get"
+            assert owner["type"] == "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE"
+            assert owner["reference"] == uuid, (
+                f"owner reference {owner['reference']!r} does not match ComputeInstance {uuid}"
+            )
+
+            owned_listed = _public_volumes_by_name(grpc, owned_name)
+            assert len(owned_listed) == 1, f"expected one public list match for {owned_name}, got {len(owned_listed)}"
+            list_owner = owned_listed[0]["spec"].get("owner")
+            assert list_owner, f"owned volume {owned_name} shows no owner through public List"
+            assert list_owner["type"] == "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE"
+            assert list_owner["reference"] == uuid
+
+            # The CaaS/CSI volume renders no owner on either public path.
+            csi_spec = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": csi_id})["object"]["spec"]
+            assert not csi_spec.get("owner"), f"CSI volume {csi_id} shows an owner through public Get"
+
+            csi_listed = _public_volumes_by_name(grpc, csi_name)
+            assert len(csi_listed) == 1, f"expected one public list match for {csi_name}, got {len(csi_listed)}"
+            assert not csi_listed[0]["spec"].get("owner"), f"CSI volume {csi_name} shows an owner through public List"
+        finally:
+            # Both volumes are cleaned even when the first cleanup fails; the
+            # first failure is re-raised after both attempts so a stalled
+            # teardown cannot leak the second volume on the shared cluster.
+            cleanup_error: Exception | None = None
+            for volume_id in (owned_id, csi_id):
+                if volume_id is None:
+                    continue
+                try:
+                    _delete_volume(private_grpc, k8s_hub_client, volume_id=volume_id)
+                except Exception as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+            if cleanup_error is not None:
+                raise cleanup_error
+    finally:
+        grpc.delete_compute_instance(ci_id=uuid)
+        if ci_name is not None:
+            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+
+    wait_for_grpc_removal(grpc=grpc, uuid=uuid)

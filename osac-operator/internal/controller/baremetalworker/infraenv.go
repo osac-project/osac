@@ -404,7 +404,7 @@ func (r *Reconciler) trackInfraEnvUID(
 		return fmt.Errorf("reading ClusterOrder for InfraEnv UID recording: %w", err)
 	}
 	if !sameWorkerOrder(co, base) || base.Annotations[infraEnvUIDAnnotation] != co.Annotations[infraEnvUIDAnnotation] {
-		return fmt.Errorf("ClusterOrder changed before InfraEnv UID recording")
+		return errWorkerObservationChanged
 	}
 	next := base.DeepCopy()
 	if next.Annotations == nil {

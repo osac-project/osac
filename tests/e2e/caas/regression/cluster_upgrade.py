@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from tests.e2e.caas.sanity.test_cluster_create import _ClusterResources
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import StuckState, env, poll_until
+from tests.e2e.core.runner import CommandTimedOut, StuckState, env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 TARGET_VERSION = env("OSAC_TEST_UPGRADE_RELEASE_VERSION", "4.22.1")
@@ -201,10 +202,19 @@ def wait_for_ready_baseline(
     return current, release_version(source_catalog["spec"]["version"])
 
 
-def patch_migrator_pdb(*, workload_k8s: K8sClient) -> None:
-    """Let the guest migrator drain the one worker in each test node set."""
-    _, rc = workload_k8s.patch(resource="poddisruptionbudgets.policy", name="migrator", patch=MIGRATOR_PDB_PATCH)
-    assert rc == 0, f"Could not patch guest migrator PDB in {MIGRATOR_NAMESPACE} (exit {rc})"
+def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> None:
+    """Require the initial guest drain patch; tolerate transient reapply failures."""
+    try:
+        _, rc = workload_k8s.patch(resource="poddisruptionbudgets.policy", name="migrator", patch=MIGRATOR_PDB_PATCH)
+    except (subprocess.CalledProcessError, CommandTimedOut) as exc:
+        if required:
+            raise
+        logger.warning("Guest migrator PDB reapply unavailable: %s", type(exc).__name__)
+        return
+    if required:
+        assert rc == 0, f"Could not patch guest migrator PDB in {MIGRATOR_NAMESPACE} (exit {rc})"
+    elif rc != 0:
+        logger.warning("Guest migrator PDB reapply returned exit %d", rc)
 
 
 def _public_upgrade_sample(

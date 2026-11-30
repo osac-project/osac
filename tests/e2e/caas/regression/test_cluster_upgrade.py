@@ -159,8 +159,8 @@ def test_whole_cluster_upgrade(
                 guest_k8s = K8sClient(
                     namespace=upgrade.MIGRATOR_NAMESPACE, kubeconfig=kubeconfig_file.name, as_system_admin=False
                 )
-                on_poll = partial(upgrade.patch_migrator_pdb, workload_k8s=guest_k8s)
-                on_poll()
+                upgrade.patch_migrator_pdb(workload_k8s=guest_k8s)
+                on_poll = partial(upgrade.patch_migrator_pdb, workload_k8s=guest_k8s, required=False)
                 logger.info(
                     "CaaS single-worker intervention: guest %s/migrator PDB minAvailable=0, maxUnavailable unset; "
                     "reapply during progress polling",

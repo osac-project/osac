@@ -1081,7 +1081,7 @@ var _ = Describe("Private volumes server", func() {
 			st, ok := status.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(codes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("spec.disk_image.id"))
+			Expect(st.Message()).To(ContainSubstring("non-empty id"))
 		})
 
 		It("Rejects updates that change the owner", func() {

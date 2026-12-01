@@ -267,14 +267,6 @@ func (s *PrivateVolumesServer) validateVolumeCreate(vol *privatev1.Volume) error
 	if spec.GetAccessMode() == privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_UNSPECIFIED {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.access_mode' is required")
 	}
-	// The CRD requires diskImage.id (minLength 1), and the reconciler carries
-	// the reference verbatim — a name-only reference could never project onto
-	// a valid Volume CR. The ComputeInstance path resolves name-based
-	// references before storing them, so the ID is always present there.
-	if spec.HasDiskImage() && spec.GetDiskImage().GetId() == "" {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.disk_image.id' is required when disk_image is set")
-	}
 	return nil
 }
 
@@ -406,17 +398,13 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 
 // volumeOwnersEqual compares the owner oneof arms of two volume specs. An
 // unset arm compares equal only to an unset arm, so adopting an owner,
-// moving between owner kinds and clearing a set owner are all rejected by
-// the immutability check.
+// changing the owner and clearing a set owner are all rejected by the
+// immutability check.
 func volumeOwnersEqual(merged, existing *privatev1.VolumeSpec) bool {
-	if merged.HasComputeInstance() != existing.HasComputeInstance() ||
-		merged.HasCluster() != existing.HasCluster() ||
-		merged.HasBaremetalInstance() != existing.HasBaremetalInstance() {
+	if merged.HasComputeInstance() != existing.HasComputeInstance() {
 		return false
 	}
-	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance()) &&
-		proto.Equal(merged.GetCluster(), existing.GetCluster()) &&
-		proto.Equal(merged.GetBaremetalInstance(), existing.GetBaremetalInstance())
+	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance())
 }
 
 func (s *PrivateVolumesServer) Delete(ctx context.Context,

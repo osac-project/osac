@@ -158,7 +158,14 @@ message VolumeSpec {
 
   // Disk image the volume is provisioned from, for image-backed boot disks.
   // Absent for blank disks. Visible only through the private API.
-  DiskImageReference disk_image = 8 [(cleanapi.field).private = true];
+  DiskImageReference disk_image = 8 [
+    (cleanapi.field).private = true,
+    (buf.validate.field).cel = {
+      id: "volume_disk_image_id"
+      message: "disk_image must have a non-empty id when set"
+      expression: "this.id != ''"
+    }
+  ];
 
   // Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
   // of the owner's disks this volume is; the volume reconciler resolves the

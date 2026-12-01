@@ -17,8 +17,6 @@ package osac.public.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
-import "osac/public/v1/baremetal_instance_type.proto";
-import "osac/public/v1/cluster_type.proto";
 import "osac/public/v1/compute_instance_type.proto";
 import "osac/public/v1/metadata_type.proto";
 
@@ -116,6 +114,7 @@ message VolumeSpec {
   // immutable afterward: no owner-to-owner moves and no clearing.
   // Ownership confers GC parenthood, quota and metering attribution, and
   // attach rights. A Volume is never a valid owner of another volume.
+  // Additional owner kinds are added as oneof arms by their own stories.
   oneof owner {
     // ComputeInstance that owns this volume.
     //
@@ -126,20 +125,6 @@ message VolumeSpec {
     ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
       id: "volume_owner_compute_instance_id"
       message: "compute_instance must have a non-empty id"
-      expression: "this.id != ''"
-    }];
-
-    // Cluster that owns this volume. Same tenant/project rule as above.
-    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
-      id: "volume_owner_cluster_id"
-      message: "cluster must have a non-empty id"
-      expression: "this.id != ''"
-    }];
-
-    // BareMetalInstance that owns this volume. Same tenant/project rule as above.
-    BareMetalInstanceLocalReference baremetal_instance = 7 [(buf.validate.field).cel = {
-      id: "volume_owner_baremetal_instance_id"
-      message: "baremetal_instance must have a non-empty id"
       expression: "this.id != ''"
     }];
   }

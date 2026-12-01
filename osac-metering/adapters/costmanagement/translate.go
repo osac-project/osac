@@ -10,10 +10,13 @@ in compliance with the License. You may obtain a copy of the License at
 package costmanagement
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +26,11 @@ import (
 	"github.com/osac-project/osac-metering/adapters"
 	"github.com/osac-project/osac-metering/schema"
 )
+
+// fixedPointDecimalRe matches signed fixed-point decimal quantities without
+// fractions, exponents, or radix prefixes (for example "0", "60.000000", or
+// "-30.000000").
+var fixedPointDecimalRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 
 // supportedHeartbeatResourceTypes enumerates the OSAC resource types accepted
 // on per-tenant heartbeat topics.
@@ -182,9 +190,17 @@ func translateHeartbeat(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 
 func translateInference(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 	var data osacInferenceData
-	if err := json.Unmarshal(ce.Data(), &data); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(ce.Data()))
+	dec.UseNumber()
+	if err := dec.Decode(&data); err != nil {
 		return nil, &adapters.NonRetryableError{
 			Err: fmt.Errorf("unmarshal inference data: %w", err),
+		}
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, &adapters.NonRetryableError{
+			Err: errors.New("unmarshal inference data: unexpected trailing content"),
 		}
 	}
 
@@ -198,8 +214,17 @@ func translateInference(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 			Err: fmt.Errorf("unexpected inference resource_type %q, want %q", data.ResourceType, ResourceTypeMaaSInference),
 		}
 	}
+	semantics := data.Usage.Semantics
+	if semantics == "" {
+		semantics = "delta"
+	}
 	if err := validateUsageQuantityAndUnit(data.Usage); err != nil {
 		return nil, &adapters.NonRetryableError{Err: err}
+	}
+	if semantics == schema.UsageSemanticsInterval {
+		if err := validateUsageWindow(data.Usage.From, data.Usage.To); err != nil {
+			return nil, &adapters.NonRetryableError{Err: err}
+		}
 	}
 	if err := validateMatchingExtensions(ce, data.ResourceID, data.ResourceType, data.TenantID); err != nil {
 		return nil, &adapters.NonRetryableError{Err: err}
@@ -221,10 +246,6 @@ func translateInference(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 	component := data.Component
 	if component == "" {
 		component = meter
-	}
-	semantics := data.Usage.Semantics
-	if semantics == "" {
-		semantics = "delta"
 	}
 
 	var billingAcct string
@@ -270,19 +291,8 @@ func validateIntervalUsage(u schema.Usage) error {
 	if u.Semantics != schema.UsageSemanticsInterval {
 		return fmt.Errorf("heartbeat usage.semantics must be %q, got %q", schema.UsageSemanticsInterval, u.Semantics)
 	}
-	if u.From == "" || u.To == "" {
-		return errors.New("heartbeat usage missing from or to timestamp")
-	}
-	fromTime, err := time.Parse(time.RFC3339Nano, u.From)
-	if err != nil {
-		return fmt.Errorf("invalid usage.from %q: %w", u.From, err)
-	}
-	toTime, err := time.Parse(time.RFC3339Nano, u.To)
-	if err != nil {
-		return fmt.Errorf("invalid usage.to %q: %w", u.To, err)
-	}
-	if toTime.Before(fromTime) {
-		return fmt.Errorf("usage.to %q precedes usage.from %q", u.To, u.From)
+	if err := validateUsageWindow(u.From, u.To); err != nil {
+		return err
 	}
 	if err := validateUsageQuantityAndUnit(u); err != nil {
 		return err
@@ -293,11 +303,29 @@ func validateIntervalUsage(u schema.Usage) error {
 	return nil
 }
 
+func validateUsageWindow(from, to string) error {
+	if from == "" || to == "" {
+		return errors.New("interval usage missing from or to timestamp")
+	}
+	fromTime, err := time.Parse(time.RFC3339Nano, from)
+	if err != nil {
+		return fmt.Errorf("invalid usage.from %q: %w", from, err)
+	}
+	toTime, err := time.Parse(time.RFC3339Nano, to)
+	if err != nil {
+		return fmt.Errorf("invalid usage.to %q: %w", to, err)
+	}
+	if toTime.Before(fromTime) {
+		return fmt.Errorf("usage.to %q precedes usage.from %q", to, from)
+	}
+	return nil
+}
+
 func validateUsageQuantityAndUnit(u schema.Usage) error {
 	if u.Quantity == "" {
 		return errors.New("usage missing quantity")
 	}
-	if _, ok := new(big.Rat).SetString(u.Quantity); !ok {
+	if !fixedPointDecimalRe.MatchString(u.Quantity) {
 		return fmt.Errorf("invalid decimal usage.quantity %q", u.Quantity)
 	}
 	if u.Unit == "" {
@@ -361,6 +389,10 @@ func normalizeAnyDimensions(in map[string]any) map[string]string {
 			}
 		case bool:
 			out[k] = strconv.FormatBool(v)
+		case json.Number:
+			if s := v.String(); s != "" && !isZeroJSONNumber(s) {
+				out[k] = s
+			}
 		case float64:
 			if v != 0 {
 				out[k] = strconv.FormatFloat(v, 'f', -1, 64)
@@ -375,4 +407,9 @@ func normalizeAnyDimensions(in map[string]any) map[string]string {
 		return nil
 	}
 	return out
+}
+
+func isZeroJSONNumber(s string) bool {
+	r, ok := new(big.Rat).SetString(s)
+	return ok && r.Sign() == 0
 }

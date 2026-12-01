@@ -120,7 +120,16 @@ func newClientFromConfig(cfg ClientConfig) (*client, error) {
 		readyURL = trimmed + rp
 	}
 
-	httpClient := &http.Client{Timeout: httpTimeout}
+	httpClient := &http.Client{
+		Timeout: httpTimeout,
+		// Do not follow HTTP redirects on event delivery or readiness checks.
+		// Following a 302 (for example to a gateway login page) turns POST into
+		// a bodyless GET and could make a 200 login page look like successful
+		// event ingestion.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	if cfg.CACertFile != "" {
 		transport, err := buildTLSTransport(cfg.CACertFile)
 		if err != nil {

@@ -110,7 +110,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("creating kafka client: %v", err)
 	}
-	defer func() { _ = discoveryClient.Close() }()
+	defer func() {
+		if err := discoveryClient.Close(); err != nil {
+			log.Printf("kafka client close failed: %v", err)
+		}
+	}()
 	consumerGroup, err := sarama.NewConsumerGroupFromClient(group, discoveryClient)
 	if err != nil {
 		log.Fatalf("creating consumer group: %v", err)

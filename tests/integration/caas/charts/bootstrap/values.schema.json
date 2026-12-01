@@ -82,6 +82,9 @@
         },
         "expectedK8sManager": {
           "type": "string"
+        },
+        "agentlessFixtureNodePath": {
+          "type": "string"
         }
       }
     }

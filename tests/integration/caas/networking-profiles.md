@@ -30,7 +30,7 @@ The disabled profile creates no pool.
 | `bmaas-netris` | BMaaS | `netris` | None | Pass | Production Fabric tasks and physical/DHCP path | Profile values added; integrated run awaits OSAC-6194. |
 | `vmaas-netris-cudn-evpn` | VMaaS | `netris` | `cudn_evpn` | Pass | Production Fabric and Kubernetes Manager jobs; ComputeInstance controller enabled | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
 | `all-services-netris-cudn-evpn` | CaaS, BMaaS, VMaaS | `netris` | `cudn_evpn` | Pass | All service prerequisites enabled; real AWX dispatch for both managers | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
-| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Blocked by OSAC-6195 fixture integration. |
+| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Profile values and runner wiring exist; integrated run awaits OSAC-6195. |
 | `caas-agentless-net` | CaaS, BMaaS | `agentless_net` | None | Needs contract evidence | Verify worker attachment requirements against AgentlessNet behavior | Unqualified; do not count as supported or rejected. |
 | `vmaas-agentless-cudn-evpn` | VMaaS | `agentless_net` | `cudn_evpn` | Reject | Manager resolution rejects the missing EVPN network type | Contract rejection; no profile run required. |
 | `vmaas-no-kubernetes-manager` | VMaaS | `netris` | None | Reject | Installer rejects VMaaS without a Kubernetes Manager | Contract rejection; no profile run required. |
@@ -89,8 +89,10 @@ and fixture state; a Ready resource or successful job alone is insufficient.
 - OSAC-6194 owns the AWX-reachable Netris fake and per-run controls. PR #2612 is
   open with changes requested, so Netris profiles remain blocked until that
   fixture is merged and wired into the runner.
-- OSAC-6195 owns the AgentlessNet AWX state and switch fixture. PR #2611 is open
-  with changes requested, so the AgentlessNet BMaaS row remains blocked.
+- OSAC-6195 owns the AgentlessNet AWX state and switch fixture. PR #2611 is open;
+  when that fixture is present the profile runner prepares it, mounts it into
+  Kind/AWX networking workers, injects `network-fulfillment-ig` settings, and
+  asserts recorded switch state after production jobs.
 - Physical dataplane and vendor certification are outside this test boundary.
 
 ## Design references

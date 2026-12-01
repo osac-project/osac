@@ -18,10 +18,12 @@ import (
 	agentv1 "github.com/openshift/cluster-api-provider-agent/api/v1beta1"
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -58,6 +60,10 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&hypershiftv1.HostedCluster{},
 		&hypershiftv1.NodePool{},
 		&metal3v1.BareMetalHost{},
+		&kubevirtv1.VirtualMachine{},
+		&kubevirtv1.VirtualMachineInstance{},
+		&osacv1.ComputeInstance{},
+		&osacv1.Subnet{},
 		ovn.CUDNObject(),
 		ovn.VTEPObject(),
 	} {
@@ -97,6 +103,8 @@ func Run(ctx context.Context, cfg Config) error {
 		capiv1.AddToScheme,
 		agentv1.AddToScheme,
 		hypershiftv1.AddToScheme,
+		kubevirtv1.AddToScheme,
+		osacv1.AddToScheme,
 		ovn.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {

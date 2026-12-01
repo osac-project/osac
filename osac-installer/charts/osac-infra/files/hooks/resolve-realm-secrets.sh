@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=ensure-aap-reader-secret.sh
-source "$(dirname "${BASH_SOURCE[0]}")/ensure-aap-reader-secret.sh"
+# shellcheck source=ensure-keycloak-client-secret.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ensure-keycloak-client-secret.sh"
 
 NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 SECRET_NAME="keycloak-client-secrets"
@@ -45,26 +45,19 @@ else
     fi
 fi
 
-if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-tenant-project-provisioner}' | grep -q .; then
-    echo "Patching ${SECRET_NAME} to add osac-tenant-project-provisioner key..."
-    SYSTEM_PROJECT_PROVISIONER_NEW=$(openssl rand -base64 18)
-    oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
-        -p "{\"data\":{\"osac-tenant-project-provisioner\":\"$(printf '%s' "${SYSTEM_PROJECT_PROVISIONER_NEW}" | base64 -w0)\"}}"
-fi
-
 AAP_READER_SECRET=$(ensure_aap_reader_secret "${NAMESPACE}")
 [[ -n "${AAP_READER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-aap-secret-reader key" >&2; exit 1; }
+SYSTEM_PROJECT_PROVISIONER_SECRET=$(ensure_system_project_provisioner_secret "${NAMESPACE}")
+[[ -n "${SYSTEM_PROJECT_PROVISIONER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-tenant-project-provisioner key" >&2; exit 1; }
 CONTROLLER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-controller}' | base64 -d)
 ADMIN_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-admin}' | base64 -d)
 CSI_DRIVER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-csi-driver}' | base64 -d)
 UI_BACKEND_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-ui-backend}' | base64 -d)
-SYSTEM_PROJECT_PROVISIONER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-tenant-project-provisioner}' | base64 -d)
 
 [[ -n "${CONTROLLER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-controller key" >&2; exit 1; }
 [[ -n "${ADMIN_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-admin key" >&2; exit 1; }
 [[ -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-csi-driver key" >&2; exit 1; }
 [[ -n "${UI_BACKEND_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-ui-backend key" >&2; exit 1; }
-[[ -n "${SYSTEM_PROJECT_PROVISIONER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-tenant-project-provisioner key" >&2; exit 1; }
 
 REALM_ADMIN_USERNAME="${REALM_ADMIN_USERNAME:-admin}"
 REALM_ADMIN_PASSWORD="${REALM_ADMIN_PASSWORD:?REALM_ADMIN_PASSWORD must be set}"

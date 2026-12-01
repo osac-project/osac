@@ -926,22 +926,77 @@ var _ = Describe("Private secrets server", func() {
 				Expect(st.Message()).To(ContainSubstring("immutable"))
 			})
 
-			It("Update changing backend fails", func() {
+			DescribeTable("Update changing backend fails", func(backend privatev1.SecretBackend, mask *fieldmaskpb.FieldMask) {
 				created := createVaultSecret()
+				storesBefore := secretStore.storeCount()
+				updated := proto.Clone(created).(*privatev1.Secret)
+				updated.SetBackend(backend)
 
-				_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
-					Object: privatev1.Secret_builder{
-						Id:      created.GetId(),
-						Backend: privatev1.SecretBackend_SECRET_BACKEND_HUB,
-					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"backend"}},
+				_, updateErr := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object:     updated,
+					UpdateMask: mask,
 				}.Build())
-				Expect(err).To(HaveOccurred())
-				st, ok := status.FromError(err)
-				Expect(ok).To(BeTrue())
-				Expect(st.Code()).To(Equal(codes.InvalidArgument))
-				Expect(st.Message()).To(ContainSubstring("backend"))
-				Expect(st.Message()).To(ContainSubstring("immutable"))
+
+				stored, err := server.generic.dao.Get().SetId(created.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetBackend()).To(Equal(created.GetBackend()))
+				Expect(stored.GetObject().GetData()).To(BeEmpty())
+				Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+				Expect(status.Code(updateErr)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(updateErr).Message()).To(ContainSubstring("backend"))
+				Expect(status.Convert(updateErr).Message()).To(ContainSubstring("immutable"))
+			},
+				Entry("to Hub", privatev1.SecretBackend_SECRET_BACKEND_HUB,
+					&fieldmaskpb.FieldMask{Paths: []string{"backend"}}),
+				Entry("to unspecified", privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED,
+					&fieldmaskpb.FieldMask{Paths: []string{"backend"}}),
+				Entry("to unspecified with no mask", privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED, nil),
+			)
+
+			It("does not store Vault data in PostgreSQL when the backend changes between reads", func() {
+				created := createVaultSecret()
+				storesBefore := secretStore.storeCount()
+				scopedTenancy := auth.NewMockTenancyLogic(gomock.NewController(GinkgoT()))
+				scopedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
+				scopedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(testTenant, nil).AnyTimes()
+				reads := 0
+				// Simulate a backend clear after the initial read but before the locked read,
+				// as an older server could allow during a rolling upgrade.
+				scopedTenancy.EXPECT().DetermineVisibility(gomock.Any()).DoAndReturn(
+					func(opCtx context.Context) (*auth.Visibility, error) {
+						reads++
+						if reads == 2 {
+							changed := proto.Clone(created).(*privatev1.Secret)
+							changed.SetBackend(privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED)
+							_, err := server.generic.dao.Update().SetObject(changed).Do(opCtx)
+							Expect(err).ToNot(HaveOccurred())
+						}
+						return auth.TotalVisibility(), nil
+					},
+				).AnyTimes()
+				var err error
+				server, err = NewPrivateSecretsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(scopedTenancy).
+					SetSecretStore(secretStore).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				_, updateErr := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   created.GetId(),
+						Data: map[string][]byte{"key": []byte("must-stay-in-vault")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data.key"}},
+				}.Build())
+
+				stored, err := server.generic.dao.Get().SetId(created.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetData()).To(BeEmpty())
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+				Expect(status.Code(updateErr)).To(Equal(codes.Aborted))
 			})
 
 			It("Update Hub secret with data fails", func() {
@@ -2084,9 +2139,10 @@ var _ = Describe("Private secrets server", func() {
 
 					_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 						Object: privatev1.Secret_builder{
-							Id:   created.GetObject().GetId(),
-							Type: updatedType,
-							Data: map[string][]byte{"userdata": []byte("<root>changed</root>")},
+							Id:      created.GetObject().GetId(),
+							Backend: created.GetObject().GetBackend(),
+							Type:    updatedType,
+							Data:    map[string][]byte{"userdata": []byte("<root>changed</root>")},
 						}.Build(),
 						UpdateMask: updateMask,
 					}.Build())

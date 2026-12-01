@@ -337,6 +337,9 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		)
 
 		prepare := func(ctx context.Context, current, candidate *privatev1.Secret) error {
+			if current.GetBackend() != existingSecret.GetBackend() {
+				return grpcstatus.Error(grpccodes.Aborted, "secret backend changed while preparing update; retry")
+			}
 			if err := validateSecretImmutability(candidate, request.GetUpdateMask(), current); err != nil {
 				return err
 			}
@@ -696,8 +699,8 @@ func selectedSecretData(data map[string][]byte, mask *fieldmaskpb.FieldMask) map
 
 func validateSecretImmutability(newSecret *privatev1.Secret,
 	updateMask *fieldmaskpb.FieldMask, existingSecret *privatev1.Secret) error {
-	if newSecret.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED &&
-		newSecret.GetBackend() != existingSecret.GetBackend() {
+	backendUpdated := updateMask == nil || updateIncludesField(updateMask, "backend")
+	if backendUpdated && newSecret.GetBackend() != existingSecret.GetBackend() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'backend' is immutable and cannot be changed from '%s' to '%s'",
 			existingSecret.GetBackend(), newSecret.GetBackend())

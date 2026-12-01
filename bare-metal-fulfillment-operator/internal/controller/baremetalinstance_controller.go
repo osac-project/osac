@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -47,9 +48,8 @@ import (
 // BareMetalInstanceReconciler reconciles a BareMetalInstance object
 type BareMetalInstanceReconciler struct {
 	client.Client
-	// APIReader is a direct, uncached reader (mgr.GetAPIReader) used by the
-	// duplicate-job guard so it does not read the same lagging informer cache it
-	// is meant to bypass. Set in SetupWithManager.
+	// APIReader is a direct, uncached reader (mgr.GetAPIReader) used when
+	// reconciliation needs to bypass the informer cache. Set in SetupWithManager.
 	APIReader            client.Reader
 	EventRecorder        recorder.EventRecorder
 	Scheme               *runtime.Scheme
@@ -139,6 +139,19 @@ func (r *BareMetalInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	if !bareMetalInstance.DeletionTimestamp.IsZero() {
+		// A cached deletion snapshot can predate a recorded deprovision attempt.
+		// Use current status and finalizers for the entire teardown pass.
+		latest := &v1alpha1.BareMetalInstance{}
+		if err := r.apiReaderOrClient().Get(ctx, req.NamespacedName, latest); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+		if latest.UID != bareMetalInstance.UID {
+			return ctrl.Result{}, nil
+		}
+		bareMetalInstance = latest
+	}
+
 	oldstatus := bareMetalInstance.Status.DeepCopy()
 
 	var result ctrl.Result
@@ -150,7 +163,7 @@ func (r *BareMetalInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 	if !equality.Semantic.DeepEqual(bareMetalInstance.Status, *oldstatus) {
 		log.Info("Updating BareMetalInstance status")
-		if statusErr := r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(bareMetalInstance), bareMetalInstance.Status); client.IgnoreNotFound(statusErr) != nil {
+		if statusErr := r.updateStatusWithRetry(ctx, bareMetalInstance, oldstatus.ProvisioningJobs); client.IgnoreNotFound(statusErr) != nil {
 			return result, statusErr
 		}
 	}
@@ -172,9 +185,8 @@ func (r *BareMetalInstanceReconciler) SetupWithManager(mgr ctrl.Manager, maxConc
 		Complete(r)
 }
 
-// apiReaderOrClient returns the uncached API reader used by the duplicate-job
-// guard, falling back to the cached client when no direct reader is configured
-// (e.g. unit tests that construct the reconciler directly).
+// apiReaderOrClient returns the uncached API reader, falling back to the client
+// when no direct reader is configured (e.g. unit tests).
 func (r *BareMetalInstanceReconciler) apiReaderOrClient() client.Reader {
 	if r.APIReader != nil {
 		return r.APIReader
@@ -187,13 +199,18 @@ func (r *BareMetalInstanceReconciler) apiReaderOrClient() client.Reader {
 // its finalizer), changing the resourceVersion. A plain Status().Update would
 // fail with a conflict, causing the provisioning job to go unrecorded and a
 // duplicate to be triggered on the next reconcile.
-func (r *BareMetalInstanceReconciler) updateStatusWithRetry(ctx context.Context, key client.ObjectKey, newStatus v1alpha1.BareMetalInstanceStatus) error {
+func (r *BareMetalInstanceReconciler) updateStatusWithRetry(ctx context.Context, bmi *v1alpha1.BareMetalInstance, previousJobs []opv1alpha1.JobStatus) error {
+	key := client.ObjectKeyFromObject(bmi)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.BareMetalInstance{}
-		if err := r.Get(ctx, key, latest); err != nil {
+		if err := r.apiReaderOrClient().Get(ctx, key, latest); err != nil {
 			return err
 		}
-		status := newStatus
+		if latest.UID != bmi.UID {
+			return nil
+		}
+		status := bmi.Status
+		status.ProvisioningJobs = mergeBMIJobHistory(previousJobs, status.ProvisioningJobs, latest.Status.ProvisioningJobs)
 		if !latest.DeletionTimestamp.IsZero() {
 			// A provision reconcile may finish after Kubernetes has accepted a
 			// delete. Keep its job history so deletion can cancel or clean up the
@@ -203,6 +220,37 @@ func (r *BareMetalInstanceReconciler) updateStatusWithRetry(ctx context.Context,
 		latest.Status = status
 		return r.Status().Update(ctx, latest)
 	})
+}
+
+// mergeBMIJobHistory applies the reconcile's job changes without replacing a
+// newer result or dropping an attempt that was recorded since the first read.
+func mergeBMIJobHistory(previous, desired, current []opv1alpha1.JobStatus) []opv1alpha1.JobStatus {
+	if equality.Semantic.DeepEqual(previous, current) {
+		return desired
+	}
+	appended := false
+	for _, job := range desired {
+		before := provisioning.FindJobByID(previous, job.JobID)
+		stored := provisioning.FindJobByID(current, job.JobID)
+		switch {
+		case before == nil && stored == nil:
+			current = append(current, job)
+			appended = true
+		case before != nil && stored != nil && equality.Semantic.DeepEqual(*before, *stored):
+			*stored = job
+		}
+	}
+	if appended {
+		// The other writer may have recorded a later attempt. Keep history
+		// ordered by launch time for the lifecycle's backoff calculation.
+		slices.SortStableFunc(current, func(a, b opv1alpha1.JobStatus) int {
+			return a.Timestamp.Time.Compare(b.Timestamp.Time)
+		})
+		if len(current) > provisioning.DefaultMaxJobHistory {
+			current = current[len(current)-provisioning.DefaultMaxJobHistory:]
+		}
+	}
+	return current
 }
 
 // handleUpdate assigns an inventory node to the BareMetalInstance CR and marks it as acquired.
@@ -819,6 +867,7 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 		return ctrl.Result{}, fmt.Errorf("failed to compute desired config version: %w", err)
 	}
 	bareMetalInstance.Status.DesiredConfigVersion = desiredVersion
+	previousJobs := slices.Clone(bareMetalInstance.Status.ProvisioningJobs)
 
 	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},
@@ -845,7 +894,7 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 			)
 		},
 		func() error {
-			return r.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(bareMetalInstance), bareMetalInstance.Status)
+			return r.updateStatusWithRetry(ctx, bareMetalInstance, previousJobs)
 		},
 	)
 	if err != nil {
@@ -1354,14 +1403,24 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 		return result, nil
 	}
 
-	// Management cleanup
 	hostID := bareMetalInstance.Spec.ExternalHostID
-	if controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer) {
+	managementPending := controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)
+	inventoryPending := controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)
+	needsDeprovision := hostID != "" && bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate
+	if (managementPending || inventoryPending) && r.pollEarlierDeprovisionJobs(ctx, bareMetalInstance, managementPending && needsDeprovision) {
+		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseDeleting
+		bareMetalInstance.SetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete, metav1.ConditionFalse,
+			v1alpha1.HostConditionReasonProgressing, "Waiting for recorded deprovision jobs to finish")
+		return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
+	}
+
+	// Management cleanup
+	if managementPending {
 		log.Info("Running management cleanup", "finalizer", BareMetalInstanceManagementFinalizer)
 
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseDeleting
 
-		if hostID != "" && bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate {
+		if needsDeprovision {
 			if r.ProvisioningProvider == nil {
 				log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 				bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
@@ -1384,14 +1443,14 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 		}
 
 		controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)
-		if err := r.Update(ctx, bareMetalInstance); err != nil {
+		if err := r.updateDeletionFinalizers(ctx, bareMetalInstance); err != nil {
 			return ctrl.Result{}, err
 		}
 		log.Info("Management cleanup completed")
 	}
 
 	// Inventory cleanup
-	if !controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer) {
+	if !inventoryPending {
 		log.Info("No inventory finalizer present, deletion complete")
 		return ctrl.Result{}, nil
 	}
@@ -1413,7 +1472,7 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 	}
 
 	if controllerutil.RemoveFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer) {
-		if err := r.Update(ctx, bareMetalInstance); err != nil {
+		if err := r.updateDeletionFinalizers(ctx, bareMetalInstance); err != nil {
 			log.Error(err, "Failed to remove finalizer")
 			return ctrl.Result{}, err
 		}
@@ -1421,6 +1480,49 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 
 	log.Info("Successfully un-fulfilled BareMetalInstance")
 	return ctrl.Result{}, nil
+}
+
+// updateDeletionFinalizers preserves the job result for the status write in
+// Reconcile. Updating finalizers returns the API server's stored status.
+func (r *BareMetalInstanceReconciler) updateDeletionFinalizers(ctx context.Context, bmi *v1alpha1.BareMetalInstance) error {
+	status := bmi.Status.DeepCopy()
+	err := r.Update(ctx, bmi)
+	bmi.Status = *status
+	return err
+}
+
+// pollEarlierDeprovisionJobs waits for recorded attempts that the lifecycle
+// would otherwise overlook. If teardown skips the lifecycle, check all attempts
+// before allowing inventory release.
+func (r *BareMetalInstanceReconciler) pollEarlierDeprovisionJobs(ctx context.Context, bmi *v1alpha1.BareMetalInstance, useLifecycle bool) bool {
+	jobs := bmi.Status.ProvisioningJobs
+	var lifecycleJobID string
+	if useLifecycle {
+		if latest := provisioning.FindLatestJobByType(jobs, opv1alpha1.JobTypeDeprovision); latest != nil {
+			lifecycleJobID = latest.JobID
+		}
+	}
+	waiting := false
+	for i := range jobs {
+		job := &jobs[i]
+		if job.Type != opv1alpha1.JobTypeDeprovision || job.Target != "" || job.JobID == "" ||
+			job.JobID == lifecycleJobID || job.State.IsTerminal() {
+			continue
+		}
+		if r.ProvisioningProvider == nil {
+			return true
+		}
+		status, err := r.ProvisioningProvider.GetDeprovisionStatus(ctx, bmi, job.JobID)
+		if err != nil {
+			logf.FromContext(ctx).Error(err, "Failed to poll recorded deprovision job", "jobID", job.JobID)
+			waiting = true
+			continue
+		}
+		job.State = status.State
+		job.Message = status.MessageWithDetails()
+		waiting = waiting || !job.State.IsTerminal()
+	}
+	return waiting
 }
 
 func (r *BareMetalInstanceReconciler) reconcileDeprovisioning(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, bool, error) {

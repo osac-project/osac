@@ -1058,8 +1058,26 @@ endif
 		}; \
 		cleanup_bridge_slices() { \
 			for svc in fulfillment-api fulfillment-internal-api; do \
-				if sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null) && [ -n "$$sel" ]; then \
-					cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+				sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+				[ -n "$$sel" ] || continue; \
+				# A restored selector alone is not enough: helm can fail (or \
+				# leave --wait) before any Envoy endpoint is ready, and \
+				# deleting the bridge then leaves the Service with no ready \
+				# endpoints. Keep the bridge until a non-bridge slice reports \
+				# a ready endpoint, so Envoy can actually serve the traffic. \
+				deleted=""; \
+				for attempt in 1 2 3; do \
+					listing=$$(cluster_cli get endpointslices -n $(NS) -l "kubernetes.io/service-name=$$svc" \
+						-o jsonpath='{range .items[*]}{.metadata.name}{","}{.endpoints[*].conditions.ready}{"\n"}{end}' 2>/dev/null || true); \
+					if printf '%s\n' "$$listing" | awk -F, '$$1 !~ /-gateway$$/ && $$2 ~ /true/ {f=1} END{exit f?0:1}'; then \
+						cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+						deleted=1; \
+						break; \
+					fi; \
+					sleep 5; \
+				done; \
+				if [ -z "$$deleted" ]; then \
+					echo "WARNING: Envoy has no ready endpoint for $$svc; keeping its bridge slice (in-cluster callers keep the gateway path)" >&2; \
 				fi; \
 			done; \
 		}; \

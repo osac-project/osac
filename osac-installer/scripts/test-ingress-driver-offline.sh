@@ -84,6 +84,13 @@ case "\$1" in
       if [ "\${OC_SWEEP_FAIL:-}" = "1" ] && [ -f "\$GW_LOG_DIR/bridge-applied" ]; then
         echo 'Error from server (Forbidden): stub' >&2; exit 1
       fi
+      if [[ "\$*" == *"conditions.ready"* && "\$*" == *"metadata.name"* ]]; then
+        # Readiness listing for the envoy-path cleanup: name,ready per line.
+        # OC_ENVOY_READY=0 reports an Envoy slice with no ready endpoint
+        # (scenario 15c): the cleanup must keep the bridge slice.
+        if [ "\${OC_ENVOY_READY:-1}" = "1" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
+        exit 0
+      fi
       if [[ "\$*" == *"conditions.ready"* ]]; then
         if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then printf 'true,false,10.10.10.10\ntrue,,10.10.10.11\n'; fi
       else
@@ -140,6 +147,9 @@ cat > "$WORK/bin/kubectl" <<STUB
 echo "\$*" >> "\$GW_LOG_DIR/kubectl.log"
 if [[ "\$*" == *"get service"* ]] && [ "\${OC_SVC_SELECTED:-}" = "1" ]; then
   echo "app:fulfillment-ingress-proxy"
+fi
+if [[ "\$*" == *"endpointslices"* && "\$*" == *"conditions.ready"* && "\$*" == *"metadata.name"* ]]; then
+  if [ "\${OC_ENVOY_READY:-1}" = "1" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
 fi
 exit 0
 STUB
@@ -367,13 +377,26 @@ else fail "15a helm failure before selector restore keeps the bridge slices (rc=
 
 # ---------------------------------------------------------------- 15b
 # Helm failing after it restored the selectors must still remove the
-# bridge slices: Envoy owns the Services, and leaving the bridge would
-# split traffic between the gateway and the new Envoy.
+# bridge slices: Envoy owns the Services with a ready endpoint, and
+# leaving the bridge would split traffic between the gateway and the
+# new Envoy.
 rc=$(run_make "$WORK/s15b" HELM_EXIT=1 OC_SVC_SELECTED=1 -- install-osac)
 if ! ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null \
    && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null; then
   pass "15b helm failure after selector restore still removes the bridge slices"
 else fail "15b helm failure after selector restore still removes the bridge slices (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 15c
+# A restored selector with no ready Envoy endpoint must keep the bridge
+# slice: deleting it would leave the Service with no ready endpoints at
+# all. Covers a helm failure (or early --wait exit) after the Service
+# update but before the Envoy rollout reports readiness.
+rc=$(run_make "$WORK/s15c" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_READY=0 -- install-osac)
+if ! ok "$rc" && ! grep -q "delete endpointslice" "$WORK/s15c/logs/oc.log" 2>/dev/null \
+   && ! grep -q "delete endpointslice" "$WORK/s15c/logs/kubectl.log" 2>/dev/null \
+   && grep -q "keeping its bridge slice" "$WORK/s15c/out.log"; then
+  pass "15c no ready Envoy endpoint keeps the bridge slice"
+else fail "15c no ready Envoy endpoint keeps the bridge slice (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

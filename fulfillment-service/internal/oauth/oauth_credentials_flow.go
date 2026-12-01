@@ -46,7 +46,10 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 	if err != nil {
 		return nil, err
 	}
-	f.source.recordGrantedClientID(id)
+	if f.source.clientId.File != "" {
+		// Token holds tokenMu until it saves the token from this grant.
+		f.source.grantedClientID = id
+	}
 	result = &auth.Token{
 		Access:  tokenResponse.AccessToken,
 		Refresh: tokenResponse.RefreshToken,

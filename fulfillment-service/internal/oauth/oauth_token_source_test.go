@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -272,6 +273,128 @@ var _ = Describe("Token source", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(token.Access).To(Equal("access"))
 			Expect(grants).To(Equal([]string{"first-client", "second-client"}))
+		})
+
+		It("keeps the cached token aligned with the file-backed identifier during concurrent rotation", func() {
+			const (
+				firstID = "first-client"
+				finalID = "second-client"
+				workers = 16
+				rounds  = 32
+			)
+			idFile := filepath.Join(GinkgoT().TempDir(), "client-id")
+			replaceID := func(id string) {
+				next := idFile + ".next"
+				Expect(os.WriteFile(next, []byte(id), 0o600)).To(Succeed())
+				Expect(os.Rename(next, idFile)).To(Succeed())
+			}
+			replaceID(firstID)
+
+			// Pause the first grant after it records its client ID, but before
+			// it writes its token. A grant for another ID must not overtake it.
+			firstSave := make(chan struct{})
+			resume := make(chan struct{})
+			resumeSave := sync.OnceFunc(func() { close(resume) })
+			defer resumeSave()
+			var paused atomic.Bool
+			testStore := auth.NewMockTokenStore(ctrl)
+			testStore.EXPECT().Load(gomock.Any()).DoAndReturn(store.Load).AnyTimes()
+			testStore.EXPECT().Save(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, token *auth.Token) error {
+					if token.Access == firstID && paused.CompareAndSwap(false, true) {
+						close(firstSave)
+						select {
+						case <-resume:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return store.Save(ctx, token)
+				}).AnyTimes()
+
+			var grants atomic.Int32
+			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				grants.Add(1)
+				RespondWithJSONEncoded(http.StatusOK, tokenEndpointResponse{
+					AccessToken: r.FormValue("client_id"),
+					ExpiresIn:   3600,
+				})(w, r)
+			}))
+			source, err := builder.SetClientId("").SetClientIdFile(idFile).
+				SetClientSecretFile("").SetClientSecret("secret-value").SetStore(testStore).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			done := make(chan error, workers)
+			requestTokens := func() {
+				for range rounds {
+					if _, err := source.Token(requestCtx); err != nil {
+						done <- err
+						return
+					}
+				}
+				done <- nil
+			}
+			go requestTokens()
+			Eventually(firstSave).WithContext(requestCtx).Should(BeClosed())
+			for range workers - 1 {
+				go requestTokens()
+			}
+			for range rounds {
+				replaceID(finalID)
+				replaceID(firstID)
+			}
+			replaceID(finalID)
+			Consistently(grants.Load, 200*time.Millisecond).Should(Equal(int32(1)))
+			resumeSave()
+			for range workers {
+				Eventually(done).WithContext(requestCtx).Should(Receive(Succeed()))
+			}
+
+			token, err := source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal(finalID))
+			Expect(grants.Load()).To(Equal(int32(2)))
+
+			token, err = source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal(finalID))
+			Expect(grants.Load()).To(Equal(int32(2)))
+		})
+
+		It("does not use a cached refresh token when the file-backed identifier has not rotated", func() {
+			const id = "stable-client"
+			idFile := filepath.Join(GinkgoT().TempDir(), "client-id")
+			Expect(os.WriteFile(idFile, []byte(id), 0o600)).To(Succeed())
+			source, err := builder.SetClientId("").SetClientIdFile(idFile).
+				SetClientSecretFile("").SetClientSecret("secret-value").Build()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(store.Save(ctx, &auth.Token{
+				Access:  "expired-access",
+				Refresh: "unused-refresh",
+				Expiry:  time.Now().Add(-time.Hour),
+			})).To(Succeed())
+
+			var grants atomic.Int32
+			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				grants.Add(1)
+				Expect(r.ParseForm()).To(Succeed())
+				Expect(r.PostForm.Get("client_id")).To(Equal(id))
+				Expect(r.PostForm.Get("grant_type")).To(Equal("client_credentials"))
+				Expect(r.PostForm.Has("refresh_token")).To(BeFalse())
+				RespondWithJSONEncoded(http.StatusOK, tokenEndpointResponse{
+					AccessToken: "new-access",
+					ExpiresIn:   3600,
+				})(w, r)
+			}))
+
+			token, err := source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal("new-access"))
+			Expect(grants.Load()).To(Equal(int32(1)))
 		})
 
 		It("uses fresh cached tokens and reads the replaced file on the next grant", func() {

@@ -107,10 +107,11 @@ type TokenSource struct {
 	openFunc         func(ctx context.Context, url string) error
 	pollInterval     time.Duration
 	redirectUri      string
-	// grantedClientID records the client identifier that obtained the stored
-	// token, so a rotated file-backed identifier drops the cached token.
+	// tokenMu serializes file-backed identifier checks, grants and cache writes.
+	tokenMu sync.Mutex
+	// grantedClientID records the identifier used for the cached token.
+	// It is only accessed while tokenMu is held.
 	grantedClientID string
-	identityMu      sync.Mutex
 }
 
 // flowRunner is the interface that defines the methods that are common to all objects that can run a flow.
@@ -547,11 +548,12 @@ func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error)
 	// momentarily unreadable file keeps the cached token: it is still valid
 	// at the issuer, and the next grant fails closed if the file stays broken.
 	if s.clientId.File != "" {
+		s.tokenMu.Lock()
+		// Release the lock after the deferred cache save below.
+		defer s.tokenMu.Unlock()
+
 		if id, idErr := s.clientId.Resolve(); idErr == nil {
-			s.identityMu.Lock()
-			rotated := s.grantedClientID != "" && s.grantedClientID != id
-			s.identityMu.Unlock()
-			if rotated {
+			if s.grantedClientID != "" && s.grantedClientID != id {
 				if err = s.Invalidate(ctx); err != nil {
 					return nil, fmt.Errorf("failed to clear the token of the previous client identifier: %w", err)
 				}
@@ -1010,13 +1012,6 @@ func (s *TokenSource) encode(data []byte) string {
 func (s *TokenSource) Invalidate(ctx context.Context) error {
 	// Save an empty token to invalidate the cache
 	return s.store.Save(ctx, &auth.Token{})
-}
-
-// recordGrantedClientID stores the identifier that obtained the stored token.
-func (s *TokenSource) recordGrantedClientID(id string) {
-	s.identityMu.Lock()
-	defer s.identityMu.Unlock()
-	s.grantedClientID = id
 }
 
 // defaultRedirectUri is the default redirect URI to use for the authorization code flow. It binds to localhost with

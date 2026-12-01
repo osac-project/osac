@@ -73,17 +73,27 @@ grant uses the new ID without waiting for the old token to expire.
 
 Change the ID and secret together, in this order:
 
-1. Create the new Keycloak client and put its ID and secret in the projected
-   Secret. Both Fulfillment workloads read the same projection.
-2. Wait for the controller to reconcile the tenants, including `system` and
+1. Create the new Keycloak client.
+2. As a Vault administrator, update the externally managed `lifecycle` JWT
+   role in the parent namespace to accept both the old and new client IDs.
+   Set `bound_claims.azp` to a list, for example
+   `{"bound_claims": {"azp": ["osac-vault-old", "osac-vault-new"]}}`, and
+   preserve the other role settings. The controller does not update this role
+   and needs it to log in and reconcile tenant roles.
+3. Put the new ID and secret in the projected Secret. Both Fulfillment
+   workloads read the same projection.
+4. Wait for the controller to reconcile the tenants, including `system` and
    `shared`. The reconcile rebinds each tenant Vault role's `azp` to the new ID.
    Existing Vault leases keep working while the roles still name the old ID.
-3. New Vault logins then succeed with the new ID. Until the reconcile completes,
+5. New Vault logins then succeed with the new ID. Until the reconcile completes,
    a login with the new ID is rejected by the old role binding.
+6. Once both workloads use the new ID and tenant logins succeed, remove the old
+   client ID from the parent `lifecycle` role's `bound_claims.azp`.
 
-The controller uses the current ID when it configures a tenant role. Changing
-the mounted file alone does not rewrite existing tenant roles or the externally
-managed lifecycle role, so an identity cutover still needs that reconcile.
+If the ID file is temporarily unreadable, Fulfillment can retain a fresh cached
+Keycloak token. If another pod has already rebound a tenant role to the new ID,
+a retained token for the old ID can still fail the tenant role's `azp` check
+even though the issuer accepts it.
 
 The projected Secret must be writable only by cluster administrators. Its value
 is bound into each tenant's Vault role on reconcile, so anyone who can change it

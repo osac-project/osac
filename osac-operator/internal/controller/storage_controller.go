@@ -713,61 +713,40 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	for i := range clusterOrders.Items {
 		co := &clusterOrders.Items[i]
 
-		annotation, exists := co.GetAnnotations()[osacTenantKey]
-		if !exists || annotation != tenantName {
-			continue
-		}
-
-		if co.Status.Phase != v1alpha1.ClusterOrderPhaseReady {
-			continue
-		}
-
-		if preparationMissing {
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionFalse,
-				"Waiting for VAST NFS preparation in SecretsService",
-				tenantReasonVASTNFSPreparationNotReady)
-			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
-				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s storage readiness: %w", co.Name, err)
-			}
-			r.updateTenantClusterStorage(tenant, co)
-		}
-
-		if co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) {
-			continue
-		}
-
-		// ClusterOrders being deleted are handled by handleCaaSDelete
-		if !co.DeletionTimestamp.IsZero() {
+		if !shouldProcessCaaSStorageCluster(co, tenantName, preparationMissing) {
 			continue
 		}
 
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
-		if !controllerutil.ContainsFinalizer(co, clusterStorageFinalizer) {
-			// Status may have been patched above. Refresh the object before the
-			// metadata update so we preserve current status and concurrent
-			// finalizer changes.
-			latest := &v1alpha1.ClusterOrder{}
-			reader := client.Reader(r.Client)
-			if r.APIReader != nil {
-				reader = r.APIReader
+		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName, preparationMissing)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !process {
+			continue
+		}
+
+		persistStorageStatus := func() error {
+			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+				return err
 			}
-			if err := reader.Get(ctx, client.ObjectKeyFromObject(co), latest); err != nil {
-				return ctrl.Result{}, fmt.Errorf("refresh ClusterOrder %s before finalizer update: %w", co.Name, err)
-			}
-			*co = *latest
-			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
-			if err := r.Update(ctx, co); err != nil {
-				return ctrl.Result{}, fmt.Errorf("add storage finalizer to ClusterOrder %s: %w", co.Name, err)
-			}
+			r.updateTenantClusterStorage(tenant, co)
+			return nil
 		}
 
 		if len(caasTiers) == 0 && preparationMissing {
 			// No class job can be useful until at least one tier has a complete
 			// preparation. Keep the ClusterOrder finalizer so later reconciliation
 			// can provision the class and normal teardown can remove it.
+			co.SetStatusCondition(
+				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+				metav1.ConditionFalse,
+				"Waiting for VAST NFS preparation in SecretsService",
+				tenantReasonVASTNFSPreparationNotReady)
+			if err := persistStorageStatus(); err != nil {
+				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s storage readiness: %w", co.Name, err)
+			}
 			continue
 		}
 
@@ -785,7 +764,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 				metav1.ConditionFalse,
 				"Kubeconfig not yet available for CaaS cluster",
 				"KubeConfigNotAvailable")
-			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+			if err := persistStorageStatus(); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
 			continue
@@ -814,14 +793,21 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 				metav1.ConditionFalse,
 				fmt.Sprintf("Provisioning failed: %v", provErr),
 				"ProvisionFailed")
-			if updateErr := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); updateErr != nil {
+			if updateErr := persistStorageStatus(); updateErr != nil {
 				log.Error(updateErr, "failed to update ClusterOrder status after provision error", "clusterOrder", co.Name)
 			}
 			return provResult, provErr
 		}
 
 		if provResult.RequeueAfter > 0 {
-			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+			if preparationMissing {
+				co.SetStatusCondition(
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+					metav1.ConditionFalse,
+					"Waiting for VAST NFS preparation in SecretsService",
+					tenantReasonVASTNFSPreparationNotReady)
+			}
+			if err := persistStorageStatus(); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
 			return provResult, nil
@@ -842,42 +828,113 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
-		missingCaaSTiers := missingTierNames(caasTiers, scResult.resolved, scResult.ambiguousTiers)
-		if preparationMissing {
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionFalse,
-				"Waiting for VAST NFS preparation in SecretsService",
-				tenantReasonVASTNFSPreparationNotReady)
-		} else if len(missingCaaSTiers) == 0 && len(scResult.duplicateMessages) == 0 {
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionTrue,
-				scResult.conditionMessage(),
-				v1alpha1.TenantReasonFound)
-			r.Recorder.Eventf(co, nil, corev1.EventTypeNormal, "ClusterStorageProvisioned", "Provision",
-				"Storage provisioned on CaaS cluster %s", co.Name)
-		} else {
-			reason := v1alpha1.TenantReasonNotFound
-			if len(scResult.duplicateMessages) > 0 || len(scResult.ambiguousTiers) > 0 {
-				reason = v1alpha1.TenantReasonMultipleFound
-			}
-			message := r.appendMissingTierWarnings(tenant, caasTiers, scResult.resolved, scResult.ambiguousTiers, scResult.conditionMessage())
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionFalse,
-				message,
-				reason)
-		}
+		r.setCaaSStorageReadinessCondition(tenant, co, caasTiers, scResult, preparationMissing)
 
-		if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+		if err := persistStorageStatus(); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 		}
-
-		r.updateTenantClusterStorage(tenant, co)
 	}
 
 	return ctrl.Result{}, nil
+}
+
+func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {
+	annotation, exists := co.GetAnnotations()[osacTenantKey]
+	if !exists || annotation != tenantName || co.Status.Phase != v1alpha1.ClusterOrderPhaseReady ||
+		!co.DeletionTimestamp.IsZero() {
+		return false
+	}
+	return preparationMissing || !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+}
+
+func (r *StorageReconciler) ensureCaaSStorageFinalizer(
+	ctx context.Context,
+	co *v1alpha1.ClusterOrder,
+	tenantName string,
+	preparationMissing bool,
+) (bool, error) {
+	if controllerutil.ContainsFinalizer(co, clusterStorageFinalizer) {
+		return true, nil
+	}
+
+	// Refresh before the metadata update so we preserve concurrent status and
+	// finalizer changes.
+	latest := &v1alpha1.ClusterOrder{}
+	reader := client.Reader(r.Client)
+	if r.APIReader != nil {
+		reader = r.APIReader
+	}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(co), latest); err != nil {
+		return false, fmt.Errorf("refresh ClusterOrder %s before finalizer update: %w", co.Name, err)
+	}
+	latestTenant, hasTenant := latest.GetAnnotations()[osacTenantKey]
+	if latest.UID != co.UID || !hasTenant || latestTenant != tenantName ||
+		latest.Status.Phase != v1alpha1.ClusterOrderPhaseReady || !latest.DeletionTimestamp.IsZero() ||
+		(latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) && !preparationMissing) {
+		// The object changed after it was listed. Let the next reconcile handle
+		// its current owner, lifecycle phase, and storage readiness.
+		return false, nil
+	}
+	*co = *latest
+	controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+	if err := r.Update(ctx, co); err != nil {
+		return false, fmt.Errorf("add storage finalizer to ClusterOrder %s: %w", co.Name, err)
+	}
+	return true, nil
+}
+
+func (r *StorageReconciler) setCaaSStorageReadinessCondition(
+	tenant *v1alpha1.Tenant,
+	co *v1alpha1.ClusterOrder,
+	tiers []provisioning.TierDefinition,
+	classes tierResolutionResult,
+	preparationMissing bool,
+) {
+	if preparationMissing {
+		co.SetStatusCondition(
+			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+			metav1.ConditionFalse,
+			"Waiting for VAST NFS preparation in SecretsService",
+			tenantReasonVASTNFSPreparationNotReady)
+		return
+	}
+
+	missing := missingTierNames(tiers, classes.resolved, classes.ambiguousTiers)
+	if caasStorageClassesReady(tiers, missing, classes) {
+		co.SetStatusCondition(
+			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+			metav1.ConditionTrue,
+			classes.conditionMessage(),
+			v1alpha1.TenantReasonFound)
+		r.Recorder.Eventf(co, nil, corev1.EventTypeNormal, "ClusterStorageProvisioned", "Provision",
+			"Storage provisioned on CaaS cluster %s", co.Name)
+		return
+	}
+
+	reason := v1alpha1.TenantReasonNotFound
+	if len(classes.duplicateMessages) > 0 || len(classes.ambiguousTiers) > 0 {
+		reason = v1alpha1.TenantReasonMultipleFound
+	}
+	message := r.appendMissingTierWarnings(tenant, tiers, classes.resolved, classes.ambiguousTiers, classes.conditionMessage())
+	co.SetStatusCondition(
+		string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+		metav1.ConditionFalse,
+		message,
+		reason)
+}
+
+func caasStorageClassesReady(
+	tiers []provisioning.TierDefinition,
+	missing []string,
+	classes tierResolutionResult,
+) bool {
+	if len(classes.errorMessages) > 0 {
+		return false
+	}
+	if len(tiers) == 0 {
+		return len(classes.resolved) > 0
+	}
+	return len(missing) == 0
 }
 
 func (r *StorageReconciler) buildClientFromKubeconfig(kubeconfig []byte) (client.Client, error) {

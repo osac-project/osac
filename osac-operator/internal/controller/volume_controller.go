@@ -51,6 +51,11 @@ import (
 // (which holds identifiers shared with the feedback controller).
 const osacVolumeFinalizer = "osac.openshift.io/volume-finalizer"
 
+const (
+	vastNFSReasonCleanupBlocked       = "CleanupBlocked"
+	vastNFSReasonCreateOutcomeUnknown = "CreateOutcomeUnknown"
+)
+
 // statusStampPollInterval is the requeue delay when provider/protocol have not
 // yet been stamped by the fulfillment-service. Kept short because the stamp
 // typically lands within a second of CR creation.
@@ -413,7 +418,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					"CreateOutcomeUnknown", "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
@@ -427,14 +432,14 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 					"grpcCode", grpcstatus.Code(err).String())
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					"CreateOutcomeUnknown", "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			if vastNFSCreateOutcomeIsUnresolved(vol) {
 				log.Info("VAST NFS create remains unresolved after a retry")
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					"CreateOutcomeUnknown", "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+					vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a definitive result for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			log.Info("VAST NFS create failed", "grpcCode", grpcstatus.Code(err).String())
@@ -461,7 +466,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		if vastNFSConfig != nil {
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				"CreateOutcomeUnknown", "VAST has not returned a volume ID for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
+				vastNFSReasonCreateOutcomeUnknown, "VAST has not returned a volume ID for this NFS volume; the operator will retry. Keep its tier and preparation unchanged while unresolved.")
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 		return r.failProvisioning(vol, "vendor CreateVolume returned an empty volume ID")
@@ -530,7 +535,7 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 		// changes could create a share on a different array. OSAC-8271 tracks the
 		// storage-identity decision needed for automated recovery.
 		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-			"CleanupBlocked", "Deletion is blocked because a VAST NFS create may have succeeded without returning its volume ID. Verify the VAST controller and array state before removing this Volume.")
+			vastNFSReasonCleanupBlocked, "Deletion is blocked because a VAST NFS create may have succeeded without returning its volume ID. Verify the VAST controller and array state before removing this Volume.")
 		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 	}
 
@@ -631,7 +636,7 @@ func vastNFSCreateMayHaveReachedVendor(vol *v1alpha1.Volume) bool {
 		return false
 	}
 	switch condition.Reason {
-	case "CreateStarted", "CreateOutcomeUnknown", "CleanupBlocked":
+	case "CreateStarted", vastNFSReasonCreateOutcomeUnknown, vastNFSReasonCleanupBlocked:
 		return true
 	default:
 		return false
@@ -642,7 +647,8 @@ func vastNFSCreateOutcomeIsUnresolved(vol *v1alpha1.Volume) bool {
 	condition := apimeta.FindStatusCondition(
 		vol.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned),
 	)
-	return condition != nil && (condition.Reason == "CreateOutcomeUnknown" || condition.Reason == "CleanupBlocked")
+	return condition != nil && (condition.Reason == "CreateStarted" ||
+		condition.Reason == vastNFSReasonCreateOutcomeUnknown || condition.Reason == vastNFSReasonCleanupBlocked)
 }
 
 func vastNFSCreateOutcomeUncertain(err error) bool {

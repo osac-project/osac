@@ -228,7 +228,7 @@ jobs:
 
     - name: Run chart-testing lint
       working-directory: osac-installer
-      run: ct lint --all --config ct.yaml
+      run: ct lint --all --config ct.yaml --skip-helm-dependencies
 
     - name: Template with CI values
       working-directory: osac-installer

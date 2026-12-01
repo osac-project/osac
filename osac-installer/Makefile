@@ -1031,7 +1031,7 @@ endif
 		# kubectl on Kind (that environment has no oc), oc on OpenShift \
 		# (kubectl is not in the documented OpenShift prerequisites). \
 		if [ "$(PLATFORM)" = "kind" ]; then \
-			kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+			kubectl $(KIND_KUBECTL_TARGET) delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
 		else \
 			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
 		fi; \

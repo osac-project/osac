@@ -54,10 +54,13 @@ while :; do
   # terminating. Query failure must not be treated as "no endpoints": a
   # transient error would read as an empty snapshot and the bridge would
   # publish a dying Pod's address, so retry instead.
+  # Comma-separated fields, not tabs: read collapses runs of IFS whitespace
+  # (so a missing terminating condition would shift the address into the
+  # terminating field), while a non-whitespace IFS keeps empty fields intact.
   snapshot=""
   if ! snapshot=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
     -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
-    -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{"\t"}{.conditions.terminating}{"\t"}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
+    -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{","}{.conditions.terminating}{","}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
     if (( SECONDS >= deadline )); then
       echo "ERROR: endpointslice query for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} keeps failing after ${TIMEOUT_SECONDS}s" >&2
       exit 1
@@ -67,7 +70,7 @@ while :; do
     continue
   fi
   gateway_ips=""
-  while IFS=$'\t' read -r ready terminating addresses; do
+  while IFS=',' read -r ready terminating addresses; do
     [ -n "${ready}" ] || continue
     if [[ "${ready}" == "true" && "${terminating}" != "true" && -n "${addresses}" ]]; then
       gateway_ips+="${addresses} "

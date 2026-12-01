@@ -64,10 +64,11 @@ esac
 case "\$1" in
   get)
     if [[ "\$*" == *"endpointslices"* ]]; then
-      # Discovery snapshot: ready <TAB> terminating <TAB> addresses, one
-      # line per endpoint, matching the bridge's single-query jsonpath.
-      # With OC_BRIDGE_STALL=1 the query succeeds but reports no ready
-      # addresses, so the bridge parks in its discovery retry loop
+      # Discovery snapshot: ready,terminating,addresses per line, matching
+      # the bridge's single-query jsonpath (comma fields so an absent
+      # terminating condition keeps its position; the second line omits
+      # it). With OC_BRIDGE_STALL=1 the query succeeds but reports no
+      # ready addresses, so the bridge parks in its discovery retry loop
       # (scenario 1b): only a kill from the installer recipe can end it.
       # With OC_SWEEP_FAIL=1 the query fails once the bridge has applied
       # its slices (scenario 11): the post-apply verification must not
@@ -76,7 +77,7 @@ case "\$1" in
         echo 'Error from server (Forbidden): stub' >&2; exit 1
       fi
       if [[ "\$*" == *"conditions.ready"* ]]; then
-        if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then printf 'true\tfalse\t10.10.10.10\n'; fi
+        if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then printf 'true,false,10.10.10.10\ntrue,,10.10.10.11\n'; fi
       else
         # A name-listing query (stale cleanup, post-apply sweep): return a
         # name ending in -gateway so the bridge's own-name exclusion filters
@@ -89,6 +90,7 @@ case "\$1" in
     input=\$(cat)
     if printf '%s' "\$input" | grep -q EndpointSlice; then
       touch "\$GW_LOG_DIR/bridge-applied"
+      printf '%s\n' "\$input" >> "\$GW_LOG_DIR/applies.log"
     fi
     if [ "\${OC_APPLY_FAIL:-}" = "1" ] && printf '%s' "\$input" | grep -q EndpointSlice; then
       echo "stub: endpointslice apply rejected" >> "\$GW_LOG_DIR/oc.log"
@@ -250,7 +252,9 @@ if ok "$rc" && oc_has "$WORK/s6" "get gatewayclass custom-class" \
    && helm_has "$WORK/s6" "gatewayClassName=custom-class" \
    && helm_has "$WORK/s6" "gatewayNamespace=custom-ns" \
    && oc_has "$WORK/s6" "service-name=custom-gw-custom-class" \
-   && oc_has "$WORK/s6" "get endpointslices -n custom-ns"; then
+   && oc_has "$WORK/s6" "get endpointslices -n custom-ns" \
+   && grep -q "10.10.10.10" "$WORK/s6/logs/applies.log" 2>/dev/null \
+   && grep -q "10.10.10.11" "$WORK/s6/logs/applies.log" 2>/dev/null; then
   pass "6 custom gateway settings reach preflight, helm and the bridge"
 else fail "6 custom gateway settings reach preflight, helm and the bridge (rc=$rc)"; fi
 
@@ -328,9 +332,11 @@ else fail "10d envoy install runs no bridge or preflight (rc=$rc)"; fi
 # oc dependency. PLATFORM/PROFILE are overridden after COMMON so the last
 # assignment wins.
 rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" -- install-osac PLATFORM=kind PROFILE=dev)
-if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null; then
-  pass "10e kind envoy cleanup uses kubectl without oc"
-else fail "10e kind envoy cleanup uses kubectl without oc (rc=$rc)"; fi
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
+   && grep -q -- "--context kind-" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
+   && grep -q -- "--kubeconfig" "$WORK/s10e/logs/kubectl.log" 2>/dev/null; then
+  pass "10e kind envoy cleanup uses kubectl without oc, on the kind target"
+else fail "10e kind envoy cleanup uses kubectl without oc, on the kind target (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the
@@ -366,7 +372,15 @@ case "$1 $2" in
     if [ "${HOOK_SUBS:-}" = "fail" ]; then
       echo 'Error from server (Forbidden): stub' >&2; exit 1
     fi
-    printf '%s\n' "${HOOK_SUBS:-}"
+    # JSONPath-aware: a query that also asks for metadata.name gets the
+    # old shape (object name + package name per line), so a regression
+    # back to matching the object name trips the check; a spec.name-only
+    # query gets the package names alone.
+    if [[ "$*" == *"metadata.name"* ]]; then
+      printf 'servicemesh-audit %s\n' "${HOOK_SUBS:-}"
+    else
+      printf '%s\n' "${HOOK_SUBS:-}"
+    fi
     exit 0 ;;
   "get gatewayclass")
     echo 'Accepted=True ControllerInstalled=True '

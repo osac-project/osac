@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -26,6 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -3257,4 +3259,59 @@ var _ = Describe("BareMetalInstance networking feature gate (OSAC_ENABLE_NETWORK
 			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 		})
 	})
+})
+
+var _ = It("serializes competing inventory claims and clears the losing BMI's saved candidate", func() {
+	const ns, winner, loser = "nico-inventory-test", "first", "second"
+	host := inventory.Host{InventoryHostID: "machine-1", HostClass: "nico", Available: true}
+	entered, resume := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	var owner, released string
+	inv := &mockInventoryClient{
+		findFreeHostFunc: func(context.Context, map[string]string) (*inventory.Host, error) { return &host, nil },
+		assignHostFunc: func(ctx context.Context, _ string, uid string, _ map[string]string) (*inventory.Host, error) {
+			if owner != "" {
+				return nil, nil
+			}
+			owner = uid
+			close(entered)
+			select {
+			case <-resume:
+				return &host, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+		unassignHostFunc: func(_ context.Context, _ string, uid string, _ []string) error { released = uid; return nil },
+	}
+	r := NewBareMetalInstanceReconciler(k8sClient, k8sClient.Scheme(), inv, nil, nil, false, 0, time.Second, 0, 0, 0)
+	ensureTestNamespace(ns)
+	for _, name := range []string{winner, loser} {
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			Spec:       v1alpha1.BareMetalInstanceSpec{TemplateID: shared.OsacNoopTemplate, Selector: v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"instanceTypeId": "b963de9f-e019-4c76-af49-fc6c367f71dc"}}},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		DeferCleanup(cleanupBMIInNS, ns, name)
+		reconcileInNS(r, ns, name, 2)
+		Expect(getBMIInNS(ns, name).Spec.ExternalHostID).To(Equal(host.InventoryHostID))
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: winner}})
+		done <- err
+	}()
+	Eventually(entered, 5*time.Second).Should(BeClosed())
+	Expect(reconcileInNS(r, ns, loser, 1).RequeueAfter).To(Equal(time.Second))
+	unblock()
+	Eventually(done, 5*time.Second).Should(Receive(BeNil()))
+	reconcileInNS(r, ns, loser, 1)
+	Expect(getBMIInNS(ns, loser).Spec.ExternalHostID).To(BeEmpty())
+	bmi := getBMIInNS(ns, winner)
+	Expect(owner).To(Equal(string(bmi.UID)))
+	Expect(bmi.IsStatusConditionTrue(v1alpha1.HostConditionAllocated)).To(BeTrue())
+	Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+	reconcileInNS(r, ns, winner, 1)
+	Expect(released).To(Equal(owner))
 })

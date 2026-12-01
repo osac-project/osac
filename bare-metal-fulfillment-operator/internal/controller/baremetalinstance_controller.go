@@ -267,6 +267,17 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		return ctrl.Result{}, nil
 	}
 
+	claimLabels := func() map[string]string {
+		labels := make(map[string]string)
+		maps.Copy(labels, bareMetalInstance.Spec.InventoryLabels)
+		// Persistent labels override non-persistent labels with the same key.
+		maps.Copy(labels, bareMetalInstance.Spec.InventoryPersistentLabels)
+		if poolID, ok := bareMetalInstance.GetPoolID(); ok {
+			labels[shared.OsacBareMetalPoolIDLabel] = poolID
+		}
+		return labels
+	}
+
 	if bareMetalInstance.Spec.ExternalHostID == "" {
 		// Validate that Selector.HostSelector is non-empty. This is a defensive
 		// check — the fulfillment-service API requires a non-empty host label
@@ -289,8 +300,14 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		// Clone selector labels without additional fields
 		matchExpressions := maps.Clone(bareMetalInstance.Spec.Selector.HostSelector)
 
-		inventoryHost, err := r.InventoryClient.FindFreeHost(ctx, matchExpressions)
+		inventoryHost, err := inventory.FindFreeHostForClaim(ctx, r.InventoryClient, matchExpressions, claimLabels)
 		if err != nil {
+			if errors.Is(err, inventory.ErrInvalidSelector) {
+				bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+				bareMetalInstance.SetStatusCondition(v1alpha1.HostConditionAllocated, metav1.ConditionFalse,
+					v1alpha1.HostConditionReasonInvalidSelector, err.Error())
+				return ctrl.Result{}, nil
+			}
 			log.Error(err, "Failed to find a free host", "matchExpressions", matchExpressions)
 			return ctrl.Result{}, err
 		}
@@ -331,29 +348,11 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 	}
 	defer inventory.Unlock(hostID)
 
-	// Build combined labels from spec fields
-	// Persistent labels override non-persistent labels with the same key
-	combinedLabels := make(map[string]string)
-
-	// First, copy inventory labels
-	if bareMetalInstance.Spec.InventoryLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryLabels)
-	}
-
-	// Then copy persistent labels (will override any duplicates)
-	if bareMetalInstance.Spec.InventoryPersistentLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
-	}
-
-	if poolID, ok := bareMetalInstance.GetPoolID(); ok {
-		combinedLabels[shared.OsacBareMetalPoolIDLabel] = poolID
-	}
-
 	inventoryHost, err := r.InventoryClient.AssignHost(
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
 		string(bareMetalInstance.UID),
-		combinedLabels,
+		claimLabels(),
 	)
 	if err != nil {
 		log.Error(err, "Failed to assign host", "InventoryHostID", bareMetalInstance.Spec.ExternalHostID)

@@ -400,8 +400,9 @@ type VolumeSpec struct {
 	Owner isVolumeSpec_Owner `protobuf_oneof:"owner"`
 	// Disk image the volume is provisioned from, for image-backed boot disks.
 	// Absent for blank disks. Visible only through the private API. The
-	// reference is resolved to its canonical form at creation: a name-only
-	// reference selects the image by name within the volume's scope, an
+	// reference is resolved to its canonical form at creation, through the
+	// same shared resolution the ComputeInstance flow uses: a name-only
+	// reference selects the image by name within the volume's tenant, an
 	// identifier selects it directly.
 	DiskImage *DiskImageReference `protobuf:"bytes,8,opt,name=disk_image,json=diskImage,proto3" json:"disk_image,omitempty"`
 	// Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
@@ -649,8 +650,9 @@ type VolumeSpec_builder struct {
 	// -- end of Owner
 	// Disk image the volume is provisioned from, for image-backed boot disks.
 	// Absent for blank disks. Visible only through the private API. The
-	// reference is resolved to its canonical form at creation: a name-only
-	// reference selects the image by name within the volume's scope, an
+	// reference is resolved to its canonical form at creation, through the
+	// same shared resolution the ComputeInstance flow uses: a name-only
+	// reference selects the image by name within the volume's tenant, an
 	// identifier selects it directly.
 	DiskImage *DiskImageReference
 	// Disk key on the owning workload ("boot", "disk-1", ...). Identifies which

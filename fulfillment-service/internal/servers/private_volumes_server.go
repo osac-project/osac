@@ -222,9 +222,10 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
 			// Resolve the disk image reference to its canonical form before
-			// storing: a name-only reference selects the image by name within
-			// the volume's scope, an identifier selects it directly. The
-			// stored reference always carries the resolved identifier,
+			// storing, through the same shared resolution the ComputeInstance
+			// flow uses: a name-only reference selects the image by name
+			// within the volume's tenant, an identifier selects it directly.
+			// The stored reference always carries the resolved identifier,
 			// whatever form the writer sent.
 			if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
 				diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao,

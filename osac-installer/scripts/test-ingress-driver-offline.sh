@@ -63,6 +63,14 @@ case "\$1 \$2" in
 esac
 case "\$1" in
   get)
+    if [[ "\$*" == *"get service"* ]] && [ "\${OC_SVC_SELECTED:-}" = "1" ]; then
+      # The envoy-path bridge cleanup deletes a Service's bridge slice only
+      # once its selector is back; OC_SVC_SELECTED=1 reports a selected
+      # Service (helm restored the Envoy selector), the default reports a
+      # selectorless one (helm has not touched it / failed early).
+      echo "app:fulfillment-ingress-proxy"
+      exit 0
+    fi
     if [[ "\$*" == *"endpointslices"* ]]; then
       # Discovery snapshot: ready,terminating,addresses per line, matching
       # the bridge's single-query jsonpath (comma fields so an absent
@@ -130,6 +138,9 @@ chmod +x "$WORK/bin/oc" "$WORK/bin/helm"
 cat > "$WORK/bin/kubectl" <<STUB
 #!/bin/bash
 echo "\$*" >> "\$GW_LOG_DIR/kubectl.log"
+if [[ "\$*" == *"get service"* ]] && [ "\${OC_SVC_SELECTED:-}" = "1" ]; then
+  echo "app:fulfillment-ingress-proxy"
+fi
 exit 0
 STUB
 chmod +x "$WORK/bin/kubectl"
@@ -307,11 +318,14 @@ if ok "$rc" && ! grep -q "get endpointslices" "$WORK/s10/logs/oc.log" \
 else fail "10 default envoy install runs no bridge or preflight (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10c
-# Switching to envoy must remove the installer-owned bridge slices. On
-# OpenShift the cleanup uses oc (kubectl is not in the documented OpenShift
-# prerequisites), so the delete must reach oc.log and never kubectl.log.
-rc=$(run_make "$WORK/s10c" -- install-osac)
-if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
+# Switching to envoy must remove the installer-owned bridge slices, but
+# only after helm restored the Services' Envoy selectors (OC_SVC_SELECTED).
+# On OpenShift the cleanup uses oc (kubectl is not in the documented
+# OpenShift prerequisites), so the delete must reach oc.log and never
+# kubectl.log.
+rc=$(run_make "$WORK/s10c" OC_SVC_SELECTED=1 -- install-osac)
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
+   && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
    && { [ ! -f "$WORK/s10c/logs/kubectl.log" ] || ! grep -q "delete endpointslice" "$WORK/s10c/logs/kubectl.log"; }; then
   pass "10c envoy install removes stale bridge slices via oc on OpenShift"
 else fail "10c envoy install removes stale bridge slices via oc on OpenShift (rc=$rc)"; fi
@@ -332,12 +346,34 @@ else fail "10d envoy install runs no bridge or preflight (rc=$rc)"; fi
 # envoy cleanup through kubectl: the Kind platform branch may not grow an
 # oc dependency. PLATFORM/PROFILE are overridden after COMMON so the last
 # assignment wins.
-rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" -- install-osac PLATFORM=kind PROFILE=dev)
-if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
+rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" OC_SVC_SELECTED=1 -- install-osac PLATFORM=kind PROFILE=dev)
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
+   && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
    && grep -q -- "--context kind-" "$WORK/s10e/logs/kubectl.log" 2>/dev/null \
    && grep -q -- "--kubeconfig" "$WORK/s10e/logs/kubectl.log" 2>/dev/null; then
   pass "10e kind envoy cleanup uses kubectl without oc, on the kind target"
 else fail "10e kind envoy cleanup uses kubectl without oc, on the kind target (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 15a
+# Helm failing before it restores the Services' Envoy selectors must keep
+# the bridge slices: the selectorless Services would have no endpoints at
+# all otherwise, and in-cluster callers lose the APIs until a later
+# install succeeds. The default stub reports selectorless Services.
+rc=$(run_make "$WORK/s15a" HELM_EXIT=1 -- install-osac)
+if ! ok "$rc" && ! grep -q "delete endpointslice" "$WORK/s15a/logs/oc.log" 2>/dev/null \
+   && ! grep -q "delete endpointslice" "$WORK/s15a/logs/kubectl.log" 2>/dev/null; then
+  pass "15a helm failure before selector restore keeps the bridge slices"
+else fail "15a helm failure before selector restore keeps the bridge slices (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 15b
+# Helm failing after it restored the selectors must still remove the
+# bridge slices: Envoy owns the Services, and leaving the bridge would
+# split traffic between the gateway and the new Envoy.
+rc=$(run_make "$WORK/s15b" HELM_EXIT=1 OC_SVC_SELECTED=1 -- install-osac)
+if ! ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null \
+   && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15b/logs/oc.log" 2>/dev/null; then
+  pass "15b helm failure after selector restore still removes the bridge slices"
+else fail "15b helm failure after selector restore still removes the bridge slices (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

@@ -956,6 +956,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -1044,13 +1045,24 @@ endif
 		# A release switching from gatewayapi to envoy leaves the installer's \
 		# bridge EndpointSlices in place (helm never owned them); consumers \
 		# would keep splitting traffic to the gateway next to the new Envoy. \
-		# kubectl on Kind (that environment has no oc), oc on OpenShift \
-		# (kubectl is not in the documented OpenShift prerequisites). \
-		if [ "$(PLATFORM)" = "kind" ]; then \
-			kubectl $(KIND_KUBECTL_TARGET) delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
-		else \
-			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
-		fi; \
+		# The cleanup runs AFTER helm (see cleanup_bridge_slices below): \
+		# deleting before helm runs leaves the still-selectorless Services \
+		# with no endpoints at all if the upgrade fails before restoring \
+		# their Envoy selectors, and in-cluster callers (UI, operator, CLI \
+		# pods) lose the APIs until a later install succeeds. Deleting each \
+		# Service's bridge slice only once its selector is back keeps the \
+		# bridge serving through the Envoy rollout and still ends the \
+		# split-traffic state. \
+		cluster_cli() { \
+			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
+		}; \
+		cleanup_bridge_slices() { \
+			for svc in fulfillment-api fulfillment-internal-api; do \
+				if sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null) && [ -n "$$sel" ]; then \
+					cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+				fi; \
+			done; \
+		}; \
 	fi; \
 	if [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
 		gw_svc_name="$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)"; \
@@ -1103,6 +1115,15 @@ endif
 	fi; \
 	if [ -n "$${bridge_pid}" ]; then \
 		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
+	fi; \
+	# Envoy-path bridge cleanup, after helm: per Service, only once its \
+	# selector is back. Runs regardless of helm's result - a failed helm \
+	# that already restored a Service's selector must not leave its bridge \
+	# slice splitting traffic, and a failed helm that touched nothing \
+	# leaves every selector empty so the cleanup is a no-op and the bridge \
+	# keeps serving the selectorless Services. \
+	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
+		cleanup_bridge_slices; \
 	fi; \
 	# A release change can remove the chart-managed -gateway slices (same \
 	# names the bridge uses) after the bridge applied its own; nothing else \
@@ -1287,6 +1308,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set keycloak.uiUrl=https://osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(INFRA_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS)
 endif

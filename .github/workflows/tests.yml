@@ -315,6 +315,27 @@ jobs:
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-fulfillment-service'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-fulfillment-service'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            fulfillment-service/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-fulfillment-service'
         env:
@@ -411,6 +432,26 @@ jobs:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-osac-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-osac-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-operator'
         env:
@@ -504,6 +545,27 @@ jobs:
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
           uv run --project . python osac-installer/scripts/test-bmf-netbox-render.py --live-lookup-only
+
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            bare-metal-fulfillment-operator/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Run integration tests
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'

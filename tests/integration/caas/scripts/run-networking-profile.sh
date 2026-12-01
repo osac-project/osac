@@ -7,11 +7,14 @@ repo_root="$(cd -- "$module_dir/../../.." && pwd)"
 script_path="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
 manifest="$module_dir/networking-profiles.json"
 default_kind_config="$repo_root/osac-installer/kind-config-dev-caas.yaml"
+kind_config_helper="$module_dir/scripts/kind_config_with_extra_mount.py"
 profile="${1:-}"
 password_file=""
 agentless_workspace=""
 agentless_kind_config=""
 agentless_env_dir=""
+agentless_seed_file=""
+agentless_cleanup_failed=0
 
 fail() {
 	printf 'ERROR: %s\n' "$*" >&2
@@ -20,15 +23,20 @@ fail() {
 
 cleanup_agentless_fixture() {
 	if [[ -n "$agentless_workspace" && -d "$agentless_workspace" ]]; then
-		python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
-			--cleanup-workspace "$agentless_workspace" ||
+		if ! python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
+			--cleanup-workspace "$agentless_workspace"; then
 			printf 'ERROR: failed to clean up AgentlessNet fixture %s\n' "$agentless_workspace" >&2
+			agentless_cleanup_failed=1
+		fi
 	fi
 	if [[ -n "$agentless_kind_config" ]]; then
 		rm -f -- "$agentless_kind_config"
 	fi
 	if [[ -n "$agentless_env_dir" ]]; then
 		rm -rf -- "$agentless_env_dir"
+	fi
+	if [[ -n "$agentless_seed_file" ]]; then
+		rm -f -- "$agentless_seed_file"
 	fi
 }
 
@@ -52,35 +60,7 @@ write_agentless_kind_config() {
 	local host_root="$1"
 	local node_path="$2"
 	agentless_kind_config="$(mktemp)"
-	cat >"$agentless_kind_config" <<EOF
-# Disposable local CaaS integration environment with an AgentlessNet fixture mount.
-apiVersion: kind.x-k8s.io/v1alpha4
-kind: Cluster
-nodes:
-  - role: control-plane
-    image: kindest/node:v1.32.2
-    extraPortMappings:
-      - containerPort: 30443
-        hostPort: 8443
-        listenAddress: "127.0.0.1"
-      - containerPort: 30080
-        hostPort: 8080
-        listenAddress: "127.0.0.1"
-    extraMounts:
-      - hostPath: ${host_root}
-        containerPath: ${node_path}
-    kubeadmConfigPatches:
-      - |
-        kind: ClusterConfiguration
-        apiServer:
-          extraArgs:
-            service-account-issuer: https://kubernetes.default.svc
-            service-account-signing-key-file: /etc/kubernetes/pki/sa.key
-      - |
-        kind: KubeletConfiguration
-        containerLogMaxSize: "64Mi"
-        containerLogMaxFiles: 20
-EOF
+	python3 "$kind_config_helper" "$default_kind_config" "$host_root" "$node_path" "$agentless_kind_config"
 }
 
 prepare_agentless_fixture_env() {
@@ -90,6 +70,7 @@ prepare_agentless_fixture_env() {
 
 	[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
 		fail "profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
+	[[ -f "$kind_config_helper" ]] || fail "Kind config helper is missing: $kind_config_helper"
 
 	host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
 	node_path="/osac-agentless-fixture"
@@ -107,6 +88,8 @@ prepare_agentless_fixture_env() {
 	)"
 	agentless_workspace="$(jq -er '.workspace' <<<"$prepared")"
 	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
+	agentless_seed_file="$(mktemp "${TMPDIR:-/tmp}/osac-7925-agentless-seed.XXXXXX.json")"
+	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
 
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.
 	local key value file_path
@@ -125,8 +108,10 @@ prepare_agentless_fixture_env() {
 		"AGENTLESS_ENV_DIR=$agentless_env_dir"
 		"AGENTLESS_FIXTURE_NODE_PATH=$node_path"
 		"AGENTLESS_FAKE_WORKSPACE=$agentless_workspace"
+		"AGENTLESS_FAKE_SWITCH_SEED=$agentless_seed_file"
 	)
 	export AGENTLESS_FAKE_WORKSPACE="$agentless_workspace"
+	export AGENTLESS_FAKE_SWITCH_SEED="$agentless_seed_file"
 }
 
 if [[ "$profile" == "__run-deployed" ]]; then
@@ -191,6 +176,9 @@ cleanup_cluster() {
 	local result=$?
 	trap - EXIT INT TERM
 	cleanup_agentless_fixture
+	if (( agentless_cleanup_failed )); then
+		result=1
+	fi
 	if kind get clusters 2>/dev/null | grep -Fqx -- "$cluster_name"; then
 		if ! kind delete cluster --name "$cluster_name"; then
 			printf 'ERROR: failed to remove profile-created Kind cluster %s\n' "$cluster_name" >&2

@@ -66,7 +66,8 @@ NETRIS_PASSWORD_FILE ?=
 AGENTLESS_ENV_DIR ?=
 AGENTLESS_FIXTURE_NODE_PATH ?=
 AGENTLESS_FAKE_WORKSPACE ?=
-export AGENTLESS_FAKE_WORKSPACE
+AGENTLESS_FAKE_SWITCH_SEED ?=
+export AGENTLESS_FAKE_WORKSPACE AGENTLESS_FAKE_SWITCH_SEED
 # A networking profile enables the production AWX group and supplies manager settings.
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set networking.enabled=$(NETWORKING_ENABLED) \
@@ -84,14 +85,14 @@ $(error NETWORK_PROFILE_VALUES does not name an existing profile values file)
 endif
 OSAC_VALUES += -f "$(NETWORK_PROFILE_VALUES)"
 endif
+OSAC_NETWORK_PROFILE_ARGS :=
 ifeq ($(NETWORKING_ENABLED),true)
 ifeq ($(EXPECTED_FABRIC_MANAGER),agentless_net)
-OSAC_VALUES += -f values/networking/network-fulfillment-agentless-test.yaml
+OSAC_NETWORK_PROFILE_ARGS += --set aap.instanceGroups.networkFulfillment.enabled=true
 else
 OSAC_VALUES += -f values/networking/network-fulfillment-test.yaml
 endif
 endif
-OSAC_NETWORK_PROFILE_ARGS :=
 ifneq ($(strip $(NETRIS_CONTROLLER_URL)),)
 OSAC_NETWORK_PROFILE_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL=$(NETRIS_CONTROLLER_URL)"
 endif

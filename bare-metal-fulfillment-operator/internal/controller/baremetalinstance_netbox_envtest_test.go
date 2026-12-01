@@ -31,6 +31,8 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	gowiremock "github.com/wiremock/go-wiremock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -65,10 +67,14 @@ const (
 // resolver lists and reads.
 type fakeSecretAPI struct {
 	secrets []secretapi.Secret
+	listErr error
 }
 
-// List returns the seeded system Secrets.
+// List returns the seeded system Secrets or the configured RPC error.
 func (f *fakeSecretAPI) List(_ context.Context, _ secretapi.Filter, _ int32) (secretapi.ListResult, error) {
+	if f.listErr != nil {
+		return secretapi.ListResult{}, f.listErr
+	}
 	return secretapi.ListResult{Items: append([]secretapi.Secret(nil), f.secrets...), Total: int32(len(f.secrets))}, nil
 }
 
@@ -87,6 +93,10 @@ func (f *fakeSecretAPI) Close() error { return nil }
 
 // newNetBoxCredentialsReader builds a reader backed by a fixture Secret.
 func newNetBoxCredentialsReader(deviceID int) credentials.Reader {
+	return netboxcredentials.NewReader(newNetBoxSecretAPI(deviceID))
+}
+
+func newNetBoxSecretAPI(deviceID int) *fakeSecretAPI {
 	secret := secretapi.Secret{
 		ID:     fmt.Sprintf("secret-%d", deviceID),
 		Tenant: "system",
@@ -96,7 +106,7 @@ func newNetBoxCredentialsReader(deviceID int) credentials.Reader {
 			"password": []byte(testBMCPassword),
 		},
 	}
-	return netboxcredentials.NewReader(&fakeSecretAPI{secrets: []secretapi.Secret{secret}})
+	return &fakeSecretAPI{secrets: []secretapi.Secret{secret}}
 }
 
 // newNetBoxReconciler wires the real NetBox adapter and BMH manager to the
@@ -116,7 +126,11 @@ func newNetBoxReconciler(server *httptest.Server, reader credentials.Reader) *Ba
 // createNetBoxBMI creates a BareMetalInstance with the given selector.
 func createNetBoxBMI(name string, selector map[string]string) {
 	bmi := &v1alpha1.BareMetalInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: netboxTestNS},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   netboxTestNS,
+			Annotations: map[string]string{tenantAnnotation: "system", "osac.openshift.io/owner-reference": name},
+		},
 		Spec: v1alpha1.BareMetalInstanceSpec{
 			Selector:   v1alpha1.HostSelectorSpec{HostSelector: selector},
 			TemplateID: shared.OsacNoopTemplate,
@@ -355,6 +369,81 @@ var _ = Describe("BareMetalInstance NetBox Integration", func() {
 			Expect(patchCount).To(Equal(2))
 			Expect(patches[1].IfMatch).NotTo(BeEmpty())
 		})
+	})
+
+	Describe("Secret API credential lookup", func() {
+		const deviceID = 42
+		const bmiName = "netbox-credentials-bmi"
+		const hostname = "netbox-42"
+
+		var (
+			secretAPI  *fakeSecretAPI
+			reconciler *BareMetalInstanceReconciler
+		)
+
+		BeforeEach(func() {
+			configure(netboxmock.Device{ID: deviceID, Status: "staged", CustomFields: netboxDeviceFields(16)})
+			secretAPI = newNetBoxSecretAPI(deviceID)
+			reconciler = newNetBoxReconciler(server, netboxcredentials.NewReader(secretAPI))
+			createNetBoxBMI(bmiName, selector)
+			reconcileInNS(reconciler, netboxTestNS, bmiName, 2)
+		})
+
+		AfterEach(func() {
+			cleanupNetBoxHost(bmiName, hostname)
+		})
+
+		expectNoHostResources := func() {
+			GinkgoHelper()
+			Expect(bmhExistsInNS(netboxTestNS, hostname)).To(BeFalse())
+			key := types.NamespacedName{Name: baremetalhost.CredentialsSecretName(hostname), Namespace: netboxTestNS}
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.Secret{}))).To(BeTrue())
+		}
+
+		It("discards the selected device when its BMC Secret is missing", func() {
+			secretAPI.secrets = nil
+
+			reconcileInNS(reconciler, netboxTestNS, bmiName, 2)
+
+			bmi := getBMIInNS(netboxTestNS, bmiName)
+			Expect(bmi.Spec.ExternalHostID).To(BeEmpty())
+			condition := bmi.GetStatusCondition(v1alpha1.HostConditionAllocated)
+			Expect(condition).NotTo(BeNil())
+			Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+			Expect(condition.Reason).To(Equal(v1alpha1.HostConditionReasonNoMatchingHosts))
+			snapshot := device(deviceID)
+			Expect(snapshot.Status).To(Equal("failed"))
+			Expect(snapshot.CustomFields["osac_instance_id"]).To(BeNil())
+			expectNoHostResources()
+		})
+
+		DescribeTable("retries the selected device when the Secret API recovers", func(code codes.Code) {
+			secretAPI.listErr = status.Error(code, "fixture Secret API failure")
+
+			err := reconcileExpectErrInNS(reconciler, netboxTestNS, bmiName)
+			Expect(status.Code(err)).To(Equal(code))
+
+			bmi := getBMIInNS(netboxTestNS, bmiName)
+			Expect(bmi.Spec.ExternalHostID).To(Equal(netboxTestNS + "/" + hostname))
+			Expect(bmi.Spec.HostClass).To(BeEmpty())
+			snapshot := device(deviceID)
+			Expect(snapshot.Status).To(Equal("staged"))
+			Expect(snapshot.CustomFields["osac_instance_id"]).To(BeNil())
+			expectNoHostResources()
+
+			secretAPI.listErr = nil
+			reconcileInNS(reconciler, netboxTestNS, bmiName, 1)
+			markBMHReadyInNS(netboxTestNS, hostname)
+			reconcileInNS(reconciler, netboxTestNS, bmiName, 1)
+
+			snapshot = device(deviceID)
+			Expect(snapshot.Status).To(Equal("active"))
+			Expect(snapshot.CustomFields["osac_instance_id"]).To(Equal(string(bmi.UID)))
+			Expect(getBMIInNS(netboxTestNS, bmiName).Spec.HostClass).To(Equal(metal3HostClass))
+		},
+			Entry("after a timeout", codes.DeadlineExceeded),
+			Entry("after a server error", codes.Internal),
+		)
 	})
 
 	Describe("claim recovery", func() {

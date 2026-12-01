@@ -23,17 +23,20 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 
 The NetBox component suite runs from the repository root with
 `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=bmf-netbox`
-after provisioning the Kind infrastructure. The Kind cases check that a BMI
-stays unallocated when NetBox returns an empty list, closes the connection,
-returns HTTP 500, or times out. When the fixture recovers, the same BMI allocates
-and releases a host using BMC credentials from the deployed Fulfillment Secret API.
+after provisioning the Kind infrastructure. The happy path checks allocation
+and release using BMC credentials from the deployed Fulfillment Secret API.
+The recovery cases check that a BMI stays unallocated when NetBox returns an
+empty list, closes the connection, returns HTTP 500, or times out. When the
+fixture recovers, the same BMI allocates and releases the host.
 After a local run, the BMF release stays configured against the fixture Deployment,
 Service, and token Secret in the test namespace.
 Pull request and merge-queue CI build the test images once and run Metal3 and
 NetBox in parallel on separate Kind clusters. The NetBox envtest specs cover
 selection, allocation, release, claim recovery, and reading the requested
-interface MAC from a second page with an in-process reconciler. The Kind cases
-use the same NetBox WireMock mappings and check deployed credential lookup.
+interface MAC from a second page with an in-process reconciler. They also
+exercise BMI behavior when the Secret API times out, returns an error, or has
+no matching BMC Secret. The Kind cases use the same NetBox WireMock mappings
+and check deployed credential lookup.
 
 Envtest and Kind pull the same digest-pinned Linux AMD64 WireMock image
 from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.

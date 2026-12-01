@@ -88,15 +88,21 @@
           {
             "matchesJsonSchema": {
               "type": "object",
-              "required": [
-                "status",
-                "custom_fields"
-              ],
+              "required": ["status"],
+              "if": {
+                "properties": {
+                  "status": { "enum": ["active", "staged"] }
+                }
+              },
+              "then": {
+                "required": ["custom_fields"]
+              },
               "properties": {
                 "status": {
                   "enum": [
                     "active",
-                    "staged"
+                    "staged",
+                    "failed"
                   ]
                 },
                 "custom_fields": {

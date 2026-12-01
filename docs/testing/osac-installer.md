@@ -72,6 +72,26 @@ it with `make helm-networking-test`, or alone with
 The harness and its stand-in values are documented in
 `scripts/testdata/netris-runtime/README.md`.
 
+## Security hardening contracts (OSAC-6809)
+
+The following Helm contracts run from `osac-installer/` and are included in
+`make helm-validate`:
+
+- `make osac-deps-hook-security-render-test` renders the AAP and cert-manager
+  hook Jobs for the default OpenShift and Kind profiles. It checks pod identity,
+  read-only root filesystems, disabled privilege escalation, and dropped
+  capabilities. It does not execute hooks or contact a cluster.
+- `make keycloak-security-context-test` renders bundled Keycloak and PostgreSQL
+  workloads and standalone prerequisite manifests. It checks read-only root
+  filesystems, writable mounts, and preservation of the database image UID for
+  existing PVCs. It does not start either service or exercise an upgrade against
+  a real PVC.
+- `make keycloak-admin-rotation-test` renders an upgrade with an existing admin
+  Secret and checks the canonical Secret, hook RBAC, and Secret references. It
+  also runs the rotation script against stubbed Keycloak HTTP and Kubernetes
+  commands, including recovery after a previous attempt changed the password.
+  No live Keycloak server or Kubernetes cluster is contacted.
+
 ## Install preflight (OSAC-6561)
 
 Preflight runs while Helm renders the chart. The unit/render/Kind tiers are

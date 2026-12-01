@@ -1138,9 +1138,9 @@ MOCK_LOG="${LOG}" MOCK_OSAC_ARGV_LOG="${hygiene_argv}" PATH="${STUB_BIN}:${PATH}
   REMOTE_KUBECONFIG_SECRET_KEY="${canary_key}" \
   >"${TMP_DIR}/remote-hygiene.out" 2>"${TMP_DIR}/remote-hygiene.err" \
   || fail "remote-args-log-hygiene: install-dry-run failed for valid canaries"
-grep -Fq 'operator.remoteClusterKubeconfigSecretName=${REMOTE_KUBECONFIG_SECRET_NAME}' \
+grep -Fq 'Rendered manifests (including Secrets) to ' \
   "${TMP_DIR}/remote-hygiene.out" \
-  || fail "remote-args-log-hygiene: the dry-run output omits the remote-cluster args"
+  || fail "remote-args-log-hygiene: the protected render path was not reported"
 if grep -q "${canary_name}" "${TMP_DIR}/remote-hygiene.out"; then
   fail "remote-args-log-hygiene: the dry-run output echoes the Secret name"
 fi

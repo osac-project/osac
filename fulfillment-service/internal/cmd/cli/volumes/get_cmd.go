@@ -146,6 +146,9 @@ func volumeOwnerLabel(v *publicv1.Volume) string {
 	if ref := spec.GetComputeInstance(); ref != nil && ref.GetId() != "" {
 		return fmt.Sprintf("COMPUTE_INSTANCE/%s", ref.GetId())
 	}
+	if ref := spec.GetCluster(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("CLUSTER/%s", ref.GetId())
+	}
 	return "-"
 }
 

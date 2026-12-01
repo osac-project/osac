@@ -434,10 +434,12 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 // changing the owner and clearing a set owner are all rejected by the
 // immutability check.
 func volumeOwnersEqual(merged, existing *privatev1.VolumeSpec) bool {
-	if merged.HasComputeInstance() != existing.HasComputeInstance() {
+	if merged.HasComputeInstance() != existing.HasComputeInstance() ||
+		merged.HasCluster() != existing.HasCluster() {
 		return false
 	}
-	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance())
+	return proto.Equal(merged.GetComputeInstance(), existing.GetComputeInstance()) &&
+		proto.Equal(merged.GetCluster(), existing.GetCluster())
 }
 
 func (s *PrivateVolumesServer) Delete(ctx context.Context,

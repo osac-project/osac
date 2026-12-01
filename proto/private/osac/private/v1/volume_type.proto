@@ -19,6 +19,7 @@ import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
 import "osac/private/v1/compute_instance_type.proto";
 import "osac/private/v1/disk_image_type.proto";
 import "osac/private/v1/metadata_type.proto";
@@ -152,6 +153,16 @@ message VolumeSpec {
     ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
       id: "volume_owner_compute_instance_id"
       message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // Cluster that owns this volume.
+    //
+    // Must reference an existing Cluster in the same tenant and project
+    // as this Volume.
+    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
+      id: "volume_owner_cluster_id"
+      message: "cluster must have a non-empty id"
       expression: "this.id != ''"
     }];
   }

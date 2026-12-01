@@ -86,6 +86,21 @@ spec:
                 x-kubernetes-validations:
                 - message: accessMode is immutable
                   rule: self == oldSelf
+              cluster:
+                description: |-
+                  Cluster that owns this volume. See the computeInstance field for
+                  owner semantics.
+                properties:
+                  id:
+                    description: ID is the Cluster API identifier.
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name is the Cluster name, carried for observability.
+                    type: string
+                required:
+                - id
+                type: object
               computeInstance:
                 description: |-
                   Owner: the workload that owns this volume's lifecycle. At most one
@@ -176,8 +191,12 @@ spec:
             - message: computeInstance owner is immutable
               rule: has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance)
                 || self.computeInstance == oldSelf.computeInstance)
+            - message: cluster owner is immutable
+              rule: has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster)
+                || self.cluster == oldSelf.cluster)
             - message: at most one owner may be set
-              rule: '(has(self.computeInstance) ? 1 : 0) <= 1'
+              rule: '(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1
+                : 0) <= 1'
             - message: diskImage is immutable
               rule: has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage)
                 || self.diskImage == oldSelf.diskImage)

@@ -119,6 +119,7 @@ help:
 	@printf '%s\n' \
 	  'Workflow:' \
 	  '  profile PROFILE=<name> Run one networking profile in a new Kind cluster' \
+	  '  consumer-suites Run OSAC-7924 shared/bmaas/vmaas suites (NETWORKING_CONSUMER_SUITES)' \
 	  '  prepare       Create infrastructure, build/load images, deploy and prepare fixtures' \
 	  '  test          Prepare the installation, then run cluster scenarios' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
@@ -132,6 +133,7 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  NETWORK_PROFILE_VALUES=<file> Supply a networking-profile values overlay' \
+	  '  NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas  Consumer suites after profile prepare' \
 	  '  NETWORKING_ENABLED=true|false Set provider-networking mode explicitly' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
@@ -151,9 +153,33 @@ help:
 	  '  _helm-check             Require Helm 3'
 
 # Lifecycle: persistent preparation completes before cluster scenarios start.
-.PHONY: prepare test fixtures run profile
+.PHONY: prepare test fixtures run profile consumer-suites
 profile:
 	@bash scripts/run-networking-profile.sh "$(PROFILE)"
+
+# OSAC-7924 consumer suites. Empty NETWORKING_CONSUMER_SUITES is a no-op.
+NETWORKING_CONSUMER_SUITES ?=
+consumer-suites: _kubeconfig-check
+	@suites="$(NETWORKING_CONSUMER_SUITES)"; \
+	if [[ -z "$$suites" ]]; then \
+	  echo 'NETWORKING_CONSUMER_SUITES is empty; skipping consumer suites'; \
+	  exit 0; \
+	fi; \
+	IFS=','; for suite in $$suites; do \
+	  suite=$$(echo "$$suite" | tr -d '[:space:]'); \
+	  [[ -n "$$suite" ]] || continue; \
+	  case "$$suite" in \
+	    shared|bmaas|vmaas) ;; \
+	    *) echo "ERROR: unknown consumer suite '$$suite' (expected shared, bmaas, or vmaas)" >&2; exit 2 ;; \
+	  esac; \
+	  echo "Running networking consumer suite $$suite"; \
+	  if [[ -n "$(strip $(JUNIT_REPORT_DIR))" ]]; then \
+	    rm -f "$(abspath $(JUNIT_REPORT_DIR)/$$suite.xml)"; \
+	  fi; \
+	  NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	    ginkgo run --procs=1 --fail-on-empty --timeout=45m -v $(call junit-report,$$suite) \
+	      ./suites/$$suite -- --log-level=$(LOG_LEVEL) || exit $$?; \
+	done
 
 prepare: _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"

@@ -54,6 +54,11 @@ run_deployed_profile() {
 
 	make -C "$module_dir" _deploy "${make_args[@]}"
 	make -C "$module_dir" fixtures "${make_args[@]}"
+	# OSAC-7924 consumer suites; empty NETWORKING_CONSUMER_SUITES skips.
+	if [[ -n "${NETWORKING_CONSUMER_SUITES:-}" ]]; then
+		make_args+=("NETWORKING_CONSUMER_SUITES=$NETWORKING_CONSUMER_SUITES")
+		make -C "$module_dir" consumer-suites "${make_args[@]}"
+	fi
 }
 
 write_agentless_kind_config() {

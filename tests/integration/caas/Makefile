@@ -139,9 +139,33 @@ help:
 	  '  _helm-check             Require Helm 3'
 
 # Lifecycle: persistent preparation completes before cluster scenarios start.
-.PHONY: prepare test fixtures run profile
+.PHONY: prepare test fixtures run profile consumer-suites
 profile: _namespace-check
 	@NS="$(NS)" bash scripts/run-networking-profile.sh "$(PROFILE)"
+
+# OSAC-7924 consumer suites. Empty NETWORKING_CONSUMER_SUITES is a no-op.
+NETWORKING_CONSUMER_SUITES ?=
+consumer-suites: _kubeconfig-check
+	@suites="$(NETWORKING_CONSUMER_SUITES)"; \
+	if [[ -z "$$suites" ]]; then \
+	  echo 'NETWORKING_CONSUMER_SUITES is empty; skipping consumer suites'; \
+	  exit 0; \
+	fi; \
+	IFS=','; for suite in $$suites; do \
+	  suite=$$(echo "$$suite" | tr -d '[:space:]'); \
+	  [[ -n "$$suite" ]] || continue; \
+	  case "$$suite" in \
+	    shared|bmaas|vmaas) ;; \
+	    *) echo "ERROR: unknown consumer suite '$$suite' (expected shared, bmaas, or vmaas)" >&2; exit 2 ;; \
+	  esac; \
+	  echo "Running networking consumer suite $$suite"; \
+	  if [[ -n "$(strip $(JUNIT_REPORT_DIR))" ]]; then \
+	    rm -f "$(abspath $(JUNIT_REPORT_DIR)/$$suite.xml)"; \
+	  fi; \
+	  NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	    ginkgo run --procs=1 --fail-on-empty --timeout=45m -v $(call junit-report,$$suite) \
+	      ./suites/$$suite -- --log-level=$(LOG_LEVEL) || exit $$?; \
+	done
 
 prepare: _namespace-check _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"

@@ -63,7 +63,9 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 		normalUserReviewClient = publicv1.NewSelfSubjectAccessReviewsClient(normalUserConn)
 
 		tenantName = "engineering"
-		tenantNetwork = ensureTenantDefaultNetworkingFixture(ctx, tenantName, "")
+		// Explicit READY networking so auth-success Creates do not race mutable
+		// tenant DefaultNetworkingReady (OSAC-7261 / OSAC-7224 pattern).
+		tenantNetwork = createCatalogItemNetworkFixture(ctx, tenantName, "")
 
 		// Create a bare metal instance type for the explicit cluster node sets.
 		templateClient := privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
@@ -282,6 +284,7 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 
 				// Verify actual operation fails
 				clusterName := fmt.Sprintf("test-cluster-%s", uuid.New()[24:32])
+				deniedNetwork := createCatalogItemNetworkFixture(ctx, "b", "")
 				_, err = publicv1.NewClustersClient(tool.ExternalView().UserConn()).Create(
 					ctx,
 					publicv1.ClustersCreateRequest_builder{
@@ -291,8 +294,9 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 								Tenant: "b",
 							}.Build(),
 							Spec: publicv1.ClusterSpec_builder{
-								Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
-								NodeSets: testClusterNodeSets(instanceTypeID, 3),
+								Template:          publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
+								NetworkAttachment: deniedNetwork.clusterAttachment(),
+								NodeSets:          testClusterNodeSets(instanceTypeID, 3),
 							}.Build(),
 						}.Build(),
 					}.Build(),
@@ -569,12 +573,14 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())
 
+			deniedNetwork := createCatalogItemNetworkFixture(ctx, "development", "")
 			createResponse, err := readerClustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
 					Metadata: publicv1.Metadata_builder{Name: clusterName, Tenant: "development"}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
-						NodeSets: testClusterNodeSets(instanceTypeID, 3),
+						Template:          publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
+						NetworkAttachment: deniedNetwork.clusterAttachment(),
+						NodeSets:          testClusterNodeSets(instanceTypeID, 3),
 					}.Build(),
 				}.Build(),
 			}.Build())

@@ -78,10 +78,9 @@ var _ = Describe("Networking tenant isolation", func() {
 		tenantBID := createTenant(ctx, tenantsClient, tenantBName)
 		waitForTenantSynced(ctx, tenantsClient, tenantAID)
 		waitForTenantSynced(ctx, tenantsClient, tenantBID)
-		// Cluster creates resolve omitted attachments to each tenant's default
-		// Subnet and SecurityGroup; seed one per fresh tenant.
-		ensureTenantDefaultNetworkingFixture(ctx, tenantAName, "")
-		ensureTenantDefaultNetworkingFixture(ctx, tenantBName, "")
+		// Cluster Creates in this suite use explicit catalog networking fixtures
+		// (see createCluster); do not seed mutable tenant defaults here
+		// (OSAC-7261).
 		projectsClient := privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 		DeferCleanup(func(cleanupCtx context.Context) {
 			deleteTenant(cleanupCtx, tenantsClient, projectsClient, tenantBID, tenantBName)

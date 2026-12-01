@@ -349,7 +349,7 @@ func TestVastVendorProvisionerNFSDeleteUsesResolvedPreparation(t *testing.T) {
 	}
 }
 
-func TestValidateVASTNFSConfigForCreateRequiresDataFQDN(t *testing.T) {
+func TestValidateVASTNFSConfigForCreateRequiresNFSAddress(t *testing.T) {
 	config := &VASTNFSConfig{
 		ManagementEndpoint: "https://vast-manager.example.com",
 		StorageTenant:      "acme-on-vast",
@@ -357,10 +357,9 @@ func TestValidateVASTNFSConfigForCreateRequiresDataFQDN(t *testing.T) {
 		Password:           fixtureVendorPreparedPassword,
 		RootExport:         "/acme/claas",
 		ViewPolicy:         "acme-claas",
-		VIPPoolName:        "pool-east",
 	}
 	if err := validateVASTNFSConfigForCreate(config); err == nil {
-		t.Fatal("expected pool-name-only configuration to be rejected")
+		t.Fatal("expected missing NFS address to be rejected")
 	}
 }
 

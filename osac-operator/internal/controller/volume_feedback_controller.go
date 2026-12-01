@@ -234,7 +234,7 @@ func syncVolumeStatusMessage(obj *v1alpha1.Volume, remote *privatev1.Volume) {
 		}
 		if condition.Type == string(v1alpha1.VolumeConditionVendorProvisioned) {
 			switch condition.Reason {
-			case "CreateOutcomeUnknown", "CleanupBlocked", "DeletionRetrying":
+			case vastNFSReasonCreateOutcomeUnknown, vastNFSReasonCleanupBlocked, "DeletionRetrying":
 				remote.GetStatus().SetMessage(condition.Message)
 				return
 			}

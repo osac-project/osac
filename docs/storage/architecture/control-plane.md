@@ -75,7 +75,9 @@ against the current StorageClass mapping and the resulting class is used for
 the disk's volume. See [guides/volume-lifecycle.md](../guides/volume-lifecycle.md).
 
 For VAST NFS, the operator sends account credentials in the CSI `secrets` field
-and sends `root_export`, `view_policy`, and the data FQDN in CSI `parameters`.
+and sends `root_export`, `view_policy`, and the mount address in CSI
+`parameters` as `vip_pool_fqdn`. The address can be a VIP-pool FQDN or IP,
+depending on the customer configuration.
 The pinned VAST CSI driver omits `secrets` from request logs but logs
 `parameters` at INFO ([driver logging code](https://github.com/vast-data/vast-csi/blob/v2.6.8/vast_csi/plugins/base.py#L64-L103)).
 Those configuration values are not passwords, but they are visible in VAST

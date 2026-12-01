@@ -281,9 +281,10 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 	defer closeVendorConnection(ctx, closeConn)
 
 	params := map[string]string{
-		"root_export":   nfsParams.RootExport,
-		"view_policy":   nfsParams.ViewPolicy,
-		"vip_pool_fqdn": nfsParams.VipPoolFQDN,
+		"root_export":                 nfsParams.RootExport,
+		"view_policy":                 nfsParams.ViewPolicy,
+		"vip_pool_fqdn":               nfsParams.VipPoolFQDN,
+		"vip_pool_fqdn_random_prefix": "false",
 	}
 	if nfsParams.QoSPolicy != "" {
 		params["qos_policy"] = nfsParams.QoSPolicy

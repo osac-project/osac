@@ -119,12 +119,12 @@ python3 -m tests.conformance run --plan /results/conformance-plan.yaml
 
 `list` computes the plan and writes it to the results directory. `run` executes
 a plan, computing one first when `--plan` is not given. Both exit 2 on a
-configuration error before any test runs; `run` also exits 2 when the releases
-disagree.
+configuration error before any test runs or when the releases disagree.
 
 ## Release agreement
 
-`run` refuses to start unless the same OSAC release appears in all three places:
+`list` and `run` refuse to start unless the same OSAC release appears in all
+three places:
 
 | Value | Read from |
 |---|---|

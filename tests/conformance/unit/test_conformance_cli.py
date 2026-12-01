@@ -105,7 +105,6 @@ def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monke
         )
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "suite_image_release", lambda *_args, **_kwargs: "1.4.0")
     args = _parser().parse_args(
         ["list", "--config", "conformance.yaml", "--results", str(tmp_path / "results"), "--catalog", str(catalog)]
     )
@@ -113,7 +112,53 @@ def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monke
     runtime = cli._build_runtime(args)
 
     assert runtime.config.path == config.resolve()
-    assert runtime.suite_image_release == "1.4.0"
+
+
+def test_both_commands_resolve_the_suite_image_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("token", "hub"):
+        (tmp_path / name).write_text(name)
+    config = tmp_path / "conformance.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "osacRelease": "1.4.0",
+                "target": {
+                    "kubeconfig": str(tmp_path / "hub"),
+                    "apiURL": "http://target.example.test",
+                    "tokenFile": str(tmp_path / "token"),
+                },
+            },
+            sort_keys=False,
+        )
+    )
+    catalog = tmp_path / "catalog.yaml"
+    catalog.write_text(
+        yaml.safe_dump(
+            {
+                "selectors": [{"id": "generic", "type": "marker", "markers": ["conformance_generic"]}],
+                "profiles": [{"id": "generic", "selectors": ["generic"]}],
+            },
+            sort_keys=False,
+        )
+    )
+    calls: list[bool] = []
+
+    def fake_release(*_args: object, **_kwargs: object) -> str:
+        calls.append(True)
+        return "1.4.0"
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "suite_image_digest", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(cli, "suite_image_release", fake_release)
+    shared = ["--config", "conformance.yaml", "--catalog", str(catalog)]
+
+    listed = cli._build_runtime(_parser().parse_args(["list", *shared, "--results", str(tmp_path / "list-results")]))
+    assert listed.suite_image_release == "1.4.0"
+    assert calls == [True]
+
+    ran = cli._build_runtime(_parser().parse_args(["run", *shared, "--results", str(tmp_path / "run-results")]))
+    assert ran.suite_image_release == "1.4.0"
+    assert calls == [True, True]
 
 
 def test_duplicate_keys_in_a_plan_are_a_config_error(tmp_path: Path) -> None:
@@ -200,13 +245,22 @@ def test_run_refuses_a_release_mismatch_before_collecting(
     assert list(results.iterdir()) == []
 
 
-def test_list_does_not_read_the_target_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    runtime, _tree, results = _runtime(tmp_path)
+def test_list_refuses_a_release_mismatch_without_writing_a_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, tree, results = _runtime(tmp_path)
+    calls: list[tuple[object, str]] = []
 
-    def unexpected(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("list must not read the target release")
+    def fail(config: object, release: str, **_kwargs: object) -> None:
+        calls.append((config, release))
+        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
 
-    monkeypatch.setattr(cli, "verify_releases", unexpected)
+    monkeypatch.setattr(cli, "verify_releases", fail)
 
-    assert main(["list"], runtime=runtime) == 0
-    assert (results / "conformance-plan.yaml").exists()
+    assert main(["list"], runtime=runtime) == 2
+
+    assert calls == [(runtime.config, "0.0.1")]
+    assert not tree.collected
+    assert not tree.ran
+    assert list(results.iterdir()) == []
+    assert "does not match the suite image release" in capsys.readouterr().err

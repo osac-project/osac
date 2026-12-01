@@ -62,9 +62,20 @@ runs:
         }
 
         if ! verify_archives; then
-          # Any missing or invalid archive requires a complete rebuild.
-          rm -rf -- "$chart/charts/"*.tgz
-          make -C osac-installer helm-infra-deps
+          for attempt in 1 2 3; do
+            # A failed build can leave archives that Make would otherwise reuse.
+            rm -rf -- "$chart/charts/"*.tgz
+            status=0
+            make -C osac-installer helm-infra-deps || status=$?
+            if (( status == 0 )); then
+              break
+            fi
+            echo "::warning::osac-infra dependency fetch attempt $attempt/3 failed (exit $status)"
+            if (( attempt == 3 )); then
+              exit "$status"
+            fi
+            sleep 2
+          done
           if ! verify_archives; then
             echo '::error::Helm did not produce the declared osac-infra chart archives' >&2
             exit 1

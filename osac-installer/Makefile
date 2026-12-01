@@ -1028,8 +1028,13 @@ endif
 		# A release switching from gatewayapi to envoy leaves the installer's \
 		# bridge EndpointSlices in place (helm never owned them); consumers \
 		# would keep splitting traffic to the gateway next to the new Envoy. \
-		# kubectl, not oc: the Kind integration-test environment has no oc. \
-		kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		# kubectl on Kind (that environment has no oc), oc on OpenShift \
+		# (kubectl is not in the documented OpenShift prerequisites). \
+		if [ "$(PLATFORM)" = "kind" ]; then \
+			kubectl delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		else \
+			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		fi; \
 	fi; \
 	if [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
 		gw_svc_name="$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)"; \

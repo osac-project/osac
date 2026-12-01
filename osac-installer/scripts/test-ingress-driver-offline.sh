@@ -123,6 +123,8 @@ chmod +x "$WORK/bin/kubectl"
 
 bash -n "$WORK/bin/oc" && bash -n "$WORK/bin/helm" || { echo "stub syntax error"; exit 1; }
 cp "$WORK/bin/helm" "$WORK/bin-nooc/helm"
+# The Kind CLI environment: kubectl and helm, no oc.
+cp "$WORK/bin/kubectl" "$WORK/bin-nooc/kubectl"
 # A controlled PATH for the no-oc scenarios: only the tools the recipes
 # actually need, symlinked from the current PATH, never including a real
 # oc (which may live in /usr/bin on some machines and defeat the scenario).
@@ -148,6 +150,8 @@ printf 'service:\n  ingress:\n    driver: gatewayapi\n' > "$WORK/gatewayapi-over
 # RUN_TIMEOUT=<seconds> (env, optional) wraps make in timeout(1) as a
 # backstop so a regression that hangs a scenario fails fast instead of
 # burning the bridge deadline.
+# RUN_PATH=<path> (env, optional) overrides the stub PATH, e.g. to a PATH
+# without oc for the Kind CLI-environment scenarios.
 run_make() {
   local dir="$1"; shift
   local -a envs=()
@@ -158,9 +162,10 @@ run_make() {
   mkdir -p "$logdir"
   local -a runner=(make)
   if [ -n "${RUN_TIMEOUT:-}" ]; then runner=(timeout "$RUN_TIMEOUT" make); fi
+  local path="${RUN_PATH:-$WORK/bin:/usr/bin:/bin}"
   env -u KUBECONFIG "${envs[@]}" \
     GW_LOG_DIR="$logdir" AAP_LICENSE_FILE="$LICENSE" \
-    PATH="$WORK/bin:/usr/bin:/bin" \
+    PATH="$path" \
     "${runner[@]}" "${COMMON[@]}" "$@" > "$dir/out.log" 2>&1
   echo $?
 }
@@ -286,20 +291,35 @@ if ok "$rc" && ! grep -q "get endpointslices" "$WORK/s10/logs/oc.log" \
 else fail "10 default envoy install runs no bridge or preflight (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10c
-# Switching to envoy must remove the installer-owned bridge slices.
+# Switching to envoy must remove the installer-owned bridge slices. On
+# OpenShift the cleanup uses oc (kubectl is not in the documented OpenShift
+# prerequisites), so the delete must reach oc.log and never kubectl.log.
 rc=$(run_make "$WORK/s10c" -- install-osac)
-if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10c/logs/kubectl.log" 2>/dev/null; then
-  pass "10c envoy install removes stale bridge slices"
-else fail "10c envoy install removes stale bridge slices (rc=$rc)"; fi
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10c/logs/oc.log" 2>/dev/null \
+   && { [ ! -f "$WORK/s10c/logs/kubectl.log" ] || ! grep -q "delete endpointslice" "$WORK/s10c/logs/kubectl.log"; }; then
+  pass "10c envoy install removes stale bridge slices via oc on OpenShift"
+else fail "10c envoy install removes stale bridge slices via oc on OpenShift (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10d
-# Regression: the envoy install path must not invoke oc (the Kind
-# integration-test environment has kubectl and helm but no oc; the CI
-# helm-unit suite caught an oc call here on 2776d7fd).
+# Regression: the envoy install path runs no bridge or GatewayClass
+# preflight (no endpointslice discovery, no gatewayclass lookup, no bridge
+# apply); the CI helm-unit suite caught an oc call here on 2776d7fd. The
+# driver-switch cleanup delete is expected in oc.log (10c).
 rc=$(run_make "$WORK/s10d" -- install-osac)
-if ok "$rc" && ! grep -qE "^get endpointslices|^delete endpointslice" "$WORK/s10d/logs/oc.log" 2>/dev/null; then
-  pass "10d envoy install invokes no oc"
-else fail "10d envoy install invokes no oc (rc=$rc)"; fi
+if ok "$rc" && ! grep -qE "^get endpointslices|^get gatewayclass" "$WORK/s10d/logs/oc.log" 2>/dev/null \
+   && ! grep -q "Bridge EndpointSlices" "$WORK/s10d/out.log"; then
+  pass "10d envoy install runs no bridge or preflight"
+else fail "10d envoy install runs no bridge or preflight (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 10e
+# The Kind CLI environment (kubectl and helm, no oc) must complete the
+# envoy cleanup through kubectl: the Kind platform branch may not grow an
+# oc dependency. PLATFORM/PROFILE are overridden after COMMON so the last
+# assignment wins.
+rc=$(RUN_PATH="$NO_OC_PATH" run_make "$WORK/s10e" -- install-osac PLATFORM=kind PROFILE=dev)
+if ok "$rc" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway fulfillment-internal-api-gateway" "$WORK/s10e/logs/kubectl.log" 2>/dev/null; then
+  pass "10e kind envoy cleanup uses kubectl without oc"
+else fail "10e kind envoy cleanup uses kubectl without oc (rc=$rc)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

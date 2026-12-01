@@ -97,6 +97,7 @@ help:
 	  '  test          Prepare the installation, then run cluster and networking suites' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
 	  '  run           Run selected cluster and networking suites against the prepared installation' \
+	  '  consumer-suites Run OSAC-7924 shared/bmaas/vmaas suites after prepare' \
 	  '' \
 	  'Host CLI (replaces the current login and prints whoami):' \
 	  '  Requires /etc/hosts entries from fulfillment-service/README.md (Running integration tests).' \
@@ -106,6 +107,7 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
+	  '  NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas Select consumer suites' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \

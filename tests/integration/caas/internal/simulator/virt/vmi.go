@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"time"
 
-	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,6 +59,7 @@ func (r *VirtualMachineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if address == "" {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
@@ -73,10 +73,12 @@ func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubev
 		return "", nil
 	}
 
-	var instances osacv1.ComputeInstanceList
+	var instances ComputeInstanceList
+
 	if err := r.APIReader.List(ctx, &instances, client.MatchingLabels{computeInstanceUUID: instanceID}); err != nil {
 		return "", err
 	}
+
 	if len(instances.Items) != 1 {
 		return "", nil
 	}
@@ -86,12 +88,14 @@ func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubev
 		return "", nil
 	}
 
-	var subnets osacv1.SubnetList
+	var subnets SubnetList
+
 	if err := r.APIReader.List(ctx, &subnets, client.InNamespace(networkNamespace), client.MatchingLabels{
 		subnetUUIDLabel: attachments[0].SubnetRef,
 	}); err != nil {
 		return "", err
 	}
+
 	if len(subnets.Items) != 1 {
 		return "", nil
 	}
@@ -100,6 +104,7 @@ func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubev
 	if subnets.Items[0].Status.IPAM != nil && len(subnets.Items[0].Status.IPAM.OverlayIPv4CIDRs) > 0 {
 		cidr = subnets.Items[0].Status.IPAM.OverlayIPv4CIDRs[0]
 	}
+
 	if cidr == "" {
 		return "", nil
 	}
@@ -135,6 +140,7 @@ func (r *VirtualMachineReconciler) ensureVMI(
 		if createErr := r.Client.Create(ctx, created); createErr != nil {
 			return createErr
 		}
+
 		vmi = created
 	case err != nil:
 		return err
@@ -147,6 +153,7 @@ func (r *VirtualMachineReconciler) ensureVMI(
 		IP:   address,
 		IPs:  []string{address},
 	}}
+
 	if next.Status.Conditions == nil {
 		next.Status.Conditions = []kubevirtv1.VirtualMachineInstanceCondition{{
 			Type:   kubevirtv1.VirtualMachineInstanceReady,
@@ -179,8 +186,12 @@ func hostAddress(cidr string, offset uint64) (string, error) {
 	as4 := base.As4()
 	value := uint64(as4[0])<<24 | uint64(as4[1])<<16 | uint64(as4[2])<<8 | uint64(as4[3])
 	value += offset
+
 	next := netip.AddrFrom4([4]byte{
-		byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value),
+		byte((value >> 24) & 0xff),
+		byte((value >> 16) & 0xff),
+		byte((value >> 8) & 0xff),
+		byte(value & 0xff),
 	})
 	if !prefix.Contains(next) {
 		return "", fmt.Errorf("offset %d leaves CIDR %s", offset, cidr)

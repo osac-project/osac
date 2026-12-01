@@ -26,6 +26,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		if executions.ExpectedFabric == "agentless_net" {
 			scenarioID = "bmaas-agentless-lifecycle"
 		}
+
 		fixtures.SkipUnlessScenario(executions, scenarioID)
 		Expect(executions.NetworkingEnabled).To(BeTrue(), "lifecycle success rows require networking enabled")
 
@@ -34,6 +35,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		subnetCIDR := "10.220.1.0/24"
 
 		By("creating tenant networking used by the standalone BMI attachment")
+
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("bmi-vn-%s", suffix), vnCIDR)
 		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 		DeferCleanup(func(cleanupCtx SpecContext) {
@@ -59,6 +61,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		})
 
 		By("creating a standalone BareMetalInstance with fabric attachment and auto ExternalIP")
+
 		bmiCatalog := catalog
 		bmiCatalog.InstanceTypeName = defaultGroup.InstanceTypeName
 		bmi := fixtures.CreateBareMetalInstance(
@@ -72,6 +75,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		Expect(bmi.GetStatus().GetCluster()).To(BeNil(), "standalone BMI must not bind a Cluster")
 
 		By("waiting for hub projection, NetworkAttachment manager jobs, and NETWORK_READY")
+
 		hub := fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
 		Expect(hub.GetUID()).NotTo(BeEmpty())
 
@@ -86,6 +90,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 		if executions.ExpectedFabric == "netris" {
 			fixtures.ExpectNetrisFixtureState(ctx)
 		}
+
 		if executions.ExpectedFabric == "agentless_net" {
 			fixtures.ExpectAgentlessFixtureState()
 		}
@@ -94,8 +99,11 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 
 		By("deleting the BMI and verifying NetworkAttachment teardown")
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
+
 		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "workload"})
+
 		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+
 		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "network_attachment"})
 
 		Expect(fixtures.CleanupOrder(

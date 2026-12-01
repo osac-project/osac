@@ -200,12 +200,15 @@ func WaitNetworkAttachmentForBMI(
 		Eventually(func(g Gomega) {
 			fresh := &osacv1.NetworkAttachment{}
 			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
+
 			ready := metav1.Condition{}
+
 			for _, condition := range fresh.Status.Conditions {
 				if condition.Type == "Ready" {
 					ready = condition
 				}
 			}
+
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue),
 				"NetworkAttachment Ready=%s: %s", ready.Reason, ready.Message)
 			g.Expect(fresh.Status.DHCPLease).NotTo(BeNil(), "physical NetworkAttachment must record a DHCP lease")
@@ -218,13 +221,17 @@ func WaitNetworkAttachmentForBMI(
 			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
 			g.Expect(fresh.Status.Jobs).To(BeEmpty(),
 				"networking-disabled must not launch NetworkAttachment manager jobs")
+
 			ready := false
+
 			for _, condition := range fresh.Status.Conditions {
 				if condition.Type == "Ready" && condition.Reason == "ProvisioningDisabled" {
 					ready = true
 				}
 			}
+
 			g.Expect(ready).To(BeTrue(), "networking-disabled NetworkAttachment must report ProvisioningDisabled")
+
 			attachment = fresh
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 	}
@@ -241,11 +248,13 @@ func WaitBareMetalInstanceNetworkReady(
 	GinkgoHelper()
 
 	instances := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
+
 	var observed *publicv1.BareMetalInstance
 
 	Eventually(func(g Gomega) {
 		response, err := instances.Get(ctx, publicv1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build())
 		g.Expect(err).NotTo(HaveOccurred())
+
 		observed = response.GetObject()
 
 		condition := FindBareMetalInstanceCondition(
@@ -310,6 +319,7 @@ func FindNetworkAttachmentForBMI(
 	bmiID string,
 ) (*osacv1.NetworkAttachment, error) {
 	var resources osacv1.NetworkAttachmentList
+
 	if err := environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace)); err != nil {
 		return nil, err
 	}

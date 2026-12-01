@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/cache/informertest"
@@ -85,7 +86,7 @@ var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecCont
 	for _, add := range []func(*runtime.Scheme) error{
 		corev1.AddToScheme, metal3v1.AddToScheme, assistedv1.AddToScheme, installv1.AddToScheme,
 		hivev1.AddToScheme, capiv1.AddToScheme, agentv1.AddToScheme, hypershiftv1.AddToScheme, routev1.AddToScheme,
-		ovn.AddToScheme,
+		kubevirtv1.AddToScheme, ovn.AddToScheme,
 	} {
 		Expect(add(scheme)).To(Succeed())
 	}
@@ -104,6 +105,8 @@ var _ = DescribeTable("prepares watched kinds before startup", func(ctx SpecCont
 	Expect(err).NotTo(HaveOccurred())
 	Expect(informers.InformersByGVK).To(HaveKey(agentv1.GroupVersion.WithKind("AgentMachineTemplate")))
 	Expect(informers.InformersByGVK).To(HaveKey(routev1.GroupVersion.WithKind("Route")))
+	Expect(informers.InformersByGVK).To(HaveKey(kubevirtv1.SchemeGroupVersion.WithKind("VirtualMachine")))
+	Expect(informers.InformersByGVK).To(HaveKey(kubevirtv1.SchemeGroupVersion.WithKind("VirtualMachineInstance")))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.CUDNObject().GroupVersionKind()))
 	Expect(informers.InformersByGVK).To(HaveKey(ovn.VTEPObject().GroupVersionKind()))
 },

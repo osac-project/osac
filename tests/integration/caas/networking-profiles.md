@@ -59,6 +59,9 @@ Scenario IDs, entrypoint mapping, and blocking gaps are tracked in the
   provider records by the API IDs of the tenant they create and delete.
 - The local CUDN and VTEP APIs and simulator provide the status boundary needed
   by the test. They do not run OVN traffic or prove VTEP dataplane allocation.
+- For VMaaS consumer coverage, the thin virt simulator synthesizes a Running
+  VMI with a tenant address from the Subnet overlay range. It does not provide
+  a KubeVirt control plane or model guest dataplane.
 - The external IP pool seeded during preparation is a prerequisite for tenant
   default networking. Its readiness is not lifecycle evidence.
 

@@ -53,6 +53,7 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		})
 
 		By("creating a ComputeInstance with an overlay attachment")
+
 		instance := fixtures.CreateComputeInstance(
 			ctx,
 			tool,
@@ -61,6 +62,7 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			fixtures.ComputeNetworkAttachment(subnet.GetId(), group.GetId()),
 			true,
 		)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteComputeInstance(cleanupCtx, tool, instance.GetId())
 		})
@@ -69,15 +71,19 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		Expect(hub.GetUID()).NotTo(BeEmpty())
 
 		By("requiring NetworkAttachment creation before VM provisioning")
+
 		attachment := fixtures.WaitNetworkAttachmentForCompute(ctx, environment, executions, pods, instance.GetId())
 		Expect(attachment.Spec.Interface.Type).To(Equal(osacv1.NetworkInterfaceOverlay))
 		Expect(attachment.Status.VMAttachment).NotTo(BeNil())
 
 		By("advancing through address discovery when tenant storage mapping is ready")
+
 		var blockedByStorage bool
+
 		Eventually(func(g Gomega) {
 			fresh := &osacv1.ComputeInstance{}
 			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(hub), fresh)).To(Succeed())
+
 			for _, condition := range fresh.Status.Conditions {
 				if condition.Type == string(osacv1.ComputeInstanceConditionProvisioned) &&
 					condition.Reason == osacv1.ReasonTenantNotReady {
@@ -85,10 +91,12 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 					return
 				}
 			}
+
 			if fresh.Status.IPAddress != "" {
 				blockedByStorage = false
 				return
 			}
+
 			g.Expect(fresh.Status.IPAddress).NotTo(BeEmpty())
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
@@ -104,7 +112,10 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 				},
 				nil,
 			)
-			Fail("blocking: Kind VMaaS NETWORK_READY needs tenant StorageClass mapping for requested tiers (virt stub is ready; not waived)")
+			Fail(
+				"blocking: Kind VMaaS NETWORK_READY needs tenant StorageClass " +
+					"mapping for requested tiers (virt stub is ready; not waived)",
+			)
 		}
 
 		ready := fixtures.WaitComputeInstanceNetworkReady(ctx, tool, instance.GetId())

@@ -33,6 +33,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 		suffix := uuid.NewString()[:8]
 
 		By("creating shared networking for both workloads")
+
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("cross-vn-%s", suffix), "10.240.0.0/16")
 		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 		DeferCleanup(func(cleanupCtx SpecContext) {
@@ -62,7 +63,9 @@ var _ = Describe("Cross-service networking isolation", func() {
 		// one-group batch owned by this spec and release it on cleanup.
 		groups, invErr := fixtures.CreateInventoryGroups(ctx, environment, []string{"cross-" + suffix}, 1)
 		Expect(invErr).NotTo(HaveOccurred())
+
 		owned := groups[0].Inventory
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			Eventually(func() error {
 				return owned.Delete(cleanupCtx, environment)
@@ -84,6 +87,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 		)
 
 		By("creating BMI and ComputeInstance concurrently on the shared Subnet")
+
 		bmi := fixtures.CreateBareMetalInstance(
 			ctx,
 			tool,
@@ -107,6 +111,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 		bmiAttachment := fixtures.WaitNetworkAttachmentForBMI(ctx, environment, executions, pods, bmi.GetId())
 
 		var computeAttachmentName string
+
 		Eventually(func(g Gomega) {
 			found, findErr := fixtures.FindNetworkAttachmentForCompute(ctx, environment, compute.GetId())
 			g.Expect(findErr).NotTo(HaveOccurred())
@@ -119,6 +124,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachmentName))
 
 		By("rejecting parent Subnet delete while child attachments exist")
+
 		_, deleteErr := publicv1.NewSubnetsClient(tool.ExternalView().UserConn()).Delete(
 			ctx,
 			publicv1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build(),

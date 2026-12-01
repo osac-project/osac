@@ -217,24 +217,24 @@ def _derive_profiles(plan: Plan, outcomes: Sequence[TestOutcome], catalog: Catal
     return tuple(results)
 
 
-def _run_list(runtime: Runtime) -> int:
+def _selected_plan(runtime: Runtime, plan_path: Path | None = None) -> Plan:
     selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
     raw = runtime.tree.collect()
     tests: tuple[TestIdentity, ...] = assign_profiles(raw, runtime.catalog, selected_profiles)
-    plan = compute_plan(tests, selectors, selected_profiles)
+    if plan_path is None:
+        return compute_plan(tests, selectors, selected_profiles)
+    return plan_from_names(tests, _plan_names(plan_path), selectors, selected_profiles)
+
+
+def _run_list(runtime: Runtime) -> int:
+    plan = _selected_plan(runtime)
     path = write_plan(plan, runtime.results, runtime.redactor)
     runtime.output.echo(path.read_text().rstrip())
     return 0
 
 
 def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
-    selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
-    raw = runtime.tree.collect()
-    tests = assign_profiles(raw, runtime.catalog, selected_profiles)
-    if plan_path is None:
-        plan = compute_plan(tests, selectors, selected_profiles)
-    else:
-        plan = plan_from_names(tests, _plan_names(plan_path), selectors, selected_profiles)
+    plan = _selected_plan(runtime, plan_path)
     if not plan.tests:
         raise ConfigError(["the execution plan holds no tests"])
 

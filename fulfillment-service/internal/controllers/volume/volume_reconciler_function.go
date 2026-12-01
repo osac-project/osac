@@ -524,6 +524,7 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 		AccessMode:      protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
 		Topology:        topology,
 		ComputeInstance: protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
+		Cluster:         protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
 		DiskImage:       protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
 	}
 }
@@ -535,6 +536,18 @@ func protoComputeInstanceRefToCRD(source *privatev1.ComputeInstanceLocalReferenc
 		return nil
 	}
 	return &osacv1alpha1.ComputeInstanceLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
+	}
+}
+
+// protoClusterRefToCRD converts the proto ClusterLocalReference to the CRD
+// ClusterLocalReference, carrying the reference verbatim.
+func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1.ClusterLocalReference {
+	if source == nil {
+		return nil
+	}
+	return &osacv1alpha1.ClusterLocalReference{
 		ID:   source.GetId(),
 		Name: source.GetName(),
 	}

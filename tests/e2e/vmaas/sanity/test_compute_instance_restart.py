@@ -9,9 +9,8 @@ import pytest
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
-    wait_for_deletion,
-    wait_for_grpc_removal,
     wait_for_new_vmi,
     wait_for_restart,
     wait_for_running,
@@ -39,9 +38,10 @@ def test_compute_instance_restart(
     uuid: str = cli.create_compute_instance(
         name=name, template=vm_template, network_attachments=[default_network_attachment]
     )
-    ci_name: str = wait_for_cr(k8s=k8s_hub_client, uuid=uuid)
+    ci_name: str | None = None
 
     try:
+        ci_name = wait_for_cr(k8s=k8s_hub_client, uuid=uuid)
         wait_for_running(k8s=k8s_hub_client, name=ci_name)
 
         # The VM was created without a project, so its heartbeats must carry no
@@ -168,5 +168,4 @@ def test_compute_instance_restart(
         assert restart_failed in ("", "False")
     finally:
         cli.delete_compute_instance(uuid=uuid)
-        wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
-        wait_for_grpc_removal(grpc=grpc, uuid=uuid)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)

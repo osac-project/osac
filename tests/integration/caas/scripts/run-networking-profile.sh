@@ -6,12 +6,38 @@ module_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_root="$(cd -- "$module_dir/../../.." && pwd)"
 script_path="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
 manifest="$module_dir/networking-profiles.json"
+default_kind_config="$repo_root/osac-installer/kind-config-dev-caas.yaml"
+kind_config_helper="$module_dir/scripts/kind_config_with_extra_mount.py"
 profile="${1:-}"
 password_file=""
+agentless_workspace=""
+agentless_kind_config=""
+agentless_env_dir=""
+agentless_seed_file=""
+agentless_cleanup_failed=0
 
 fail() {
 	printf 'ERROR: %s\n' "$*" >&2
 	exit 2
+}
+
+cleanup_agentless_fixture() {
+	if [[ -n "$agentless_workspace" && -d "$agentless_workspace" ]]; then
+		if ! python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
+			--cleanup-workspace "$agentless_workspace"; then
+			printf 'ERROR: failed to clean up AgentlessNet fixture %s\n' "$agentless_workspace" >&2
+			agentless_cleanup_failed=1
+		fi
+	fi
+	if [[ -n "$agentless_kind_config" ]]; then
+		rm -f -- "$agentless_kind_config"
+	fi
+	if [[ -n "$agentless_env_dir" ]]; then
+		rm -rf -- "$agentless_env_dir"
+	fi
+	if [[ -n "$agentless_seed_file" ]]; then
+		rm -f -- "$agentless_seed_file"
+	fi
 }
 
 run_deployed_profile() {
@@ -30,6 +56,64 @@ run_deployed_profile() {
 	make -C "$module_dir" fixtures "${make_args[@]}"
 }
 
+write_agentless_kind_config() {
+	local host_root="$1"
+	local node_path="$2"
+	agentless_kind_config="$(mktemp)"
+	python3 "$kind_config_helper" "$default_kind_config" "$host_root" "$node_path" "$agentless_kind_config"
+}
+
+prepare_agentless_fixture_env() {
+	local fixture_name="$1"
+	local host_root node_path job_workspace prepared
+	local -n _make_args=$2
+
+	[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
+		fail "profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
+	[[ -f "$kind_config_helper" ]] || fail "Kind config helper is missing: $kind_config_helper"
+
+	host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
+	node_path="/osac-agentless-fixture"
+	job_workspace="/runner/artifacts/osac-awx-runs"
+	write_agentless_kind_config "$host_root" "$node_path"
+
+	# AWX syncs the monorepo root; AgentlessNet fixtures live under osac-aap/.
+	prepared="$(
+		python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
+			--workspace "$host_root" \
+			--job-workspace "$job_workspace" \
+			--project-root-in-job /runner/project/osac-aap \
+			--tenant "osac-7925-${fixture_name}" \
+			--fixture-name "$fixture_name"
+	)"
+	agentless_workspace="$(jq -er '.workspace' <<<"$prepared")"
+	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
+	agentless_seed_file="$(mktemp "${TMPDIR:-/tmp}/osac-7925-agentless-seed.XXXXXX.json")"
+	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
+
+	# Export selected fixture settings into Helm values for network-fulfillment-ig.
+	local key value file_path
+	while IFS= read -r key; do
+		value="$(jq -er --arg key "$key" '.job_environment[$key] // empty' <<<"$prepared")"
+		[[ -n "$value" ]] || continue
+		file_path="$agentless_env_dir/$key"
+		printf '%s' "$value" >"$file_path"
+		chmod 600 "$file_path"
+	done < <(
+		jq -r '.job_environment | keys[]' <<<"$prepared" | grep -E '^(AGENTLESS_NET_|OSAC_AGENTLESS_|ANSIBLE_SSH_EXECUTABLE|PYTHONPATH)$'
+	)
+
+	_make_args+=(
+		"KIND_CONFIG=$agentless_kind_config"
+		"AGENTLESS_ENV_DIR=$agentless_env_dir"
+		"AGENTLESS_FIXTURE_NODE_PATH=$node_path"
+		"AGENTLESS_FAKE_WORKSPACE=$agentless_workspace"
+		"AGENTLESS_FAKE_SWITCH_SEED=$agentless_seed_file"
+	)
+	export AGENTLESS_FAKE_WORKSPACE="$agentless_workspace"
+	export AGENTLESS_FAKE_SWITCH_SEED="$agentless_seed_file"
+}
+
 if [[ "$profile" == "__run-deployed" ]]; then
 	run_deployed_profile "$@"
 	exit 0
@@ -39,6 +123,7 @@ fi
 command -v jq >/dev/null || fail "jq is required to read the checked-in profile matrix"
 command -v kind >/dev/null || fail "kind is required to create an isolated profile cluster"
 [[ -f "$manifest" ]] || fail "profile matrix is missing: $manifest"
+[[ -f "$default_kind_config" ]] || fail "default Kind config is missing: $default_kind_config"
 
 profile_json="$(jq -ce --arg name "$profile" '.profiles[] | select(.name == $name)' "$manifest")" ||
 	fail "unknown profile '$profile'; see $manifest"
@@ -50,8 +135,9 @@ case "$status" in
 		[[ -f "$repo_root/osac-aap/tests/integration/fixtures/netris/kind_fixture.py" ]] ||
 			fail "$profile requires the unmerged OSAC-6194 Netris fixture (PR #2612)"
 		;;
-	blocked-by-6195)
-		fail "$profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
+	runnable-after-6195)
+		[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
+			fail "$profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
 		;;
 	contract-rejected)
 		fail "$profile is expected to be rejected by the documented manager contract; it is not a runnable profile"
@@ -89,6 +175,10 @@ fi
 cleanup_cluster() {
 	local result=$?
 	trap - EXIT INT TERM
+	cleanup_agentless_fixture
+	if (( agentless_cleanup_failed )); then
+		result=1
+	fi
 	if kind get clusters 2>/dev/null | grep -Fqx -- "$cluster_name"; then
 		if ! kind delete cluster --name "$cluster_name"; then
 			printf 'ERROR: failed to remove profile-created Kind cluster %s\n' "$cluster_name" >&2
@@ -116,6 +206,10 @@ make_args=(
 printf 'Running networking profile %s in fresh Kind cluster %s\n' "$profile" "$cluster_name"
 printf 'Services: %s; Fabric Manager: %s; Kubernetes Manager: %s\n' \
 	"$services" "$fabric_manager" "${k8s_manager:-none}"
+
+if [[ "$fixture" == "agentless-net" ]]; then
+	prepare_agentless_fixture_env "job-${run_id}" make_args
+fi
 
 make -C "$module_dir" _prepare-platform _ee-image-build "${make_args[@]}"
 make -C "$module_dir" _ee-image-load "${make_args[@]}"

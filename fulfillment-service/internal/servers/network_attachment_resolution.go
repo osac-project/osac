@@ -25,6 +25,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -507,4 +508,29 @@ func lockRecord[O lifecycleResource](ctx context.Context, objectDao *dao.Generic
 		return zero, translateLifecycleError(err)
 	}
 	return response.GetObject(), nil
+}
+
+func lockRecordIfPresent[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], id string) (O, bool, error) {
+	var zero O
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return zero, false, err
+	}
+	var object O
+	notFound := false
+	err = tx.Savepoint(ctx, func(savepointCtx context.Context) error {
+		object, err = lockRecord(savepointCtx, objectDao, id)
+		if err != nil {
+			notFound = grpcstatus.Code(err) == grpccodes.NotFound
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if notFound {
+			return zero, false, nil
+		}
+		return zero, false, err
+	}
+	return object, true, nil
 }

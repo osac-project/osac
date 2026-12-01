@@ -574,11 +574,16 @@ func TestEmptyJobIDResolution(t *testing.T) {
 		low := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		high := h.aap.addJob("osac-create_subnet-fabric-s1-1", "running")
 		out := h.run("s1", fabricReq(CreateSubnet))
-		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+		if out.Entry.JobID != "" || len(h.aap.launches) != 1 {
 			t.Fatalf("got %+v", out.Entry)
 		}
 		if len(h.aap.cancelled) != 1 || h.aap.cancelled[0] != strconv.Itoa(high) {
 			t.Fatalf("cancelled %v", h.aap.cancelled)
+		}
+		h.aap.finish(strconv.Itoa(high), "canceled", "", "")
+		out = h.run("s1", fabricReq(CreateSubnet))
+		if out.Entry.JobID != strconv.Itoa(low) || len(h.aap.launches) != 1 {
+			t.Fatalf("got %+v after duplicate cancellation", out.Entry)
 		}
 	})
 	t.Run("absent while deleting: Cancelled", func(t *testing.T) {

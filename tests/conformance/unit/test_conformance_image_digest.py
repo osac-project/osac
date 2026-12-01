@@ -303,3 +303,43 @@ def test_unreachable_container_is_empty(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(image, "container_inspect", lambda *_args, **_kwargs: None)
 
     assert image.suite_image_release(Path("/nonexistent.sock"), container_id="id") == ""
+
+
+def test_image_endpoint_failure_falls_back_to_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    _without_release_env(monkeypatch)
+    monkeypatch.setattr(
+        image, "container_inspect", lambda *_args, **_kwargs: {"Config": {"Image": "osac-conformance:0.0.4"}}
+    )
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("image endpoint unavailable")
+
+    monkeypatch.setattr(image, "_get", fail)
+
+    assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.4"
+
+
+def test_image_endpoint_top_level_labels_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    _without_release_env(monkeypatch)
+    monkeypatch.setattr(
+        image,
+        "container_inspect",
+        lambda *_args, **_kwargs: {"Config": {"Image": "ghcr.io/osac-project/osac-conformance@sha256:abc"}},
+    )
+
+    def fake_get(_socket_path: Path, path: str) -> dict[str, object] | None:
+        if "/images/" in path:
+            return {"Labels": {_RELEASE_LABEL: "0.0.5"}}
+        return None
+
+    monkeypatch.setattr(image, "_get", fake_get)
+
+    assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.5"
+
+
+def test_container_without_a_reference_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    _without_release_env(monkeypatch)
+    monkeypatch.setattr(image, "container_inspect", lambda *_args, **_kwargs: {"Config": {}})
+    monkeypatch.setattr(image, "_get", lambda *_args, **_kwargs: None)
+
+    assert image.suite_image_release(_PODMAN_SOCKET, container_id="id") == ""

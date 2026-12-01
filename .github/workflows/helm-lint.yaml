@@ -162,10 +162,12 @@ jobs:
     - name: Set up chart-testing
       uses: helm/chart-testing-action@6ec842c01de15ebb84c8627d2744a0c2f2755c9f  # v2.8.0
 
+    - name: Prepare infrastructure Helm charts
+      uses: ./.github/actions/prepare-helm-infra
+
     - name: Build chart dependencies
       working-directory: osac-installer
       run: |
-        make helm-infra-deps
         make helm-devstack-deps
         helm dependency build charts/osac/
 

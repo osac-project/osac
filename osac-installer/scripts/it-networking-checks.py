@@ -13,7 +13,9 @@ network manager contract §4.2, DECISIONS 3, 8, 16, 18):
      networking disabled status.security_group_icmp stays unset;
   2. the ValidatingAdmissionPolicy and its binding exist and reject a direct
      networking CR create by a non-OSAC user that RBAC allows (kubectl --as),
-     while the same user may still create an ordinary object;
+     while the same user may still create an ordinary object; the VM target
+     annotation is immutable after creation for every identity, including the
+     OSAC controllers (OSAC-8394);
   3. the operator and fulfillment Deployments carry
      OSAC_PROVISIONING_ENABLED / --networking-provisioning-enabled as rendered
      from the profile's global.networking.provisioningEnabled;
@@ -38,6 +40,9 @@ import uuid
 
 STEP_JOB = "create-network-class"
 VAP_MESSAGE = "OSAC manages this resource; change it through the fulfillment API"
+VM_TARGET_ANNOTATION = "osac.openshift.io/vm-cluster"
+VM_TARGET_IMMUTABLE_MESSAGE = "osac.openshift.io/vm-cluster is immutable after creation"
+VM_TARGET_KINDS = ("VirtualNetwork", "Subnet", "SecurityGroup", "NetworkAttachment")
 READER_MARKER = "IT-NETWORK-CLASSES "
 PROVISIONING_FLAG = "--networking-provisioning-enabled"
 PROVISIONING_CHANGED_MESSAGE = "global.networking.provisioningEnabled cannot change after installation"
@@ -490,6 +495,181 @@ def check_admission_policy(c: Checks, ns: str) -> None:
             )
 
 
+def vm_target_fixture(kind: str, name: str, ns: str, target: str | None) -> dict:
+    """A valid, controller-ignored fixture for the TC-R4-02 annotation probes."""
+    specs = {
+        "VirtualNetwork": {"ipv4Cidr": "10.202.0.0/16"},
+        "Subnet": {
+            "virtualNetwork": "vn",
+            "ipv4Cidr": "10.202.1.0/24",
+            "addressPlan": {"overlay": 8, "fabric": 4, "lbVip": 4},
+        },
+        "SecurityGroup": {"virtualNetwork": "vn"},
+        "NetworkAttachment": {
+            "target": {"kind": "ComputeInstance", "id": "ci-it"},
+            "subnet": "subnet-it",
+            "interface": {"type": "overlay"},
+            "securityGroups": ["sg-it"],
+        },
+    }
+    annotations = {"osac.openshift.io/management-state": "unmanaged"}
+    if target is not None:
+        annotations[VM_TARGET_ANNOTATION] = target
+    return {
+        "apiVersion": "osac.openshift.io/v1alpha1",
+        "kind": kind,
+        "metadata": {"name": name, "namespace": ns, "annotations": annotations},
+        "spec": specs[kind],
+    }
+
+
+def vm_target_probes() -> list[dict]:
+    """The TC-R4-02 annotation updates, each applied to a fresh fixture.
+
+    `target` is the annotation value the fixture starts with (None: absent).
+    """
+    return [
+        {
+            "case": "add",
+            "target": None,
+            "denied": True,
+            "patch": {"metadata": {"annotations": {VM_TARGET_ANNOTATION: "vw1"}}},
+        },
+        {
+            "case": "change",
+            "target": "vw1",
+            "denied": True,
+            "patch": {"metadata": {"annotations": {VM_TARGET_ANNOTATION: "vw2"}}},
+        },
+        {
+            "case": "remove",
+            "target": "vw1",
+            "denied": True,
+            "patch": {"metadata": {"annotations": {VM_TARGET_ANNOTATION: None}}},
+        },
+        {
+            "case": "empty",
+            "target": "vw1",
+            "denied": True,
+            "patch": {"metadata": {"annotations": {VM_TARGET_ANNOTATION: ""}}},
+        },
+        {
+            "case": "unrelated",
+            "target": "vw1",
+            "denied": False,
+            "patch": {"metadata": {"annotations": {"osac.openshift.io/immutability-probe": "ok"}}},
+        },
+    ]
+
+
+def operator_service_account(ns: str) -> str:
+    """The deployed operator's ServiceAccount, an identity the policy allows."""
+    try:
+        deployment = kubectl_json("get", "deployment", "osac-operator", "-n", ns)
+        return deployment["spec"]["template"]["spec"]["serviceAccountName"]
+    except (RuntimeError, KeyError):
+        return "osac-operator"
+
+
+def check_vm_target_immutability(c: Checks, ns: str) -> None:
+    c.section("VM target annotation is immutable (OSAC-8394, TC-R4-02)")
+    sa = operator_service_account(ns)
+    operator = f"system:serviceaccount:{ns}:{sa}"
+    c.info(f"using the OSAC controller identity {operator}")
+    for kind in VM_TARGET_KINDS:
+        can_patch = run(
+            ["kubectl", "auth", "can-i", "patch", f"{kind.lower()}s.osac.openshift.io", "-n", ns, "--as", operator],
+            check=False,
+        )
+        if not c.check(
+            f"RBAC lets {operator} patch {kind}, so the policy is what denies the target change",
+            can_patch.stdout.strip() == "yes",
+            can_patch.stdout.strip() or can_patch.stderr.strip(),
+        ):
+            continue
+        for probe in vm_target_probes():
+            name = f"it-vmtarget-{kind.lower()}-{probe['case']}-{uuid.uuid4().hex[:6]}"
+            fixture = vm_target_fixture(kind, name, ns, probe["target"])
+            created = run(
+                ["kubectl", "create", "--as", operator, "-n", ns, "-f", "-"],
+                stdin=json.dumps(fixture),
+                check=False,
+            )
+            if not c.check(
+                f"{kind} {probe['case']}: fixture is created as the OSAC identity",
+                created.returncode == 0,
+                created.stderr.strip() or created.stdout.strip(),
+            ):
+                continue
+            try:
+                patched = run(
+                    [
+                        "kubectl", "patch", kind.lower(), name, "-n", ns,
+                        "--type=merge", "--as", operator, "-p", json.dumps(probe["patch"]),
+                    ],
+                    check=False,
+                )
+                c.info(f"{kind} {probe['case']}: rc={patched.returncode} {patched.stderr.strip()!r}")
+                if probe["denied"]:
+                    c.check(
+                        f"{kind} {probe['case']} of {VM_TARGET_ANNOTATION} is denied",
+                        patched.returncode != 0 and VM_TARGET_IMMUTABLE_MESSAGE in patched.stderr,
+                        patched.stderr.strip() or patched.stdout.strip(),
+                    )
+                else:
+                    c.check(
+                        f"{kind} unrelated annotation update is allowed",
+                        patched.returncode == 0,
+                        patched.stderr.strip() or patched.stdout.strip(),
+                    )
+                    current = kubectl_json("get", kind.lower(), name, "-n", ns)
+                    annotations = current["metadata"].get("annotations") or {}
+                    c.check(
+                        f"{kind} keeps {VM_TARGET_ANNOTATION}={probe['target']!r} after an unrelated update",
+                        annotations.get(VM_TARGET_ANNOTATION) == probe["target"],
+                        short(annotations),
+                    )
+            finally:
+                run(
+                    ["kubectl", "delete", kind.lower(), name, "-n", ns, "--as", operator,
+                     "--ignore-not-found", "--wait=false"],
+                    check=False,
+                )
+        # A cluster admin whose RBAC allows every write still cannot retarget;
+        # either policy validation may deny it first.
+        name = f"it-vmtarget-{kind.lower()}-admin-{uuid.uuid4().hex[:6]}"
+        fixture = vm_target_fixture(kind, name, ns, "vw1")
+        created = run(
+            ["kubectl", "create", "--as", operator, "-n", ns, "-f", "-"],
+            stdin=json.dumps(fixture),
+            check=False,
+        )
+        if c.check(
+            f"{kind} admin probe fixture is created as the OSAC identity",
+            created.returncode == 0,
+            created.stderr.strip() or created.stdout.strip(),
+        ):
+            try:
+                patched = run(
+                    [
+                        "kubectl", "patch", kind.lower(), name, "-n", ns, "--type=merge",
+                        "-p", json.dumps({"metadata": {"annotations": {VM_TARGET_ANNOTATION: "vw2"}}}),
+                    ],
+                    check=False,
+                )
+                c.check(
+                    f"{kind} target change as cluster-admin is denied",
+                    patched.returncode != 0,
+                    patched.stderr.strip() or patched.stdout.strip(),
+                )
+            finally:
+                run(
+                    ["kubectl", "delete", kind.lower(), name, "-n", ns, "--as", operator,
+                     "--ignore-not-found", "--wait=false"],
+                    check=False,
+                )
+
+
 def _container_flag(container: dict) -> list[str]:
     found = []
     for env in container.get("env") or []:
@@ -680,6 +860,7 @@ def main() -> int:
     steps = (
         lambda: check_network_class(c, args.namespace, args.release, values),
         lambda: check_admission_policy(c, args.namespace),
+        lambda: check_vm_target_immutability(c, args.namespace),
         lambda: check_provisioning_flags(c, args.namespace, args.release, values),
         lambda: check_installation_settings_refusal(c, args.namespace),
     )

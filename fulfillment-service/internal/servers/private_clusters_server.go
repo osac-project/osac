@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/bits-and-blooms/bitset"
@@ -33,9 +35,11 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -69,6 +73,7 @@ type PrivateClustersServer struct {
 	externalIPDao             *dao.GenericDAO[*privatev1.ExternalIP]
 	externalIPAttachmentDao   *dao.GenericDAO[*privatev1.ExternalIPAttachment]
 	secretsDao                *dao.GenericDAO[*privatev1.Secret]
+	clustersDao               *dao.GenericDAO[*privatev1.Cluster]
 	addOnOperators            *addOnOperatorResourceResolver
 	generic                   *GenericServer[*privatev1.Cluster]
 	secretStore               vault.SecretStore
@@ -149,6 +154,15 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		return
 	}
 	tenantsDao, err := newGuardDAO[*privatev1.Tenant](b.logger)
+	if err != nil {
+		return
+	}
+
+	// Total visibility is required to detect a caller-supplied identifier that
+	// already exists, even in another tenant or in a deleting state, before the
+	// candidate preparation writes the automatic SecurityGroup and ingress
+	// allocation.
+	clustersDao, err := newGuardDAO[*privatev1.Cluster](b.logger)
 	if err != nil {
 		return
 	}
@@ -325,6 +339,7 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		externalIPDao:             externalIPDao,
 		externalIPAttachmentDao:   externalIPAttachmentDao,
 		secretsDao:                secretsDao,
+		clustersDao:               clustersDao,
 		addOnOperators:            addOnOperators,
 		generic:                   generic,
 		secretStore:               b.secretStore,
@@ -355,6 +370,21 @@ func (s *PrivateClustersServer) Get(ctx context.Context,
 }
 
 func (s *PrivateClustersServer) Create(ctx context.Context, request *privatev1.ClustersCreateRequest) (response *privatev1.ClustersCreateResponse, err error) {
+	// A retried create with a caller-supplied identifier must be refused as a
+	// duplicate before the candidate preparation allocates the automatic
+	// SecurityGroup and guest ingress address. Otherwise a lost response for a
+	// create that used the last ingress address is reported as a networking
+	// failure instead of the duplicate it is.
+	if object := request.GetObject(); object.GetId() != "" {
+		if err = s.rejectExistingClusterID(ctx, object.GetId(), object.GetMetadata().GetName()); err != nil {
+			return
+		}
+	}
+	// The CaaS automatic SecurityGroup and ingress allocation are created in
+	// prepareCreate, before the generic DAO would normally assign an ID. Assign
+	// the server-owned Cluster ID now so all transaction-owned records can use
+	// the same stable owner key.
+	request = prepareClusterCreateRequest(request)
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _ *privatev1.Cluster, candidate *privatev1.Cluster) error {
 		return s.prepareCreate(ctx, candidate)
 	})
@@ -372,6 +402,91 @@ func (s *PrivateClustersServer) Create(ctx context.Context, request *privatev1.C
 		}
 	}
 	return
+}
+
+// rejectExistingClusterID returns the same duplicate error the generic insert
+// would produce, but without running the candidate preparation that writes
+// transaction-owned rows. A dry run never inserts, so it keeps returning the
+// candidate without a duplicate check.
+func (s *PrivateClustersServer) rejectExistingClusterID(ctx context.Context, id, name string) error {
+	if isDryRun(ctx) {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return ConvertDAOErrorToGRPC(err, "create", id)
+	}
+	var conflict error
+	// A missing identifier is the expected case for a normal create. Run the
+	// read in a savepoint so the DAO's not-found report doesn't mark the create
+	// transaction for rollback.
+	err = tx.Savepoint(ctx, func(spCtx context.Context) error {
+		_, getErr := s.clustersDao.Get().SetId(id).Do(spCtx)
+		if getErr == nil {
+			conflict = ConvertDAOErrorToGRPC(&dao.ErrAlreadyExists{
+				Kind: dao.KindNameFor(dao.TableNameFor("Cluster")),
+				ID:   id,
+				Name: name,
+			}, "create", id)
+			return nil
+		}
+		if _, notFound := errors.AsType[*dao.ErrNotFound](getErr); notFound {
+			return nil
+		}
+		return getErr
+	})
+	if err != nil {
+		return ConvertDAOErrorToGRPC(err, "create", id)
+	}
+	return conflict
+}
+
+// rejectExistingClusterName returns the duplicate error the name uniqueness
+// constraint would produce for a retry that carries no identifier. Such a
+// retry gets a fresh identifier from the server, so the identifier check can't
+// recognize it, while the uniqueness scope of names is tenant, project and name.
+func (s *PrivateClustersServer) rejectExistingClusterName(ctx context.Context, cluster *privatev1.Cluster) error {
+	metadata := cluster.GetMetadata()
+	name := metadata.GetName()
+	if isDryRun(ctx) || name == "" {
+		return nil
+	}
+	response, err := s.clustersDao.List().
+		SetFilter(fmt.Sprintf(
+			"this.metadata.name == %q && this.metadata.tenant == %q && this.metadata.project == %q",
+			name, metadata.GetTenant(), metadata.GetProject())).
+		SetLimit(1).
+		Do(ctx)
+	if err != nil {
+		return ConvertDAOErrorToGRPC(err, "create", cluster.GetId())
+	}
+	if len(response.GetItems()) == 0 {
+		return nil
+	}
+	return ConvertDAOErrorToGRPC(&dao.ErrAlreadyExists{
+		Kind: dao.KindNameFor(dao.TableNameFor("Cluster")),
+		ID:   cluster.GetId(),
+		Name: name,
+	}, "create", cluster.GetId())
+}
+
+func prepareClusterCreateRequest(request *privatev1.ClustersCreateRequest) *privatev1.ClustersCreateRequest {
+	request = proto.Clone(request).(*privatev1.ClustersCreateRequest)
+	if request.GetObject() == nil {
+		request.SetObject(&privatev1.Cluster{})
+	}
+	if request.GetObject().GetId() == "" {
+		request.GetObject().SetId(uuid.New())
+	}
+	metadata := request.GetObject().GetMetadata()
+	if metadata == nil {
+		metadata = &privatev1.Metadata{}
+		request.GetObject().SetMetadata(metadata)
+	}
+	if !slices.Contains(metadata.GetFinalizers(), finalizers.Controller) {
+		metadata.SetFinalizers(append(metadata.GetFinalizers(), finalizers.Controller))
+	}
+	return request
 }
 
 // prepareCreate fills the new Cluster before it is stored. It selects either a published
@@ -429,10 +544,9 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		return
 	}
 
-	// Resolve fabric_interface for each node set when the cluster has a
-	// network attachment. The BareMetalInstanceType's network ports are
-	// searched for the first port with role "fabric". This runs before
-	// network attachment validation so a missing fabric port surfaces first.
+	// Resolve fabric_interface after defaulting the attachment. The value is
+	// persisted on create, while attachment-only updates must not re-read or
+	// rewrite the selected hardware interface.
 	if spec.GetNetworkAttachment() != nil {
 		if err = s.resolveFabricInterfaces(ctx, candidate); err != nil {
 			return
@@ -443,6 +557,9 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		return
 	}
 	if err = s.validateClusterNATGatewayReady(ctx, candidate); err != nil {
+		return
+	}
+	if err = s.prepareAutomaticClusterNetworking(ctx, candidate); err != nil {
 		return
 	}
 	nodeSetStatus := make(map[string]*privatev1.ClusterNodeSetStatus, len(spec.GetNodeSets()))
@@ -546,6 +663,14 @@ func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, curre
 	if err := validateClusterNetworkAttachmentImmutability(current, candidate, request.GetUpdateMask()); err != nil {
 		return err
 	}
+	if candidateAddress := candidate.GetSpec().GetIngressAllocatedAddress(); candidateAddress != "" &&
+		candidateAddress != current.GetSpec().GetIngressAllocatedAddress() {
+		return grpcstatus.Error(grpccodes.InvalidArgument,
+			"spec.ingress_allocated_address is assigned by Fulfillment and cannot be changed")
+	}
+	// The address is server-owned and absent from public Cluster specs. Keep
+	// the stored value when an update candidate omits it.
+	candidate.GetSpec().SetIngressAllocatedAddress(current.GetSpec().GetIngressAllocatedAddress())
 	if err := validateClusterTemplateImmutability(current, candidate, request.GetUpdateMask()); err != nil {
 		return err
 	}
@@ -624,6 +749,9 @@ func (s *PrivateClustersServer) validateUpdatedClusterSpec(ctx context.Context, 
 
 func (s *PrivateClustersServer) prepareUpdatedClusterReferences(ctx context.Context,
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask, sizeOnlyNodeSets bool) error {
+	if err := s.validateUpdatedClusterNetworkCIDRs(ctx, candidate, mask); err != nil {
+		return err
+	}
 	// An explicit size-only update keeps the existing hardware type and fabric interface.
 	// Re-resolving here would prevent scaling legacy clusters with tenant-scoped BMITs.
 	if s.updateAffectsNodeSets(mask) && candidate.GetSpec().GetNetworkAttachment() != nil && !sizeOnlyNodeSets {
@@ -641,6 +769,83 @@ func (s *PrivateClustersServer) prepareUpdatedClusterReferences(ctx context.Cont
 		allowShared := ref.GetId() != "" && ref.GetId() == current.GetSpec().GetPullSecretSecret().GetId()
 		if err := s.validatePullSecretSecret(ctx, candidate, allowShared); err != nil {
 			return err
+		}
+	}
+	if (mask == nil || updateIncludesField(mask, "spec.supports_automatic_caas_endpoints") ||
+		updateIncludesField(mask, "spec.network_attachment")) &&
+		candidate.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
+		!current.GetMetadata().HasDeletionTimestamp() {
+		attachment := candidate.GetSpec().GetNetworkAttachment()
+		if attachment != nil && refKey(attachment.GetSubnet()) != "" {
+			subnet, err := resolveNetworkingReference(ctx, s.subnetsDao, candidate.GetMetadata(),
+				attachment.GetSubnet(), "subnet", grpccodes.NotFound, false)
+			if err != nil {
+				return err
+			}
+			virtualNetworkID := refKey(subnet.GetSpec().GetVirtualNetwork())
+			if virtualNetworkID == "" {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"spec.network_attachment.subnet '%s' has no VirtualNetwork", subnet.GetId())
+			}
+			virtualNetwork, err := lockRecord(ctx, s.virtualNetworksDao, virtualNetworkID)
+			if err != nil {
+				return err
+			}
+			if virtualNetwork.GetMetadata().HasDeletionTimestamp() {
+				return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+					"VirtualNetwork '%s' is being deleted", virtualNetworkID)
+			}
+			if s.settings.ProvisioningEnabled && virtualNetwork.GetStatus().GetState() != privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY {
+				return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+					"VirtualNetwork '%s' is not READY", virtualNetworkID)
+			}
+			subnet, err = lockRecord(ctx, s.subnetsDao, subnet.GetId())
+			if err != nil {
+				return err
+			}
+			if err := s.createAutomaticClusterSecurityGroup(ctx, candidate, subnet, virtualNetworkID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *PrivateClustersServer) validateUpdatedClusterNetworkCIDRs(
+	ctx context.Context, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
+) error {
+	if !updateIncludesField(mask, "spec.network.pod_cidr", "spec.network.service_cidr") ||
+		updateIncludesField(mask, "spec.network_attachment.security_groups") {
+		return nil
+	}
+	attachment := candidate.GetSpec().GetNetworkAttachment()
+	if attachment == nil || refKey(attachment.GetSubnet()) == "" {
+		return nil
+	}
+	subnet, err := resolveNetworkingReference(ctx, s.subnetsDao, candidate.GetMetadata(),
+		attachment.GetSubnet(), "subnet", grpccodes.NotFound, false)
+	if err != nil {
+		return err
+	}
+	virtualNetworkID := refKey(subnet.GetSpec().GetVirtualNetwork())
+	virtualNetwork, err := lockRecord(ctx, s.virtualNetworksDao, virtualNetworkID)
+	if err != nil {
+		return err
+	}
+	return rejectClusterCIDROverlap(virtualNetwork, candidate)
+}
+
+func rejectClusterCIDROverlap(virtualNetwork *privatev1.VirtualNetwork, cluster *privatev1.Cluster) error {
+	virtualNetworkCIDR, err := netip.ParsePrefix(virtualNetwork.GetSpec().GetIpv4Cidr())
+	if err != nil {
+		return nil
+	}
+	for _, cidr := range clusterCIDRs(cluster) {
+		clusterCIDR, parseErr := netip.ParsePrefix(cidr)
+		if parseErr == nil && virtualNetworkCIDR.Overlaps(clusterCIDR) {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cluster network CIDR %q overlaps VirtualNetwork '%s' CIDR %q",
+				cidr, virtualNetwork.GetId(), virtualNetworkCIDR.String())
 		}
 	}
 	return nil
@@ -686,9 +891,18 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 	if id == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "identifier is mandatory")
 	}
+	// Cluster updates lock the Cluster before validating and locking the
+	// NetworkAttachment Subnet. Delete follows the same order so a concurrent
+	// security-group update cannot deadlock while it waits for the Cluster row.
 	cluster, err := lockLifecycleResource(ctx, s.generic.dao, id, "Cluster")
 	if err != nil {
 		return
+	}
+	subnetRef := cluster.GetSpec().GetNetworkAttachment().GetSubnet()
+	if subnetID := subnetRef.GetId(); subnetID != "" {
+		if _, _, err = lockRecordIfPresent(ctx, s.subnetsDao, subnetID); err != nil {
+			return nil, err
+		}
 	}
 	if err = s.lifecycle.rejectManualAttachmentDelete(ctx, "Cluster", id, cluster.GetMetadata()); err != nil {
 		return
@@ -1127,8 +1341,35 @@ func (s *PrivateClustersServer) applyDefaultNetworkAttachment(ctx context.Contex
 	spec := cluster.GetSpec()
 	project := cluster.GetMetadata().GetProject()
 	attachment := spec.GetNetworkAttachment()
-	if attachment != nil && refKey(attachment.GetSubnet()) != "" && !clusterSecurityGroupsMissing(attachment) {
-		return nil
+	if attachment != nil && refKey(attachment.GetSubnet()) != "" {
+		// Catalog/template defaults and older clients may supply local names
+		// even when the reference is otherwise complete. Resolve every supplied
+		// name and persist the immutable API IDs so the ClusterOrder projection
+		// can find the corresponding Kubernetes Subnet by its stable label.
+		{
+			resolvedSubnet, resolveErr := resolveNetworkingReference(ctx, s.subnetsDao,
+				cluster.GetMetadata(), attachment.GetSubnet(), "subnet", grpccodes.NotFound, false)
+			if resolveErr != nil {
+				if grpcstatus.Code(resolveErr) == grpccodes.NotFound {
+					return grpcstatus.Errorf(grpccodes.InvalidArgument,
+						"spec.network_attachment: subnet '%s' does not exist", refKey(attachment.GetSubnet()))
+				}
+				return resolveErr
+			}
+			if err := validateResolvedSubnetReady(resolvedSubnet, refKey(attachment.GetSubnet()), " in spec.network_attachment"); err != nil {
+				return err
+			}
+			attachment.SetSubnet(privatev1.SubnetLocalReference_builder{
+				Id: resolvedSubnet.GetId(), Name: resolvedSubnet.GetMetadata().GetName(),
+			}.Build())
+			virtualNetworkID := refKey(resolvedSubnet.GetSpec().GetVirtualNetwork())
+			if err := s.resolveClusterNetworkAttachmentSecurityGroups(ctx, cluster, attachment, virtualNetworkID, false); err != nil {
+				return err
+			}
+		}
+		if !clusterSecurityGroupsMissing(attachment) {
+			return nil
+		}
 	}
 	if attachment == nil {
 		attachment = privatev1.ClusterNetworkAttachment_builder{}.Build()
@@ -1143,8 +1384,16 @@ func (s *PrivateClustersServer) applyDefaultNetworkAttachment(ctx context.Contex
 		if err != nil {
 			return err
 		}
-		attachment.SetSubnet(privatev1.SubnetLocalReference_builder{Id: resolvedSubnet.GetId()}.Build())
+		attachment.SetSubnet(privatev1.SubnetLocalReference_builder{
+			Id: resolvedSubnet.GetId(), Name: resolvedSubnet.GetMetadata().GetName(),
+		}.Build())
 		usedDefaults = true
+	}
+	if resolvedSubnet != nil {
+		if err := s.resolveClusterNetworkAttachmentSecurityGroups(ctx, cluster, attachment,
+			refKey(resolvedSubnet.GetSpec().GetVirtualNetwork()), false); err != nil {
+			return err
+		}
 	}
 
 	if clusterSecurityGroupsMissing(attachment) {
@@ -1163,6 +1412,38 @@ func (s *PrivateClustersServer) applyDefaultNetworkAttachment(ctx context.Contex
 			slog.String("subnet_id", refKey(attachment.GetSubnet())),
 			slog.Any("security_group_ids", attachment.GetSecurityGroups()),
 		)
+	}
+	return nil
+}
+
+// resolveClusterNetworkAttachmentSecurityGroups canonicalizes name-only
+// security-group references after the subnet has been resolved. This is also
+// required on the omitted-subnet defaulting path: the supplied group names
+// remain tenant-scoped API references and must be persisted as immutable IDs.
+func (s *PrivateClustersServer) resolveClusterNetworkAttachmentSecurityGroups(
+	ctx context.Context, cluster *privatev1.Cluster, attachment *privatev1.ClusterNetworkAttachment, virtualNetworkID string,
+	locked bool,
+) error {
+	for i, sgRef := range attachment.GetSecurityGroups() {
+		if sgRef.GetId() != "" {
+			continue
+		}
+		sg, err := resolveNetworkingReference(ctx, s.securityGroupsDao,
+			cluster.GetMetadata(), sgRef, "security group", grpccodes.NotFound, locked)
+		if err != nil {
+			if grpcstatus.Code(err) == grpccodes.NotFound {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"spec.network_attachment.security_groups[%d]: security group '%s' does not exist", i, refKey(sgRef))
+			}
+			return err
+		}
+		if err := validateResolvedSecurityGroup(sg, refKey(sgRef),
+			fmt.Sprintf(" in spec.network_attachment.security_groups[%d]", i), virtualNetworkID); err != nil {
+			return err
+		}
+		attachment.GetSecurityGroups()[i] = privatev1.SecurityGroupLocalReference_builder{
+			Id: sg.GetId(), Name: sg.GetMetadata().GetName(),
+		}.Build()
 	}
 	return nil
 }
@@ -1254,7 +1535,9 @@ func (s *PrivateClustersServer) applyDefaultClusterSecurityGroup(ctx context.Con
 		return err
 	}
 	attachment.SetSecurityGroups([]*privatev1.SecurityGroupLocalReference{
-		privatev1.SecurityGroupLocalReference_builder{Id: securityGroup.GetId()}.Build(),
+		privatev1.SecurityGroupLocalReference_builder{
+			Id: securityGroup.GetId(), Name: securityGroup.GetMetadata().GetName(),
+		}.Build(),
 	})
 	return nil
 }
@@ -1289,7 +1572,6 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 	if att == nil {
 		return nil
 	}
-
 	subnetRef := att.GetSubnet()
 	subnetKey := refKey(subnetRef)
 	if subnetKey == "" {
@@ -1298,7 +1580,7 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 	}
 
 	subnet, err := resolveNetworkingReference(ctx, s.subnetsDao, cluster.GetMetadata(), subnetRef,
-		"subnet", grpccodes.NotFound, true)
+		"subnet", grpccodes.NotFound, false)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
@@ -1306,7 +1588,46 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 		}
 		return err
 	}
+	virtualNetworkID := refKey(subnet.GetSpec().GetVirtualNetwork())
+	if virtualNetworkID == "" {
+		return grpcstatus.Errorf(grpccodes.Internal,
+			"spec.network_attachment: subnet '%s' has no virtual network reference", subnetKey)
+	}
+	// Cluster creation follows the networking parent-before-child lock order:
+	// VirtualNetwork first, then Subnet, then SecurityGroups. The Subnet lock
+	// serializes CaaS ingress allocations before the Cluster itself is stored.
+	virtualNetwork, err := lockRecord(ctx, s.virtualNetworksDao, virtualNetworkID)
+	if err != nil {
+		return err
+	}
+	if virtualNetwork.GetMetadata().HasDeletionTimestamp() {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"VirtualNetwork '%s' is being deleted", virtualNetworkID)
+	}
+	virtualNetworkCIDR, parseErr := netip.ParsePrefix(virtualNetwork.GetSpec().GetIpv4Cidr())
+	if parseErr == nil {
+		for _, cidr := range clusterCIDRs(cluster) {
+			clusterCIDR, cidrErr := netip.ParsePrefix(cidr)
+			if cidrErr == nil && virtualNetworkCIDR.Overlaps(clusterCIDR) {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument,
+					"cluster network CIDR %q overlaps VirtualNetwork '%s' CIDR %q",
+					cidr, virtualNetworkID, virtualNetworkCIDR.String())
+			}
+		}
+	}
+	if cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() && s.settings.ProvisioningEnabled &&
+		virtualNetwork.GetStatus().GetState() != privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"VirtualNetwork '%s' is not READY", virtualNetworkID)
+	}
+	subnet, err = lockRecord(ctx, s.subnetsDao, subnet.GetId())
+	if err != nil {
+		return err
+	}
 	if err := validateResolvedSubnetReady(subnet, subnetKey, " in spec.network_attachment"); err != nil {
+		return err
+	}
+	if err := s.resolveClusterNetworkAttachmentSecurityGroups(ctx, cluster, att, virtualNetworkID, true); err != nil {
 		return err
 	}
 	hubReferences := []networkingHubReference{{
@@ -1314,12 +1635,6 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 		id:           subnet.GetId(),
 		hubID:        subnet.GetStatus().GetHub(),
 	}}
-
-	virtualNetworkID := refKey(subnet.GetSpec().GetVirtualNetwork())
-	if virtualNetworkID == "" {
-		return grpcstatus.Errorf(grpccodes.Internal,
-			"spec.network_attachment: subnet '%s' has no virtual network reference", subnetKey)
-	}
 
 	// Use the subnet's VirtualNetwork as the expected owner for every SecurityGroup.
 	for i, sgRef := range att.GetSecurityGroups() {
@@ -1341,6 +1656,13 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 		if err := validateResolvedSecurityGroup(sg, sgKey,
 			fmt.Sprintf(" in spec.network_attachment.security_groups[%d]", i), virtualNetworkID); err != nil {
 			return err
+		}
+		labels := sg.GetMetadata().GetLabels()
+		if isAutomatic(sg.GetMetadata()) && labels[autoCreatedKindLabel] == "cluster" &&
+			labels[autoCreatedForLabel] != cluster.GetId() {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.network_attachment.security_groups[%d]: automatic SecurityGroup belongs to Cluster '%s'", i,
+				labels[autoCreatedForLabel])
 		}
 		hubReferences = append(hubReferences, networkingHubReference{
 			resourceType: "SecurityGroup",

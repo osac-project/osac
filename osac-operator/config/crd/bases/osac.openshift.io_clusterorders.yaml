@@ -62,6 +62,13 @@ spec:
                 maxItems: 32
                 minItems: 1
                 type: array
+              ingressAllocatedAddress:
+                description: |-
+                  IngressAllocatedAddress is the Fulfillment-assigned guest MetalLB address.
+                  The ClusterOrder controller validates it against the Subnet's recorded
+                  load-balancer VIP range and never allocates or releases it.
+                format: ipv4
+                type: string
               network:
                 description: Network contains cluster networking configuration.
                 properties:
@@ -234,6 +241,10 @@ spec:
                 && self.supportsAutomaticCaaSEndpoints) || (has(self.supportsAutomaticCaaSEndpoints)
                 == has(oldSelf.supportsAutomaticCaaSEndpoints) && (!has(self.supportsAutomaticCaaSEndpoints)
                 || self.supportsAutomaticCaaSEndpoints == oldSelf.supportsAutomaticCaaSEndpoints))
+            - message: ingressAllocatedAddress is immutable after creation
+              rule: has(self.ingressAllocatedAddress) == has(oldSelf.ingressAllocatedAddress)
+                && (!has(self.ingressAllocatedAddress) || self.ingressAllocatedAddress
+                == oldSelf.ingressAllocatedAddress)
           status:
             description: ClusterOrderStatus defines the observed state of ClusterOrder
             properties:
@@ -557,10 +568,6 @@ spec:
                 description: FulfillmentTrustBundleHash is the hash of the last synchronized
                   fulfillment trust bundle.
                 type: string
-              ingressAllocatedAddress:
-                description: IngressAllocatedAddress is the Fabric Manager-reserved
-                  guest ingress address.
-                type: string
               ingressDNSBaseDomain:
                 description: |-
                   IngressDNSBaseDomain records the base domain supplied to the bootstrap
@@ -590,6 +597,14 @@ spec:
                       format: int32
                       minimum: 0
                       type: integer
+                    inputAddress:
+                      description: |-
+                        InputAddress is the launch input this attempt started with, for a task
+                        whose result is valid only for that input: the task stores it before the
+                        launch and it is retained through completion, so a later reconcile cannot
+                        attribute a result to an input that changed while the job was running. It
+                        is empty for tasks that take no such input.
+                      type: string
                     jobID:
                       description: JobID is the AAP job ID; empty until AAP returned
                         it.
@@ -855,11 +870,6 @@ spec:
                   Populated by the BareMetalWorkerReconciler.
                 format: int32
                 type: integer
-              taskInput:
-                description: TaskInput is the persisted input used to release the
-                  Fabric Manager ingress reservation.
-                type: object
-                x-kubernetes-preserve-unknown-fields: true
               upgradeObservation:
                 description: |-
                   UpgradeObservation reports the control-plane component's observed version

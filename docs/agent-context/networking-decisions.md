@@ -300,16 +300,15 @@ as follows:
   allocated, and own DNS publication/removal. The accepted CaaS design assigns
   guest ingress allocation to Fulfillment: it reserves one durable address per
   Cluster from the attached Subnet's LB VIP ranges, then passes the immutable
-  address to the ClusterOrder for validation and guest MetalLB configuration.
-  This is a desired design without an allocator implementation yet. The current
-  code still contains the legacy `reserve_cluster_ingress_ip` and
-  `release_cluster_ingress_ip` Fabric tasks; they are outside the 19-task
-  contract and do not implement the accepted allocator design. The Fabric only
-  carries the guest MetalLB L2 announcement and traffic. The selected
-  ClusterTemplate declares the `supports_automatic_caas_endpoints` capability;
-  Fulfillment stores that resolved capability on the Cluster and projects it to
-  the ClusterOrder, whose controller uses it to select this lifecycle instead
-  of matching template IDs.
+  address to the ClusterOrder (`spec.ingressAllocatedAddress`) for validation
+  and guest MetalLB configuration. The legacy `reserve_cluster_ingress_ip` and
+  `release_cluster_ingress_ip` Fabric tasks are removed; the operator contract
+  is 19 tasks, and allocation lives in Fulfillment rather than a Fabric task.
+  The Fabric only carries the guest MetalLB L2 announcement and traffic. The
+  selected ClusterTemplate declares the `supports_automatic_caas_endpoints`
+  capability; Fulfillment stores that resolved capability on the Cluster and
+  projects it to the ClusterOrder, whose controller uses it to select this
+  lifecycle instead of matching template IDs.
   With provider networking disabled,
   ClusterOrder creates no endpoint jobs, reservations, DNS, or automatic
   ExternalIP resources and reports `ProvisioningDisabled`. Templates that do

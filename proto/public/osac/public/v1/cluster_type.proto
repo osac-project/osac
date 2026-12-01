@@ -191,6 +191,7 @@ message ClusterSpec {
     (google.api.field_behavior) = IMMUTABLE,
     (buf.validate.field).repeated.max_items = 32
   ];
+
 }
 
 // Installation status of one add-on operator.

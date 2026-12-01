@@ -18,14 +18,18 @@ rules:
   - patch
   - update
   - watch
+# The management registry probe runs an image-pull Pod with a per-Cluster
+# pull-secret copy in the ClusterOrder namespace, then deletes both.
 - apiGroups:
   - ""
   resources:
   - secrets
   verbs:
   - create
+  - delete
   - get
   - list
+  - update
   - watch
 # Only read the OpenShift-managed ingress trust bundle (no Secret access).
 # ClusterOrder management Route probes use it independently of ignition trust.
@@ -60,6 +64,8 @@ rules:
   resources:
   - pods
   verbs:
+  - create
+  - delete
   - get
   - list
   - watch

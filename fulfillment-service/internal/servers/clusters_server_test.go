@@ -2571,6 +2571,7 @@ var _ = Describe("Clusters server", func() {
 			})
 
 			It("Rejects create when BMI has no fabric port and network_attachment is set", func() {
+				defaults := seedReadyDefaultNetworkingWithNAT(testTenant)
 				templatesDao, err := dao.NewGenericDAO[*privatev1.ClusterTemplate]().
 					SetLogger(logger).
 					SetTenancyLogic(tenancy).
@@ -2606,10 +2607,10 @@ var _ = Describe("Clusters server", func() {
 							},
 							NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{
-									Id: "tenant-default-subnet-" + testTenant,
+									Id: defaults.subnetID,
 								}.Build(),
 								SecurityGroups: []*publicv1.SecurityGroupLocalReference{
-									publicv1.SecurityGroupLocalReference_builder{Id: "tenant-default-sg-" + testTenant}.Build(),
+									publicv1.SecurityGroupLocalReference_builder{Id: defaults.securityGroupID}.Build(),
 								},
 							}.Build(),
 						}.Build(),

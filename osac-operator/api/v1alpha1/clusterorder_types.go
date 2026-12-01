@@ -20,7 +20,6 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -36,6 +35,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.networkAttachment) == has(oldSelf.networkAttachment) && (!has(self.networkAttachment) || self.networkAttachment == oldSelf.networkAttachment)",message="networkAttachment is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.sshKey) == has(oldSelf.sshKey) && (!has(self.sshKey) || self.sshKey == oldSelf.sshKey)",message="sshKey is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="(!has(oldSelf.supportsAutomaticCaaSEndpoints) && has(self.supportsAutomaticCaaSEndpoints) && self.supportsAutomaticCaaSEndpoints) || (has(self.supportsAutomaticCaaSEndpoints) == has(oldSelf.supportsAutomaticCaaSEndpoints) && (!has(self.supportsAutomaticCaaSEndpoints) || self.supportsAutomaticCaaSEndpoints == oldSelf.supportsAutomaticCaaSEndpoints))",message="supportsAutomaticCaaSEndpoints is immutable except for migration from unset to true"
+// +kubebuilder:validation:XValidation:rule="has(self.ingressAllocatedAddress) == has(oldSelf.ingressAllocatedAddress) && (!has(self.ingressAllocatedAddress) || self.ingressAllocatedAddress == oldSelf.ingressAllocatedAddress)",message="ingressAllocatedAddress is immutable after creation"
 type ClusterOrderSpec struct {
 	// TemplateID is the unique identigier of the cluster template to use when creating this cluster
 	// +kubebuilder:validation:Required
@@ -91,6 +91,12 @@ type ClusterOrderSpec struct {
 	// default subnet and security groups during creation.
 	// +kubebuilder:validation:Optional
 	NetworkAttachment *ClusterNetworkAttachment `json:"networkAttachment,omitempty"`
+	// IngressAllocatedAddress is the Fulfillment-assigned guest MetalLB address.
+	// The ClusterOrder controller validates it against the Subnet's recorded
+	// load-balancer VIP range and never allocates or releases it.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Format=ipv4
+	IngressAllocatedAddress string `json:"ingressAllocatedAddress,omitempty"`
 }
 
 // ClusterNetworkSpec defines networking configuration for a cluster.
@@ -435,19 +441,11 @@ type ClusterOrderStatus struct {
 	// when publication only partially completed.
 	// +kubebuilder:validation:Optional
 	IngressDNSHostedClusterName string `json:"ingressDNSHostedClusterName,omitempty"`
-	// IngressAllocatedAddress is the Fabric Manager-reserved guest ingress address.
-	// +kubebuilder:validation:Optional
-	IngressAllocatedAddress string `json:"ingressAllocatedAddress,omitempty"`
 	// IngressDNSBaseDomain records the base domain supplied to the bootstrap
 	// ingress DNS publication. It is persisted before the first publication so
 	// cleanup can remove records after the HostedCluster and endpoint URLs vanish.
 	// +kubebuilder:validation:Optional
 	IngressDNSBaseDomain string `json:"ingressDNSBaseDomain,omitempty"`
-
-	// TaskInput is the persisted input used to release the Fabric Manager ingress reservation.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:pruning:PreserveUnknownFields
-	TaskInput *runtime.RawExtension `json:"taskInput,omitempty"`
 
 	// Jobs tracks ClusterOrder Fabric Manager and guest endpoint tasks.
 	// +kubebuilder:validation:Optional

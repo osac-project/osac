@@ -209,6 +209,13 @@ message ClusterSpec {
 
   // Whether the selected template supports automatic API and ingress ExternalIPs.
   bool supports_automatic_caas_endpoints = 16 [(cleanapi.field).private = true];
+
+  // Fulfillment-owned guest ingress address, allocated from the attached
+  // Subnet's recorded load-balancer VIP ranges. Server-assigned and immutable.
+  string ingress_allocated_address = 17 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (cleanapi.field).private = true
+  ];
 }
 
 // Installation status of one add-on operator.

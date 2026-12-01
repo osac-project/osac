@@ -155,6 +155,41 @@ func seedAddOnOperatorObject(ctx context.Context, object *privatev1.AddOnOperato
 	Expect(err).ToNot(HaveOccurred())
 }
 
+// seedSingleIngressSubnet creates a READY Subnet on the tenant default
+// VirtualNetwork whose load-balancer VIP range has exactly one eligible guest
+// ingress address, 10.0.20.14: the range's other address, 10.0.20.15, is the
+// Subnet broadcast address.
+func seedSingleIngressSubnet(ctx context.Context, id string) {
+	GinkgoHelper()
+	subnetsDao, err := dao.NewGenericDAO[*privatev1.Subnet]().
+		SetLogger(logger).
+		SetTenancyLogic(tenancy).
+		Build()
+	Expect(err).ToNot(HaveOccurred())
+	_, err = subnetsDao.Create().SetObject(privatev1.Subnet_builder{
+		Id: id,
+		Metadata: privatev1.Metadata_builder{
+			Name:   id,
+			Tenant: testTenant,
+		}.Build(),
+		Spec: privatev1.SubnetSpec_builder{
+			VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: "test-vnet"}.Build(),
+			Ipv4Cidr:       proto.String("10.0.20.0/28"),
+		}.Build(),
+		Status: privatev1.SubnetStatus_builder{
+			State: privatev1.SubnetState_SUBNET_STATE_READY,
+			Hub:   "network-hub-a",
+			Ipam: privatev1.SubnetIPAM_builder{
+				GatewayIpv4:       "10.0.20.1",
+				OverlayIpv4Cidrs:  []string{"10.0.20.0/29"},
+				PhysicalIpv4Cidrs: []string{"10.0.20.8/30"},
+				LbVipIpv4Cidrs:    []string{"10.0.20.14/31"},
+			}.Build(),
+		}.Build(),
+	}.Build()).Do(ctx)
+	Expect(err).ToNot(HaveOccurred())
+}
+
 type clusterCreator interface {
 	Create(context.Context, *privatev1.ClustersCreateRequest) (*privatev1.ClustersCreateResponse, error)
 }
@@ -719,6 +754,12 @@ var _ = Describe("Private clusters server", func() {
 				Status: privatev1.SubnetStatus_builder{
 					State: privatev1.SubnetState_SUBNET_STATE_READY,
 					Hub:   "network-hub-a",
+					Ipam: privatev1.SubnetIPAM_builder{
+						GatewayIpv4:       "10.0.10.1",
+						OverlayIpv4Cidrs:  []string{"10.0.10.0/25"},
+						PhysicalIpv4Cidrs: []string{"10.0.10.128/26"},
+						LbVipIpv4Cidrs:    []string{"10.0.10.192/26"},
+					}.Build(),
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -820,7 +861,10 @@ var _ = Describe("Private clusters server", func() {
 				Expect(node.GetVirtualMachine().GetInstanceType().GetId()).To(Equal("vm-small"))
 				Expect(node.GetVirtualMachine().GetInstanceType().GetShared()).To(BeTrue())
 				Expect(object.GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
-				Expect(object.GetMetadata().GetFinalizers()).NotTo(ContainElement(finalizers.Controller))
+				// Cluster Create installs the controller finalizer so a Cluster
+				// deleted before its first reconcile still gets its automatic
+				// SecurityGroup and ingress freed.
+				Expect(object.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject().GetSpec(), object.GetSpec())).To(BeTrue())
@@ -848,6 +892,25 @@ var _ = Describe("Private clusters server", func() {
 				ips, err = server.externalIPDao.List().SetFilter(filter).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(ips.GetItems()).To(BeEmpty())
+				// The controller finalizer installed at create keeps the Cluster
+				// record until the controller has freed its automatic
+				// SecurityGroup, so its two-endpoint ask still counts here.
+				usage, err = parts.counter.Count(ctx, testTenant)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(usage[""]["network.external_ips"]).To(Equal(int64(2)))
+
+				// Release the finalizer as the controller does after cleanup; the
+				// record archives and its ExternalIP ask stops counting.
+				clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				storedCluster, err := clustersDao.Get().SetId(object.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				storedCluster.GetObject().GetMetadata().SetFinalizers(nil)
+				_, err = clustersDao.Update().SetObject(storedCluster.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				usage, err = parts.counter.Count(ctx, testTenant)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(usage[""]["network.external_ips"]).To(BeZero())
@@ -1446,6 +1509,25 @@ var _ = Describe("Private clusters server", func() {
 			clusterID := response.GetObject().GetId()
 			Expect(response.GetObject().GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
 			Expect(response.GetObject().GetSpec().GetSupportsAutomaticCaasEndpoints()).To(BeTrue())
+			Expect(response.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+
+			second, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{Object: privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-second-%s", uuid.New()[24:32])}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+				}.Build(),
+			}.Build()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(second.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.193"),
+				"guest ingress allocation was reused within the Subnet")
+
+			autoGroups, err := server.securityGroupsDao.List().SetFilter(fmt.Sprintf(
+				"this.metadata.labels['%s'] == '%s' && this.metadata.labels['%s'] == '%s'",
+				autoCreatedForLabel, clusterID, autoCreatedKindLabel, "cluster",
+			)).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(autoGroups.GetItems()).To(HaveLen(1))
+			Expect(autoGroups.GetItems()[0].GetMetadata().GetCreator()).To(Equal(systemCreator))
 
 			eipDao, err := dao.NewGenericDAO[*privatev1.ExternalIP]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1475,6 +1557,303 @@ var _ = Describe("Private clusters server", func() {
 			eipList, err = eipDao.List().SetFilter(filter).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(eipList.GetItems()).To(BeEmpty())
+			_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: second.GetObject().GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		// newCaasClusterRequest builds a create request for a CaaS-capable
+		// template. A non-empty subnetID attaches the Cluster to that Subnet;
+		// otherwise the create uses the tenant default networking.
+		newCaasClusterRequest := func(name, id, subnetID string) *privatev1.ClustersCreateRequest {
+			spec := privatev1.ClusterSpec_builder{
+				Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+			}
+			if subnetID != "" {
+				spec.NetworkAttachment = privatev1.ClusterNetworkAttachment_builder{
+					Subnet: privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
+				}.Build()
+			}
+			return privatev1.ClustersCreateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Id:       id,
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec:     spec.Build(),
+				}.Build(),
+			}.Build()
+		}
+
+		It("allocates distinct guest ingress addresses for concurrent creates", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+
+			// Every concurrent create needs its own transaction, so commit the
+			// spec's fixtures and stop using the suite transaction.
+			Expect(suiteTx.End(ctx)).To(Succeed())
+			suiteTx = nil
+
+			type ingressCreateResult struct {
+				address string
+				err     error
+			}
+			results := make(chan ingressCreateResult, 2)
+			var group sync.WaitGroup
+			for index := range 2 {
+				group.Add(1)
+				go func(index int) {
+					defer group.Done()
+					defer GinkgoRecover()
+					callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					callCtx = auth.ContextWithSubject(callCtx, &auth.Subject{User: "test-user"})
+					tx, txErr := tm.Begin(callCtx)
+					if txErr != nil {
+						results <- ingressCreateResult{err: txErr}
+						return
+					}
+					txOpen := true
+					defer func() {
+						if txOpen {
+							_ = tx.End(context.Background())
+						}
+					}()
+					callCtx = database.TxManagerIntoContext(database.TxIntoContext(callCtx, tx), tm)
+					response, createErr := server.Create(callCtx, newCaasClusterRequest(
+						fmt.Sprintf("concurrent-ingress-%d-%s", index, uuid.New()[24:32]), "", ""))
+					endErr := tx.End(callCtx)
+					txOpen = false
+					if createErr == nil {
+						createErr = endErr
+					}
+					result := ingressCreateResult{err: createErr}
+					if response != nil {
+						result.address = response.GetObject().GetSpec().GetIngressAllocatedAddress()
+					}
+					results <- result
+				}(index)
+			}
+			group.Wait()
+			close(results)
+			var addresses []string
+			for result := range results {
+				Expect(result.err).ToNot(HaveOccurred())
+				addresses = append(addresses, result.address)
+			}
+			Expect(addresses).To(ConsistOf("10.0.10.192", "10.0.10.193"),
+				"concurrent creates shared a guest ingress address")
+		})
+
+		It("rejects a create when the Subnet's guest ingress range is exhausted and persists nothing", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "single-ingress-subnet")
+
+			first, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("exhaustion-first-%s", uuid.New()[24:32]), "", "single-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			failedID := uuid.New()
+			failedName := fmt.Sprintf("exhaustion-second-%s", uuid.New()[24:32])
+			second, err := server.Create(ctx, newCaasClusterRequest(failedName, failedID, "single-ingress-subnet"))
+			Expect(second).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(err.Error()).To(ContainSubstring(
+				"no eligible guest ingress address remains in Subnet 'single-ingress-subnet'"))
+
+			clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := clustersDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.name == %q", failedName)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetItems()).To(BeEmpty())
+
+			groups, err := server.securityGroupsDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, failedID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(groups.GetItems()).To(BeEmpty())
+
+			eips, err := server.externalIPDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, failedID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(eips.GetItems()).To(BeEmpty())
+		})
+
+		It("reuses the committed ingress address when a create with a caller-supplied ID is retried after a lost acknowledgment", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			clusterID := uuid.New()
+			request := newCaasClusterRequest(fmt.Sprintf("lost-ack-%s", uuid.New()[24:32]), clusterID, "")
+
+			first, err := server.Create(ctx, request)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+			Expect(suiteTx.End(ctx)).To(Succeed())
+			suiteTx = nil
+
+			// The caller lost the response and retries the same request. Recovery
+			// depends on a stable caller-supplied ID: Create generates a fresh ID
+			// when the request omits one, so replaying an ID-less request is a new
+			// allocation and cannot be matched to the committed Cluster. With the
+			// same ID, the retry is refused as a duplicate, the committed Cluster
+			// is read back with the same address, and no second address is
+			// consumed.
+			callCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			callCtx = auth.ContextWithSubject(callCtx, &auth.Subject{User: "test-user"})
+
+			retryTx, err := tm.Begin(callCtx)
+			Expect(err).ToNot(HaveOccurred())
+			retryOpen := true
+			DeferCleanup(func() {
+				if retryOpen {
+					_ = retryTx.End(context.Background())
+				}
+			})
+			retryCtx := database.TxManagerIntoContext(database.TxIntoContext(callCtx, retryTx), tm)
+			_, err = server.Create(retryCtx, request)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(retryTx.End(retryCtx)).To(Succeed())
+			retryOpen = false
+
+			readTx, err := tm.Begin(callCtx)
+			Expect(err).ToNot(HaveOccurred())
+			readOpen := true
+			DeferCleanup(func() {
+				if readOpen {
+					_ = readTx.End(context.Background())
+				}
+			})
+			readCtx := database.TxManagerIntoContext(database.TxIntoContext(callCtx, readTx), tm)
+			stored, err := server.Get(readCtx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.192"))
+
+			other, err := server.Create(readCtx, newCaasClusterRequest(
+				fmt.Sprintf("lost-ack-other-%s", uuid.New()[24:32]), "", ""))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(other.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.10.193"))
+			Expect(readTx.End(readCtx)).To(Succeed())
+			readOpen = false
+		})
+
+		It("returns AlreadyExists for a retried create that used the last ingress address", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "retry-last-ingress-subnet")
+			clusterID := uuid.New()
+			name := fmt.Sprintf("last-ingress-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "retry-last-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// The caller lost the response and retries. The Subnet has no ingress
+			// address left, so the retry must be refused as a duplicate before the
+			// candidate preparation allocates an address or a SecurityGroup.
+			retried, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "retry-last-ingress-subnet"))
+			Expect(retried).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(clusterID))
+
+			groups, err := server.securityGroupsDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.labels['%s'] == '%s'", autoCreatedForLabel, clusterID)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(groups.GetItems()).To(HaveLen(1))
+		})
+
+		It("returns AlreadyExists for an ID-less retry that used the last ingress address", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "idless-retry-subnet")
+			name := fmt.Sprintf("idless-retry-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, "", "idless-retry-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// The retry carries no identifier, so the server assigns a fresh one
+			// and the identifier check cannot match it. The tenant, project and
+			// name must report the duplicate instead of the exhausted Subnet.
+			retried, err := server.Create(ctx, newCaasClusterRequest(name, "", "idless-retry-subnet"))
+			Expect(retried).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(name))
+		})
+
+		It("re-checks for a committed duplicate after taking the guest ingress allocation lock", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "lock-recheck-subnet")
+			clusterID := uuid.New()
+			name := fmt.Sprintf("lock-recheck-%s", uuid.New()[24:32])
+
+			first, err := server.Create(ctx, newCaasClusterRequest(name, clusterID, "lock-recheck-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			// Reproduce a retry whose duplicate check ran before the first create
+			// committed: it reaches the locked allocation with the same
+			// caller-supplied ID. The Subnet has no ingress address left, so only
+			// the locked check can report the duplicate instead of exhaustion.
+			candidate := privatev1.Cluster_builder{
+				Id:       clusterID,
+				Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SupportsAutomaticCaasEndpoints: true,
+					NetworkAttachment: privatev1.ClusterNetworkAttachment_builder{
+						Subnet: privatev1.SubnetLocalReference_builder{Id: "lock-recheck-subnet"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()
+			err = server.prepareAutomaticClusterNetworking(ctx, candidate)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists))
+			Expect(err.Error()).To(ContainSubstring(clusterID))
+		})
+
+		It("holds the guest ingress address until the Cluster record is gone, then reuses it", func() {
+			seedExternalIPPool("192.0.2.0/24", 5)
+			seedSingleIngressSubnet(ctx, "release-ingress-subnet")
+
+			first, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("release-first-%s", uuid.New()[24:32]), "", "release-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+			clusterID := first.GetObject().GetId()
+
+			_, err = server.Delete(ctx, privatev1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			// The Cluster record still exists with its finalizer, so its
+			// address stays claimed.
+			blockedName := fmt.Sprintf("release-blocked-%s", uuid.New()[24:32])
+			blocked, err := server.Create(ctx, newCaasClusterRequest(blockedName, "", "release-ingress-subnet"))
+			Expect(blocked).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+
+			// Removing the last finalizer removes the record; only then is the
+			// address free for another Cluster.
+			clustersDao, err := dao.NewGenericDAO[*privatev1.Cluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			stored, err := clustersDao.Get().SetId(clusterID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			stored.GetObject().GetMetadata().SetFinalizers(nil)
+			_, err = clustersDao.Update().SetObject(stored.GetObject()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			reused, err := server.Create(ctx, newCaasClusterRequest(
+				fmt.Sprintf("release-reused-%s", uuid.New()[24:32]), "", "release-ingress-subnet"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reused.GetObject().GetSpec().GetIngressAllocatedAddress()).To(Equal("10.0.20.14"))
+
+			blockedStored, err := clustersDao.List().
+				SetFilter(fmt.Sprintf("this.metadata.name == %q", blockedName)).
+				Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(blockedStored.GetItems()).To(BeEmpty())
 		})
 
 		It("refuses a cluster whose two automatic ExternalIPs exceed the external-IP limit and writes nothing", func() {
@@ -4326,8 +4705,10 @@ var _ = Describe("Private clusters server", func() {
 				Expect(response).ToNot(BeNil())
 				attachment := response.GetObject().GetSpec().GetNetworkAttachment()
 				Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-2"))
+				Expect(attachment.GetSubnet().GetName()).To(Equal("subnet-2"))
 				Expect(attachment.GetSecurityGroups()).To(HaveLen(1))
 				Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-2"))
+				Expect(attachment.GetSecurityGroups()[0].GetName()).To(Equal("sg-2"))
 
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{
 					Id: request.GetObject().GetId(),

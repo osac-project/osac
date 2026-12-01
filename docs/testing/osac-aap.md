@@ -93,9 +93,7 @@ query_dhcp_lease inputs plus the DHCP lease result; both the operator producer
 and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
-SecurityGroup and FabricDomain shapes remain unbound. Cluster ingress
-reservation (`reserve_cluster_ingress_ip`) is bound by shared input and result
-goldens. Cluster ingress release (`release_cluster_ingress_ip`) is unbound.
+SecurityGroup and FabricDomain shapes remain unbound.
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins
@@ -106,10 +104,9 @@ ownership by API ID, and verify release tombstoning. DHCP leases, Linux and
 provider commands, Kind, an AAP server, a live switch, BGP convergence and
 packet delivery are not run.
 
-The `netris_fabric` target runs all 19 current contract Fabric tasks plus two
-legacy CaaS ingress task names. Those ingress tests exercise Netris allocation
-and release only; they do not cover the desired Fulfillment-owned allocator,
-which remains design-only.
+The `netris_fabric` target runs all 19 current contract Fabric tasks. CaaS
+guest ingress allocation is Fulfillment-owned, so the Fabric role has no
+ingress reservation or release task.
 
 ## Network role coverage gate
 

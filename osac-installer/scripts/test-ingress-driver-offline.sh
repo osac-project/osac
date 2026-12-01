@@ -53,14 +53,32 @@ esac
 case "\$1" in
   get)
     if [[ "\$*" == *"endpointslices"* ]]; then
-      # With OC_BRIDGE_STALL=1 the discovery query succeeds but reports no
-      # ready addresses, so the bridge parks in its discovery retry loop
+      # Discovery snapshot: ready <TAB> terminating <TAB> addresses, one
+      # line per endpoint, matching the bridge's single-query jsonpath.
+      # With OC_BRIDGE_STALL=1 the query succeeds but reports no ready
+      # addresses, so the bridge parks in its discovery retry loop
       # (scenario 1b): only a kill from the installer recipe can end it.
-      if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then echo "stub-slice-gateway"; fi
+      # With OC_SWEEP_FAIL=1 the query fails once the bridge has applied
+      # its slices (scenario 11): the post-apply verification must not
+      # report a failed query as a clean sweep.
+      if [ "\${OC_SWEEP_FAIL:-}" = "1" ] && [ -f "\$GW_LOG_DIR/bridge-applied" ]; then
+        echo 'Error from server (Forbidden): stub' >&2; exit 1
+      fi
+      if [[ "\$*" == *"conditions.ready"* ]]; then
+        if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then printf 'true\tfalse\t10.10.10.10\n'; fi
+      else
+        # A name-listing query (stale cleanup, post-apply sweep): return a
+        # name ending in -gateway so the bridge's own-name exclusion filters
+        # it, as a real bridge slice would be.
+        echo "stub-slice-gateway"
+      fi
     fi
     exit 0 ;;
   apply)
     input=\$(cat)
+    if printf '%s' "\$input" | grep -q EndpointSlice; then
+      touch "\$GW_LOG_DIR/bridge-applied"
+    fi
     if [ "\${OC_APPLY_FAIL:-}" = "1" ] && printf '%s' "\$input" | grep -q EndpointSlice; then
       echo "stub: endpointslice apply rejected" >> "\$GW_LOG_DIR/oc.log"
       exit 1
@@ -293,6 +311,15 @@ if ok "$rc" && helm_has "$WORK/s10b" "service.ingress.driver=envoy" \
    && ! grep -q "get endpointslices" "$WORK/s10b/logs/oc.log"; then
   pass "10b values-overlay driver cannot override INGRESS_DRIVER"
 else fail "10b values-overlay driver cannot override INGRESS_DRIVER (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 11
+# A failed post-apply verification query must fail the bridge (and with it
+# the install) instead of reporting an unverified bridge as success.
+rc=$(run_make "$WORK/s11" OC_SWEEP_FAIL=1 -- install-osac INGRESS_DRIVER=gatewayapi)
+if ! ok "$rc" && log_has "$WORK/s11" "the bridge is unverified" \
+   && log_has "$WORK/s11" "the gateway bridge failed"; then
+  pass "11 failed verification query fails the install"
+else fail "11 failed verification query fails the install (rc=$rc)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then

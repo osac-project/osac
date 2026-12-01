@@ -44,19 +44,20 @@ while :; do
   # Service has one slice per family, so an unfiltered query would mix them.
   # IPv6 gateways are not bridged (v1 constraint; the chart's static
   # gatewayAddress path handles both families).
-  gateway_ips=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
+  #
+  # One snapshot for the addresses AND their terminating state: reading them
+  # from two queries races - an endpoint that leaves the slice between the
+  # queries is never seen as terminating, and the guard below would publish
+  # its (possibly dead) address. A terminating endpoint can still report
+  # ready=true; snapshotting it would freeze a dead Pod IP into the bridge
+  # (nothing reconciles the bridge afterwards), so wait until no endpoint is
+  # terminating. Query failure must not be treated as "no endpoints": a
+  # transient error would read as an empty snapshot and the bridge would
+  # publish a dying Pod's address, so retry instead.
+  snapshot=""
+  if ! snapshot=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
     -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
-    -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[?(@.conditions.ready==true)]}{.addresses[*]}{" "}{end}' 2>/dev/null || true)
-  # A terminating endpoint can still report ready=true; snapshotting it
-  # would freeze a dead Pod IP into the bridge (nothing reconciles the
-  # bridge afterwards). Wait until no endpoint is terminating.
-  # Query failure must not be treated as "nothing is terminating": a
-  # transient error would produce an empty string, which the guard below
-  # reads as safe, and the bridge would publish a dying Pod's address.
-  terminating=""
-  if ! terminating=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
-    -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
-    -o jsonpath='{.items[?(@.addressType=="IPv4")].endpoints[*].conditions.terminating}' 2>/dev/null); then
+    -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{"\t"}{.conditions.terminating}{"\t"}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
     if (( SECONDS >= deadline )); then
       echo "ERROR: endpointslice query for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} keeps failing after ${TIMEOUT_SECONDS}s" >&2
       exit 1
@@ -65,7 +66,14 @@ while :; do
     sleep 10
     continue
   fi
-  if [[ -n "${gateway_ips// /}" && "${terminating}" != *"true"* ]]; then
+  gateway_ips=""
+  while IFS=$'\t' read -r ready terminating addresses; do
+    [ -n "${ready}" ] || continue
+    if [[ "${ready}" == "true" && "${terminating}" != "true" && -n "${addresses}" ]]; then
+      gateway_ips+="${addresses} "
+    fi
+  done <<< "${snapshot}"
+  if [[ -n "${gateway_ips// /}" ]]; then
     echo "Gateway ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} Pod IPs: ${gateway_ips}"
     break
   fi
@@ -145,8 +153,16 @@ bridge fulfillment-internal-api internal-api
 # instead of leaving consumers with split traffic.
 sleep 10
 for service in fulfillment-api fulfillment-internal-api; do
-  foreign=$(oc get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
-    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}' 2>/dev/null \
+  # Capture the list and check its exit status: a failed query piped straight
+  # into the count yields 0, and the `|| true` on the count would report a
+  # broken verification as success.
+  slice_list=""
+  if ! slice_list=$(oc get endpointslices -n "${NS}" -l "kubernetes.io/service-name=${service}" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}' 2>/dev/null); then
+    echo "ERROR: could not list EndpointSlices for ${NS}/${service} after the bridge was applied; the bridge is unverified" >&2
+    exit 1
+  fi
+  foreign=$(printf '%s\n' "${slice_list}" \
     | tr ' ' '\n' | { grep -v -- '-gateway$' || true; } | grep -c . || true)
   if [ "${foreign:-0}" -gt 0 ]; then
     echo "ERROR: foreign EndpointSlices remain for ${service} after the bridge was applied" >&2

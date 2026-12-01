@@ -512,16 +512,11 @@ type VolumeSpec_builder struct {
 	// Kubernetes access mode for the volume.
 	AccessMode VolumeAccessMode
 	// Owner of the volume: the workload that owns this volume's lifecycle.
-	// At most one owner field may be set; unset means a standalone volume,
-	// which is created directly, shared by usage references from workloads,
-	// and deleted explicitly by a caller.
-	//
-	// Once set, the owner is immutable: no owner-to-owner moves and no
-	// un-adopting. A standalone volume may adopt an owner exactly once
-	// (unset -> owner) through an update. Ownership confers GC parenthood,
-	// quota and metering attribution, and attach rights; it does not evict
-	// existing usage references. A Volume is never a valid owner of another
-	// volume.
+	// At most one owner field may be set; unset means no workload owns the
+	// volume. The owner is assigned by the system at creation and is
+	// immutable afterward: no owner-to-owner moves and no clearing.
+	// Ownership confers GC parenthood, quota and metering attribution, and
+	// attach rights. A Volume is never a valid owner of another volume.
 
 	// Fields of oneof xxx_hidden_Owner:
 	// ComputeInstance that owns this volume.

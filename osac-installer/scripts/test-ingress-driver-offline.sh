@@ -8,6 +8,8 @@
 #
 # Scenarios:
 #  1  helm failure        -> make install-osac fails
+#  1b helm failure        -> a bridge still in its discovery loop is
+#                            stopped instead of retried to its deadline
 #  2  bridge failure      -> make install-osac fails with the bridge error
 #                            even though helm succeeded
 #  3  --set driver        -> rejected (INGRESS_DRIVER is the only source)
@@ -50,7 +52,12 @@ case "\$1 \$2" in
 esac
 case "\$1" in
   get)
-    if [[ "\$*" == *"endpointslices"* ]]; then echo "stub-slice-gateway"; fi
+    if [[ "\$*" == *"endpointslices"* ]]; then
+      # With OC_BRIDGE_STALL=1 the discovery query succeeds but reports no
+      # ready addresses, so the bridge parks in its discovery retry loop
+      # (scenario 1b): only a kill from the installer recipe can end it.
+      if [ "\${OC_BRIDGE_STALL:-}" != "1" ]; then echo "stub-slice-gateway"; fi
+    fi
     exit 0 ;;
   apply)
     input=\$(cat)
@@ -120,6 +127,9 @@ printf 'service:\n  ingress:\n    driver: gatewayapi\n' > "$WORK/gatewayapi-over
 
 # ------------------------------------------------------------- runner
 # run <scenario-dir> [env VAR=...] [VAR=value...] -- make <args...>
+# RUN_TIMEOUT=<seconds> (env, optional) wraps make in timeout(1) as a
+# backstop so a regression that hangs a scenario fails fast instead of
+# burning the bridge deadline.
 run_make() {
   local dir="$1"; shift
   local -a envs=()
@@ -128,10 +138,12 @@ run_make() {
   mkdir -p "$dir"
   local logdir="$dir/logs"
   mkdir -p "$logdir"
+  local -a runner=(make)
+  if [ -n "${RUN_TIMEOUT:-}" ]; then runner=(timeout "$RUN_TIMEOUT" make); fi
   env -u KUBECONFIG "${envs[@]}" \
     GW_LOG_DIR="$logdir" AAP_LICENSE_FILE="$LICENSE" \
     PATH="$WORK/bin:/usr/bin:/bin" \
-    make "${COMMON[@]}" "$@" > "$dir/out.log" 2>&1
+    "${runner[@]}" "${COMMON[@]}" "$@" > "$dir/out.log" 2>&1
   echo $?
 }
 
@@ -146,6 +158,20 @@ rc=$(run_make "$WORK/s1" HELM_EXIT=1 -- install-osac INGRESS_DRIVER=gatewayapi)
 if ! ok "$rc" && log_has "$WORK/s1" "stub: helm upgrade failed" && helm_has "$WORK/s1" "upgrade --install"; then
   pass "1 helm failure fails the install"
 else fail "1 helm failure fails the install (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 1b
+# Helm failing while the bridge is still discovering must stop the bridge
+# instead of letting its retry loop run to the 1800s deadline (~30 wasted
+# minutes). The stalled stub keeps the bridge in its discovery loop; only
+# the recipe's kill can end the install promptly.
+start=$SECONDS
+rc=$(RUN_TIMEOUT=90 run_make "$WORK/s1b" HELM_EXIT=1 OC_BRIDGE_STALL=1 -- install-osac INGRESS_DRIVER=gatewayapi)
+elapsed=$((SECONDS - start))
+if ! ok "$rc" && [ "$rc" -ne 124 ] \
+   && log_has "$WORK/s1b" "stopping the gateway bridge discovery loop" \
+   && [ "$elapsed" -lt 60 ]; then
+  pass "1b helm failure stops a still-discovering bridge (${elapsed}s)"
+else fail "1b helm failure stops a still-discovering bridge (rc=$rc, ${elapsed}s)"; fi
 
 # ---------------------------------------------------------------- 2
 rc=$(run_make "$WORK/s2" OC_APPLY_FAIL=1 -- install-osac INGRESS_DRIVER=gatewayapi)

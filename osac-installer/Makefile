@@ -1072,6 +1072,14 @@ endif
 		sleep 10; \
 	done; \
 	wait $${helm_pid} || rc=$$?; \
+	# Mirror of the watchdog above: helm failing early must stop the bridge \
+	# instead of letting its discovery loop retry until its own 1800s deadline. \
+	if [ -n "$${bridge_pid}" ] && [ "$${rc}" -ne 0 ]; then \
+		kill $${bridge_pid} 2>/dev/null || true; \
+		echo "ERROR: helm failed; stopping the gateway bridge discovery loop" >&2; \
+		wait $${bridge_pid} 2>/dev/null || true; \
+		bridge_pid=""; \
+	fi; \
 	if [ -n "$${bridge_pid}" ]; then \
 		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
 	fi; \

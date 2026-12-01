@@ -171,6 +171,68 @@
           - name: "{{ aap_prefix }}-networking-operations-ig"
             max_concurrent_jobs: 4
 
+    - name: Mount the AgentlessNet fixture workspace into networking workers
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      vars:
+        agentless_fixture_node_path: "{{ lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') }}"
+        agentless_fixture_job_path: /runner/artifacts/osac-awx-runs
+        networking_group_name: "{{ aap_prefix }}-networking-operations-ig"
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            import sys
+
+            import yaml
+
+            group_name, node_path, job_path = sys.argv[1:4]
+            groups = json.load(sys.stdin)
+            updated = []
+            found = False
+            for group in groups:
+                if group.get("name") != group_name:
+                    updated.append(group)
+                    continue
+                found = True
+                spec = yaml.safe_load(group["pod_spec_override"])
+                container = spec["spec"]["containers"][0]
+                mounts = list(container.get("volumeMounts") or [])
+                mounts.append(
+                    {"name": "agentless-net-fixture", "mountPath": job_path}
+                )
+                container["volumeMounts"] = mounts
+                volumes = list(spec["spec"].get("volumes") or [])
+                volumes.append(
+                    {
+                        "name": "agentless-net-fixture",
+                        "hostPath": {"path": node_path, "type": "Directory"},
+                    }
+                )
+                spec["spec"]["volumes"] = volumes
+                group = dict(group)
+                group["pod_spec_override"] = yaml.safe_dump(spec, sort_keys=False)
+                updated.append(group)
+            if not found:
+                raise SystemExit(f"missing execution group {group_name}")
+            json.dump(updated, sys.stdout)
+          - "{{ networking_group_name }}"
+          - "{{ agentless_fixture_node_path }}"
+          - "{{ agentless_fixture_job_path }}"
+        stdin: "{{ controller_instance_groups | to_json }}"
+      register: agentless_fixture_groups
+      changed_when: false
+
+    - name: Store networking workers with the AgentlessNet fixture mount
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      ansible.builtin.set_fact:
+        controller_instance_groups: "{{ agentless_fixture_groups.stdout | from_json }}"
+
     - name: Select production controller objects
       ansible.builtin.set_fact:
         controller_projects: >-

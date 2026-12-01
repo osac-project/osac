@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -421,6 +422,38 @@ func ExpectTenantNetworkJobs(
 	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
 		ExpectNetrisFixtureState(ctx)
 	}
+
+	if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
+		ExpectAgentlessFixtureState()
+	}
+}
+
+// ExpectAgentlessFixtureState confirms successful AWX jobs mutated the shared fake switch state.
+func ExpectAgentlessFixtureState() {
+	GinkgoHelper()
+
+	workspace := os.Getenv("AGENTLESS_FAKE_WORKSPACE")
+	Expect(workspace).NotTo(BeEmpty(), "the AgentlessNet profile must start its per-run fixture")
+
+	body, err := os.ReadFile(filepath.Join(workspace, "switch.json"))
+	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch state")
+
+	var state struct {
+		Ports      map[string][]int `json:"ports"`
+		Tombstones []any            `json:"tombstones"`
+	}
+
+	Expect(json.Unmarshal(body, &state)).To(Succeed())
+	Expect(state.Ports).NotTo(BeEmpty(), "production AgentlessNet jobs must leave switch port state")
+
+	observed := map[string]int{}
+	for port, vlans := range state.Ports {
+		observed[port] = len(vlans)
+		Expect(vlans).NotTo(BeEmpty(), "switch port %s must record VLAN membership", port)
+	}
+
+	AddReportEntry("AgentlessNet fixture switch ports", observed)
+	AddReportEntry("AgentlessNet fixture workspace", workspace)
 }
 
 // ExpectNetrisFixtureState confirms successful AWX jobs changed the isolated fake controller.

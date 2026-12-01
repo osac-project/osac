@@ -119,7 +119,9 @@
     },
     {
       "name": "bmaas-agentless-net",
-      "status": "blocked-by-6195",
+      "status": "runnable-after-6195",
+      "overlay": "values/networking/bmaas-agentless-net.yaml",
+      "networkingEnabled": true,
       "services": ["bmaas"],
       "fabricManager": "agentless_net",
       "k8sManager": "",

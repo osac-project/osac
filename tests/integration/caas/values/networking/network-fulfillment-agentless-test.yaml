@@ -1,0 +1,9 @@
+# Static AgentlessNet network-fulfillment settings for Kind/AWX profiles.
+# Per-run inventory, state paths and fake-switch controls come from the
+# OSAC-6195 fixture via the profile runner at deployment time.
+aap:
+  instanceGroups:
+    networkFulfillment:
+      enabled: true
+      config: {}
+      secret: {}

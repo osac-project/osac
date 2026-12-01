@@ -13,6 +13,13 @@ path_filters:
   mode: enforce
   file: filters/ci-filters.yml
 
+# Fast track: a member of this organization team may skip every test of one pull request (Actions, Fast track, Run workflow;
+# see .github/CI.md). It is for a change that cannot wait; the reason is written on the `E2E` check. It does not approve the
+# pull request, and a change to `.github/**` or CODEOWNERS (`protected_paths`, the default) is never fast-tracked. Remove this
+# key to turn it off: the form then refuses everybody.
+fast_track:
+  team: ci-duty
+
 jobs:
   e2e-vmaas:
     kind: e2e

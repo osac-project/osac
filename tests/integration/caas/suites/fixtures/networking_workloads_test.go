@@ -23,6 +23,15 @@ var _ = Describe("Networking workload helpers", func() {
 		})
 	})
 
+	Describe("ComputeNetworkAttachment", func() {
+		It("builds a subnet attachment with optional security group", func() {
+			attachment := ComputeNetworkAttachment("subnet-9", "sg-9")
+			Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-9"))
+			Expect(attachment.GetSecurityGroups()).To(HaveLen(1))
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-9"))
+		})
+	})
+
 	Describe("FindBareMetalInstanceCondition", func() {
 		It("returns the matching condition or nil", func() {
 			conditions := []*publicv1.BareMetalInstanceCondition{

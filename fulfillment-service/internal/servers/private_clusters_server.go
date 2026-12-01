@@ -1164,7 +1164,7 @@ func (s *PrivateClustersServer) applyDefaultNetworkAttachment(ctx context.Contex
 		return grpcstatus.Errorf(grpccodes.Internal, "failed to check target tenant")
 	}
 	if len(tenants.GetItems()) == 0 {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument, "tenant '%s' doesn't exist", tenant)
+		return tenantNotFoundError(tenant)
 	}
 
 	spec := cluster.GetSpec()

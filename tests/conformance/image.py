@@ -163,7 +163,7 @@ def suite_image_digest(socket_path: Path | None = None, *, container_id: str | N
 
 def suite_image_release(socket_path: Path | None = None, *, container_id: str | None = None) -> str:
     """The suite image release identity: explicit setting, image label, or image tag."""
-    explicit = os.environ.get(SUITE_IMAGE_RELEASE_ENV, "")
+    explicit = os.environ.get(SUITE_IMAGE_RELEASE_ENV, "").strip()
     if explicit:
         return explicit
     for candidate, data in _inspections(socket_path, container_id):

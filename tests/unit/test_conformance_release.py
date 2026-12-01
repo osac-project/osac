@@ -24,6 +24,10 @@ def _config(release: str = "0.0.1", namespace: str = _NAMESPACE) -> Config:
     return replace(make_config(Path("/config")), osac_release=release, target_namespace=namespace)
 
 
+def _secret(encoded: str, release: str = "osac") -> dict[str, object]:
+    return {"metadata": {"name": f"sh.helm.release.v1.{release}.v1"}, "data": {"release": encoded}}
+
+
 def _release_secret(
     chart: str = "osac", version: str = "0.0.1", *, layers: int = 2, release: str = "osac", include_name: bool = True
 ) -> dict[str, object]:
@@ -33,7 +37,7 @@ def _release_secret(
     encoded = base64.b64encode(gzip.compress(json.dumps(document).encode()))
     if layers == 2:
         encoded = base64.b64encode(encoded)
-    return {"metadata": {"name": f"sh.helm.release.v1.{release}.v1"}, "data": {"release": encoded.decode()}}
+    return _secret(encoded.decode(), release)
 
 
 def _kubectl(
@@ -115,7 +119,7 @@ def test_two_releases_without_a_document_name_use_the_secret_name() -> None:
 
 
 def test_a_secret_without_a_release_payload_is_skipped() -> None:
-    empty = {"metadata": {"name": "sh.helm.release.v1.osac-old.v1"}, "data": {"release": ""}}
+    empty = _secret("", release="osac-old")
 
     assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(empty, _release_secret())) == "0.0.1"
 
@@ -141,30 +145,32 @@ def test_items_that_are_not_a_list_is_a_configuration_error() -> None:
 
 
 def test_malformed_release_is_a_configuration_error() -> None:
-    secret = {"metadata": {"name": "sh.helm.release.v1.osac.v1"}, "data": {"release": "bm90IGpzb24="}}
-
     with pytest.raises(ConfigError) as raised:
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(secret))
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret("bm90IGpzb24=")))
 
-    assert "cannot decode the deployed Helm release" in str(raised.value)
+    assert "1 deployed release payload(s) could not be decoded" in str(raised.value)
 
 
 def test_truncated_release_payload_is_a_configuration_error() -> None:
     document = {"name": "osac", "chart": {"metadata": {"name": "osac", "version": "0.0.1"}}}
     compressed = gzip.compress(json.dumps(document).encode())
     encoded = base64.b64encode(compressed[: len(compressed) // 2]).decode()
-    secret = {"metadata": {"name": "sh.helm.release.v1.osac.v1"}, "data": {"release": encoded}}
 
-    with pytest.raises(ConfigError, match="cannot decode the deployed Helm release"):
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(secret))
+    with pytest.raises(ConfigError, match="could not be decoded"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret(encoded)))
+
+
+def test_undecodable_unrelated_release_does_not_block_the_umbrella_release() -> None:
+    malformed = _secret("bm90IGpzb24=", release="other")
+
+    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(malformed, _release_secret())) == "0.0.1"
 
 
 def test_release_that_is_not_a_mapping_is_a_configuration_error() -> None:
     encoded = base64.b64encode(gzip.compress(b"[1, 2]")).decode()
-    secret = {"metadata": {"name": "sh.helm.release.v1.osac.v1"}, "data": {"release": encoded}}
 
-    with pytest.raises(ConfigError, match="not a mapping"):
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(secret))
+    with pytest.raises(ConfigError, match="could not be decoded"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret(encoded)))
 
 
 def test_matching_releases_pass() -> None:

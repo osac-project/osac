@@ -42,10 +42,12 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
         )
     except Exception as exc:
         raise ConfigError([f"cannot read the OSAC release installed in namespace {namespace!r}: {exc}"]) from None
-    releases = sorted(_umbrella_releases(output, namespace))
+    releases, undecodable = _umbrella_releases(output, namespace)
+    releases = sorted(releases)
     if not releases:
+        detail = f"; {undecodable} deployed release payload(s) could not be decoded" if undecodable else ""
         raise ConfigError(
-            [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}"]
+            [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}{detail}"]
         )
     if len(releases) > 1:
         listed = ", ".join(f"helm release {name!r} (version {version!r})" for version, name in releases)
@@ -80,7 +82,7 @@ def verify_releases(config: Config, suite_image_release: str, *, run_command: Ca
         raise ConfigError(checks)
 
 
-def _umbrella_releases(output: str, namespace: str) -> list[tuple[str, str]]:
+def _umbrella_releases(output: str, namespace: str) -> tuple[list[tuple[str, str]], int]:
     try:
         data = json.loads(output)
     except json.JSONDecodeError as exc:
@@ -89,6 +91,7 @@ def _umbrella_releases(output: str, namespace: str) -> list[tuple[str, str]]:
     if not isinstance(items, list):
         raise ConfigError([f"cannot read the Helm releases in namespace {namespace!r}: no items list"])
     releases: list[tuple[str, str]] = []
+    undecodable = 0
     for item in items:
         secret_data = item.get("data") if isinstance(item, Mapping) else None
         entry = secret_data.get("release") if isinstance(secret_data, Mapping) else None
@@ -96,14 +99,15 @@ def _umbrella_releases(output: str, namespace: str) -> list[tuple[str, str]]:
             continue
         try:
             identity = _release_identity(entry, item)
-        except ValueError as exc:
-            raise ConfigError([f"cannot decode the deployed Helm release in namespace {namespace!r}: {exc}"]) from None
+        except ValueError:
+            undecodable += 1
+            continue
         if identity is None:
             continue
         chart, version, release = identity
         if chart == UMBRELLA_CHART_NAME:
             releases.append((version, release))
-    return releases
+    return releases, undecodable
 
 
 def _release_identity(encoded: str, item: Mapping[str, Any]) -> tuple[str, str, str] | None:

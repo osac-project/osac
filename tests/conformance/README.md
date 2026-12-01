@@ -132,14 +132,13 @@ three places:
 | installed release | the deployed `osac` umbrella Helm chart version in `target.namespace` |
 | suite image release | `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`, else the `org.osac.conformance.release` image label, else the image tag |
 
-When any pair disagrees, `run` prints both values, writes no report, and exits
-2. This catches an image built from `main` running against an older install even
-when `osacRelease` matches the chart: the image tag or label does not. If the
-installed release cannot be determined - the namespace has no deployed `osac`
-Helm release, has more than one, or the kubeconfig cannot list secrets - `run`
-also exits 2 with a diagnostic naming the cause (kubectl's error text when it
-cannot list secrets). `list` does not contact the target and
-performs no release agreement check.
+When any pair disagrees, `list` and `run` print both values and exit 2; `run`
+writes no report and `list` writes no plan. This catches an image built from
+`main` running against an older install even when `osacRelease` matches the
+chart: the image tag or label does not. If the installed release cannot be
+determined - the namespace has no deployed `osac` Helm release, has more than
+one, or the kubeconfig cannot list secrets - both commands exit 2 with a
+diagnostic naming the cause (kubectl's error text when it cannot list secrets).
 
 The image build stamps the label:
 
@@ -156,7 +155,8 @@ podman run --rm -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=0.0.1 ...
 ```
 
 With no container runtime socket, neither the label nor the tag is readable, so
-an in-cluster run must set `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`.
+an in-cluster `list` or `run` must set
+`OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`.
 
 ## Running the image
 

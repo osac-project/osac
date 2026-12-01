@@ -48,9 +48,6 @@ var _ = Describe("Tenant onboarding to hub", func() {
 	})
 
 	It("provisions one reserved system project and reuses it on retry", func(ctx context.Context) {
-		if tool.systemProjectConnection == nil {
-			Skip("requires the installer system project provisioning fixture")
-		}
 		provisioner := privatev1.NewProjectsClient(tool.systemProjectConnection)
 		name := "reserved-" + uuid.New()
 		id := createTenant(ctx, tenantsClient, name)

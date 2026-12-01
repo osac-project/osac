@@ -146,10 +146,10 @@ export const createVmFromCatalog = async (
     await expect(page.getByText('Tenant default', { exact: true })).toBeVisible();
     await expect(page.getByText('Yes', { exact: true })).toBeVisible();
     await expect(
-      page.getByText(`100 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`100 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText(`30 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`30 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(...VmCreatePage.userDataProvided)).toBeVisible();
   });

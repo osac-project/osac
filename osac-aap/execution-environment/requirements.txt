@@ -215,7 +215,7 @@ pbr==7.0.3
     #   python-openstackclient
 pexpect==4.9.0
     # via ansible-runner
-platformdirs==4.9.4
+platformdirs==4.14.9
     # via
     #   openstacksdk
     #   python-ironicclient

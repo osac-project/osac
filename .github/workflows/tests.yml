@@ -195,10 +195,10 @@ jobs:
           install_only: true
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-caas'
-        uses: ./.github/actions/prepare-helm-infra
+        uses: $/.github/actions/prepare-helm-infra
       - name: Prepare devstack Helm charts
         if: inputs.kind == 'it-caas'
-        uses: ./.github/actions/prepare-helm-devstack
+        uses: $/.github/actions/prepare-helm-devstack
       - name: Prepare CaaS integration environment
         if: inputs.kind == 'it-caas'
         env:
@@ -278,7 +278,7 @@ jobs:
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-fulfillment-service'
-        uses: ./.github/actions/prepare-helm-infra
+        uses: $/.github/actions/prepare-helm-infra
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-fulfillment-service'
         env:
@@ -372,7 +372,7 @@ jobs:
 
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-osac-operator'
-        uses: ./.github/actions/prepare-helm-infra
+        uses: $/.github/actions/prepare-helm-infra
 
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-osac-operator'
@@ -458,7 +458,7 @@ jobs:
 
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
-        uses: ./.github/actions/prepare-helm-infra
+        uses: $/.github/actions/prepare-helm-infra
 
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -612,7 +612,7 @@ jobs:
 
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-osac-installer'
-        uses: ./.github/actions/prepare-helm-infra
+        uses: $/.github/actions/prepare-helm-infra
 
       - name: Lint charts
         if: inputs.kind == 'it-osac-installer'
@@ -625,7 +625,7 @@ jobs:
 
       - name: Prepare devstack Helm charts
         if: inputs.kind == 'it-osac-installer'
-        uses: ./.github/actions/prepare-helm-devstack
+        uses: $/.github/actions/prepare-helm-devstack
 
       - name: Validate Helm networking values
         if: inputs.kind == 'it-osac-installer'

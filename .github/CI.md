@@ -99,8 +99,11 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
 `docs/CALLERS.md` ("Fast track"); in short:
 
 - The `E2E` check of the head commit passes, titled `Fast track: skipped by <login>: <reason>`; the suites that run are
-  cancelled; this workflow (`ci.yml`) is stopped and run again, and its `plan` job finds the fast track and runs no leg, so
-  `CI` passes. `pre-commit` and `dependency-review` still run, and so does the Jira check.
+  cancelled. The `CI` check is written as passed too, the same way (`fast_track.ci_check`: the form writes it with its own
+  token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
+  for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
+  check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
+  no leg.)
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
 - The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
   everything while it is on.

@@ -27,7 +27,7 @@ make -C tests/integration/caas consumer-suites NETWORKING_CONSUMER_SUITES=shared
 | `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | Task 4 (implemented; Kind profile run pending) |
 | `vmaas-lifecycle` | vmaas | `vmaas-netris-cudn-evpn`, `all-services-netris-cudn-evpn` | success | K8s+Fabric NetworkAttachment with thin virt stub | Task 5 (implemented; Kind StorageClass mapping may block NETWORK_READY — not waived) |
 | `vmaas-contract-rejection` | vmaas | `vmaas-agentless-cudn-evpn`, `vmaas-no-kubernetes-manager` | reject | installer / NetworkClass contract | Task 5 (implemented) |
-| `cross-service-isolation` | shared | `all-services-netris-cudn-evpn` | success | concurrent BMI + ComputeInstance | Task 6 (pending) |
+| `cross-service-isolation` | shared | `all-services-netris-cudn-evpn` | success | concurrent BMI + ComputeInstance | Task 6 (implemented; Kind profile run pending) |
 
 ## Boundaries
 

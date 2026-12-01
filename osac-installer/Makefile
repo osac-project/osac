@@ -249,17 +249,6 @@ endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
 endif
-# The same setting can arrive through the instance values files (or -f
-# overlays in INSTANCE_VALUES_EXTRA), which the findstring above never
-# sees. Grep every values file for a non-empty gatewayAddress key: the
-# chart's static slices and the installer bridge use identical slice
-# names, so a release that later clears the value makes Helm delete the
-# slices the bridge applied. An empty value ("") stays allowed.
-GATEWAYADDR_VALUES_FILES := $(INSTANCE_VALUES) $(filter-out -f,$(INSTANCE_VALUES_EXTRA))
-GATEWAYADDR_VALUES_HIT := $(shell grep -lE '^[[:space:]]*gatewayAddress:[[:space:]]*[^[:space:]#"'\'']' $(GATEWAYADDR_VALUES_FILES) 2>/dev/null)
-ifneq (,$(GATEWAYADDR_VALUES_HIT))
-$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
-endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
 endif
@@ -440,6 +429,33 @@ override INFRA_VALUES_EXTRA := $(value INFRA_VALUES_EXTRA)
 export INFRA_VALUES_EXTRA
 override INSTANCE_VALUES_EXTRA := $(value INSTANCE_VALUES_EXTRA)
 export INSTANCE_VALUES_EXTRA
+
+# A static gatewayAddress can also arrive through the instance values files
+# (or -f overlays in INSTANCE_VALUES_EXTRA), which the EXTRA_HELM_ARGS
+# findstring above never sees. The check runs here, after the profile
+# selection and the freeze above, so it sees the same effective file list
+# the install recipes pass to Helm; the chart's static slices and the
+# installer bridge use identical slice names, so a release that later
+# clears the value makes Helm delete the slices the bridge applied. An
+# empty value ("") stays allowed.
+#
+# The list is never interpolated into the shell command: scripts/
+# check-gateway-address.sh reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
+# from the exported environment, so a file name stays data even when it
+# carries shell metacharacters. A failed check run must fail the install
+# rather than read as "no gatewayAddress anywhere", so the sentinel turns
+# a nonzero script exit into an error too.
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+export INSTANCE_VALUES
+GATEWAYADDR_VALUES_RAW := $(shell scripts/check-gateway-address.sh || echo GATEWAYADDR_CHECK_FAILED)
+ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
+$(error the gatewayAddress values check could not run; inspect scripts/check-gateway-address.sh and the values files manually)
+endif
+GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
+ifneq (,$(GATEWAYADDR_VALUES_HIT))
+$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+endif
 
 # Kind cluster create/delete routing. dev-full needs a rootful runtime (KubeVirt
 # chowns /dev/kvm), so it goes through the cross-platform wrapper. Apple Silicon

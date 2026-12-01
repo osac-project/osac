@@ -212,10 +212,15 @@ run_make() {
   local -a runner=(make)
   if [ -n "${RUN_TIMEOUT:-}" ]; then runner=(timeout "$RUN_TIMEOUT" make); fi
   local path="${RUN_PATH:-$WORK/bin:/usr/bin:/bin}"
-  env -u KUBECONFIG "${envs[@]}" \
-    GW_LOG_DIR="$logdir" AAP_LICENSE_FILE="$LICENSE" \
-    PATH="$path" \
-    "${runner[@]}" "${COMMON[@]}" "$@" > "$dir/out.log" 2>&1
+  # RUN_CWD runs make from a different tree (scenario 14d copies the
+  # installer to inject a profile-selected values file).
+  (
+    cd "${RUN_CWD:-.}" || exit 1
+    env -u KUBECONFIG "${envs[@]}" \
+      GW_LOG_DIR="$logdir" AAP_LICENSE_FILE="$LICENSE" \
+      PATH="$path" \
+      "${runner[@]}" "${COMMON[@]}" "$@"
+  ) > "$dir/out.log" 2>&1
   echo $?
 }
 
@@ -571,16 +576,50 @@ else fail "13b multiword INGRESS_DRIVER rejected (rc=$rc)"; fi
 # be rejected exactly like the EXTRA_HELM_ARGS spelling: the chart's static
 # slices and the installer bridge use identical slice names, and a release
 # that later clears the value deletes the slices the bridge applied.
+# The overlays are passed as make command-line variables: the guard runs
+# after the values-list freeze, and an environment-spelled variable is
+# reset by the Makefile's own profile selection before it gets there.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: 192.0.2.99\n' > "$WORK/gwaddr-overlay.yaml"
-rc=$(run_make "$WORK/s14a" INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-overlay.yaml" -- install-osac INGRESS_DRIVER=gatewayapi)
+rc=$(run_make "$WORK/s14a" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-overlay.yaml")
 if ! ok "$rc" && log_has "$WORK/s14a" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
    && log_has "$WORK/s14a" "gwaddr-overlay.yaml"; then
   pass "14a values-file gatewayAddress rejected with the offending file"
 else fail "14a values-file gatewayAddress rejected with the offending file (rc=$rc)"; fi
 
+# A quoted non-empty address counts as set too; only "" / '' / null / ~
+# mean unset.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-quoted-overlay.yaml"
+rc=$(run_make "$WORK/s14c" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-quoted-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14c" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14c" "gwaddr-quoted-overlay.yaml"; then
+  pass "14c quoted values-file gatewayAddress rejected"
+else fail "14c quoted values-file gatewayAddress rejected (rc=$rc)"; fi
+
+# The profile-selected values file is checked too, not just caller
+# overlays: run the gate from a copied tree whose vmaas-ci profile file
+# (selected by the standard PLATFORM/PROFILE pair, not passed by the
+# caller) sets a static gatewayAddress.
+cp -a "$ROOT" "$WORK/tree"
+sed -i '/^service:/a\  ingress:\n    gatewayapi:\n      gatewayAddress: 192.0.2.99' "$WORK/tree/values/vmaas-ci/instance.yaml"
+rc=$(RUN_CWD="$WORK/tree" run_make "$WORK/s14d" -- install-osac INGRESS_DRIVER=gatewayapi)
+if ! ok "$rc" && log_has "$WORK/s14d" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14d" "vmaas-ci/instance.yaml"; then
+  pass "14d profile-selected values file gatewayAddress rejected"
+else fail "14d profile-selected values file gatewayAddress rejected (rc=$rc)"; fi
+
+# A file name carrying shell metacharacters stays data: the values lists
+# reach the check through the environment, never the command line, so the
+# embedded touch must not execute and the gate must stay quiet.
+pwn="$WORK/gwaddr-pwned-marker"
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr; touch $pwn.yaml"
+rc=$(run_make "$WORK/s14e" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr; touch $pwn.yaml")
+if ok "$rc" && [ ! -e "$pwn.yaml" ] && ! log_has "$WORK/s14e" "cannot be combined"; then
+  pass "14e metacharacters in a values file name stay data"
+else fail "14e metacharacters in a values file name stay data (rc=$rc, marker=$([ -e "$pwn.yaml" ] && echo present || echo absent))"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
-rc=$(run_make "$WORK/s14b" INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml" -- install-osac INGRESS_DRIVER=gatewayapi)
+rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")
 if ok "$rc"; then
   pass "14b empty values-file gatewayAddress allowed"
 else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi

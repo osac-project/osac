@@ -157,13 +157,16 @@ message VolumeSpec {
   }
 
   // Disk image the volume is provisioned from, for image-backed boot disks.
-  // Absent for blank disks. Visible only through the private API.
+  // Absent for blank disks. Visible only through the private API. The
+  // reference is resolved to its canonical form at creation: a name-only
+  // reference selects the image by name within the volume's scope, an
+  // identifier selects it directly.
   DiskImageReference disk_image = 8 [
     (cleanapi.field).private = true,
     (buf.validate.field).cel = {
-      id: "volume_disk_image_id"
-      message: "disk_image must have a non-empty id when set"
-      expression: "this.id != ''"
+      id: "volume_disk_image_selector"
+      message: "disk_image must have an id or a name when set"
+      expression: "this.id != '' || this.name != ''"
     }
   ];
 

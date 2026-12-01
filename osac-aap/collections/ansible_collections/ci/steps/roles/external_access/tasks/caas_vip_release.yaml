@@ -19,6 +19,11 @@
     kind: HostedCluster
     namespace: "{{ external_access_namespace }}"
     name: "{{ external_access_name }}"
+    # HostedClusters live on the remote (outer) cluster; the hub does not
+    # carry the CRD, so without this override the read reports
+    # api_found=false, the verified-teardown assert can never pass, and
+    # every CaaS deprovision retry fails forever holding the VIP claim.
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
   register: external_access_release_hosted_cluster
   no_log: true
 

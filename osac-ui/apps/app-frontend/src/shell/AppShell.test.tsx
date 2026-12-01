@@ -1,7 +1,9 @@
+import { create } from '@bufbuild/protobuf';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ServiceTier } from '@osac/types';
+import { AddOnOperatorSchema } from '@osac/types/private';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -23,6 +25,9 @@ const renderAppShell = (
   renderWithProviders(<AppShell logout={vi.fn().mockResolvedValue(undefined)} />, {
     apiFixtures: {
       enabledServices,
+      privateAddOnOperators: [
+        create(AddOnOperatorSchema, { id: 'alpha', title: 'Operator alpha' }),
+      ],
       privateInstanceTypes: [],
       privateBaremetalInstanceTypes: [],
     },
@@ -31,6 +36,28 @@ const renderAppShell = (
   });
 
 describe('AppShell', () => {
+  it('routes provider admins to operator inventory and detail', async () => {
+    renderAppShell('/admin/infrastructure/add-on-operators');
+    expect(await screen.findByRole('heading', { name: 'Add-on operators' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Operator alpha' })).toBeInTheDocument();
+  });
+
+  it.each(['tenant-admin', 'tenant-user'] as const)(
+    'shows an unauthorized operator page for %s',
+    async (role) => {
+      renderAppShell('/admin/infrastructure/add-on-operators/alpha', role);
+      expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Operator alpha' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('shows an unauthorized operator inventory to tenant admins', async () => {
+    renderAppShell('/admin/infrastructure/add-on-operators', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Operator alpha' })).not.toBeInTheDocument();
+  });
+
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');
 

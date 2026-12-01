@@ -15,9 +15,14 @@ specific language governing permissions and limitations under the License.
 Second copy of the frontend certificate, issued directly into the gateway
 namespace. A Gateway in openshift-ingress needs the cert Secret in that
 namespace; name reuse alone is not enough. Requires a ClusterIssuer so the
-issuer is reachable cross-namespace.
+issuer is reachable cross-namespace; an Issuer is only resolvable in the
+Certificate's own namespace, so reject it here rather than letting the
+gateway listeners fail TLS after install.
 */}}
 {{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- if and (ne .Values.certs.issuerRef.kind "ClusterIssuer") (ne .Values.ingress.gatewayapi.gatewayNamespace .Release.Namespace) }}
+{{- fail "ingress.driver=gatewayapi requires certs.issuerRef.kind=ClusterIssuer when ingress.gatewayapi.gatewayNamespace differs from the release namespace: the frontend Certificate is issued in the gateway namespace, and cert-manager resolves an Issuer only in the Certificate's namespace" }}
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

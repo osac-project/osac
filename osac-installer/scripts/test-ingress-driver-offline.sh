@@ -341,6 +341,53 @@ if ! ok "$rc" && log_has "$WORK/s11" "the bridge is unverified" \
   pass "11 failed verification query fails the install"
 else fail "11 failed verification query fails the install (rc=$rc)"; fi
 
+# ---------------------------------------------------------------- 12
+# The Service Mesh exclusion check in the GatewayClass wait hook: only the
+# Subscription package name (spec.name) may trigger it, and a failed query
+# must not read as a clean list.
+HOOK="charts/osac-infra/files/hooks/wait-cio-gatewayclass.sh"
+hook_run() { # <dir> <spec-name-lines | "fail">
+  local dir="$1"; mkdir -p "$dir"
+  cat > "$dir/oc" <<'HOOKSTUB'
+#!/bin/bash
+case "$1 $2" in
+  "get subscription")
+    if [ "${HOOK_SUBS:-}" = "fail" ]; then
+      echo 'Error from server (Forbidden): stub' >&2; exit 1
+    fi
+    printf '%s\n' "${HOOK_SUBS:-}"
+    exit 0 ;;
+  "get gatewayclass")
+    echo 'Accepted=True ControllerInstalled=True '
+    exit 0 ;;
+esac
+echo "UNEXPECTED oc call: $*" >&2; exit 99
+HOOKSTUB
+  chmod +x "$dir/oc"
+  env GATEWAYCLASS_NAME=gw-stub TIMEOUT_SECONDS=30 HOOK_SUBS="$2" \
+    PATH="$dir:/usr/bin:/bin" bash "$HOOK" > "$dir/out.log" 2>&1
+  echo $?
+}
+
+rc=$(hook_run "$WORK/s12a" "local-gateway-operator
+servicemesh-operator")
+if [ "$rc" -ne 0 ] && grep -q "a Service Mesh Subscription exists" "$WORK/s12a/out.log"; then
+  pass "12a Service Mesh package in spec.name fails the hook"
+else fail "12a Service Mesh package in spec.name fails the hook (rc=$rc)"; fi
+
+# A Subscription whose object name looks like Service Mesh but whose
+# package (spec.name) is unrelated must not trip the check.
+rc=$(hook_run "$WORK/s12b" "local-storage-operator")
+if [ "$rc" -eq 0 ] && grep -q "Accepted and its controller is installed" "$WORK/s12b/out.log"; then
+  pass "12b unrelated package with a Service Mesh-looking object name passes"
+else fail "12b unrelated package with a Service Mesh-looking object name passes (rc=$rc)"; fi
+
+rc=$(hook_run "$WORK/s12c" "fail")
+if [ "$rc" -ne 0 ] && grep -q "could not list Subscriptions" "$WORK/s12c/out.log" \
+   && grep -q "Forbidden" "$WORK/s12c/out.log"; then
+  pass "12c failed Subscription query fails the hook with the error"
+else fail "12c failed Subscription query fails the hook with the error (rc=$rc)"; fi
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "ALL SCENARIOS PASSED"

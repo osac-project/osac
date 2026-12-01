@@ -87,7 +87,9 @@ spec:
                 - message: accessMode is immutable
                   rule: self == oldSelf
               baremetalInstance:
-                description: BareMetalInstance that owns this volume. See ComputeInstance.
+                description: |-
+                  BareMetalInstance that owns this volume. See the computeInstance
+                  field for owner semantics.
                 properties:
                   id:
                     description: ID is the BareMetalInstance API identifier.
@@ -100,7 +102,9 @@ spec:
                 - id
                 type: object
               cluster:
-                description: Cluster that owns this volume. See ComputeInstance.
+                description: |-
+                  Cluster that owns this volume. See the computeInstance field for
+                  owner semantics.
                 properties:
                   id:
                     description: ID is the Cluster API identifier.
@@ -171,32 +175,6 @@ spec:
                 x-kubernetes-validations:
                 - message: storageTier is immutable
                   rule: self == oldSelf
-              target:
-                description: |-
-                  Target records where an owned volume's storage is provisioned.
-                  Immutable after creation.
-                properties:
-                  dataVolumeName:
-                    description: |-
-                      DataVolumeName is the deterministic name of the provisioned storage
-                      object that the owning workload references.
-                    minLength: 1
-                    type: string
-                  diskKey:
-                    description: DiskKey is the disk key on the owning workload ("boot",
-                      "disk-1", ...).
-                    minLength: 1
-                    type: string
-                  namespace:
-                    description: Namespace is the namespace where the provisioned
-                      storage is created.
-                    minLength: 1
-                    type: string
-                required:
-                - dataVolumeName
-                - diskKey
-                - namespace
-                type: object
               topology:
                 description: |-
                   Topology carries CSI-style placement constraints for this volume.
@@ -240,9 +218,6 @@ spec:
             - message: diskImage is immutable
               rule: has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage)
                 || self.diskImage == oldSelf.diskImage)
-            - message: target is immutable
-              rule: has(self.target) == has(oldSelf.target) && (!has(self.target)
-                || self.target == oldSelf.target)
           status:
             description: VolumeStatus defines the observed state of Volume.
             properties:

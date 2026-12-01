@@ -261,9 +261,6 @@ var _ = Describe("buildSpec", func() {
 			Project: "project-1",
 			Shared:  true,
 		}))
-		// The CR target is resolved from the owner's placement, not mapped
-		// from the record.
-		Expect(spec.Target).To(BeNil())
 	})
 
 	It("leaves the disk image nil for blank additional disks", func() {
@@ -284,7 +281,6 @@ var _ = Describe("buildSpec", func() {
 
 		Expect(spec.DiskImage).To(BeNil())
 		Expect(spec.ComputeInstance).NotTo(BeNil())
-		Expect(spec.Target).To(BeNil())
 	})
 
 	It("leaves owner, disk image and target nil for ownerless volumes", func() {
@@ -305,7 +301,6 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.Cluster).To(BeNil())
 		Expect(spec.BareMetalInstance).To(BeNil())
 		Expect(spec.DiskImage).To(BeNil())
-		Expect(spec.Target).To(BeNil())
 	})
 })
 
@@ -609,147 +604,6 @@ var _ = Describe("update", func() {
 			HaveKeyWithValue(annotations.Tenant, "tenant-1"))
 		Expect(created.Items[0].GetAnnotations()).To(
 			HaveKeyWithValue(annotations.Project, "project-1"))
-	})
-
-	It("stamps the resolved placement on the hub Volume it creates", func() {
-		ctx := context.Background()
-		ctrl := gomock.NewController(GinkgoT())
-		DeferCleanup(ctrl.Finish)
-
-		scheme := runtime.NewScheme()
-		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
-		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&osacv1alpha1.Volume{}).Build()
-		hubs := controllers.NewMockHubCache(ctrl)
-		hubs.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{Namespace: "test-ns", Client: hubClient}, nil)
-
-		parent := privatev1.ComputeInstance_builder{
-			Id: "parent-1",
-			Metadata: privatev1.Metadata_builder{
-				Tenant:  "tenant-1",
-				Project: "project-1",
-			}.Build(),
-			Status: privatev1.ComputeInstanceStatus_builder{
-				VolumePlacements: []*privatev1.ComputeInstanceVolumePlacement{
-					privatev1.ComputeInstanceVolumePlacement_builder{
-						DiskKey:        "boot",
-						Namespace:      "vm-ns",
-						DataVolumeName: "parent-1-root-disk",
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		client := &inventoryParentClient{parent: parent}
-
-		volume := privatev1.Volume_builder{
-			Metadata: privatev1.Metadata_builder{
-				Tenant:     "tenant-1",
-				Project:    "project-1",
-				Name:       "ci-parent-1-boot",
-				Finalizers: []string{finalizers.Controller},
-			}.Build(),
-			Spec: privatev1.VolumeSpec_builder{
-				StorageTier:     "gold",
-				SizeGib:         10,
-				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "parent-1"}.Build(),
-				DiskKey:         proto.String("boot"),
-			}.Build(),
-			Status: privatev1.VolumeStatus_builder{Hub: "hub-1"}.Build(),
-		}.Build()
-
-		task := &task{r: &function{logger: logger, hubCache: hubs, computeInstancesClient: client}, volume: volume}
-		Expect(task.update(ctx)).To(Succeed())
-
-		created := &osacv1alpha1.VolumeList{}
-		Expect(hubClient.List(context.Background(), created)).To(Succeed())
-		Expect(created.Items).To(HaveLen(1))
-		Expect(created.Items[0].Spec.Target).To(Equal(&osacv1alpha1.VolumeTarget{
-			DiskKey:        "boot",
-			Namespace:      "vm-ns",
-			DataVolumeName: "parent-1-root-disk",
-		}))
-	})
-
-	It("keeps the existing hub Volume's target when updating it", func() {
-		ctx := context.Background()
-		ctrl := gomock.NewController(GinkgoT())
-		DeferCleanup(ctrl.Finish)
-
-		scheme := runtime.NewScheme()
-		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
-		existing := &osacv1alpha1.Volume{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "test-ns",
-				Name:      "vol-existing",
-				Labels:    map[string]string{labels.VolumeUuid: "vol-carry"},
-			},
-			Spec: osacv1alpha1.VolumeSpec{
-				StorageTier: "gold",
-				SizeGiB:     10,
-				AccessMode:  osacv1alpha1.VolumeAccessModeReadWriteOnce,
-				Target: &osacv1alpha1.VolumeTarget{
-					DiskKey:        "boot",
-					Namespace:      "vm-ns",
-					DataVolumeName: "original-root-disk",
-				},
-			},
-		}
-		hubClient := fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithStatusSubresource(&osacv1alpha1.Volume{}).
-			WithObjects(existing).
-			Build()
-		hubs := controllers.NewMockHubCache(ctrl)
-		hubs.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{Namespace: "test-ns", Client: hubClient}, nil)
-
-		volume := privatev1.Volume_builder{
-			Id: "vol-carry",
-			Metadata: privatev1.Metadata_builder{
-				Tenant:     "tenant-1",
-				Name:       "vol-carry",
-				Finalizers: []string{finalizers.Controller},
-			}.Build(),
-			Spec: privatev1.VolumeSpec_builder{
-				StorageTier:     "gold",
-				SizeGib:         10,
-				AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-				ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "parent-1"}.Build(),
-				DiskKey:         proto.String("boot"),
-			}.Build(),
-			Status: privatev1.VolumeStatus_builder{Hub: "hub-1"}.Build(),
-		}.Build()
-
-		// The owner has published a DIFFERENT placement; the update must not
-		// overwrite the target the CR was created with.
-		parent := privatev1.ComputeInstance_builder{
-			Id: "parent-1",
-			Metadata: privatev1.Metadata_builder{
-				Tenant:  "tenant-1",
-				Project: "project-1",
-			}.Build(),
-			Status: privatev1.ComputeInstanceStatus_builder{
-				VolumePlacements: []*privatev1.ComputeInstanceVolumePlacement{
-					privatev1.ComputeInstanceVolumePlacement_builder{
-						DiskKey:        "boot",
-						Namespace:      "other-ns",
-						DataVolumeName: "other-root-disk",
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		client := &inventoryParentClient{parent: parent}
-
-		task := &task{r: &function{logger: logger, hubCache: hubs, computeInstancesClient: client}, volume: volume}
-		Expect(task.update(ctx)).To(Succeed())
-
-		updated := &osacv1alpha1.VolumeList{}
-		Expect(hubClient.List(context.Background(), updated)).To(Succeed())
-		Expect(updated.Items).To(HaveLen(1))
-		Expect(updated.Items[0].Spec.Target).To(Equal(&osacv1alpha1.VolumeTarget{
-			DiskKey:        "boot",
-			Namespace:      "vm-ns",
-			DataVolumeName: "original-root-disk",
-		}))
 	})
 
 	It("sets tenant and project annotations when updating an existing hub Volume", func() {
@@ -2191,110 +2045,5 @@ var _ = Describe("finalizer removal on delete", func() {
 
 		volume := newDeletingVolume(foreignFinalizer)
 		Expect(newFunction().run(context.Background(), volume)).To(Succeed())
-	})
-})
-
-var _ = Describe("resolveTarget", func() {
-	It("resolves the target from the owner's published placement", func() {
-		parent := privatev1.ComputeInstance_builder{
-			Id: "ci-01a1",
-			Status: privatev1.ComputeInstanceStatus_builder{
-				VolumePlacements: []*privatev1.ComputeInstanceVolumePlacement{
-					privatev1.ComputeInstanceVolumePlacement_builder{
-						DiskKey:        "boot",
-						Namespace:      "vm-ns",
-						DataVolumeName: "ci-01a1-root-disk",
-					}.Build(),
-					privatev1.ComputeInstanceVolumePlacement_builder{
-						DiskKey:        "disk-1",
-						Namespace:      "vm-ns",
-						DataVolumeName: "ci-01a1-disk-1",
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		client := &inventoryParentClient{parent: parent}
-
-		t := &task{
-			r: &function{logger: logger, computeInstancesClient: client},
-			volume: privatev1.Volume_builder{
-				Id: "vol-target-hit",
-				Spec: privatev1.VolumeSpec_builder{
-					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-					DiskKey:         proto.String("disk-1"),
-				}.Build(),
-			}.Build(),
-		}
-
-		target, err := t.resolveTarget(context.Background())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(target).To(Equal(&osacv1alpha1.VolumeTarget{
-			DiskKey:        "disk-1",
-			Namespace:      "vm-ns",
-			DataVolumeName: "ci-01a1-disk-1",
-		}))
-	})
-
-	It("requeues while the owner has not published this disk's placement", func() {
-		parent := privatev1.ComputeInstance_builder{
-			Id: "ci-01a1",
-			Status: privatev1.ComputeInstanceStatus_builder{
-				VolumePlacements: []*privatev1.ComputeInstanceVolumePlacement{
-					privatev1.ComputeInstanceVolumePlacement_builder{
-						DiskKey:        "boot",
-						Namespace:      "vm-ns",
-						DataVolumeName: "ci-01a1-root-disk",
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		client := &inventoryParentClient{parent: parent}
-
-		t := &task{
-			r: &function{logger: logger, computeInstancesClient: client},
-			volume: privatev1.Volume_builder{
-				Id: "vol-target-missing",
-				Spec: privatev1.VolumeSpec_builder{
-					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-					DiskKey:         proto.String("disk-9"),
-				}.Build(),
-			}.Build(),
-		}
-
-		_, err := t.resolveTarget(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("has not published the placement of disk"))
-	})
-
-	It("fails permanently when an owned volume has no disk key", func() {
-		t := &task{
-			r: &function{logger: logger},
-			volume: privatev1.Volume_builder{
-				Id: "vol-target-nokey",
-				Spec: privatev1.VolumeSpec_builder{
-					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-				}.Build(),
-			}.Build(),
-		}
-
-		_, err := t.resolveTarget(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("no disk key"))
-	})
-
-	It("returns no target for volumes without a ComputeInstance owner", func() {
-		t := &task{
-			r: &function{logger: logger},
-			volume: privatev1.Volume_builder{
-				Id: "vol-target-ownerless",
-				Spec: privatev1.VolumeSpec_builder{
-					Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-1"}.Build(),
-				}.Build(),
-			}.Build(),
-		}
-
-		target, err := t.resolveTarget(context.Background())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(target).To(BeNil())
 	})
 })

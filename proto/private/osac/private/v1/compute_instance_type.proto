@@ -317,12 +317,6 @@ message ComputeInstanceStatus {
   // managed by the system and is read-only to API callers.
   repeated ComputeInstanceVolume volumes = 11;
 
-  // Placement of each disk's provisioned storage, published by the owner's
-  // provisioning flow. The volume reconciler resolves each volume's
-  // provisioning target from its disk's entry. Visible only through the
-  // private API.
-  repeated ComputeInstanceVolumePlacement volume_placements = 14 [(cleanapi.field).private = true];
-
   // Records the registration outcome for each managed disk. An absent entry
   // means the disk has no managed registration intent; NEVER_ATTEMPTED is an
   // explicit intent that has not yet been dispatched.
@@ -378,24 +372,6 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
-}
-
-// Placement of a ComputeInstance disk's provisioned storage. Published by the
-// owner's provisioning flow; the volume reconciler stamps it onto the Volume
-// CR of the disk's volume. Visible only through the private API.
-message ComputeInstanceVolumePlacement {
-  option (cleanapi.message).private = true;
-
-  // Stable disk key the placement belongs to ("boot", "disk-1", ...).
-  string disk_key = 1 [(buf.validate.field).string.min_len = 1];
-
-  // Namespace where the provisioned storage is created — the namespace the
-  // instance's virtual machine runs in.
-  string namespace = 2 [(buf.validate.field).string.min_len = 1];
-
-  // Deterministic name of the provisioned storage object that the instance's
-  // virtual machine references.
-  string data_volume_name = 3 [(buf.validate.field).string.min_len = 1];
 }
 
 // Stores the minimal private outcome needed to resume disk registration.

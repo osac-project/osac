@@ -38,9 +38,11 @@ jobs:
         with:
           go-version-file: 'bare-metal-fulfillment-operator/go.mod'
       - name: Install kind
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
       - name: Run unit tests
         working-directory: bare-metal-fulfillment-operator
         run: make test

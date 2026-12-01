@@ -59,7 +59,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@49370d8de6dc71875bdce66f28ee13dce583397e  # v1.3.14
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@0e676972d2481d5960d71576650323d3a43ebd91  # v1.3.15
     with:
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}

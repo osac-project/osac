@@ -314,6 +314,7 @@ unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # osac-devstack requires no Makefile change.
 INFRA_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); print "$(INFRA_CHART)/charts/" dep "-" $$2 ".tgz"} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
 INFRA_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
+DEVSTACK_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); version = $$2} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
 DEVSTACK_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
@@ -1383,7 +1384,11 @@ $(INFRA_DEP_ARCHIVES):
 endif
 
 .PHONY: helm-devstack-deps
-helm-devstack-deps: ## Build osac-devstack Helm dependencies
+helm-devstack-deps: $(DEVSTACK_DEP_ARCHIVES) ## Build osac-devstack Helm dependencies
+	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
+	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
+
+$(DEVSTACK_DEP_ARCHIVES):
 	@for repo in $(DEVSTACK_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done

@@ -195,7 +195,6 @@ var _ = Describe("Public volumes server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(getOwned.GetObject().GetSpec().GetComputeInstance().GetId()).To(Equal("ci-01a1"))
-			Expect(getOwned.GetObject().GetSpec().HasCluster()).To(BeFalse())
 
 			getOwnerless, err := publicServer.Get(ctx, publicv1.VolumesGetRequest_builder{
 				Id: ownerless.GetId(),

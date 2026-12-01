@@ -41,32 +41,6 @@ type ComputeInstanceLocalReference struct {
 	Name string `json:"name,omitempty"`
 }
 
-// ClusterLocalReference identifies the Cluster that owns a volume. It
-// follows the OSAC localReference standard.
-type ClusterLocalReference struct {
-	// ID is the Cluster API identifier.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	ID string `json:"id"`
-
-	// Name is the Cluster name, carried for observability.
-	// +kubebuilder:validation:Optional
-	Name string `json:"name,omitempty"`
-}
-
-// BareMetalInstanceLocalReference identifies the BareMetalInstance that owns
-// a volume. It follows the OSAC localReference standard.
-type BareMetalInstanceLocalReference struct {
-	// ID is the BareMetalInstance API identifier.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	ID string `json:"id"`
-
-	// Name is the BareMetalInstance name, carried for observability.
-	// +kubebuilder:validation:Optional
-	Name string `json:"name,omitempty"`
-}
-
 // DiskImageReference identifies a DiskImage catalog object that a volume is
 // provisioned from. It follows the OSAC fullResourceReference standard and
 // is copied verbatim from the ComputeInstance spec.
@@ -98,9 +72,7 @@ type DiskImageReference struct {
 // would bypass the value check.
 // +kubebuilder:validation:XValidation:rule="has(self.topology) == has(oldSelf.topology) && (!has(self.topology) || self.topology == oldSelf.topology)",message="topology is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance) || self.computeInstance == oldSelf.computeInstance)",message="computeInstance owner is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster) || self.cluster == oldSelf.cluster)",message="cluster owner is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.baremetalInstance) == has(oldSelf.baremetalInstance) && (!has(self.baremetalInstance) || self.baremetalInstance == oldSelf.baremetalInstance)",message="baremetalInstance owner is immutable"
-// +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) + (has(self.baremetalInstance) ? 1 : 0) <= 1",message="at most one owner may be set"
+// +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) <= 1",message="at most one owner may be set"
 // +kubebuilder:validation:XValidation:rule="has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage) || self.diskImage == oldSelf.diskImage)",message="diskImage is immutable"
 type VolumeSpec struct {
 	// StorageTier is the name of the StorageTier that determines which provider
@@ -140,14 +112,6 @@ type VolumeSpec struct {
 	// CaaS volumes are owned by their CaaS cluster, for which a dedicated
 	// owner arm is future work.
 	ComputeInstance *ComputeInstanceLocalReference `json:"computeInstance,omitempty"`
-
-	// Cluster that owns this volume. See the computeInstance field for
-	// owner semantics.
-	Cluster *ClusterLocalReference `json:"cluster,omitempty"`
-
-	// BareMetalInstance that owns this volume. See the computeInstance
-	// field for owner semantics.
-	BareMetalInstance *BareMetalInstanceLocalReference `json:"baremetalInstance,omitempty"`
 
 	// DiskImage references the DiskImage catalog object the volume is
 	// provisioned from. Absent for blank disks. Immutable after creation.

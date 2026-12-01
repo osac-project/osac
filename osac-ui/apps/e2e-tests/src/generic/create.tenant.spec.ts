@@ -73,7 +73,9 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     async () => {
       await openCreateTenantPage(page);
       if (!tenantBootstrapConfig) {
-        await createTenant(page, configuredTenantName);
+        await createTenant(page, configuredTenantName, (tenant) =>
+          writeTenantRunState(catalogTestRunId, tenant),
+        );
         return;
       }
 

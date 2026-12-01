@@ -91,25 +91,6 @@ type DiskImageReference struct {
 	Shared bool `json:"shared,omitempty"`
 }
 
-// VolumeTarget records where an owned volume's storage is provisioned.
-type VolumeTarget struct {
-	// DiskKey is the disk key on the owning workload ("boot", "disk-1", ...).
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	DiskKey string `json:"diskKey"`
-
-	// Namespace is the namespace where the provisioned storage is created.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	Namespace string `json:"namespace"`
-
-	// DataVolumeName is the deterministic name of the provisioned storage
-	// object that the owning workload references.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	DataVolumeName string `json:"dataVolumeName"`
-}
-
 // VolumeSpec defines the desired state of Volume. The type-level rules keep
 // the optional immutable fields' presence stable across updates: a field-level
 // self == oldSelf rule alone is skipped by the API server when the field is
@@ -121,7 +102,6 @@ type VolumeTarget struct {
 // +kubebuilder:validation:XValidation:rule="has(self.baremetalInstance) == has(oldSelf.baremetalInstance) && (!has(self.baremetalInstance) || self.baremetalInstance == oldSelf.baremetalInstance)",message="baremetalInstance owner is immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) + (has(self.baremetalInstance) ? 1 : 0) <= 1",message="at most one owner may be set"
 // +kubebuilder:validation:XValidation:rule="has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage) || self.diskImage == oldSelf.diskImage)",message="diskImage is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.target) == has(oldSelf.target) && (!has(self.target) || self.target == oldSelf.target)",message="target is immutable"
 type VolumeSpec struct {
 	// StorageTier is the name of the StorageTier that determines which provider
 	// and protocol serve this volume.
@@ -173,11 +153,6 @@ type VolumeSpec struct {
 	// provisioned from. Absent for blank disks. Immutable after creation.
 	// +kubebuilder:validation:Optional
 	DiskImage *DiskImageReference `json:"diskImage,omitempty"`
-
-	// Target records where an owned volume's storage is provisioned.
-	// Immutable after creation.
-	// +kubebuilder:validation:Optional
-	Target *VolumeTarget `json:"target,omitempty"`
 }
 
 // VolumeAccessMode defines valid Kubernetes PersistentVolume access modes.

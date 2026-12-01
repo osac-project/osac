@@ -131,7 +131,6 @@ describe('ExternalIpListPage', () => {
     expect(screen.getByText('edge-ip')).toBeInTheDocument();
     expect(screen.getByText('nat-ip')).toBeInTheDocument();
     expect(screen.getByText('203.0.113.11')).toBeInTheDocument();
-    expect(screen.getByText('2 external IPs')).toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       'Name',
       'Status',

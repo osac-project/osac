@@ -45,7 +45,10 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
     releases, undecodable = _umbrella_releases(output, namespace)
     releases = sorted(releases)
     if not releases:
-        detail = f"; {undecodable} deployed release payload(s) could not be decoded" if undecodable else ""
+        detail = ""
+        if undecodable:
+            noun = "payload" if len(undecodable) == 1 else "payloads"
+            detail = f"; {len(undecodable)} deployed release {noun} could not be decoded ({undecodable[0]})"
         raise ConfigError(
             [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}{detail}"]
         )
@@ -82,7 +85,7 @@ def verify_releases(config: Config, suite_image_release: str, *, run_command: Ca
         raise ConfigError(checks)
 
 
-def _umbrella_releases(output: str, namespace: str) -> tuple[list[tuple[str, str]], int]:
+def _umbrella_releases(output: str, namespace: str) -> tuple[list[tuple[str, str]], list[str]]:
     try:
         data = json.loads(output)
     except json.JSONDecodeError as exc:
@@ -91,7 +94,7 @@ def _umbrella_releases(output: str, namespace: str) -> tuple[list[tuple[str, str
     if not isinstance(items, list):
         raise ConfigError([f"cannot read the Helm releases in namespace {namespace!r}: no items list"])
     releases: list[tuple[str, str]] = []
-    undecodable = 0
+    undecodable: list[str] = []
     for item in items:
         secret_data = item.get("data") if isinstance(item, Mapping) else None
         entry = secret_data.get("release") if isinstance(secret_data, Mapping) else None
@@ -99,8 +102,8 @@ def _umbrella_releases(output: str, namespace: str) -> tuple[list[tuple[str, str
             continue
         try:
             identity = _release_identity(entry, item)
-        except ValueError:
-            undecodable += 1
+        except ValueError as exc:
+            undecodable.append(f"{_secret_name(item)}: {exc}")
             continue
         if identity is None:
             continue
@@ -126,9 +129,14 @@ def _release_identity(encoded: str, item: Mapping[str, Any]) -> tuple[str, str, 
     return name, version, release
 
 
-def _secret_release_name(item: Mapping[str, Any]) -> str:
+def _secret_name(item: Mapping[str, Any]) -> str:
     metadata = item.get("metadata")
     name = metadata.get("name") if isinstance(metadata, Mapping) else None
+    return name if isinstance(name, str) and name else "<unknown>"
+
+
+def _secret_release_name(item: Mapping[str, Any]) -> str:
+    name = _secret_name(item)
     # A Helm release secret is named ``sh.helm.release.v1.<release>.v<revision>``.
     if isinstance(name, str) and name.startswith("sh.helm.release.v1."):
         return name.removeprefix("sh.helm.release.v1.").rsplit(".v", 1)[0]

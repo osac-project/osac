@@ -223,30 +223,9 @@ def _runtime(tmp_path: Path) -> tuple[Runtime, _Tree, Path]:
     return runtime, tree, results
 
 
-def test_run_refuses_a_release_mismatch_before_collecting(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime, tree, results = _runtime(tmp_path)
-
-    calls: list[tuple[object, str]] = []
-
-    def fail(config: object, release: str, **_kwargs: object) -> None:
-        calls.append((config, release))
-        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
-
-    monkeypatch.setattr(cli, "verify_releases", fail)
-
-    assert main(["run"], runtime=runtime) == 2
-
-    assert calls == [(runtime.config, "0.0.1")]
-    assert not tree.collected
-    assert not tree.ran
-    assert "does not match the suite image release" in capsys.readouterr().err
-    assert list(results.iterdir()) == []
-
-
-def test_list_refuses_a_release_mismatch_without_writing_a_plan(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("command", ["list", "run"])
+def test_a_release_mismatch_refuses_before_writing_any_output(
+    command: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, tree, results = _runtime(tmp_path)
     calls: list[tuple[object, str]] = []
@@ -257,7 +236,7 @@ def test_list_refuses_a_release_mismatch_without_writing_a_plan(
 
     monkeypatch.setattr(cli, "verify_releases", fail)
 
-    assert main(["list"], runtime=runtime) == 2
+    assert main([command], runtime=runtime) == 2
 
     assert calls == [(runtime.config, "0.0.1")]
     assert not tree.collected

@@ -102,6 +102,8 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
   cancelled; this workflow (`ci.yml`) is stopped and run again, and its `plan` job finds the fast track and runs no leg, so
   `CI` passes. `pre-commit` and `dependency-review` still run, and so does the Jira check.
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
+- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
+  everything while it is on.
 - It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
   `.github/` or `CODEOWNERS` is never fast-tracked.
 - The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.

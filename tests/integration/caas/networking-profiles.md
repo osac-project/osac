@@ -41,6 +41,13 @@ run is not BMaaS, VMaaS, or managed-CaaS lifecycle evidence; those checks belong
 to the corresponding service designs. The complete service-by-manager matrix
 gate is tracked by [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 
+### Consumer suites (OSAC-7924)
+
+After preparing a profile, run its Kind/AWX consumer packages with
+`NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas make -C tests/integration/caas consumer-suites`.
+Scenario IDs, entrypoint mapping, and blocking gaps are tracked in the
+[`networking-scenario-matrix.md`](networking-scenario-matrix.md).
+
 ## Fixture boundaries
 
 - The providers chart deploys the Netris fake behind an HTTPS Service. The

@@ -18,25 +18,24 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 | Component integration | Deployed `test/integration/` | Deployed operator, CRDs, API, pool/instance flows, status | Static `BareMetalHost` state and simulated transitions; no real Metal3 operator, Ironic, BMC or hardware. |
 | Component integration (CI) | Installer Kind target, `SUITE=bmf` | BMF-only suite, then deployed BMF and OSAC controllers against a capture-only AAP service | Static Metal3 state and Fabric outcomes; no real Metal3, Fabric, Ironic, BMC or hardware. Deployed automatic ExternalIP feedback remains a gap under [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619). |
 | Contract | Real NetBox Community version matrix tracked in [OSAC-7518](https://redhat.atlassian.net/browse/OSAC-7518) | Real NetBox REST semantics | The HTTP fixture shared by Envtest and Kind exercises OSAC behavior. |
-| Component integration (Kind) | Installer BMF NetBox test target | Deployed BMF controller, Kubernetes API, Metal3 CRDs, Fulfillment Secret API | NetBox HTTP API is mocked in-cluster; Metal3/Ironic/BMC hardware remains absent. See [OSAC-7519](https://redhat.atlassian.net/browse/OSAC-7519). |
+| Component integration (Kind) | Installer BMF NetBox test target | Deployed BMF controller, Kubernetes API, Metal3 CRDs | NetBox, the Secret API and OAuth token issuance are mocked in-cluster; Metal3/Ironic/BMC hardware remains absent. See [OSAC-7519](https://redhat.atlassian.net/browse/OSAC-7519). |
 | E2E | Cross-component suites | Fulfillment-to-operator journeys where available | Real hardware and providers remain environment-dependent. |
 
 The NetBox component suite runs from the repository root with
 `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=bmf-netbox`
 after provisioning the Kind infrastructure. The happy path checks allocation
-and release using BMC credentials from the deployed Fulfillment Secret API.
-The recovery cases check that a BMI stays unallocated when NetBox returns an
-empty list, closes the connection, returns HTTP 500, or times out. When the
-fixture recovers, the same BMI allocates and releases the host.
-After a local run, the BMF release stays configured against the fixture Deployment,
-Service, and token Secret in the test namespace.
+and release with credentials returned by a test-only TLS gRPC Secret API.
+The recovery cases exercise empty NetBox lists, connections closed without a
+response, HTTP 500 responses, and timeouts. A missing BMC Secret makes BMF
+mark the device failed. Secret API timeouts and server errors preserve the
+BMI's host selection so it can allocate after the fixture recovers.
+The NetBox full-install E2E exercises the real Fulfillment path.
 Pull request and merge-queue CI build the test images once and run Metal3 and
 NetBox in parallel on separate Kind clusters. The NetBox envtest specs cover
 selection, allocation, release, claim recovery, and reading the requested
-interface MAC from a second page with an in-process reconciler. They also
-exercise BMI behavior when the Secret API times out, returns an error, or has
-no matching BMC Secret. The Kind cases use the same NetBox WireMock mappings
-and check deployed credential lookup.
+interface MAC from a second page with an in-process reconciler. The Kind
+cases reuse the NetBox WireMock mappings and exercise the production Secret
+API client against the fixture.
 
 Envtest and Kind pull the same digest-pinned Linux AMD64 WireMock image
 from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.

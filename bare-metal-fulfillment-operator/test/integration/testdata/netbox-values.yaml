@@ -5,14 +5,9 @@ global:
   networking:
     provisioningEnabled: false
 service:
-  enabled: true
-  images:
-    service:
-      repository: localhost/fulfillment-service
-      tag: it
-      pullPolicy: Never
-  controller:
-    sync: false
+  enabled: false
+hubAccess:
+  enabled: false
 bmf:
   replicaCount: 1
   image:

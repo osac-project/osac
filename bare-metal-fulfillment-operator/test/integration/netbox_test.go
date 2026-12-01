@@ -21,11 +21,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -34,14 +31,8 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	gowiremock "github.com/wiremock/go-wiremock"
-	"golang.org/x/oauth2"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/oauth"
-	authenticationv1 "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -51,12 +42,12 @@ import (
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/netboxmock"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/wiremock"
 	"github.com/osac-project/osac/osac-operator/test/testhelpers"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
 	netboxDeviceListPath     = "/api/dcim/devices/"
 	netboxFixture            = "bmf-netbox-fixture"
+	secretAPIFixture         = "bmf-secret-api-fixture"
 	netboxFixtureBMCUsername = "fixture-user"
 	netboxTokenSecret        = "bmf-netbox-fixture-token"
 )
@@ -69,6 +60,7 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 		selector        map[string]string
 		token           string
 		admin           wiremock.Admin
+		secretAPI       wiremock.Admin
 		fixture         *netboxmock.Fixture
 		fixturePassword string
 		name            string
@@ -80,11 +72,6 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 		if ns == "" {
 			Skip("run the installer SUITE=bmf-netbox phase")
 		}
-		httpsPort := os.Getenv("BMF_NETBOX_IT_HTTPS_PORT")
-		if httpsPort == "" {
-			httpsPort = "8443"
-		}
-
 		kubeconfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 			clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
 		).ClientConfig()
@@ -103,13 +90,14 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 		Expect(err).NotTo(HaveOccurred())
 		fixture = configureNetBoxFixture(ctx, admin, token, deviceID, selector)
 		fixturePassword = rand.Text()
-		seedNetBoxBMCSecret(ctx, cluster, ns, httpsPort, deviceID, fixturePassword)
+		secretAPI = wiremock.ServiceProxyAdmin(cluster, ns, secretAPIFixture, "http")
+		setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, "")
 
 		name = fmt.Sprintf("netbox-it-%d", time.Now().UnixNano())
 		netboxHost = fmt.Sprintf("netbox-%d", deviceID)
 	})
 
-	It("allocates and releases the host using the deployed Secret API", func(ctx SpecContext) {
+	It("allocates and releases the host using the Secret API fixture", func(ctx SpecContext) {
 		By("allocating and releasing a host with the installed operator")
 		uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
 		verifyNetBoxAllocationAndRelease(ctx, cluster, ns, fixture, deviceID, name, uid, fixturePassword)
@@ -136,19 +124,10 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 				}
 				g.Expect(matching).To(BeNumerically(">=", minListRequests))
 
-				object, err := testhelpers.Get(ns, "BareMetalInstance", name)
-				g.Expect(err).NotTo(HaveOccurred())
-				var bmi bmfv1alpha1.BareMetalInstance
-				g.Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &bmi)).To(Succeed())
-				g.Expect(bmi.UID).To(Equal(uid))
+				bmi := readNetBoxBMI(g, ns, name, uid)
 				g.Expect(bmi.Spec.ExternalHostID).To(BeEmpty())
-				condition := bmi.GetStatusCondition(bmfv1alpha1.HostConditionAllocated)
-				g.Expect(condition).NotTo(BeNil())
-				g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(condition.Reason).To(Equal(wantReason))
-				absent, err := testhelpers.Absent(ns, "BareMetalHost", netboxHost)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(absent).To(BeTrue())
+				expectUnallocatedBMI(g, bmi, wantReason)
+				expectNoNetBoxHost(g, ctx, cluster, ns, netboxHost)
 			}, 2*time.Minute, 2*time.Second).Should(Succeed())
 
 			By("restoring device listing and verifying that the same BMI allocates and releases")
@@ -164,6 +143,51 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 		Entry("after the request times out", emptyList.WithFixedDelay(35*time.Second),
 			bmfv1alpha1.HostConditionReasonProgressing, 2),
 	)
+	It("discards the device when its BMC Secret is missing", func(ctx SpecContext) {
+		setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, "missing")
+		uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
+
+		Eventually(ctx, func(g Gomega) {
+			bmi := readNetBoxBMI(g, ns, name, uid)
+			g.Expect(bmi.Spec.ExternalHostID).To(BeEmpty())
+			expectUnallocatedBMI(g, bmi, bmfv1alpha1.HostConditionReasonNoMatchingHosts)
+			state, err := fixture.Device(ctx, deviceID)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(state.Status).To(Equal("failed"))
+			g.Expect(state.CustomFields["osac_instance_id"]).To(BeNil())
+			expectNoNetBoxHost(g, ctx, cluster, ns, netboxHost)
+		}, 2*time.Minute, 2*time.Second).Should(Succeed())
+	})
+
+	DescribeTable("allocates and releases the same BMI after the Secret API recovers",
+		func(ctx SpecContext, failure, failedRPC string) {
+			setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, failure)
+			uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
+
+			Eventually(ctx, func(g Gomega) {
+				data, err := secretAPI(ctx, http.MethodGet, "/requests", nil)
+				g.Expect(err).NotTo(HaveOccurred())
+				var counts map[string]int
+				g.Expect(json.Unmarshal(data, &counts)).To(Succeed())
+				// A second call shows that the controller observed the first RPC failure.
+				g.Expect(counts[failedRPC]).To(BeNumerically(">=", 2))
+				bmi := readNetBoxBMI(g, ns, name, uid)
+				g.Expect(bmi.Spec.ExternalHostID).To(Equal(ns + "/" + netboxHost))
+				expectUnallocatedBMI(g, bmi, bmfv1alpha1.HostConditionReasonProgressing)
+				state, err := fixture.Device(ctx, deviceID)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(state.Status).To(Equal("staged"))
+				g.Expect(state.CustomFields["osac_instance_id"]).To(BeNil())
+				expectNoNetBoxHost(g, ctx, cluster, ns, netboxHost)
+			}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+			setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, "")
+			verifyNetBoxAllocationAndRelease(ctx, cluster, ns, fixture, deviceID, name, uid, fixturePassword)
+		},
+		Entry("after List exceeds its deadline", "timeout", "list"),
+		Entry("after Get returns a server error", "error", "get"),
+	)
+
 })
 
 func overrideNetBoxList(
@@ -192,52 +216,42 @@ func overrideNetBoxList(
 	return restore
 }
 
-func seedNetBoxBMCSecret(
-	ctx context.Context, cluster kubernetes.Interface, ns, port string, deviceID int, fixturePassword string,
-) {
-	bundle, err := cluster.CoreV1().ConfigMaps(ns).Get(ctx, "ca-bundle", metav1.GetOptions{})
+func setSecretAPIResponse(ctx SpecContext, admin wiremock.Admin, deviceID int, password, failure string) {
+	GinkgoHelper()
+	payload, err := json.Marshal(map[string]any{
+		"deviceID": deviceID, "username": netboxFixtureBMCUsername, "password": password, "failure": failure,
+	})
 	Expect(err).NotTo(HaveOccurred())
-	pool := x509.NewCertPool()
-	Expect(pool.AppendCertsFromPEM([]byte(bundle.Data["bundle.pem"]))).To(BeTrue())
+	_, err = admin(ctx, http.MethodPut, "/response", payload)
+	Expect(err).NotTo(HaveOccurred())
+}
 
-	// Use the installer's emergency administrator for fixture creation. The BMF
-	// deployment retrieves the fixture with its own OAuth client.
-	token, err := cluster.CoreV1().ServiceAccounts(ns).CreateToken(ctx, "admin",
-		&authenticationv1.TokenRequest{}, metav1.CreateOptions{})
-	Expect(err).NotTo(HaveOccurred())
-	host := "fulfillment-internal-api." + ns + ".svc.cluster.local"
-	conn, err := grpc.NewClient(
-		"passthrough:///"+net.JoinHostPort("127.0.0.1", port),
-		grpc.WithAuthority(host),
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool})),
-		grpc.WithPerRPCCredentials(oauth.TokenSource{
-			TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token.Status.Token}),
-		}),
-	)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(conn.Close)
-	client := privatev1.NewSecretsClient(conn)
-	name := fmt.Sprintf("netbox-bmc-it-%d", time.Now().UnixNano())
-	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	response, err := client.Create(callCtx, privatev1.SecretsCreateRequest_builder{
-		Object: privatev1.Secret_builder{
-			Metadata: privatev1.Metadata_builder{
-				Name: name, Tenant: "system",
-				Labels:      map[string]string{fmt.Sprintf("osac.openshift.io/netbox-device-%d", deviceID): "true"},
-				Annotations: netboxFixtureAnnotations(name),
-			}.Build(),
-			Data: map[string][]byte{
-				"username": []byte(netboxFixtureBMCUsername),
-				"password": []byte(fixturePassword),
-			},
-		}.Build(),
-	}.Build())
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func(ctx SpecContext) {
-		_, err := client.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: response.GetObject().GetId()}.Build())
-		Expect(err).NotTo(HaveOccurred())
-	}, NodeTimeout(30*time.Second))
+func readNetBoxBMI(g Gomega, ns, name string, uid types.UID) *bmfv1alpha1.BareMetalInstance {
+	GinkgoHelper()
+	object, err := testhelpers.Get(ns, "BareMetalInstance", name)
+	g.Expect(err).NotTo(HaveOccurred())
+	var bmi bmfv1alpha1.BareMetalInstance
+	g.Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &bmi)).To(Succeed())
+	g.Expect(bmi.UID).To(Equal(uid))
+	return &bmi
+}
+
+func expectUnallocatedBMI(g Gomega, bmi *bmfv1alpha1.BareMetalInstance, reason string) {
+	GinkgoHelper()
+	g.Expect(bmi.Spec.HostClass).To(BeEmpty())
+	condition := bmi.GetStatusCondition(bmfv1alpha1.HostConditionAllocated)
+	g.Expect(condition).NotTo(BeNil())
+	g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+	g.Expect(condition.Reason).To(Equal(reason))
+}
+
+func expectNoNetBoxHost(g Gomega, ctx context.Context, cluster kubernetes.Interface, ns, host string) {
+	GinkgoHelper()
+	absent, err := testhelpers.Absent(ns, "BareMetalHost", host)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(absent).To(BeTrue())
+	_, err = cluster.CoreV1().Secrets(ns).Get(ctx, host+"-bmc-secret", metav1.GetOptions{})
+	g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 }
 
 func createNetBoxBMI(
@@ -283,14 +297,10 @@ func verifyNetBoxAllocationAndRelease(
 	Eventually(ctx, func(g Gomega) {
 		state, err := fixture.Device(ctx, deviceID)
 		g.Expect(err).NotTo(HaveOccurred())
-		instance, err := testhelpers.Get(ns, "BareMetalInstance", name)
-		g.Expect(err).NotTo(HaveOccurred())
-		host, _, err := unstructured.NestedString(instance.Object, "spec", "externalHostID")
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(instance.GetUID()).To(Equal(uid))
-		g.Expect(host).To(Equal(ns + "/" + netboxHost))
+		bmi := readNetBoxBMI(g, ns, name, uid)
+		g.Expect(bmi.Spec.ExternalHostID).To(Equal(ns + "/" + netboxHost))
 		g.Expect(state.Status).To(Equal("active"))
-		g.Expect(state.CustomFields["osac_instance_id"]).To(Equal(string(instance.GetUID())))
+		g.Expect(state.CustomFields["osac_instance_id"]).To(Equal(string(uid)))
 		_, err = testhelpers.Get(ns, "BareMetalHost", netboxHost)
 		g.Expect(err).NotTo(HaveOccurred())
 		secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, netboxRuntimeSecret, metav1.GetOptions{})

@@ -83,11 +83,14 @@ Change the ID and secret together, in this order:
    and needs it to log in and reconcile tenant roles.
 3. Put the new ID and secret in the projected Secret. Both Fulfillment
    workloads read the same projection.
-4. Wait for the controller to reconcile the tenants, including `system` and
-   `shared`. The reconcile rebinds each tenant Vault role's `azp` to the new ID.
-   Existing Vault leases keep working while the roles still name the old ID.
-5. New Vault logins then succeed with the new ID. Until the reconcile completes,
-   a login with the new ID is rejected by the old role binding.
+4. Reconcile every existing tenant so its role is rebound. Tenants reconcile on
+   events and on the controller's startup and periodic synchronization, which
+   defaults to every hour. To avoid that wait, restart the controller:
+   `kubectl rollout restart deployment/fulfillment-controller -n "$NS"`.
+5. Confirm the binding for every tenant returned by `osac get tenants`,
+   including `system` and `shared`. Tenant roles live in the `jwt` mount:
+   `vault read -namespace="$VAULT_PARENT/$TENANT" auth/jwt/role/service-access -format=json | jq -r '.data.bound_claims.azp // empty'`
+   must print the new ID. Logins with the new ID fail until it does.
 6. Once both workloads use the new ID and tenant logins succeed, remove the old
    client ID from the parent `lifecycle` role's `bound_claims.azp`.
 

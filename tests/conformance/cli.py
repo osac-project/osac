@@ -241,7 +241,6 @@ def _run_list(runtime: Runtime) -> int:
 
 
 def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
-    verify_releases(runtime.config, runtime.suite_image_release)
     selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
     raw = runtime.tree.collect()
     tests = assign_profiles(raw, runtime.catalog, selected_profiles)
@@ -322,6 +321,7 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
     active: Runtime | None = None
     try:
         active = runtime or _build_runtime(args)
+        verify_releases(active.config, active.suite_image_release)
         if args.command == "list":
             return _run_list(active)
         return _run_plan(active, plan_path=Path(args.plan) if args.plan else None, keep=args.keep)

@@ -132,7 +132,8 @@ helm template osac osac-installer/charts/osac \
   --set global.services.bmaas.enabled=false
 ```
 
-MaaS can be enabled on its own or alongside VMaaS or BMaaS with CaaS disabled.
+MaaS does not require any other service to be enabled. It can be enabled with or
+without CaaS. If CaaS is enabled, VMaaS, BMaaS, or both must also be enabled.
 The following MaaS-only combination passes service enablement validation:
 
 ```bash

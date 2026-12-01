@@ -227,7 +227,11 @@ func (r *CUDNReconciler) cudnsForFixtureConfig(ctx context.Context, object clien
 	cudns := &CUDNList{}
 	if err := r.APIReader.List(ctx, cudns); err != nil {
 		ctrl.LoggerFrom(ctx).Error(err, "list CUDNs after OVN fixture settings changed")
-		return nil
+		// Fall back to the cache so a transient API blip still wakes held CUDNs.
+		if cacheErr := r.Client.List(ctx, cudns); cacheErr != nil {
+			ctrl.LoggerFrom(ctx).Error(cacheErr, "list CUDNs from cache after OVN fixture settings changed")
+			return nil
+		}
 	}
 
 	requests := make([]reconcile.Request, 0, len(cudns.Items))

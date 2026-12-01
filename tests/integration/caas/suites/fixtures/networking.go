@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -399,14 +400,27 @@ func ExpectTenantNetworkJobs(
 		resources, err = defaultNetworkResources(ctx, environment, tenantID)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(resources).To(HaveLen(expectedResources), "tenant %s must have all default networking resources", tenantID)
+
+		if executions.NetworkingEnabled {
+			for _, resource := range resources {
+				managers := resource.GetNetworkManagers()
+				g.Expect(managers).NotTo(BeNil(), "%s must record its selected managers", resource.GetName())
+				g.Expect(managers.Fabric).NotTo(BeNil())
+				g.Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
+
+				if class.Spec.K8sManager == "" {
+					g.Expect(managers.Kubernetes).To(BeNil())
+					continue
+				}
+
+				g.Expect(managers.Kubernetes).NotTo(BeNil())
+				g.Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
+			}
+		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "tenant default networking resources must be created")
 
 	for _, resource := range resources {
-		if executions.NetworkingEnabled {
-			ExpectResourceManagers(resource, class)
-		}
-
 		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -421,6 +435,45 @@ func ExpectTenantNetworkJobs(
 	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
 		ExpectNetrisFixtureState(ctx)
 	}
+
+	if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
+		ExpectAgentlessFixtureState()
+	}
+}
+
+// ExpectAgentlessFixtureState confirms successful AWX jobs mutated the shared fake switch state.
+func ExpectAgentlessFixtureState() {
+	GinkgoHelper()
+
+	workspace := os.Getenv("AGENTLESS_FAKE_WORKSPACE")
+	Expect(workspace).NotTo(BeEmpty(), "the AgentlessNet profile must start its per-run fixture")
+
+	seedPath := os.Getenv("AGENTLESS_FAKE_SWITCH_SEED")
+	Expect(seedPath).NotTo(BeEmpty(), "the AgentlessNet profile must record the pre-job switch seed")
+
+	seedBody, err := os.ReadFile(seedPath)
+	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch seed")
+
+	body, err := os.ReadFile(filepath.Join(workspace, "switch.json"))
+	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch state")
+	Expect(body).NotTo(Equal(seedBody), "production AgentlessNet jobs must change switch state from the seed")
+
+	var state struct {
+		Ports      map[string][]int `json:"ports"`
+		Tombstones []any            `json:"tombstones"`
+	}
+
+	Expect(json.Unmarshal(body, &state)).To(Succeed())
+	Expect(state.Ports).NotTo(BeEmpty(), "production AgentlessNet jobs must leave switch port state")
+
+	observed := map[string]int{}
+	for port, vlans := range state.Ports {
+		observed[port] = len(vlans)
+		Expect(vlans).NotTo(BeEmpty(), "switch port %s must record VLAN membership", port)
+	}
+
+	AddReportEntry("AgentlessNet fixture switch ports", observed)
+	AddReportEntry("AgentlessNet fixture workspace", workspace)
 }
 
 // ExpectNetrisFixtureState confirms successful AWX jobs changed the isolated fake controller.

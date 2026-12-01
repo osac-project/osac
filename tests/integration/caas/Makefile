@@ -51,6 +51,7 @@ SIMULATOR_IMAGE := localhost/osac-caas-simulator:it
 EE_IMAGE := localhost/osac-aap:it
 networkProfileComma := ,
 NETWORK_PROFILE_SERVICES_HELM = $(subst $(networkProfileComma),\\$(networkProfileComma),$(NETWORK_PROFILE_SERVICES))
+KIND_CONFIG ?= $(INSTALLER_DIR)/kind-config-dev-caas.yaml
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
 NETWORK_PROFILE_VALUES ?=
@@ -62,6 +63,11 @@ NETWORKING_ENABLED ?= $(if $(strip $(NETWORK_PROFILE_VALUES)),true,false)
 NETRIS_CONTROLLER_URL ?=
 NETRIS_USERNAME ?=
 NETRIS_PASSWORD_FILE ?=
+AGENTLESS_ENV_DIR ?=
+AGENTLESS_FIXTURE_NODE_PATH ?=
+AGENTLESS_FAKE_WORKSPACE ?=
+AGENTLESS_FAKE_SWITCH_SEED ?=
+export AGENTLESS_FAKE_WORKSPACE AGENTLESS_FAKE_SWITCH_SEED
 # A networking profile enables the production AWX group and supplies manager settings.
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set networking.enabled=$(NETWORKING_ENABLED) \
@@ -69,6 +75,7 @@ BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string "networking.services=$(NETWORK_PROFILE_SERVICES_HELM)" \
   --set-string "networking.expectedFabricManager=$(EXPECTED_FABRIC_MANAGER)" \
   --set-string "networking.expectedK8sManager=$(EXPECTED_K8S_MANAGER)" \
+  --set-string "networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH)" \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
 OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml \
   --set-string global.osacDeploymentId=osac/osac
@@ -78,10 +85,14 @@ $(error NETWORK_PROFILE_VALUES does not name an existing profile values file)
 endif
 OSAC_VALUES += -f "$(NETWORK_PROFILE_VALUES)"
 endif
+OSAC_NETWORK_PROFILE_ARGS :=
 ifeq ($(NETWORKING_ENABLED),true)
+ifeq ($(EXPECTED_FABRIC_MANAGER),agentless_net)
+OSAC_NETWORK_PROFILE_ARGS += --set aap.instanceGroups.networkFulfillment.enabled=true
+else
 OSAC_VALUES += -f values/networking/network-fulfillment-test.yaml
 endif
-OSAC_NETWORK_PROFILE_ARGS :=
+endif
 ifneq ($(strip $(NETRIS_CONTROLLER_URL)),)
 OSAC_NETWORK_PROFILE_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL=$(NETRIS_CONTROLLER_URL)"
 endif
@@ -90,6 +101,9 @@ OSAC_NETWORK_PROFILE_ARGS += --set-string "aap.instanceGroups.networkFulfillment
 endif
 ifneq ($(strip $(NETRIS_PASSWORD_FILE)),)
 OSAC_NETWORK_PROFILE_ARGS += --set-file "aap.instanceGroups.networkFulfillment.secret.NETRIS_PASSWORD=$(NETRIS_PASSWORD_FILE)"
+endif
+ifneq ($(strip $(AGENTLESS_ENV_DIR)),)
+OSAC_NETWORK_PROFILE_ARGS += $(foreach f,$(wildcard $(AGENTLESS_ENV_DIR)/*),--set-file "aap.instanceGroups.networkFulfillment.config.$(notdir $(f))=$(f)")
 endif
 OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_NETWORK_PROFILE_ARGS) \
   --namespace osac --create-namespace --wait --timeout 40m
@@ -225,7 +239,7 @@ _prepare-platform:
 _infrastructure: _helm-check
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
-	  KIND_CONFIG="$(INSTALLER_DIR)/kind-config-dev-caas.yaml" KIND_FAKE_CRDS=false
+	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
 	$(MAKE) -C $(INSTALLER_DIR) helm-devstack-deps
 	helm upgrade --install osac-devstack $(INSTALLER_DIR)/charts/osac-devstack \
 	  --namespace osac --create-namespace -f values/awx.yaml --set osacNamespace=osac \

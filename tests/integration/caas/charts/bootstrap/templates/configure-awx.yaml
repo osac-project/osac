@@ -58,6 +58,8 @@ spec:
               value: {{ .Values.project.commit | quote }}
             - name: NETWORKING_ENABLED
               value: {{ .Values.networking.enabled | quote }}
+            - name: AGENTLESS_FIXTURE_NODE_PATH
+              value: {{ .Values.networking.agentlessFixtureNodePath | default "" | quote }}
             - name: CAAS_NODEPORT_ADDRESS
               valueFrom:
                 fieldRef:

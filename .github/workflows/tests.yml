@@ -657,11 +657,16 @@ jobs:
         with:
           version: v3.22.0
 
+      - name: Prepare AAP integration manifests
+        if: inputs.kind == 'it-osac-aap'
+        uses: ./.github/actions/prepare-aap-manifests
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
         run: uv run make test
         env:
+          OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
   # osac-installer's own smoke test: deploy the umbrella chart (which

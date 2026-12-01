@@ -1080,19 +1080,30 @@ endif
 					sleep 5; \
 				done; \
 				if [ -z "$$deleted" ]; then \
-					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness" >&2; \
+					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness; the next install-osac reconciles the slice either way" >&2; \
 					# Readiness can also arrive after the retry window above \
 					# (a failed helm leaves the Envoy rollout running). A \
 					# detached watcher keeps checking - bounded, silent, \
 					# surviving this make - and removes the bridge slice as \
 					# soon as Envoy can serve, so traffic does not split \
-					# between the gateway and Envoy indefinitely. \
+					# between the gateway and Envoy indefinitely. Any later \
+					# install-osac reconciles the state too: the envoy path \
+					# re-runs this cleanup, the gatewayapi path's bridge \
+					# removes leftover Envoy slices. \
 					( w=0; \
 					while [ "$$w" -lt "$${ENVOY_CLEANUP_WATCH_ATTEMPTS:-60}" ]; do \
 						w=$$((w + 1)); \
 						sleep "$${ENVOY_CLEANUP_WATCH_INTERVAL:-30}"; \
 						if envoy_endpoint_ready "$$svc"; then \
-							cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+							# Fence: delete only while the Service still \
+							# belongs to Envoy. A later switch back to \
+							# gatewayapi makes it selectorless again and \
+							# applies a new bridge; a stale watcher must \
+							# not remove that bridge. \
+							sel_now=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+							if [ -n "$$sel_now" ]; then \
+								cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+							fi; \
 							break; \
 						fi; \
 					done ) >/dev/null 2>&1 & \

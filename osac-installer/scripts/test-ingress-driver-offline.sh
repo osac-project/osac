@@ -63,12 +63,21 @@ case "\$1 \$2" in
 esac
 case "\$1" in
   get)
-    if [[ "\$*" == *"get service"* ]] && [ "\${OC_SVC_SELECTED:-}" = "1" ]; then
+    if [[ "\$*" == *"get service"* ]]; then
       # The envoy-path bridge cleanup deletes a Service's bridge slice only
       # once its selector is back; OC_SVC_SELECTED=1 reports a selected
       # Service (helm restored the Envoy selector), the default reports a
       # selectorless one (helm has not touched it / failed early).
-      echo "app:fulfillment-ingress-proxy"
+      # OC_SVC_FLIP=<n> flips the answer to selectorless after n selector
+      # queries, simulating a later switch back to gatewayapi while a
+      # detached cleanup watcher is still running (scenario 15e).
+      if [ -n "\${OC_SVC_FLIP:-}" ]; then
+        c=0; [ -f "\$GW_LOG_DIR/svc-selected-calls" ] && c=\$(cat "\$GW_LOG_DIR/svc-selected-calls" 2>/dev/null || echo 0)
+        c=\$((c + 1)); echo "\$c" > "\$GW_LOG_DIR/svc-selected-calls"
+        if [ "\$c" -le "\$OC_SVC_FLIP" ]; then echo "app:fulfillment-ingress-proxy"; fi
+        exit 0
+      fi
+      if [ "\${OC_SVC_SELECTED:-}" = "1" ]; then echo "app:fulfillment-ingress-proxy"; fi
       exit 0
     fi
     if [[ "\$*" == *"endpointslices"* ]]; then
@@ -426,6 +435,47 @@ if ! ok "$rc" && grep -q "keeping its bridge slice" "$WORK/s15d/out.log" \
    && [ "$late_delete" -eq 0 ]; then
   pass "15d late Envoy readiness still removes the bridge slice"
 else fail "15d late Envoy readiness still removes the bridge slice (rc=$rc, late_delete=$late_delete)"; fi
+
+# ---------------------------------------------------------------- 15e
+# A stale cleanup watcher must not delete a bridge that belongs to a
+# LATER gatewayapi install: the fence re-checks the Service selector
+# before deleting, and a switch back to gatewayapi makes it selectorless
+# again. OC_SVC_FLIP=2 serves the two inline selector queries (one per
+# Service) and reports selectorless from the watcher's fence check on;
+# OC_ENVOY_DELAY=6 keeps all six inline readiness checks (three per
+# Service) unready. The 20s watch interval keeps the watcher polls off
+# the inline loops (they span ~15s), so the watchers see readiness only
+# on their own polls - and the fence stops the delete.
+rc=$(run_make "$WORK/s15e" HELM_EXIT=1 OC_SVC_FLIP=2 OC_ENVOY_DELAY=6 \
+      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=20 -- install-osac)
+# Cover both watcher polls (~20s and ~35s after their spawns) before
+# concluding that no delete happened.
+sleep 45
+stale_delete=0
+if grep -q "delete endpointslice" "$WORK/s15e/logs/oc.log" 2>/dev/null; then
+  stale_delete=1
+fi
+if ! ok "$rc" && grep -q "keeping its bridge slice" "$WORK/s15e/out.log" \
+   && [ "$stale_delete" -eq 0 ]; then
+  pass "15e stale watcher does not delete a later gatewayapi bridge"
+else fail "15e stale watcher does not delete a later gatewayapi bridge (rc=$rc, stale_delete=$stale_delete)"; fi
+
+# ---------------------------------------------------------------- 15f
+# Reconciliation after the watcher expires: Envoy readiness arriving
+# past the watcher's bounded window is handled by the NEXT install -
+# its inline cleanup sees the ready endpoint and removes the bridge
+# slice. First run: watcher expires unready. Second run (same log dir,
+# readiness now immediate): the delete lands.
+rc=$(run_make "$WORK/s15f" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=99 \
+      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
+if ok "$rc" || grep -q "delete endpointslice" "$WORK/s15f/logs/oc.log" 2>/dev/null; then
+  fail "15f watcher-expiry precondition failed (rc=$rc)"; else
+  rc2=$(run_make "$WORK/s15f" OC_SVC_SELECTED=1 OC_ENVOY_DELAY=0 -- install-osac)
+  if ok "$rc2" && grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15f/logs/oc.log" 2>/dev/null \
+     && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15f/logs/oc.log" 2>/dev/null; then
+    pass "15f a later install reconciles an expired watcher's bridge"
+  else fail "15f a later install reconciles an expired watcher's bridge (rc=$rc2)"; fi
+fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

@@ -108,6 +108,7 @@ help:
 	@printf '%s\n' \
 	  'Workflow:' \
 	  '  profile PROFILE=<name> Run one networking profile in a new Kind cluster' \
+  '  consumer-suites Run OSAC-7924 shared/bmaas/vmaas suites (NETWORKING_CONSUMER_SUITES)' \
 	  '  prepare       Create infrastructure, build/load images, deploy and prepare fixtures' \
 	  '  test          Prepare the installation, then run cluster scenarios' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
@@ -121,6 +122,7 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
+  '  NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas  Consumer suites after profile prepare' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \

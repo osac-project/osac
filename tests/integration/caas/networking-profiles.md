@@ -66,10 +66,12 @@ The disabled profile creates no pool.
 The base Kind installation enables CaaS and BMaaS controllers. The local setup
 installs fake VirtualMachine and VirtualMachineInstance API schemas for every
 profile before the OSAC operator starts. VMaaS overrides enable the
-`operator.controllers.computeInstance` controller; the fake schemas do not
-install a KubeVirt control plane or claim to provision VMs. The
-networking-disabled profile keeps the ComputeInstance controller off. CaaS
-requires BMaaS because its workers are bare-metal instances.
+`operator.controllers.computeInstance` controller. The thin virt simulator
+synthesizes a Running VMI with a tenant address inside the Subnet overlay range
+so the real ComputeInstance controller can finish address discovery. This stub
+does not provision VMs, provide a KubeVirt control plane or model guest
+dataplane. The networking-disabled profile keeps the ComputeInstance controller
+off. CaaS requires BMaaS because its workers are bare-metal instances.
 
 ## Capability and configuration rules
 

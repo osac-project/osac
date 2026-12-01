@@ -18,7 +18,6 @@ import (
 	agentv1 "github.com/openshift/cluster-api-provider-agent/api/v1beta1"
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	hypershiftv1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
-	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -33,6 +32,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // prepareCaches registers a Kubernetes watch and local cache for each watched kind.
@@ -62,8 +62,6 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&metal3v1.BareMetalHost{},
 		&kubevirtv1.VirtualMachine{},
 		&kubevirtv1.VirtualMachineInstance{},
-		&osacv1.ComputeInstance{},
-		&osacv1.Subnet{},
 		ovn.CUDNObject(),
 		ovn.VTEPObject(),
 	} {
@@ -104,7 +102,7 @@ func Run(ctx context.Context, cfg Config) error {
 		agentv1.AddToScheme,
 		hypershiftv1.AddToScheme,
 		kubevirtv1.AddToScheme,
-		osacv1.AddToScheme,
+		virt.AddToScheme,
 		ovn.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {

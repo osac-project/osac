@@ -62,44 +62,66 @@ const (
 )
 
 var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
+	var (
+		ns              string
+		cluster         kubernetes.Interface
+		deviceID        int
+		selector        map[string]string
+		token           string
+		admin           wiremock.Admin
+		fixture         *netboxmock.Fixture
+		fixturePassword string
+		name            string
+		netboxHost      string
+	)
+
+	BeforeEach(func(ctx SpecContext) {
+		ns = os.Getenv("BMF_NETBOX_IT_NAMESPACE")
+		if ns == "" {
+			Skip("run the installer SUITE=bmf-netbox phase")
+		}
+		httpsPort := os.Getenv("BMF_NETBOX_IT_HTTPS_PORT")
+		if httpsPort == "" {
+			httpsPort = "8443"
+		}
+
+		kubeconfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+			clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
+		).ClientConfig()
+		Expect(err).NotTo(HaveOccurred())
+		cluster, err = kubernetes.NewForConfig(kubeconfig)
+		Expect(err).NotTo(HaveOccurred())
+
+		deviceID = int(time.Now().UnixMilli()%1_000_000_000 + 1)
+		selector = map[string]string{"fixture": fmt.Sprintf("kind-%d", deviceID)}
+		secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, netboxTokenSecret, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		token = string(secret.Data["token"])
+		admin = wiremock.ServiceProxyAdmin(cluster, ns, netboxFixture, "http")
+		// Each spec owns this WireMock instance while it runs.
+		_, err = admin(ctx, http.MethodPost, "/__admin/reset", nil)
+		Expect(err).NotTo(HaveOccurred())
+		fixture = configureNetBoxFixture(ctx, admin, token, deviceID, selector)
+		fixturePassword = rand.Text()
+		seedNetBoxBMCSecret(ctx, cluster, ns, httpsPort, deviceID, fixturePassword)
+
+		name = fmt.Sprintf("netbox-it-%d", time.Now().UnixNano())
+		netboxHost = fmt.Sprintf("netbox-%d", deviceID)
+	})
+
+	It("allocates and releases the host using the deployed Secret API", func(ctx SpecContext) {
+		By("allocating and releasing a host with the installed operator")
+		uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
+		verifyNetBoxAllocationAndRelease(ctx, cluster, ns, fixture, deviceID, name, uid, fixturePassword)
+	})
+
 	emptyList := gowiremock.OK().
 		WithHeader("Content-Type", "application/json").
 		WithJSONBody(map[string]any{"count": 0, "next": nil, "previous": nil, "results": []any{}})
 
 	DescribeTable("allocates and releases the same BMI after NetBox recovers",
 		func(ctx SpecContext, response gowiremock.Response, wantReason string, minListRequests int) {
-			ns := os.Getenv("BMF_NETBOX_IT_NAMESPACE")
-			if ns == "" {
-				Skip("run the installer SUITE=bmf-netbox phase")
-			}
-			httpsPort := os.Getenv("BMF_NETBOX_IT_HTTPS_PORT")
-			if httpsPort == "" {
-				httpsPort = "8443"
-			}
-
-			kubeconfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-				clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{},
-			).ClientConfig()
-			Expect(err).NotTo(HaveOccurred())
-			cluster, err := kubernetes.NewForConfig(kubeconfig)
-			Expect(err).NotTo(HaveOccurred())
-
-			deviceID := int(time.Now().UnixMilli()%1_000_000_000 + 1)
-			selector := map[string]string{"fixture": fmt.Sprintf("kind-%d", deviceID)}
-			secret, err := cluster.CoreV1().Secrets(ns).Get(ctx, netboxTokenSecret, metav1.GetOptions{})
-			Expect(err).NotTo(HaveOccurred())
-			token := string(secret.Data["token"])
-			admin := wiremock.ServiceProxyAdmin(cluster, ns, netboxFixture, "http")
-			// Each spec owns this WireMock instance while it runs.
-			_, err = admin(ctx, http.MethodPost, "/__admin/reset", nil)
-			Expect(err).NotTo(HaveOccurred())
-			fixture := configureNetBoxFixture(ctx, admin, token, deviceID, selector)
-			fixturePassword := rand.Text()
-			seedNetBoxBMCSecret(ctx, cluster, ns, httpsPort, deviceID, fixturePassword)
-
 			restoreListing := overrideNetBoxList(ctx, admin, token, selector["fixture"], response)
-			name := fmt.Sprintf("netbox-it-%d", time.Now().UnixNano())
-			netboxHost := fmt.Sprintf("netbox-%d", deviceID)
 			uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
 
 			By("observing the NetBox response and the unallocated BMI")
@@ -132,10 +154,6 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 			By("restoring device listing and verifying that the same BMI allocates and releases")
 			restoreListing(ctx)
 			verifyNetBoxAllocationAndRelease(ctx, cluster, ns, fixture, deviceID, name, uid, fixturePassword)
-			for _, name := range []string{netboxTokenSecret, "fulfillment-controller-credentials"} {
-				_, err := cluster.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-				Expect(err).NotTo(HaveOccurred(), "expected %s to remain after allocation and release", name)
-			}
 		},
 		Entry("after an empty device list", emptyList, bmfv1alpha1.HostConditionReasonNoMatchingHosts, 1),
 		Entry("after a connection closes without a response", gowiremock.OK().WithFault(gowiremock.FaultEmptyResponse),
@@ -299,6 +317,11 @@ func verifyNetBoxAllocationAndRelease(
 		g.Expect(state.Status).To(Equal("staged"))
 		g.Expect(state.CustomFields["osac_instance_id"]).To(BeNil())
 	}, 2*time.Minute, 2*time.Second).Should(Succeed())
+
+	for _, name := range []string{netboxTokenSecret, "fulfillment-controller-credentials"} {
+		_, err := cluster.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred(), "expected %s to remain after allocation and release", name)
+	}
 }
 
 func configureNetBoxFixture(

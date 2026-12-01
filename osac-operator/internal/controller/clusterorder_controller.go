@@ -1315,10 +1315,16 @@ func (r *ClusterOrderReconciler) findNamespace(ctx context.Context, instance *v1
 func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.Request, instance *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting clusterorder")
+	usesCaaSEndpointLifecycle := clusterOrderUsesEndpointLifecycle(instance)
 
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
+	if usesCaaSEndpointLifecycle && apimeta.FindStatusCondition(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) == nil {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionFalse, "Waiting for endpoint cleanup", "CleanupPending")
+	}
 
 	// The add-on controller gets one deletion pass through its finalizer to
 	// cancel active jobs. Job state itself must not block ClusterOrder teardown.
@@ -1350,6 +1356,14 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	done, cleanupResult, err := r.reconcileAutoExternalIPCleanup(ctx, instance)
 	if err != nil || !done {
 		return cleanupResult, err
+	}
+	// Persist the endpoint teardown gate before either the core delete job or
+	// worker cleanup can proceed.
+	if usesCaaSEndpointLifecycle && !apimeta.IsStatusConditionTrue(instance.Status.Conditions,
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady)) {
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+			metav1.ConditionTrue, "Endpoint resources and cancelled endpoint jobs are cleaned up", "CleanupComplete")
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	// Handle deprovisioning via provider

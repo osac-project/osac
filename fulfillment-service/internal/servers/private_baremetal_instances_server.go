@@ -335,6 +335,9 @@ func (s *PrivateBareMetalInstancesServer) Create(ctx context.Context, request *p
 // published Catalog Item or a direct Template, applies Catalog rules and Template defaults,
 // then checks the resulting image, network, and other required inputs.
 func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.BareMetalInstance) (warnings []string, err error) {
+	if err = guardCaaSWorkerMetadata(ctx, candidate); err != nil {
+		return nil, err
+	}
 	template, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return nil, err
@@ -458,6 +461,9 @@ func (s *PrivateBareMetalInstancesServer) resolveCreationSource(ctx context.Cont
 func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 	request *privatev1.BareMetalInstancesUpdateRequest) (response *privatev1.BareMetalInstancesUpdateResponse, err error) {
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.BareMetalInstance) error {
+		if err := rejectCaaSWorkerMetadataTamper(ctx, current, candidate); err != nil {
+			return err
+		}
 		if err := s.validateAndResolveUserDataSecret(
 			ctx,
 			candidate.GetSpec(),

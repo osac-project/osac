@@ -22,9 +22,9 @@ make -C tests/integration/caas consumer-suites NETWORKING_CONSUMER_SUITES=shared
 |---|---|---|---|---|---|
 | `shared-resource-lifecycle` | shared | `bmaas-netris`, `all-services-netris-cudn-evpn`, `networking-disabled` | success | Fabric shared-resource tasks | Task 3 (implemented; Kind profile run pending) |
 | `shared-capability-rejection` | shared | `bmaas-netris`, `bmaas-agentless-net` | reject | FabricDomain / capability gates | Task 3 (implemented; Kind profile run pending) |
-| `bmaas-standalone-lifecycle` | bmaas | `bmaas-netris`, `caas-bmaas-netris-no-vmaas`, `all-services-netris-cudn-evpn` | success | apply/delete NetworkAttachment, DHCP lease, EIP | Task 4 (pending) |
-| `bmaas-agentless-lifecycle` | bmaas | `bmaas-agentless-net` | success | AgentlessNet attachment + fixture switch state | Task 4 (pending) |
-| `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | Task 4 (pending) |
+| `bmaas-standalone-lifecycle` | bmaas | `bmaas-netris`, `caas-bmaas-netris-no-vmaas`, `all-services-netris-cudn-evpn` | success | apply/delete NetworkAttachment, DHCP lease, EIP | Task 4 (implemented; Kind profile run pending) |
+| `bmaas-agentless-lifecycle` | bmaas | `bmaas-agentless-net` | success | AgentlessNet attachment + fixture switch state | Task 4 (implemented; Kind profile run pending) |
+| `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | Task 4 (implemented; Kind profile run pending) |
 | `vmaas-lifecycle` | vmaas | `vmaas-netris-cudn-evpn`, `all-services-netris-cudn-evpn` | success | K8s+Fabric NetworkAttachment with thin virt stub | Task 5 (pending) |
 | `vmaas-contract-rejection` | vmaas | `vmaas-agentless-cudn-evpn`, `vmaas-no-kubernetes-manager` | reject | installer / NetworkClass contract | Task 5 (pending) |
 | `cross-service-isolation` | shared | `all-services-netris-cudn-evpn` | success | concurrent BMI + ComputeInstance | Task 6 (pending) |

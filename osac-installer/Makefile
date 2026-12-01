@@ -1272,9 +1272,6 @@ ifeq ($(BMF_TEST_PHASES),)
 endif
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(BMF_IT_IMAGE) -f ../bare-metal-fulfillment-operator/Containerfile ..)
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
-ifneq ($(filter bmf-netbox,$(BMF_TEST_PHASES)),)
-	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/fulfillment-service:it -f ../fulfillment-service/Containerfile ..)
-endif
 
 .PHONY: test
 test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas)
@@ -1377,27 +1374,16 @@ endif
 		./scripts/test-bmf-handoff.sh
 endif
 ifneq ($(filter bmf-netbox,$(BMF_TEST_PHASES)),)
-ifneq ($(BMF_TEST_IMAGES_PRELOADED),true)
-	$(call kind-load-image,localhost/fulfillment-service:it)
-endif
-	# Recreate the mock so a failed run cannot carry a claimed device into the next run.
-	kubectl delete -n $(NS) deployment/bmf-netbox-fixture --ignore-not-found
-	@token=$$(openssl rand -hex 24); \
-		wiremock_image="$$(cat ../bare-metal-fulfillment-operator/test/wiremock/image.txt)"; \
-		sed -e "s|@WIREMOCK_IMAGE@|$$wiremock_image|" \
-			-e "s/@NETBOX_TOKEN@/$$token/" \
-			../bare-metal-fulfillment-operator/test/integration/testdata/netbox.yaml \
-		| kubectl apply -n $(NS) -f -
-	kubectl rollout status -n $(NS) deployment/bmf-netbox-fixture --timeout=3m
-	# Kind mirrors the BMaaS profile's in-cluster HTTP. The NetBox client tests cover TLS and CA trust.
+	./scripts/test-bmf-netbox-fixtures.sh
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		INSTANCE_VALUES_EXTRA="$${INSTANCE_VALUES_EXTRA} -f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-values.yaml" \
-		EXTRA_HELM_ARGS="--set service.internalHostname=fulfillment-internal-api.$(NS).svc.cluster.local \
-			--set bmf.netbox.bmhNamespace=$(NS) \
+		EXTRA_HELM_ARGS="--set bmf.netbox.bmhNamespace=$(NS) \
 			--set bmf.netbox.url=http://bmf-netbox-fixture.$(NS).svc.cluster.local:8080 \
-			--set bmf.secretAPI.url=https://fulfillment-internal-api.$(NS).svc.cluster.local:8001 \
+			--set bmf.secretAPI.url=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443 \
+			--set service.auth.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8444/realms/osac \
+			--set bmf.secretAPI.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8444/realms/osac \
 			$(METERING_IT_IMAGE_ARGS)"
-	cd ../bare-metal-fulfillment-operator && BMF_NETBOX_IT_NAMESPACE="$(NS)" BMF_NETBOX_IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call junit-report,bmf-netbox) --timeout 30m -v --label-filter bmf-netbox test/integration
+	cd ../bare-metal-fulfillment-operator && BMF_NETBOX_IT_NAMESPACE="$(NS)" ginkgo run $(call junit-report,bmf-netbox) --timeout 30m -v --label-filter bmf-netbox test/integration
 endif
 
 ##@ Charts

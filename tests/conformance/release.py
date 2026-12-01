@@ -6,6 +6,7 @@ import base64
 import binascii
 import gzip
 import json
+import zlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,7 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
             [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}"]
         )
     if len(releases) > 1:
-        listed = ", ".join(f"helm release {name!r} (chart {version!r})" for version, name in releases)
+        listed = ", ".join(f"helm release {name!r} (version {version!r})" for version, name in releases)
         raise ConfigError(
             [
                 f"more than one deployed Helm release for chart {UMBRELLA_CHART_NAME!r} "
@@ -145,7 +146,7 @@ def _release_document(encoded: str) -> Mapping[str, Any]:
         if raw.startswith(_GZIP_MAGIC):
             raw = gzip.decompress(raw)
         document = json.loads(raw)
-    except (binascii.Error, gzip.BadGzipFile, json.JSONDecodeError, OSError, ValueError) as exc:
+    except (binascii.Error, EOFError, gzip.BadGzipFile, json.JSONDecodeError, OSError, ValueError, zlib.error) as exc:
         raise ValueError(str(exc)) from None
     if not isinstance(document, Mapping):
         raise ValueError("the release is not a mapping")

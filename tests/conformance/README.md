@@ -155,6 +155,9 @@ release explicitly:
 podman run --rm -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=0.0.1 ...
 ```
 
+With no container runtime socket, neither the label nor the tag is readable, so
+an in-cluster run must set `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`.
+
 ## Running the image
 
 The operator pulls the suite image; it does not build it. The image reference is

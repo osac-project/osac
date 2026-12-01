@@ -519,14 +519,12 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	}
 
 	return osacv1alpha1.VolumeSpec{
-		StorageTier:       t.volume.GetSpec().GetStorageTier(),
-		SizeGiB:           t.volume.GetSpec().GetSizeGib(),
-		AccessMode:        protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
-		Topology:          topology,
-		ComputeInstance:   protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
-		Cluster:           protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
-		BareMetalInstance: protoBareMetalInstanceRefToCRD(t.volume.GetSpec().GetBaremetalInstance()),
-		DiskImage:         protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
+		StorageTier:     t.volume.GetSpec().GetStorageTier(),
+		SizeGiB:         t.volume.GetSpec().GetSizeGib(),
+		AccessMode:      protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
+		Topology:        topology,
+		ComputeInstance: protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
+		DiskImage:       protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
 	}
 }
 
@@ -537,30 +535,6 @@ func protoComputeInstanceRefToCRD(source *privatev1.ComputeInstanceLocalReferenc
 		return nil
 	}
 	return &osacv1alpha1.ComputeInstanceLocalReference{
-		ID:   source.GetId(),
-		Name: source.GetName(),
-	}
-}
-
-// protoClusterRefToCRD converts the proto ClusterLocalReference to the CRD
-// ClusterLocalReference, carrying the reference verbatim.
-func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1.ClusterLocalReference {
-	if source == nil {
-		return nil
-	}
-	return &osacv1alpha1.ClusterLocalReference{
-		ID:   source.GetId(),
-		Name: source.GetName(),
-	}
-}
-
-// protoBareMetalInstanceRefToCRD converts the proto BareMetalInstanceLocalReference
-// to the CRD BareMetalInstanceLocalReference, carrying the reference verbatim.
-func protoBareMetalInstanceRefToCRD(source *privatev1.BareMetalInstanceLocalReference) *osacv1alpha1.BareMetalInstanceLocalReference {
-	if source == nil {
-		return nil
-	}
-	return &osacv1alpha1.BareMetalInstanceLocalReference{
 		ID:   source.GetId(),
 		Name: source.GetName(),
 	}

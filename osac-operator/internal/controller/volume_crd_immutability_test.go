@@ -99,23 +99,6 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 		Expect(err.Error()).To(ContainSubstring("computeInstance owner is immutable"))
 	})
 
-	It("rejects adding a second owner arm", func() {
-		updated := fetch()
-		updated.Spec.Cluster = &osacv1alpha1.ClusterLocalReference{ID: "cl-added"}
-		err := k8sClient.Update(testCtx, updated)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("at most one owner"))
-	})
-
-	It("rejects moving between owner kinds", func() {
-		updated := fetch()
-		updated.Spec.ComputeInstance = nil
-		updated.Spec.Cluster = &osacv1alpha1.ClusterLocalReference{ID: "cl-moved"}
-		err := k8sClient.Update(testCtx, updated)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("immutable"))
-	})
-
 	DescribeTable("rejects removing an immutable optional field",
 		func(message string, clear func(spec *osacv1alpha1.VolumeSpec)) {
 			updated := fetch()

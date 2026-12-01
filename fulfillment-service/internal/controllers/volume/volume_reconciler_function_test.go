@@ -253,8 +253,6 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.ComputeInstance).To(Equal(&osacv1alpha1.ComputeInstanceLocalReference{
 			ID: "ci-01a1",
 		}))
-		Expect(spec.Cluster).To(BeNil())
-		Expect(spec.BareMetalInstance).To(BeNil())
 		Expect(spec.DiskImage).To(Equal(&osacv1alpha1.DiskImageReference{
 			ID:      "img-1",
 			Name:    "fedora",
@@ -298,8 +296,6 @@ var _ = Describe("buildSpec", func() {
 		spec := t.buildSpec()
 
 		Expect(spec.ComputeInstance).To(BeNil())
-		Expect(spec.Cluster).To(BeNil())
-		Expect(spec.BareMetalInstance).To(BeNil())
 		Expect(spec.DiskImage).To(BeNil())
 	})
 })
@@ -1095,38 +1091,6 @@ var _ = Describe("selectHub", func() {
 		err := t.selectHub(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(t.hubId).To(Equal("hub-ci"))
-	})
-
-	It("trusts a supplied hub for an owner kind that cannot be calculated", func() {
-		hubCache := controllers.NewMockHubCache(ctrl)
-		hubCache.EXPECT().
-			Get(gomock.Any(), "hub-supplied").
-			Return(&controllers.HubEntry{
-				Namespace: "supplied-ns",
-				Client:    fake.NewClientBuilder().Build(),
-			}, nil)
-
-		hubsClient := NewMockHubsClient(ctrl)
-
-		t := &task{
-			r: &function{
-				logger:     logger,
-				hubCache:   hubCache,
-				hubsClient: hubsClient,
-			},
-			volume: privatev1.Volume_builder{
-				Id: "vol-cluster-owned",
-				Spec: privatev1.VolumeSpec_builder{
-					Cluster:     privatev1.ClusterLocalReference_builder{Id: "cl-1"}.Build(),
-					SuppliedHub: "hub-supplied",
-				}.Build(),
-			}.Build(),
-		}
-
-		err := t.selectHub(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(t.hubId).To(Equal("hub-supplied"))
-		Expect(t.hubNamespace).To(Equal("supplied-ns"))
 	})
 
 	It("trusts a supplied hub for an ownerless volume", func() {

@@ -80,16 +80,16 @@ moved coverage.
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
 routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
 
-## Optional: Stretched VMaaS/BMaaS Netris
+## Stretched VMaaS/BMaaS networking
 
 The stretched networking suite checks shared-subnet connectivity between a
-ComputeInstance and a BareMetalInstance. Start it with `/test stretched-netris`
-or its checkbox in the pull request's E2E comment. It has a separate
-`E2E / Stretched Netris Full Install` line and uses the `full-ci`
-profile with `values/full-ci/netris.yaml`. The workflow provisions the Netris/EVPN infrastructure; the test
-itself checks OSAC networking behavior and is not backend-specific. The broad
-Netris `full` suite excludes `tests/e2e/networking/vmaas` and
-`tests/e2e/networking/bmaas` and includes this test.
+ComputeInstance and a BareMetalInstance. It has no GitHub Actions workflow and
+no line on the pull request: run it by hand against a Netris lab with
+`make e2e INFRA=netris DEPLOY_SUITE=full TEST_SUITE=stretched` in
+osac-test-infra, which uses the `full-ci` profile with
+`values/full-ci/netris.yaml`. The broad Netris `full` suite excludes
+`tests/e2e/networking/vmaas` and `tests/e2e/networking/bmaas` and includes
+this test.
 
 ## Approvals after a rebase, and pull requests from forks
 
@@ -173,7 +173,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr-vmaas.yml`, see below). The line on the pull request follows that run (waiting for a runner, running, then passed
   or failed, with a link to its log); a suite the policy did not pick does not run and has no line.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-stretched-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -194,8 +194,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test vmaas-netris` starts the separate VMaaS Netris suite; `/test stretched-netris` starts the shared-subnet
-  connectivity test. Each requires a dedicated Netris lab. The rules they apply
+  `/test vmaas-netris` starts the separate VMaaS Netris suite. Each requires a dedicated Netris lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.

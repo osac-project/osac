@@ -18,6 +18,7 @@ import (
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/metal3"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/scenario"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // setupControllers registers each component's controllers with the manager.
@@ -108,6 +109,11 @@ func setupControllers(mgr ctrl.Manager, reader client.Reader, cfg Config) error 
 	}
 
 	if err := ovn.SetupWithManager(mgr, reader, cfg.SettingsNamespace); err != nil {
+		return err
+	}
+
+	vms := &virt.VirtualMachineReconciler{Client: mgr.GetClient(), APIReader: reader}
+	if err := vms.SetupWithManager(mgr); err != nil {
 		return err
 	}
 

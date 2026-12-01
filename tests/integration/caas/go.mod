@@ -46,6 +46,7 @@ require (
 	go.mongodb.org/mongo-driver v1.17.7 // indirect
 	gorm.io/gorm v1.24.5 // indirect
 	k8s.io/apiserver v0.37.1 // indirect
+	kubevirt.io/api v1.9.1 // indirect
 )
 
 require (

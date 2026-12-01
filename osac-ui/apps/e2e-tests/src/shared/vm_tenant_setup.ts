@@ -70,6 +70,23 @@ export const prepareVmTenant = async (
     }
   }
 
+  // Quota changes do not trigger tenant reconciliation; request one after all
+  // tenant overrides exist so default networking can be retried.
+  await readOwnedTenant(page, owned);
+  const signal = await page.request.post(new URL(`${privateApi}.Tenants/Signal`, page.url()).href, {
+    data: { id: owned.id },
+    headers: { 'Connect-Protocol-Version': '1' },
+  });
+  try {
+    if (!signal.ok()) {
+      throw new Error(
+        `Could not signal the test tenant for reconciliation (HTTP ${signal.status()}).`,
+      );
+    }
+  } finally {
+    await signal.dispose();
+  }
+
   await expect
     .poll(
       async () => {

@@ -19,12 +19,13 @@ test('creates only tenant-scoped quotas and waits for default networking', async
     };
   }[] = [];
   let readinessReads = 0;
+  let signals = 0;
   const page = {
     url: () => 'http://example.test/admin/tenants',
     request: {
       post: (url: string, options: { data: unknown }) => {
         if (url.endsWith('.Tenants/Get')) {
-          if (quotas.length === 7) {
+          if (signals > 0) {
             readinessReads += 1;
           }
           return response(200, {
@@ -35,12 +36,21 @@ test('creates only tenant-scoped quotas and waits for default networking', async
                 conditions: [
                   {
                     type: 'TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY',
-                    status: readinessReads > 1 ? 'CONDITION_STATUS_TRUE' : 'CONDITION_STATUS_FALSE',
+                    status:
+                      signals > 0 && readinessReads > 1
+                        ? 'CONDITION_STATUS_TRUE'
+                        : 'CONDITION_STATUS_FALSE',
                   },
                 ],
               },
             },
           });
+        }
+        if (url.endsWith('.Tenants/Signal')) {
+          expect(quotas).toHaveLength(7);
+          expect(options.data).toEqual({ id: owned.id });
+          signals += 1;
+          return response(200, {});
         }
         expect(url).toBe('http://example.test/api/fulfillment/osac.private.v1.QuotaLimits/Create');
         quotas.push(options.data as (typeof quotas)[number]);
@@ -52,6 +62,7 @@ test('creates only tenant-scoped quotas and waits for default networking', async
   await prepareVmTenant(page, owned, 'test-tier', 5_000);
 
   expect(readinessReads).toBe(2);
+  expect(signals).toBe(1);
   expect(quotas.map(({ object }) => object.spec.dimension)).toEqual([
     'network.virtual_networks',
     'network.nat_gateways',
@@ -67,6 +78,60 @@ test('creates only tenant-scoped quotas and waits for default networking', async
     expect(object.spec.scope).toBe('QUOTA_SCOPE_TENANT');
     expect(object.spec.value).toBe('10000');
   }
+});
+
+test('does not signal a tenant replaced after quota creation', async () => {
+  let reads = 0;
+  let signals = 0;
+  const page = {
+    url: () => 'http://example.test/admin/tenants',
+    request: {
+      post: (url: string) => {
+        if (url.endsWith('.Tenants/Get')) {
+          reads += 1;
+          return response(200, {
+            object: {
+              id: owned.id,
+              metadata: {
+                creationTimestamp: reads > 7 ? '2026-02-01T00:00:00Z' : owned.creationTimestamp,
+              },
+            },
+          });
+        }
+        if (url.endsWith('.Tenants/Signal')) signals += 1;
+        return response(200, {});
+      },
+    },
+  } as unknown as Page;
+
+  await expect(prepareVmTenant(page, owned, 'test-tier')).rejects.toThrow(
+    'The current tenant does not match the tenant created by this run.',
+  );
+  expect(signals).toBe(0);
+});
+
+test('reports failure to signal tenant reconciliation', async () => {
+  let quotaCreates = 0;
+  const page = {
+    url: () => 'http://example.test/admin/tenants',
+    request: {
+      post: (url: string) => {
+        if (url.endsWith('.Tenants/Get')) {
+          return response(200, {
+            object: { id: owned.id, metadata: { creationTimestamp: owned.creationTimestamp } },
+          });
+        }
+        if (url.endsWith('.Tenants/Signal')) return response(403, {});
+        quotaCreates += 1;
+        return response(200, {});
+      },
+    },
+  } as unknown as Page;
+
+  await expect(prepareVmTenant(page, owned, 'test-tier')).rejects.toThrow(
+    'Could not signal the test tenant for reconciliation (HTTP 403).',
+  );
+  expect(quotaCreates).toBe(7);
 });
 
 test('does not create quotas for a replaced tenant', async () => {

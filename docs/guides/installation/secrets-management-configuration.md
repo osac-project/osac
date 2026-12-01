@@ -85,11 +85,15 @@ Change the ID and secret together, in this order:
    workloads read the same projection.
 4. Reconcile every existing tenant so its role is rebound. Tenants reconcile on
    events and on the controller's startup and periodic synchronization, which
-   defaults to every hour. To avoid that wait, restart the controller:
-   `kubectl rollout restart deployment/fulfillment-controller -n "$NS"`.
+   defaults to every hour and is disabled when `service.controller.sync` is
+   `false`. With synchronization enabled, restart the controller to reconcile
+   all tenants immediately:
+   `kubectl rollout restart deployment/fulfillment-controller -n <release-namespace>`.
+   If it is `false`, enable it for the cutover, restart, and restore the value
+   afterwards.
 5. Confirm the binding for every tenant returned by `osac get tenants`,
    including `system` and `shared`. Tenant roles live in the `jwt` mount:
-   `vault read -namespace="$VAULT_PARENT/$TENANT" auth/jwt/role/service-access -format=json | jq -r '.data.bound_claims.azp // empty'`
+   `vault read -format=json -namespace="$VAULT_PARENT/$TENANT" auth/jwt/role/service-access | jq -r '.data.bound_claims.azp[0] // empty'`
    must print the new ID. Logins with the new ID fail until it does.
 6. Once both workloads use the new ID and tenant logins succeed, remove the old
    client ID from the parent `lifecycle` role's `bound_claims.azp`.

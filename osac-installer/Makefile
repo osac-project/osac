@@ -58,9 +58,7 @@ override OIDC_IDP_CA_FILE := $(value OIDC_IDP_CA_FILE)
 export OIDC_IDP_CA_FILE
 OIDC_IDP_CA_HELM_ARGS = $(if $(strip $(OIDC_IDP_CA_FILE)),--set-file keycloak.oidcIdpTrust.caPem="$${OIDC_IDP_CA_FILE}")
 FULFILLMENT_GINKGO_ARGS ?=
-# Opt in to the service-only phase with dedicated system project credentials.
-FULFILLMENT_SYSTEM_PROJECT_TEST ?= false
-SYSTEM_PROJECT_FIXTURE := $(and $(filter fulfillment,$(SUITE)),$(filter true,$(FULFILLMENT_SYSTEM_PROJECT_TEST)))
+FULFILLMENT_SYSTEM_PROJECT_PROVISIONER_ENV = IT_SYSTEM_PROJECT_PROVISIONER_SECRET=osac-tenant-project-provisioner IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE=$(NS)
 FULFILLMENT_SERVICE_ONLY_VALUES = --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)
 FULFILLMENT_SERVICE_ONLY_ARGS = $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
 FULFILLMENT_IT_REPORT_DIR ?=
@@ -1291,10 +1289,8 @@ test-platform-images: validate-ns ## Build and load the API, metering and operat
 	$(call kind-load-image,localhost/fulfillment-service:it)
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
 	$(call kind-load-image,$(METERING_IT_IMAGE))
-ifneq ($(SYSTEM_PROJECT_FIXTURE),true)
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
-endif
 
 .PHONY: test
 test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|caas)
@@ -1337,60 +1333,22 @@ ifeq ($(SUITE),fulfillment)
 # No operator runs in this phase: the specs report networking and tenant status
 # through the private API as the operator's feedback controllers would, so a
 # running operator would race them. The networking-operator phase covers it.
-ifeq ($(SYSTEM_PROJECT_FIXTURE),true)
-# Do not use a recursive Make recipe marker on the fixture shell. Dry runs
-# must leave credential creation and cleanup unevaluated.
-	set -eu; \
-	test "$(PLATFORM)" = kind; \
-	project_kubeconfig=; \
-	project_secret="$$(python3 -c 'import json, secrets; print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"generateName": "osac-it-system-project-", "annotations": {"osac.openshift.io/tenant": "system"}}, "stringData": {"client-secret": secrets.token_hex(32)}}))' \
-		| kubectl $(KIND_KUBECTL_TARGET) -n "$(NS)" create -f - -o jsonpath='{.metadata.name}')"; \
-	cleanup_project_fixture() { \
-		test_status=$$?; \
-		if [ -n "$$project_kubeconfig" ]; then \
-			rm -f -- "$$project_kubeconfig" || test_status=1; \
-		fi; \
-		if helm upgrade osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
-			$(INSTALL_HELM_TARGET) --namespace "$(NS)" --reuse-values \
-			--set service.systemProjectProvisioning.enabled=false --set-string service.systemProjectProvisioning.secretName= \
-			--no-hooks --wait --timeout 5m; then \
-			kubectl $(KIND_KUBECTL_TARGET) -n "$(NS)" delete secret "$$project_secret" --ignore-not-found || test_status=1; \
-		else \
-			echo 'Failed to disable system project provisioning in the test release. The fixture Secret has been retained.' >&2; \
-			test_status=1; \
-		fi; \
-		exit "$$test_status"; \
-	}; \
-	trap cleanup_project_fixture EXIT; \
-	$(MAKE_COMMAND) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES) --set service.systemProjectProvisioning.enabled=true --set-string service.systemProjectProvisioning.secretName=$$project_secret"; \
-	kubectl $(KIND_KUBECTL_TARGET) apply --server-side --field-manager=helm --force-conflicts \
-		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml; \
-	project_kubeconfig="$$(mktemp)"; \
-	kubectl $(KIND_KUBECTL_TARGET) config view --raw --minify --flatten >"$$project_kubeconfig"; \
-	(cd ../fulfillment-service && KUBECONFIG="$$project_kubeconfig" KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" \
-		IT_SYSTEM_PROJECT_PROVISIONER_SECRET="$$project_secret" IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE="$(NS)" \
-		IT_MCP_SCOPE_UPGRADE=true ginkgo run $(FULFILLMENT_SERVICE_ONLY_ARGS))
-else
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="$(FULFILLMENT_SERVICE_ONLY_VALUES)"
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
 		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true ginkgo run $(FULFILLMENT_SERVICE_ONLY_ARGS)
+	cd ../fulfillment-service && $(FULFILLMENT_SYSTEM_PROJECT_PROVISIONER_ENV) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true ginkgo run $(FULFILLMENT_SERVICE_ONLY_ARGS)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' it
+	cd ../fulfillment-service && $(FULFILLMENT_SYSTEM_PROJECT_PROVISIONER_ENV) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' it
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' it
+	cd ../fulfillment-service && $(FULFILLMENT_SYSTEM_PROJECT_PROVISIONER_ENV) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' it
 endif
-endif
-ifneq ($(SYSTEM_PROJECT_FIXTURE),true)
 ifneq ($(filter $(SUITE),fulfillment compute-storage),)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
-endif
+	cd ../fulfillment-service && $(FULFILLMENT_SYSTEM_PROJECT_PROVISIONER_ENV) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
 endif
 ifeq ($(SUITE),operator)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)

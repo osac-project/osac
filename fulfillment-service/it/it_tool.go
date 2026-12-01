@@ -106,7 +106,6 @@ type Tool struct {
 	userTokenSource auth.TokenSource
 
 	systemProjectConnection *grpc.ClientConn
-	systemProjectClientID   string
 }
 
 // ToolView contains the gRPC connections and HTTP clients that can be used to connect to the cluster. This is a
@@ -221,8 +220,8 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
 func (t *Tool) Setup(ctx context.Context) (err error) {
 	defer func() {
-		if err != nil && t.systemProjectClientID != "" {
-			err = errors.Join(err, t.cleanupSystemProjectProvisioner(ctx))
+		if err != nil && t.systemProjectConnection != nil {
+			err = errors.Join(err, t.closeSystemProjectProvisioner())
 		}
 	}()
 
@@ -365,33 +364,19 @@ func (t *Tool) Setup(ctx context.Context) (err error) {
 func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
 	name := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_SECRET")
 	if name == "" {
-		return nil
+		return errors.New("IT_SYSTEM_PROJECT_PROVISIONER_SECRET is required")
 	}
 	namespace := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE")
+	if namespace == "" {
+		return errors.New("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE is required")
+	}
 	credential, err := t.kubeClientSet.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("read system project provisioning fixture: %w", err)
+		return fmt.Errorf("read system project provisioner credential: %w", err)
 	}
 	secret := string(credential.Data["client-secret"])
 	if secret == "" {
-		return errors.New("system project provisioning fixture is missing its client-secret key")
-	}
-	clientID := uuid.New()
-	// Keycloak may create the client even if the response fails.
-	t.systemProjectClientID = clientID
-	code, _, err := t.KeycloakAdminRequest(ctx, http.MethodPost, "/clients", map[string]any{
-		"id": clientID, "clientId": auth.SystemProjectProvisionerClientID, "secret": secret,
-		"enabled": true, "protocol": "openid-connect", "clientAuthenticatorType": "client-secret",
-		"serviceAccountsEnabled": true, "publicClient": false, "fullScopeAllowed": false,
-		"standardFlowEnabled": false, "implicitFlowEnabled": false, "directAccessGrantsEnabled": false,
-		"defaultClientScopes":  []string{"basic", "profile", auth.Audience, "service_account"},
-		"optionalClientScopes": []string{},
-	})
-	if err != nil {
-		return fmt.Errorf("create system project provisioner in Keycloak: %w", err)
-	}
-	if code != http.StatusCreated {
-		return fmt.Errorf("create system project provisioner in Keycloak: HTTP %d", code)
+		return errors.New("system project provisioner credential is missing its client-secret key")
 	}
 	store, err := auth.NewMemoryTokenStore().SetLogger(t.logger).Build()
 	if err != nil {
@@ -407,24 +392,13 @@ func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
 	return err
 }
 
-func (t *Tool) cleanupSystemProjectProvisioner(ctx context.Context) error {
-	var connectionErr, clientErr error
-	if t.systemProjectConnection != nil {
-		connectionErr = t.systemProjectConnection.Close()
-		t.systemProjectConnection = nil
+func (t *Tool) closeSystemProjectProvisioner() error {
+	if t.systemProjectConnection == nil {
+		return nil
 	}
-	if t.systemProjectClientID != "" {
-		code, _, err := t.KeycloakAdminRequest(ctx, http.MethodDelete, "/clients/"+t.systemProjectClientID, nil)
-		switch {
-		case err != nil:
-			clientErr = fmt.Errorf("delete system project provisioner in Keycloak: %w", err)
-		case code == http.StatusNoContent || code == http.StatusNotFound:
-			t.systemProjectClientID = ""
-		default:
-			clientErr = fmt.Errorf("delete system project provisioner in Keycloak: HTTP %d", code)
-		}
-	}
-	return errors.Join(connectionErr, clientErr)
+	err := t.systemProjectConnection.Close()
+	t.systemProjectConnection = nil
+	return err
 }
 
 // Connect opens API clients using identities and credentials prepared by Setup.
@@ -1943,7 +1917,7 @@ func (t *Tool) Close(ctx context.Context) error {
 // cleanup closes clients, optionally exports logs, then removes temporary files.
 func (t *Tool) cleanup(ctx context.Context, exportLogs bool) error {
 	var errs []error
-	if err := t.cleanupSystemProjectProvisioner(ctx); err != nil {
+	if err := t.closeSystemProjectProvisioner(); err != nil {
 		errs = append(errs, err)
 	}
 

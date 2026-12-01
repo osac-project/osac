@@ -254,7 +254,8 @@ if ok "$rc" && oc_has "$WORK/s6" "get gatewayclass custom-class" \
    && oc_has "$WORK/s6" "service-name=custom-gw-custom-class" \
    && oc_has "$WORK/s6" "get endpointslices -n custom-ns" \
    && grep -q "10.10.10.10" "$WORK/s6/logs/applies.log" 2>/dev/null \
-   && grep -q "10.10.10.11" "$WORK/s6/logs/applies.log" 2>/dev/null; then
+   && grep -q "10.10.10.11" "$WORK/s6/logs/applies.log" 2>/dev/null \
+   && [ "$(grep -c "kind: EndpointSlice" "$WORK/s6/logs/applies.log" 2>/dev/null || echo 0)" -ge 4 ]; then
   pass "6 custom gateway settings reach preflight, helm and the bridge"
 else fail "6 custom gateway settings reach preflight, helm and the bridge (rc=$rc)"; fi
 
@@ -412,6 +413,39 @@ if [ "$rc" -ne 0 ] && grep -q "could not list Subscriptions" "$WORK/s12c/out.log
    && grep -q "Forbidden" "$WORK/s12c/out.log"; then
   pass "12c failed Subscription query fails the hook with the error"
 else fail "12c failed Subscription query fails the hook with the error (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 13
+# The INGRESS_DRIVER gate must reject empty and multiword values with the
+# clear Make error: filter treated both as valid and they reached
+# --set service.ingress.driver=.
+rc=$(run_make "$WORK/s13a" INGRESS_DRIVER= -- install-osac)
+if ! ok "$rc" && log_has "$WORK/s13a" "INGRESS_DRIVER must be envoy or gatewayapi"; then
+  pass "13a empty INGRESS_DRIVER rejected"
+else fail "13a empty INGRESS_DRIVER rejected (rc=$rc)"; fi
+
+rc=$(run_make "$WORK/s13b" INGRESS_DRIVER="envoy gatewayapi" -- install-osac)
+if ! ok "$rc" && log_has "$WORK/s13b" "INGRESS_DRIVER must be envoy or gatewayapi"; then
+  pass "13b multiword INGRESS_DRIVER rejected"
+else fail "13b multiword INGRESS_DRIVER rejected (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 14
+# A static gatewayAddress in an instance values file (or -f overlay) must
+# be rejected exactly like the EXTRA_HELM_ARGS spelling: the chart's static
+# slices and the installer bridge use identical slice names, and a release
+# that later clears the value deletes the slices the bridge applied.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: 192.0.2.99\n' > "$WORK/gwaddr-overlay.yaml"
+rc=$(run_make "$WORK/s14a" INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-overlay.yaml" -- install-osac INGRESS_DRIVER=gatewayapi)
+if ! ok "$rc" && log_has "$WORK/s14a" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14a" "gwaddr-overlay.yaml"; then
+  pass "14a values-file gatewayAddress rejected with the offending file"
+else fail "14a values-file gatewayAddress rejected with the offending file (rc=$rc)"; fi
+
+# An explicitly empty gatewayAddress stays allowed.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
+rc=$(run_make "$WORK/s14b" INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml" -- install-osac INGRESS_DRIVER=gatewayapi)
+if ok "$rc"; then
+  pass "14b empty values-file gatewayAddress allowed"
+else fail "14b empty values-file gatewayAddress allowed (rc=$rc)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then

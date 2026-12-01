@@ -39,54 +39,62 @@ fi
 
 deadline=$(( SECONDS + TIMEOUT_SECONDS ))
 gateway_ips=""
-while :; do
-  # IPv4 only: the bridge slice is addressType IPv4, and a dual-stack gateway
-  # Service has one slice per family, so an unfiltered query would mix them.
-  # IPv6 gateways are not bridged (v1 constraint; the chart's static
-  # gatewayAddress path handles both families).
-  #
-  # One snapshot for the addresses AND their terminating state: reading them
-  # from two queries races - an endpoint that leaves the slice between the
-  # queries is never seen as terminating, and the guard below would publish
-  # its (possibly dead) address. A terminating endpoint can still report
-  # ready=true; snapshotting it would freeze a dead Pod IP into the bridge
-  # (nothing reconciles the bridge afterwards), so wait until no endpoint is
-  # terminating. Query failure must not be treated as "no endpoints": a
-  # transient error would read as an empty snapshot and the bridge would
-  # publish a dying Pod's address, so retry instead.
-  # Comma-separated fields, not tabs: read collapses runs of IFS whitespace
-  # (so a missing terminating condition would shift the address into the
-  # terminating field), while a non-whitespace IFS keeps empty fields intact.
-  snapshot=""
-  if ! snapshot=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
-    -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
-    -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{","}{.conditions.terminating}{","}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
+
+# Discover the ready gateway Pod addresses into gateway_ips. Exits on the
+# shared deadline; safe to call again later for a fresh snapshot.
+discover_gateway_ips() {
+  while :; do
+    # IPv4 only: the bridge slice is addressType IPv4, and a dual-stack gateway
+    # Service has one slice per family, so an unfiltered query would mix them.
+    # IPv6 gateways are not bridged (v1 constraint; the chart's static
+    # gatewayAddress path handles both families).
+    #
+    # One snapshot for the addresses AND their terminating state: reading them
+    # from two queries races - an endpoint that leaves the slice between the
+    # queries is never seen as terminating, and the guard below would publish
+    # its (possibly dead) address. A terminating endpoint can still report
+    # ready=true; snapshotting it would freeze a dead Pod IP into the bridge
+    # (nothing reconciles the bridge afterwards), so wait until no endpoint is
+    # terminating. Query failure must not be treated as "no endpoints": a
+    # transient error would read as an empty snapshot and the bridge would
+    # publish a dying Pod's address, so retry instead.
+    # Comma-separated fields, not tabs: read collapses runs of IFS whitespace
+    # (so a missing terminating condition would shift the address into the
+    # terminating field), while a non-whitespace IFS keeps empty fields intact.
+    local snapshot=""
+    if ! snapshot=$(oc get endpointslices -n "${GATEWAY_NAMESPACE}" \
+      -l "kubernetes.io/service-name=${GATEWAY_SERVICE}" \
+      -o jsonpath='{range .items[?(@.addressType=="IPv4")].endpoints[*]}{.conditions.ready}{","}{.conditions.terminating}{","}{.addresses[*]}{"\n"}{end}' 2>/dev/null); then
+      if (( SECONDS >= deadline )); then
+        echo "ERROR: endpointslice query for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} keeps failing after ${TIMEOUT_SECONDS}s" >&2
+        exit 1
+      fi
+      echo "  endpointslice query failed; retrying discovery..." >&2
+      sleep 10
+      continue
+    fi
+    gateway_ips=""
+    local ready terminating addresses
+    while IFS=',' read -r ready terminating addresses; do
+      [ -n "${ready}" ] || continue
+      if [[ "${ready}" == "true" && "${terminating}" != "true" && -n "${addresses}" ]]; then
+        gateway_ips+="${addresses} "
+      fi
+    done <<< "${snapshot}"
+    if [[ -n "${gateway_ips// /}" ]]; then
+      echo "Gateway ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} Pod IPs: ${gateway_ips}"
+      return 0
+    fi
     if (( SECONDS >= deadline )); then
-      echo "ERROR: endpointslice query for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} keeps failing after ${TIMEOUT_SECONDS}s" >&2
+      echo "ERROR: no ready gateway Pod IPs for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} after ${TIMEOUT_SECONDS}s" >&2
       exit 1
     fi
-    echo "  endpointslice query failed; retrying discovery..." >&2
+    echo "  waiting for ready gateway Pod IPs (${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE})..."
     sleep 10
-    continue
-  fi
-  gateway_ips=""
-  while IFS=',' read -r ready terminating addresses; do
-    [ -n "${ready}" ] || continue
-    if [[ "${ready}" == "true" && "${terminating}" != "true" && -n "${addresses}" ]]; then
-      gateway_ips+="${addresses} "
-    fi
-  done <<< "${snapshot}"
-  if [[ -n "${gateway_ips// /}" ]]; then
-    echo "Gateway ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} Pod IPs: ${gateway_ips}"
-    break
-  fi
-  if (( SECONDS >= deadline )); then
-    echo "ERROR: no ready gateway Pod IPs for ${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE} after ${TIMEOUT_SECONDS}s" >&2
-    exit 1
-  fi
-  echo "  waiting for ready gateway Pod IPs (${GATEWAY_NAMESPACE}/${GATEWAY_SERVICE})..."
-  sleep 10
-done
+  done
+}
+
+discover_gateway_ips
 
 bridge() {
   local service="$1" port_name="$2" eps=""
@@ -127,6 +135,12 @@ for service in fulfillment-api fulfillment-internal-api; do
     sleep 5
   done
 done
+
+# Refresh the snapshot before applying: the selectorless wait above can span
+# a gateway rollout, and the addresses captured before it can belong to Pods
+# that were replaced meanwhile. On an unchanged gateway this returns the same
+# addresses immediately.
+discover_gateway_ips
 
 # Remove the Envoy-era leftovers of the two Services at their source. The
 # Services are selectorless now, so the endpoints controllers no longer

@@ -24,6 +24,11 @@ type bmiState struct {
 	absent bool
 }
 
+// clusterAPIIDAnnotation marks a BareMetalInstance create as a CaaS worker and
+// names its owning Cluster. The fulfillment service accepts it only from the
+// controller service account and keys CaaS worker validation on it.
+const clusterAPIIDAnnotation = "osac.openshift.io/cluster-api-id"
+
 // errBMICreateRejected marks a BMI Create the fulfillment service definitively
 // rejected with a terminal gRPC status code and a server-side rollback: no BMI
 // record was persisted for the attempt. The underlying error and its status
@@ -123,7 +128,10 @@ func (r *Reconciler) buildBMICreateRequest(
 	workerName string, image *privatev1.DiskImageReference, ignitionRaw string,
 ) (*privatev1.BareMetalInstance, error) {
 	labels := map[string]string{clusterOrderLabel: co.Name}
-	annotations := map[string]string{ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name)}
+	annotations := map[string]string{
+		ownerReferenceAnnotation: fmt.Sprintf("ClusterOrder/%s", co.Name),
+		clusterAPIIDAnnotation:   cluster.GetId(),
+	}
 
 	var netAttachments []*privatev1.BareMetalNetworkAttachment
 	if na := co.Spec.NetworkAttachment; r.NetworkingProvisioningEnabled && na != nil && na.SubnetRef != "" {

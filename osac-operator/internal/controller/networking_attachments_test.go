@@ -207,6 +207,7 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		h          *netHarness
 		eipas      *ExternalIPAttachmentReconciler
 		ciID, clID string
+		subnet     *v1alpha1.Subnet
 	)
 	BeforeEach(func() {
 		h = newNetHarness(true)
@@ -215,7 +216,7 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		h.readyPool("pool-1")
 		h.allocatedIP("eip-1", "pool-1", "198.51.100.19")
 		h.readyVirtualNetwork("vn-1", false)
-		h.readySubnet("sn-1", "vn-1", false, testPlan)
+		subnet = h.readySubnet("sn-1", "vn-1", false, testPlan)
 	})
 
 	attachment := func(mutate func(*v1alpha1.ExternalIPAttachmentSpec)) *v1alpha1.ExternalIPAttachment {
@@ -302,6 +303,36 @@ var _ = Describe("ExternalIPAttachment and NATGateway controllers", func() {
 		reconcileNet(eipas, eipa)
 		Expect(h.aap.latest(networktask.AttachExternalIP, netFabric).vars["destination"]).To(Equal(map[string]any{
 			"address": "192.168.10.5", "routing_domain": map[string]any{"type": "provider_management"}}))
+	})
+
+	It("attaches a legacy Cluster ingress endpoint using the default subnet reference", func() {
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(subnet), subnet)).To(Succeed())
+		if subnet.Labels == nil {
+			subnet.Labels = map[string]string{}
+		}
+		subnet.Labels["osac.openshift.io/default"] = labelValueTrue
+		Expect(k8sClient.Update(ctx, subnet)).To(Succeed())
+		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: crdTestName("legacy-co"), Namespace: h.ns,
+			Labels: map[string]string{osacClusterOrderIDLabel: clID},
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			TemplateID:        "tpl",
+			NetworkAttachment: &v1alpha1.ClusterNetworkAttachment{SubnetRef: "default-ipv4"},
+		}}
+		Expect(k8sClient.Create(ctx, co)).To(Succeed())
+		co.Status.IngressEndpoint = "10.0.1.193"
+		Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+		eipa := attachment(func(s *v1alpha1.ExternalIPAttachmentSpec) {
+			s.Cluster = ptr.To(clID)
+			s.TargetEndpoint = ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointIngress)
+		})
+
+		reconcileNet(eipas, eipa)
+		Expect(h.aap.latest(networktask.AttachExternalIP, netFabric).vars["destination"]).To(Equal(map[string]any{
+			"address": "10.0.1.193",
+			"routing_domain": map[string]any{
+				"type": "tenant_virtual_network", "virtual_network_id": "vn-1", "subnet_id": "sn-1",
+			},
+		}))
 	})
 
 	It("deletes without a detach when the attach never started", func() {

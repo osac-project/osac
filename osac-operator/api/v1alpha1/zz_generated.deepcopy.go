@@ -301,16 +301,18 @@ func (in *ClusterOrderStatus) DeepCopyInto(out *ClusterOrderStatus) {
 		in, out := &in.APIDNSRecordsPublishedTime, &out.APIDNSRecordsPublishedTime
 		*out = (*in).DeepCopy()
 	}
-	if in.TaskInput != nil {
-		in, out := &in.TaskInput, &out.TaskInput
-		*out = new(runtime.RawExtension)
-		(*in).DeepCopyInto(*out)
-	}
 	if in.Jobs != nil {
 		in, out := &in.Jobs, &out.Jobs
 		*out = make([]NetworkJobStatus, len(*in))
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+	if in.EndpointDNSInputAddresses != nil {
+		in, out := &in.EndpointDNSInputAddresses, &out.EndpointDNSInputAddresses
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
 		}
 	}
 	if in.DesiredWorkers != nil {

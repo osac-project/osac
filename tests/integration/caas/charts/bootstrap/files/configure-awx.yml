@@ -171,6 +171,33 @@
           - name: "{{ aap_prefix }}-networking-operations-ig"
             max_concurrent_jobs: 4
 
+    - name: Mount the AgentlessNet fixture workspace into networking workers
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      vars:
+        agentless_fixture_node_path: "{{ lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') }}"
+        agentless_fixture_job_path: /runner/artifacts/osac-awx-runs
+        networking_group_name: "{{ aap_prefix }}-networking-operations-ig"
+        agentless_hostpath_helper: "{{ playbook_dir }}/attach_agentless_fixture_hostpath.py"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ agentless_hostpath_helper }}"
+          - "{{ networking_group_name }}"
+          - "{{ agentless_fixture_node_path }}"
+          - "{{ agentless_fixture_job_path }}"
+        stdin: "{{ controller_instance_groups | to_json }}"
+      register: agentless_fixture_groups
+      changed_when: false
+
+    - name: Store networking workers with the AgentlessNet fixture mount
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      ansible.builtin.set_fact:
+        controller_instance_groups: "{{ agentless_fixture_groups.stdout | from_json }}"
+
     - name: Select production controller objects
       ansible.builtin.set_fact:
         controller_projects: >-

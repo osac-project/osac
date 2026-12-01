@@ -102,6 +102,18 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(secrets.requests).To(ConsistOf("key-id"))
 		})
 
+		It("trims whitespace from the registered public key", func() {
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{key: "\n  " + sshFlowKeyMaterial + " \r\n"}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(key).To(Equal(sshFlowKeyMaterial))
+		})
+
 		It("returns an empty key when the Cluster has no reference", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 			r.SetSecretsClient(&stubWorkerSecretsClient{})
@@ -126,7 +138,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "empty-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{})
+			r.SetSecretsClient(&stubWorkerSecretsClient{key: " \r\n\t"})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("empty-key")))
@@ -200,6 +212,51 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(request.GetSpec().GetSshKey().GetId()).To(Equal("rotated-key"))
+		})
+
+		It("canonicalizes legacy name-valued order network references", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-id", Name: "sg-name"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-name"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-id"))
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-id"))
+		})
+
+		It("prefers a security group id over a group named like it", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "shadow-id", Name: "sg-real-id"}.Build(),
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-real-id", Name: "sg-real"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-real-id"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-real-id"),
+				"a group named like another group's id must not shadow it")
 		})
 	})
 

@@ -444,7 +444,6 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
 	}
-
 	if object.GetDeletionTimestamp() == nil {
 		// Fence an empty-to-assigned host update that races with the check above.
 		resourceVersion := object.GetResourceVersion()
@@ -662,29 +661,81 @@ func (t *task) setPending(err error) {
 
 func (t *task) updateCondition(conditionType privatev1.BareMetalInstanceConditionType, status privatev1.ConditionStatus,
 	reason string, message string) {
+	t.setCondition(conditionType, status, reason, message, nil)
+}
+
+// mirrorCondition projects an operator condition, keeping the source transition
+// time when it is the newest observation of that condition.
+func (t *task) mirrorCondition(
+	conditionType privatev1.BareMetalInstanceConditionType, source *metav1.Condition,
+) {
+	if source == nil {
+		return
+	}
+	t.setCondition(conditionType, mapConditionStatus(source.Status), source.Reason,
+		sanitizeConditionMessage(bmfov1alpha1.BareMetalInstanceConditionType(source.Type), source.Status),
+		&source.LastTransitionTime)
+}
+
+// setCondition sets a condition. The transition time is preserved while the
+// status is unchanged; when the status changes it is taken from the reporting
+// source if one is given, otherwise from the current time.
+func (t *task) setCondition(conditionType privatev1.BareMetalInstanceConditionType,
+	status privatev1.ConditionStatus, reason string, message string, source *metav1.Time) {
 	conditions := t.bareMetalInstance.GetStatus().GetConditions()
-	updated := false
 	for i, condition := range conditions {
 		if condition.GetType() == conditionType {
+			transition := condition.GetLastTransitionTime()
+			if condition.GetStatus() != status {
+				transition = transitionTimestamp(source)
+			} else {
+				// A re-provisioned instance can move the source condition
+				// True -> False -> True between syncs; the newest observation
+				// stays authoritative even when the mirrored status is unchanged.
+				transition = latestTransition(transition, source)
+			}
 			conditions[i] = privatev1.BareMetalInstanceCondition_builder{
-				Type:    conditionType,
-				Status:  status,
-				Reason:  &reason,
-				Message: &message,
+				Type:               conditionType,
+				Status:             status,
+				Reason:             &reason,
+				Message:            &message,
+				LastTransitionTime: transition,
 			}.Build()
-			updated = true
-			break
+			t.bareMetalInstance.GetStatus().SetConditions(conditions)
+			return
 		}
 	}
-	if !updated {
-		conditions = append(conditions, privatev1.BareMetalInstanceCondition_builder{
-			Type:    conditionType,
-			Status:  status,
-			Reason:  &reason,
-			Message: &message,
-		}.Build())
-	}
+	conditions = append(conditions, privatev1.BareMetalInstanceCondition_builder{
+		Type:               conditionType,
+		Status:             status,
+		Reason:             &reason,
+		Message:            &message,
+		LastTransitionTime: transitionTimestamp(source),
+	}.Build())
 	t.bareMetalInstance.GetStatus().SetConditions(conditions)
+}
+
+// latestTransition returns the newest of two observation times, falling back to
+// the current time when neither is available.
+func latestTransition(current *timestamppb.Timestamp, source *metav1.Time) *timestamppb.Timestamp {
+	var latest time.Time
+	if current != nil && current.IsValid() {
+		latest = current.AsTime()
+	}
+	if source != nil && !source.IsZero() && source.After(latest) {
+		return transitionTimestamp(source)
+	}
+	if latest.IsZero() {
+		return transitionTimestamp(nil)
+	}
+	return current
+}
+
+func transitionTimestamp(source *metav1.Time) *timestamppb.Timestamp {
+	if source != nil && !source.IsZero() {
+		return timestamppb.New(source.Time)
+	}
+	return controllers.NowTruncated()
 }
 
 func (t *task) removeCondition(conditionType privatev1.BareMetalInstanceConditionType) {
@@ -784,14 +835,16 @@ func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 	}
 
 	t.syncNetworkReady(object)
+	t.syncNetworkStageTimes(object)
 
 	protoStatuses := make([]*privatev1.BareMetalNetworkAttachmentStatus, 0, len(object.Status.NetworkAttachmentStatuses))
 	for _, nas := range object.Status.NetworkAttachmentStatuses {
 		protoStatuses = append(protoStatuses, privatev1.BareMetalNetworkAttachmentStatus_builder{
-			Interface: nas.Interface,
-			SubnetRef: nas.SubnetRef,
-			IpAddress: nas.IPAddress,
-			Primary:   nas.Primary,
+			Interface:  nas.Interface,
+			SubnetRef:  nas.SubnetRef,
+			IpAddress:  nas.IPAddress,
+			Primary:    nas.Primary,
+			MacAddress: strings.ToLower(nas.MACAddress),
 		}.Build())
 	}
 	t.bareMetalInstance.GetStatus().SetNetworkAttachmentStatuses(protoStatuses)
@@ -814,13 +867,11 @@ func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 
 	for _, cond := range object.Status.Conditions {
 		condType := bmfov1alpha1.BareMetalInstanceConditionType(cond.Type)
-		status := mapConditionStatus(cond.Status)
 
 		switch condType {
 		case bmfov1alpha1.HostConditionProvisionTemplateComplete:
-			t.updateCondition(
-				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
-				status, cond.Reason, sanitizeConditionMessage(condType, cond.Status))
+			t.mirrorCondition(
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED, &cond)
 		case bmfov1alpha1.HostConditionPowerSynced:
 			if !restartPending {
 				continue
@@ -874,6 +925,29 @@ func (t *task) syncNetworkReady(object *bmfov1alpha1.BareMetalInstance) {
 		privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING {
 		t.removeCondition(privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY)
 	}
+}
+
+// syncNetworkStageTimes projects the completion times of the networking stages
+// that CaaS worker binding needs. They are private: NETWORK_READY remains the
+// user-visible signal.
+func (t *task) syncNetworkStageTimes(object *bmfov1alpha1.BareMetalInstance) {
+	status := t.bareMetalInstance.GetStatus()
+	if at := conditionTransitionTime(object, bmfov1alpha1.HostConditionNetworkHandoffComplete); at != nil {
+		status.SetNetworkHandoffCompleteAt(timestamppb.New(at.Time))
+	}
+	if at := conditionTransitionTime(object, bmfov1alpha1.HostConditionIPDiscoveryComplete); at != nil {
+		status.SetIpDiscoveryCompleteAt(timestamppb.New(at.Time))
+	}
+}
+
+func conditionTransitionTime(object *bmfov1alpha1.BareMetalInstance,
+	conditionType bmfov1alpha1.BareMetalInstanceConditionType,
+) *metav1.Time {
+	condition := object.GetStatusCondition(conditionType)
+	if condition == nil || condition.Status != metav1.ConditionTrue || condition.LastTransitionTime.IsZero() {
+		return nil
+	}
+	return &condition.LastTransitionTime
 }
 
 func networkReadyCondition(object *bmfov1alpha1.BareMetalInstance) (

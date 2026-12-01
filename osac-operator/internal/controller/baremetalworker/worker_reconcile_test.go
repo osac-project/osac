@@ -59,6 +59,16 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 		Entry("Cluster UUID", func(co *v1alpha1.ClusterOrder) {
 			co.Labels[clusterOrderIDLabel] = "cluster"
 		}, true),
+		Entry("API DNS records published", func(co *v1alpha1.ClusterOrder) {
+			published := metav1.Now()
+			co.Status.APIDNSRecordsPublishedTime = &published
+		}, true),
+		Entry("network jobs", func(co *v1alpha1.ClusterOrder) {
+			co.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+				Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
+				State: v1alpha1.NetworkJobStateSucceeded,
+			}}
+		}, true),
 		Entry("tenant", func(co *v1alpha1.ClusterOrder) {
 			co.Annotations[tenantAnnotationKey] = "tenant"
 		}, true),
@@ -67,6 +77,10 @@ var _ = Describe("Worker ClusterOrder event filtering", func() {
 		}, true),
 		Entry("InfraEnv UID", func(co *v1alpha1.ClusterOrder) {
 			co.Annotations[infraEnvUIDAnnotation] = "uid"
+		}, true),
+		Entry("management publication condition", func(co *v1alpha1.ClusterOrder) {
+			co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+				metav1.ConditionTrue, "published", "Published")
 		}, true),
 		Entry("cluster reference", func(co *v1alpha1.ClusterOrder) {
 			co.Status.ClusterReference = &v1alpha1.ClusterOrderClusterReferenceType{Namespace: "workload", HostedClusterName: "cluster"}
@@ -515,6 +529,7 @@ var _ = It("makes independent progress across mixed worker states", func() {
 		agent := agentPhaseFixture(name, true)
 		agent.SetName(name + "-agent")
 		agent.SetNamespace(co.Namespace)
+		agent.SetUID(types.UID(name + "-agent-uid"))
 		agent.SetLabels(map[string]string{workerNameLabel: name, clusterOrderLabel: co.Name})
 		mac := "aa:bb:cc:dd:ee:0" + string(rune('2'+i))
 		Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{"macAddress": mac}}, "status", "inventory", "interfaces")).To(Succeed())

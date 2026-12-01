@@ -1,4 +1,4 @@
-import type { MessageInitShape } from '@bufbuild/protobuf';
+import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
 
 import type {
@@ -79,8 +79,14 @@ import {
   RoleBinding,
   Secret,
   SecurityGroup,
+  SecurityGroupSchema,
+  type SecurityGroupsCreateRequest,
+  type SecurityGroupsCreateResponse,
   type SecurityGroupsDeleteRequest,
   type SecurityGroupsDeleteResponse,
+  type SecurityGroupsGetRequest,
+  type SecurityGroupsUpdateRequest,
+  type SecurityGroupsUpdateResponse,
   SelfSubjectAccessReviews,
   SelfSubjectAccessReviewsCreateResponseSchema,
   ServiceTier,
@@ -685,6 +691,15 @@ export type MockTransportOverrides = {
     req: VirtualNetworksDeleteRequest,
   ) => VirtualNetworksDeleteResponse | Promise<VirtualNetworksDeleteResponse>;
   onSecurityGroupList?: (req: unknown) => void;
+  onSecurityGroupGet?: (
+    req: SecurityGroupsGetRequest,
+  ) => { object?: SecurityGroup } | Promise<{ object?: SecurityGroup }>;
+  onSecurityGroupCreate?: (
+    req: SecurityGroupsCreateRequest,
+  ) => SecurityGroupsCreateResponse | Promise<SecurityGroupsCreateResponse>;
+  onSecurityGroupUpdate?: (
+    req: SecurityGroupsUpdateRequest,
+  ) => SecurityGroupsUpdateResponse | Promise<SecurityGroupsUpdateResponse>;
   onSecurityGroupDelete?: (
     req: SecurityGroupsDeleteRequest,
   ) => SecurityGroupsDeleteResponse | Promise<SecurityGroupsDeleteResponse>;
@@ -1018,6 +1033,36 @@ export const createMockConnectTransport = (
             return { items: [], size: 0, total };
           }
           return { items, size: items.length, total };
+        },
+        get: async (req) => {
+          if (overrides.onSecurityGroupGet) {
+            return await overrides.onSecurityGroupGet(req);
+          }
+          return { object: securityGroups.find((group) => group.id === req.id) };
+        },
+        create: async (req) => {
+          if (overrides.onSecurityGroupCreate) {
+            return await overrides.onSecurityGroupCreate(req);
+          }
+          const object = create(SecurityGroupSchema, {
+            ...req.object,
+            id: `sg-${securityGroups.length + 1}`,
+          });
+          securityGroups.push(object);
+          return { object };
+        },
+        update: async (req) => {
+          if (overrides.onSecurityGroupUpdate) {
+            return await overrides.onSecurityGroupUpdate(req);
+          }
+          const index = securityGroups.findIndex((group) => group.id === req.object?.id);
+          if (index !== -1) {
+            securityGroups[index] = create(SecurityGroupSchema, {
+              ...securityGroups[index],
+              ...req.object,
+            });
+          }
+          return { object: securityGroups[index] };
         },
         delete: (req) => {
           if (overrides.onSecurityGroupDelete) {

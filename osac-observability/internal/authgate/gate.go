@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -112,17 +113,37 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // applyScope injects the persona's metric scope into the request parameters. A
 // request the scoper cannot parse is refused: forwarding it unscoped would leak
 // the other visibility class, which is the one thing this gate exists to
-// prevent.
+// prevent. Prometheus reads POST parameters from the form body before the query
+// string, so a scoped POST request is re-encoded into the body.
 func (g *Gate) applyScope(r *http.Request) error {
 	if !g.scope.Enabled() {
 		return nil
 	}
-	params := r.URL.Query()
-	if err := g.scope.Request(r.URL.Path, params); err != nil {
-		return err
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		params := r.URL.Query()
+		if err := g.scope.Request(r.URL.Path, params); err != nil {
+			return err
+		}
+		r.URL.RawQuery = params.Encode()
+		return nil
+	case http.MethodPost:
+		if err := r.ParseForm(); err != nil {
+			return fmt.Errorf("parse form: %w", err)
+		}
+		params := r.Form
+		if err := g.scope.Request(r.URL.Path, params); err != nil {
+			return err
+		}
+		body := params.Encode()
+		r.Body = io.NopCloser(strings.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.URL.RawQuery = ""
+		return nil
+	default:
+		return fmt.Errorf("method %s cannot be scoped", r.Method)
 	}
-	r.URL.RawQuery = params.Encode()
-	return nil
 }
 
 func bearerToken(r *http.Request) string {

@@ -57,6 +57,9 @@ func NewKeycloakAuthenticator(cfg KeycloakConfig) (*KeycloakAuthenticator, error
 	if cfg.AdminRole == "" {
 		return nil, errors.New("ADMIN_ROLE is required")
 	}
+	if len(cfg.Audiences) == 0 {
+		return nil, errors.New("OIDC_AUDIENCE is required")
+	}
 	client := cfg.Client
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -149,7 +152,7 @@ func decodeSegment[T any](segment string) (T, error) {
 // an audience when a mapper added it, so both are checked.
 func (a *KeycloakAuthenticator) isLoginToken(claims keycloakClaims) bool {
 	if len(a.audiences) == 0 {
-		return true
+		return false
 	}
 	for _, wanted := range a.audiences {
 		if wanted == claims.Azp || audienceContains(claims.Aud, wanted) {

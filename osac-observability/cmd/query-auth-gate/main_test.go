@@ -87,6 +87,15 @@ func TestLoadConfigRejectsAMissingAdminRole(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRejectsAMissingAudience(t *testing.T) {
+	values := validKeycloakEnv()
+	delete(values, "OIDC_AUDIENCE")
+	_, err := loadConfig(env(values))
+	if err == nil || !strings.Contains(err.Error(), "OIDC_AUDIENCE") {
+		t.Fatalf("error = %v, want one naming OIDC_AUDIENCE", err)
+	}
+}
+
 func TestLoadConfigRejectsAMissingOpenShiftGroup(t *testing.T) {
 	values := validOpenShiftEnv()
 	delete(values, "OPENSHIFT_GROUP")

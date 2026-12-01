@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -327,6 +328,13 @@ func TestKeycloakRejectsABadSignature(t *testing.T) {
 	}
 }
 
+func TestKeycloakLoginTokenRejectsEmptyAudience(t *testing.T) {
+	auth := &KeycloakAuthenticator{}
+	if auth.isLoginToken(keycloakClaims{Azp: "osac-ui"}) {
+		t.Fatal("token accepted with no configured audience")
+	}
+}
+
 // --- OpenShift TokenReview and group membership ----------------------------
 
 var groupGVR = schema.GroupVersionResource{Group: "user.openshift.io", Version: "v1", Resource: "groups"}
@@ -377,6 +385,27 @@ func TestOpenShiftAcceptsAGroupMember(t *testing.T) {
 		groupObject("osac-cloud-infrastructure-admins", "alice"))
 	if err := auth.Authenticate(context.Background(), "token"); err != nil {
 		t.Fatalf("Authenticate: %v", err)
+	}
+}
+
+// The Group API rejects a raw username containing ":", so service accounts are
+// stored as b64:<base64>. The authenticator must decode them before comparing.
+func TestOpenShiftAcceptsABase64GroupMember(t *testing.T) {
+	username := "system:serviceaccount:osac-observability:thanos-query-test"
+	encoded := "b64:" + base64.StdEncoding.EncodeToString([]byte(username))
+	auth := newOpenShiftAuthenticator(t, authenticatedReview(username),
+		groupObject("osac-cloud-infrastructure-admins", encoded))
+	if err := auth.Authenticate(context.Background(), "token"); err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+}
+
+func TestOpenShiftRejectsAnUndecodableGroupMember(t *testing.T) {
+	username := "system:serviceaccount:osac-observability:thanos-query-test"
+	auth := newOpenShiftAuthenticator(t, authenticatedReview(username),
+		groupObject("osac-cloud-infrastructure-admins", "b64:not-valid-base64!"))
+	if err := auth.Authenticate(context.Background(), "token"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("error = %v, want ErrForbidden", err)
 	}
 }
 
@@ -482,6 +511,74 @@ func TestGateScopesAnAuthorizedQuery(t *testing.T) {
 	if !strings.Contains(*received, `visibility%3D%22platform%22`) &&
 		!strings.Contains(*received, `visibility="platform"`) {
 		t.Fatalf("forwarded query %q carries no scope matcher", *received)
+	}
+}
+
+// Prometheus reads POST parameters from the form body before the query string,
+// so the gate must scope the body instead of only the URL.
+func TestGateScopesPostFormBody(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		path   string
+		params url.Values
+	}{
+		{
+			name:   "query",
+			path:   "/api/v1/query?query=up",
+			params: url.Values{"query": {"osac_metering_outbox_depth"}},
+		},
+		{
+			name:   "matchers",
+			path:   "/api/v1/series",
+			params: url.Values{"match[]": {"osac_metering_outbox_depth"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var query, body string
+			allowlist := newCountingServer(t, func(_ http.ResponseWriter, r *http.Request) {
+				query = r.URL.RawQuery
+				if err := r.ParseForm(); err != nil {
+					t.Errorf("parse forwarded form: %v", err)
+				}
+				body = r.PostForm.Encode()
+			})
+			gate, err := New(Config{
+				AllowlistURL:  allowlist.URL,
+				Authenticator: &stubAuth{},
+				Scope:         queryscope.Rewriter{Label: "visibility", Value: "platform"},
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.params.Encode()))
+			req.Header.Set("Authorization", "Bearer valid")
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			gate.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if allowlist.hits.Load() != 1 {
+				t.Fatalf("allowlist hits = %d, want 1", allowlist.hits.Load())
+			}
+			if query != "" {
+				t.Fatalf("forwarded query string = %q, want empty", query)
+			}
+			values, err := url.ParseQuery(body)
+			if err != nil {
+				t.Fatalf("parse forwarded body: %v", err)
+			}
+			forwarded := values.Get("query")
+			if forwarded == "" {
+				forwarded = values.Get("match[]")
+			}
+			if !strings.Contains(forwarded, `visibility="platform"`) {
+				t.Fatalf("forwarded parameter %q carries no scope matcher", forwarded)
+			}
+			if !strings.Contains(forwarded, "osac_metering_outbox_depth") {
+				t.Fatalf("forwarded parameter %q lost the original selector", forwarded)
+			}
+		})
 	}
 }
 

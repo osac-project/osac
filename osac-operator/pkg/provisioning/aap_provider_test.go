@@ -921,6 +921,29 @@ var _ = Describe("AAPProvider", func() {
 			Expect(status.State).To(Equal(v1alpha1.JobStateSucceeded))
 		})
 
+		It("keeps a purged AAP job non-terminal with an unknown teardown outcome", func() {
+			aapClient.getJobFunc = func(_ context.Context, jobID string) (*aap.Job, error) {
+				return nil, &aap.NotFoundError{Resource: "job " + jobID}
+			}
+
+			status, err := provider.GetDeprovisionStatus(ctx, &v1alpha1.ComputeInstance{}, "888")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.JobID).To(Equal("888"))
+			Expect(status.State).To(Equal(v1alpha1.JobStateUnknown))
+			Expect(status.Message).To(ContainSubstring("outcome is unknown"))
+		})
+
+		It("continues returning transient lookup failures", func() {
+			transientErr := errors.New("AAP temporarily unavailable")
+			aapClient.getJobFunc = func(context.Context, string) (*aap.Job, error) {
+				return nil, transientErr
+			}
+
+			_, err := provider.GetDeprovisionStatus(ctx, &v1alpha1.ComputeInstance{}, "888")
+			Expect(err).To(MatchError(ContainSubstring("failed to get job")))
+			Expect(errors.Is(err, transientErr)).To(BeTrue())
+		})
+
 		It("returns deprovision job artifacts", func() {
 			aapClient.getJobFunc = func(_ context.Context, jobID string) (*aap.Job, error) {
 				return &aap.Job{

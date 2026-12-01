@@ -12,9 +12,21 @@ the cluster it created. Network-enabled profiles start the OSAC-6194 Netris
 fixture around AWX bootstrap and preparation.
 
 The runner's current suite verifies profile registration, tenant defaults,
-production AWX jobs and fixture state. Workload lifecycle scenarios listed
-below are consumer coverage tracked separately by OSAC-7924 and OSAC-7926;
-they are not claimed as passed by profile preparation.
+production AWX jobs and fixture state. Workload lifecycle scenarios are
+consumer coverage tracked by OSAC-7924 (shared / BMaaS / VMaaS) and OSAC-7926
+(CaaS endpoint/DNS); they are not claimed as passed by profile preparation.
+
+### Consumer suites (OSAC-7924)
+
+After a profile is prepared, run Kind/AWX consumer packages with
+`NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas` (see
+[`networking-scenario-matrix.md`](networking-scenario-matrix.md) and
+`make -C tests/integration/caas consumer-suites`). Scenario IDs, entrypoint
+mapping, and blocking gaps for OSAC-7927 live in that matrix.
+
+VMaaS profiles install minimal KubeVirt VirtualMachine / VirtualMachineInstance
+CRDs and a thin address-discovery stub in the provider simulator. That stub is
+not a guest dataplane or full KubeVirt stack.
 
 Before tenant setup, each enabled profile creates or reuses a profile-owned
 IPv4 pool through the private API. The real Fabric Manager job must make that
@@ -37,9 +49,9 @@ The disabled profile creates no pool.
 
 The base Kind installation enables CaaS and BMaaS controllers. VMaaS networking
 profiles explicitly enable `operator.controllers.computeInstance`; the
-networking-disabled profile keeps that controller off because this Kind
-environment does not install KubeVirt APIs. CaaS requires BMaaS because its
-workers are bare-metal instances.
+networking-disabled profile keeps that controller off. VMaaS-enabled profiles
+install the minimal KubeVirt CRDs used by the thin virt stub. CaaS requires
+BMaaS because its workers are bare-metal instances.
 
 ## Capability and configuration rules
 

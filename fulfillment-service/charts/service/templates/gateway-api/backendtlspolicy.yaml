@@ -17,6 +17,13 @@ keyed ca.crt (see backend-ca-bundle.yaml); the hostname is the backend serving-c
 SAN.
 */}}
 {{- if eq .Values.ingress.driver "gatewayapi" }}
+{{- /* Render-time guard: the trust-manager Bundle that creates the default
+CA ConfigMap only renders for a ClusterIssuer (see backend-ca-bundle.yaml).
+An Issuer with no explicit backendCaConfigMap would install cleanly and then
+fail TLS validation of every backend at request time, so reject it here. */}}
+{{- if and (ne .Values.certs.issuerRef.kind "ClusterIssuer") (not .Values.ingress.gatewayapi.backendCaConfigMap) }}
+{{- fail "ingress.driver=gatewayapi requires certs.issuerRef.kind=ClusterIssuer, or an explicit ingress.gatewayapi.backendCaConfigMap naming an existing CA ConfigMap keyed ca.crt: BackendTLSPolicies reference a ConfigMap that nothing otherwise creates" }}
+{{- end }}
 {{- /* Same resolved name as backend-ca-bundle.yaml: the trust-manager Bundle
 names its target ConfigMap after itself. */}}
 {{- $caName := .Values.ingress.gatewayapi.backendCaConfigMap | default (printf "osac-backend-ca-%s" .Release.Namespace) }}

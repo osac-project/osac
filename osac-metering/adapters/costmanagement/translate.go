@@ -221,9 +221,16 @@ func translateInference(ce cloudevents.Event) (*CloudEventEnvelope, error) {
 	if err := validateUsageQuantityAndUnit(data.Usage); err != nil {
 		return nil, &adapters.NonRetryableError{Err: err}
 	}
-	if semantics == schema.UsageSemanticsInterval {
+	switch semantics {
+	case "delta":
+		// Delta inference events carry a standalone quantity without interval bounds.
+	case schema.UsageSemanticsInterval:
 		if err := validateUsageWindow(data.Usage.From, data.Usage.To); err != nil {
 			return nil, &adapters.NonRetryableError{Err: err}
+		}
+	default:
+		return nil, &adapters.NonRetryableError{
+			Err: fmt.Errorf("unsupported inference usage.semantics %q, want %q or %q", semantics, "delta", schema.UsageSemanticsInterval),
 		}
 	}
 	if err := validateMatchingExtensions(ce, data.ResourceID, data.ResourceType, data.TenantID); err != nil {

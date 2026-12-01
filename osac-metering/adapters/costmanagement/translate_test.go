@@ -277,6 +277,9 @@ var _ = Describe("TranslateEvent", func() {
 		Entry("to precedes from", map[string]any{
 			"semantics": "interval", "from": "2026-10-05T10:05:00Z", "to": "2026-10-05T10:01:00Z", "quantity": "10", "unit": "token",
 		}),
+		Entry("unsupported semantics", map[string]any{
+			"semantics": "bogus", "quantity": "10", "unit": "token",
+		}),
 	)
 
 	DescribeTable("rejects invalid events with NonRetryableError",

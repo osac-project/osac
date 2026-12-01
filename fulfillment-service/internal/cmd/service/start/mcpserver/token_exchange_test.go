@@ -61,10 +61,12 @@ var _ = Describe("OAuth token exchange", func() {
 		incomingClaims["azp"] = "osac-mcp-client"
 		incomingClaims["client_id"] = "osac-mcp-client"
 		incomingClaims["aud"] = "https://mcp.example.com/"
+		incomingClaims["realm_access"] = map[string]any{"roles": []any{"offline_access", "uma_authorization"}}
 		outgoingClaims := outgoing.Claims.(jwt.MapClaims)
 		outgoingClaims["azp"] = "https://mcp.example.com/"
 		outgoingClaims["client_id"] = "https://mcp.example.com/"
 		outgoingClaims["aud"] = auth.Audience
+		outgoingClaims["realm_access"] = map[string]any{"roles": []any{"uma_authorization", "offline_access"}}
 
 		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			Expect(r.Method).To(Equal(http.MethodPost))
@@ -93,6 +95,12 @@ var _ = Describe("OAuth token exchange", func() {
 		apiToken, err := exchanger.Exchange(context.Background(), "mcp-token", incoming)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(apiToken).To(Equal("api-token"))
+		Expect(incomingClaims["realm_access"]).To(Equal(map[string]any{
+			"roles": []any{"offline_access", "uma_authorization"},
+		}))
+		Expect(outgoingClaims["realm_access"]).To(Equal(map[string]any{
+			"roles": []any{"uma_authorization", "offline_access"},
+		}))
 	})
 
 	It("rejects identity or permission expansion in an exchanged token", func() {
@@ -107,6 +115,25 @@ var _ = Describe("OAuth token exchange", func() {
 		delete(claims, "azp")
 		claims["sub"] = "user-2"
 		Expect(sameCaller(incoming, outgoing)).To(MatchError("OAuth token exchange changed the caller identity"))
+	})
+
+	It("ignores realm role order but rejects added or removed roles", func() {
+		expiration := float64(time.Now().Add(time.Minute).Unix())
+		tokenWithRoles := func(roles ...any) *jwt.Token {
+			return jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+				"iss": "https://issuer.example.com/realms/osac", "sub": "user-1",
+				"preferred_username": "alice", "groups": []any{"tenant1"},
+				"realm_access": map[string]any{"roles": roles}, "exp": expiration,
+			})
+		}
+
+		subject := tokenWithRoles("offline_access", "uma_authorization")
+		Expect(sameCaller(subject, tokenWithRoles("offline_access", "uma_authorization"))).To(Succeed())
+		Expect(sameCaller(subject, tokenWithRoles("uma_authorization", "offline_access"))).To(Succeed())
+		Expect(sameCaller(subject, tokenWithRoles("offline_access"))).
+			To(MatchError("OAuth token exchange changed the caller permissions"))
+		Expect(sameCaller(subject, tokenWithRoles("uma_authorization", "offline_access", "tenant-admin"))).
+			To(MatchError("OAuth token exchange changed the caller permissions"))
 	})
 
 	It("caches a repeated exchange until the API token expires", func() {

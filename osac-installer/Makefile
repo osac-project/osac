@@ -1056,6 +1056,11 @@ endif
 		cluster_cli() { \
 			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
 		}; \
+		envoy_endpoint_ready() { \
+			listing=$$(cluster_cli get endpointslices -n $(NS) -l "kubernetes.io/service-name=$$1" \
+				-o jsonpath='{range .items[*]}{.metadata.name}{","}{.endpoints[*].conditions.ready}{"\n"}{end}' 2>/dev/null || true); \
+			printf '%s\n' "$$listing" | awk -F, '$$1 !~ /-gateway$$/ && $$2 ~ /true/ {f=1} END{exit f?0:1}'; \
+		}; \
 		cleanup_bridge_slices() { \
 			for svc in fulfillment-api fulfillment-internal-api; do \
 				sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
@@ -1067,9 +1072,7 @@ endif
 				# a ready endpoint, so Envoy can actually serve the traffic. \
 				deleted=""; \
 				for attempt in 1 2 3; do \
-					listing=$$(cluster_cli get endpointslices -n $(NS) -l "kubernetes.io/service-name=$$svc" \
-						-o jsonpath='{range .items[*]}{.metadata.name}{","}{.endpoints[*].conditions.ready}{"\n"}{end}' 2>/dev/null || true); \
-					if printf '%s\n' "$$listing" | awk -F, '$$1 !~ /-gateway$$/ && $$2 ~ /true/ {f=1} END{exit f?0:1}'; then \
+					if envoy_endpoint_ready "$$svc"; then \
 						cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
 						deleted=1; \
 						break; \
@@ -1077,7 +1080,22 @@ endif
 					sleep 5; \
 				done; \
 				if [ -z "$$deleted" ]; then \
-					echo "WARNING: Envoy has no ready endpoint for $$svc; keeping its bridge slice (in-cluster callers keep the gateway path)" >&2; \
+					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness" >&2; \
+					# Readiness can also arrive after the retry window above \
+					# (a failed helm leaves the Envoy rollout running). A \
+					# detached watcher keeps checking - bounded, silent, \
+					# surviving this make - and removes the bridge slice as \
+					# soon as Envoy can serve, so traffic does not split \
+					# between the gateway and Envoy indefinitely. \
+					( w=0; \
+					while [ "$$w" -lt "$${ENVOY_CLEANUP_WATCH_ATTEMPTS:-60}" ]; do \
+						w=$$((w + 1)); \
+						sleep "$${ENVOY_CLEANUP_WATCH_INTERVAL:-30}"; \
+						if envoy_endpoint_ready "$$svc"; then \
+							cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+							break; \
+						fi; \
+					done ) >/dev/null 2>&1 & \
 				fi; \
 			done; \
 		}; \

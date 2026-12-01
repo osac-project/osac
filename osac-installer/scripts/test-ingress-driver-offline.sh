@@ -86,9 +86,13 @@ case "\$1" in
       fi
       if [[ "\$*" == *"conditions.ready"* && "\$*" == *"metadata.name"* ]]; then
         # Readiness listing for the envoy-path cleanup: name,ready per line.
-        # OC_ENVOY_READY=0 reports an Envoy slice with no ready endpoint
-        # (scenario 15c): the cleanup must keep the bridge slice.
-        if [ "\${OC_ENVOY_READY:-1}" = "1" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
+        # OC_ENVOY_DELAY=<n> reports no ready endpoint for the first n
+        # readiness queries and readiness afterwards, so scenarios can
+        # place Envoy readiness inside the inline retry or after it (the
+        # detached watcher).
+        n=0; [ -f "\$GW_LOG_DIR/envoy-ready-calls" ] && n=\$(cat "\$GW_LOG_DIR/envoy-ready-calls" 2>/dev/null || echo 0)
+        n=\$((n + 1)); echo "\$n" > "\$GW_LOG_DIR/envoy-ready-calls"
+        if [ "\$n" -gt "\${OC_ENVOY_DELAY:-0}" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
         exit 0
       fi
       if [[ "\$*" == *"conditions.ready"* ]]; then
@@ -149,7 +153,9 @@ if [[ "\$*" == *"get service"* ]] && [ "\${OC_SVC_SELECTED:-}" = "1" ]; then
   echo "app:fulfillment-ingress-proxy"
 fi
 if [[ "\$*" == *"endpointslices"* && "\$*" == *"conditions.ready"* && "\$*" == *"metadata.name"* ]]; then
-  if [ "\${OC_ENVOY_READY:-1}" = "1" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
+  n=0; [ -f "\$GW_LOG_DIR/envoy-ready-calls" ] && n=\$(cat "\$GW_LOG_DIR/envoy-ready-calls" 2>/dev/null || echo 0)
+  n=\$((n + 1)); echo "\$n" > "\$GW_LOG_DIR/envoy-ready-calls"
+  if [ "\$n" -gt "\${OC_ENVOY_DELAY:-0}" ]; then printf 'stub-envoy-slice,true\n'; else printf 'stub-envoy-slice,false\n'; fi
 fi
 exit 0
 STUB
@@ -390,13 +396,36 @@ else fail "15b helm failure after selector restore still removes the bridge slic
 # A restored selector with no ready Envoy endpoint must keep the bridge
 # slice: deleting it would leave the Service with no ready endpoints at
 # all. Covers a helm failure (or early --wait exit) after the Service
-# update but before the Envoy rollout reports readiness.
-rc=$(run_make "$WORK/s15c" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_READY=0 -- install-osac)
+# update but before the Envoy rollout reports readiness. The watcher is
+# bounded (2 attempts, 1s) and Envoy never reports readiness.
+rc=$(run_make "$WORK/s15c" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=99 \
+      ENVOY_CLEANUP_WATCH_ATTEMPTS=2 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
 if ! ok "$rc" && ! grep -q "delete endpointslice" "$WORK/s15c/logs/oc.log" 2>/dev/null \
    && ! grep -q "delete endpointslice" "$WORK/s15c/logs/kubectl.log" 2>/dev/null \
    && grep -q "keeping its bridge slice" "$WORK/s15c/out.log"; then
   pass "15c no ready Envoy endpoint keeps the bridge slice"
 else fail "15c no ready Envoy endpoint keeps the bridge slice (rc=$rc)"; fi
+
+# ---------------------------------------------------------------- 15d
+# Envoy readiness arriving AFTER the inline retry window must still
+# remove the bridge slice: the detached watcher keeps checking once the
+# make has exited and deletes the slice as soon as Envoy can serve. The
+# stub reports no readiness for the first 3 queries (the inline retry)
+# and readiness from the watcher's first poll on.
+rc=$(run_make "$WORK/s15d" HELM_EXIT=1 OC_SVC_SELECTED=1 OC_ENVOY_DELAY=3 \
+      ENVOY_CLEANUP_WATCH_ATTEMPTS=10 ENVOY_CLEANUP_WATCH_INTERVAL=1 -- install-osac)
+late_delete=1
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if grep -q "delete endpointslice -n gwtest fulfillment-api-gateway" "$WORK/s15d/logs/oc.log" 2>/dev/null \
+     && grep -q "delete endpointslice -n gwtest fulfillment-internal-api-gateway" "$WORK/s15d/logs/oc.log" 2>/dev/null; then
+    late_delete=0; break
+  fi
+  sleep 1
+done
+if ! ok "$rc" && grep -q "keeping its bridge slice" "$WORK/s15d/out.log" \
+   && [ "$late_delete" -eq 0 ]; then
+  pass "15d late Envoy readiness still removes the bridge slice"
+else fail "15d late Envoy readiness still removes the bridge slice (rc=$rc, late_delete=$late_delete)"; fi
 
 # ---------------------------------------------------------------- 10b
 # An instance-values overlay selecting gatewayapi must not beat the

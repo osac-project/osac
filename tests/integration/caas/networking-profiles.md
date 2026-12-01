@@ -27,9 +27,17 @@ the cluster it created. Contract-rejected profiles run the same command and
 must observe the documented installer or NetworkClass rejection.
 
 The runner's current suite verifies profile registration, tenant defaults,
-production AWX jobs and fixture state. Workload lifecycle scenarios listed
-below are consumer coverage tracked separately by OSAC-7924 and OSAC-7926;
-they are not claimed as passed by profile preparation.
+production AWX jobs and fixture state. Workload lifecycle scenarios are
+consumer coverage tracked by OSAC-7924 (shared / BMaaS / VMaaS) and OSAC-7926
+(CaaS endpoint/DNS); they are not claimed as passed by profile preparation.
+
+### Consumer suites (OSAC-7924)
+
+After a profile is prepared, run Kind/AWX consumer packages with
+`NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas` (see
+[`networking-scenario-matrix.md`](networking-scenario-matrix.md) and
+`make -C tests/integration/caas consumer-suites`). Scenario IDs, entrypoint
+mapping, and blocking gaps for OSAC-7927 live in that matrix.
 
 Pull-request CI runs `all-services-netris-cudn-evpn` and `bmaas-agentless-net`
 sequentially with Docker, while the existing CaaS networking-disabled check

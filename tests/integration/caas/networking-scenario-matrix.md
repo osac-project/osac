@@ -29,8 +29,41 @@ make -C tests/integration/caas consumer-suites NETWORKING_CONSUMER_SUITES=shared
 | `vmaas-contract-rejection` | vmaas | `vmaas-agentless-cudn-evpn`, `vmaas-no-kubernetes-manager` | reject | installer / NetworkClass contract | Task 5 (implemented) |
 | `cross-service-isolation` | shared | `all-services-netris-cudn-evpn` | success | concurrent BMI + ComputeInstance | Task 6 (implemented; Kind profile run pending) |
 
+## Entrypoint coverage (OSAC-7927 inventory)
+
+Fabric tasks exercised by consumer scenarios above (Netris / AgentlessNet as
+selected by the profile):
+
+| Task | Scenarios |
+|---|---|
+| `create_virtual_network` / `delete_virtual_network` | `shared-resource-lifecycle`, `vmaas-lifecycle`, `cross-service-isolation` |
+| `create_subnet` / `delete_subnet` | `shared-resource-lifecycle`, `vmaas-lifecycle`, `cross-service-isolation` |
+| `create_security_group` / `delete_security_group` | `shared-resource-lifecycle`, `vmaas-lifecycle`, `cross-service-isolation` |
+| `create_fabric_domain` | `shared-capability-rejection` (reject path) |
+| `apply_network_attachment` / `delete_network_attachment` | `bmaas-*`, `vmaas-lifecycle`, `cross-service-isolation` |
+| `query_dhcp_lease` | `bmaas-standalone-lifecycle`, `bmaas-agentless-lifecycle` |
+| `attach_external_ip` / `detach_external_ip` | `bmaas-standalone-lifecycle` (auto EIP) |
+| ExternalIPPool / ExternalIP / NATGateway create+delete | Profile prepare + tenant defaults (OSAC-7925); shared suite can extend |
+
+CUDN EVPN Kubernetes tasks (when the profile selects `cudn_evpn`):
+
+| Task | Scenarios |
+|---|---|
+| create/delete VirtualNetwork, Subnet, SecurityGroup | `shared-resource-lifecycle`, `vmaas-lifecycle` (via dual-manager jobs) |
+| apply/delete NetworkAttachment | `vmaas-lifecycle`, `cross-service-isolation` |
+
+### Blocking gaps (not waived)
+
+- `caas-agentless-net` — unqualified; not a success target (OSAC-7926/7927).
+- Kind VMaaS `NETWORK_READY` may Fail until tenant StorageClass mapping exists
+  for requested tiers; the thin virt stub is present and must not be counted as
+  a pass when storage blocks address discovery.
+- Integrated profile evidence still depends on OSAC-6194/6195 fixture merges
+  and Kind profile runs (OSAC-7927).
+
 ## Boundaries
 
 - Real Fulfillment, operators/BMF, AWX, and production manager roles.
-- External Netris / AgentlessNet / OVN / virt interfaces are mocked.
+- External Netris / AgentlessNet / OVN / virt interfaces are mocked
+  (including the thin Kind virt/address stub for VMaaS).
 - Physical dataplane and guest SSH/ping remain e2e-only.

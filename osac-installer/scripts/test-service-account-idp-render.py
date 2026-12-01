@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check service-account management credentials and Keycloak permissions."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def render(chart, *args):
     ).stdout.split("\n---\n")
 
 
-def check_reader_reconciliation(infra, reader):
+def check_service_client_reconciliation(infra, clients):
     hooks = infra / "files/hooks"
     # The test drives the real hook with stubs for Kubernetes and Keycloak.
     stub = textwrap.dedent(r"""
@@ -36,14 +37,18 @@ def check_reader_reconciliation(infra, reader):
         secret = state / "secret"
         if Path(sys.argv[0]).name == "oc":
             if args[0] == "get":
-                print("42 " + (secret.read_text() if secret.exists() else ""), end="")
+                query = args[args.index("-o") + 1]
+                key = query.split("{.data.", 1)[1].split("}", 1)[0]
+                current = json.loads(secret.read_text())
+                print(current["metadata"]["resourceVersion"] + "|" + current["data"].get(key, ""), end="")
             else:
                 patch = json.load(sys.stdin)
                 assert patch["metadata"]["resourceVersion"] == "42"
                 if os.environ.get("READER_TEST_CONFLICT"):
                     sys.exit(1)
-                assert not secret.exists()
-                secret.write_text(patch["data"]["osac-aap-secret-reader"])
+                current = json.loads(secret.read_text())
+                current["data"].update(patch["data"])
+                secret.write_text(json.dumps(current))
             sys.exit()
 
         url = next(arg for arg in args if arg.startswith("https://"))
@@ -57,12 +62,14 @@ def check_reader_reconciliation(infra, reader):
         header = Path(args[args.index("--header") + 1][1:]).read_text()
         assert header == "Authorization: Bearer fixture-admin-token\n"
         if url.endswith("/clients") and method == "GET":
-            clients = [{"clientId": "osac-aap-secret-reader", "id": "reader-id"}]
-            print(json.dumps(clients if os.environ.get("READER_TEST_EXISTING") else []))
+            client_id = next(arg.removeprefix("clientId=") for arg in args if arg.startswith("clientId="))
+            existing = [{"clientId": client_id, "id": client_id + "-id"}]
+            print(json.dumps(existing if os.environ.get("READER_TEST_EXISTING") else []))
         elif "--data-binary" in args:
             client = json.load(sys.stdin)
-            assert client.pop("secret") == base64.b64decode(secret.read_text()).decode()
-            (state / "client").write_text(json.dumps(client))
+            secret_data = json.loads(secret.read_text())["data"]
+            assert client.pop("secret") == base64.b64decode(secret_data[client["clientId"]]).decode()
+            (state / ("client-" + client["clientId"])).write_text(json.dumps(client))
         elif method == "GET":
             scopes = {
                 "client-scopes": ["basic", "profile", "osac-api", "service_account"],
@@ -74,6 +81,11 @@ def check_reader_reconciliation(infra, reader):
 
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory)
+        initial_secret = {
+            "metadata": {"resourceVersion": "42"},
+            "data": {"osac-aap-secret-reader": base64.b64encode(b"reader-fixture").decode()},
+        }
+        (state / "secret").write_text(json.dumps(initial_secret))
         for name in ("oc", "curl"):
             command = state / name
             command.write_text(stub)
@@ -90,21 +102,25 @@ def check_reader_reconciliation(infra, reader):
         assert result.returncode != 0 and not calls.exists()
 
         subprocess.run(hook, env=env, check=True, timeout=30)
-        stored_secret = (state / "secret").read_text()
-        assert len(stored_secret) == 32
-        assert json.loads((state / "client").read_text()) == {key: value for key, value in reader.items() if key != "secret"}
+        secret_data = json.loads((state / "secret").read_text())["data"]
+        assert secret_data["osac-aap-secret-reader"] == initial_secret["data"]["osac-aap-secret-reader"]
+        assert len(secret_data["osac-tenant-project-provisioner"]) == 32
+        for client in clients:
+            expected = {key: value for key, value in client.items() if key != "secret"}
+            actual = json.loads((state / ("client-" + client["clientId"])).read_text())
+            assert actual == expected
 
         subprocess.run(hook, env={**env, "READER_TEST_EXISTING": "1"}, check=True, timeout=30)
-        assert (state / "secret").read_text() == stored_secret
-        clients = "https://keycloak:443/admin/realms/osac/clients"
+        assert json.loads((state / "secret").read_text())["data"] == secret_data
+        clients_url = "https://keycloak:443/admin/realms/osac/clients"
         requests = calls.read_text().splitlines()
-        assert f"POST {clients}" in requests
-        assert f"PUT {clients}/reader-id" in requests
-        assert requests[-3:] == [
-            f"DELETE {clients}/reader-id/optional-client-scopes/service_account-id",
-            f"PUT {clients}/reader-id/default-client-scopes/osac-api-id",
-            f"PUT {clients}/reader-id/default-client-scopes/service_account-id",
-        ]
+        for client in clients:
+            client_url = clients_url + "/" + client["clientId"] + "-id"
+            assert f"POST {clients_url}" in requests
+            assert f"PUT {client_url}" in requests
+            assert f"DELETE {client_url}/optional-client-scopes/service_account-id" in requests
+            assert f"PUT {client_url}/default-client-scopes/osac-api-id" in requests
+            assert f"PUT {client_url}/default-client-scopes/service_account-id" in requests
 
 
 def check():
@@ -218,6 +234,18 @@ def check():
     reader_user = next(u for u in realm["users"] if u["username"] == "service-account-" + reader_id)
     assert reader_user["serviceAccountClientId"] == reader_id
     assert not any(reader_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
+    provisioner_id = "osac-tenant-project-provisioner"
+    provisioner = next(client for client in realm["clients"] if client["clientId"] == provisioner_id)
+    assert provisioner["serviceAccountsEnabled"] is True
+    assert provisioner["publicClient"] is False
+    assert provisioner["fullScopeAllowed"] is False
+    assert provisioner["standardFlowEnabled"] is False
+    assert provisioner["directAccessGrantsEnabled"] is False
+    assert provisioner["secret"] == "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__"
+    assert {"osac-api", "service_account"}.issubset(provisioner["defaultClientScopes"])
+    provisioner_user = next(u for u in realm["users"] if u["username"] == "service-account-" + provisioner_id)
+    assert provisioner_user["serviceAccountClientId"] == provisioner_id
+    assert not any(provisioner_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
 
     infra = INSTALLER / "charts/osac-infra"
     production_docs = render(infra, "--set", "keycloak.realmOverwrite=false")
@@ -230,6 +258,12 @@ def check():
     assert 'helm.sh/hook-weight: "16"' in reader_hook
     assert "name: keycloak-realm" in reader_hook
     assert "secretName: keycloak-admin-credentials" in reader_hook
+    keycloak_scripts = next(
+        d for d in production_docs if "kind: ConfigMap\n" in d and "  name: keycloak-init-scripts\n" in d
+    )
+    assert "ensure-keycloak-client-secret.sh" in keycloak_scripts
+    assert "ensure_system_project_provisioner_secret" in keycloak_scripts
+    assert "reconcile_client osac-tenant-project-provisioner" in keycloak_scripts
     publication_hook = next(
         d for d in production_docs if "kind: Job\n" in d and "  name: osac-infra-create-creds\n" in d
     )
@@ -248,7 +282,7 @@ def check():
     assert 'helm.sh/hook-weight: "17"' in publication_hook
     external_docs = render(infra, "--set", "keycloak.enabled=false")
     assert not any("osac-infra-reconcile-aap-reader" in d for d in external_docs)
-    check_reader_reconciliation(infra, reader)
+    check_service_client_reconciliation(infra, [reader, provisioner])
 
     platform = INSTALLER / "charts/osac"
     values = str(platform / "ci/default-values.yaml")

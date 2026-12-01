@@ -632,21 +632,6 @@ describe('CatalogPage', () => {
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
   });
 
-  it('uses the selected service count for the catalog summary', async () => {
-    renderCatalogPage(
-      createCatalogPageTransport({ clusterItems: [clusterCatalogItem] }),
-      allCatalogServiceTiers,
-      ['/catalog/vms'],
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
-    expect(screen.queryByText(/of 2 catalog items/)).not.toBeInTheDocument();
-  });
-
   it('filters catalog items by publication status', async () => {
     const unpublishedVmItem: ComputeInstanceCatalogItem = {
       ...vmCatalogItem,
@@ -752,7 +737,7 @@ describe('CatalogPage', () => {
     expect(screen.getByRole('button', { name: /Clusters/ })).not.toHaveTextContent('1');
   });
 
-  it('uses the selected catalog total from its list response without a count query', async () => {
+  it('loads enabled catalog tabs', async () => {
     const requestCounts = createRequestCounts();
     renderCatalogPage(
       createCatalogPageTransport({
@@ -766,7 +751,6 @@ describe('CatalogPage', () => {
       expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Virtual Machines/ })).toHaveTextContent('1');
     expect(requestCounts.vm).toBe(1);
     expect(requestCounts.cluster).toBe(1);

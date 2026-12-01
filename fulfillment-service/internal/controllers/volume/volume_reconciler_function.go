@@ -217,15 +217,6 @@ func (t *task) update(ctx context.Context) error {
 	spec := t.buildSpec()
 
 	if object == nil {
-		target, err := t.resolveTarget(ctx)
-		if err != nil {
-			if errors.Is(err, errOwnerScopeMismatch) {
-				t.setFailed(err)
-				return nil
-			}
-			return err
-		}
-		spec.Target = target
 		newObject := &osacv1alpha1.Volume{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace:    t.hubNamespace,
@@ -261,9 +252,6 @@ func (t *task) update(ctx context.Context) error {
 		update.Annotations[annotations.Tenant] = t.volume.GetMetadata().GetTenant()
 		update.Annotations[annotations.Project] = t.volume.GetMetadata().GetProject()
 		update.Spec = spec
-		// The CR target is immutable and no longer carried on the record: keep
-		// the placement the CR was created with.
-		update.Spec.Target = object.Spec.Target
 		err = t.hubClient.Patch(ctx, update, clnt.MergeFrom(object))
 		if err != nil {
 			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
@@ -437,72 +425,6 @@ func (t *task) ownerHub(ctx context.Context, owner *privatev1.ComputeInstanceLoc
 	return hubId, nil
 }
 
-// resolveTarget calculates the provisioning target stamped on a new Volume
-// CR. A volume owned by a ComputeInstance gets its placement from the owner's
-// published per-disk placement map — the same owner record the hub came from
-// — and the reconcile is requeued until the owner's flow publishes the
-// entry for this volume's disk. An owned volume without a disk key fails the
-// reconcile permanently: the condition cannot self-heal. Volumes with any
-// other owner, or with no owner, carry no target: their placement channel is
-// defined by their own owner-kind stories.
-func (t *task) resolveTarget(ctx context.Context) (*osacv1alpha1.VolumeTarget, error) {
-	owner := t.volume.GetSpec().GetComputeInstance()
-	if owner == nil {
-		return nil, nil
-	}
-	diskKey := t.volume.GetSpec().GetDiskKey()
-	if !t.volume.GetSpec().HasDiskKey() || diskKey == "" {
-		return nil, fmt.Errorf(
-			"volume %s has a ComputeInstance owner but no disk key to resolve its placement",
-			t.volume.GetId(),
-		)
-	}
-	instance, err := t.getOwnerInstance(ctx, owner)
-	if err != nil {
-		return nil, err
-	}
-	for _, placement := range instance.GetStatus().GetVolumePlacements() {
-		if placement.GetDiskKey() == diskKey {
-			return protoTargetToCRD(placement), nil
-		}
-	}
-	return nil, controllers.RequeueAfter(
-		fmt.Errorf("owning compute instance %q has not published the placement of disk %q yet", owner.GetId(), diskKey),
-		requeueOwnerHubDelay,
-	)
-}
-
-// getOwnerInstance fetches the ComputeInstance that owns the volume and
-// verifies it belongs to the same tenant and project: the owner reference is
-// writer-supplied data, so a scope mismatch fails the reconcile permanently
-// rather than trusting a foreign owner's placement.
-func (t *task) getOwnerInstance(ctx context.Context, owner *privatev1.ComputeInstanceLocalReference) (*privatev1.ComputeInstance, error) {
-	if t.r.computeInstancesClient == nil {
-		return nil, fmt.Errorf("ComputeInstances client is required to resolve the owning workload %q", owner.GetId())
-	}
-	response, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
-		Id: owner.GetId(),
-	}.Build())
-	if err != nil {
-		return nil, controllers.RequeueAfter(
-			fmt.Errorf("failed to get the owning compute instance %q: %w", owner.GetId(), err),
-			requeueOwnerHubDelay,
-		)
-	}
-	instance := response.GetObject()
-	if instance.GetMetadata().GetTenant() != t.volume.GetMetadata().GetTenant() ||
-		instance.GetMetadata().GetProject() != t.volume.GetMetadata().GetProject() {
-		return nil, fmt.Errorf(
-			"%w: owning compute instance %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
-			errOwnerScopeMismatch,
-			owner.GetId(),
-			instance.GetMetadata().GetTenant(), instance.GetMetadata().GetProject(),
-			t.volume.GetMetadata().GetTenant(), t.volume.GetMetadata().GetProject(),
-		)
-	}
-	return instance, nil
-}
-
 func (t *task) getHub(ctx context.Context) error {
 	t.hubId = t.volume.GetStatus().GetHub()
 	hubEntry, err := t.r.hubCache.Get(ctx, t.hubId)
@@ -655,19 +577,6 @@ func protoDiskImageToCRD(source *privatev1.DiskImageReference) *osacv1alpha1.Dis
 		Name:    source.GetName(),
 		Project: source.GetProject(),
 		Shared:  source.GetShared(),
-	}
-}
-
-// protoTargetToCRD converts a published ComputeInstance volume placement to
-// the CRD VolumeTarget stamped on the Volume CR.
-func protoTargetToCRD(source *privatev1.ComputeInstanceVolumePlacement) *osacv1alpha1.VolumeTarget {
-	if source == nil {
-		return nil
-	}
-	return &osacv1alpha1.VolumeTarget{
-		DiskKey:        source.GetDiskKey(),
-		Namespace:      source.GetNamespace(),
-		DataVolumeName: source.GetDataVolumeName(),
 	}
 }
 

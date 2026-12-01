@@ -58,11 +58,6 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 				},
 				ComputeInstance: &osacv1alpha1.ComputeInstanceLocalReference{ID: "ci-original"},
 				DiskImage:       &osacv1alpha1.DiskImageReference{ID: "img-original"},
-				Target: &osacv1alpha1.VolumeTarget{
-					DiskKey:        "boot",
-					Namespace:      "vm-ns",
-					DataVolumeName: "vm-root-disk",
-				},
 			},
 		}
 		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
@@ -132,7 +127,6 @@ var _ = Describe("Volume CRD optional-field immutability", func() {
 		Entry("topology", "topology is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.Topology = nil }),
 		Entry("computeInstance", "computeInstance owner is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.ComputeInstance = nil }),
 		Entry("diskImage", "diskImage is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.DiskImage = nil }),
-		Entry("target", "target is immutable", func(spec *osacv1alpha1.VolumeSpec) { spec.Target = nil }),
 	)
 
 	It("rejects adding an owner to an ownerless volume", func() {

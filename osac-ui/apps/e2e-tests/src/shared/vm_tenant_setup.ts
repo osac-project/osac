@@ -94,7 +94,9 @@ export const prepareVmTenant = async (
         const condition = tenant.status?.conditions?.find(
           ({ type }) => type === 'TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY',
         );
-        return condition?.status;
+        const ready = condition?.status === 'CONDITION_STATUS_TRUE';
+        // Playwright includes the last polled value in its timeout error.
+        return `${ready ? 'ready' : 'not ready'}: ${JSON.stringify(condition ?? null)}`;
       },
       {
         message: `Wait for default networking for tenant "${owned.id}"`,
@@ -102,5 +104,5 @@ export const prepareVmTenant = async (
         intervals: [1_000, 2_000, 5_000],
       },
     )
-    .toBe('CONDITION_STATUS_TRUE');
+    .toMatch(/^ready:/);
 };

@@ -80,6 +80,44 @@ test('creates only tenant-scoped quotas and waits for default networking', async
   }
 });
 
+test('reports the last networking condition when readiness times out', async () => {
+  let signaled = false;
+  let readinessReads = 0;
+  const page = {
+    url: () => 'http://example.test/admin/tenants',
+    request: {
+      post: (url: string) => {
+        if (url.endsWith('.Tenants/Get')) {
+          if (signaled) readinessReads += 1;
+          return response(200, {
+            object: {
+              id: owned.id,
+              metadata: { creationTimestamp: owned.creationTimestamp },
+              status: {
+                conditions: [
+                  {
+                    type: 'TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY',
+                    status: 'CONDITION_STATUS_FALSE',
+                    reason: readinessReads > 1 ? 'ResourceFailed' : 'ResourcesPending',
+                    message: readinessReads > 1 ? 'No pool capacity' : 'Waiting for networking',
+                  },
+                ],
+              },
+            },
+          });
+        }
+        if (url.endsWith('.Tenants/Signal')) signaled = true;
+        return response(200, {});
+      },
+    },
+  } as unknown as Page;
+
+  await expect(prepareVmTenant(page, owned, 'test-tier', 5_000)).rejects.toThrow(
+    /ResourceFailed[\s\S]*No pool capacity/,
+  );
+  expect(readinessReads).toBeGreaterThan(1);
+});
+
 test('does not signal a tenant replaced after quota creation', async () => {
   let reads = 0;
   let signals = 0;

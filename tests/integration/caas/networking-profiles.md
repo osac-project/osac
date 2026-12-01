@@ -25,7 +25,7 @@ The disabled profile creates no pool.
 
 | Profile | Services | Fabric Manager | Kubernetes Manager | Expected result | Required scenario | Current profile evidence |
 |---|---|---|---|---|---|---|
-| `networking-disabled` | CaaS, BMaaS, VMaaS | Configured Netris registration; provisioning off | Configured CUDN EVPN registration; provisioning off | Pass; no manager jobs | Tenant defaults become ready without provider jobs | Existing regression profile; runner can use current fixture-free setup. |
+| `networking-disabled` | CaaS, BMaaS | Configured Netris registration; provisioning off | Configured CUDN EVPN registration; provisioning off | Pass; no manager jobs | Tenant defaults become ready without provider jobs | ComputeInstance stays off (no KubeVirt APIs in this Kind env); fixture-free runner path. |
 | `caas-bmaas-netris-no-vmaas` | CaaS, BMaaS | `netris` | None | Pass | Production Fabric tasks run; CaaS worker path remains available | Profile values added; integrated run awaits OSAC-6194. |
 | `bmaas-netris` | BMaaS | `netris` | None | Pass | Production Fabric tasks and physical/DHCP path | Profile values added; integrated run awaits OSAC-6194. |
 | `vmaas-netris-cudn-evpn` | VMaaS | `netris` | `cudn_evpn` | Pass | Production Fabric and Kubernetes Manager jobs; ComputeInstance controller enabled | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
@@ -35,10 +35,11 @@ The disabled profile creates no pool.
 | `vmaas-agentless-cudn-evpn` | VMaaS | `agentless_net` | `cudn_evpn` | Reject | Manager resolution rejects the missing EVPN network type | Contract rejection; no profile run required. |
 | `vmaas-no-kubernetes-manager` | VMaaS | `netris` | None | Reject | Installer rejects VMaaS without a Kubernetes Manager | Contract rejection; no profile run required. |
 
-The base Kind installation enables CaaS, BMaaS and VMaaS. The VMaaS networking
-profiles explicitly enable `operator.controllers.computeInstance`; the older
-shared test values disabled this controller, which would have hidden the VMaaS
-path. CaaS requires BMaaS because its workers are bare-metal instances.
+The base Kind installation enables CaaS and BMaaS controllers. VMaaS networking
+profiles explicitly enable `operator.controllers.computeInstance`; the
+networking-disabled profile keeps that controller off because this Kind
+environment does not install KubeVirt APIs. CaaS requires BMaaS because its
+workers are bare-metal instances.
 
 ## Capability and configuration rules
 

@@ -6,7 +6,7 @@
       "status": "runnable",
       "overlay": "values/networking/networking-disabled.yaml",
       "networkingEnabled": false,
-      "services": ["caas", "bmaas", "vmaas"],
+      "services": ["caas", "bmaas"],
       "fabricManager": "netris",
       "k8sManager": "cudn_evpn",
       "registrationEvidence": {

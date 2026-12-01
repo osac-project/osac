@@ -3556,6 +3556,12 @@ var _ = Describe("Storage Controller", func() {
 				Expect(k8sClient.Update(ctx, current)).To(Succeed())
 			}
 			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, current))).To(Succeed())
+			Eventually(func(g Gomega) {
+				remaining := &v1alpha1.ClusterOrder{}
+				err := k8sClient.Get(ctx, key, remaining)
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(client.IgnoreNotFound(err)).To(Succeed())
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
 		}
 
 		// createReadyClusterOrderFor creates a Ready ClusterOrder owned by the
@@ -3808,7 +3814,7 @@ var _ = Describe("Storage Controller", func() {
 				osacTenantKey: tenantName,
 			})
 			Expect(k8sClient.Create(ctx, co)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, co) })
+			DeferCleanup(func() { deleteClusterOrderForTest(co) })
 
 			co.Status.Phase = v1alpha1.ClusterOrderPhaseReady
 			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())

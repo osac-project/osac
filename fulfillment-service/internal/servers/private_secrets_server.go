@@ -307,26 +307,8 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 	}
 
 	genericRequest := request
-	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT &&
-		request.GetUpdateMask() != nil {
-		genericRequest = proto.Clone(request).(*privatev1.SecretsUpdateRequest)
-		paths := make([]string, 0, len(request.GetUpdateMask().GetPaths()))
-		dataSelected := false
-		for _, path := range request.GetUpdateMask().GetPaths() {
-			if path == "data" || strings.HasPrefix(path, "data.") {
-				if dataSelected {
-					continue
-				}
-				path = "data"
-				dataSelected = true
-			}
-			paths = append(paths, path)
-		}
-		genericRequest.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
-		genericRequest.GetObject().SetData(selectedSecretData(
-			genericRequest.GetObject().GetData(),
-			request.GetUpdateMask(),
-		))
+	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
+		genericRequest = vaultSecretUpdateRequest(request)
 	}
 
 	update := func(opCtx context.Context) error {
@@ -334,6 +316,7 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 			storeInVault bool
 			mergedData   map[string][]byte
 			vaultSecret  *privatev1.Secret
+			vaultVersion int
 		)
 
 		prepare := func(ctx context.Context, current, candidate *privatev1.Secret) error {
@@ -357,13 +340,14 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 				mergedData = request.GetObject().GetData()
 				storeInVault = len(mergedData) > 0
 			} else {
-				vaultData, fetchErr := s.secretStore.Fetch(ctx,
+				vaultData, version, fetchErr := s.secretStore.FetchWithVersion(ctx,
 					current.GetMetadata().GetTenant(),
 					current.GetMetadata().GetProject(),
 					current.GetMetadata().GetName())
 				if fetchErr != nil {
 					return vault.ToGrpcError(fetchErr)
 				}
+				vaultVersion = version
 
 				mergedData = make(map[string][]byte, len(vaultData))
 				for key, value := range vaultData {
@@ -390,6 +374,18 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 
 			candidate.SetData(nil)
 			if storeInVault && !isDryRun(ctx) {
+				if dataPaths[0] == "data" {
+					version, fetchErr := s.secretStore.FetchVersion(ctx,
+						current.GetMetadata().GetTenant(),
+						current.GetMetadata().GetProject(),
+						current.GetMetadata().GetName())
+					if fetchErr != nil && !vault.IsSecretNotFound(fetchErr) {
+						return vault.ToGrpcError(fetchErr)
+					}
+					if fetchErr == nil {
+						vaultVersion = version
+					}
+				}
 				candidate.SetDataRevision(current.GetDataRevision() + 1)
 			}
 			return nil
@@ -402,12 +398,13 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		if !storeInVault || isDryRun(opCtx) {
 			return nil
 		}
-		storeErr := s.secretStore.Store(
+		storeErr := s.secretStore.StoreCAS(
 			opCtx,
 			vaultSecret.GetMetadata().GetTenant(),
 			vaultSecret.GetMetadata().GetProject(),
 			vaultSecret.GetMetadata().GetName(),
 			mergedData,
+			vaultVersion,
 		)
 		return vault.ToGrpcError(storeErr)
 	}
@@ -660,6 +657,32 @@ func validateSecretDataMask(mask *fieldmaskpb.FieldMask) error {
 		}
 	}
 	return nil
+}
+
+// vaultSecretUpdateRequest adapts per-key data masks for generic validation and persistence.
+func vaultSecretUpdateRequest(request *privatev1.SecretsUpdateRequest) *privatev1.SecretsUpdateRequest {
+	if request.GetUpdateMask() == nil {
+		return request
+	}
+	genericRequest := proto.Clone(request).(*privatev1.SecretsUpdateRequest)
+	paths := make([]string, 0, len(request.GetUpdateMask().GetPaths()))
+	dataSelected := false
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		if path == "data" || strings.HasPrefix(path, "data.") {
+			if dataSelected {
+				continue
+			}
+			path = "data"
+			dataSelected = true
+		}
+		paths = append(paths, path)
+	}
+	genericRequest.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
+	genericRequest.GetObject().SetData(selectedSecretData(
+		genericRequest.GetObject().GetData(),
+		request.GetUpdateMask(),
+	))
+	return genericRequest
 }
 
 // secretDataPaths returns the update-mask paths that select secret data.

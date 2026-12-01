@@ -648,7 +648,8 @@ Unmasked-update behavior otherwise remains object-type-specific; an explicit met
 makes the intended replacement or clear explicit where that object type supports the path.
 
 For mutable Vault-backed Secrets, a `data.a` mask updates only key `a`. If the
-request's data map omits `a`, the stored key is deleted, even if it was the last key.
+request's data map omits `a`, the stored key is deleted, even if it was the last key,
+provided the resulting map passes type validation.
 Per-key masks require a nonempty key without dots or whitespace; unsupported
 paths such as `data.`, `data..dockerconfigjson`, and `data.tls.crt` return
 `InvalidArgument`. To update keys such as `.dockerconfigjson` or `tls.crt`, send
@@ -657,10 +658,15 @@ An exact `data` or omitted RPC mask replaces
 Vault data only when the supplied map is nonempty; empty maps skip the write,
 subject to type validation. REST-inferred masks select the whole map.
 A successful Secret update that writes Vault data advances `metadata.version`.
+Vault data writes made by Secret Update use atomic compare-and-set against the
+version read while preparing the update, even when `lock` is false. Version
+conflicts return `Aborted`; re-read the Secret before retrying.
+
 Vault and PostgreSQL updates are not atomic: a Vault write can take effect before
 PostgreSQL commits, and a PostgreSQL rollback does not undo it. If the connection
-is lost during commit, the PostgreSQL outcome can be unknown. Re-read the Secret
-before retrying.
+is lost during commit, the PostgreSQL outcome can be unknown. An `Aborted` response
+can also follow a successful Vault write if its response was lost and an automatic
+retry encountered a version conflict.
 
 ### Delete
 

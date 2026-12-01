@@ -19,10 +19,12 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/http"
 	"sync"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	vaultapi "github.com/hashicorp/vault/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -41,13 +43,14 @@ import (
 )
 
 type memorySecretStore struct {
-	mu     sync.Mutex
-	data   map[string]map[string][]byte
-	stores int
+	mu       sync.Mutex
+	data     map[string]map[string][]byte
+	versions map[string]int
+	stores   int
 }
 
 func newMemorySecretStore() *memorySecretStore {
-	return &memorySecretStore{data: map[string]map[string][]byte{}}
+	return &memorySecretStore{data: map[string]map[string][]byte{}, versions: map[string]int{}}
 }
 
 func (s *memorySecretStore) key(tenant, project, name string) string {
@@ -59,6 +62,24 @@ func (s *memorySecretStore) Store(_ context.Context, tenant, project, name strin
 	defer s.mu.Unlock()
 	s.stores++
 	s.data[s.key(tenant, project, name)] = data
+	s.versions[s.key(tenant, project, name)]++
+	return nil
+}
+
+func (s *memorySecretStore) StoreCAS(_ context.Context, tenant, project, name string,
+	data map[string][]byte, version int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.key(tenant, project, name)
+	if s.versions[key] != version {
+		return &vaultapi.ResponseError{
+			StatusCode: http.StatusBadRequest,
+			Errors:     []string{"check-and-set parameter did not match the current version"},
+		}
+	}
+	s.stores++
+	s.data[key] = data
+	s.versions[key]++
 	return nil
 }
 
@@ -74,10 +95,27 @@ func (s *memorySecretStore) Fetch(_ context.Context, tenant, project, name strin
 	return s.data[s.key(tenant, project, name)], nil
 }
 
+func (s *memorySecretStore) FetchWithVersion(_ context.Context, tenant, project, name string) (
+	map[string][]byte, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.key(tenant, project, name)
+	if _, ok := s.data[key]; !ok {
+		return nil, 0, vaultapi.ErrSecretNotFound
+	}
+	return maps.Clone(s.data[key]), s.versions[key], nil
+}
+
+func (s *memorySecretStore) FetchVersion(ctx context.Context, tenant, project, name string) (int, error) {
+	_, version, err := s.FetchWithVersion(ctx, tenant, project, name)
+	return version, err
+}
+
 func (s *memorySecretStore) Delete(_ context.Context, tenant, project, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.data, s.key(tenant, project, name))
+	delete(s.versions, s.key(tenant, project, name))
 	return nil
 }
 
@@ -1652,8 +1690,9 @@ var _ = Describe("Private secrets server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(response.GetObject().GetData()).To(HaveKeyWithValue("key", []byte("value")))
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), auth.SystemTenant, "", "system-admin-secret").Return(7, nil)
 				mockStore.EXPECT().
-					Store(gomock.Any(), auth.SystemTenant, "", "system-admin-secret", gomock.Any()).
+					StoreCAS(gomock.Any(), auth.SystemTenant, "", "system-admin-secret", gomock.Any(), 7).
 					Return(nil)
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
@@ -2181,7 +2220,7 @@ var _ = Describe("Private secrets server", func() {
 					privatev1.SecretType_SECRET_TYPE_USER_DATA, nil, "type"),
 			)
 
-			It("Stores new data in vault when data provided", func() {
+			DescribeTable("Stores new data with the current Vault version", func(version int, fetchErr error) {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), "update-secret",
 						map[string][]byte{"key": []byte("value")}).
@@ -2199,9 +2238,10 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), testTenant, "", "update-secret").Return(version, fetchErr)
 				mockStore.EXPECT().
-					Store(gomock.Any(), testTenant, "", "update-secret",
-						map[string][]byte{"key": []byte("new-value")}).
+					StoreCAS(gomock.Any(), testTenant, "", "update-secret",
+						map[string][]byte{"key": []byte("new-value")}, version).
 					Return(nil)
 
 				updateResponse, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
@@ -2215,7 +2255,10 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(updateResponse.GetObject().GetData()).To(BeEmpty())
-			})
+			},
+				Entry("existing path", 7, nil),
+				Entry("missing path", 0, vaultapi.ErrSecretNotFound),
+			)
 
 			It("Does not write vault data for metadata-only updates", func() {
 				mockStore.EXPECT().
@@ -2247,7 +2290,7 @@ var _ = Describe("Private secrets server", func() {
 				Expect(updateResponse.GetObject().GetData()).To(BeEmpty())
 			})
 
-			It("Vault store unavailability on update rolls back revisions and returns Unavailable", func() {
+			DescribeTable("Vault write failure rolls back SQL changes", func(storeErr error, want codes.Code) {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil)
@@ -2264,21 +2307,25 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), testTenant, "", "fail-update-secret").Return(7, nil)
 				mockStore.EXPECT().
-					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(&net.DNSError{Err: "vault unavailable", IsTemporary: true})
+					StoreCAS(gomock.Any(), testTenant, "", "fail-update-secret", gomock.Any(), 7).
+					Return(storeErr)
 
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
 						Id: created.GetObject().GetId(),
+						Metadata: privatev1.Metadata_builder{
+							Labels: map[string]string{"changed": "true"},
+						}.Build(),
 						Data: map[string][]byte{
 							"key": []byte("updated"),
 						},
 					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data", "metadata.labels"}},
 				}.Build())
 				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.Unavailable))
+				Expect(status.Code(err)).To(Equal(want))
 
 				mockStore.EXPECT().
 					Fetch(gomock.Any(), testTenant, "", "fail-update-secret").
@@ -2287,9 +2334,16 @@ var _ = Describe("Private secrets server", func() {
 					Id: created.GetObject().GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetMetadata().GetLabels()).To(BeEmpty())
 				Expect(stored.GetObject().GetDataRevision()).To(Equal(created.GetObject().GetDataRevision()))
 				Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetObject().GetMetadata().GetVersion()))
-			})
+			},
+				Entry("unavailable", &net.DNSError{Err: "vault unavailable", IsTemporary: true}, codes.Unavailable),
+				Entry("CAS conflict", &vaultapi.ResponseError{
+					StatusCode: http.StatusBadRequest,
+					Errors:     []string{"check-and-set parameter did not match the current version"},
+				}, codes.Aborted),
+			)
 		})
 
 		Describe("Delete", func() {

@@ -74,6 +74,13 @@ When a ComputeInstance is created, each disk's selected tier is resolved
 against the current StorageClass mapping and the resulting class is used for
 the disk's volume. See [guides/volume-lifecycle.md](../guides/volume-lifecycle.md).
 
+For VAST NFS, the operator sends account credentials in the CSI `secrets` field
+and sends `root_export`, `view_policy`, and the data FQDN in CSI `parameters`.
+The pinned VAST CSI driver omits `secrets` from request logs but logs
+`parameters` at INFO ([driver logging code](https://github.com/vast-data/vast-csi/blob/v2.6.8/vast_csi/plugins/base.py#L64-L103)).
+Those configuration values are not passwords, but they are visible in VAST
+controller logs.
+
 ### Follow-up: backend and configuration changes during a Volume lifecycle
 
 The initial VAST NFS wiring resolves the tier's current backend and its
@@ -83,6 +90,13 @@ a tier's backend association while its Volumes exist can therefore change where
 a later retry or cleanup is sent. Updates to the preparation bundle or backend
 endpoint also need an explicit lifecycle rule; credentials may need a safe
 rotation path even if routing and storage identity must remain stable.
+
+If a VAST NFS create may have succeeded but returned no volume ID, the operator
+retains the Volume finalizer and reports `CleanupBlocked`. It does not retry the
+create during deletion: without a pinned backend/configuration, that retry
+could target a different array. Verify the VAST-side state before taking any
+manual cleanup action. OSAC-8271 tracks the decision needed for automated
+recovery.
 
 Follow-up design options:
 

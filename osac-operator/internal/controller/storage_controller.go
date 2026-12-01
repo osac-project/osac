@@ -302,6 +302,10 @@ func (r *StorageReconciler) handleBackendReadinessWithVASTNFS(
 	tenant.Status.StorageBackends = readiness.statuses
 	hubSecretReady = readiness.hubSecretsReady
 	readinessMessage := formatStorageBackendReadinessMessage(readiness.statuses, readiness.allReady)
+	var delegatedBackends map[string]struct{}
+	if preparations != nil {
+		delegatedBackends = preparations.DelegatedBackends
+	}
 
 	if readiness.allReady {
 		tenant.SetStatusCondition(v1alpha1.TenantConditionStorageBackendReady,
@@ -337,7 +341,16 @@ func (r *StorageReconciler) handleBackendReadinessWithVASTNFS(
 			metav1.ConditionFalse,
 			v1alpha1.TenantReasonNotFound,
 			fmt.Sprintf("%s; Hub Secret for tenant %q not found", readinessMessage, tenantName))
-		provResult, provErr := r.handleBackendProvisioning(ctx, tenant)
+		// Tenant-prepared VAST NFS tiers do not use the legacy backend
+		// provisioning job. Exclude them and their otherwise-unused backend
+		// connections so the job only receives inputs it can provision.
+		backendTiers := tiersWithoutDelegatedVASTNFS(tierDefinitions, delegatedBackends)
+		backendCtx := withStorageCatalogForTiers(
+			ctx,
+			backendTiers,
+			delegatedBackendIDsNotUsedByTiers(backendTiers, delegatedBackends),
+		)
+		provResult, provErr := r.handleBackendProvisioning(backendCtx, tenant)
 		return false, provResult, true, provErr
 	case backendRegistered:
 		// Backend registered but no AAP: cannot provision hub Secret.
@@ -388,16 +401,6 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	// every downstream AAP call in this reconcile see the same result without
 	// re-fetching.
 	ctx, osacTiers, cspTiers, skippedOSACTiers, tierErr := r.resolveTenantTierContext(ctx, tenantName)
-	vastNFSPreparations := resolveTenantVASTNFSPreparations(
-		ctx, tenantName, osacTiers, r.BackendsClient, r.VASTNFSSecretsClient,
-	)
-	vmaasTiers := tiersWithoutDelegatedVASTNFS(osacTiers, vastNFSPreparations.DelegatedBackends)
-	caasTiers := tiersWithReadyVASTNFSPreparation(osacTiers, vastNFSPreparations.UnreadyBackends)
-	vmaasCtx := withStorageCatalogForTiers(
-		ctx, vmaasTiers,
-		delegatedBackendIDsNotUsedByTiers(vmaasTiers, vastNFSPreparations.DelegatedBackends),
-	)
-	caasCtx := withStorageCatalogForTiers(ctx, caasTiers, vastNFSPreparations.DelegatedBackends)
 
 	// Handle individual ClusterOrder deletions while the Tenant is still
 	// alive. When a ClusterOrder is deleted, mapClusterOrderToTenant
@@ -429,6 +432,23 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 			fmt.Sprintf("Storage tier definitions could not be resolved from the fulfillment service: %v", tierErr))
 		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 	}
+
+	// Resolve tenant preparation only after per-ClusterOrder teardown has had a
+	// chance to run. SecretsService latency or a temporarily unavailable
+	// backend lookup must not delay cluster cleanup.
+	vastNFSPreparations := resolveTenantVASTNFSPreparations(
+		ctx, tenantName, osacTiers, r.BackendsClient, r.VASTNFSSecretsClient,
+	)
+	vmaasTiers := tiersWithoutDelegatedVASTNFS(osacTiers, vastNFSPreparations.DelegatedBackends)
+	caasTiers := tiersWithReadyVASTNFSPreparation(osacTiers, vastNFSPreparations.UnreadyBackends)
+	vmaasCtx := withStorageCatalogForTiers(
+		ctx, vmaasTiers,
+		delegatedBackendIDsNotUsedByTiers(vmaasTiers, vastNFSPreparations.DelegatedBackends),
+	)
+	caasCtx := withStorageCatalogForTiers(
+		ctx, caasTiers,
+		delegatedBackendIDsNotUsedByTiers(caasTiers, vastNFSPreparations.DelegatedBackends),
+	)
 
 	cspResolved, pureCSP, err := r.handleCSPStorageOnboarding(ctx, tenant, tenantName, osacTiers, cspTiers, skippedOSACTiers)
 	if err != nil || pureCSP {
@@ -706,6 +726,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s storage readiness: %w", co.Name, err)
 			}
+			r.updateTenantClusterStorage(tenant, co)
 		}
 
 		if co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) {
@@ -719,7 +740,20 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
-		if controllerutil.AddFinalizer(co, clusterStorageFinalizer) {
+		if !controllerutil.ContainsFinalizer(co, clusterStorageFinalizer) {
+			// Status may have been patched above. Refresh the object before the
+			// metadata update so we preserve current status and concurrent
+			// finalizer changes.
+			latest := &v1alpha1.ClusterOrder{}
+			reader := client.Reader(r.Client)
+			if r.APIReader != nil {
+				reader = r.APIReader
+			}
+			if err := reader.Get(ctx, client.ObjectKeyFromObject(co), latest); err != nil {
+				return ctrl.Result{}, fmt.Errorf("refresh ClusterOrder %s before finalizer update: %w", co.Name, err)
+			}
+			*co = *latest
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
 			if err := r.Update(ctx, co); err != nil {
 				return ctrl.Result{}, fmt.Errorf("add storage finalizer to ClusterOrder %s: %w", co.Name, err)
 			}
@@ -803,13 +837,14 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
+		missingCaaSTiers := missingTierNames(caasTiers, scResult.resolved, scResult.ambiguousTiers)
 		if preparationMissing {
 			co.SetStatusCondition(
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 				metav1.ConditionFalse,
 				"Waiting for VAST NFS preparation in SecretsService",
 				tenantReasonVASTNFSPreparationNotReady)
-		} else if len(scResult.resolved) > 0 {
+		} else if len(missingCaaSTiers) == 0 && len(scResult.duplicateMessages) == 0 {
 			co.SetStatusCondition(
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 				metav1.ConditionTrue,
@@ -819,13 +854,14 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 				"Storage provisioned on CaaS cluster %s", co.Name)
 		} else {
 			reason := v1alpha1.TenantReasonNotFound
-			if len(scResult.duplicateMessages) > 0 {
+			if len(scResult.duplicateMessages) > 0 || len(scResult.ambiguousTiers) > 0 {
 				reason = v1alpha1.TenantReasonMultipleFound
 			}
+			message := r.appendMissingTierWarnings(tenant, caasTiers, scResult.resolved, scResult.ambiguousTiers, scResult.conditionMessage())
 			co.SetStatusCondition(
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 				metav1.ConditionFalse,
-				scResult.conditionMessage(),
+				message,
 				reason)
 		}
 

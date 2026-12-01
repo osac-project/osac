@@ -917,14 +917,16 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make kind-runtime-test
+      - name: Build chart dependencies
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: |
+          make helm-infra-deps
+          helm dependency build charts/osac/
       - name: Test ingress driver installer wiring
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: scripts/test-ingress-driver-offline.sh
-      - name: Build chart dependencies
-        if: inputs.kind == 'helm-unit'
-        working-directory: osac-installer
-        run: helm dependency build charts/osac/
       - name: Run chart unit tests
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

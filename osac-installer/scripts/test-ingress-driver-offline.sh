@@ -27,6 +27,17 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
+# The scenarios run the real install gate, whose chart-dependency file
+# targets must already be satisfied: the stub helm fails closed on the
+# repo/pull subcommands that build them. Require a prepared tree so a
+# pristine checkout fails with a pointer instead of scenario noise.
+for dep_dir in charts/osac-infra/charts charts/osac/charts; do
+  if ! ls "$dep_dir"/*.tgz >/dev/null 2>&1; then
+    echo "ERROR: no built chart dependencies in $dep_dir; run 'make helm-infra-deps && helm dependency build charts/osac/' first" >&2
+    exit 1
+  fi
+done
+
 WORK=$(mktemp -d /tmp/gw-driver-test.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 unset KUBECONFIG

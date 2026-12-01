@@ -169,6 +169,13 @@ describe('navRowsForRole', () => {
       children: [
         {
           kind: 'link',
+          id: 'add-on-operators',
+          label: 'Add-on operators',
+          path: '/admin/infrastructure/add-on-operators',
+          service: ServiceTier.CAAS,
+        },
+        {
+          kind: 'link',
           id: 'instance-types',
           label: 'Instance types',
           path: '/admin/infrastructure/instance-types',

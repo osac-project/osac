@@ -84,6 +84,8 @@ type ComputeInstanceNetworkAttachmentInput struct {
 }
 
 type CreateComputeInstanceOutput struct {
+	writeResult
+
 	ID      string `json:"id"`
 	Version int32  `json:"version"`
 	State   string `json:"state"`
@@ -97,6 +99,8 @@ type UpdateComputeInstanceInput struct {
 }
 
 type UpdateComputeInstanceOutput struct {
+	writeResult
+
 	ID       string   `json:"id"`
 	Version  int32    `json:"version"`
 	State    string   `json:"state"`
@@ -110,6 +114,8 @@ type SetComputeInstancePowerInput struct {
 }
 
 type SetComputeInstancePowerOutput struct {
+	writeResult
+
 	ID          string `json:"id"`
 	Version     int32  `json:"version"`
 	State       string `json:"state"`
@@ -122,6 +128,8 @@ type RestartComputeInstanceInput struct {
 }
 
 type RestartComputeInstanceOutput struct {
+	writeResult
+
 	ID                 string `json:"id"`
 	Version            int32  `json:"version"`
 	State              string `json:"state"`
@@ -133,6 +141,8 @@ type DeleteComputeInstanceInput struct {
 }
 
 type DeleteComputeInstanceOutput struct {
+	writeResult
+
 	ID string `json:"id"`
 }
 
@@ -184,13 +194,17 @@ func handleCreateComputeInstance(
 				if getErr == nil && verified != nil && verified.GetObject() != nil &&
 					verified.GetObject().GetId() == createID {
 					created := verified.GetObject()
-					return nil, CreateComputeInstanceOutput{
+					output := CreateComputeInstanceOutput{
 						ID:      created.GetId(),
 						Version: created.GetMetadata().GetVersion(),
 						State:   created.GetStatus().GetState().String(),
-					}, nil
+					}
+					output.setOriginalGRPCCode(status.Code(err).String())
+					return nil, output, nil
 				}
-				return nil, CreateComputeInstanceOutput{}, safeUnknownOutcomeError("ComputeInstance", createID)
+				unknownOutcome := safeUnknownOutcomeError("ComputeInstance", createID)
+				setOriginalGRPCCode(unknownOutcome, status.Code(err).String())
+				return nil, CreateComputeInstanceOutput{}, unknownOutcome
 			}
 			return nil, CreateComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}
@@ -837,14 +851,19 @@ func handleDeleteComputeInstance(
 		if err != nil {
 			return nil, DeleteComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}
-		return nil, DeleteComputeInstanceOutput(input), nil
+		return nil, DeleteComputeInstanceOutput{ID: input.ID}, nil
 	}
 }
 
 // safeComputeInstanceWriteAPIError maps write errors to safe MCP envelopes.
 func safeComputeInstanceWriteAPIError(err error) error {
+	originalCode := status.Code(err).String()
 	if reference, ok := missingSecretReferenceFromAPIError(err); ok {
-		return safeMissingSecretReferenceError(reference)
+		safeError := safeMissingSecretReferenceError(reference)
+		setOriginalGRPCCode(safeError, originalCode)
+		return safeError
 	}
-	return safePublicAPIError(err)
+	safeError := safePublicAPIError(err)
+	setOriginalGRPCCode(safeError, originalCode)
+	return safeError
 }

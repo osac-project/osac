@@ -36,12 +36,14 @@ func TestVmaas(t *testing.T) {
 
 var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	By("connecting to the prepared installation")
+
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
 	By("preparing reusable ComputeInstance catalog entries")
+
 	catalog = fixtures.EnsureStandaloneComputeCatalog(
 		ctx,
 		tool.InternalView().AdminConn(),
@@ -55,6 +57,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	if GinkgoParallelProcess() != 1 {
 		By("connecting this process to the prepared installation")
+
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
 		tool = fixtures.OpenFulfillment(ctx, environment)

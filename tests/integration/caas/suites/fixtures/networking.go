@@ -451,10 +451,10 @@ func ExpectAgentlessFixtureState() {
 	seedPath := os.Getenv("AGENTLESS_FAKE_SWITCH_SEED")
 	Expect(seedPath).NotTo(BeEmpty(), "the AgentlessNet profile must record the pre-job switch seed")
 
-	seedBody, err := os.ReadFile(seedPath)
+	seedBody, err := os.ReadFile(seedPath) //nolint:gosec // G304/G703: profile-owned AgentlessNet seed path
 	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch seed")
 
-	body, err := os.ReadFile(filepath.Join(workspace, "switch.json"))
+	body, err := os.ReadFile(filepath.Join(workspace, "switch.json")) //nolint:gosec // G304/G703: profile workspace path
 	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch state")
 	Expect(body).NotTo(Equal(seedBody), "production AgentlessNet jobs must change switch state from the seed")
 

@@ -338,12 +338,15 @@ func WaitNetworkAttachmentForCompute(
 		Eventually(func(g Gomega) {
 			fresh := &osacv1.NetworkAttachment{}
 			g.Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(attachment), fresh)).To(Succeed())
+
 			ready := metav1.Condition{}
+
 			for _, condition := range fresh.Status.Conditions {
 				if condition.Type == "Ready" {
 					ready = condition
 				}
 			}
+
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue),
 				"NetworkAttachment Ready=%s: %s", ready.Reason, ready.Message)
 			g.Expect(fresh.Status.VMAttachment).NotTo(BeNil())
@@ -363,11 +366,13 @@ func WaitComputeInstanceNetworkReady(
 	GinkgoHelper()
 
 	instances := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
+
 	var observed *publicv1.ComputeInstance
 
 	Eventually(func(g Gomega) {
 		response, err := instances.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
 		g.Expect(err).NotTo(HaveOccurred())
+
 		observed = response.GetObject()
 
 		condition := FindComputeInstanceCondition(
@@ -417,6 +422,7 @@ func FindNetworkAttachmentForCompute(
 	computeID string,
 ) (*osacv1.NetworkAttachment, error) {
 	var resources osacv1.NetworkAttachmentList
+
 	if err := environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace)); err != nil {
 		return nil, err
 	}

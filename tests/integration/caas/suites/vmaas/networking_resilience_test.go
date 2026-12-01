@@ -21,13 +21,17 @@ var _ = Describe("VMaaS networking resilience", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		var matched bool
+
 		for _, scenario := range catalog.ForProfile(executions.ProfileName) {
 			if scenario.ID != "vmaas-contract-rejection" {
 				continue
 			}
+
 			matched = true
+
 			Expect(scenario.ExpectedOutcome).To(Equal(scenarios.OutcomeReject))
 		}
+
 		Expect(matched).To(BeTrue())
 
 		fixtures.CaptureScenarioEvidence(

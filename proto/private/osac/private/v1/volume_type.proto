@@ -158,8 +158,9 @@ message VolumeSpec {
 
   // Disk image the volume is provisioned from, for image-backed boot disks.
   // Absent for blank disks. Visible only through the private API. The
-  // reference is resolved to its canonical form at creation: a name-only
-  // reference selects the image by name within the volume's scope, an
+  // reference is resolved to its canonical form at creation, through the
+  // same shared resolution the ComputeInstance flow uses: a name-only
+  // reference selects the image by name within the volume's tenant, an
   // identifier selects it directly.
   DiskImageReference disk_image = 8 [
     (cleanapi.field).private = true,

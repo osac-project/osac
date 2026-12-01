@@ -22,9 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -275,6 +277,8 @@ func sameCaller(source, target *jwt.Token) error {
 	sourceContext.AuthorizedParty, targetContext.AuthorizedParty = "", ""
 	sourceContext.ClientID, targetContext.ClientID = "", ""
 	sourceContext.Audiences, targetContext.Audiences = nil, nil
+	sourceContext.RealmAccess = normalizeRealmRoleOrder(sourceContext.RealmAccess)
+	targetContext.RealmAccess = normalizeRealmRoleOrder(targetContext.RealmAccess)
 	if !reflect.DeepEqual(sourceContext, targetContext) {
 		return errors.New("OAuth token exchange changed the caller permissions")
 	}
@@ -283,4 +287,25 @@ func sameCaller(source, target *jwt.Token) error {
 		return errors.New("OAuth token exchange returned an expired API token")
 	}
 	return nil
+}
+
+// Realm role order does not affect authorization. Sort copies so the original
+// token claims and all other authorization fields remain unchanged.
+func normalizeRealmRoleOrder(realmAccess map[string]any) map[string]any {
+	roles, ok := realmAccess["roles"].([]any)
+	if !ok || len(roles) < 2 {
+		return realmAccess
+	}
+	for _, role := range roles {
+		if _, ok := role.(string); !ok {
+			return realmAccess
+		}
+	}
+	sorted := slices.Clone(roles)
+	slices.SortFunc(sorted, func(a, b any) int {
+		return strings.Compare(a.(string), b.(string))
+	})
+	result := maps.Clone(realmAccess)
+	result["roles"] = sorted
+	return result
 }

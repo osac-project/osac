@@ -19,6 +19,10 @@ path_filters:
 # key to turn it off: the form then refuses everybody.
 fast_track:
   team: ci-duty
+  # The required CI check, which the form writes itself as passed (with its own token, so GitHub attributes it to GitHub
+  # Actions, which is what the ruleset requires), so a fast-tracked pull request does not wait for a CI run. Remove this
+  # line and the form runs ci.yml again instead.
+  ci_check: CI
 
 jobs:
   e2e-vmaas:

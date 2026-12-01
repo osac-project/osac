@@ -266,7 +266,9 @@ def _public_upgrade_sample(
     """Validate the public attempt identity while extracting sampled progress."""
     assert cluster.get("spec", {}).get("version", {}).get("name") == target_name, "Upgrade target changed"
     status = cluster.get("status", {})
-    assert status.get("state") == "CLUSTER_STATE_READY", "Cluster provisioning state changed during upgrade"
+    assert status.get("state") == "CLUSTER_STATE_READY", (
+        f"Cluster provisioning state changed during upgrade: {status.get('state')!r}"
+    )
     history = status.get("upgradeHistory", [])
     assert len(history) == 1, f"Expected one aggregate history entry, found {len(history)}"
     entry = history[0]

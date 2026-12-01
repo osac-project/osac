@@ -196,6 +196,9 @@ jobs:
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-caas'
         uses: ./.github/actions/prepare-helm-infra
+      - name: Prepare devstack Helm charts
+        if: inputs.kind == 'it-caas'
+        uses: ./.github/actions/prepare-helm-devstack
       - name: Prepare CaaS integration environment
         if: inputs.kind == 'it-caas'
         env:
@@ -619,6 +622,10 @@ jobs:
           helm lint charts/osac-deps/
           helm lint charts/osac-infra/ --values values/dev/infra.yaml
           helm lint charts/osac/ --values values/dev/kind-instance.yaml
+
+      - name: Prepare devstack Helm charts
+        if: inputs.kind == 'it-osac-installer'
+        uses: ./.github/actions/prepare-helm-devstack
 
       - name: Validate Helm networking values
         if: inputs.kind == 'it-osac-installer'

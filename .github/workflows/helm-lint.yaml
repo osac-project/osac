@@ -165,11 +165,12 @@ jobs:
     - name: Prepare infrastructure Helm charts
       uses: ./.github/actions/prepare-helm-infra
 
+    - name: Prepare devstack Helm charts
+      uses: ./.github/actions/prepare-helm-devstack
+
     - name: Build chart dependencies
       working-directory: osac-installer
-      run: |
-        make helm-devstack-deps
-        helm dependency build charts/osac/
+      run: helm dependency build charts/osac/
 
     - name: Test networking values
       working-directory: osac-installer

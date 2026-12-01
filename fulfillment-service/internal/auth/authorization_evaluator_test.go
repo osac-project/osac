@@ -258,7 +258,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.Allowed).To(BeFalse())
 				Expect(decision.SystemProjectProvisioner).To(BeFalse())
 			},
-			Entry("disabled provisioning", "", create, nil),
+			Entry("missing provisioner issuer", "", create, nil),
 			Entry("public create", issuer, "/osac.public.v1.Projects/Create", nil),
 			Entry("private list", issuer, "/osac.private.v1.Projects/List", nil),
 			Entry("wrong issuer", issuer, create, func(i *AuthContext) { i.Issuer = "https://other.example" }),

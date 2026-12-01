@@ -148,6 +148,20 @@ def check():
     static_controller = next(u for u in static_realm["users"] if u["username"] == "service-account-osac-controller")
     assert set(static_controller["clientRoles"]["realm-management"]) == expected
     for candidate in (realm, static_realm):
+        provisioner_id = "osac-tenant-project-provisioner"
+        provisioner = next(client for client in candidate["clients"] if client["clientId"] == provisioner_id)
+        assert provisioner["serviceAccountsEnabled"] is True
+        assert provisioner["publicClient"] is False
+        assert provisioner["fullScopeAllowed"] is False
+        assert provisioner["standardFlowEnabled"] is False
+        assert provisioner["directAccessGrantsEnabled"] is False
+        assert provisioner["secret"] == "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__"
+        assert {"osac-api", "service_account"}.issubset(provisioner["defaultClientScopes"])
+        provisioner_user = next(
+            u for u in candidate["users"] if u["username"] == "service-account-" + provisioner_id
+        )
+        assert provisioner_user["serviceAccountClientId"] == provisioner_id
+        assert not any(provisioner_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
         registrants = {
             user["username"] for user in candidate["users"]
             if "create-client" in user.get("clientRoles", {}).get("realm-management", [])
@@ -219,6 +233,18 @@ def check():
     publication_hook = next(
         d for d in production_docs if "kind: Job\n" in d and "  name: osac-infra-create-creds\n" in d
     )
+    hook_scripts = next(
+        d for d in production_docs if "kind: ConfigMap\n" in d and "  name: osac-infra-hook-scripts\n" in d
+    )
+    publish_script = textwrap.dedent(hook_scripts.split("  create-controller-credentials.sh: |\n", 1)[1])
+    assert "osac-tenant-project-provisioner" in publish_script
+    assert "oc create secret generic osac-tenant-project-provisioner" in publish_script
+    publication_role = next(
+        d for d in production_docs
+        if "kind: ClusterRole\n" in d and "  name: osac-infra-create-creds\n" in d
+    )
+    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials," in publication_role
+    assert "osac-tenant-project-provisioner]" in publication_role
     assert 'helm.sh/hook-weight: "17"' in publication_hook
     external_docs = render(infra, "--set", "keycloak.enabled=false")
     assert not any("osac-infra-reconcile-aap-reader" in d for d in external_docs)
@@ -241,6 +267,13 @@ def check():
     assert "--aap-secret-reader-client-id" not in deployment
     assert "--grpc-authn-trusted-token-issuers=https://issuer.example/realms/osac" in deployment
     assert "--aap-secret-reader-issuer" not in deployment
+    controller_deployment = next(
+        d for d in reader_docs if "kind: Deployment\n" in d and "  name: fulfillment-controller\n" in d
+    )
+    assert "--system-project-provisioner-secret-file=/etc/fulfillment-controller/system-project-provisioner/client-secret" in controller_deployment
+    assert "--system-project-provisioning-enabled" not in controller_deployment
+    assert 'secretName: "osac-tenant-project-provisioner"' in controller_deployment
+    assert "--system-project-provisioning-enabled" not in deployment
     bootstrap = next(d for d in reader_docs if "kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d)
     assert bootstrap.count("name: aap-fulfillment-secret-reader") == 2
     assert "key: client-secret" in bootstrap

@@ -18,6 +18,7 @@ if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}"; then
     oc create secret generic "${SECRET_NAME}" -n "${NAMESPACE}" \
         --from-literal=osac-controller="$(openssl rand -base64 18)" \
         --from-literal=osac-aap-secret-reader="$(openssl rand -base64 18)" \
+        --from-literal=osac-tenant-project-provisioner="$(openssl rand -base64 18)" \
         --from-literal=osac-admin="$(openssl rand -base64 18)" \
         --from-literal=osac-csi-driver="$(openssl rand -base64 18)" \
         --from-literal=osac-ui-backend="$(openssl rand -base64 18)" \
@@ -41,17 +42,26 @@ else
     ensure_mcp_exchange_secret "${NAMESPACE}" "${SECRET_NAME}"
 fi
 
+if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-tenant-project-provisioner}' | grep -q .; then
+    echo "Patching ${SECRET_NAME} to add osac-tenant-project-provisioner key..."
+    SYSTEM_PROJECT_PROVISIONER_NEW=$(openssl rand -base64 18)
+    oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
+        -p "{\"data\":{\"osac-tenant-project-provisioner\":\"$(printf '%s' "${SYSTEM_PROJECT_PROVISIONER_NEW}" | base64 -w0)\"}}"
+fi
+
 AAP_READER_SECRET=$(ensure_aap_reader_secret "${NAMESPACE}")
 [[ -n "${AAP_READER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-aap-secret-reader key" >&2; exit 1; }
 CONTROLLER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-controller}' | base64 -d)
 ADMIN_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-admin}' | base64 -d)
 CSI_DRIVER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-csi-driver}' | base64 -d)
 UI_BACKEND_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-ui-backend}' | base64 -d)
+SYSTEM_PROJECT_PROVISIONER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-tenant-project-provisioner}' | base64 -d)
 
 [[ -n "${CONTROLLER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-controller key" >&2; exit 1; }
 [[ -n "${ADMIN_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-admin key" >&2; exit 1; }
 [[ -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-csi-driver key" >&2; exit 1; }
 [[ -n "${UI_BACKEND_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-ui-backend key" >&2; exit 1; }
+[[ -n "${SYSTEM_PROJECT_PROVISIONER_SECRET}" ]] || { echo "ERROR: ${SECRET_NAME} missing osac-tenant-project-provisioner key" >&2; exit 1; }
 
 REALM_ADMIN_USERNAME="${REALM_ADMIN_USERNAME:-admin}"
 REALM_ADMIN_PASSWORD="${REALM_ADMIN_PASSWORD:?REALM_ADMIN_PASSWORD must be set}"
@@ -109,6 +119,7 @@ sed \
     -e "s#__OSAC_ADMIN_CLIENT_SECRET__#${ADMIN_SECRET}#" \
     -e "s#__OSAC_CSI_DRIVER_CLIENT_SECRET__#${CSI_DRIVER_SECRET}#" \
     -e "s#__OSAC_UI_BACKEND_CLIENT_SECRET__#${UI_BACKEND_SECRET}#" \
+    -e "s#__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__#${SYSTEM_PROJECT_PROVISIONER_SECRET}#" \
     -e "s#__OSAC_REALM_ADMIN_USERNAME__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_USERNAME}")")#" \
     -e "s#__OSAC_REALM_ADMIN_PASSWORD__#$(escape_sed_replacement "$(json_escape_string "${REALM_ADMIN_PASSWORD}")")#" \
     -e "s#__OSAC_UI_URL__#$(escape_sed_replacement "${OSAC_UI_URL}")#g" \

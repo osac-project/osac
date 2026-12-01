@@ -50,6 +50,7 @@ OC_STUB = """#!/usr/bin/env bash
 args="$*"
 case "${args}" in
   *"-o jsonpath="*osac-controller*) printf '%s' "$(printf 'controller-secret' | base64)" ;;
+  *"-o jsonpath="*osac-tenant-project-provisioner*) printf '%s' "$(printf 'system-project-provisioner-secret' | base64)" ;;
   *"-o jsonpath="*osac-admin*)      printf '%s' "$(printf 'admin-secret' | base64)" ;;
   *"-o jsonpath="*osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)" ;;
   *"-o jsonpath="*osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)" ;;

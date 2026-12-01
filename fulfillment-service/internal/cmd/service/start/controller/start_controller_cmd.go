@@ -139,8 +139,6 @@ func Cmd() *cobra.Command {
 		"",
 		authClientSecretFileFlagHelp,
 	)
-	flags.BoolVar(&runner.args.systemProjectProvisioningEnabled, "system-project-provisioning-enabled", false,
-		"Provision a reserved system project during tenant onboarding.")
 	flags.StringVar(&runner.args.systemProjectProvisionerSecretFile, "system-project-provisioner-secret-file", "",
 		"File containing the dedicated system project provisioner client secret.")
 	flags.StringVar(
@@ -225,7 +223,6 @@ type runnerContext struct {
 
 		networkingProvisioningEnabled      bool
 		networkingExcludedIPv4CIDRs        []string
-		systemProjectProvisioningEnabled   bool
 		systemProjectProvisionerSecretFile string
 	}
 	client *grpc.ClientConn
@@ -238,8 +235,8 @@ const fabricDomainEventFilter = "has(event.fabric_domain) || (has(event.virtual_
 // run runs the `start controllers` command.
 func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:gocyclo
 	var err error
-	if r.args.systemProjectProvisioningEnabled && r.args.systemProjectProvisionerSecretFile == "" {
-		return fmt.Errorf("flag '--system-project-provisioner-secret-file' is required when provisioning system projects")
+	if r.args.systemProjectProvisionerSecretFile == "" {
+		return fmt.Errorf("flag '--system-project-provisioner-secret-file' is required")
 	}
 
 	// Get the context:
@@ -357,15 +354,12 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC client: %w", err)
 	}
-	var systemProjectCreator privatev1.ProjectsClient
-	if r.args.systemProjectProvisioningEnabled {
-		connection, err := r.createSystemProjectConnection(caPool, userAgent)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = connection.Close() }()
-		systemProjectCreator = privatev1.NewProjectsClient(connection)
+	connection, err := r.createSystemProjectConnection(caPool, userAgent)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = connection.Close() }()
+	systemProjectCreator := privatev1.NewProjectsClient(connection)
 	if err := networking.CheckRemoteInstallationProvisioning(
 		ctx, privatev1.NewInstallationSettingsClient(r.client), r.args.networkingProvisioningEnabled,
 	); err != nil {

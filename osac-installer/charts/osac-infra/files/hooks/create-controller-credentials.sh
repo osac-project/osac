@@ -40,3 +40,13 @@ oc get secret "${SECRET_NAME}" -n "${KEYCLOAK_NAMESPACE}" \
 oc create secret generic aap-fulfillment-secret-reader -n "${OSAC_NAMESPACE}" \
     --from-file=client-secret="${AAP_READER_SECRET}" --dry-run=client -o yaml \
     | oc apply --server-side --field-manager=osac-infra -f -
+
+SYSTEM_PROJECT_PROVISIONER_SECRET=$(oc get secret "${SECRET_NAME}" -n "${KEYCLOAK_NAMESPACE}" \
+    -o jsonpath='{.data.osac-tenant-project-provisioner}' | base64 -d)
+[[ -n "${SYSTEM_PROJECT_PROVISIONER_SECRET}" ]] || {
+    echo "ERROR: ${SECRET_NAME} is missing the system project provisioner credential" >&2
+    exit 1
+}
+oc create secret generic osac-tenant-project-provisioner -n "${OSAC_NAMESPACE}" \
+    --from-literal=client-secret="${SYSTEM_PROJECT_PROVISIONER_SECRET}" --dry-run=client -o yaml \
+    | oc apply --server-side --field-manager=osac-infra -f -

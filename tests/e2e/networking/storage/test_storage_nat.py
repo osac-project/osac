@@ -123,9 +123,26 @@ def _mount_and_write(vm: dict[str, str], endpoint: StorageEndpoint, identity: st
 
 
 def _assert_no_storage_path(vm: dict[str, str], endpoint: StorageEndpoint, identity: str) -> None:
-    """Prove the mount path times out; an SSH or setup failure is not a network result."""
+    """Prove the storage path is absent; an SSH or setup failure is not a network result."""
     output, status = _run(vm, "command -v mount.nfs", identity, timeout=30)
-    assert status == 0 and output.strip(), f"mount.nfs is missing on {vm['name']}: {output!r}"
+    if status != 0 or not output.strip():
+        # This VM's network deliberately has no NATGateway, so the guest has no
+        # egress and cannot install the NFS client. A connect to the storage
+        # port needs nothing beyond bash and proves the same absence of a path.
+        probe = (
+            f"timeout 8 bash -c 'cat </dev/null >/dev/tcp/{endpoint.server}/2049'"
+            " && echo NFS_PORT_OK || echo NFS_PORT_FAIL"
+        )
+        for attempt in (1, 2):
+            output, status = _run(vm, probe, identity, timeout=40)
+            assert status != _SSH_TRANSPORT_FAILURE, (
+                f"SSH to {vm['name']} failed during port probe {attempt}; "
+                f"this is not a no-storage-path result: {output!r}"
+            )
+            if "NFS_PORT_FAIL" in output:
+                continue
+            pytest.fail(f"port {endpoint.server}:2049 answered without a NATGateway on {vm['name']}: {output!r}")
+        return
     expected = ("timed out", "no route to host", "network is unreachable", "connection timed out", "host unreachable")
     for attempt in (1, 2):
         output, status = _run(vm, timeout_mount_command(endpoint, MOUNTPOINT), identity, timeout=120)
@@ -257,8 +274,9 @@ def test_fr5_02_no_natgateway_no_storage(
         )
 
         since = log_line_count(storage_endpoint)
-        setup, setup_status = _run(vm, ensure_nfs_client_command(), storage_identity_file, timeout=300)
-        assert setup_status == 0, f"NFS client setup failed on {vm['name']}: {setup!r}"
+        # No client install here: this network deliberately has no NATGateway,
+        # so the guest has no egress to install from and the attempt would hang.
+        # _assert_no_storage_path probes the storage port when mount.nfs is absent.
         _assert_no_storage_path(vm, storage_endpoint, storage_identity_file)
 
         new_lines = new_log_lines(storage_endpoint, since)

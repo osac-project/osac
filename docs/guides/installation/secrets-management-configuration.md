@@ -91,10 +91,19 @@ Change the ID and secret together, in this order:
    `kubectl rollout restart deployment/fulfillment-controller -n <release-namespace>`.
    If it is `false`, enable it for the cutover, restart, and restore the value
    afterwards.
-5. Confirm the binding for every tenant returned by `osac get tenants`,
-   including `system` and `shared`. Tenant roles live in the `jwt` mount:
-   `vault read -format=json -namespace="$VAULT_PARENT/$TENANT" auth/jwt/role/service-access | jq -r '.data.bound_claims.azp[0] // empty'`
-   must print the new ID. Logins with the new ID fail until it does.
+5. Confirm the binding for every tenant by enumerating the parent's child
+   namespaces, which includes `system` and `shared`:
+
+   ```sh
+   for tenant in $(vault namespace list -namespace="$VAULT_PARENT"); do
+     vault read -format=json -namespace="$VAULT_PARENT/${tenant%/}" auth/jwt/role/service-access |
+       jq -e --arg id "$NEW_CLIENT_ID" '.data.bound_claims.azp[0] == $id' >/dev/null ||
+       echo "not rebound: $tenant"
+   done
+   ```
+
+   The loop must print nothing. Logins with the new ID fail until a tenant's
+   role names it.
 6. Once both workloads use the new ID and tenant logins succeed, remove the old
    client ID from the parent `lifecycle` role's `bound_claims.azp`.
 

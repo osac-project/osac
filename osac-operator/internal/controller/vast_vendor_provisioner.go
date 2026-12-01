@@ -37,6 +37,10 @@ import (
 // bytesPerGiB converts the Volume spec's GiB size to the CSI capacity in bytes.
 const bytesPerGiB = 1024 * 1024 * 1024
 
+// maxCapacityGiB is the largest requested capacity that can be converted to
+// bytes without overflowing the signed CSI capacity field.
+const maxCapacityGiB = (1<<63 - 1) / bytesPerGiB
+
 // Hub Secret keys (Secret "vast-tenant-config-<tenant>"), populated during VAST
 // tenant onboarding. Kept in sync with the reader in osac-aap's vast_storage
 // role (read_tenant_credentials.yaml).
@@ -49,14 +53,27 @@ const (
 	secretKeyTenantUIDHash   = "tenant_uid_hash"
 )
 
-// vastNFSTrashDisabledMessage is the fixed text reported when VAST refuses to
-// delete an NFS volume because trash folder access is disabled. It carries no
-// vendor text so it is safe to surface outside the operator.
-const vastNFSTrashDisabledMessage = "VAST refused NFS volume deletion; trash folder access must be enabled on the VAST cluster"
+// vastNFSDeletionFallbackConfigMessage is the fixed text reported when the
+// VAST driver's local deletion fallback has an invalid deletionViewPolicy
+// configuration. It carries no vendor text, so it is safe to surface outside
+// the operator.
+const vastNFSDeletionFallbackConfigMessage = "VAST NFS deletion fallback is not configured correctly; check deletionViewPolicy and the VAST controller logs"
 
-// ErrVendorNFSTrashDisabled reports that VAST refused an NFS volume deletion
-// because trash folder access is disabled on the VAST cluster.
-var ErrVendorNFSTrashDisabled = errors.New(vastNFSTrashDisabledMessage)
+// ErrVendorNFSDeletionFallbackConfig reports that the VAST driver's local
+// deletion fallback could not use its configured deletionViewPolicy.
+var ErrVendorNFSDeletionFallbackConfig = errors.New(vastNFSDeletionFallbackConfigMessage)
+
+// ErrVendorControllerEndpointNotConfigured means the operator has no route for
+// the requested provider/protocol. The route may be added in configuration and
+// should therefore be retried rather than making the Volume terminally Failed.
+var ErrVendorControllerEndpointNotConfigured = errors.New("vendor controller endpoint is not configured")
+
+// ErrVendorCreateOutcomeUnknown means the CSI controller returned success but
+// did not provide the identifier required for later cleanup. A retry can recover
+// it through CSI name-based idempotency only while the request configuration is
+// unchanged; deletion remains blocked because the Volume does not pin that
+// configuration yet.
+var ErrVendorCreateOutcomeUnknown = errors.New("vendor CreateVolume outcome is unknown")
 
 // vendorCSIClient is the subset of the CSI controller service the provisioner
 // uses. csi.ControllerClient (over a real gRPC connection) satisfies it, and
@@ -157,6 +174,9 @@ type tenantCreds struct {
 // credentials in the secrets field. CSI CreateVolume is idempotent, so a retried
 // call for an existing volume returns that volume rather than erroring.
 func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCreateVolumeRequest) (VendorCreateVolumeResponse, error) {
+	if req.SizeGiB <= 0 || req.SizeGiB > maxCapacityGiB {
+		return VendorCreateVolumeResponse{}, fmt.Errorf("requested capacity %d GiB is outside the supported range", req.SizeGiB)
+	}
 	switch req.Protocol {
 	case v1alpha1.VolumeProtocolBlock:
 		return p.createBlockVolume(ctx, req)
@@ -182,7 +202,7 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
-	defer func() { _ = closeConn() }()
+	defer closeVendorConnection(ctx, closeConn)
 
 	// The VAST view (NVMe subsystem) is created during onboarding and named
 	// "view-<tenant>-<uid_hash>-<tier>" (see osac-aap vast_storage
@@ -258,7 +278,7 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
-	defer func() { _ = closeConn() }()
+	defer closeVendorConnection(ctx, closeConn)
 
 	params := map[string]string{
 		"root_export":   nfsParams.RootExport,
@@ -281,7 +301,7 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 	}
 	vol := resp.GetVolume()
 	if vol == nil || vol.GetVolumeId() == "" {
-		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
+		return VendorCreateVolumeResponse{}, fmt.Errorf("%w: vendor CreateVolume for %q returned no volume id", ErrVendorCreateOutcomeUnknown, req.Name)
 	}
 
 	vendorContext := make(map[string]string, len(nfsVendorContextKeys))
@@ -388,7 +408,7 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 	if err != nil {
 		return fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
-	defer func() { _ = closeConn() }()
+	defer closeVendorConnection(ctx, closeConn)
 
 	_, err = cli.DeleteVolume(ctx, &csi.DeleteVolumeRequest{
 		VolumeId: req.VendorVolumeID,
@@ -398,25 +418,34 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 		if grpcstatus.Code(err) == codes.NotFound {
 			return nil
 		}
-		if protocol == v1alpha1.VolumeProtocolNFS && isVastTrashDisabled(err) {
-			// The vendor's message describes its local-mount fallback, not the
-			// cause, so it is logged here and replaced by a fixed message.
+		if protocol == v1alpha1.VolumeProtocolNFS && isVastNFSDeletionFallbackConfigFailure(err) {
+			// Keep the driver detail in operator logs, but report the local
+			// deletion-fallback configuration issue rather than claiming trash
+			// access is disabled.
 			ctrllog.FromContext(ctx).Error(err, "VAST refused NFS volume deletion",
 				"vendorVolumeID", req.VendorVolumeID)
-			return ErrVendorNFSTrashDisabled
+			return ErrVendorNFSDeletionFallbackConfig
 		}
 		return fmt.Errorf("vendor DeleteVolume for %q: %w", req.VendorVolumeID, err)
 	}
 	return nil
 }
 
-// isVastTrashDisabled reports whether a vendor DeleteVolume error is the VAST
-// driver's response when trash folder access is disabled: it then tries a
-// local-mount deletion, fails its deletionViewPolicy assertion, and returns
-// that as an Unknown error (vast_csi/plugins/nfs.py _delete_data_from_storage).
-func isVastTrashDisabled(err error) bool {
+// isVastNFSDeletionFallbackConfigFailure reports whether DeleteVolume failed
+// in the pinned VAST driver's local deletion fallback because its
+// deletionViewPolicy is missing or belongs to a different tenant.
+func isVastNFSDeletionFallbackConfigFailure(err error) bool {
 	st, ok := grpcstatus.FromError(err)
 	return ok && st.Code() == codes.Unknown && strings.Contains(st.Message(), "deletionViewPolicy")
+}
+
+func closeVendorConnection(ctx context.Context, closeConn func() error) {
+	if closeConn == nil {
+		return
+	}
+	if err := closeConn(); err != nil {
+		ctrllog.FromContext(ctx).Error(err, "failed to close vendor controller connection")
+	}
 }
 
 // endpointFor resolves the vendor controller endpoint for a provider and
@@ -433,9 +462,9 @@ func (p *VastVendorProvisioner) endpointFor(provider string, protocol v1alpha1.V
 		if endpoint, ok := p.endpoints[provider]; ok {
 			return endpoint, nil
 		}
-		return "", fmt.Errorf("no vendor controller endpoint configured for %q or %q", key, provider)
+		return "", fmt.Errorf("%w for %q or %q", ErrVendorControllerEndpointNotConfigured, key, provider)
 	}
-	return "", fmt.Errorf("no vendor controller endpoint configured for %q", key)
+	return "", fmt.Errorf("%w for %q", ErrVendorControllerEndpointNotConfigured, key)
 }
 
 // readTenantCreds reads and validates the per-tenant hub Secret. The tenant

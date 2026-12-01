@@ -25,8 +25,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -51,9 +51,9 @@ type tenantVASTNFSPreparationResolution struct {
 	UnreadyBackends   map[string]struct{}
 }
 
-// resolveTenantVASTNFSPreparations resolves endpoint-only VAST NFS preparation
-// once per backend during tenant reconciliation. Credentialed backends retain
-// the existing provisioning path.
+// resolveTenantVASTNFSPreparations resolves VAST NFS preparation once per
+// backend during tenant reconciliation. NFS uses this tenant-scoped bundle
+// whether or not the backend also has legacy credentials for other protocols.
 func resolveTenantVASTNFSPreparations(
 	ctx context.Context,
 	tenantName string,
@@ -98,7 +98,7 @@ func resolveTenantVASTNFSPreparations(
 			continue
 		}
 		backend := response.GetObject()
-		if !isEndpointOnlyVASTNFSBackend(backend) {
+		if !isOSACManagedVASTNFSBackend(backend) {
 			continue
 		}
 
@@ -118,12 +118,10 @@ func resolveTenantVASTNFSPreparations(
 	return result
 }
 
-func isEndpointOnlyVASTNFSBackend(backend *privatev1.StorageBackend) bool {
-	if backend == nil || backend.GetSpec().GetProvider() != storageProviderVAST || backend.GetSpec().GetCspManaged() {
-		return false
-	}
-	credentials := backend.GetSpec().GetCredentials()
-	return credentials == nil || (credentials.GetUsername() == "" && credentials.GetPassword() == "" && credentials.GetPasswordSecret() == nil)
+func isOSACManagedVASTNFSBackend(backend *privatev1.StorageBackend) bool {
+	return backend != nil &&
+		backend.GetSpec().GetProvider() == storageProviderVAST &&
+		!backend.GetSpec().GetCspManaged()
 }
 
 // resolveVASTNFSVolumeConfig selects the tier's current backend and resolves
@@ -174,8 +172,8 @@ func resolveVASTNFSVolumeConfig(
 		return backendID, VASTNFSConfig{}, status.Error(codes.Unavailable, "cannot resolve the registered VAST backend")
 	}
 	backend := backendResponse.GetObject()
-	if !isEndpointOnlyVASTNFSBackend(backend) {
-		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume requires an endpoint-only OSAC-managed VAST backend")
+	if !isOSACManagedVASTNFSBackend(backend) {
+		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume requires an OSAC-managed VAST backend")
 	}
 	config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 	if err != nil {

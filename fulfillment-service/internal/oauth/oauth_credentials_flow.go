@@ -46,6 +46,7 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 	if err != nil {
 		return nil, err
 	}
+	f.source.recordGrantedClientID(id)
 	result = &auth.Token{
 		Access:  tokenResponse.AccessToken,
 		Refresh: tokenResponse.RefreshToken,

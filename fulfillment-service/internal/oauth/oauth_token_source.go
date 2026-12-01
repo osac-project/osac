@@ -29,6 +29,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-querystring/query"
@@ -106,6 +107,10 @@ type TokenSource struct {
 	openFunc         func(ctx context.Context, url string) error
 	pollInterval     time.Duration
 	redirectUri      string
+	// grantedClientID records the client identifier that obtained the stored
+	// token, so a rotated file-backed identifier drops the cached token.
+	grantedClientID string
+	identityMu      sync.Mutex
 }
 
 // flowRunner is the interface that defines the methods that are common to all objects that can run a flow.
@@ -536,6 +541,28 @@ func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 
 // Token returns the a token, renewing it or requesting a new one as needed.
 func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error) {
+	// A file-backed client identifier can rotate between grants. A cached
+	// token belongs to the identity that obtained it, so drop it when the
+	// identifier changed and request a fresh grant for the current one. A
+	// momentarily unreadable file keeps the cached token: it is still valid
+	// at the issuer, and the next grant fails closed if the file stays broken.
+	if s.clientId.File != "" {
+		if id, idErr := s.clientId.Resolve(); idErr == nil {
+			s.identityMu.Lock()
+			rotated := s.grantedClientID != "" && s.grantedClientID != id
+			s.identityMu.Unlock()
+			if rotated {
+				if err = s.Invalidate(ctx); err != nil {
+					return nil, fmt.Errorf("failed to clear the token of the previous client identifier: %w", err)
+				}
+				s.logger.InfoContext(ctx, "Client identifier changed, requesting a new token")
+			}
+		} else {
+			s.logger.WarnContext(ctx, "Could not read the client identifier file, keeping the cached token",
+				slog.Any("error", idErr),
+			)
+		}
+	}
 	// Try to load an existing token first, and remember to save it if there was no error and the returned token
 	// is different to the one we initially loaded.
 	loaded, err := s.store.Load(ctx)
@@ -983,6 +1010,13 @@ func (s *TokenSource) encode(data []byte) string {
 func (s *TokenSource) Invalidate(ctx context.Context) error {
 	// Save an empty token to invalidate the cache
 	return s.store.Save(ctx, &auth.Token{})
+}
+
+// recordGrantedClientID stores the identifier that obtained the stored token.
+func (s *TokenSource) recordGrantedClientID(id string) {
+	s.identityMu.Lock()
+	defer s.identityMu.Unlock()
+	s.grantedClientID = id
 }
 
 // defaultRedirectUri is the default redirect URI to use for the authorization code flow. It binds to localhost with

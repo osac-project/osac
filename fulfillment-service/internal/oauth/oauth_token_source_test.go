@@ -239,6 +239,41 @@ var _ = Describe("Token source", func() {
 			Expect(err).To(MatchError(ContainSubstring("only supported for the client credentials flow")))
 		})
 
+		It("drops the cached token when the file-backed client identifier rotates", func() {
+			idFile := filepath.Join(GinkgoT().TempDir(), "client-id")
+			Expect(os.WriteFile(idFile, []byte("first-client"), 0o600)).To(Succeed())
+			var grants []string
+			server.RouteToHandler(http.MethodPost, "/token", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				grants = append(grants, r.FormValue("client_id"))
+				w.Header().Set("Content-Type", "application/json")
+				_, err := fmt.Fprint(w, `{"access_token":"access","expires_in":3600}`)
+				Expect(err).NotTo(HaveOccurred())
+			}))
+			source, err := builder.SetClientId("").SetClientIdFile(idFile).
+				SetClientSecretFile("").SetClientSecret("secret-value").Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			token, err := source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal("access"))
+			Expect(grants).To(Equal([]string{"first-client"}))
+
+			// The cached token is still fresh, but it belongs to the previous
+			// identifier, so the next call must obtain a new grant.
+			Expect(os.WriteFile(idFile, []byte("second-client"), 0o600)).To(Succeed())
+			token, err = source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal("access"))
+			Expect(grants).To(Equal([]string{"first-client", "second-client"}))
+
+			// An unchanged identifier keeps using the cache.
+			token, err = source.Token(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token.Access).To(Equal("access"))
+			Expect(grants).To(Equal([]string{"first-client", "second-client"}))
+		})
+
 		It("uses fresh cached tokens and reads the replaced file on the next grant", func() {
 			source, err := builder.Build()
 			Expect(err).NotTo(HaveOccurred())

@@ -68,10 +68,22 @@ service:
 
 Once Kubernetes projects an update, the next client credentials grant uses
 the current ID and secret. Fresh cached tokens remain usable until renewal.
-If changing the client identity, coordinate the Keycloak credentials and Vault
-`azp` bindings with the cutover. The controller uses the current ID when it
-configures a tenant role. Changing the mounted file alone does not rewrite
-existing tenant roles or the externally managed lifecycle role.
+Rotating the projected `client-id` drops the cached Keycloak token, so the next
+grant uses the new ID without waiting for the old token to expire.
+
+Change the ID and secret together, in this order:
+
+1. Create the new Keycloak client and put its ID and secret in the projected
+   Secret. Both Fulfillment workloads read the same projection.
+2. Wait for the controller to reconcile the tenants, including `system` and
+   `shared`. The reconcile rebinds each tenant Vault role's `azp` to the new ID.
+   Existing Vault leases keep working while the roles still name the old ID.
+3. New Vault logins then succeed with the new ID. Until the reconcile completes,
+   a login with the new ID is rejected by the old role binding.
+
+The controller uses the current ID when it configures a tenant role. Changing
+the mounted file alone does not rewrite existing tenant roles or the externally
+managed lifecycle role, so an identity cutover still needs that reconcile.
 
 The projected Secret must be writable only by cluster administrators. Its value
 is bound into each tenant's Vault role on reconcile, so anyone who can change it

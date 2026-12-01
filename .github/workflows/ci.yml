@@ -45,10 +45,11 @@ jobs:
     outputs:
       # The filters that matched, as |name|name|. CI wiring changes enable all
       # except proto-check unless it matched; the emergency override enables
-      # every filter. Tested with contains(changed, '|name|'). A fast-tracked pull request needs no check: nothing matched.
-      changed: ${{ steps.fast.outputs.fast == 'true' && '||' || steps.pick.outputs.changed }}
+      # every filter. Tested with contains(changed, '|name|'). A fast-tracked pull request needs no check: nothing matched
+      # (the emergency override wins: with CI_GATING_ENABLED == 'false' every check runs, fast-tracked or not).
+      changed: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '||' || steps.pick.outputs.changed }}
       # The unit and integration test legs this change needs (see .github/ci-tests.yml), as a JSON list for a matrix.
-      tests: ${{ steps.fast.outputs.fast == 'true' && '[]' || steps.tests.outputs.tests }}
+      tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.tests }}
       # "login: reason" when a member of the fast-track team skipped every test of this pull request (osac-ci docs/CALLERS.md).
       fast-track: ${{ steps.fast.outputs.detail }}
     steps:

@@ -286,7 +286,6 @@ var _ = Describe("Role binding reconciler", func() {
 			Expect(tool.ensureUserInOrg(ctx, "my-user", tenant)).To(Succeed())
 
 			assets := createReaderTestAssets(ctx)
-			ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 			oldTokenSource, err := tool.makeKeycloakTokenSource(ctx, "my-user", usersPassword)
 			Expect(err).ToNot(HaveOccurred())
 			oldToken, err := oldTokenSource.Token(ctx)
@@ -342,7 +341,8 @@ var _ = Describe("Role binding reconciler", func() {
 			}
 
 			createdName := "role-sync-new-token-create-" + uuid.New()[24:]
-			createResponse, err := newClient.Create(ctx, readerTestClusterCreateRequest(createdName, tenant, assets))
+			deniedNetwork := createCatalogItemNetworkFixture(ctx, tenant, "")
+			createResponse, err := newClient.Create(ctx, readerTestClusterCreateRequest(createdName, tenant, assets, deniedNetwork))
 			if err == nil {
 				Expect(createResponse).ToNot(BeNil())
 				Expect(createResponse.GetObject()).ToNot(BeNil())

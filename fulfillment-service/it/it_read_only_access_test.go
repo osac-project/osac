@@ -50,8 +50,6 @@ var _ = Describe("Reader API access", func() {
 	})
 
 	It("keeps tenant-reader reads in scope and denies cluster mutations", func(ctx context.Context) {
-		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-		ensureTenantDefaultNetworkingFixture(ctx, "development", "")
 		oldConn, oldTokenSource := newReaderTestConnection(ctx, userUsername)
 		Expect(readerTokenRoles(ctx, oldTokenSource)).ToNot(ContainElement("tenant-reader"))
 		readerCluster := createReaderTestCluster(
@@ -87,8 +85,9 @@ var _ = Describe("Reader API access", func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 
 		createdName := "reader-create-denied-" + uuid.New()[24:]
+		deniedNetwork := createCatalogItemNetworkFixture(ctx, usersGroup, "")
 		createResponse, err := readerClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
-			Object: readerTestClusterObject(createdName, usersGroup, assets),
+			Object: readerTestClusterObject(createdName, usersGroup, assets, deniedNetwork),
 		}.Build())
 		if err == nil {
 			Expect(createResponse).ToNot(BeNil())
@@ -127,8 +126,6 @@ var _ = Describe("Reader API access", func() {
 	})
 
 	It("keeps cloud-provider-reader in the user's existing scope", func(ctx context.Context) {
-		ensureTenantDefaultNetworkingFixture(ctx, "sales", "")
-		ensureTenantDefaultNetworkingFixture(ctx, "development", "")
 		oldConn, _ := newReaderTestConnection(ctx, "charles")
 		inScopeCluster := createReaderTestCluster(
 			ctx, oldConn, "sales", "cloud-reader-in-scope-"+uuid.New()[24:], assets,
@@ -164,38 +161,43 @@ var _ = Describe("Reader API access", func() {
 	})
 })
 
-func readerTestClusterObject(name, tenant string, assets readerTestAssets) *publicv1.Cluster {
+func readerTestClusterObject(
+	name, tenant string,
+	assets readerTestAssets,
+	network catalogItemNetworkFixture,
+) *publicv1.Cluster {
 	return publicv1.Cluster_builder{
 		Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 		Spec: publicv1.ClusterSpec_builder{
-			Template: publicv1.ClusterTemplateReference_builder{Id: assets.templateID, Tenant: "shared"}.Build(),
-			NodeSets: testClusterNodeSets(assets.instanceTypeID, 3),
+			Template:          publicv1.ClusterTemplateReference_builder{Id: assets.templateID, Tenant: "shared"}.Build(),
+			NetworkAttachment: network.clusterAttachment(),
+			NodeSets:          testClusterNodeSets(assets.instanceTypeID, 3),
 		}.Build(),
 	}.Build()
 }
 
 func createReaderTestAssets(ctx context.Context) readerTestAssets {
 	GinkgoHelper()
-	// Cluster creates resolve omitted attachments to the tenant's default
-	// Subnet and SecurityGroup; usable tenant-default networking must exist.
-	ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
 	return readerTestAssets{
 		instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 		templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
 	}
 }
 
-func readerTestClusterCreateRequest(name, tenant string, assets readerTestAssets) *publicv1.ClustersCreateRequest {
+func readerTestClusterCreateRequest(
+	name, tenant string,
+	assets readerTestAssets,
+	network catalogItemNetworkFixture,
+) *publicv1.ClustersCreateRequest {
 	return publicv1.ClustersCreateRequest_builder{
-		Object: readerTestClusterObject(name, tenant, assets),
+		Object: readerTestClusterObject(name, tenant, assets, network),
 	}.Build()
 }
 
-// createReaderTestCluster requires READY default networking for tenant; call
-// ensureTenantDefaultNetworkingFixture once per tenant before the spec's first
-// cluster. Its cleanup then runs after every cluster deletion, because
-// DeferCleanup runs in reverse order and the SecurityGroup delete guard rejects
-// a group that a cluster still references.
+// createReaderTestCluster seeds per-tenant explicit READY networking so Creates
+// do not race mutable tenant DefaultNetworkingReady (OSAC-7261). Fixture cleanup
+// runs after cluster deletion because DeferCleanup is LIFO and SecurityGroup
+// delete rejects a group a cluster still references.
 func createReaderTestCluster(
 	ctx context.Context,
 	conn *grpc.ClientConn,
@@ -203,8 +205,9 @@ func createReaderTestCluster(
 	assets readerTestAssets,
 ) *publicv1.Cluster {
 	GinkgoHelper()
+	network := createCatalogItemNetworkFixture(ctx, tenant, "")
 	client := publicv1.NewClustersClient(conn)
-	response, err := client.Create(ctx, readerTestClusterCreateRequest(name, tenant, assets))
+	response, err := client.Create(ctx, readerTestClusterCreateRequest(name, tenant, assets, network))
 	Expect(err).ToNot(HaveOccurred())
 	cluster := response.GetObject()
 	deferClusterDeletion(cluster.GetId(), tool.InternalView().AdminConn())

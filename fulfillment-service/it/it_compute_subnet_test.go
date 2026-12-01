@@ -271,6 +271,10 @@ var _ = Describe("ComputeInstance with Subnet attachment", func() {
 	It("uses tenant defaults when network_attachments is omitted", func() {
 		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
 		network := getTenantDefaultNetworkFixture(ctx, usersGroup, "")
+		// Re-assert immediately before Create so a controller flip after setup
+		// cannot turn this defaulting assertion into FailedPrecondition
+		// (OSAC-7261 residual race on intentional default path).
+		Expect(setTenantDefaultNetworkingCondition(ctx, usersGroup, true)).To(Succeed())
 
 		computeInstanceId = fmt.Sprintf("test-ci-%s", uuid.New())
 		createResp, err := computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{

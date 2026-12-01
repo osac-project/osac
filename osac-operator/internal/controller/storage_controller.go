@@ -445,9 +445,14 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 		ctx, vmaasTiers,
 		delegatedBackendIDsNotUsedByTiers(vmaasTiers, vastNFSPreparations.DelegatedBackends),
 	)
+	// Keep prepared NFS tiers in the Stage 2 catalog so AAP can create their
+	// StorageClasses, but do not send their unused backend-admin connections.
+	// If that backend also serves another tier, retain its connection for that
+	// non-delegated tier.
+	caasConnectionTiers := tiersWithoutDelegatedVASTNFS(caasTiers, vastNFSPreparations.DelegatedBackends)
 	caasCtx := withStorageCatalogForTiers(
 		ctx, caasTiers,
-		delegatedBackendIDsNotUsedByTiers(caasTiers, vastNFSPreparations.DelegatedBackends),
+		delegatedBackendIDsNotUsedByTiers(caasConnectionTiers, vastNFSPreparations.DelegatedBackends),
 	)
 
 	cspResolved, pureCSP, err := r.handleCSPStorageOnboarding(ctx, tenant, tenantName, osacTiers, cspTiers, skippedOSACTiers)

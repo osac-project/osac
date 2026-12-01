@@ -1500,11 +1500,11 @@ manual install plan; approve its `InstallPlan` in the `osac-kafka` namespace.
 
 For Phase 1b's TopoLVM and NetBox dependencies, run
 `helm dependency build ./charts/osac-infra` from `osac-installer/`. Helm
-downloads the declared dependencies from `topolvm.github.io` and
-`netbox-community.github.io` during this step, even when `topolvm.enabled` and
-`netbox.enabled` are `false`. The disabled dependencies are not installed.
-This repository access is needed from the machine running Helm, not from the
-cluster at runtime.
+pulls the declared dependencies from `quay.io/osac-project/charts`, the OSAC
+mirror of the upstream charts (see `.github/helm-mirror.yaml`), during this
+step, even when `topolvm.enabled` and `netbox.enabled` are `false`. The
+disabled dependencies are not installed. This registry access is needed from
+the machine running Helm, not from the cluster at runtime.
 
 Phase 2 installs the published `osac` chart from GHCR; it does not use the
 local chart directory or require a monorepo checkout. OCI pulls require

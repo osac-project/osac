@@ -364,6 +364,62 @@ var _ = Describe("Token source", func() {
 			Expect(grants.Load()).To(Equal(int32(2)))
 		})
 
+		It("honors the caller's deadline while another request saves a file-backed grant", func() {
+			idFile := filepath.Join(GinkgoT().TempDir(), "client-id")
+			Expect(os.WriteFile(idFile, []byte("my_client"), 0o600)).To(Succeed())
+			server.RouteToHandler(http.MethodPost, "/token", RespondWithJSONEncoded(http.StatusOK, tokenEndpointResponse{
+				AccessToken: "access",
+				ExpiresIn:   3600,
+			}))
+
+			saving := make(chan struct{})
+			resume := make(chan struct{})
+			resumeSave := sync.OnceFunc(func() { close(resume) })
+			defer resumeSave()
+			testStore := auth.NewMockTokenStore(ctrl)
+			testStore.EXPECT().Load(gomock.Any()).DoAndReturn(store.Load).AnyTimes()
+			gomock.InOrder(
+				testStore.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(store.Save),
+				// Pause the deferred save, after runFlow has already saved the token.
+				testStore.EXPECT().Save(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(ctx context.Context, token *auth.Token) error {
+						close(saving)
+						select {
+						case <-resume:
+							return store.Save(ctx, token)
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}),
+			)
+			source, err := builder.SetClientId("").SetClientIdFile(idFile).
+				SetClientSecretFile("").SetClientSecret("secret-value").SetStore(testStore).Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			firstCtx, cancelFirst := context.WithTimeout(ctx, 10*time.Second)
+			defer cancelFirst()
+			firstDone := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				_, err := source.Token(firstCtx)
+				firstDone <- err
+			}()
+			Eventually(saving).WithContext(firstCtx).Should(BeClosed())
+
+			waitCtx, cancelWait := context.WithTimeout(ctx, 50*time.Millisecond)
+			defer cancelWait()
+			waitDone := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				_, err := source.Token(waitCtx)
+				waitDone <- err
+			}()
+			Eventually(waitDone, 2*time.Second).Should(Receive(MatchError(context.DeadlineExceeded)))
+
+			resumeSave()
+			Eventually(firstDone).WithContext(firstCtx).Should(Receive(Succeed()))
+		})
+
 		It("does not use a cached refresh token when the file-backed identifier has not rotated", func() {
 			const id = "stable-client"
 			idFile := filepath.Join(GinkgoT().TempDir(), "client-id")

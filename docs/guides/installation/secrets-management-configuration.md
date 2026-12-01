@@ -66,10 +66,11 @@ service:
             - {key: client-secret, param: client-secret}
 ```
 
-Once Kubernetes projects an update, the next client credentials grant uses
-the current ID and secret. Fresh cached tokens remain usable until renewal.
-Rotating the projected `client-id` drops the cached Keycloak token, so the next
-grant uses the new ID without waiting for the old token to expire.
+Each token request checks the projected `client-id` file with one bounded
+read, even when a fresh Keycloak token is cached. Once Kubernetes projects a
+new ID, this check drops the cached token immediately instead of waiting for
+it to expire. The new grant reads the current ID and secret. Fulfillment
+reads the `client-secret` file only when it makes a new grant.
 
 Change the ID and secret together, in this order:
 

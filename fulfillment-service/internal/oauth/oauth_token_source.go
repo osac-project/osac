@@ -29,7 +29,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/go-querystring/query"
@@ -107,10 +106,11 @@ type TokenSource struct {
 	openFunc         func(ctx context.Context, url string) error
 	pollInterval     time.Duration
 	redirectUri      string
-	// tokenMu serializes file-backed identifier checks, grants and cache writes.
-	tokenMu sync.Mutex
+	// tokenOwnership is a one-slot semaphore for file-backed identifier checks,
+	// grants and cache writes.
+	tokenOwnership chan struct{}
 	// grantedClientID records the identifier used for the cached token.
-	// It is only accessed while tokenMu is held.
+	// It is only accessed while tokenOwnership is held.
 	grantedClientID string
 }
 
@@ -190,7 +190,8 @@ func (b *TokenSourceBuilder) SetClientId(value string) *TokenSourceBuilder {
 	return b
 }
 
-// SetClientIdFile configures a file read when the client credentials flow needs a new grant.
+// SetClientIdFile configures a file checked on every Token call, including cache
+// hits, so the client credentials flow can detect rotation before reusing a token.
 func (b *TokenSourceBuilder) SetClientIdFile(path string) *TokenSourceBuilder {
 	b.clientId.File = path
 	return b
@@ -367,6 +368,9 @@ func (b *TokenSourceBuilder) Build() (result *TokenSource, err error) {
 		pollInterval:     b.pollInterval,
 		redirectUri:      resolved.redirectUri,
 	}
+	if source.clientId.File != "" {
+		source.tokenOwnership = make(chan struct{}, 1)
+	}
 	source.flowRunner = b.createFlowRunner(source)
 
 	// Return the source:
@@ -540,18 +544,25 @@ func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 	}
 }
 
-// Token returns the a token, renewing it or requesting a new one as needed.
+// Token returns a token, renewing it or requesting a new one as needed.
 func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error) {
-	// A file-backed client identifier can rotate between grants. A cached
-	// token belongs to the identity that obtained it, so drop it when the
-	// identifier changed and request a fresh grant for the current one. A
-	// momentarily unreadable file keeps the cached token: it is still valid
-	// at the issuer, and the next grant fails closed if the file stays broken.
 	if s.clientId.File != "" {
-		s.tokenMu.Lock()
-		// Release the lock after the deferred cache save below.
-		defer s.tokenMu.Unlock()
+		select {
+		case s.tokenOwnership <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// Register release first so it runs after the deferred cache save.
+		defer func() { <-s.tokenOwnership }()
+		// Cancellation and acquisition can both be ready in the select.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 
+		// Check the client identifier on every call, even on cache hits, to
+		// drop the cached token as soon as rotation is observed. If the file
+		// is temporarily unreadable, keep the cached token. The next grant
+		// fails closed if the file is still unreadable.
 		if id, idErr := s.clientId.Resolve(); idErr == nil {
 			if s.grantedClientID != "" && s.grantedClientID != id {
 				if err = s.Invalidate(ctx); err != nil {

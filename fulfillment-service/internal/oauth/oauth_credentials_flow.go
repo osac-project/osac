@@ -47,7 +47,7 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 		return nil, err
 	}
 	if f.source.clientId.File != "" {
-		// Token holds tokenMu until it saves the token from this grant.
+		// Token holds tokenOwnership through the grant and its cache writes.
 		f.source.grantedClientID = id
 	}
 	result = &auth.Token{

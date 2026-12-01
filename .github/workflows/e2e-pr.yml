@@ -48,7 +48,7 @@ permissions: {}
 
 jobs:
   decide:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@2d6ab5043b74f3bbb65ffe3ab28cb4c7e917f2c1  # v1.3.12
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@de340506bca0ddfaf4c9f1d807406daec7f80f58  # v1.3.13
     with:
       lines-kind: statuses
     permissions:
@@ -62,7 +62,7 @@ jobs:
   track:
     needs: decide
     if: needs.decide.outputs.start == 'true'
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-track.yml@2d6ab5043b74f3bbb65ffe3ab28cb4c7e917f2c1  # v1.3.12
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-track.yml@de340506bca0ddfaf4c9f1d807406daec7f80f58  # v1.3.13
     permissions:
       contents: read
     with:
@@ -78,7 +78,7 @@ jobs:
   finish:
     needs: [decide, track]
     if: always() && needs.decide.outputs.start == 'true'
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-finish.yml@2d6ab5043b74f3bbb65ffe3ab28cb4c7e917f2c1  # v1.3.12
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-finish.yml@de340506bca0ddfaf4c9f1d807406daec7f80f58  # v1.3.13
     permissions:
       contents: read
       pull-requests: write

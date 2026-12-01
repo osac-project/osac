@@ -172,6 +172,35 @@ var _ = Describe("client", func() {
 			}
 		})
 
+		It("rejects HTTP redirects without following them or leaking credentials", func() {
+			var targetCalled bool
+			var targetAuth string
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targetCalled = true
+				targetAuth = r.Header.Get("Authorization")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+
+			for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+				server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target.URL+"/login", status)
+				}))
+				cl = newClient(server.URL, "super-secret-value", "", logr.Discard())
+
+				err := cl.post(context.Background(), sampleEvent())
+				Expect(err).To(HaveOccurred(), "status %d redirect must fail delivery", status)
+				var nonRetryable *adapters.NonRetryableError
+				Expect(errors.As(err, &nonRetryable)).To(BeFalse(), "status %d redirect should be retryable", status)
+				Expect(err.Error()).To(ContainSubstring("/api/v1/events"))
+				Expect(err.Error()).NotTo(ContainSubstring("super-secret-value"))
+				Expect(targetCalled).To(BeFalse(), "redirect target must not be contacted")
+				Expect(targetAuth).To(BeEmpty())
+				server.Close()
+				server = nil
+			}
+		})
+
 		It("truncates long error responses to keep DLQ headers bounded", func() {
 			longBody := strings.Repeat("x", maxBodyLog*3)
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -207,6 +236,23 @@ var _ = Describe("client", func() {
 			cl = newClient(server.URL, "", "", logr.Discard())
 
 			Expect(cl.healthCheck(context.Background())).To(HaveOccurred())
+		})
+
+		It("fails when /readyz redirects instead of returning 2xx", func() {
+			var targetCalled bool
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				targetCalled = true
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+"/login", http.StatusFound)
+			}))
+			cl = newClient(server.URL, "", "", logr.Discard())
+
+			Expect(cl.healthCheck(context.Background())).To(HaveOccurred())
+			Expect(targetCalled).To(BeFalse())
 		})
 
 		It("uses HEAD reachability when ReadyPath is explicitly empty (gateway mode)", func() {

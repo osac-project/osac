@@ -2,7 +2,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "osac-metering.fullname" . }}-cost-management-adapter
+  name: {{ include "osac-metering.costManagementAdapterFullname" . }}
   labels:
     {{- include "osac-metering.labels" . | nindent 4 }}
     app.kubernetes.io/component: cost-management-adapter
@@ -20,7 +20,7 @@ spec:
         {{- include "osac-metering.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: cost-management-adapter
     spec:
-      serviceAccountName: {{ include "osac-metering.fullname" . }}
+      serviceAccountName: {{ include "osac-metering.costManagementAdapterFullname" . }}
       securityContext:
         seccompProfile:
           type: RuntimeDefault

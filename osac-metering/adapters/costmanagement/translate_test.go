@@ -166,22 +166,24 @@ var _ = Describe("TranslateEvent", func() {
 		ce.SetSource("osac-metering")
 		ce.SetTime(time.Date(2026, 10, 5, 10, 1, 0, 0, time.UTC))
 		ce.SetDataContentType(cloudevents.ApplicationJSON)
-		Expect(ce.SetData(cloudevents.ApplicationJSON, map[string]any{
-			"tenant_id":     "acme",
-			"resource_type": ResourceTypeMaaSInference,
-			"resource_id":   "infer-1",
-			"billing_dimensions": map[string]any{
-				"model_id":      "granite-8b",
+		Expect(ce.SetData(cloudevents.ApplicationJSON, json.RawMessage(`{
+			"tenant_id": "acme",
+			"resource_type": "maas_inference",
+			"resource_id": "infer-1",
+			"billing_dimensions": {
+				"model_id": "granite-8b",
 				"prompt_tokens": 800,
-				"empty":         "",
-				"zero":          0,
+				"counter": 9007199254740993,
+				"empty": "",
+				"zero": 0,
+				"zero_float": 0.0
 			},
-			"usage": map[string]any{
+			"usage": {
 				"semantics": "delta",
-				"quantity":  "1200.000000",
-				"unit":      "token",
-			},
-		})).To(Succeed())
+				"quantity": "1200.000000",
+				"unit": "token"
+			}
+		}`))).To(Succeed())
 
 		got, err := TranslateEvent(ce)
 		Expect(err).NotTo(HaveOccurred())
@@ -195,8 +197,87 @@ var _ = Describe("TranslateEvent", func() {
 		Expect(got.Data.BillingDimensions).To(Equal(map[string]string{
 			"model_id":      "granite-8b",
 			"prompt_tokens": "800",
+			"counter":       "9007199254740993",
 		}))
 	})
+
+	It("accepts zero and negative fixed-point decimal quantities", func() {
+		for _, qty := range []string{"0", "0.000000", "-30.000000", "60", "60.5"} {
+			ce := buildHeartbeat(
+				"hb-qty-"+qty, schema.ResourceTypeComputeInstance, "vm-1",
+				"compute", "compute", qty, "second", nil, nil,
+			)
+			got, err := TranslateEvent(ce)
+			Expect(err).NotTo(HaveOccurred(), "quantity %q", qty)
+			Expect(got.Data.Usage.Quantity).To(Equal(qty))
+		}
+	})
+
+	It("accepts MaaS inference usage events with valid interval bounds", func() {
+		ce := cloudevents.NewEvent()
+		ce.SetSpecVersion(cloudevents.VersionV1)
+		ce.SetID("infer-interval-ok")
+		ce.SetType(EventTypeInferenceUsage)
+		ce.SetSource("osac-metering")
+		ce.SetTime(time.Date(2026, 10, 5, 10, 1, 0, 0, time.UTC))
+		ce.SetDataContentType(cloudevents.ApplicationJSON)
+		Expect(ce.SetData(cloudevents.ApplicationJSON, map[string]any{
+			"tenant_id":     "acme",
+			"resource_type": ResourceTypeMaaSInference,
+			"resource_id":   "infer-interval-ok",
+			"usage": map[string]any{
+				"semantics": "interval",
+				"from":      "2026-10-05T10:00:00Z",
+				"to":        "2026-10-05T10:01:00Z",
+				"quantity":  "1200.000000",
+				"unit":      "token",
+			},
+		})).To(Succeed())
+
+		got, err := TranslateEvent(ce)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Data.Usage.Semantics).To(Equal("interval"))
+		Expect(got.Data.Usage.From).To(Equal("2026-10-05T10:00:00Z"))
+		Expect(got.Data.Usage.To).To(Equal("2026-10-05T10:01:00Z"))
+	})
+
+	DescribeTable("rejects invalid inference interval usage with NonRetryableError",
+		func(usage map[string]any) {
+			ce := cloudevents.NewEvent()
+			ce.SetSpecVersion(cloudevents.VersionV1)
+			ce.SetID("infer-interval-bad")
+			ce.SetType(EventTypeInferenceUsage)
+			ce.SetSource("osac-metering")
+			ce.SetTime(time.Date(2026, 10, 5, 10, 1, 0, 0, time.UTC))
+			ce.SetDataContentType(cloudevents.ApplicationJSON)
+			Expect(ce.SetData(cloudevents.ApplicationJSON, map[string]any{
+				"tenant_id":     "acme",
+				"resource_type": ResourceTypeMaaSInference,
+				"resource_id":   "infer-interval-bad",
+				"usage":         usage,
+			})).To(Succeed())
+
+			_, err := TranslateEvent(ce)
+			Expect(err).To(HaveOccurred())
+			var nonRetryable *adapters.NonRetryableError
+			Expect(errors.As(err, &nonRetryable)).To(BeTrue(), "expected NonRetryableError, got %T: %v", err, err)
+		},
+		Entry("missing from and to", map[string]any{
+			"semantics": "interval", "quantity": "10", "unit": "token",
+		}),
+		Entry("missing to", map[string]any{
+			"semantics": "interval", "from": "2026-10-05T10:00:00Z", "quantity": "10", "unit": "token",
+		}),
+		Entry("unparseable from", map[string]any{
+			"semantics": "interval", "from": "not-a-timestamp", "to": "2026-10-05T10:01:00Z", "quantity": "10", "unit": "token",
+		}),
+		Entry("unparseable to", map[string]any{
+			"semantics": "interval", "from": "2026-10-05T10:00:00Z", "to": "not-a-timestamp", "quantity": "10", "unit": "token",
+		}),
+		Entry("to precedes from", map[string]any{
+			"semantics": "interval", "from": "2026-10-05T10:05:00Z", "to": "2026-10-05T10:01:00Z", "quantity": "10", "unit": "token",
+		}),
+	)
 
 	DescribeTable("rejects invalid events with NonRetryableError",
 		func(mutate func(*cloudevents.Event)) {
@@ -241,6 +322,21 @@ var _ = Describe("TranslateEvent", func() {
 		}),
 		Entry("non-decimal quantity", func(ce *cloudevents.Event) {
 			*ce = buildHeartbeat("hb-bad-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", "not-a-number", "second", nil, nil)
+		}),
+		Entry("rational fraction quantity", func(ce *cloudevents.Event) {
+			*ce = buildHeartbeat("hb-frac-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", "1/2", "second", nil, nil)
+		}),
+		Entry("scientific notation quantity", func(ce *cloudevents.Event) {
+			*ce = buildHeartbeat("hb-exp-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", "1e3", "second", nil, nil)
+		}),
+		Entry("hexadecimal quantity", func(ce *cloudevents.Event) {
+			*ce = buildHeartbeat("hb-hex-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", "0x10", "second", nil, nil)
+		}),
+		Entry("leading dot quantity", func(ce *cloudevents.Event) {
+			*ce = buildHeartbeat("hb-dot-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", ".5", "second", nil, nil)
+		}),
+		Entry("trailing dot quantity", func(ce *cloudevents.Event) {
+			*ce = buildHeartbeat("hb-tdot-qty", schema.ResourceTypeComputeInstance, "vm-1", "compute", "compute", "5.", "second", nil, nil)
 		}),
 		Entry("extension tenant mismatch", func(ce *cloudevents.Event) {
 			ce.SetExtension(schema.ExtTenant, "other-tenant")

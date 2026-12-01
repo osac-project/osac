@@ -15,6 +15,12 @@
 {{- end }}
 {{- end -}}
 
+{{- /* Reserve 24 characters for "-cost-management-adapter" so composed
+     resource names (especially Services) stay within Kubernetes' 63-char limit. */}}
+{{- define "osac-metering.costManagementAdapterFullname" -}}
+{{- printf "%s-cost-management-adapter" (include "osac-metering.fullname" . | trunc 39 | trimAll "-") -}}
+{{- end -}}
+
 {{- define "osac-metering.osacDeploymentId" -}}
 {{- .Values.global.osacDeploymentId -}}
 {{- end -}}

@@ -50,12 +50,14 @@ func TestBmaas(t *testing.T) {
 
 var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	By("connecting to the prepared installation")
+
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
 	By("requiring a ready simulator and an initially clean installation")
+
 	simulator := &harness.Simulator{Kube: environment.Kube, Namespace: environment.Namespace}
 	Expect(simulator.CheckConfiguration(ctx)).To(Succeed())
 	Expect(harness.CheckInventoryEmpty(ctx, environment)).To(Succeed())
@@ -80,6 +82,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 			for _, host := range owned.Hosts {
 				key := client.ObjectKey{Namespace: host.Namespace, Name: host.Name}
 				g.Expect(apierrors.IsNotFound(environment.Client.Get(ctx, key, &metal3v1.BareMetalHost{}))).To(BeTrue())
+
 				if host.HardwareUID != "" {
 					g.Expect(apierrors.IsNotFound(environment.Client.Get(ctx, key, &metal3v1.HardwareData{}))).To(BeTrue())
 				}
@@ -88,18 +91,22 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	}, NodeTimeout(4*time.Minute))
 
 	configuration, _ := GinkgoConfiguration()
+
 	names := make([]string, configuration.ParallelTotal)
 	for index := range names {
 		names[index] = fmt.Sprintf("bmi-p%d", index+1)
 	}
 
 	By("creating original hardware for standalone BMI inventory groups")
+
 	groups, err := fixtures.CreateInventoryGroups(ctx, environment, names, inventoryHostsPerGroup)
 	inventoryComplete = err == nil
+
 	for _, group := range groups {
 		owned.Namespace = group.Inventory.Namespace
 		owned.Hosts = append(owned.Hosts, group.Inventory.Hosts...)
 	}
+
 	Expect(err).NotTo(HaveOccurred())
 	Eventually(func() error {
 		return fixtures.CheckInventoryReleased(ctx, environment, owned)
@@ -107,6 +114,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	AddReportEntry("Suite inventory", owned)
 
 	By("preparing reusable standalone BMI catalog entries")
+
 	catalog = fixtures.EnsureStandaloneBMICatalog(
 		ctx,
 		tool.InternalView().AdminConn(),
@@ -128,12 +136,14 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	if GinkgoParallelProcess() != 1 {
 		By("connecting this process to the prepared installation")
+
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}
 
 	By("selecting this process's inventory group")
+
 	defaultGroup = shared.Groups[GinkgoParallelProcess()-1]
 	Expect(defaultGroup.Inventory.Hosts).To(HaveLen(inventoryHostsPerGroup))
 	catalog.InstanceTypeName = defaultGroup.InstanceTypeName

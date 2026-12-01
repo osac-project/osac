@@ -23,6 +23,7 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 		DeferCleanup(pods.Close)
 
 		fixtures.SkipUnlessScenario(executions, "bmaas-standalone-lifecycle")
+
 		if !executions.NetworkingEnabled {
 			Skip("delete-during-provision requires networking-enabled profiles")
 		}
@@ -35,7 +36,13 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
 
-		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("bmi-cancel-subnet-%s", suffix), network.GetId(), "10.221.1.0/24")
+		subnet := fixtures.CreateSubnet(
+			ctx,
+			tool,
+			fmt.Sprintf("bmi-cancel-subnet-%s", suffix),
+			network.GetId(),
+			"10.221.1.0/24",
+		)
 		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
@@ -109,7 +116,13 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
 
-		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("bmi-disabled-subnet-%s", suffix), network.GetId(), "10.222.1.0/24")
+		subnet := fixtures.CreateSubnet(
+			ctx,
+			tool,
+			fmt.Sprintf("bmi-disabled-subnet-%s", suffix),
+			network.GetId(),
+			"10.222.1.0/24",
+		)
 		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())

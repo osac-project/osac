@@ -18,6 +18,17 @@ tests:
   - it: renders no gateway-api objects in envoy mode (default)
     set:
       service.ingress.driver: envoy
+    # Scoped: without this list the suite-level templates (which include the
+    # envoy ingress-proxy deployment and Service) inherit the count: 0
+    # assertion and fail on their correct, non-empty envoy-mode output.
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+      - charts/service/templates/gateway-api/certificate.yaml
+      - charts/service/templates/gateway-api/httproute-external.yaml
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+      - charts/service/templates/gateway-api/backendtlspolicy.yaml
+      - charts/service/templates/gateway-api/backend-ca-bundle.yaml
+      - charts/service/templates/gateway-api/bridge.yaml
     asserts:
       - hasDocuments:
           count: 0
@@ -113,7 +124,7 @@ tests:
   - it: renders three BackendTLSPolicies in gatewayapi mode
     set:
       service.ingress.driver: gatewayapi
-      certs.issuerRef.name: test-ca
+      service.certs.issuerRef.name: test-ca
     templates:
       - charts/service/templates/gateway-api/backendtlspolicy.yaml
     asserts:
@@ -123,7 +134,7 @@ tests:
   - it: references the namespace-qualified backend CA ConfigMap
     set:
       service.ingress.driver: gatewayapi
-      certs.issuerRef.name: test-ca
+      service.certs.issuerRef.name: test-ca
     templates:
       - charts/service/templates/gateway-api/backendtlspolicy.yaml
     asserts:
@@ -134,8 +145,8 @@ tests:
   - it: renders the backend CA Bundle from the ClusterIssuer secret
     set:
       service.ingress.driver: gatewayapi
-      certs.issuerRef.kind: ClusterIssuer
-      certs.issuerRef.name: test-ca
+      service.certs.issuerRef.kind: ClusterIssuer
+      service.certs.issuerRef.name: test-ca
     templates:
       - charts/service/templates/gateway-api/backend-ca-bundle.yaml
     asserts:
@@ -196,7 +207,7 @@ tests:
   - it: renders the second frontend Certificate into the gateway namespace
     set:
       service.ingress.driver: gatewayapi
-      certs.issuerRef.name: test-ca
+      service.certs.issuerRef.name: test-ca
     templates:
       - charts/service/templates/gateway-api/certificate.yaml
     asserts:

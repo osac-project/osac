@@ -101,14 +101,15 @@ Otherwise, falls back to global.services.<serviceKey>.enabled (default true).
 {{- end }}
 
 {{/*
-The ServiceMonitor renders when the standalone override is set or the umbrella
-chart enabled observability. Keep in sync with the identical helper in the
-other OSAC component charts; subcharts cannot call sibling templates.
+The ServiceMonitor renders when the umbrella chart enabled observability.
+There is no standalone override: the scraper identity and CA ConfigMap it
+depends on are installer-created observability resources. Keep in sync with
+the identical helper in the other OSAC component charts; subcharts cannot call
+sibling templates.
 */}}
 {{- define "osac-operator.serviceMonitorEnabled" -}}
-{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
 {{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
-{{- if or $serviceMonitor.enabled $globalObservability.enabled -}}true{{- end -}}
+{{- if $globalObservability.enabled -}}true{{- end -}}
 {{- end }}
 
 {{/*

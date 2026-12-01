@@ -139,8 +139,8 @@ if [ -s "${TMP_DIR}/disabled-namespace.yaml" ]; then
 fi
 extract_kind "${enabled}" Job >"${TMP_DIR}/enabled-hook-jobs.yaml"
 require "${TMP_DIR}/enabled-hook-jobs.yaml" 'oc create namespace "${namespace}"'
-require "${TMP_DIR}/enabled-hook-jobs.yaml" \
-  'oc label namespace "${namespace}" openshift.io/cluster-monitoring=true --overwrite'
+reject "${TMP_DIR}/enabled-hook-jobs.yaml" \
+  'openshift.io/cluster-monitoring=true'
 extract_kind "${disabled}" Job >"${TMP_DIR}/disabled-hook-jobs.yaml"
 require "${TMP_DIR}/disabled-hook-jobs.yaml" \
   'kubectl label namespace osac-observability openshift.io/cluster-monitoring-'

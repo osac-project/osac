@@ -20,6 +20,7 @@ const (
 func testOptions(enabled bool) Options {
 	return Options{
 		Enabled:            enabled,
+		EnableUserWorkload: enabled,
 		ReceiveURL:         testReceiveURL,
 		PlatformNamespaces: []string{"osac", "osac-csi", "osac-observability"},
 		ProviderMetrics:    []string{"osac_metering_.*"},
@@ -59,7 +60,8 @@ func prometheusK8s(t *testing.T, data []byte) map[string]any {
 // expectedPayload is IC-1 verbatim, with the platform namespace list rendered
 // from the options.
 func expectedPayload() map[string]any {
-	raw := fmt.Sprintf(`prometheusK8s:
+	raw := fmt.Sprintf(`enableUserWorkload: true
+prometheusK8s:
   externalLabels:
     osac_cluster: management
     managed_by: osac
@@ -209,14 +211,18 @@ func TestMergePreservesUnrelatedKeys(t *testing.T) {
 	}
 }
 
-func TestMergeNeverWritesUserWorkloadSettings(t *testing.T) {
+func TestMergeKeepsUserWorkloadEnabledAtTheTopLevel(t *testing.T) {
 	out, err := Merge(readFixture(t, "user-workload.yaml"), testOptions(true))
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	prom := prometheusK8s(t, out)
-	if prom["enableUserWorkload"] != true {
+	doc := parseDocument(t, out)
+	if doc["enableUserWorkload"] != true {
 		t.Fatalf("enableUserWorkload was not preserved:\n%s", out)
+	}
+	prom := prometheusK8s(t, out)
+	if _, ok := prom["enableUserWorkload"]; ok {
+		t.Fatalf("enableUserWorkload was written under prometheusK8s:\n%s", out)
 	}
 	if _, ok := prom["userWorkloadMonitoring"]; ok {
 		t.Fatalf("userWorkloadMonitoring was written:\n%s", out)
@@ -276,10 +282,10 @@ func TestMergeDisabledRemovesOnlyOwnedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	want := parseDocument(t, []byte(`prometheusK8s:
+	want := parseDocument(t, []byte(`enableUserWorkload: true
+prometheusK8s:
   retention: 15d
   scrapeInterval: 1m
-  enableUserWorkload: true
   externalLabels:
     region: us-east-1
   remoteWrite:
@@ -356,7 +362,10 @@ func TestMergeLeavesTheScrapeIntervalAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Merge disabled: %v", err)
 	}
-	want := parseDocument(t, current)
+	want := parseDocument(t, []byte(`enableUserWorkload: true
+prometheusK8s:
+  scrapeInterval: 15s
+`))
 	if got := parseDocument(t, disabled); !reflect.DeepEqual(got, want) {
 		t.Fatalf("disable left a different document\n got: %#v\nwant: %#v", got, want)
 	}

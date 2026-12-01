@@ -18,8 +18,10 @@ The object-storage Secret lives in `osac-observability` and must contain
 cert-manager must exist before the install; a pre-install hook checks them.
 
 `charts/osac-observability` renders the store. `cmd/remote-write-config`
-configures the management cluster's `cluster-monitoring-config`, and
-`cmd/query-allowlist` restricts the admin Routes to five Prometheus endpoints.
+keeps the platform Prometheus remote write for infrastructure metrics, enables
+user workload monitoring, and configures the UWM remote write in
+`user-workload-monitoring-config`; `cmd/query-allowlist` restricts the admin
+Routes to five Prometheus endpoints.
 Both ship in the `osac-observability` image built from `Containerfile`.
 
 For development, see `AGENTS.md` and run `make test`.

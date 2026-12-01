@@ -1,6 +1,9 @@
 {{- if include "bare-metal-fulfillment-operator.serviceMonitorEnabled" . }}
-{{- /* The scrape verifies the service-CA certificate, so it only exists when the
-       metrics Service is served over TLS. */ -}}
+{{- /* UWM runs with arbitraryFSAccessThroughSMs.deny, so the scrape
+       authenticates with the metrics-scraper Secret and verifies the service-CA
+       certificate through the ConfigMap the installer copies into the release
+       namespace. The scrape only exists when the metrics Service is served over
+       TLS. */ -}}
 {{- if .Values.metrics.tls.enabled }}
 {{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
 apiVersion: monitoring.coreos.com/v1
@@ -22,12 +25,16 @@ spec:
     scheme: https
     path: /metrics
     interval: {{ include "bare-metal-fulfillment-operator.serviceMonitorInterval" . | quote }}
-    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    authorization:
+      type: Bearer
+      credentials:
+        name: {{ include "bare-metal-fulfillment-operator.fullname" . }}-metrics-scraper-token
+        key: token
     tlsConfig:
-      # serving-certs-ca-bundle is the service-CA bundle the platform Prometheus
-      # actually mounts. With a path it cannot read, Prometheus fails to build
-      # the whole scrape pool and the operator produces no series at all.
-      caFile: /etc/prometheus/configmaps/serving-certs-ca-bundle/service-ca.crt
+      ca:
+        configMap:
+          name: osac-observability-uwm-ca
+          key: service-ca.crt
       # ServiceMonitor targets are pod IPs; the service-ca certificate carries
       # Service DNS names, so verify against the Service name explicitly.
       serverName: {{ include "bare-metal-fulfillment-operator.fullname" . }}-controller-manager-metrics-service.{{ .Release.Namespace }}.svc

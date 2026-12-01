@@ -153,7 +153,7 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Enable the platform-monitoring namespace labels, the namespace-scoped scrape RBAC, the plain-HTTP ServiceMonitors, and the Thanos store with its admin query Routes.",
+              "description": "Enable user workload monitoring, the UWM scrape RBAC, the ServiceMonitors, and the Thanos store with its admin query Routes.",
               "default": false
             },
             "thanos": {
@@ -1281,19 +1281,11 @@
         },
         "serviceMonitor": {
           "type": "object",
-          "description": "Standalone ServiceMonitor override for the operator chart. The umbrella chart enables scrapes through global.observability.",
+          "description": "Operator metrics ServiceMonitor settings. Rendered when global.observability.enabled is set.",
           "properties": {
-            "enabled": {
-              "type": "boolean",
-              "default": false
-            },
             "interval": {
               "type": "string",
               "description": "When empty, global.observability.collection.osacControlPlane is used."
-            },
-            "prometheusNamespace": {
-              "type": "string",
-              "default": "openshift-monitoring"
             }
           },
           "additionalProperties": false
@@ -2939,19 +2931,11 @@
         },
         "serviceMonitor": {
           "type": "object",
-          "description": "Standalone ServiceMonitor override for the bmf chart. The umbrella chart enables scrapes through global.observability.",
+          "description": "BMF operator metrics ServiceMonitor settings. Rendered when global.observability.enabled is set.",
           "properties": {
-            "enabled": {
-              "type": "boolean",
-              "default": false
-            },
             "interval": {
               "type": "string",
               "description": "When empty, global.observability.collection.osacControlPlane is used."
-            },
-            "prometheusNamespace": {
-              "type": "string",
-              "default": "openshift-monitoring"
             }
           },
           "additionalProperties": false

@@ -102,6 +102,9 @@ tests:
           path: spec.ingress[1].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: openshift-monitoring
       - equal:
+          path: spec.ingress[1].from[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: openshift-user-workload-monitoring
+      - equal:
           path: spec.ingress[1].ports[0].port
           value: 10902
       - notExists:
@@ -120,8 +123,14 @@ tests:
           path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: openshift-monitoring
       - equal:
+          path: spec.ingress[0].from[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: openshift-user-workload-monitoring
+      - equal:
           path: spec.ingress[0].ports[0].port
           value: 19291
+      - equal:
+          path: spec.ingress[1].from[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: openshift-user-workload-monitoring
       - equal:
           path: spec.ingress[1].ports[0].port
           value: 10902

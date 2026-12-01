@@ -58,9 +58,9 @@ global:
     enabled: false
     tenantNamespace: osac-csi
   # The single observability switch. Helm propagates only global.* into subchart
-  # values, so this one key drives the umbrella templates (platform-monitoring
-  # namespace labels and namespace-scoped scrape RBAC), the component charts'
-  # plain-HTTP ServiceMonitors, and the Thanos Receive, Store, Query and
+  # values, so this one key drives the umbrella templates (user workload
+  # monitoring enablement, UWM scrape RBAC, and the monitoring ConfigMaps), the
+  # component charts' ServiceMonitors, and the Thanos Receive, Store, Query and
   # Compactor workloads in the osac-observability namespace.
   observability:
     enabled: false

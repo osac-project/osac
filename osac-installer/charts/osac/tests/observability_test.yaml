@@ -20,9 +20,9 @@ set:
 tests:
   # Helm must not own osac-observability: a rendered Namespace is deleted by the
   # upgrade that disables observability, which would also take the admin's Secret
-  # and the Receive and Compactor PVCs with it. The prerequisite gate creates and
-  # labels the namespace, and the disabled revision only removes the label.
-  - it: creates and labels the observability namespace from the prerequisite gate
+  # and the Receive and Compactor PVCs with it. The prerequisite gate creates the
+  # namespace; UWM does not need the reserved cluster-monitoring label.
+  - it: creates the observability namespace from the prerequisite gate
     template: templates/hooks/observability-pre-install-validate.yaml
     set:
       global.observability.objectStorage.secretName: thanos-object-storage
@@ -37,55 +37,15 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: oc create namespace "\$\{namespace\}"
-      - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
-          pattern: >-
-            oc label namespace "\$\{namespace\}"
-            openshift\.io/cluster-monitoring=true --overwrite
       # A missing Secret fails the first install too; deleting the
       # namespace-is-new branch is what previously let it through.
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: oc get secret "\$\{secret_name\}" -n "\$\{namespace\}"
 
-  - it: labels the release namespace from a pre-install and pre-upgrade hook
-    template: templates/observability/label-namespaces.yaml
-    documentIndex: 3
-    asserts:
-      - isKind:
-          of: Job
-      - equal:
-          path: metadata.name
-          value: osac-label-namespaces
-      - equal:
-          path: metadata.annotations["helm.sh/hook"]
-          value: pre-install,pre-upgrade
-      - equal:
-          path: metadata.annotations["helm.sh/hook-delete-policy"]
-          value: before-hook-creation,hook-succeeded
-      - equal:
-          path: spec.template.spec.serviceAccountName
-          value: osac-label-namespaces
-      - equal:
-          path: spec.template.spec.securityContext.runAsNonRoot
-          value: true
-      - equal:
-          path: spec.template.spec.securityContext.runAsUser
-          value: 1000
-      - equal:
-          path: spec.template.spec.securityContext.seccompProfile.type
-          value: RuntimeDefault
-      - contains:
-          path: spec.template.spec.containers[0].command
-          content: openshift.io/cluster-monitoring=true
-      - equal:
-          path: spec.template.spec.containers[0].command[3]
-          value: osac
-
   # A pinned runAsUser is rejected by OpenShift's restricted-v2 SCC, which
-  # requires a UID from the namespace's allocated range. Both hook Jobs must
-  # leave the UID to the SCC there.
-  - it: lets the OpenShift SCC allocate the UID for the label job
+  # requires a UID from the namespace's allocated range.
+  - it: lets the OpenShift SCC allocate the UID for the namespace-cleanup job
     capabilities:
       majorVersion: 1
       minorVersion: 30
@@ -97,32 +57,12 @@ tests:
       - equal:
           path: spec.template.metadata.annotations["openshift.io/required-scc"]
           value: restricted-v2
-      - equal:
-          path: spec.template.spec.securityContext.runAsNonRoot
-          value: true
-      - notExists:
-          path: spec.template.spec.securityContext.runAsUser
-      - notExists:
-          path: spec.template.spec.securityContext.fsGroup
-
-  - it: lets the OpenShift SCC allocate the UID for the unlabel job
-    capabilities:
-      majorVersion: 1
-      minorVersion: 30
-      apiVersions:
-        - security.openshift.io/v1
-    template: templates/observability/label-namespaces.yaml
-    documentIndex: 4
-    asserts:
-      - equal:
-          path: spec.template.metadata.annotations["openshift.io/required-scc"]
-          value: restricted-v2
       - notExists:
           path: spec.template.spec.securityContext.runAsUser
 
-  - it: removes the label before the release is deleted
+  - it: removes the legacy label before the release is deleted
     template: templates/observability/label-namespaces.yaml
-    documentIndex: 4
+    documentIndex: 3
     asserts:
       - isKind:
           of: Job
@@ -131,13 +71,13 @@ tests:
           value: osac-unlabel-namespaces
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: pre-delete
+          value: pre-upgrade,pre-delete
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation,hook-succeeded
       - equal:
           path: spec.template.spec.serviceAccountName
-          value: osac-label-namespaces
+          value: osac-unlabel-namespaces
       - equal:
           path: spec.template.spec.securityContext.runAsNonRoot
           value: true
@@ -157,7 +97,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: kubectl label namespace "\$ns" openshift\.io/cluster-monitoring-
 
-  - it: removes a leftover label on upgrade when disabled
+  - it: keeps the legacy label cleanup hook on a disabled revision
     template: templates/observability/label-namespaces.yaml
     set:
       global.observability.enabled: false
@@ -173,7 +113,7 @@ tests:
         documentIndex: 3
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: pre-upgrade
+          value: pre-upgrade,pre-delete
         documentIndex: 3
 
   - it: restricts the namespace label permission to the release namespace
@@ -184,7 +124,7 @@ tests:
           of: ClusterRole
       - equal:
           path: metadata.annotations["helm.sh/hook"]
-          value: pre-install,pre-upgrade,pre-delete
+          value: pre-upgrade,pre-delete
       - equal:
           path: rules[0].resources[0]
           value: namespaces
@@ -195,7 +135,7 @@ tests:
           path: rules[0].verbs
           value: [get, patch, update]
 
-  - it: binds the label hook to its own service account
+  - it: binds the cleanup hook to its own service account
     template: templates/observability/label-namespaces.yaml
     documentIndex: 2
     asserts:
@@ -206,7 +146,7 @@ tests:
           value: ServiceAccount
       - equal:
           path: subjects[0].name
-          value: osac-label-namespaces
+          value: osac-unlabel-namespaces
       - equal:
           path: subjects[0].namespace
           value: osac
@@ -227,7 +167,7 @@ tests:
           path: rules[0].verbs
           value: [get, list, watch]
 
-  - it: binds scrape access to prometheus-k8s in the release namespace
+  - it: binds scrape access to prometheus-user-workload in the release namespace
     template: templates/observability/scrape-rbac.yaml
     documentIndex: 1
     asserts:
@@ -241,10 +181,10 @@ tests:
           value: ServiceAccount
       - equal:
           path: subjects[0].name
-          value: prometheus-k8s
+          value: prometheus-user-workload
       - equal:
           path: subjects[0].namespace
-          value: openshift-monitoring
+          value: openshift-user-workload-monitoring
       - equal:
           path: roleRef.kind
           value: Role
@@ -259,7 +199,7 @@ tests:
           path: metadata.namespace
           value: osac-observability
 
-  - it: binds scrape access to prometheus-k8s in the observability namespace
+  - it: binds scrape access to prometheus-user-workload in the observability namespace
     template: templates/observability/scrape-rbac.yaml
     documentIndex: 3
     asserts:
@@ -270,7 +210,7 @@ tests:
           value: osac-observability
       - equal:
           path: subjects[0].name
-          value: prometheus-k8s
+          value: prometheus-user-workload
 
   - it: renders no scrape resources when disabled
     template: templates/observability/scrape-rbac.yaml
@@ -290,7 +230,7 @@ tests:
           path: metadata.namespace
           value: openshift-monitoring
 
-  - it: limits the remote-write role to reading and updating one ConfigMap
+  - it: limits the remote-write role to the two monitoring ConfigMaps
     template: templates/hooks/observability-remote-write.yaml
     documentIndex: 1
     asserts:
@@ -308,6 +248,14 @@ tests:
           value:
             - get
             - update
+      - equal:
+          path: rules[1].resourceNames
+          value:
+            - serving-certs-ca-bundle
+      - equal:
+          path: rules[1].verbs
+          value:
+            - get
 
   - it: binds the remote-write role to its service account
     template: templates/hooks/observability-remote-write.yaml
@@ -322,9 +270,84 @@ tests:
           path: subjects[0].kind
           value: ServiceAccount
 
-  - it: runs the remote-write Job after install and upgrade
+  - it: grants the UWM ConfigMap and CA Secret permissions
     template: templates/hooks/observability-remote-write.yaml
     documentIndex: 3
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: openshift-user-workload-monitoring
+      - equal:
+          path: rules[0].resourceNames
+          value:
+            - user-workload-monitoring-config
+      - equal:
+          path: rules[0].verbs
+          value:
+            - get
+            - update
+      - equal:
+          path: rules[2].resourceNames
+          value:
+            - osac-observability-uwm-ca
+      - equal:
+          path: rules[2].verbs
+          value:
+            - get
+            - update
+            - delete
+
+  - it: binds the UWM role to the remote-write service account
+    template: templates/hooks/observability-remote-write.yaml
+    documentIndex: 4
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: openshift-user-workload-monitoring
+      - equal:
+          path: subjects[0].namespace
+          value: openshift-monitoring
+
+  - it: grants the release-namespace ServiceMonitor CA ConfigMap permissions
+    template: templates/hooks/observability-remote-write.yaml
+    documentIndex: 5
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: osac
+      - equal:
+          path: rules[0].resourceNames
+          value:
+            - osac-observability-uwm-ca
+      - equal:
+          path: rules[0].verbs
+          value:
+            - get
+            - update
+            - delete
+
+  - it: binds the release-namespace role to the remote-write service account
+    template: templates/hooks/observability-remote-write.yaml
+    documentIndex: 6
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: metadata.namespace
+          value: osac
+      - equal:
+          path: subjects[0].namespace
+          value: openshift-monitoring
+
+  - it: runs the remote-write Job after install and upgrade
+    template: templates/hooks/observability-remote-write.yaml
+    documentIndex: 7
     asserts:
       - isKind:
           of: Job
@@ -339,7 +362,7 @@ tests:
           value: "20"
       - equal:
           path: spec.backoffLimit
-          value: 0
+          value: 3
       - equal:
           path: spec.activeDeadlineSeconds
           value: 120
@@ -355,7 +378,7 @@ tests:
 
   - it: passes the enabled payload to the remote-write Job
     template: templates/hooks/observability-remote-write.yaml
-    documentIndex: 3
+    documentIndex: 7
     set:
       global.observability.collection.platformNamespaces:
         - osac
@@ -381,6 +404,31 @@ tests:
           content:
             name: OBS_RECEIVE_URL
             value: https://thanos-receive.osac-observability.svc.cluster.local:19291/api/v1/receive
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBS_UWM_NAMESPACE
+            value: openshift-user-workload-monitoring
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBS_UWM_CONFIGMAP
+            value: user-workload-monitoring-config
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBS_UWM_CA_SECRET
+            value: osac-observability-uwm-ca
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBS_SM_CA_NAMESPACE
+            value: osac
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OBS_SM_CA_CONFIGMAP
+            value: osac-observability-uwm-ca
 
   # A normal install of a cluster that never had observability enabled must not
   # touch openshift-monitoring at all. The lookup that detects a leftover osac
@@ -434,7 +482,7 @@ tests:
           value: [osac-observability]
       - equal:
           path: rules[0].verbs
-          value: [get, patch, update]
+          value: [get]
       # create cannot be limited by resourceNames; the grant is hook-only and is
       # deleted whether the gate succeeds or fails.
       - equal:
@@ -523,16 +571,17 @@ tests:
             name: OBS_ENDPOINT
             value: https://s3.example.com
 
-  - it: renders no namespace-cleanup hook while observability is enabled
+  - it: renders the legacy observability-namespace cleanup hook on every render
     template: templates/hooks/observability-unlabel-namespace.yaml
     asserts:
       - hasDocuments:
-          count: 0
+          count: 4
+      - isKind:
+          of: Job
+        documentIndex: 3
 
-  - it: removes the observability namespace label on upgrade when disabled
+  - it: removes the legacy observability-namespace label on upgrade
     template: templates/hooks/observability-unlabel-namespace.yaml
-    set:
-      global.observability.enabled: false
     documentIndex: 3
     asserts:
       - isKind:

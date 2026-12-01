@@ -1,2 +1,3 @@
+enableUserWorkload: true
 prometheusK8s:
-  enableUserWorkload: true
+  retention: 15d

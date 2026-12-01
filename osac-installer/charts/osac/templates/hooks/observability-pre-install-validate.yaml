@@ -8,16 +8,16 @@
        Namespace marked helm.sh/resource-policy: keep cannot satisfy the
        first-install check: it does not exist yet, and the Secret must already
        be in osac-observability before any chart resource is applied. The gate
-       therefore creates and labels that namespace itself, which also keeps the
-       namespace, the admin's Secret and the Receive and Compactor PVCs out of
-       Helm's ownership when observability is later disabled.
-       The get/patch/update rule is limited by resourceNames to that one
-       namespace. Kubernetes cannot name-restrict `create`, so that verb stands
-       alone and can create any namespace, and the Secret `get` matches the
-       configured name in every namespace. Both grants exist only while the
-       hook runs: the delete policy includes hook-failed, so a missing Secret
-       removes the ClusterRole and its binding instead of leaving the
-       cluster-wide create behind. */ -}}
+       therefore creates that namespace itself, which also keeps the namespace,
+       the admin's Secret and the Receive and Compactor PVCs out of Helm's
+       ownership when observability is later disabled.
+       The get rule is limited by resourceNames to that one namespace.
+       Kubernetes cannot name-restrict `create`, so that verb stands alone and
+       can create any namespace, and the Secret `get` matches the configured
+       name in every namespace. Both grants exist only while the hook runs: the
+       delete policy includes hook-failed, so a missing Secret removes the
+       ClusterRole and its binding instead of leaving the cluster-wide create
+       behind. */ -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -44,7 +44,7 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     resourceNames: ["osac-observability"]
-    verbs: ["get", "patch", "update"]
+    verbs: ["get"]
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["create"]

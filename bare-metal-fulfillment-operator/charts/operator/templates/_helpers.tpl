@@ -40,15 +40,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-Whether the metrics ServiceMonitor and its Prometheus ClusterRoleBinding render.
-Standalone serviceMonitor.enabled overrides; otherwise global.observability
-drives it. Identical helpers exist in sibling charts because Helm subcharts
-cannot call each other's templates.
+Whether the metrics ServiceMonitor and its scraper identity render. The
+umbrella chart drives this through global.observability; there is no
+standalone override because the scraper Secret and CA ConfigMap are
+installer-created observability resources. Identical helpers exist in sibling
+charts because Helm subcharts cannot call each other's templates.
 */}}
 {{- define "bare-metal-fulfillment-operator.serviceMonitorEnabled" -}}
-{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
 {{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
-{{- if or $serviceMonitor.enabled $globalObservability.enabled -}}true{{- end -}}
+{{- if $globalObservability.enabled -}}true{{- end -}}
 {{- end }}
 
 {{/*

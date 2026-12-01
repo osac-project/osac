@@ -84,6 +84,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: openshift-monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-user-workload-monitoring
       ports:
         - protocol: TCP
           port: 10902
@@ -103,12 +106,15 @@ spec:
   policyTypes:
     - Ingress
   ingress:
-    # Cluster monitoring writes the management cluster's series into Receive
-    # and scrapes its own metrics.
+    # CMO writes the platform series into Receive; UWM writes the OSAC
+    # control-plane series. Both also scrape their own metrics.
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: openshift-monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-user-workload-monitoring
       ports:
         - protocol: TCP
           port: 19291
@@ -116,6 +122,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: openshift-monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-user-workload-monitoring
       ports:
         - protocol: TCP
           port: 10902

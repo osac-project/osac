@@ -1,8 +1,10 @@
 // Package remotewrite merges the keys OSAC owns into the management cluster's
-// cluster-monitoring-config document. It preserves every other key, including
-// a pre-existing enableUserWorkload, and never writes enableUserWorkload, the
-// userWorkloadMonitoring block, or scrapeInterval: the OpenShift monitoring
-// webhook rejects the scrapeInterval field as unknown, and the platform
+// monitoring ConfigMaps. Merge handles cluster-monitoring-config: it keeps the
+// platform Prometheus remote-write for infrastructure metrics and enables user
+// workload monitoring. MergeUserWorkload handles user-workload-monitoring-config:
+// it adds the remote-write for the OSAC control-plane Series that UWM scrapes.
+// Both preserve every key they do not own, including scrapeInterval: the
+// OpenShift monitoring webhook rejects that field as unknown, and each
 // Prometheus already scrapes on its own interval.
 package remotewrite
 
@@ -10,6 +12,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -30,13 +33,23 @@ const (
 
 // Options carries the values the management cluster writes with.
 type Options struct {
-	Enabled            bool
+	Enabled bool
+	// EnableUserWorkload sets the top-level enableUserWorkload flag in
+	// cluster-monitoring-config. The disable path never clears it: UWM is a
+	// cluster-wide feature other users can rely on.
+	EnableUserWorkload bool
 	ReceiveURL         string
 	PlatformNamespaces []string
 	// ProviderMetrics lists the metric families that only a Cloud Provider
 	// Admin may read. Every stored series is stamped with a `visibility` label
 	// from this list, and the admin query gate enforces it.
 	ProviderMetrics []string
+	// UWMRemoteWriteCASecret names the Secret in
+	// openshift-user-workload-monitoring that carries the service CA for the
+	// UWM remote-write connection. UWM resolves remote-write TLS references in
+	// its own namespace, not in openshift-monitoring.
+	UWMRemoteWriteCASecret string
+	UWMRemoteWriteCAKey    string
 }
 
 // Merge returns the cluster-monitoring-config document with OSAC's owned keys
@@ -70,6 +83,41 @@ func Merge(current []byte, opts Options) ([]byte, error) {
 	return out, nil
 }
 
+// MergeUserWorkload returns the user-workload-monitoring-config document with
+// OSAC's remote-write entry and external labels upserted, or with only those
+// keys removed when Enabled is false. An empty current document is a no-op
+// when disabled and the full payload when enabled.
+func MergeUserWorkload(current []byte, opts Options) ([]byte, error) {
+	if opts.Enabled && (opts.UWMRemoteWriteCASecret == "" || opts.UWMRemoteWriteCAKey == "") {
+		return nil, errors.New("user-workload remote-write CA secret and key are required")
+	}
+	doc, err := decode(current)
+	if err != nil {
+		return nil, err
+	}
+	if doc == nil {
+		if !opts.Enabled {
+			return current, nil
+		}
+		doc = documentOf(mappingOf())
+	}
+
+	root := doc.Content[0]
+	if opts.Enabled {
+		if err := upsertUserWorkload(root, opts); err != nil {
+			return current, err
+		}
+	} else if !removeUserWorkloadOwned(root) {
+		return current, nil
+	}
+
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("marshal user-workload-monitoring-config: %w", err)
+	}
+	return out, nil
+}
+
 func decode(current []byte) (*yaml.Node, error) {
 	if len(bytes.TrimSpace(current)) == 0 {
 		return nil, nil
@@ -98,11 +146,30 @@ func upsertEnabled(root *yaml.Node, opts Options) error {
 	// external-label keys prometheus, prometheus_replica and cluster, and it
 	// denies the whole ConfigMap update when any of them is set here. The
 	// cluster label therefore carries an OSAC-owned prefix instead.
-	labels := ensureMapping(prom, "externalLabels")
+	setOSACLabels(prom)
+	if err := upsertRemoteWrite(prom, opts, remoteWriteEntry(opts)); err != nil {
+		return err
+	}
+	if opts.EnableUserWorkload {
+		setBool(root, "enableUserWorkload", true)
+	}
+	return nil
+}
+
+func upsertUserWorkload(root *yaml.Node, opts Options) error {
+	prom := ensureMapping(root, "prometheus")
+	setOSACLabels(prom)
+	return upsertRemoteWrite(prom, opts, userWorkloadRemoteWriteEntry(opts))
+}
+
+func setOSACLabels(parent *yaml.Node) {
+	labels := ensureMapping(parent, "externalLabels")
 	setScalar(labels, "osac_cluster", "management")
 	setScalar(labels, "managed_by", "osac")
+}
 
-	entries := ensureSequence(prom, "remoteWrite")
+func upsertRemoteWrite(parent *yaml.Node, opts Options, replacement *yaml.Node) error {
+	entries := ensureSequence(parent, "remoteWrite")
 	osacIndex := -1
 	for i, entry := range entries.Content {
 		name := scalarValue(entry, "name")
@@ -117,7 +184,6 @@ func upsertEnabled(root *yaml.Node, opts Options) error {
 		}
 	}
 
-	replacement := remoteWriteEntry(opts)
 	if osacIndex >= 0 {
 		entries.Content[osacIndex] = replacement
 		entries.Content = dropDuplicateOSAC(entries.Content, osacIndex)
@@ -138,8 +204,15 @@ func dropDuplicateOSAC(entries []*yaml.Node, keep int) []*yaml.Node {
 	return kept
 }
 
-func removeOwned(root *yaml.Node, opts Options) bool {
-	prom := mappingValue(root, "prometheusK8s")
+func removeOwned(root *yaml.Node, _ Options) bool {
+	return removeRemoteWriteAndLabels(mappingValue(root, "prometheusK8s"))
+}
+
+func removeUserWorkloadOwned(root *yaml.Node) bool {
+	return removeRemoteWriteAndLabels(mappingValue(root, "prometheus"))
+}
+
+func removeRemoteWriteAndLabels(prom *yaml.Node) bool {
 	if prom == nil || prom.Kind != yaml.MappingNode {
 		return false
 	}
@@ -188,6 +261,56 @@ func remoteWriteEntry(opts Options) *yaml.Node {
 		),
 		key("writeRelabelConfigs"), relabelConfigs(opts.PlatformNamespaces, opts.ProviderMetrics),
 	)
+}
+
+func userWorkloadRemoteWriteEntry(opts Options) *yaml.Node {
+	return mappingOf(
+		key("name"), scalar("osac"),
+		key("url"), scalar(opts.ReceiveURL),
+		// UWM resolves remote-write TLS references in its own namespace. The
+		// installer copies the service CA into a Secret there; the platform
+		// ConfigMap in openshift-monitoring is not reachable from UWM.
+		key("tlsConfig"), mappingOf(
+			key("ca"), mappingOf(
+				key("secret"), mappingOf(
+					key("name"), scalar(opts.UWMRemoteWriteCASecret),
+					key("key"), scalar(opts.UWMRemoteWriteCAKey),
+				),
+			),
+		),
+		key("writeRelabelConfigs"), uwmRelabelConfigs(opts.PlatformNamespaces, opts.ProviderMetrics),
+	)
+}
+
+// uwmRelabelConfigs adds the namespace catch-all the platform entry does not
+// need: platform Prometheus only scraped namespaces labeled for cluster
+// monitoring, while UWM resolves every ServiceMonitor in the cluster. Drop any
+// series that carries a namespace outside the OSAC namespaces so another
+// workload's metrics cannot enter the OSAC store; series without a namespace
+// (node and cluster level) stay.
+func uwmRelabelConfigs(namespaces, providerMetrics []string) *yaml.Node {
+	rules := relabelConfigs(namespaces, providerMetrics)
+	platform := fmt.Sprintf("(%s)", strings.Join(namespaces, "|"))
+	rules.Content = append(rules.Content,
+		mappingOf(
+			key("action"), scalar("replace"),
+			key("sourceLabels"), sequenceOf(scalar("namespace")),
+			key("targetLabel"), scalar("__tmp_osac_ns"),
+			key("regex"), scalar(platform),
+			key("replacement"), scalar("keep"),
+		),
+		mappingOf(
+			key("action"), scalar("drop"),
+			key("sourceLabels"), sequenceOf(scalar("namespace"), scalar("__tmp_osac_ns")),
+			key("separator"), scalar(";"),
+			key("regex"), scalar(".+;"),
+		),
+		mappingOf(
+			key("action"), scalar("labeldrop"),
+			key("regex"), scalar("__tmp_osac_ns"),
+		),
+	)
+	return rules
 }
 
 // relabelConfigs is IC-1's stamp-and-drop allowlist. The platform namespace
@@ -340,6 +463,14 @@ func ensureSequence(mapping *yaml.Node, name string) *yaml.Node {
 
 func setScalar(mapping *yaml.Node, name, value string) {
 	setNode(mapping, name, scalar(value))
+}
+
+func setBool(mapping *yaml.Node, name string, value bool) {
+	setNode(mapping, name, &yaml.Node{
+		Kind:  yaml.ScalarNode,
+		Tag:   "!!bool",
+		Value: strconv.FormatBool(value),
+	})
 }
 
 func setNode(mapping *yaml.Node, name string, value *yaml.Node) {

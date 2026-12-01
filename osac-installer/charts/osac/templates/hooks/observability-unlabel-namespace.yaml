@@ -1,20 +1,17 @@
-{{- if not (.Values.global.observability.enabled | default false) }}
 {{- $fullname := include "osac.fullname" . -}}
 {{- $name := printf "%s-unlabel-observability-namespace" $fullname -}}
 {{- /*
 The osac-observability namespace is not owned by Helm (see
-observability-pre-install-validate.yaml): the prerequisite gate creates and
-labels it, so disabling observability must undo only the label. The namespace,
-the admin's Secret and the Receive and Compactor PVCs stay in place, and a
-re-enable finds them intact.
+observability-pre-install-validate.yaml). Older revisions labeled it with the
+reserved openshift.io/cluster-monitoring=true label; the current design uses
+user workload monitoring, and Red Hat reserves that label for core OpenShift
+and certified components. This hook removes the label on upgrade or uninstall.
+The namespace, the admin's Secret and the Receive and Compactor PVCs stay in
+place, and a re-enable finds them intact.
 
-pre-upgrade handles the disable, and pre-delete runs the same Job on
-`helm uninstall`. Helm v3.22 executes pre-delete hooks from the release record
-written by the last install or upgrade, not from a re-render, so this Job runs
-on uninstall only when that revision was rendered with observability disabled;
-a release last rendered with observability enabled never stored this hook and
-keeps the label with its namespace, Secret and PVCs. A fresh disabled install
-stores the hook without running it.
+Helm v3.22 executes pre-delete hooks from the release record written by the
+last install or upgrade, not from a re-render, so a release last rendered by an
+older chart keeps its stored hook and removes the label on uninstall.
 */ -}}
 apiVersion: v1
 kind: ServiceAccount
@@ -138,4 +135,3 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-{{- end }}

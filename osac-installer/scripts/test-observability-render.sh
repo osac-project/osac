@@ -157,8 +157,11 @@ require "${enabled_sms}" 'port: http'
 require "${enabled_sms}" 'scheme: http'
 require "${enabled_sms}" 'scheme: https'
 require "${enabled_sms}" 'port: https'
-require "${enabled_sms}" 'bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token'
-require "${enabled_sms}" 'caFile: /etc/prometheus/configmaps/serving-certs-ca-bundle/service-ca.crt'
+require "${enabled_sms}" 'authorization:'
+require "${enabled_sms}" 'name: osac-operator-metrics-scraper-token'
+require "${enabled_sms}" 'name: bmf-operator-metrics-scraper-token'
+require "${enabled_sms}" 'name: osac-observability-uwm-ca'
+require "${enabled_sms}" 'key: service-ca.crt'
 require "${enabled_sms}" 'path: /metrics'
 # Helm rewrites .Chart.Name to the subchart alias, so the metering selector is
 # "metering" here even though the chart's own name is osac-metering.
@@ -169,17 +172,19 @@ for forbidden in insecureSkipVerify bearerTokenSecret basicAuth oauth2; do
   reject "${enabled_sms}" "${forbidden}"
 done
 
-echo "checking platform monitoring discovery"
+echo "checking user workload monitoring discovery"
 require "${enabled}" 'name: osac-prometheus-scrape'
-require "${enabled}" 'name: prometheus-k8s'
-require "${enabled}" 'namespace: openshift-monitoring'
+require "${enabled}" 'name: prometheus-user-workload'
+require "${enabled}" 'namespace: openshift-user-workload-monitoring'
 require "${enabled}" 'name: osac-unlabel-namespaces'
-# The operators serve the service-CA certificate on 8443 and bind the platform
-# Prometheus service account to their aggregate metrics-reader role.
+# The operators serve the service-CA certificate on 8443 and authenticate UWM
+# with a dedicated token Secret.
 require "${enabled}" 'serving-cert-secret-name: osac-operator-metrics-tls'
 require "${enabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
-require "${enabled}" 'name: osac-operator-metrics-reader-prometheus'
-require "${enabled}" 'name: bmf-operator-metrics-reader-prometheus'
+require "${enabled}" 'name: osac-operator-metrics-scraper'
+require "${enabled}" 'name: bmf-operator-metrics-scraper'
+require "${enabled}" 'osac-observability-uwm-ca'
+require "${enabled}" 'value: user-workload-monitoring-config'
 
 echo "checking metering scrape target"
 require "${enabled}" 'targetPort: health'
@@ -363,13 +368,12 @@ enabled_namespaces="${TMP_DIR}/enabled-namespaces.yaml"
 extract_kind "${enabled}" Namespace >"${enabled_namespaces}"
 reject "${enabled_namespaces}" 'name: osac-observability'
 require "${enabled_jobs}" 'oc create namespace "${namespace}"'
-require "${enabled_jobs}" \
-  'oc label namespace "${namespace}" openshift.io/cluster-monitoring=true --overwrite'
+reject "${enabled_jobs}" 'openshift.io/cluster-monitoring=true'
 require "${enabled_jobs}" 'oc get secret "${secret_name}" -n "${namespace}"'
 preflight_role="${TMP_DIR}/preflight-clusterrole.yaml"
 extract_kind_name "${enabled}" ClusterRole osac-observability-preflight >"${preflight_role}"
 require "${preflight_role}" 'resourceNames: ["osac-observability"]'
-require "${preflight_role}" 'verbs: ["get", "patch", "update"]'
+require "${preflight_role}" 'verbs: ["get"]'
 # create cannot be restricted by resourceNames, so the grant is a hook-only
 # ClusterRole that Helm deletes whether the gate succeeds or fails.
 require "${preflight_role}" 'verbs: ["create"]'
@@ -514,8 +518,8 @@ require "${disabled_tls}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
 require "${disabled}" '--metrics-bind-address=:8080'
 reject "${disabled}" 'serving-cert-secret-name: osac-operator-metrics-tls'
 reject "${disabled}" 'serving-cert-secret-name: bmf-operator-metrics-tls'
-reject "${disabled}" 'name: osac-operator-metrics-reader-prometheus'
-reject "${disabled}" 'name: bmf-operator-metrics-reader-prometheus'
+reject "${disabled}" 'name: osac-operator-metrics-scraper'
+reject "${disabled}" 'name: bmf-operator-metrics-scraper'
 
 echo "checking the disabled render keeps no Thanos resource"
 for name in thanos-receive thanos-store thanos-query thanos-compactor \

@@ -7,10 +7,12 @@
 # The gate owns the osac-observability namespace: the chart must not render a
 # Namespace object, because Helm would delete it, the admin's Secret and the
 # Receive and Compactor PVCs on the upgrade that sets enabled: false. This
-# script creates the namespace when it does not exist, labels it for platform
-# monitoring on every run, and then requires the object-storage Secret. The
-# Secret check runs on the first install too: skipping it there let an enabled
-# install come up with no object storage at all.
+# script creates the namespace when it does not exist and then requires the
+# object-storage Secret. It no longer labels the namespace: OSAC uses user
+# workload monitoring, and the cluster-monitoring label is reserved for core
+# OpenShift and Red Hat certified components. The Secret check runs on the
+# first install too: skipping it there let an enabled install come up with no
+# object storage at all.
 
 set -euo pipefail
 
@@ -53,11 +55,6 @@ else
   # Any other error is unexpected; fail closed rather than skipping the check.
   printf '%s\n' "${namespace_output}" >&2
   fail "could not read namespace \"${namespace}\""
-fi
-
-if ! label_output=$(oc label namespace "${namespace}" openshift.io/cluster-monitoring=true --overwrite 2>&1); then
-  printf '%s\n' "${label_output}" >&2
-  fail "could not label namespace \"${namespace}\" for platform monitoring"
 fi
 
 if ! oc get secret "${secret_name}" -n "${namespace}" >/dev/null 2>&1; then

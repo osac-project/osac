@@ -1,8 +1,9 @@
 {{- if .Values.global.observability.enabled }}
 {{- $fullname := include "osac.fullname" . }}
-# Namespace-scoped scrape permissions for the platform Prometheus. Nothing
-# cluster-wide: prometheus-k8s may only read the service, endpoint, and pod
-# objects it needs to resolve scrape targets in the two OSAC namespaces.
+# Namespace-scoped scrape permissions for the user workload Prometheus.
+# Nothing cluster-wide: prometheus-user-workload may only read the service,
+# endpoint, and pod objects it needs to resolve scrape targets in the two OSAC
+# namespaces.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -28,8 +29,8 @@ roleRef:
   name: {{ $fullname }}-prometheus-scrape
 subjects:
 - kind: ServiceAccount
-  name: prometheus-k8s
-  namespace: openshift-monitoring
+  name: prometheus-user-workload
+  namespace: openshift-user-workload-monitoring
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -56,6 +57,6 @@ roleRef:
   name: {{ $fullname }}-prometheus-scrape
 subjects:
 - kind: ServiceAccount
-  name: prometheus-k8s
-  namespace: openshift-monitoring
+  name: prometheus-user-workload
+  namespace: openshift-user-workload-monitoring
 {{- end }}

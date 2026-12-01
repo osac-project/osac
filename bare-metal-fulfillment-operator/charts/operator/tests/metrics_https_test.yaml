@@ -8,7 +8,7 @@ templates:
   - bcm-inventory-config.yaml
   - metal3-inventory-config.yaml
   - servicemonitor.yaml
-  - metrics-reader-prometheus.yaml
+  - metrics-scraper.yaml
 release:
   name: bmf-operator
   namespace: osac
@@ -80,12 +80,24 @@ tests:
           value: https
         template: servicemonitor.yaml
       - equal:
-          path: spec.endpoints[0].bearerTokenFile
-          value: /var/run/secrets/kubernetes.io/serviceaccount/token
+          path: spec.endpoints[0].authorization.type
+          value: Bearer
         template: servicemonitor.yaml
       - equal:
-          path: spec.endpoints[0].tlsConfig.caFile
-          value: /etc/prometheus/configmaps/serving-certs-ca-bundle/service-ca.crt
+          path: spec.endpoints[0].authorization.credentials.name
+          value: bmf-operator-metrics-scraper-token
+        template: servicemonitor.yaml
+      - equal:
+          path: spec.endpoints[0].authorization.credentials.key
+          value: token
+        template: servicemonitor.yaml
+      - equal:
+          path: spec.endpoints[0].tlsConfig.ca.configMap.name
+          value: osac-observability-uwm-ca
+        template: servicemonitor.yaml
+      - equal:
+          path: spec.endpoints[0].tlsConfig.ca.configMap.key
+          value: service-ca.crt
         template: servicemonitor.yaml
       - equal:
           path: spec.endpoints[0].tlsConfig.serverName
@@ -103,38 +115,57 @@ tests:
           path: spec.endpoints[0].interval
           value: 30s
         template: servicemonitor.yaml
+      - hasDocuments:
+          count: 3
+        template: metrics-scraper.yaml
+      - equal:
+          path: metadata.name
+          value: bmf-operator-metrics-scraper
+        documentIndex: 0
+        template: metrics-scraper.yaml
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+        documentIndex: 0
+        template: metrics-scraper.yaml
       - equal:
           path: roleRef.name
           value: bmf-operator-metrics-reader
-        template: metrics-reader-prometheus.yaml
+        documentIndex: 1
+        template: metrics-scraper.yaml
       - equal:
           path: subjects[0].name
-          value: prometheus-k8s
-        template: metrics-reader-prometheus.yaml
+          value: bmf-operator-metrics-scraper
+        documentIndex: 1
+        template: metrics-scraper.yaml
       - equal:
-          path: subjects[0].namespace
-          value: openshift-monitoring
-        template: metrics-reader-prometheus.yaml
-  - it: honours the standalone serviceMonitor override without global observability
+          path: metadata.name
+          value: bmf-operator-metrics-scraper-token
+        documentIndex: 2
+        template: metrics-scraper.yaml
+      - equal:
+          path: type
+          value: kubernetes.io/service-account-token
+        documentIndex: 2
+        template: metrics-scraper.yaml
+  - it: renders no ServiceMonitor or scraper identity without global observability
     set:
-      serviceMonitor.enabled: true
       serviceMonitor.interval: 45s
     asserts:
       - hasDocuments:
-          count: 1
+          count: 0
         template: servicemonitor.yaml
-      - equal:
-          path: spec.endpoints[0].interval
-          value: 45s
-        template: servicemonitor.yaml
-  - it: renders neither the ServiceMonitor nor the Prometheus binding when disabled
+      - hasDocuments:
+          count: 0
+        template: metrics-scraper.yaml
+  - it: renders neither the ServiceMonitor nor the scraper identity when disabled
     asserts:
       - hasDocuments:
           count: 0
         template: servicemonitor.yaml
       - hasDocuments:
           count: 0
-        template: metrics-reader-prometheus.yaml
+        template: metrics-scraper.yaml
   - it: does not disable TLS verification
     set:
       global.observability.enabled: true
@@ -168,7 +199,6 @@ tests:
   - it: renders no HTTPS ServiceMonitor without TLS
     set:
       metrics.tls.enabled: false
-      serviceMonitor.enabled: true
     template: servicemonitor.yaml
     asserts:
       - hasDocuments:

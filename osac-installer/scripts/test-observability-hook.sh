@@ -46,9 +46,6 @@ case "$*" in
   "create namespace osac-observability")
     echo "namespace/osac-observability created"
     ;;
-  "label namespace osac-observability openshift.io/cluster-monitoring=true --overwrite")
-    echo "namespace/osac-observability labeled"
-    ;;
   "get secret "*" -n osac-observability -o jsonpath="*)
     if [ "${STUB_SECRET:-missing}" != "present" ]; then
       name=$(printf '%s' "$*" | cut -d' ' -f3)
@@ -164,9 +161,8 @@ expect_exit forbidden-namespace 1 \
   STUB_NAMESPACE=forbidden
 
 # On a first install no chart resource exists yet, so the gate itself creates
-# and labels osac-observability. The Secret must then exist: skipping the check
-# because the namespace was new let an enabled install come up without object
-# storage.
+# osac-observability. The Secret must then exist: skipping the check because the
+# namespace was new let an enabled install come up without object storage.
 first_install_calls="${TMP_DIR}/first-install.calls"
 expect_exit first-install-missing-secret 1 \
   'observability object-storage Secret "thanos-object-storage" was not found in namespace "osac-observability"' \
@@ -174,8 +170,7 @@ expect_exit first-install-missing-secret 1 \
   STUB_CALLS="${first_install_calls}"
 expect_calls "${first_install_calls}" \
   'get namespace osac-observability -o name' \
-  'create namespace osac-observability' \
-  'label namespace osac-observability openshift.io/cluster-monitoring=true --overwrite'
+  'create namespace osac-observability'
 
 first_install_ok_calls="${TMP_DIR}/first-install-ok.calls"
 expect_exit first-install-creates-namespace 0 \
@@ -184,18 +179,18 @@ expect_exit first-install-creates-namespace 0 \
   STUB_SECRET_KEYS=AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY \
   STUB_CALLS="${first_install_ok_calls}"
 expect_calls "${first_install_ok_calls}" \
-  'create namespace osac-observability' \
-  'label namespace osac-observability openshift.io/cluster-monitoring=true --overwrite'
+  'create namespace osac-observability'
 
-# An upgrade relabels the existing namespace but must not try to create it.
+# An upgrade reuses the existing namespace and must not create or relabel it.
 upgrade_calls="${TMP_DIR}/upgrade.calls"
-expect_exit upgrade-relabels 0 'observability prerequisites validated' \
+expect_exit upgrade-validates 0 'observability prerequisites validated' \
   STUB_NAMESPACE=present STUB_SECRET=present STUB_CERTMANAGER=served \
   STUB_CALLS="${upgrade_calls}"
-expect_calls "${upgrade_calls}" \
-  'label namespace osac-observability openshift.io/cluster-monitoring=true --overwrite'
 if grep -Fxq -- 'create namespace osac-observability' "${upgrade_calls}"; then
   fail "an existing namespace must not be created again"
+fi
+if grep -Fq -- 'label namespace' "${upgrade_calls}"; then
+  fail "the gate must not label the namespace"
 fi
 
 expect_exit unresolvable-endpoint 1 \

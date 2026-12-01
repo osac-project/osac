@@ -171,7 +171,6 @@ metrics:
     # turns this on for OpenShift and leaves it off for kind.
     enabled: false
 serviceMonitor:
-  enabled: false
+  # Rendered only when global.observability.enabled is set.
   # When empty, global.observability.collection.osacControlPlane is used.
   interval: ""
-  prometheusNamespace: openshift-monitoring

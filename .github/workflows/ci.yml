@@ -109,7 +109,7 @@ jobs:
       # A pull request (or the queue entry of one) that a member of the fast-track team skipped has no test to run: the E2E
       # check of its commit, written by the OSAC CI app, says so. Only pre-commit and dependency-review still run (a secret or
       # a bad dependency is not a test). If the answer is not known the tests run, as always.
-      - uses: osac-project/osac-ci/.github/actions/fast-track-check@2d6ab5043b74f3bbb65ffe3ab28cb4c7e917f2c1  # v1.3.12
+      - uses: osac-project/osac-ci/.github/actions/fast-track-check@de340506bca0ddfaf4c9f1d807406daec7f80f58  # v1.3.13
         id: fast
         continue-on-error: true
         with:

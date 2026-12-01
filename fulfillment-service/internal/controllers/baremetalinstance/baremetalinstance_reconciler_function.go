@@ -52,6 +52,14 @@ import (
 
 const objectPrefix = "bmi-"
 
+const caasAgentCleanupFinalizer = "osac.openshift.io/caas-agent-cleanup"
+
+const caasTeardownHandoffAnnotation = "osac.openshift.io/caas-teardown-handoff"
+
+const clusterAPIIDAnnotation = "osac.openshift.io/cluster-api-id"
+
+const clusterOrderUUIDLabel = "osac.openshift.io/clusterorder-uuid"
+
 const userDataSecretSuffix = "-user-data"
 
 const userDataSecretKey = "userdata"
@@ -278,21 +286,42 @@ func (t *task) update(ctx context.Context) error {
 	}
 	storedNetworkAttachments := slices.Clone(object.Spec.NetworkAttachments)
 
-	result, err := controllerutil.CreateOrPatch(ctx, t.hubClient, object, func() error {
+	result := "Created"
+	if existingObject {
+		base := object.DeepCopy()
 		if err := t.mutateBMI(ctx, object); err != nil {
 			return err
 		}
-		if existingObject {
-			if !equalNetworkAttachments(storedNetworkAttachments, object.Spec.NetworkAttachments) {
-				t.r.logger.WarnContext(ctx, "Private and stored network attachments differ; preserving stored network attachments on existing BareMetalInstance",
-					slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
-			}
-			object.Spec.NetworkAttachments = storedNetworkAttachments
+		if !equalNetworkAttachments(storedNetworkAttachments, object.Spec.NetworkAttachments) {
+			t.r.logger.WarnContext(ctx, "Private and stored network attachments differ; preserving stored network attachments on existing BareMetalInstance",
+				slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
 		}
-		return nil
-	})
-	if err != nil {
-		return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+		object.Spec.NetworkAttachments = storedNetworkAttachments
+		if err := t.hubClient.Patch(ctx, object, clnt.MergeFromWithOptions(base, clnt.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsConflict(err) {
+				return controllers.RequeueAtInterval(err, time.Second)
+			}
+			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+		}
+		result = "Updated"
+	} else {
+		if err := t.mutateBMI(ctx, object); err != nil {
+			return err
+		}
+		if err := t.hubClient.Create(ctx, object); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			}
+			// Another reconciler won the create race. Never use the locally
+			// constructed object: it has no UID and may not contain the
+			// persisted owner/spec needed by status and Secret projection.
+			if err := t.hubClient.Get(ctx, clnt.ObjectKeyFromObject(object), object); err != nil {
+				if apierrors.IsNotFound(err) {
+					return controllers.RequeueAtInterval(err, time.Second)
+				}
+				return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+			}
+		}
 	}
 	t.r.logger.DebugContext(
 		ctx,
@@ -443,6 +472,24 @@ func (t *task) delete(ctx context.Context) (err error) {
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
+	}
+	if !slices.Contains(t.bareMetalInstance.GetMetadata().GetFinalizers(), caasAgentCleanupFinalizer) &&
+		controllerutil.ContainsFinalizer(object, caasAgentCleanupFinalizer) {
+		base := object.DeepCopy()
+		controllerutil.RemoveFinalizer(object, caasAgentCleanupFinalizer)
+		if handoff := t.bareMetalInstance.GetMetadata().GetAnnotations()[caasTeardownHandoffAnnotation]; handoff != "" {
+			if object.Annotations == nil {
+				object.Annotations = make(map[string]string)
+			}
+			object.Annotations[caasTeardownHandoffAnnotation] = handoff
+		}
+		if err = t.hubClient.Patch(ctx, object,
+			clnt.MergeFromWithOptions(base, clnt.MergeFromWithOptimisticLock{})); err != nil {
+			if apierrors.IsConflict(err) {
+				return controllers.RequeueAtInterval(err, time.Second)
+			}
+			return fmt.Errorf("remove CaaS cleanup finalizer from hub BareMetalInstance: %w", err)
+		}
 	}
 
 	if object.GetDeletionTimestamp() == nil {
@@ -1119,6 +1166,22 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		object.Annotations = make(map[string]string)
 	}
 	object.Annotations[annotations.Tenant] = t.bareMetalInstance.GetMetadata().GetTenant()
+	if clusterID := t.bareMetalInstance.GetMetadata().GetAnnotations()[clusterAPIIDAnnotation]; clusterID != "" {
+		object.Annotations[clusterAPIIDAnnotation] = clusterID
+		object.Labels[clusterOrderUUIDLabel] = t.bareMetalInstance.GetMetadata().GetLabels()[clusterOrderUUIDLabel]
+		if handoff := t.bareMetalInstance.GetMetadata().GetAnnotations()[caasTeardownHandoffAnnotation]; handoff != "" {
+			object.Annotations[caasTeardownHandoffAnnotation] = handoff
+		}
+	} else {
+		delete(object.Annotations, clusterAPIIDAnnotation)
+		delete(object.Labels, clusterOrderUUIDLabel)
+		delete(object.Annotations, caasTeardownHandoffAnnotation)
+	}
+	if slices.Contains(t.bareMetalInstance.GetMetadata().GetFinalizers(), caasAgentCleanupFinalizer) {
+		controllerutil.AddFinalizer(object, caasAgentCleanupFinalizer)
+	} else {
+		controllerutil.RemoveFinalizer(object, caasAgentCleanupFinalizer)
+	}
 
 	// The API materializes the Template; the catalog reference is provenance only.
 	templateID := t.bareMetalInstance.GetSpec().GetTemplate().GetId()

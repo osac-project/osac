@@ -97,7 +97,7 @@ config-yaml-json:
 
 # Informational only: nothing reads this filter. The VMaaS and BMaaS Netris suites
 # (real EC2/Netris-SDN provisioning) run for the `connectivity` filter below instead;
-# stretched connectivity is started by hand or with `/test`. `git grep -il netris` confirms
+# stretched connectivity runs only by hand from osac-test-infra. `git grep -il netris` confirms
 # osac-aap/collections/ansible_collections/{netris,agentless_net}/** is the
 # actual Ansible automation those two backends run. tests/e2e/networking/**
 # contains the Netris-specific VMaaS, BMaaS, and stretched E2E tests.

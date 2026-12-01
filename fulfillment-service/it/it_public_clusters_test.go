@@ -273,8 +273,8 @@ var _ = Describe("Public clusters", func() {
 					NetworkAttachment: object.GetSpec().GetNetworkAttachment(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"my-node-set": {
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Shared: true}.Build(),
-							Size:                  proto.Int32(4),
+							Worker: &publicv1.ClusterNodeSet_BareMetal{BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Shared: true}.Build()}.Build()},
+							Size:   proto.Int32(4),
 						},
 					},
 				}.Build(),

@@ -1760,7 +1760,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 					Spec: &privatev1.ClusterSpec{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"workers": {
-								BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-id", Name: "m5.xlarge"}.Build(),
+								Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-id", Name: "m5.xlarge"}.Build()}.Build()},
 							},
 						},
 					},
@@ -1788,10 +1788,10 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(result.IsZero()).To(BeTrue())
 			Expect(mockClient.updateCalled).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
-			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBaremetalInstanceType().GetName()).To(
+			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetName()).To(
 				Equal("m5.xlarge"),
 			)
-			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(
+			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(
 				Equal("bmit-id"),
 			)
 
@@ -1813,7 +1813,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(mockClient.updateCalled).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
-			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(
+			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(
 				Equal("bmit-id"),
 			)
 		})

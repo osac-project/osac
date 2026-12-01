@@ -126,6 +126,25 @@ var _ = Describe("Private volumes server", func() {
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
+
+			diskImagesDao, err := dao.NewGenericDAO[*privatev1.DiskImage]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = diskImagesDao.Create().SetObject(
+				privatev1.DiskImage_builder{
+					Id: "img-rhel-10",
+					Metadata: privatev1.Metadata_builder{
+						Name:   "rhel-10",
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle: privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+					}.Build(),
+				}.Build(),
+			).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
 		})
 
 		createVolume := func() *privatev1.Volume {
@@ -208,9 +227,7 @@ var _ = Describe("Private volumes server", func() {
 						SizeGib:     100,
 						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
 						DiskImage: privatev1.DiskImageReference_builder{
-							Id:      imageID,
-							Name:    "test-image",
-							Project: "test-project",
+							Id: imageID,
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -1064,16 +1081,13 @@ var _ = Describe("Private volumes server", func() {
 			_, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
 				Object: privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "name-only-disk-image-volume",
+						Name: "empty-disk-image-volume",
 					}.Build(),
 					Spec: privatev1.VolumeSpec_builder{
 						StorageTier: "gold",
 						SizeGib:     100,
 						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						DiskImage: privatev1.DiskImageReference_builder{
-							Name:    "rhel-10",
-							Project: "test-project",
-						}.Build(),
+						DiskImage:   privatev1.DiskImageReference_builder{}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1081,7 +1095,76 @@ var _ = Describe("Private volumes server", func() {
 			st, ok := status.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(codes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("non-empty id"))
+			Expect(st.Message()).To(ContainSubstring("must specify id or name"))
+		})
+
+		It("Resolves a name-only disk image reference to its canonical form", func() {
+			created, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "name-only-disk-image-volume",
+					}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier: "gold",
+						SizeGib:     100,
+						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						DiskImage: privatev1.DiskImageReference_builder{
+							Name: "rhel-10",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			stored := created.GetObject().GetSpec().GetDiskImage()
+			Expect(stored.GetId()).To(Equal("img-rhel-10"))
+			Expect(stored.GetName()).To(Equal("rhel-10"))
+			Expect(stored.GetTenant()).To(Equal(testTenant))
+			Expect(stored.GetShared()).To(BeFalse())
+		})
+
+		It("Resolves an identifier-based disk image reference to its canonical form", func() {
+			created, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "id-only-disk-image-volume",
+					}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier: "gold",
+						SizeGib:     100,
+						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						DiskImage: privatev1.DiskImageReference_builder{
+							Id: "img-rhel-10",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			stored := created.GetObject().GetSpec().GetDiskImage()
+			Expect(stored.GetId()).To(Equal("img-rhel-10"))
+			Expect(stored.GetName()).To(Equal("rhel-10"))
+			Expect(stored.GetTenant()).To(Equal(testTenant))
+		})
+
+		It("Rejects creation of a volume whose disk image cannot be resolved", func() {
+			_, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "missing-disk-image-volume",
+					}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier: "gold",
+						SizeGib:     100,
+						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						DiskImage: privatev1.DiskImageReference_builder{
+							Name: "no-such-image",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := status.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(codes.NotFound))
 		})
 
 		It("Rejects updates that change the owner", func() {
@@ -1132,7 +1215,7 @@ var _ = Describe("Private volumes server", func() {
 					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-other"}.Build(),
 				}.Build()),
 			Entry("disk_image", "spec.disk_image",
-				func() *privatev1.Volume { return createVolumeWithDiskImage("img-original") },
+				func() *privatev1.Volume { return createVolumeWithDiskImage("img-rhel-10") },
 				privatev1.VolumeSpec_builder{
 					DiskImage: privatev1.DiskImageReference_builder{Id: "img-other"}.Build(),
 				}.Build()),
@@ -1179,7 +1262,7 @@ var _ = Describe("Private volumes server", func() {
 		})
 
 		It("Rejects updates that change the disk image", func() {
-			created := createVolumeWithDiskImage("img-original")
+			created := createVolumeWithDiskImage("img-rhel-10")
 
 			_, err := server.Update(ctx, privatev1.VolumesUpdateRequest_builder{
 				Object: privatev1.Volume_builder{

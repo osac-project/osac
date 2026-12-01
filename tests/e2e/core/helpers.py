@@ -68,7 +68,12 @@ _HOSTED_CONTROL_PLANE_VERSION_CONDITIONS = {"ClusterVersionFailing": "False"}
 # binding progress and the install state is the only evidence a run is moving.
 _WORKER_AGENT_RETRIES = 61
 _WORKER_AGENT_DELAY = 10
-_WORKER_INSTALL_RETRIES = 121
+# 2026-12-01: widened for the parallel vcluster lab (9 concurrent runs).
+# The hosted control plane, external-access DNS and agent install chain
+# measured ~27 min under that load (control plane 38 pods + AAP queue
+# serialization); the single-run budget of ~20 min timed out healthy
+# orders. 300 retries x 10s ~= 50 min.
+_WORKER_INSTALL_RETRIES = 300
 _WORKER_INSTALL_DELAY = 10
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
@@ -1413,7 +1418,10 @@ def wait_for_cluster_deletion(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=_check_deleted,
         until=lambda v: v is True,
-        retries=120,
+        # 2026-12-01: widened 120 -> 240 for the parallel vcluster lab:
+        # hosted-cluster deletion + VIP release + BMI removal exceeds the
+        # single-run ~20 min budget under 9-parallel load.
+        retries=240,
         delay=10,
         description=f"{name} ClusterOrder deletion",
         retry_on_error=True,

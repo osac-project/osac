@@ -20,8 +20,8 @@ make -C tests/integration/caas consumer-suites NETWORKING_CONSUMER_SUITES=shared
 
 | Scenario ID | Package | Profiles | Expected | Entrypoints (summary) | Implementation |
 |---|---|---|---|---|---|
-| `shared-resource-lifecycle` | shared | `bmaas-netris`, `all-services-netris-cudn-evpn`, `networking-disabled` | success | Fabric shared-resource tasks | Task 3 (pending) |
-| `shared-capability-rejection` | shared | `bmaas-netris`, `bmaas-agentless-net` | reject | FabricDomain / capability gates | Task 3 (pending) |
+| `shared-resource-lifecycle` | shared | `bmaas-netris`, `all-services-netris-cudn-evpn`, `networking-disabled` | success | Fabric shared-resource tasks | Task 3 (implemented; Kind profile run pending) |
+| `shared-capability-rejection` | shared | `bmaas-netris`, `bmaas-agentless-net` | reject | FabricDomain / capability gates | Task 3 (implemented; Kind profile run pending) |
 | `bmaas-standalone-lifecycle` | bmaas | `bmaas-netris`, `caas-bmaas-netris-no-vmaas`, `all-services-netris-cudn-evpn` | success | apply/delete NetworkAttachment, DHCP lease, EIP | Task 4 (pending) |
 | `bmaas-agentless-lifecycle` | bmaas | `bmaas-agentless-net` | success | AgentlessNet attachment + fixture switch state | Task 4 (pending) |
 | `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | Task 4 (pending) |

@@ -1,6 +1,10 @@
 import { type Page, expect } from '@playwright/test';
 
+import { listConnectPages, resourceExistsById } from './general/connect';
+import { withDeleteGuard } from './general/delete_guard';
 import { selectOption } from './general/form_controls';
+import { selectListView, waitForSettledList } from './general/list_page';
+import { submitAndReadResponse } from './general/submit';
 import { logProgress } from './general/test_progress';
 import { openExternalIpPoolsPage, openExternalIpsPage } from './main.page';
 import {
@@ -44,26 +48,8 @@ const externalIpTable = (page: Page) => page.getByRole(...ExternalIpsPage.extern
 
 const externalIpPoolTable = (page: Page) => page.getByRole(...ExternalIpPoolsPage.poolsTable);
 
-/**
- * Both list pages default to card view, which renders no table or cells. Table
- * assertions switch to list view; a page in an error state has no switcher, so
- * a missing toggle is not an error.
- */
-const selectListView = async (page: Page, buttonId: string): Promise<void> => {
-  const toggle = page.locator(`#${buttonId}`);
-  if ((await toggle.count()) === 0) {
-    return;
-  }
-  if ((await toggle.getAttribute('aria-pressed')) === 'true') {
-    return;
-  }
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-};
-
 /** Switch the External IPs page to list view so its table and cells exist. */
-export const selectExternalIpListView = (page: Page): Promise<void> =>
-  selectListView(page, 'list-view');
+export const selectExternalIpListView = (page: Page): Promise<void> => selectListView(page);
 
 const externalIpRow = (page: Page, name: string) =>
   externalIpTable(page)
@@ -104,43 +90,19 @@ export const openExternalIpPoolListPage = async (page: Page): Promise<void> => {
 
 type ExternalIpListState = 'empty' | 'error' | 'table';
 
-const readExternalIpListState = async (page: Page): Promise<ExternalIpListState | 'loading'> => {
-  if ((await page.getByRole(...ExternalIpsPage.loadErrorTitle).count()) > 0) {
-    return 'error';
-  }
-  if ((await externalIpTable(page).count()) > 0) {
-    return 'table';
-  }
-  // A search that matches nothing replaces the table with the filtered title;
-  // either empty state means "settled with no rows".
-  if (
-    (await page.getByText(...ExternalIpsPage.emptyStateTitle).count()) > 0 ||
-    (await page.getByText(...ExternalIpsPage.filteredEmptyStateTitle).count()) > 0
-  ) {
-    return 'empty';
-  }
-  return 'loading';
-};
-
 /**
  * Wait until the list settles on rows, an empty state, or an error, and report
  * which. Callers that need "this resource is absent" must reject the error
  * state: a failed list is not evidence of absence.
  */
-export const waitForExternalIpList = async (page: Page): Promise<ExternalIpListState> => {
-  await selectExternalIpListView(page);
-  let settled: ExternalIpListState | 'loading' = 'loading';
-  await expect
-    .poll(
-      async () => {
-        settled = await readExternalIpListState(page);
-        return settled;
-      },
-      { timeout: 30_000, message: 'The External IP list did not finish loading.' },
-    )
-    .not.toBe('loading');
-  return settled === 'loading' ? 'empty' : settled;
-};
+export const waitForExternalIpList = (page: Page): Promise<ExternalIpListState> =>
+  waitForSettledList(page, {
+    table: () => externalIpTable(page),
+    loadError: () => page.getByRole(...ExternalIpsPage.loadErrorTitle),
+    emptyState: () => page.getByText(...ExternalIpsPage.emptyStateTitle),
+    filteredEmptyState: () => page.getByText(...ExternalIpsPage.filteredEmptyStateTitle),
+    message: 'The External IP list did not finish loading.',
+  });
 
 /** Verify the list renders the documented columns. */
 export const expectExternalIpListColumns = async (page: Page): Promise<void> => {
@@ -306,91 +268,13 @@ const resourceIdByName = async (
   name: string,
   timeoutMs = 30_000,
 ): Promise<string | undefined> => {
-  // The list is paged; an omitted limit does not guarantee every match, so walk
-  // it until the resource is found or the reported total is consumed. The
-  // budget bounds each request too: a stalled response must not outlive the
-  // caller's deadline and turn into a test timeout.
-  const pageSize = 100;
-  const deadline = Date.now() + timeoutMs;
-  let offset = 0;
-
-  for (;;) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      throw new Error(`Timed out after ${timeoutMs / 1_000}s while looking up "${name}".`);
-    }
-    const body = (await page.evaluate(
-      async ({ url, limit, start, budget }) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), budget);
-        try {
-          const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-            body: JSON.stringify({ limit, offset: start }),
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error(`${url} returned HTTP ${response.status}`);
-          }
-          return (await response.json()) as unknown;
-        } finally {
-          clearTimeout(timer);
-        }
-      },
-      { url: path, limit: pageSize, start: offset, budget: remaining },
-    )) as {
-      items?: { id?: string; metadata?: { name?: string } }[];
-      total?: number;
-    };
-
-    const items = body.items ?? [];
-    const match = items.find((item) => item.metadata?.name === name);
-    if (match) {
-      return match.id;
-    }
-    if (items.length === 0) {
-      return undefined;
-    }
-    offset += items.length;
-    if (typeof body.total === 'number' && offset >= body.total) {
-      return undefined;
-    }
-  }
-};
-
-/** Whether a resource id still exists, via the service's Get call. */
-const resourceExistsById = async (
-  page: Page,
-  path: string,
-  id: string,
-  timeoutMs = 30_000,
-): Promise<boolean> => {
-  const result = await page.evaluate(
-    async ({ url, identifier, budget }) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), budget);
-      try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-          body: JSON.stringify({ id: identifier }),
-          signal: controller.signal,
-        });
-        return { status: response.status, body: await response.text() };
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    { url: path, identifier: id, budget: timeoutMs },
+  const items = await listConnectPages<{ id?: string; metadata?: { name?: string } }>(
+    page,
+    path,
+    {},
+    timeoutMs,
   );
-  if (result.status === 404 || /"code"\s*:\s*"not_found"/.test(result.body)) {
-    return false;
-  }
-  if (result.status !== 200) {
-    throw new Error(`${path} returned HTTP ${result.status}`);
-  }
-  return true;
+  return items.find((item) => item.metadata?.name === name)?.id;
 };
 
 /** Whether the recorded External IP still exists, by its id. */
@@ -679,72 +563,6 @@ export const missingRowVerdict = (
   currentId: string | undefined,
 ): 'absent' | 'invisible' => (expectedId && currentId === expectedId ? 'invisible' : 'absent');
 
-const withDeleteGuard = async (
-  page: Page,
-  routePattern: RegExp,
-  expectedId: string | undefined,
-  action: () => Promise<void>,
-): Promise<string | undefined> => {
-  if (!expectedId) {
-    await action();
-    return undefined;
-  }
-  let blocked: string | undefined;
-  await page.route(routePattern, async (route) => {
-    let sentId: string | undefined;
-    try {
-      sentId = (JSON.parse(route.request().postData() ?? '{}') as { id?: string }).id;
-    } catch {
-      sentId = undefined;
-    }
-    if (sentId !== expectedId) {
-      blocked = `Delete request targeted ${sentId ?? 'no id'}, expected ${expectedId}; the request was blocked.`;
-      await route.abort();
-      return;
-    }
-    await route.continue();
-  });
-  try {
-    await action();
-  } finally {
-    await page.unroute(routePattern);
-  }
-  return blocked;
-};
-
-/**
- * Click the wizard submit and return the Create response, observing both
- * operations from the start. Playwright cannot cancel `waitForResponse`, so a
- * click failure races the pending outcome for a short fixed window and surfaces
- * the click error; the pending wait stays handled and cannot fail the run.
- */
-export const submitAndReadResponse = async <T>(
-  click: () => Promise<void>,
-  responseOutcome: Promise<{ response: T } | { error: unknown }>,
-  noResponseMessage: string,
-  clickFailureWindowMs = 1_000,
-): Promise<T> => {
-  let clickError: unknown;
-  try {
-    await click();
-  } catch (error) {
-    clickError = error;
-  }
-  if (clickError) {
-    await Promise.race([
-      responseOutcome,
-      new Promise((resolve) => setTimeout(resolve, clickFailureWindowMs)),
-    ]);
-    throw clickError instanceof Error ? clickError : new Error('The create submit click failed.');
-  }
-
-  const outcome = await responseOutcome;
-  if ('error' in outcome) {
-    throw new Error(noResponseMessage);
-  }
-  return outcome.response;
-};
-
 /** Delete an External IP from its list row and wait for the row to disappear. */
 export const deleteExternalIpIfPresent = async (
   page: Page,
@@ -825,7 +643,7 @@ export const deleteExternalIpIfPresent = async (
 
 /** Wait until the pool list settles on rows or an empty state. */
 export const waitForExternalIpPoolList = async (page: Page): Promise<void> => {
-  await selectListView(page, 'list-view');
+  await selectListView(page);
   await expect
     .poll(
       async () => {

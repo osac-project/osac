@@ -148,7 +148,9 @@ def test_malformed_release_is_a_configuration_error() -> None:
     with pytest.raises(ConfigError) as raised:
         installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret("bm90IGpzb24=")))
 
-    assert "1 deployed release payload(s) could not be decoded" in str(raised.value)
+    message = str(raised.value)
+    assert "1 deployed release payload could not be decoded" in message
+    assert "sh.helm.release.v1.osac.v1" in message
 
 
 def test_truncated_release_payload_is_a_configuration_error() -> None:

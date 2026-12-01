@@ -149,6 +149,16 @@ def test_malformed_release_is_a_configuration_error() -> None:
     assert "cannot decode the deployed Helm release" in str(raised.value)
 
 
+def test_truncated_release_payload_is_a_configuration_error() -> None:
+    document = {"name": "osac", "chart": {"metadata": {"name": "osac", "version": "0.0.1"}}}
+    compressed = gzip.compress(json.dumps(document).encode())
+    encoded = base64.b64encode(compressed[: len(compressed) // 2]).decode()
+    secret = {"metadata": {"name": "sh.helm.release.v1.osac.v1"}, "data": {"release": encoded}}
+
+    with pytest.raises(ConfigError, match="cannot decode the deployed Helm release"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(secret))
+
+
 def test_release_that_is_not_a_mapping_is_a_configuration_error() -> None:
     encoded = base64.b64encode(gzip.compress(b"[1, 2]")).decode()
     secret = {"metadata": {"name": "sh.helm.release.v1.osac.v1"}, "data": {"release": encoded}}

@@ -1,0 +1,99 @@
+---
+name: Prepare osac-infra chart dependencies
+description: Restore and validate the pinned osac-infra chart archives, or build them with Helm.
+
+runs:
+  using: composite
+  steps:
+    - name: List declared dependencies
+      id: chart
+      shell: bash
+      run: |
+        chart=osac-installer/charts/osac-infra
+        dependencies=$(yq -r '.dependencies[] | [.name, .version] | @tsv' "$chart/Chart.yaml")
+        if [[ -z "$dependencies" ]]; then
+          exit 0
+        fi
+        {
+          printf 'dependencies<<EOF\n%s\nEOF\n' "$dependencies"
+          echo 'archives<<EOF'
+          while IFS=$'\t' read -r name version; do
+            if [[ ! "$name" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]]; then
+              echo '::error::Expected an osac-infra chart name and an exact version' >&2
+              exit 1
+            fi
+            printf '%s/charts/%s-%s.tgz\n' "$chart" "$name" "$version"
+          done <<< "$dependencies"
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore chart archives
+      id: cache
+      if: steps.chart.outputs.archives != ''
+      continue-on-error: true
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
+      with:
+        path: ${{ steps.chart.outputs.archives }}
+        key: osac-infra-${{ hashFiles('osac-installer/charts/osac-infra/Chart.yaml') }}
+
+    - name: Verify or fetch chart archives
+      id: prepare
+      if: steps.chart.outputs.archives != ''
+      shell: bash
+      env:
+        CHART_DEPENDENCIES: ${{ steps.chart.outputs.dependencies }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        chart=osac-installer/charts/osac-infra
+        shopt -s nullglob dotglob
+        mapfile -t dependencies <<< "$CHART_DEPENDENCIES"
+
+        verify_archives() {
+          local name version archive metadata
+          local -a archives=("$chart/charts/"*.tgz)
+          [[ "${#archives[@]}" -eq "${#dependencies[@]}" ]] || return 1
+          while IFS=$'\t' read -r name version; do
+            archive="$chart/charts/$name-$version.tgz"
+            [[ -f "$archive" && ! -L "$archive" ]] || return 1
+            gzip -t -- "$archive" || return 1
+            metadata=$(helm show chart "$archive" | yq -r '[.name, .version] | @tsv') || return 1
+            [[ "$metadata" == "$name"$'\t'"$version" ]] || return 1
+          done <<< "$CHART_DEPENDENCIES"
+        }
+
+        if ! verify_archives; then
+          for attempt in 1 2 3; do
+            # A failed build can leave archives that Make would otherwise reuse.
+            rm -rf -- "$chart/charts/"*.tgz
+            status=0
+            make -C osac-installer helm-infra-deps || status=$?
+            if (( status == 0 )); then
+              break
+            fi
+            echo "::warning::osac-infra dependency fetch attempt $attempt/3 failed (exit $status)"
+            if (( attempt == 3 )); then
+              exit "$status"
+            fi
+            sleep 2
+          done
+          if ! verify_archives; then
+            echo '::error::Helm did not produce the declared osac-infra chart archives' >&2
+            exit 1
+          fi
+        fi
+
+        # A caller can check out a different commit from the triggering revision.
+        if [[ -n "$DEFAULT_BRANCH" && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" &&
+              "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
+          echo 'default-checkout=true' >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save verified chart archives
+      if: >-
+        steps.prepare.outputs.default-checkout == 'true' && steps.cache.outputs.cache-hit != 'true' &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      continue-on-error: true
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5
+      with:
+        path: ${{ steps.chart.outputs.archives }}
+        key: osac-infra-${{ hashFiles('osac-installer/charts/osac-infra/Chart.yaml') }}

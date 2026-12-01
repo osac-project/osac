@@ -162,10 +162,11 @@ jobs:
     - name: Set up chart-testing
       uses: helm/chart-testing-action@6ec842c01de15ebb84c8627d2744a0c2f2755c9f  # v2.8.0
 
+    - uses: ./.github/actions/prepare-infra-charts
+
     - name: Build chart dependencies
       working-directory: osac-installer
       run: |
-        make helm-infra-deps
         make helm-devstack-deps
         helm dependency build charts/osac/
 
@@ -225,7 +226,8 @@ jobs:
 
     - name: Run chart-testing lint
       working-directory: osac-installer
-      run: ct lint --all --config ct.yaml
+      # All chart dependencies are prepared above. Keep ct from fetching them again.
+      run: ct lint --all --config ct.yaml --skip-helm-dependencies --chart-repos=''
 
     - name: Template with CI values
       working-directory: osac-installer

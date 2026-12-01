@@ -193,6 +193,9 @@ jobs:
         uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
         with:
           install_only: true
+      # Flake campaigns can check out commits that predate the local action.
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'it-caas' && hashFiles('.github/actions/prepare-infra-charts/action.yml') != ''
       - name: Prepare CaaS integration environment
         if: inputs.kind == 'it-caas'
         env:
@@ -270,6 +273,8 @@ jobs:
       - name: Install Helm
         if: inputs.kind == 'it-fulfillment-service'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'it-fulfillment-service' && hashFiles('.github/actions/prepare-infra-charts/action.yml') != ''
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-fulfillment-service'
         env:
@@ -355,6 +360,9 @@ jobs:
         if: inputs.kind == 'it-osac-operator'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
 
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'it-osac-operator' && hashFiles('.github/actions/prepare-infra-charts/action.yml') != ''
+
       - name: Install ginkgo
         if: inputs.kind == 'it-osac-operator'
         env:
@@ -436,6 +444,9 @@ jobs:
       - name: Install Helm
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && hashFiles('.github/actions/prepare-infra-charts/action.yml') != ''
 
       - name: Install ginkgo
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -592,6 +603,9 @@ jobs:
         uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
         with:
           install_only: true
+
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'it-osac-installer' && hashFiles('.github/actions/prepare-infra-charts/action.yml') != ''
 
       - name: Lint charts
         if: inputs.kind == 'it-osac-installer'
@@ -775,12 +789,12 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make kind-runtime-test
+      - uses: ./.github/actions/prepare-infra-charts
+        if: inputs.kind == 'helm-unit'
       - name: Build chart dependencies
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
-        run: |
-          make helm-infra-deps
-          helm dependency build charts/osac/
+        run: helm dependency build charts/osac/
       - name: Test metering reader rendering
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
@@ -810,12 +824,12 @@ jobs:
           version: v0.31.0
           kubectl_version: v1.35.0
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
+      - uses: ./.github/actions/prepare-infra-charts
+        if: startsWith(inputs.kind, 'it-osac-installer-preflight')
       - name: Build chart dependencies
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         working-directory: osac-installer
-        run: |
-          make helm-infra-deps
-          helm dependency build charts/osac/
+        run: helm dependency build charts/osac/
       - name: Test the install preflight
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         working-directory: osac-installer

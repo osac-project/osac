@@ -227,8 +227,13 @@ GATEWAY_CLASS_NAME ?= openshift-default
 # (the bridge only runs for INGRESS_DRIVER=gatewayapi). The Gateway identity
 # is set together with a gatewayapi selection, from these variables only.
 INGRESS_DRIVER_HELM_ARGS := --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
-ifneq ($(filter $(INGRESS_DRIVER),envoy gatewayapi),$(INGRESS_DRIVER))
+# Exact comparison, not filter: filter of an empty value returns an empty
+# string that compares equal to it, and a multiword value matches both
+# words, so both slipped through to --set service.ingress.driver=.
+ifneq ($(INGRESS_DRIVER),envoy)
+ifneq ($(INGRESS_DRIVER),gatewayapi)
 $(error INGRESS_DRIVER must be envoy or gatewayapi)
+endif
 endif
 # findstring, not filter: an override can hide inside a comma-joined
 # --set value, where make word-splitting never sees it as a word.
@@ -243,6 +248,17 @@ endif
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+# The same setting can arrive through the instance values files (or -f
+# overlays in INSTANCE_VALUES_EXTRA), which the findstring above never
+# sees. Grep every values file for a non-empty gatewayAddress key: the
+# chart's static slices and the installer bridge use identical slice
+# names, so a release that later clears the value makes Helm delete the
+# slices the bridge applied. An empty value ("") stays allowed.
+GATEWAYADDR_VALUES_FILES := $(INSTANCE_VALUES) $(filter-out -f,$(INSTANCE_VALUES_EXTRA))
+GATEWAYADDR_VALUES_HIT := $(shell grep -lE '^[[:space:]]*gatewayAddress:[[:space:]]*[^[:space:]#"'\'']' $(GATEWAYADDR_VALUES_FILES) 2>/dev/null)
+ifneq (,$(GATEWAYADDR_VALUES_HIT))
+$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
 endif
 ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
@@ -1087,6 +1103,15 @@ endif
 	fi; \
 	if [ -n "$${bridge_pid}" ]; then \
 		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
+	fi; \
+	# A release change can remove the chart-managed -gateway slices (same \
+	# names the bridge uses) after the bridge applied its own; nothing else \
+	# reconciles them. Re-run the bridge once after a successful helm so the \
+	# slices exist and carry the current gateway addresses. Short timeout: \
+	# the gateway is known ready at this point. \
+	if [ "$$rc" -eq 0 ] && [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" 300 \
+		|| { echo "ERROR: the post-helm bridge refresh failed; the bridge EndpointSlices may be missing" >&2; rc=1; }; \
 	fi; \
 	exit $$rc
 .PHONY: uninstall-osac

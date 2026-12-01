@@ -181,13 +181,13 @@ func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuil
 	return b
 }
 
-// SetSystemProjectProvisionerIssuer enables the reserved Project create grant for a trusted issuer.
+// SetSystemProjectProvisionerIssuer configures the issuer for the reserved Project create grant.
 func (b *EvaluatorBuilder) SetSystemProjectProvisionerIssuer(value string) *EvaluatorBuilder {
 	b.systemProjectProvisionerIssuer = value
 	return b
 }
 
-// ResolveSystemProjectProvisionerIssuer requires an unambiguous trusted issuer when provisioning is enabled.
+// ResolveSystemProjectProvisionerIssuer requires an unambiguous trusted issuer for the provisioner client.
 func ResolveSystemProjectProvisionerIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
 	issuer, err := resolveGrantIssuer(trustedIssuers, configuredIssuer, "system Project provisioner")
 	if err == nil && issuer == "" {

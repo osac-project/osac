@@ -470,9 +470,9 @@ def create_secrets(config: RefreshConfig) -> None:
     print("  Creating secrets...")
     realm = json.loads((REPO_ROOT / config.realm_json).read_text())
 
-    fc_client = next((c for c in realm["clients"] if c.get("serviceAccountsEnabled")), None)
+    fc_client = next((c for c in realm["clients"] if c.get("clientId") == "osac-controller"), None)
     if not fc_client:
-        raise RuntimeError("No client with serviceAccountsEnabled in realm.json")
+        raise RuntimeError("No osac-controller client in realm.json")
     fc_id: str = fc_client["clientId"]
 
     # realm.json ships with an __OSAC_CONTROLLER_CLIENT_SECRET__-style placeholder;
@@ -487,6 +487,16 @@ def create_secrets(config: RefreshConfig) -> None:
     oc_apply_secret("fulfillment-controller-credentials", config.namespace,
                     f"--from-literal=client-id={fc_id}",
                     f"--from-literal=client-secret={fc_secret}")
+
+    provisioner_id = "osac-tenant-project-provisioner"
+    provisioner_result = oc("get", "secret", "keycloak-client-secrets", "-n", config.keycloak_ns,
+                            "-o", f"jsonpath={{.data.{provisioner_id}}}", capture=True)
+    provisioner_secret = base64.b64decode(provisioner_result.stdout.strip()).decode()
+    if not provisioner_secret:
+        raise RuntimeError(f"No key '{provisioner_id}' in keycloak-client-secrets -n {config.keycloak_ns}")
+
+    oc_apply_secret("osac-tenant-project-provisioner", config.namespace,
+                    f"--from-literal=client-secret={provisioner_secret}")
 
     license_path = Path(config.values_dir) / "license.zip"
     if not license_path.exists():

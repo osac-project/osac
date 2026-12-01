@@ -572,6 +572,12 @@ var _ = Describe("Storage Controller", func() {
 			Expect(condition.Message).To(ContainSubstring("Storage preparation readiness by backend"))
 			Expect(tenant.Status.StorageBackends).To(ConsistOf(HaveField("Message", ContainSubstring("is missing or invalid"))))
 
+			Eventually(func(g Gomega) {
+				cachedTenant := &v1alpha1.Tenant{}
+				g.Expect(indexedClient.Get(ctx, nn, cachedTenant)).To(Succeed())
+				g.Expect(cachedTenant.Finalizers).To(ContainElement(storageFinalizer))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
 			secrets.items = []*privatev1.Secret{{
 				Id:       "vast-preparation",
 				Metadata: privatev1.Metadata_builder{Tenant: "system", Name: "vast-nfs-preparation-poll--vast-east"}.Build(),
@@ -3539,6 +3545,19 @@ var _ = Describe("Storage Controller", func() {
 	})
 
 	Context("CaaS: provisioning trigger", func() {
+		deleteClusterOrderForTest := func(co *v1alpha1.ClusterOrder) {
+			current := &v1alpha1.ClusterOrder{}
+			key := client.ObjectKeyFromObject(co)
+			if err := k8sClient.Get(ctx, key, current); err != nil {
+				Expect(client.IgnoreNotFound(err)).To(Succeed())
+				return
+			}
+			if controllerutil.RemoveFinalizer(current, clusterStorageFinalizer) {
+				Expect(k8sClient.Update(ctx, current)).To(Succeed())
+			}
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, current))).To(Succeed())
+		}
+
 		// createReadyClusterOrderFor creates a Ready ClusterOrder owned by the
 		// tenant and waits until the cached client sees it as Ready, because
 		// handleCaaSUpdate lists ClusterOrders through the cache.
@@ -3547,7 +3566,7 @@ var _ = Describe("Storage Controller", func() {
 				osacTenantKey: tenantName,
 			})
 			Expect(k8sClient.Create(ctx, co)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, co) })
+			DeferCleanup(func() { deleteClusterOrderForTest(co) })
 
 			co.Status.Phase = v1alpha1.ClusterOrderPhaseReady
 			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
@@ -3617,13 +3636,17 @@ var _ = Describe("Storage Controller", func() {
 				Data:       map[string][]byte{"kubeconfig": []byte("apiVersion: v1\nclusters: []\n")},
 			}
 			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, secret) })
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, secret))).To(Succeed())
+			})
 
 			hcp := &hypershiftv1beta1.HostedControlPlane{
 				ObjectMeta: metav1.ObjectMeta{Name: hcName, Namespace: hcpNamespace},
 			}
 			Expect(k8sClient.Create(ctx, hcp)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, hcp) })
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, hcp))).To(Succeed())
+			})
 			hcp.Status.KubeConfig = &hypershiftv1beta1.KubeconfigSecretRef{
 				Name: "admin-kubeconfig",
 				Key:  "kubeconfig",

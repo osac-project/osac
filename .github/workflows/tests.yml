@@ -562,7 +562,10 @@ jobs:
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         env:
           CONTAINER_TOOL: docker
-        run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+          BMF_INFRA_VALUES: ${{ inputs.bmf_suite == 'bmf-netbox' && '-f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-infra-values.yaml' || '' }}
+        run: >-
+          make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+          INFRA_VALUES_EXTRA="$BMF_INFRA_VALUES"
 
       - name: Test BMF NetBox Secret lookup
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf'

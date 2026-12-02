@@ -440,16 +440,19 @@ export INSTANCE_VALUES_EXTRA
 # empty value ("") stays allowed.
 #
 # The list is never interpolated into the shell command: scripts/
-# check-gateway-address.sh reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
+# check-gateway-address.py reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
 # from the exported environment, so a file name stays data even when it
-# carries shell metacharacters. A failed check run must fail the install
-# rather than read as "no gatewayAddress anywhere", so the sentinel turns
-# a nonzero script exit into an error too.
+# carries shell metacharacters. The check parses each file with a real
+# YAML parser (uv run --script with a pinned pyyaml), so every valid
+# spelling of the setting counts. A failed check run - including a
+# missing uv - must fail the install rather than read as "no
+# gatewayAddress anywhere", so the sentinel turns a nonzero script exit
+# into an error too.
 ifeq ($(INGRESS_DRIVER),gatewayapi)
 export INSTANCE_VALUES
-GATEWAYADDR_VALUES_RAW := $(shell scripts/check-gateway-address.sh || echo GATEWAYADDR_CHECK_FAILED)
+GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
 ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
-$(error the gatewayAddress values check could not run; inspect scripts/check-gateway-address.sh and the values files manually)
+$(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
 endif
 GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
 ifneq (,$(GATEWAYADDR_VALUES_HIT))

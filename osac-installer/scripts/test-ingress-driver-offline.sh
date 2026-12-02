@@ -211,7 +211,11 @@ run_make() {
   mkdir -p "$logdir"
   local -a runner=(make)
   if [ -n "${RUN_TIMEOUT:-}" ]; then runner=(timeout "$RUN_TIMEOUT" make); fi
-  local path="${RUN_PATH:-$WORK/bin:/usr/bin:/bin}"
+  # The gatewayAddress gate runs uv from the real PATH, which the stub
+  # PATH below would hide; keep uv visible when it is installed.
+  local uvdir=""
+  if command -v uv >/dev/null 2>&1; then uvdir=$(dirname "$(command -v uv)"); fi
+  local path="${RUN_PATH:-$WORK/bin:${uvdir:+$uvdir:}/usr/bin:/bin}"
   # RUN_CWD runs make from a different tree (scenario 14d copies the
   # installer to inject a profile-selected values file).
   (
@@ -661,6 +665,22 @@ if ! ok "$rc" && log_has "$WORK/s14k" "cannot be combined with INGRESS_DRIVER=ga
    && log_has "$WORK/s14k" "gwaddr-anchor-overlay.yaml"; then
   pass "14k anchored flow values-file gatewayAddress rejected"
 else fail "14k anchored flow values-file gatewayAddress rejected (rc=$rc)"; fi
+
+# A value on its own line, under the key, is a set value.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress:\n        "192.0.2.99"\n' > "$WORK/gwaddr-nextline-overlay.yaml"
+rc=$(run_make "$WORK/s14l" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-nextline-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14l" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14l" "gwaddr-nextline-overlay.yaml"; then
+  pass "14l next-line values-file gatewayAddress rejected"
+else fail "14l next-line values-file gatewayAddress rejected (rc=$rc)"; fi
+
+# An explicit tag (alone or with an anchor) before the flow mapping.
+printf 'service:\n  ingress:\n    gatewayapi: &a !!map {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-tag-overlay.yaml"
+rc=$(run_make "$WORK/s14m" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-tag-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14m" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14m" "gwaddr-tag-overlay.yaml"; then
+  pass "14m tagged flow values-file gatewayAddress rejected"
+else fail "14m tagged flow values-file gatewayAddress rejected (rc=$rc)"; fi
 
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"

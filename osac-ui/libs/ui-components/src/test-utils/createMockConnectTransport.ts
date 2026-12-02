@@ -1559,12 +1559,7 @@ export const createMockConnectTransport = (
               id: 'new-tenant-1',
               metadata: req.object?.metadata,
               spec: req.object?.spec,
-              status: {
-                breakGlassCredentials: {
-                  username: 'break-glass-admin',
-                  password: 'temp-password-123',
-                },
-              },
+              status: {},
             },
           };
         },

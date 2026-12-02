@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/service_account_type.proto.
  */
 export const file_osac_public_v1_service_account_type: GenFile = /*@__PURE__*/
-  fileDesc("Cilvc2FjL3B1YmxpYy92MS9zZXJ2aWNlX2FjY291bnRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEiogIKDlNlcnZpY2VBY2NvdW50EgoKAmlkGAEgASgJEjIKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGFCBrpIA8gBARIwCgRzcGVjGAMgASgLMiIub3NhYy5wdWJsaWMudjEuU2VydmljZUFjY291bnRTcGVjEjQKBnN0YXR1cxgEIAEoCzIkLm9zYWMucHVibGljLnYxLlNlcnZpY2VBY2NvdW50U3RhdHVzOmi6SGUaYwoXc2VydmljZV9hY2NvdW50LnByb2plY3QSK3NlcnZpY2UgYWNjb3VudHMgY2Fubm90IGJlbG9uZyB0byBhIHByb2plY3QaG3RoaXMubWV0YWRhdGEucHJvamVjdCA9PSAnJyIUChJTZXJ2aWNlQWNjb3VudFNwZWMiqQEKFFNlcnZpY2VBY2NvdW50U3RhdHVzEjsKDWNsaWVudF9zZWNyZXQYASABKAsyJC5vc2FjLnB1YmxpYy52MS5TZWNyZXRMb2NhbFJlZmVyZW5jZRIyCgVzdGF0ZRgCIAEoDjIjLm9zYWMucHVibGljLnYxLlNlcnZpY2VBY2NvdW50U3RhdGUSFAoHbWVzc2FnZRgDIAEoCUgAiAEBQgoKCF9tZXNzYWdlKqIBChNTZXJ2aWNlQWNjb3VudFN0YXRlEiUKIVNFUlZJQ0VfQUNDT1VOVF9TVEFURV9VTlNQRUNJRklFRBAAEiEKHVNFUlZJQ0VfQUNDT1VOVF9TVEFURV9QRU5ESU5HEAESHwobU0VSVklDRV9BQ0NPVU5UX1NUQVRFX1JFQURZEAISIAocU0VSVklDRV9BQ0NPVU5UX1NUQVRFX0ZBSUxFRBADYgZwcm90bzM", [file_buf_validate_validate, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type]);
+  fileDesc("Cilvc2FjL3B1YmxpYy92MS9zZXJ2aWNlX2FjY291bnRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEiogIKDlNlcnZpY2VBY2NvdW50EgoKAmlkGAEgASgJEjIKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGFCBrpIA8gBARIwCgRzcGVjGAMgASgLMiIub3NhYy5wdWJsaWMudjEuU2VydmljZUFjY291bnRTcGVjEjQKBnN0YXR1cxgEIAEoCzIkLm9zYWMucHVibGljLnYxLlNlcnZpY2VBY2NvdW50U3RhdHVzOmi6SGUaYwoXc2VydmljZV9hY2NvdW50LnByb2plY3QSK3NlcnZpY2UgYWNjb3VudHMgY2Fubm90IGJlbG9uZyB0byBhIHByb2plY3QaG3RoaXMubWV0YWRhdGEucHJvamVjdCA9PSAnJyJUChdTZXJ2aWNlQWNjb3VudFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGdGVuYW50GAQgASgJIhQKElNlcnZpY2VBY2NvdW50U3BlYyKpAQoUU2VydmljZUFjY291bnRTdGF0dXMSOwoNY2xpZW50X3NlY3JldBgBIAEoCzIkLm9zYWMucHVibGljLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlEjIKBXN0YXRlGAIgASgOMiMub3NhYy5wdWJsaWMudjEuU2VydmljZUFjY291bnRTdGF0ZRIUCgdtZXNzYWdlGAMgASgJSACIAQFCCgoIX21lc3NhZ2UqogEKE1NlcnZpY2VBY2NvdW50U3RhdGUSJQohU0VSVklDRV9BQ0NPVU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASIQodU0VSVklDRV9BQ0NPVU5UX1NUQVRFX1BFTkRJTkcQARIfChtTRVJWSUNFX0FDQ09VTlRfU1RBVEVfUkVBRFkQAhIgChxTRVJWSUNFX0FDQ09VTlRfU1RBVEVfRkFJTEVEEANiBnByb3RvMw", [file_buf_validate_validate, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type]);
 
 /**
  * A tenant-owned machine identity. Its client credential is stored in a separate Secret resource.
@@ -73,6 +73,44 @@ export const ServiceAccountSchema: GenMessage<ServiceAccount> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_service_account_type, 0);
 
 /**
+ * Reference to a ServiceAccount resource.
+ *
+ * @generated from message osac.public.v1.ServiceAccountReference
+ */
+export type ServiceAccountReference = Message<"osac.public.v1.ServiceAccountReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * Service accounts currently live only in the default (empty) project.
+   *
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * Tenant where the referenced object lives.
+   *
+   * @generated from field: string tenant = 4;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ServiceAccountReference.
+ * Use `create(ServiceAccountReferenceSchema)` to create a new message.
+ */
+export const ServiceAccountReferenceSchema: GenMessage<ServiceAccountReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_service_account_type, 1);
+
+/**
  * ServiceAccountSpec is empty. Access is assigned through RoleBindings.
  *
  * @generated from message osac.public.v1.ServiceAccountSpec
@@ -85,7 +123,7 @@ export type ServiceAccountSpec = Message<"osac.public.v1.ServiceAccountSpec"> & 
  * Use `create(ServiceAccountSpecSchema)` to create a new message.
  */
 export const ServiceAccountSpecSchema: GenMessage<ServiceAccountSpec> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_service_account_type, 1);
+  messageDesc(file_osac_public_v1_service_account_type, 2);
 
 /**
  * Server-controlled service-account identity. Credential bytes are stored in a separate Secret.
@@ -121,7 +159,7 @@ export type ServiceAccountStatus = Message<"osac.public.v1.ServiceAccountStatus"
  * Use `create(ServiceAccountStatusSchema)` to create a new message.
  */
 export const ServiceAccountStatusSchema: GenMessage<ServiceAccountStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_service_account_type, 2);
+  messageDesc(file_osac_public_v1_service_account_type, 3);
 
 /**
  * Current lifecycle state of a service account.

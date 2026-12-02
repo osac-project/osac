@@ -1316,6 +1316,7 @@
   "Volumes": "Volumes",
   "Windows": "Windows",
   "Windows only": "Windows only",
+  "Windows user data": "Windows user data",
   "Windows-based guest operating systems": "Windows-based guest operating systems",
   "Workloads may be unavailable while the single worker node upgrades.": "Workloads may be unavailable while the single worker node upgrades.",
   "Workloads that use the group get these rules. You can change them later with Edit rules.": "Workloads that use the group get these rules. You can change them later with Edit rules.",

@@ -23,11 +23,18 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
   and related RPCs by routing to vendor node plugins based on the `osac.backend`
   and `osac.protocol` keys in the volume context set at creation time. Each
   volume's route is kept under `--node-state-dir`, so unstage and unpublish
-  still reach the vendor after the node plugin restarts.
+  still reach the vendor after the node plugin restarts. Routes are recovered
+  only for volumes whose route this driver version saved. A volume staged by an
+  earlier version has no saved route, and its unpublish and unstage are no-ops
+  for the vendor, so drain such volumes before upgrading.
 
-Vendor socket and controller maps are keyed `<backend>/<protocol>` (for example
-`vast/nfs`), with a bare `<backend>` key serving every protocol that has no
-protocol-specific entry.
+Node routing through `--vendor-sockets` uses `<backend>/<protocol>` keys (for
+example `vast/nfs`), with a bare `<backend>` key serving every protocol that has
+no protocol-specific entry. The controller plugin routes `--vendor-controllers`
+by `osac.backend` alone, so that map takes bare `<backend>` keys only.
+
+A vendor socket or controller mapping must stay unchanged and available while
+volumes routed to it are active, until they drain.
 
 ## Build
 
@@ -52,8 +59,8 @@ make image-push   # Push container image
 | `--fulfillment-issuer-url` | (empty) | Keycloak issuer URL for `client_credentials` token exchange |
 | `--fulfillment-ca-file` | (empty) | PEM CA bundle for verified fulfillment-service and OAuth TLS connections |
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
-| `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs; keys may be `backend/protocol` |
-| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach; keys may be `backend/protocol`, and `none` makes attach a no-op |
+| `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs for node routing; keys may be `backend/protocol` |
+| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach, keyed by backend only; `none` makes attach a no-op |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 
@@ -101,11 +108,11 @@ Check the pod's events (`kubectl describe pod`) for the mount error.
   the VAST VIP on the NFS port. Check the tenant network's routing to the VIP
   pool, and that DNS resolves the pool FQDN. When the volume uses a random FQDN
   prefix, DNS must resolve the wildcard `*.<fqdn>`.
-- A vendor `target is busy` error from an older driver version has the same
-  cause. The vendor's mount timed out and it could not remove the placeholder
-  tmpfs it mounted first. On the worker node, look for a leftover tmpfs at the
-  pod's volume path (`findmnt -t tmpfs | grep <pod-uid>`) and fix the network
-  or DNS issue above.
+- A vendor `target is busy` error is a possible symptom of a failed VIP mount
+  from an older driver version, not proof of a VIP failure. The vendor's mount
+  may have timed out and left the placeholder tmpfs it mounted first. On the
+  worker node, check the target mount first (`findmnt -t tmpfs | grep
+  <pod-uid>`), then check VIP routing and DNS as above.
 
 ## License
 

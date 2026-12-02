@@ -8,15 +8,11 @@ import (
 )
 
 // vendorRoute returns the vendor endpoint for a backend and protocol from m,
-// a map of vendor sockets or vendor controllers.
+// the vendor socket map used for node routing.
 //
 // Keys are "<backend>/<protocol>" with a lowercase protocol, or a bare
 // "<backend>" that serves every protocol. The protocol-specific key wins;
 // the bare key is the fallback for any protocol, including an empty one.
-//
-// Because of that fallback, a provider whose NFS needs no attach but whose
-// block does must set "<provider>/nfs=none" explicitly. Otherwise NFS
-// requests fall through to the bare "<provider>" endpoint.
 //
 // An empty backend returns InvalidArgument. A miss on both keys returns
 // NotFound naming both.

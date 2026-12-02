@@ -145,6 +145,9 @@ ServiceAccount of an in-cluster job - needs `get` and `list` on `secrets` in
 `target.namespace`. Nothing else in the suite requires that permission. A
 `forbidden` error names this requirement in the diagnostic.
 
+Only Helm's Secret driver is read. An install made with `HELM_DRIVER=configmap`
+has no release Secret, so the check reports no deployed release.
+
 The image build stamps the label:
 
 ```sh
@@ -291,8 +294,8 @@ run includes them. They are not shipped in the suite image.
 The report has these top-level keys:
 
 ```text
-osacRelease, suiteImageDigest, selectors, profiles, tests, checks,
-leftovers, complete, result
+osacRelease, suiteImageDigest, releaseCheckSkipped, selectors, profiles,
+tests, checks, leftovers, complete, result
 ```
 
 `selectors`, `profiles` and `tests` describe the run's selection, not the whole

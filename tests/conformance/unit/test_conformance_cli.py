@@ -285,3 +285,20 @@ def test_skip_release_check_reaches_the_run_command(
 
     assert dispatched == ["run"]
     assert "release check skipped" in capsys.readouterr().err
+
+
+def test_skip_release_check_is_recorded_in_the_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _tree, results = _runtime(tmp_path)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("verify_releases must not be called when the check is skipped")
+
+    monkeypatch.setattr(cli, "verify_releases", fail)
+
+    assert main(["run", "--skip-release-check"], runtime=runtime) == 1
+
+    data = yaml.safe_load((results / "conformance-report.yaml").read_text())
+    assert data["releaseCheckSkipped"] is True
+    assert "release check skipped" in capsys.readouterr().err

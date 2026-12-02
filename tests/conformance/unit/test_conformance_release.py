@@ -205,10 +205,9 @@ def test_every_mismatch_is_reported() -> None:
         verify_releases(_config("0.0.3"), "0.0.2", run_command=_kubectl(_release_secret(version="0.0.1")))
 
     checks = raised.value.checks
-    assert len(checks) == 3
-    assert any("0.0.1" in check for check in checks)
-    assert any("0.0.2" in check for check in checks)
-    assert checks[-1].startswith(f"re-run with {SKIP_RELEASE_CHECK_FLAG}")
+    assert any("does not match the OSAC release installed" in check and "'0.0.1'" in check for check in checks)
+    assert any("does not match the suite image release" in check and "'0.0.2'" in check for check in checks)
+    assert any(check.startswith(f"re-run with {SKIP_RELEASE_CHECK_FLAG}") for check in checks)
 
 
 def test_unknown_suite_image_release_is_a_configuration_error() -> None:

@@ -59,7 +59,10 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
             noun = "payload" if len(undecodable) == 1 else "payloads"
             detail = f"; {len(undecodable)} deployed release {noun} could not be decoded ({undecodable[0]})"
         raise ConfigError(
-            [f"no deployed Helm release for chart {UMBRELLA_CHART_NAME!r} found in namespace {namespace!r}{detail}"]
+            [
+                f"no deployed Helm release (Secret driver) for chart {UMBRELLA_CHART_NAME!r} "
+                f"found in namespace {namespace!r}{detail}"
+            ]
         )
     if len(releases) > 1:
         listed = ", ".join(f"helm release {name!r} (version {version!r})" for version, name in releases)

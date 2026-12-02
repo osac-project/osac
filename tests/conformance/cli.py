@@ -22,7 +22,7 @@ from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
 from tests.conformance.redact import Redactor
-from tests.conformance.release import verify_releases
+from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, verify_releases
 from tests.conformance.report import write_junit, write_report
 from tests.conformance.selection import assign_profiles, compute_plan, plan_from_names
 from tests.conformance.testtree import PytestTestTree, TestTree
@@ -42,6 +42,7 @@ class Runtime:
     output: OutputSink
     suite_image_digest: str = ""
     suite_image_release: str = ""
+    release_check_skipped: bool = False
 
 
 class _Parser(argparse.ArgumentParser):
@@ -58,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     # Omit the flag to discover the Podman or Docker unix socket.
     parent.add_argument("--runtime-socket", default=None)
     parent.add_argument(
-        "--skip-release-check",
+        SKIP_RELEASE_CHECK_FLAG,
         action="store_true",
         help=(
             "run even when osacRelease, the installed OSAC release, and the suite image "
@@ -164,7 +165,6 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
     config = load_config(Path(args.config).resolve())
     expand_profiles(config.profiles, catalog)
     results = Path(args.results)
-    _check_results(results)
     redactor = redactor_for_config(config)
     socket_path = Path(args.runtime_socket) if args.runtime_socket is not None else None
     return Runtime(
@@ -278,6 +278,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
         (),
         osac_release=runtime.config.osac_release,
         suite_image_digest=runtime.suite_image_digest,
+        release_check_skipped=runtime.release_check_skipped,
     )
     write_report(report, runtime.results, runtime.redactor)
     write_junit(report, runtime.results, runtime.redactor)
@@ -299,6 +300,7 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
     active: Runtime | None = None
     try:
         active = runtime or _build_runtime(args)
+        active.release_check_skipped = args.skip_release_check
         if args.skip_release_check:
             print(
                 "osac-conformance: warning: release check skipped; osacRelease, the installed "
@@ -308,6 +310,7 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
             )
         else:
             verify_releases(active.config, active.suite_image_release)
+        _check_results(active.results)
         if args.command == "list":
             return _run_list(active)
         return _run_plan(active, plan_path=Path(args.plan) if args.plan else None, keep=args.keep)

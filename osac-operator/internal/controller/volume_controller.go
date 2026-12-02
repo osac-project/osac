@@ -75,6 +75,10 @@ type VendorProvisioner interface {
 	DeleteVolume(ctx context.Context, req VendorDeleteVolumeRequest) error
 }
 
+type vendorRouteValidator interface {
+	ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error
+}
+
 // VendorCreateVolumeRequest carries the provider-neutral parameters needed to
 // provision a volume. Provider and Protocol are resolved by the
 // fulfillment-service before the Volume CR is created; the operator passes
@@ -389,6 +393,16 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 
 		apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
+		if routeValidator, ok := provisioner.(vendorRouteValidator); ok {
+			if routeErr := routeValidator.ValidateRoute(provider, vol.Status.Protocol); routeErr != nil {
+				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+				if !vastNFSCreateMayHaveReachedVendor(vol) {
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						"VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry.")
+				}
+				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+			}
+		}
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
 			// Checkpoint intent in the existing VendorProvisioned condition before
 			// the CSI request. No new Volume status field is needed to make an
@@ -647,8 +661,8 @@ func vastNFSCreateOutcomeIsUnresolved(vol *v1alpha1.Volume) bool {
 	condition := apimeta.FindStatusCondition(
 		vol.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned),
 	)
-	return condition != nil && (condition.Reason == "CreateStarted" ||
-		condition.Reason == vastNFSReasonCreateOutcomeUnknown || condition.Reason == vastNFSReasonCleanupBlocked)
+	return condition != nil && (condition.Reason == vastNFSReasonCreateOutcomeUnknown ||
+		condition.Reason == vastNFSReasonCleanupBlocked)
 }
 
 func vastNFSCreateOutcomeUncertain(err error) bool {

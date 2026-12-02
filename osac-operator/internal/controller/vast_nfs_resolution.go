@@ -51,8 +51,8 @@ type tenantVASTNFSPreparationResolution struct {
 }
 
 // resolveTenantVASTNFSPreparations resolves VAST NFS preparation once per
-// backend during tenant reconciliation. NFS uses this tenant-scoped bundle
-// whether or not the backend also has legacy credentials for other protocols.
+// endpoint-only backend during tenant reconciliation. Backends with their own
+// credentials retain the existing shared-connection path.
 func resolveTenantVASTNFSPreparations(
 	ctx context.Context,
 	tenantName string,
@@ -120,7 +120,13 @@ func resolveTenantVASTNFSPreparations(
 func isOSACManagedVASTNFSBackend(backend *privatev1.StorageBackend) bool {
 	return backend != nil &&
 		backend.GetSpec().GetProvider() == storageProviderVAST &&
-		!backend.GetSpec().GetCspManaged()
+		!backend.GetSpec().GetCspManaged() &&
+		!hasBackendCredentialSource(backend.GetSpec().GetCredentials())
+}
+
+func hasBackendCredentialSource(credentials *privatev1.StorageBackendCredentials) bool {
+	return credentials != nil && (credentials.GetUsername() != "" ||
+		credentials.GetPassword() != "" || credentials.GetPasswordSecret() != nil)
 }
 
 // resolveVASTNFSVolumeConfig selects the tier's current backend and resolves

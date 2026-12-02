@@ -1281,7 +1281,8 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 			// without attempting cleanup (OSAC-4340).
 			log.Info("no cluster storage provider configured, skipping CaaS cluster-side cleanup",
 				"clusterOrder", co.Name, "tenant", tenantName)
-		} else if len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 {
+		} else if len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 &&
+			!canDeprovisionConnectionlessVASTNFS(ctx) {
 			// Backend connections are unavailable (fulfillment service down,
 			// tier resolution failed, or clients not configured). The AAP
 			// deprovisioning job would receive no credentials and fail, and
@@ -1323,6 +1324,22 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 	}
 
 	return ctrl.Result{}, nil
+}
+
+func canDeprovisionConnectionlessVASTNFS(ctx context.Context) bool {
+	if !tierResolutionCompleteFromContext(ctx) {
+		return false
+	}
+	tiers := provisioning.StorageTierDefinitionsFromContext(ctx)
+	if len(tiers) == 0 {
+		return false
+	}
+	for _, tier := range tiers {
+		if tier.Provider != storageProviderVAST || tier.Protocol != storageProtocolNFS {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *StorageReconciler) removeTenantClusterStorageEntry(tenant *v1alpha1.Tenant, clusterName string) {

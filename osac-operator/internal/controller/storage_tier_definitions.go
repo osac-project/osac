@@ -42,6 +42,17 @@ import (
 // so a single unpaginated call is used instead of looping on offset/total.
 const tierListLimit = 1000
 
+type tierResolutionCompleteContextKey struct{}
+
+func withTierResolutionComplete(ctx context.Context, complete bool) context.Context {
+	return context.WithValue(ctx, tierResolutionCompleteContextKey{}, complete)
+}
+
+func tierResolutionCompleteFromContext(ctx context.Context) bool {
+	complete, _ := ctx.Value(tierResolutionCompleteContextKey{}).(bool)
+	return complete
+}
+
 // resolveTierDefinitions lists tier definitions from the Tier API and resolves each
 // tier's serving provider from its first backend association (multi-backend tiers
 // are not yet supported — first association wins). Backend lookups are deduplicated
@@ -95,6 +106,7 @@ func resolveTierDefinitionsWithStatus(
 		found              bool
 		endpoint           string
 		credentials        *privatev1.StorageBackendCredentials
+		hasCredentials     bool
 		credentialResolved bool
 		credentialReady    bool
 	}
@@ -134,11 +146,12 @@ func resolveTierDefinitionsWithStatus(
 			}
 			spec := getResp.GetObject().GetSpec()
 			resolution = backendResolution{
-				provider:    spec.GetProvider(),
-				cspManaged:  spec.GetCspManaged(),
-				found:       true,
-				endpoint:    spec.GetEndpoint(),
-				credentials: spec.GetCredentials(),
+				provider:       spec.GetProvider(),
+				cspManaged:     spec.GetCspManaged(),
+				found:          true,
+				endpoint:       spec.GetEndpoint(),
+				credentials:    spec.GetCredentials(),
+				hasCredentials: hasBackendCredentialSource(spec.GetCredentials()),
 			}
 			backendCache[backendID] = resolution
 		}
@@ -147,12 +160,11 @@ func resolveTierDefinitionsWithStatus(
 			continue
 		}
 
-		// VAST NFS uses the tenant-scoped preparation bundle for its runtime
-		// connection. A missing legacy backend-wide password must not suppress
-		// that NFS tier, though it still blocks other OSAC-managed tiers on the
-		// same backend that need the legacy connection.
+		// Endpoint-only VAST NFS uses the tenant-scoped preparation bundle for
+		// its runtime connection. Credentialed VAST backends retain the existing
+		// shared backend connection, including for NFS tiers.
 		needsBackendConnection := !resolution.cspManaged &&
-			(resolution.provider != storageProviderVAST || protocol != "nfs")
+			(resolution.provider != storageProviderVAST || protocol != "nfs" || resolution.hasCredentials)
 		if needsBackendConnection && !resolution.credentialResolved {
 			password, perr := resolveBackendPassword(ctx, secretsClient, resolution.credentials)
 			resolution.credentialResolved = true
@@ -288,6 +300,8 @@ func resolveAndPartitionTierContext(
 
 	ctx = provisioning.WithStorageTierDefinitions(ctx, osacTiers)
 	ctx = provisioning.WithStorageBackendConnections(ctx, backendConnections)
+	ctx = withTierResolutionComplete(ctx,
+		tiersClient != nil && backendsClient != nil && resolutionErr == nil && !skippedTiers)
 	return ctx, osacTiers, cspTiers, skippedTiers, resolutionErr
 }
 

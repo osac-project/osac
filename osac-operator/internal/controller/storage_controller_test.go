@@ -3698,6 +3698,90 @@ var _ = Describe("Storage Controller", func() {
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady))).To(BeTrue())
 		}
 
+		It("should run CaaS cleanup for resolved endpoint-only VAST NFS without backend connections", func() {
+			tenantName := "caas-vast-nfs-cleanup"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-vast-nfs-cleanup-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "nfs-cleanup")
+
+			var gotTiers []provisioning.TierDefinition
+			var gotConnections map[string]provisioning.BackendConnection
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				triggerDeprovisionFunc: func(dctx context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					gotTiers = provisioning.StorageTierDefinitionsFromContext(dctx)
+					gotConnections = provisioning.StorageBackendConnectionsFromContext(dctx)
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "caas-vast-nfs-cleanup",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					tier := newTestStorageTier("gold", "backend-vast")
+					return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{tier}}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return privatev1.StorageBackendsGetResponse_builder{
+						Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
+					}.Build(), nil
+				},
+			}
+
+			resolvedCtx, tiers, _, skipped, err := resolveAndPartitionTierContext(
+				ctx, r.TiersClient, r.BackendsClient, nil, "tenant", tenantName,
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(skipped).To(BeFalse())
+			Expect(tiers).To(ConsistOf(provisioning.TierDefinition{
+				Name: "gold", Protocol: "nfs", Provider: "vast", BackendID: "backend-vast",
+				QosLimits: provisioning.TierQosLimits{
+					MaxReadBandwidthMBs: 100, MaxWriteBandwidthMBs: 100,
+				},
+			}))
+			Expect(provisioning.StorageBackendConnectionsFromContext(resolvedCtx)).To(BeEmpty())
+
+			result, err := r.handleCaaSDelete(resolvedCtx, &v1alpha1.Tenant{
+				ObjectMeta: metav1.ObjectMeta{Name: tenantName},
+			}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(gotTiers).To(HaveLen(1), "the delete job must receive the resolved tier even without backend credentials")
+			Expect(gotConnections).To(BeEmpty())
+		})
+
+		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
+			tenantName := "caas-finalizer-refresh-ready"
+			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")
+			listed := co.DeepCopy()
+			co.SetStatusCondition(
+				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+				metav1.ConditionTrue,
+				"StorageClasses are ready",
+				v1alpha1.TenantReasonFound,
+			)
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+
+			r := newCaaSReconciler(&mockProvisioningProvider{name: "caas-mock"})
+			r.Client = k8sClient
+			r.APIReader = k8sClient
+			process, err := r.ensureCaaSStorageFinalizer(ctx, listed, tenantName, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(process).To(BeFalse(), "a stale listed object must not re-add a finalizer after storage became ready")
+
+			current := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), current)).To(Succeed())
+			Expect(current.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+		})
+
 		isTenant := func(resource client.Object) bool {
 			_, ok := resource.(*v1alpha1.Tenant)
 			return ok

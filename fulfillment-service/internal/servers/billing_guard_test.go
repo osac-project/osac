@@ -29,6 +29,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
@@ -155,12 +156,12 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 		Expect(status.Convert(err).Message()).ToNot(ContainSubstring("transaction"))
 
 		var logs bytes.Buffer
-		resolver, err := newTenantCatalogPricingResolver(slog.New(slog.NewTextHandler(&logs, nil)), fake.Provider())
+		catalogPricer, err := pricing.NewCatalogPricer(pricing.CatalogOptions{})
 		Expect(err).ToNot(HaveOccurred())
-		pricing := resolver.resolve(noTransaction, catalogPricingInput{components: []catalogPricingComponent{
-			{id: "compute_instance.instance_type.small"},
-		}})
-		Expect(pricing).To(BeNil())
+		resolver, err := newTenantCatalogPricingResolver(slog.New(slog.NewTextHandler(&logs, nil)), fake.Provider(),
+			catalogPricer)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resolver.prepare(noTransaction)).To(BeNil())
 		Expect(logs.String()).To(ContainSubstring("Failed to resolve tenant billing account for catalog pricing"))
 		Expect(fake.Calls()).To(BeEmpty())
 	})

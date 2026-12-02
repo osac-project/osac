@@ -119,7 +119,7 @@
     },
     {
       "name": "bmaas-agentless-net",
-      "status": "runnable-after-6195",
+      "status": "runnable",
       "overlay": "values/networking/bmaas-agentless-net.yaml",
       "networkingEnabled": true,
       "services": ["bmaas"],
@@ -142,7 +142,9 @@
     },
     {
       "name": "caas-agentless-net",
-      "status": "unqualified",
+      "status": "runnable",
+      "overlay": "values/networking/caas-bmaas-agentless-net.yaml",
+      "networkingEnabled": true,
       "services": ["caas", "bmaas"],
       "fabricManager": "agentless_net",
       "k8sManager": "",
@@ -155,14 +157,17 @@
         "kubernetes": null
       },
       "fixture": "agentless-net",
-      "expectedOutcome": "requires-contract-evidence",
+      "expectedOutcome": "success",
       "requiredScenarios": [
-        "verify the Fabric Manager supports CaaS worker attachment requirements"
+        "CaaS and BMaaS controller paths are enabled with AgentlessNet",
+        "tenant defaults execute production AgentlessNet tasks through AWX"
       ]
     },
     {
       "name": "vmaas-agentless-cudn-evpn",
       "status": "contract-rejected",
+      "overlay": "values/networking/vmaas-agentless-cudn-evpn.yaml",
+      "networkingEnabled": true,
       "services": ["vmaas"],
       "fabricManager": "agentless_net",
       "k8sManager": "cudn_evpn",
@@ -176,6 +181,10 @@
       },
       "fixture": "none",
       "expectedOutcome": "reject-network-type-mismatch",
+      "expectedRejection": {
+        "boundary": "network-class",
+        "messageContains": "network type"
+      },
       "requiredScenarios": [
         "NetworkClass resolution rejects a Fabric Manager without the selected EVPN network type"
       ]
@@ -183,6 +192,8 @@
     {
       "name": "vmaas-no-kubernetes-manager",
       "status": "contract-rejected",
+      "overlay": "values/networking/vmaas-no-kubernetes-manager.yaml",
+      "networkingEnabled": true,
       "services": ["vmaas"],
       "fabricManager": "netris",
       "k8sManager": "",
@@ -196,6 +207,10 @@
       },
       "fixture": "none",
       "expectedOutcome": "reject-installer-validation",
+      "expectedRejection": {
+        "boundary": "installer-render",
+        "messageContains": "global.networking.k8sManager is required when VMaaS is enabled"
+      },
       "requiredScenarios": [
         "installer validation rejects VMaaS without a Kubernetes Manager"
       ]

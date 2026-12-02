@@ -290,13 +290,19 @@ _deploy: _prepare-check _helm-check _kubeconfig-check
 	  --set-string logLevel=$(LOG_LEVEL) --wait --timeout 10m
 	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
 
-# OVN APIs are supplied by the pinned CUDN CRD and a small VTEP test contract.
+# External controller APIs are supplied by minimal test CRDs before OSAC starts.
 .PHONY: _networking-fixture-apis
 _networking-fixture-apis:
 	kubectl apply -f fixtures/ovn/clusteruserdefinednetwork-crd.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
 	kubectl apply -f fixtures/ovn/vtep-crd.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
+	@if [[ ",$(NETWORK_PROFILE_SERVICES)," == *,vmaas,* ]]; then \
+	  kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml; \
+	  kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io; \
+	  kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml; \
+	  kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io; \
+	fi
 	kubectl apply -f fixtures/ovn/vtep.yaml
 
 # Simulator-only rebuild/load operations use the common Kind loader.
@@ -314,7 +320,7 @@ _simulator-image-load: _kubeconfig-check
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check
+.PHONY: _mod-check _chart-check _profile-render _helm-check _prepare-check _kubeconfig-check
 _mod-check:
 	go mod tidy -diff
 	go mod verify
@@ -336,6 +342,13 @@ _chart-check: _helm-check prepare-crds
 	  --set operator.enabled=false,bmf.replicaCount=0 >/dev/null
 	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) --namespace osac \
 	  --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=1 >/dev/null
+
+# Render a selected profile without creating a cluster. Negative installer
+# profiles use this to prove the chart rejects an invalid service/manager pair.
+_profile-render: _helm-check prepare-crds
+	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_NETWORK_PROFILE_ARGS) \
+	  --namespace osac --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=0 >/dev/null
 
 _helm-check:
 	@case "$$(helm version --short 2>/dev/null)" in v3.*) ;; *) echo 'ERROR: CaaS integration requires Helm 3' >&2; exit 1;; esac

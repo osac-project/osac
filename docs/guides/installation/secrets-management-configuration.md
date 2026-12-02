@@ -100,7 +100,8 @@ Change the ID and secret together, in this order:
    VAULT_PARENT=osac
    NEW_CLIENT_ID=osac-vault-new
    namespaces=$(vault namespace list -format=json -namespace="$VAULT_PARENT")
-   for tenant in $(jq -r '.[]' <<<"$namespaces"); do
+   tenants=$(jq -r 'if type == "array" then .[] else error("unexpected namespace list") end' <<<"$namespaces")
+   for tenant in $tenants; do
      vault read -format=json -namespace="$VAULT_PARENT/${tenant%/}" auth/jwt/role/service-access |
        jq -e --arg id "$NEW_CLIENT_ID" '.data.bound_claims.azp[0] == $id' >/dev/null
    done

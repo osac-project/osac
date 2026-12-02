@@ -90,6 +90,34 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(onList).toHaveBeenCalledOnce();
   });
 
+  it('places the cluster version policy beside its title', async () => {
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-cluster',
+      metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
+      fields: {
+        version: {
+          behavior: {
+            case: 'editable',
+            value: { defaultValue: { id: 'version-1', name: '4-18-0' } },
+          },
+        },
+      },
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/catalog/clusters/:id" element={<ClusterCatalogItemDetailPage />} />
+      </Routes>,
+      {
+        routerEntries: ['/catalog/clusters/catalog-cluster'],
+        apiFixtures: { clusterCatalogItems: [item] },
+      },
+    );
+
+    const term = (await screen.findByText('Cluster version')).closest('dt');
+    expect(term).toHaveTextContent('Editable');
+  });
+
   it('retains stored operator names during a metadata error and retries the read', async () => {
     const item = create(ClusterCatalogItemSchema, {
       id: 'catalog-cluster',

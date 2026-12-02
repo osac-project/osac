@@ -44,6 +44,7 @@ const ClusterCatalogItemConfiguration = ({ item }: ClusterCatalogItemConfigurati
             : null
         }
         policy={versionPolicy}
+        policyLabelInTerm
       />
       <CatalogNodeSets policy={nodeSetsPolicy} />
       <CatalogConfigurationRow

@@ -57,11 +57,6 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
   });
 
   await testStep('tenant-create', 'Verify default tenants are synced', async () => {
-    if (tenantBootstrapConfig) {
-      // https://redhat.atlassian.net/browse/OSAC-7988 blocks the shared tenant readiness check.
-      logProgress('tenant-create', 'Skipping the shared tenant readiness check (OSAC-7988).');
-      return expectTenantToBeSynced(page, 'system');
-    }
     await expectDefaultTenants(page);
   });
 

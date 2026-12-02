@@ -481,14 +481,16 @@ can reject the logical source reference even when a mirror exists.
 
 #### 2e. Wait for MCPs to converge
 
-Adding new digest-only IDMS entries does not trigger a node drain.
-Modifying or deleting existing IDMS/ITMS entries, or adding tag-based ITMS
-entries, can trigger MachineConfig rollouts that drain and reboot worker nodes.
+Adding a digest-only IDMS entry does not drain nodes, but it can still change
+`registries.conf` and produce a new rendered MachineConfig. Treat it as a
+change, not as a no-op. Modifying or deleting existing IDMS/ITMS entries, or
+adding tag-based ITMS entries, can additionally trigger rollouts that drain
+and reboot worker nodes.
 
 An `Updated=True` condition can still describe the configuration from before
-the apply. When Step 2d modifies or deletes existing mirror entries, require
-every pool to advance to a new rendered configuration and then report
-`Updated=True`:
+the apply. Whenever Step 2d changes any mirror entry, including a digest-only
+addition, require every pool to advance to a new rendered configuration and
+then report `Updated=True`:
 
 ```bash
 test -s mcp-before.txt || {
@@ -499,7 +501,11 @@ deadline=$((SECONDS + 1800))
 while :; do
   pending=0
   while read -r pool before; do
-    current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}')
+    if ! current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}') ||
+       [ -z "$current" ]; then
+      pending=1
+      continue
+    fi
     if [ "$current" = "$before" ] ||
        ! oc wait mcp/"$pool" --for=condition=Updated --timeout=1s >/dev/null 2>&1; then
       pending=1
@@ -515,10 +521,10 @@ done
 oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
 ```
 
-When the apply only appends new digest-only entries and does not modify or
-delete existing rules, no rendered configuration change is expected. Keep the
-standard wait and record the unchanged rendered configuration as the no-change
-evidence:
+An idempotent re-apply that does not change any mirror entry is the only
+no-change case: the rendered configuration stays the same and there is no new
+configuration to consume. Record the unchanged configuration and keep the
+standard wait:
 
 ```bash
 oc wait mcp --all --for=condition=Updated --timeout=30m

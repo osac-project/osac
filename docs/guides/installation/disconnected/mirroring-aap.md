@@ -68,7 +68,7 @@ Selected OSAC execution-environment image to mirror: `ghcr.io/osac-project/osac-
 
 <!-- Moved to installation.md §5. Helm chart configuration parameters. See docs/guides/installation/disconnected/installation.md -->
 
-Before the mirror run, record the approved catalog digest, package/channel,
+Before the mirror run, record the approved catalog index digest, package/channel,
 selected CSV and bundle digest. Review the selected bundle’s `relatedImages`
 and the needed sidecar, init, operand and enabled execution-environment images.
 `oc-mirror` collects declared related images, but catalog selection alone does
@@ -159,20 +159,31 @@ bundle digest with the approved evidence recorded before the mirror run (see
 [Operator-managed images](#operator-managed-images-not-controlled-by-helm)):
 
 ```bash
-approved_catalog_ref='<catalog reference recorded before mirroring>'
+approved_catalog_digest='<catalog index digest recorded before mirroring>'
 approved_channel='stable-2.6-cluster-scoped'
 approved_csv='<CSV recorded before mirroring>'
 
 catalog_image=$(oc get catalogsource redhat-operators -n openshift-marketplace \
   -o jsonpath='{.spec.image}')
+if [[ "$catalog_image" == *@sha256:* ]]; then
+  catalog_digest="${catalog_image##*@}"
+else
+  catalog_digest=$(oc image info --show-multiarch "$catalog_image" -o json |
+    jq -r 'if type == "array" then .[0] else . end
+      | (.listDigest | select(. != null and . != "")) // .digest')
+fi
 selected_csv=$(oc get packagemanifest ansible-automation-platform-operator \
   -n openshift-marketplace \
   -o jsonpath="{.status.channels[?(@.name==\"${approved_channel}\")].currentCSV}")
 
-printf 'catalog: %s\nchannel: %s -> CSV: %s\n' \
-  "$catalog_image" "$approved_channel" "$selected_csv"
-[[ "$catalog_image" == "$approved_catalog_ref" ]] || {
-  echo "ERROR: mirrored catalog reference does not match approved evidence" >&2
+printf 'catalog: %s\ncatalog digest: %s\nchannel: %s -> CSV: %s\n' \
+  "$catalog_image" "$catalog_digest" "$approved_channel" "$selected_csv"
+if [[ -z "$catalog_digest" ]]; then
+  echo "ERROR: could not resolve the mirrored catalog digest" >&2
+  exit 1
+fi
+[[ "$catalog_digest" == "$approved_catalog_digest" ]] || {
+  echo "ERROR: mirrored catalog index digest does not match approved evidence" >&2
   exit 1
 }
 [[ "$selected_csv" == "$approved_csv" ]] || {
@@ -181,8 +192,9 @@ printf 'catalog: %s\nchannel: %s -> CSV: %s\n' \
 }
 ```
 
-If the live catalog reference is tag-based, resolve it to a digest before
-comparing. A different catalog digest, channel, CSV or bundle digest stops the
+The script compares the catalog index digest, not the tag or digest reference:
+if the live reference is tag-based, `oc image info --show-multiarch` resolves it
+first. A different catalog index digest, channel, CSV or bundle digest stops the
 handoff; do not infer the approved bundle identity from an installed CSV.
 
 <!-- Moved to operators.md §2. Install the Selected Operators. See docs/guides/installation/disconnected/operators.md -->

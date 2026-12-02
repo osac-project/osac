@@ -2620,7 +2620,14 @@
               "type": "string",
               "description": "Provider-owned IPv4 pool that every VirtualNetwork transit /31 is allocated from. Required when fabricManager is agentless_net and provisioningEnabled is true. /19 or shorter: it must hold two addresses for each of the 4094 provider VLANs. It may not overlap the tenant address plan or any excluded IPv4 range, and it cannot change while VirtualNetworks exist.",
               "default": "",
-              "pattern": "^$|^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/(3[0-2]|[12]?[0-9])$"
+              "anyOf": [
+                {
+                  "enum": [""]
+                },
+                {
+                  "$ref": "#/$defs/ipv4Cidr"
+                }
+              ]
             }
           },
           "additionalProperties": false

@@ -3881,18 +3881,34 @@ class StateStore:
                             hashlib.sha256(f"{uid}:{transit_pool}".encode()).digest()[:8],
                             "big",
                         ) % slot_count
+                        # Fetch occupancy for the pool in one statement: probing
+                        # one indexed lookup per slot would hold the global
+                        # state lock for a scan proportional to the pool size.
+                        occupied_starts = {
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT transit_start FROM virtual_networks"
+                                " WHERE transit_start BETWEEN ? AND ?",
+                                (
+                                    int(transit_pool.network_address),
+                                    int(transit_pool.broadcast_address),
+                                ),
+                            )
+                        }
+                        # At most one transit link exists per provider VLAN, so a
+                        # contiguous run of that many slots always reaches a free
+                        # one in a pool that meets the minimum size.
+                        probe_limit = min(
+                            slot_count, MAX_VLAN_ID - MIN_VLAN_ID + 1
+                        )
                         transit_network = None
-                        for offset in range(slot_count):
+                        for offset in range(probe_limit):
                             slot = (seed + offset) % slot_count
-                            address = transit_pool.network_address + (slot * 2)
-                            candidate = ipaddress.ip_network((address, 31))
-                            occupied = connection.execute(
-                                "SELECT 1 FROM virtual_networks WHERE transit_start = ?",
-                                (int(candidate.network_address),),
-                            ).fetchone()
-                            if occupied is None:
-                                transit_network = candidate
-                                break
+                            address = int(transit_pool.network_address) + (slot * 2)
+                            if address in occupied_starts:
+                                continue
+                            transit_network = ipaddress.ip_network((address, 31))
+                            break
                         if transit_network is None:
                             raise PublicStateError("transit_pool_exhausted")
 

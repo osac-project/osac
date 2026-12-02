@@ -174,11 +174,11 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- else if $agentless.transitPoolCidr -}}
   {{- fail (printf "%s applies only when global.networking.fabricManager is agentless_net" $agentlessPath) -}}
 {{- end -}}
-{{- if hasKey ((((.Values.aap | default dict).instanceGroups | default dict).networkFulfillment | default dict).config | default dict) "AGENTLESS_NET_TRANSIT_POOL" -}}
-  {{- fail "AGENTLESS_NET_TRANSIT_POOL must not be set through aap.instanceGroups.networkFulfillment.config; use global.networking.agentlessNet.transitPoolCidr" -}}
-{{- end -}}
-{{- if hasKey ((((.Values.aap | default dict).instanceGroups | default dict).networkFulfillment | default dict).secret | default dict) "AGENTLESS_NET_TRANSIT_POOL" -}}
-  {{- fail "AGENTLESS_NET_TRANSIT_POOL must not be set through aap.instanceGroups.networkFulfillment.secret; use global.networking.agentlessNet.transitPoolCidr" -}}
+{{- $networkInstanceGroup := (((.Values.aap | default dict).instanceGroups | default dict).networkFulfillment | default dict) -}}
+{{- range $map := list "config" "secret" -}}
+  {{- if hasKey ((index $networkInstanceGroup $map) | default dict) "AGENTLESS_NET_TRANSIT_POOL" -}}
+    {{- fail (printf "AGENTLESS_NET_TRANSIT_POOL must not be set through aap.instanceGroups.networkFulfillment.%s; use global.networking.agentlessNet.transitPoolCidr" $map) -}}
+  {{- end -}}
 {{- end -}}
 {{- range $direction := list "ingressRules" "egressRules" -}}
   {{- range $i, $rule := (index $defaults $direction | default list) -}}
@@ -228,24 +228,10 @@ address as an integer, the prefix length, and whether the host bits are zero.
   "address_plan" (dict "overlay" $plan.overlay "fabric" $plan.fabric "lb_vip" $plan.lbVip)
   "address_plan_explicit" $plan.explicit
   "services" (include "osac.networking.enabledServices" . | fromJson)
-  "excluded_ipv4_cidrs" (include "osac.networking.effectiveExclusions" . | fromJsonArray)
+  "excluded_ipv4_cidrs" ($networking.excludedIpv4Cidrs | default list)
   "provisioning_enabled" $networking.provisioningEnabled
 -}}
 {{- toJson $input -}}
-{{- end -}}
-
-{{/*
-Effective IPv4 exclusions: global.networking.excludedIpv4Cidrs plus, when
-AgentlessNet is the Fabric Manager, its transit pool.
-*/}}
-{{- define "osac.networking.effectiveExclusions" -}}
-{{- $networking := .Values.global.networking -}}
-{{- $excluded := $networking.excludedIpv4Cidrs | default list -}}
-{{- $agentless := $networking.agentlessNet | default dict -}}
-{{- if and (eq ($networking.fabricManager | default "") "agentless_net") $agentless.transitPoolCidr -}}
-{{- $excluded = append $excluded $agentless.transitPoolCidr -}}
-{{- end -}}
-{{- toJson ($excluded | uniq) -}}
 {{- end -}}
 
 {{/*

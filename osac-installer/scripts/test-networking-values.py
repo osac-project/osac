@@ -103,6 +103,18 @@ def container_env(doc: dict, container: str | None = None) -> dict[str, str]:
     return {e["name"]: e.get("value") for e in c.get("env", [])}
 
 
+def fulfillment_args(docs: list[dict]) -> list[str]:
+    args: list[str] = []
+    for doc in docs:
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"].startswith(
+            "fulfillment-"
+        ):
+            for container in doc["spec"]["template"]["spec"]["containers"]:
+                args.extend(container.get("args") or [])
+                args.extend(container.get("command") or [])
+    return args
+
+
 def step_input(docs: list[dict]) -> dict:
     return json.loads(container_env(find(docs, "Job", "create-network-class"))["NETWORK_CLASS_STEP_INPUT"])
 
@@ -807,16 +819,6 @@ class SubchartPlumbingTest(unittest.TestCase):
                     envs.update({e["name"]: e.get("value") for e in c.get("env", [])})
         return envs
 
-    @staticmethod
-    def fulfillment_args(docs) -> list[str]:
-        args = []
-        for doc in docs:
-            if doc["kind"] == "Deployment" and doc["metadata"]["name"].startswith("fulfillment-"):
-                for c in doc["spec"]["template"]["spec"]["containers"]:
-                    args.extend(c.get("args") or [])
-                    args.extend(c.get("command") or [])
-        return args
-
     def test_provisioning_enabled(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
@@ -825,7 +827,7 @@ class SubchartPlumbingTest(unittest.TestCase):
                 )
                 value = str(enabled).lower()
                 self.assertEqual(self.deployment_env(docs, "osac-operator").get("OSAC_PROVISIONING_ENABLED"), value)
-                args = self.fulfillment_args(docs)
+                args = fulfillment_args(docs)
                 self.assertIn(f"--networking-provisioning-enabled={value}", args)
                 self.assertIn("--networking-excluded-ipv4-cidrs=192.0.2.0/24,198.51.100.0/24", args)
 
@@ -834,18 +836,6 @@ AGENTLESS_POOL = "100.64.0.0/16"
 
 
 class AgentlessTransitPoolTest(RenderFailureCase):
-    @staticmethod
-    def fulfillment_args(docs) -> list[str]:
-        args: list[str] = []
-        for doc in docs:
-            if doc["kind"] == "Deployment" and doc["metadata"]["name"].startswith(
-                "fulfillment-"
-            ):
-                for container in doc["spec"]["template"]["spec"]["containers"]:
-                    args.extend(container.get("args") or [])
-                    args.extend(container.get("command") or [])
-        return args
-
     def agentless(self, **overrides) -> dict:
         values = {"fabricManager": "agentless_net", "k8sManager": "cudn_evpn"}
         values.update(overrides)
@@ -857,16 +847,19 @@ class AgentlessTransitPoolTest(RenderFailureCase):
         self.assertEqual(config["data"]["AGENTLESS_NET_TRANSIT_POOL"], AGENTLESS_POOL)
         self.assertIn(
             f"--networking-excluded-ipv4-cidrs={AGENTLESS_POOL}",
-            self.fulfillment_args(docs),
+            fulfillment_args(docs),
         )
-        self.assertIn(AGENTLESS_POOL, step_input(docs)["excluded_ipv4_cidrs"])
+        self.assertEqual(
+            step_input(docs)["excluded_ipv4_cidrs"],
+            step_input(render())["excluded_ipv4_cidrs"],
+        )
 
     def test_pool_is_absent_for_another_fabric_manager(self):
         docs = render(networking(fabricManager="netris"))
         config = find(docs, "ConfigMap", "network-fulfillment-ig")
         self.assertNotIn("AGENTLESS_NET_TRANSIT_POOL", config.get("data") or {})
         self.assertFalse(
-            any(AGENTLESS_POOL in arg for arg in self.fulfillment_args(docs))
+            any(AGENTLESS_POOL in arg for arg in fulfillment_args(docs))
         )
 
     def test_pool_is_optional_when_provisioning_is_disabled(self):

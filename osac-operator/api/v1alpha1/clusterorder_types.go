@@ -52,7 +52,7 @@ type ClusterOrderSpec struct {
 	// +kubebuilder:validation:Optional
 	TemplateParameters string `json:"templateParameters,omitempty"`
 	// NodeRequests defines the types of nodes and number of each type of node that will be used
-	// to build the cluster. Each request selects a BareMetalInstanceType.
+	// to build the cluster. Each request selects a bare-metal or virtual-machine instance type.
 	// +kubebuilder:validation:Optional
 	NodeRequests []NodeRequest `json:"nodeRequests,omitempty"`
 	// AddOnOperators lists the stable names of operators requested for the cluster.
@@ -126,9 +126,10 @@ type ClusterNetworkAttachment struct {
 	SecurityGroupRefs []string `json:"securityGroupRefs,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="has(self.bareMetal) != has(self.virtualMachine)",message="exactly one of bareMetal or virtualMachine is required"
 type NodeRequest struct {
 	// NodeSet is the logical group key from the Fulfillment Cluster's spec.node_sets.
-	// It is independent of the hardware profile selected by BareMetal.InstanceType.
+	// It is independent of the selected instance type.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	NodeSet string `json:"nodeSet"`
@@ -137,15 +138,11 @@ type NodeRequest struct {
 	// +kubebuilder:validation:Minimum=1
 	NumberOfNodes int `json:"numberOfNodes"`
 	// BareMetal holds bare-metal-specific configuration for this node set.
-	// This node request targets bare-metal workers.
-	// +kubebuilder:validation:Required
-	BareMetal *BareMetalNodeSpec `json:"bareMetal,omitempty"`
-	// FabricInterface is the host NIC name used for tenant network traffic.
-	// When set, IP discovery filters Agent inventory interfaces by this name,
-	// preventing the provisioning NIC address from being returned.
-	// Resolved from the instance type's fabric network port; may also be set explicitly.
 	// +kubebuilder:validation:Optional
-	FabricInterface string `json:"fabricInterface,omitempty"`
+	BareMetal *BareMetalNodeSpec `json:"bareMetal,omitempty"`
+	// VirtualMachine holds virtual-machine-specific configuration for this node set.
+	// +kubebuilder:validation:Optional
+	VirtualMachine *VirtualMachineNodeSpec `json:"virtualMachine,omitempty"`
 	// ReleaseImage is the desired OpenShift release image for this node set.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=512
@@ -157,6 +154,7 @@ type NodeRequest struct {
 // Neither value is refreshed while the NodePool has zero observed replicas
 // (e.g. during initial provisioning or node drain), so an existing entry
 // retains its last positive count and last observed version.
+// +kubebuilder:validation:XValidation:rule="has(self.bareMetal) != has(self.virtualMachine)",message="exactly one of bareMetal or virtualMachine is required"
 type NodeRequestStatus struct {
 	// NodeSet identifies the logical group whose observed count is reported.
 	// +kubebuilder:validation:Required
@@ -165,10 +163,10 @@ type NodeRequestStatus struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:Minimum=0
 	NumberOfNodes int `json:"numberOfNodes"`
-	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Optional
 	BareMetal *BareMetalNodeSpec `json:"bareMetal,omitempty"`
 	// +kubebuilder:validation:Optional
-	FabricInterface string `json:"fabricInterface,omitempty"`
+	VirtualMachine *VirtualMachineNodeSpec `json:"virtualMachine,omitempty"`
 	// ObservedVersion is the OpenShift version reported by this node set's
 	// selected NodePool, independently of an OSAC upgrade attempt.
 	// +kubebuilder:validation:Optional
@@ -216,6 +214,20 @@ type BareMetalNodeSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	InstanceType string `json:"instanceType"`
+	// FabricInterface is the host NIC name used for tenant network traffic.
+	// When set, IP discovery filters Agent inventory interfaces by this name,
+	// preventing the provisioning NIC address from being returned.
+	// Resolved from the instance type's fabric network port; may also be set explicitly.
+	// +kubebuilder:validation:Optional
+	FabricInterface string `json:"fabricInterface,omitempty"`
+}
+
+// VirtualMachineNodeSpec holds configuration specific to virtual-machine node requests.
+type VirtualMachineNodeSpec struct {
+	// InstanceType names the Fulfillment InstanceType for the nodes in this request.
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	InstanceType string `json:"instanceType"`
 }
 
 // IsBareMetal reports whether this node request targets bare-metal workers.
@@ -227,6 +239,21 @@ func (nr NodeRequest) IsBareMetal() bool {
 func (co *ClusterOrder) HasBareMetalNodeSet() bool {
 	for i := range co.Spec.NodeRequests {
 		if co.Spec.NodeRequests[i].IsBareMetal() {
+			return true
+		}
+	}
+	return false
+}
+
+// IsVirtualMachine reports whether this node request targets virtual-machine workers.
+func (nr NodeRequest) IsVirtualMachine() bool {
+	return nr.VirtualMachine != nil
+}
+
+// HasVirtualMachineNodeSet reports whether the ClusterOrder requests any virtual-machine node set.
+func (co *ClusterOrder) HasVirtualMachineNodeSet() bool {
+	for i := range co.Spec.NodeRequests {
+		if co.Spec.NodeRequests[i].IsVirtualMachine() {
 			return true
 		}
 	}

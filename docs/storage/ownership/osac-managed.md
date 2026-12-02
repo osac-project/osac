@@ -78,7 +78,9 @@ behaviours are VAST-specific:
   vendor Volume provisioner reads that name.
 - **BLOCK volumes.** The product does not yet deploy the `osac-csi-backends`
   vendor controller for a standalone BLOCK Volume (OSAC-4252); until then only
-  the NFS path is fully hands-off.
+  the NFS path is fully hands-off. A BLOCK tier does work for a VM disk: the
+  VMaaS role requests the DataVolume with `volumeMode: Block`, so the size
+  stays sector-aligned instead of carrying CDI's filesystem overhead.
 
 ## See also
 

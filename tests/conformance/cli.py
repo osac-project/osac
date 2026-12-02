@@ -14,13 +14,12 @@ import yaml
 
 from tests.conformance import yamlio
 from tests.conformance.catalog import Catalog, ProfileDefinition, expand_profiles, load_catalog
-from tests.conformance.cleanup import Cleanup
+from tests.conformance.cleaner import Cleaner
 from tests.conformance.config import Config, load_config
 from tests.conformance.diagnostics import DiagnosticsCollector
 from tests.conformance.errors import CommandLineError, ConfigError
 from tests.conformance.image import suite_image_digest
 from tests.conformance.interrupt import Interrupted, InterruptGate
-from tests.conformance.ledger import Ledger
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
 from tests.conformance.redact import Redactor
@@ -249,16 +248,14 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
         raise ConfigError(["the execution plan holds no tests"])
 
     run_id = new_run_id()
-    ledger = Ledger(runtime.results, run_id)
-    cleanup = Cleanup(ledger, runtime.output)
+    cleaner = Cleaner(runtime.results, run_id, runtime.output)
     context = RunContext(
         run_id=run_id,
         results_dir=runtime.results,
         config=runtime.config,
         redactor=runtime.redactor,
         output=runtime.output,
-        ledger=ledger,
-        cleanup=cleanup,
+        cleaner=cleaner,
     )
     runtime.output.line(f"run {run_id}: {len(plan.tests)} tests")
     gate = InterruptGate()
@@ -284,7 +281,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
             DiagnosticsCollector().collect(context, context.tenant)
         except Exception as exc:
             runtime.output.line(f"diagnostics: collection failed: {exc}")
-    leftovers = cleanup.run(keep_osac=keep and _blocking_failed(plan, outcomes))
+    leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
     if error is not None:
         raise error
     profiles = _derive_profiles(plan, outcomes, runtime.catalog)

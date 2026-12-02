@@ -8,9 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from tests.conformance.cleanup import Cleanup
+    from tests.conformance.cleaner import Cleaner
     from tests.conformance.config import Config
-    from tests.conformance.ledger import Ledger
     from tests.conformance.output import OutputSink
     from tests.conformance.redact import Redactor
 
@@ -43,6 +42,20 @@ class Classification(StrEnum):
     NON_BLOCKING = "non_blocking"
 
 
+class CreationPath(StrEnum):
+    API = "api"
+    JOB = "job"
+
+
+class ObjectState(StrEnum):
+    PENDING = "pending"
+    CREATED = "created"
+    REJECTED = "rejected"
+    DELETED = "deleted"
+    KEPT = "kept"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class Selector:
     id: str
@@ -58,8 +71,7 @@ class RunContext:
     tenant: str | None = None
     redactor: Redactor | None = None
     output: OutputSink | None = None
-    ledger: Ledger | None = None
-    cleanup: Cleanup | None = None
+    cleaner: Cleaner | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +124,29 @@ class ProfileResult:
 
 
 @dataclass(frozen=True)
+class ObjectRecord:
+    record_id: str
+    creation_path: CreationPath
+    object: str
+    name: str
+    owner: str
+    state: ObjectState
+    api_id: str = ""
+
+
+def record_document(record: ObjectRecord) -> dict[str, object]:
+    return {
+        "recordId": record.record_id,
+        "creationPath": record.creation_path.value,
+        "object": record.object,
+        "name": record.name,
+        "owner": record.owner,
+        "state": record.state.value,
+        "apiId": record.api_id,
+    }
+
+
+@dataclass(frozen=True)
 class Report:
     osac_release: str
     suite_image_digest: str
@@ -119,6 +154,6 @@ class Report:
     profiles: tuple[ProfileResult, ...]
     tests: tuple[TestOutcome, ...]
     checks: tuple[Check, ...]
-    leftovers: tuple[str, ...]
+    leftovers: tuple[ObjectRecord, ...]
     complete: bool
     result: Verdict

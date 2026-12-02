@@ -84,3 +84,4 @@
         kind: PersistentVolumeClaim
         namespace: default
         name: "{{ _fixture_sc.metadata.name }}-claim"
+        wait: true

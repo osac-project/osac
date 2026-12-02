@@ -772,6 +772,14 @@ func setupControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 ) error {
+	if grpcConn != nil {
+		maasWorkloadClusters := controller.NewMaaSWorkloadClusterReconciler(
+			mgr.GetLocalManager().GetClient(), grpcConn, os.Getenv(envTenantNamespace),
+		)
+		if err := maasWorkloadClusters.SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("MaaS WorkloadCluster controller: %w", err)
+		}
+	}
 	if flags.Cluster || flags.ComputeInstance || flags.BareMetalInstance {
 		if err := controller.RegisterAutoExternalIPAttachmentOwnerIndex(mgr.GetLocalManager().GetFieldIndexer()); err != nil {
 			return fmt.Errorf("register ExternalIPAttachment owner index: %w", err)

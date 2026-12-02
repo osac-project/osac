@@ -197,8 +197,9 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   `tests/e2e/vmaas/regression/test_quota_enforcement.py` drives the deployed private
   API: an admin caps a project, a tenant user's over-limit order is refused
   with the scope and dimension in the message, and the volume count is
-  unchanged. `tests/e2e/caas/regression/test_cluster_host_quota.py` drives
-  the deployed cluster-hosts-counted-once journey on real bare metal: the
+  unchanged. The CaaS sanity journey in
+  `tests/e2e/caas/sanity/test_cluster_create.py` drives the deployed
+  cluster-hosts-counted-once check on real bare metal: the
   tenant's host-type limit leaves room for exactly one cluster's node-set
   ask, the usage report shows the full ask before any host exists and
   exactly the ask after the cluster is Ready with all its hosts, and a

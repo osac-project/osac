@@ -17,9 +17,11 @@ limitations under the License.
 package integration
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	. "github.com/onsi/gomega" //nolint:revive,staticcheck
 
@@ -34,15 +36,23 @@ import (
 // real deployed manager, exercised the same way a user would (kubectl against CRs),
 // not via in-process Reconcile() calls.
 
+// kubectlTimeout bounds each kubectl invocation so a stalled command cannot
+// hang the suite indefinitely.
+const kubectlTimeout = 30 * time.Second
+
+func runKubectl(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), kubectlTimeout)
+	defer cancel()
+	return utils.Run(exec.CommandContext(ctx, "kubectl", args...))
+}
+
 func kubectlJSONPath(kind, name, ns, path string) (string, error) {
-	cmd := exec.Command("kubectl", "get", kind, name, "-n", ns, "-o", fmt.Sprintf("jsonpath=%s", path))
-	return utils.Run(cmd)
+	return runKubectl("get", kind, name, "-n", ns, "-o", fmt.Sprintf("jsonpath=%s", path))
 }
 
 func patchBareMetalHostStatus(name, ns, statusJSON string) {
-	cmd := exec.Command("kubectl", "patch", "baremetalhost", name,
+	_, err := runKubectl("patch", "baremetalhost", name,
 		"-n", ns, "--type=merge", "--subresource=status", "-p", statusJSON)
-	_, err := utils.Run(cmd)
 	Expect(err).NotTo(HaveOccurred())
 }
 
@@ -74,7 +84,9 @@ func createAvailableBareMetalHost(name, ns, hostType string) {
 }
 
 func createAvailableBareMetalHostWithInterfaceMACs(name, ns, hostType, interfaceMACsJSON string) {
-	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	ctx, cancel := context.WithTimeout(context.Background(), kubectlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
 	cmd.Stdin = createBareMetalHostYAML(name, ns, hostType, interfaceMACsJSON)
 	_, err := utils.Run(cmd)
 	Expect(err).NotTo(HaveOccurred())
@@ -87,8 +99,8 @@ func createAvailableBareMetalHostWithInterfaceMACs(name, ns, hostType, interface
 }
 
 func deleteBareMetalHost(name, ns string) {
-	cmd := exec.Command("kubectl", "delete", "baremetalhost", name, "-n", ns, "--ignore-not-found", "--wait=false")
-	_, _ = utils.Run(cmd)
+	_, err := runKubectl("delete", "baremetalhost", name, "-n", ns, "--ignore-not-found", "--wait=false")
+	Expect(err).NotTo(HaveOccurred())
 }
 
 func createBareMetalInstanceYAML(name, ns, hostType, runStrategy string) *strings.Reader {

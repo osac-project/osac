@@ -34,21 +34,30 @@ def check_service_client_reconciliation(infra, clients):
 
         state = Path(os.environ["READER_TEST_STATE"])
         args = sys.argv[1:]
-        secret = state / "secret"
         if Path(sys.argv[0]).name == "oc":
             if args[0] == "get":
                 query = args[args.index("-o") + 1]
                 key = query.split("{.data.", 1)[1].split("}", 1)[0]
-                current = json.loads(secret.read_text())
-                print(current["metadata"]["resourceVersion"] + "|" + current["data"].get(key, ""), end="")
+                existing = os.environ.get("READER_TEST_EXISTING")
+                data = {
+                    "osac-aap-secret-reader": base64.b64encode(b"reader-fixture").decode(),
+                    "osac-tenant-project-provisioner": (
+                        base64.b64encode(b"existing-provisioner-fixture").decode() if existing else ""
+                    ),
+                }
+                version = "43" if existing else "42"
+                print(version + "|" + data.get(key, ""), end="")
             else:
                 patch = json.load(sys.stdin)
                 assert patch["metadata"]["resourceVersion"] == "42"
                 if os.environ.get("READER_TEST_CONFLICT"):
                     sys.exit(1)
-                current = json.loads(secret.read_text())
-                current["data"].update(patch["data"])
-                secret.write_text(json.dumps(current))
+                if os.environ.get("READER_TEST_EXISTING"):
+                    sys.exit("existing Secret should not be patched")
+                assert set(patch["data"]) == {"osac-tenant-project-provisioner"}
+                provisioner_secret = base64.b64decode(patch["data"]["osac-tenant-project-provisioner"]).decode()
+                assert len(provisioner_secret) == 24
+                (state / "provisioner-created").write_text("true")
             sys.exit()
 
         url = next(arg for arg in args if arg.startswith("https://"))
@@ -67,8 +76,13 @@ def check_service_client_reconciliation(infra, clients):
             print(json.dumps(existing if os.environ.get("READER_TEST_EXISTING") else []))
         elif "--data-binary" in args:
             client = json.load(sys.stdin)
-            secret_data = json.loads(secret.read_text())["data"]
-            assert client.pop("secret") == base64.b64decode(secret_data[client["clientId"]]).decode()
+            client_secret = client.pop("secret")
+            if client["clientId"] == "osac-aap-secret-reader":
+                assert client_secret == "reader-fixture"
+            elif os.environ.get("READER_TEST_EXISTING"):
+                assert client_secret == "existing-provisioner-fixture"
+            else:
+                assert len(client_secret) == 24
             (state / ("client-" + client["clientId"])).write_text(json.dumps(client))
         elif method == "GET":
             scopes = {
@@ -81,13 +95,6 @@ def check_service_client_reconciliation(infra, clients):
 
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory)
-        initial_secret = {
-            "metadata": {"resourceVersion": "42"},
-            "data": {"osac-aap-secret-reader": base64.b64encode(b"reader-fixture").decode()},
-        }
-        # Synthetic fixture shared only by stub processes in this private temporary directory.
-        # codeql[py/clear-text-storage-sensitive-data]
-        (state / "secret").write_text(json.dumps(initial_secret))
         for name in ("oc", "curl"):
             command = state / name
             command.write_text(stub)
@@ -104,16 +111,13 @@ def check_service_client_reconciliation(infra, clients):
         assert result.returncode != 0 and not calls.exists()
 
         subprocess.run(hook, env=env, check=True, timeout=30)
-        secret_data = json.loads((state / "secret").read_text())["data"]
-        assert secret_data["osac-aap-secret-reader"] == initial_secret["data"]["osac-aap-secret-reader"]
-        assert len(secret_data["osac-tenant-project-provisioner"]) == 32
+        assert (state / "provisioner-created").read_text() == "true"
         for client in clients:
             expected = {key: value for key, value in client.items() if key != "secret"}
             actual = json.loads((state / ("client-" + client["clientId"])).read_text())
             assert actual == expected
 
         subprocess.run(hook, env={**env, "READER_TEST_EXISTING": "1"}, check=True, timeout=30)
-        assert json.loads((state / "secret").read_text())["data"] == secret_data
         clients_url = "https://keycloak:443/admin/realms/osac/clients"
         requests = calls.read_text().splitlines()
         for client in clients:

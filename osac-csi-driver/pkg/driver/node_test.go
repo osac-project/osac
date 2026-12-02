@@ -1097,6 +1097,9 @@ type fakeMounter struct {
 	mountErr   error
 	unmountErr error
 	unmounted  []string
+	// layers is the number of stacked mounts at the target; each Unmount
+	// removes one.
+	layers int
 }
 
 func (f *fakeMounter) IsTmpfsMount(string) (bool, error) {
@@ -1104,7 +1107,9 @@ func (f *fakeMounter) IsTmpfsMount(string) (bool, error) {
 }
 
 func (f *fakeMounter) IsMountPoint(string) (bool, error) {
-	return f.mounted, f.mountErr
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mounted || f.layers > 0, f.mountErr
 }
 
 // fakeRouteStore wraps a memory store and can fail Save.
@@ -1377,7 +1382,55 @@ func (f *fakeMounter) Unmount(path string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.unmounted = append(f.unmounted, path)
+	if f.unmountErr == nil && f.layers > 0 {
+		f.layers--
+	}
 	return f.unmountErr
+}
+
+func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
+	newServer := func(t *testing.T, m *fakeMounter) (*NodeServer, *fakeNodePlugin) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		t.Cleanup(cleanup)
+		return newTestNodeServer(t, "vast", sock, withMounter(m)), plugin
+	}
+
+	t.Run("a mounted target is unmounted", func(t *testing.T) {
+		m := &fakeMounter{layers: 2}
+		ns, plugin := newServer(t, m)
+
+		if err := unpublish(ns, "vol-x", "/target/vol-x"); err != nil {
+			t.Fatalf("unpublish: %v", err)
+		}
+		if len(m.unmounted) != 2 || m.layers != 0 {
+			t.Errorf("unmounted %v, %d layer(s) left; want both layers removed", m.unmounted, m.layers)
+		}
+		if plugin.unpublishCalled {
+			t.Error("vendor was called although no route is recorded")
+		}
+	})
+
+	t.Run("an unmounted target is a no-op", func(t *testing.T) {
+		m := &fakeMounter{}
+		ns, _ := newServer(t, m)
+
+		if err := unpublish(ns, "vol-x", "/target/vol-x"); err != nil {
+			t.Fatalf("unpublish: %v", err)
+		}
+		if len(m.unmounted) != 0 {
+			t.Errorf("unmounted %v, want none", m.unmounted)
+		}
+	})
+
+	t.Run("an unmount failure is returned", func(t *testing.T) {
+		ns, _ := newServer(t, &fakeMounter{layers: 1, unmountErr: errors.New("device busy")})
+		assertGRPCCode(t, unpublish(ns, "vol-x", "/target/vol-x"), codes.Internal)
+	})
+
+	t.Run("a mount check failure is returned", func(t *testing.T) {
+		ns, _ := newServer(t, &fakeMounter{mountErr: errors.New("mountinfo unreadable")})
+		assertGRPCCode(t, unpublish(ns, "vol-x", "/target/vol-x"), codes.Internal)
+	})
 }
 
 func TestNodePublishChecksVIPReachability(t *testing.T) {

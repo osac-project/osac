@@ -25,8 +25,9 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
   volume's route is kept under `--node-state-dir`, so unstage and unpublish
   still reach the vendor after the node plugin restarts. Routes are recovered
   only for volumes whose route this driver version saved. A volume staged by an
-  earlier version has no saved route, and its unpublish and unstage are no-ops
-  for the vendor, so drain such volumes before upgrading.
+  earlier version has no saved route: its unpublish unmounts the target locally
+  without calling the vendor, and its unstage is a no-op, so drain volumes whose
+  vendor implements node staging before upgrading.
 
 Node routing through `--vendor-sockets` uses `<backend>/<protocol>` keys (for
 example `vast/nfs`), with a bare `<backend>` key serving every protocol that has

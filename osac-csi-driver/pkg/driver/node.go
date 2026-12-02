@@ -262,7 +262,9 @@ func (n *NodeServer) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpub
 		return nil, err
 	}
 	if !found {
-		klog.Infof("NodeUnpublishVolume: no route recorded for volume %q, treating as no-op", req.GetVolumeId())
+		if err := n.unmountUnroutedTarget(req.GetVolumeId(), req.GetTargetPath()); err != nil {
+			return nil, err
+		}
 		return &csi.NodeUnpublishVolumeResponse{}, nil
 	}
 
@@ -280,6 +282,41 @@ func (n *NodeServer) NodeUnpublishVolume(ctx context.Context, req *csi.NodeUnpub
 
 	klog.Infof("NodeUnpublishVolume succeeded: volumeId=%s", req.GetVolumeId())
 	return resp, nil
+}
+
+// maxUnroutedUnmounts bounds the mounts removed from one target, which can
+// hold a vendor placeholder tmpfs under the volume mount.
+const maxUnroutedUnmounts = 4
+
+// unmountUnroutedTarget unmounts a target whose volume has no recorded route,
+// such as one published before routes were kept on disk. Kubelet leaves a
+// target that is still mounted after a successful unpublish, so the mount
+// would otherwise outlive the pod.
+func (n *NodeServer) unmountUnroutedTarget(volumeID, targetPath string) error {
+	for i := 0; ; i++ {
+		mounted, err := n.mounter.IsMountPoint(targetPath)
+		if err != nil {
+			return status.Errorf(codes.Internal,
+				"checking whether %s is mounted for volume %q: %v", targetPath, volumeID, err)
+		}
+		if !mounted {
+			if i == 0 {
+				klog.Infof("NodeUnpublishVolume: no route recorded for volume %q and %s is not mounted, treating as no-op",
+					volumeID, targetPath)
+			}
+			return nil
+		}
+		if i == maxUnroutedUnmounts {
+			return status.Errorf(codes.Internal,
+				"%s is still mounted after %d unmounts for volume %q", targetPath, i, volumeID)
+		}
+		klog.Warningf("NodeUnpublishVolume: no route recorded for volume %q, unmounting %s locally",
+			volumeID, targetPath)
+		if err := n.mounter.Unmount(targetPath); err != nil {
+			return status.Errorf(codes.Internal,
+				"unmounting %s for volume %q with no recorded route: %v", targetPath, volumeID, err)
+		}
+	}
 }
 
 // NodeGetCapabilities returns the capabilities supported by this node plugin.

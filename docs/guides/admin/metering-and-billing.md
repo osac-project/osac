@@ -190,16 +190,19 @@ Two paths connect them:
 
 ### External billing account id
 
-A tenant can carry its account id from your billing system. Set it on the tenant
-as `spec.external_billing_id` through the Fulfillment API, OSAC's management
-API. The field takes at most 256 characters. The Fulfillment API shows it to
-cloud provider admins; tenant users do not see it.
+Metering reads `status.external_billing_account_id` from the tenant's current
+billing assignment when it produces each usage heartbeat. It copies the value
+to the heartbeat's `external_billing_account_id` only when the assignment is
+`CONNECTED` and its billing account is `ACTIVE`. The field is omitted when the
+tenant has no current assignment, the assignment is `PENDING`, the account is
+inactive, or the account has no token. The value is the assignment's
+provider-agnostic attribution token, not the tenant id or a provider-native
+account id.
 
-Metering copies the current value onto each new usage event as
-`external_billing_account_id`. Any reader granted the heartbeat topics can read
-the copied value. The field is absent when the tenant has no id. Treat the value
-as a routing label, a value the billing system uses to route the charge. Events
-already published keep the value they carried.
+Any reader granted the heartbeat topics can read the copied value. Treat it as
+a routing label the billing system uses to route the charge. Reassignment
+affects only heartbeats produced afterward; already published events keep the
+value they carried.
 
 ## Worked example
 

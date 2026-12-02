@@ -322,27 +322,17 @@ func (s *PrivateProviderRateCardItemsServer) requireConnectedTenantAccount(ctx c
 	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
 		return unavailable
 	}
-	active, err := activeTenantAssignments(ctx, s.tenantAssignments, tenantID)
+	assignment, account, err := connectedActiveAssignmentAccount(
+		ctx, s.tenantAssignments, s.billingAccounts, tenantID,
+	)
 	if err != nil {
 		return s.mapRateCardTenantError(ctx, err)
 	}
-	if len(active) != 1 || active[0].GetStatus().GetConnectionState() !=
-		privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED {
+	if assignment == nil || account == nil {
 		return unavailable
 	}
-	accountID := active[0].GetSpec().GetBillingAccount().GetId()
-	account, err := s.billingAccounts.Get().SetId(accountID).Do(ctx)
-	if err != nil {
-		var missing *dao.ErrNotFound
-		if errors.As(err, &missing) {
-			return unavailable
-		}
-		return s.mapRateCardTenantError(ctx, err)
-	}
-	if !billingResourceLive(account.GetObject().GetMetadata()) {
-		return unavailable
-	}
-	return requireActiveBillingAccountState(assignmentAccountState(account.GetObject()), accountID)
+	accountID := assignment.GetSpec().GetBillingAccount().GetId()
+	return requireActiveBillingAccountState(assignmentAccountState(account), accountID)
 }
 
 // mapRateCardTenantError reports a failed tenant-account read without exposing the storage error.

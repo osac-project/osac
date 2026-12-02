@@ -74,6 +74,14 @@ message TenantBillingAssignmentsGetResponse {
   TenantBillingAssignment object = 1;
 }
 
+message TenantBillingAssignmentsGetActiveBillingAssignmentRequest {
+  string tenant_id = 1;
+}
+
+message TenantBillingAssignmentsGetActiveBillingAssignmentResponse {
+  string external_billing_account_id = 1;
+}
+
 message TenantBillingAssignmentsCreateRequest {
   TenantBillingAssignment object = 1;
 }
@@ -127,6 +135,13 @@ service TenantBillingAssignments {
       get: "/api/private/v1/billing/tenant_billing_assignments/{id}"
       response_body: "object"
     };
+  }
+
+  // Returns the attribution token for a tenant's current CONNECTED billing assignment.
+  // This read is reserved for the metering service and is not exposed through REST.
+  rpc GetActiveBillingAssignment(TenantBillingAssignmentsGetActiveBillingAssignmentRequest)
+      returns (TenantBillingAssignmentsGetActiveBillingAssignmentResponse) {
+    option (cleanapi.method).private = true;
   }
 
   // Assigns a tenant to a billing account. Rejects a tenant that already has an active assignment with

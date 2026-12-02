@@ -32,12 +32,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TenantBillingAssignments_List_FullMethodName   = "/osac.private.v1.TenantBillingAssignments/List"
-	TenantBillingAssignments_Get_FullMethodName    = "/osac.private.v1.TenantBillingAssignments/Get"
-	TenantBillingAssignments_Create_FullMethodName = "/osac.private.v1.TenantBillingAssignments/Create"
-	TenantBillingAssignments_Update_FullMethodName = "/osac.private.v1.TenantBillingAssignments/Update"
-	TenantBillingAssignments_Delete_FullMethodName = "/osac.private.v1.TenantBillingAssignments/Delete"
-	TenantBillingAssignments_Signal_FullMethodName = "/osac.private.v1.TenantBillingAssignments/Signal"
+	TenantBillingAssignments_List_FullMethodName                       = "/osac.private.v1.TenantBillingAssignments/List"
+	TenantBillingAssignments_Get_FullMethodName                        = "/osac.private.v1.TenantBillingAssignments/Get"
+	TenantBillingAssignments_GetActiveBillingAssignment_FullMethodName = "/osac.private.v1.TenantBillingAssignments/GetActiveBillingAssignment"
+	TenantBillingAssignments_Create_FullMethodName                     = "/osac.private.v1.TenantBillingAssignments/Create"
+	TenantBillingAssignments_Update_FullMethodName                     = "/osac.private.v1.TenantBillingAssignments/Update"
+	TenantBillingAssignments_Delete_FullMethodName                     = "/osac.private.v1.TenantBillingAssignments/Delete"
+	TenantBillingAssignments_Signal_FullMethodName                     = "/osac.private.v1.TenantBillingAssignments/Signal"
 )
 
 // TenantBillingAssignmentsClient is the client API for TenantBillingAssignments service.
@@ -55,6 +56,9 @@ type TenantBillingAssignmentsClient interface {
 	List(ctx context.Context, in *TenantBillingAssignmentsListRequest, opts ...grpc.CallOption) (*TenantBillingAssignmentsListResponse, error)
 	// Gets one assignment interval.
 	Get(ctx context.Context, in *TenantBillingAssignmentsGetRequest, opts ...grpc.CallOption) (*TenantBillingAssignmentsGetResponse, error)
+	// Returns the attribution token for a tenant's current CONNECTED billing assignment.
+	// This read is reserved for the metering service and is not exposed through REST.
+	GetActiveBillingAssignment(ctx context.Context, in *TenantBillingAssignmentsGetActiveBillingAssignmentRequest, opts ...grpc.CallOption) (*TenantBillingAssignmentsGetActiveBillingAssignmentResponse, error)
 	// Assigns a tenant to a billing account. Rejects a tenant that already has an active assignment with
 	// FAILED_PRECONDITION/TENANT_ALREADY_BOUND, an account already linked to another tenant with
 	// FAILED_PRECONDITION/ACCOUNT_ALREADY_BOUND, and an INACTIVE or UNKNOWN account with
@@ -97,6 +101,16 @@ func (c *tenantBillingAssignmentsClient) Get(ctx context.Context, in *TenantBill
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(TenantBillingAssignmentsGetResponse)
 	err := c.cc.Invoke(ctx, TenantBillingAssignments_Get_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantBillingAssignmentsClient) GetActiveBillingAssignment(ctx context.Context, in *TenantBillingAssignmentsGetActiveBillingAssignmentRequest, opts ...grpc.CallOption) (*TenantBillingAssignmentsGetActiveBillingAssignmentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TenantBillingAssignmentsGetActiveBillingAssignmentResponse)
+	err := c.cc.Invoke(ctx, TenantBillingAssignments_GetActiveBillingAssignment_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +172,9 @@ type TenantBillingAssignmentsServer interface {
 	List(context.Context, *TenantBillingAssignmentsListRequest) (*TenantBillingAssignmentsListResponse, error)
 	// Gets one assignment interval.
 	Get(context.Context, *TenantBillingAssignmentsGetRequest) (*TenantBillingAssignmentsGetResponse, error)
+	// Returns the attribution token for a tenant's current CONNECTED billing assignment.
+	// This read is reserved for the metering service and is not exposed through REST.
+	GetActiveBillingAssignment(context.Context, *TenantBillingAssignmentsGetActiveBillingAssignmentRequest) (*TenantBillingAssignmentsGetActiveBillingAssignmentResponse, error)
 	// Assigns a tenant to a billing account. Rejects a tenant that already has an active assignment with
 	// FAILED_PRECONDITION/TENANT_ALREADY_BOUND, an account already linked to another tenant with
 	// FAILED_PRECONDITION/ACCOUNT_ALREADY_BOUND, and an INACTIVE or UNKNOWN account with
@@ -191,6 +208,9 @@ func (UnimplementedTenantBillingAssignmentsServer) List(context.Context, *Tenant
 }
 func (UnimplementedTenantBillingAssignmentsServer) Get(context.Context, *TenantBillingAssignmentsGetRequest) (*TenantBillingAssignmentsGetResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Get not implemented")
+}
+func (UnimplementedTenantBillingAssignmentsServer) GetActiveBillingAssignment(context.Context, *TenantBillingAssignmentsGetActiveBillingAssignmentRequest) (*TenantBillingAssignmentsGetActiveBillingAssignmentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetActiveBillingAssignment not implemented")
 }
 func (UnimplementedTenantBillingAssignmentsServer) Create(context.Context, *TenantBillingAssignmentsCreateRequest) (*TenantBillingAssignmentsCreateResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Create not implemented")
@@ -258,6 +278,24 @@ func _TenantBillingAssignments_Get_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TenantBillingAssignmentsServer).Get(ctx, req.(*TenantBillingAssignmentsGetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantBillingAssignments_GetActiveBillingAssignment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TenantBillingAssignmentsGetActiveBillingAssignmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantBillingAssignmentsServer).GetActiveBillingAssignment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantBillingAssignments_GetActiveBillingAssignment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantBillingAssignmentsServer).GetActiveBillingAssignment(ctx, req.(*TenantBillingAssignmentsGetActiveBillingAssignmentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -348,6 +386,10 @@ var TenantBillingAssignments_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Get",
 			Handler:    _TenantBillingAssignments_Get_Handler,
+		},
+		{
+			MethodName: "GetActiveBillingAssignment",
+			Handler:    _TenantBillingAssignments_GetActiveBillingAssignment_Handler,
 		},
 		{
 			MethodName: "Create",

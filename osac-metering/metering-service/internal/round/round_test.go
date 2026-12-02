@@ -25,6 +25,7 @@ import (
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/go-logr/logr"
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -47,7 +48,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var base = time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+var base = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
 // TestCatchUpRefusesWhenRetentionDeletedTheStoredOffset checks that a stored heartbeat
 // offset below the topic's log start refuses the round instead of resuming at the
@@ -86,8 +87,8 @@ func TestCatchUpRefusesWhenRetentionDeletedTheStoredOffset(t *testing.T) {
 	// Billing holds: nothing new was sent after the two rounds that succeeded.
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, p.Tenant))
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -141,9 +142,9 @@ func TestCatchUpRefusesWhenHeartbeatTopicWasRecreated(t *testing.T) {
 	// Billing holds: nothing new was sent after the three rounds that succeeded.
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, p.Tenant))
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -258,7 +259,7 @@ func TestRoundBillsEventsOnACustomPrefix(t *testing.T) {
 
 	roundLoop, err := round.New(
 		store, calculator, testenv.NewClient(t), testenv.NewConsumer(t), logr.Discard(),
-		&sync.RWMutex{}, prefix,
+		&sync.RWMutex{}, prefix, nil,
 	)
 	if err != nil {
 		t.Fatalf("creating round: %v", err)
@@ -393,7 +394,7 @@ func TestOnceHoldsRulesGateForWholeTick(t *testing.T) {
 	}
 	gate := &sync.RWMutex{}
 	r, err := round.New(
-		store, probe, testenv.NewClient(t), testenv.NewConsumer(t), logr.Discard(), gate, "",
+		store, probe, testenv.NewClient(t), testenv.NewConsumer(t), logr.Discard(), gate, "", nil,
 	)
 	if err != nil {
 		t.Fatalf("creating round: %v", err)
@@ -506,14 +507,14 @@ func TestCatchUpReadsOversizedGroupsWhole(t *testing.T) {
 	// 10:05 to 10:07. Within the 10:03 group the meters arrive in the round's key order.
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	wantBeats := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:40Z..2026-10-05T10:03:00Z 20.000000",
-		"compute 2026-10-05T10:02:20Z..2026-10-05T10:02:40Z 20.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:20Z 20.000000",
-		"compute 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 60.000000",
-		"compute 2026-10-05T10:04:00Z..2026-10-05T10:05:00Z 60.000000",
-		"compute 2026-10-05T10:05:00Z..2026-10-05T10:07:00Z 120.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:40Z..2026-12-03T10:03:00Z 20.000000",
+		"compute 2026-12-03T10:02:20Z..2026-12-03T10:02:40Z 20.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:20Z 20.000000",
+		"compute 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 60.000000",
+		"compute 2026-12-03T10:04:00Z..2026-12-03T10:05:00Z 60.000000",
+		"compute 2026-12-03T10:05:00Z..2026-12-03T10:07:00Z 120.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantBeats) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(wantBeats))
@@ -607,12 +608,12 @@ func TestCatchUpCommitsPerGroup(t *testing.T) {
 
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	wantBeats := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:30Z..2026-10-05T10:03:00Z 30.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:30Z 30.000000",
-		"compute 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 60.000000",
-		"compute 2026-10-05T10:04:00Z..2026-10-05T10:05:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:30Z..2026-12-03T10:03:00Z 30.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:30Z 30.000000",
+		"compute 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 60.000000",
+		"compute 2026-12-03T10:04:00Z..2026-12-03T10:05:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantBeats) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(wantBeats))
@@ -1009,9 +1010,9 @@ func TestRevisionBoundarySplitsHeartbeats(t *testing.T) {
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	got := pipelinetest.BeatLines(beats)
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:01:30Z 30.000000",
-		"compute 2026-10-05T10:01:30Z..2026-10-05T10:02:00Z 30.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:01:30Z 30.000000",
+		"compute 2026-12-03T10:01:30Z..2026-12-03T10:02:00Z 30.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1249,8 +1250,8 @@ func TestUnjustifiedLedgerIsReversed(t *testing.T) {
 
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z -60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z -60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1309,8 +1310,8 @@ func TestStateChangeAtRoundTimeIsNotANewFact(t *testing.T) {
 	// state — and only the tail path's fallback compares it, reversing the usage.
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z -60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z -60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1358,7 +1359,7 @@ func TestRunningAtRoundBoundaryIsNotLost(t *testing.T) {
 	p.WaitOutboxEmpty(t)
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	want := []string{
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1397,9 +1398,9 @@ func TestRunningAtRoundBoundaryBillsEachMinuteOnce(t *testing.T) {
 
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	want := []string{
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 60.000000",
-		"compute 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 60.000000",
+		"compute 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1454,8 +1455,8 @@ func TestRootReadyAtRoundBoundaryIsNotLost(t *testing.T) {
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, tenant))
 	sort.Strings(got)
 	want := []string{
-		"allocation 2026-10-05T10:00:00Z..2026-10-05T10:02:00Z 120.000000",
-		"control_plane 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
+		"allocation 2026-12-03T10:00:00Z..2026-12-03T10:02:00Z 120.000000",
+		"control_plane 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1575,11 +1576,11 @@ func TestLateResizeSendsPositiveAndNegativeCorrections(t *testing.T) {
 
 	got := pipelinetest.BeatLines(pipelinetest.SentHeartbeats(t, p.Tenant))
 	want := []string{
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 60.000000",
-		"compute 2026-10-05T10:02:30Z..2026-10-05T10:04:00Z 90.000000",
-		"compute 2026-10-05T10:02:30Z..2026-10-05T10:03:00Z -30.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 60.000000",
+		"compute 2026-12-03T10:02:30Z..2026-12-03T10:04:00Z 90.000000",
+		"compute 2026-12-03T10:02:30Z..2026-12-03T10:03:00Z -30.000000",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("heartbeats mismatch:\ngot:\n%s\nwant:\n%s", pipelinetest.Join(got), pipelinetest.Join(want))
@@ -1866,32 +1867,82 @@ func heartbeatDataOf(t *testing.T, row database.OutboxRow) schema.HeartbeatData 
 	return data
 }
 
-func TestRoundCarriesTheLatestExternalBillingAccountID(t *testing.T) {
-	const tenant = "billing-round"
-	p := pipelinetest.NewPipeline(t, tenant)
+type assignmentReaderStub struct {
+	externalBillingAccountID string
+	err                      error
+	tenants                  []string
+	deadline                 time.Time
+}
+
+func (r *assignmentReaderStub) GetActiveBillingAssignment(ctx context.Context, tenantID string) (string, error) {
+	r.tenants = append(r.tenants, tenantID)
+	r.deadline, _ = ctx.Deadline()
+	return r.externalBillingAccountID, r.err
+}
+
+func TestRoundReadsAssignmentForVMaaSAndCaaSHeartbeats(t *testing.T) {
+	const tenant = "billing-assignment-pipeline"
+	reader := &assignmentReaderStub{externalBillingAccountID: "connected-assignment-token"}
+	p := pipelinetest.NewPipelineWithAssignmentReader(t, tenant, testenv.Database(t),
+		[]rules.Revision{testenv.DefaultRevision(t)}, reader, logr.Discard())
 	created := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
 		base, base, "web", "RUNNING", base, "small", base)
-	created.SetExternalBillingId("acct-1")
+	created.SetExternalBillingId("resource-source-value")
+	cluster := testenv.ClusterEvent("c1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+		base, base, "web", "READY", base, "openshift-4-19", "4.19.0", base)
+	cluster.SetExternalBillingId("tenant-source-value")
+	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{created, cluster})
+	p.FoldAll(t, total)
+	p.RoundAt(t, base.Add(time.Minute))
+
+	rows := pendingHeartbeats(t, p.Store, tenant)
+	if len(rows) == 0 {
+		t.Fatal("expected heartbeats for the first round")
+	}
+	resourceTypes := map[string]bool{}
+	for _, row := range rows {
+		data := heartbeatDataOf(t, row)
+		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != reader.externalBillingAccountID {
+			t.Fatalf("heartbeat %s billing id = %v, want the active assignment token", row.ID, data.ExternalBillingAccountID)
+		}
+		resourceTypes[data.ResourceType] = true
+	}
+	if !resourceTypes[schema.ResourceTypeComputeInstance] || !resourceTypes[schema.ResourceTypeClusterOrder] {
+		t.Fatalf("heartbeats did not cover both VMaaS and CaaS resources: %v", resourceTypes)
+	}
+	if len(reader.tenants) != 1 || reader.tenants[0] != tenant {
+		t.Fatalf("assignment reads = %v, want one read for %q", reader.tenants, tenant)
+	}
+}
+
+func TestRoundUsesReassignedValueOnlyForHeartbeatsProducedAfterReassignment(t *testing.T) {
+	const tenant = "billing-round-reassignment"
+	reader := &assignmentReaderStub{externalBillingAccountID: "first-assignment-token"}
+	p := pipelinetest.NewPipelineWithAssignmentReader(t, tenant, testenv.Database(t),
+		[]rules.Revision{testenv.DefaultRevision(t)}, reader, logr.Discard())
+	created := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+		base, base, "web", "RUNNING", base, "small", base)
+	created.SetExternalBillingId("old-event-value")
 	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{created})
 	p.FoldAll(t, total)
 	p.RoundAt(t, base.Add(time.Minute))
 
-	first := pendingHeartbeats(t, p.Store, tenant)
-	if len(first) == 0 {
-		t.Fatal("expected heartbeats for the first round")
-	}
 	firstPayload := map[string]string{}
-	for _, row := range first {
+	for _, row := range pendingHeartbeats(t, p.Store, tenant) {
 		data := heartbeatDataOf(t, row)
-		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "acct-1" {
-			t.Fatalf("heartbeat %s billing id = %v, want acct-1", row.ID, data.ExternalBillingAccountID)
+		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "first-assignment-token" {
+			t.Fatalf("first heartbeat %s billing id = %v", row.ID, data.ExternalBillingAccountID)
 		}
 		firstPayload[row.ID] = string(row.Payload)
 	}
+	if len(firstPayload) == 0 {
+		t.Fatal("expected first-round heartbeats")
+	}
 
+	reader.externalBillingAccountID = "reassigned-token"
 	changed := testenv.VMEvent("e2", privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
 		base.Add(time.Minute), base, "web", "RUNNING", base, "small", base)
-	changed.SetExternalBillingId("acct-2")
+	changed.SetExternalBillingId("another-old-event-value")
 	total += testenv.ProduceEvents(t, tenant, []*privatev1.Event{changed})
 	p.FoldAll(t, total)
 	p.RoundAt(t, base.Add(2*time.Minute))
@@ -1906,12 +1957,94 @@ func TestRoundCarriesTheLatestExternalBillingAccountID(t *testing.T) {
 		}
 		sawNew = true
 		data := heartbeatDataOf(t, row)
-		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "acct-2" {
-			t.Fatalf("new heartbeat %s billing id = %v, want acct-2", row.ID, data.ExternalBillingAccountID)
+		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "reassigned-token" {
+			t.Fatalf("new heartbeat %s billing id = %v, want reassigned-token", row.ID, data.ExternalBillingAccountID)
 		}
 	}
 	if !sawNew {
-		t.Fatal("the round after the billing id change wrote no new heartbeat")
+		t.Fatal("the round after reassignment wrote no new heartbeat")
+	}
+	if len(reader.tenants) != 2 {
+		t.Fatalf("assignment read count = %d, want one per produced round", len(reader.tenants))
+	}
+}
+
+type recordingLogSink struct {
+	mu     sync.Mutex
+	output strings.Builder
+}
+
+func (s *recordingLogSink) Init(logr.RuntimeInfo) {}
+func (s *recordingLogSink) Enabled(int) bool      { return true }
+func (s *recordingLogSink) Info(_ int, message string, values ...any) {
+	s.write(message, values...)
+}
+func (s *recordingLogSink) Error(err error, message string, values ...any) {
+	if err != nil {
+		values = append(values, "error", err.Error())
+	}
+	s.write(message, values...)
+}
+func (s *recordingLogSink) WithValues(...any) logr.LogSink { return s }
+func (s *recordingLogSink) WithName(string) logr.LogSink   { return s }
+func (s *recordingLogSink) write(message string, values ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Fprintln(&s.output, message, values)
+}
+func (s *recordingLogSink) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.output.String()
+}
+
+func TestRoundContinuesAndRedactsFailedAssignmentRead(t *testing.T) {
+	const tenant = "billing-round-read-failure"
+	const secret = "assignment-token-must-not-appear-outside-event-body"
+	reader := &assignmentReaderStub{err: fmt.Errorf("%w: %s", context.DeadlineExceeded, secret)}
+	logSink := &recordingLogSink{}
+	p := pipelinetest.NewPipelineWithAssignmentReader(t, tenant, testenv.Database(t),
+		[]rules.Revision{testenv.DefaultRevision(t)}, reader, logr.New(logSink))
+	event := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+		base, base, "web", "RUNNING", base, "small", base)
+	event.SetExternalBillingId("source-event-value")
+	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{event})
+	p.FoldAll(t, total)
+	p.RoundAt(t, base.Add(time.Minute))
+
+	rows := pendingHeartbeats(t, p.Store, tenant)
+	if len(rows) == 0 {
+		t.Fatal("a failed assignment read must not stop heartbeat production")
+	}
+	for _, row := range rows {
+		data := heartbeatDataOf(t, row)
+		if data.ExternalBillingAccountID != nil || strings.Contains(string(row.Payload), secret) ||
+			strings.Contains(string(row.Payload), "source-event-value") {
+			t.Fatalf("failed assignment read leaked an account value in heartbeat %s", row.ID)
+		}
+	}
+	logs := logSink.String()
+	if !strings.Contains(logs, "FULFILLMENT_READ_FAILED") {
+		t.Fatal("failed assignment read did not log the stable reason code")
+	}
+	if reader.deadline.IsZero() || time.Until(reader.deadline) > 2*time.Second {
+		t.Fatalf("assignment read deadline = %v, want a short bounded deadline", reader.deadline)
+	}
+	if strings.Contains(logs, secret) || strings.Contains(logs, "source-event-value") {
+		t.Fatal("assignment value appeared in logs")
+	}
+	families, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gathering metrics: %v", err)
+	}
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if strings.Contains(label.GetValue(), secret) || strings.Contains(label.GetValue(), "source-event-value") {
+					t.Fatalf("assignment value appeared in metric %s label %s", family.GetName(), label.GetName())
+				}
+			}
+		}
 	}
 }
 
@@ -2041,40 +2174,13 @@ func TestFoldAllWaitsForConsumerRelease(t *testing.T) {
 	pipeline.FoldAll(t, total)
 }
 
-// TestRoundCarriesBillingAccountFromLaterEventOffset checks that a later Kafka
-// offset wins when its event timestamp is earlier than a previous envelope.
-func TestRoundCarriesBillingAccountFromLaterEventOffset(t *testing.T) {
-	const tenant = "billing-round-offset"
-	p := pipelinetest.NewPipeline(t, tenant)
-	laterStamp := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
-		base.Add(time.Minute), base, "web", "RUNNING", base, "small", base)
-	laterStamp.SetExternalBillingId("acct-2")
-	earlierStamp := testenv.VMEvent("e2", privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED,
-		base, base, "web", "RUNNING", base, "small", base)
-	earlierStamp.SetExternalBillingId("acct-1")
-	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{laterStamp, earlierStamp})
-	p.FoldAll(t, total)
-	p.RoundAt(t, base.Add(2*time.Minute))
-	rows := pendingHeartbeats(t, p.Store, tenant)
-	if len(rows) == 0 {
-		t.Fatal("expected heartbeats")
-	}
-	for _, row := range rows {
-		data := heartbeatDataOf(t, row)
-		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "acct-1" {
-			t.Fatalf("heartbeat %s billing id = %v, want acct-1 from the later offset",
-				row.ID, data.ExternalBillingAccountID)
-		}
-	}
-}
-
 func TestRoundOmitsExternalBillingAccountIDWhenTheTenantHasNone(t *testing.T) {
 	const tenant = "billing-round-empty"
 	p := pipelinetest.NewPipeline(t, tenant)
-	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{
-		testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
-			base, base, "web", "RUNNING", base, "small", base),
-	})
+	event := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+		base, base, "web", "RUNNING", base, "small", base)
+	event.SetExternalBillingId(tenant)
+	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{event})
 	p.FoldAll(t, total)
 	p.RoundAt(t, base.Add(time.Minute))
 	rows := pendingHeartbeats(t, p.Store, tenant)
@@ -2092,14 +2198,14 @@ func TestRoundOmitsExternalBillingAccountIDWhenTheTenantHasNone(t *testing.T) {
 	}
 }
 
-// TestRoundKeepsBillingAccountOnDeletionReversal bills a VM, then deletes it and
-// the tenant. The tenant delete event still carries the account, which is what the
-// publisher stamps from the archived tenant row. The reversal that takes back the
-// minutes billed after the VM was deleted must name that same account.
-func TestRoundKeepsBillingAccountOnDeletionReversal(t *testing.T) {
+// TestRoundOmitsAssignmentAfterTenantDeletionForReversal bills a VM, then deletes
+// its tenant. The closed assignment is no longer eligible for the reversal heartbeat.
+func TestRoundOmitsAssignmentAfterTenantDeletionForReversal(t *testing.T) {
 	const tenant = "billing-round-reversal"
 	const account = "acct-1"
-	p := pipelinetest.NewPipeline(t, tenant)
+	reader := &assignmentReaderStub{externalBillingAccountID: account}
+	p := pipelinetest.NewPipelineWithAssignmentReader(t, tenant, testenv.Database(t),
+		[]rules.Revision{testenv.DefaultRevision(t)}, reader, logr.Discard())
 
 	created := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
 		base, base, "web", "RUNNING", base, "small", base)
@@ -2128,6 +2234,7 @@ func TestRoundKeepsBillingAccountOnDeletionReversal(t *testing.T) {
 	tenantDeleted.SetExternalBillingId(account)
 	total += testenv.ProduceEvents(t, tenant, []*privatev1.Event{vmDeleted, tenantDeleted})
 	p.FoldAll(t, total)
+	reader.externalBillingAccountID = ""
 	p.RoundAt(t, base.Add(2*time.Minute))
 
 	var reversals int
@@ -2141,9 +2248,9 @@ func TestRoundKeepsBillingAccountOnDeletionReversal(t *testing.T) {
 			continue
 		}
 		reversals++
-		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != account {
-			t.Fatalf("reversal heartbeat %s billing id = %v, want %s",
-				row.ID, data.ExternalBillingAccountID, account)
+		if data.ExternalBillingAccountID != nil {
+			t.Fatalf("reversal heartbeat %s has a token for the tombstoned assignment: %q",
+				row.ID, *data.ExternalBillingAccountID)
 		}
 	}
 	if reversals == 0 {

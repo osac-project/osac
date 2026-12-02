@@ -629,7 +629,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetUser().GetSpec().GetCredentials()).To(BeNil())
 		})
 
-		It("Stamps the current billing id on every event in one batch", func() {
+		It("Does not copy a tenant spec billing id onto events", func() {
 			withID := "billing-" + uuid.New()
 			withoutRow := "plain-" + uuid.New()
 			withoutID := "empty-" + uuid.New()
@@ -650,11 +650,11 @@ var _ = Describe("Event publisher", Ordered, func() {
 
 			// The tenant insert fires create_default_project and is itself a tracked
 			// change, so the topic carries the default project create, the tenant
-			// create, p-1 and p-2. All four must carry the account.
+			// create, p-1 and p-2. None may copy the tenant spec value.
 			stamped := collectKafkaEvents(client, DefaultEventTopicPrefix+withID, 4)
 			Expect(stamped).To(HaveLen(4))
 			for _, got := range stamped {
-				Expect(got.event.GetExternalBillingId()).To(Equal("acct-1"))
+				Expect(got.event.HasExternalBillingId()).To(BeFalse())
 			}
 			// A tenant insert also creates its default project, so the topic carries
 			// that project create plus the tenant create and p-4.
@@ -665,7 +665,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			}
 		})
 
-		It("Stamps the events of a tenant deleted in the same batch", func() {
+		It("Does not copy a deleted tenant's spec billing id onto events", func() {
 			tenant := "deleted-" + uuid.New()
 			_, err := pool.Exec(encodeCtx, `
 				insert into tenants (id, name, tenant, creator, data)
@@ -679,8 +679,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			// Delete the projects and then the tenant, the order the tenants server uses.
-			// The tenant row is gone when the publisher runs, so the id can only come
-			// from the delete change in this batch.
+			// The tenant row is gone when the publisher runs; the spec value must not
+			// be copied from the delete change either.
 			_, err = pool.Exec(encodeCtx, `delete from projects where tenant = $1`, tenant)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = pool.Exec(encodeCtx, `delete from tenants where name = $1`, tenant)
@@ -694,7 +694,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, 6)
 			Expect(events).To(HaveLen(6))
 			for _, got := range events {
-				Expect(got.event.GetExternalBillingId()).To(Equal("acct-gone"))
+				Expect(got.event.HasExternalBillingId()).To(BeFalse())
 			}
 
 			// The tenant delete event is the one whose id has no other source, because
@@ -707,7 +707,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 				}
 			}
 			Expect(tenantDelete).NotTo(BeNil())
-			Expect(tenantDelete.GetExternalBillingId()).To(Equal("acct-gone"))
+			Expect(tenantDelete.HasExternalBillingId()).To(BeFalse())
 		})
 
 		It("Maps each Event payload type to a unique table name", func() {

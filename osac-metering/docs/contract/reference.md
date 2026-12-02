@@ -20,7 +20,7 @@ It is generated from the metering field registry, the default rule revision the 
 | Rule | A meter definition in a rule revision: the states that bill, the dimensions the meter carries, and the multiplier. |
 | Rule revision | An immutable set of meter rules with an effective date. The chart ships the default revision. |
 | Schema version | The published shape of a usage event, named by the suffix of its CloudEvent type, for example `v1`. |
-| External billing account id | The tenant's id in the provider's billing system, carried by usage events when the tenant has one. The provider supplies the id and owns its correctness. M360 keeps its own tenant mapping, so this is the provider's identifier. |
+| External billing account id | An optional routing label on usage events. Its source and meaning depend on the schema version; see Billing account id. |
 
 ## How to read usage
 
@@ -59,7 +59,7 @@ A reader drops an event whose id it has already seen and never recomputes the id
 
 ## Schema versions
 
-Every usage event names its schema version in the CloudEvent `type`: the suffix after the last dot, for example `v1` in `osac.resource.heartbeat.v1`.
+Every usage event names its schema version in the CloudEvent `type`: the suffix after the last dot, for example `v2` in `osac.resource.heartbeat.v2`.
 
 A published schema never changes. A new field is a new version file with the next version and the date it takes effect. The old file stays, so its records stay readable.
 
@@ -72,6 +72,7 @@ A published version stays readable for as long as its records are retained. Rete
 | Version | CloudEvent type | Effective from | Source file | SHA-256 |
 |---|---|---|---|---|
 | `v1` | `osac.resource.heartbeat.v1` | 1970-01-01T00:00:00Z | `osac-metering/schema/versions/v1.json` | `6f691f271e178162b4b5c0ad4e0049ac69d68214951bb812b723ac2ec5602988` |
+| `v2` | `osac.resource.heartbeat.v2` | 2026-12-02T00:00:00Z | `osac-metering/schema/versions/v2.json` | `6b73c06dbd4edc63a3ec942da30f627630c3c57409a2e8085f1a8d8111bc9cda` |
 
 A reader that meets a type it has not adopted alerts, keeps the event, and adds support before that version's effective date. OSAC's adapters forward the CloudEvent type unchanged; they never relabel an event as another version.
 
@@ -112,6 +113,44 @@ A reader that meets a type it has not adopted alerts, keeps the event, and adds 
 | `last_applied_offset` | integer | required | event-log offset | Position in the tenant's event topic the round had folded. |
 | `rules_revision` | string | required | - | Rule revision that produced the event, for example 0001. |
 | `external_billing_account_id` | string | optional | - | Tenant's external billing account id, when the tenant has one. The provider supplies it; OSAC copies it as given. M360 keeps its own mapping. The event omits it otherwise. |
+
+### Event fields of version `v2`
+
+#### CloudEvent attributes
+
+| Field | Type | Required | Unit | Meaning |
+|---|---|---|---|---|
+| `specversion` | string, always `1.0` | required | - | CloudEvents specification version. Always 1.0. |
+| `id` | string | required | - | Deduplication key: lower-case hex SHA-256 of the tenant, resource type, resource id, meter, component, billing dimensions, interval start, interval end, and heartbeat time. It leaves out the quantity and the external billing account id, so a resend carries the same id. |
+| `type` | string, always `osac.resource.heartbeat.v2` | required | - | CloudEvents type. Always osac.resource.heartbeat.v2; the suffix is the schema version. |
+| `source` | string, always `osac-metering` | required | - | Producer of the event. Always osac-metering. |
+| `datacontenttype` | string, always `application/json` | required | - | Media type of the payload. Always application/json. |
+| `time` | string | required | UTC, whole seconds | CloudEvents time. Equal to the interval start in data.usage.from. |
+| `osacresourceid` | string | required | - | Resource id the usage belongs to. Equal to data.resource_id. |
+| `osacresourcetype` | string | required | - | Resource type value the usage belongs to. Equal to data.resource_type. |
+| `osactenant` | string | required | - | Tenant the usage belongs to. Equal to data.tenant_id. |
+
+#### Payload
+
+| Field | Type | Required | Unit | Meaning |
+|---|---|---|---|---|
+| `tenant_id` | string | required | - | Tenant the usage belongs to. |
+| `resource_type` | string | required | - | Resource type value the usage belongs to, for example cluster_order. The resources section lists every value. |
+| `resource_id` | string | required | - | Id of the resource the usage belongs to. |
+| `meter` | string | required | - | Meter name from the default rule revision, for example compute. |
+| `component` | string | required | - | Billable line the meter feeds. It is the meter name unless the rule revision sets another. |
+| `billing_dimensions` | object of string | required | - | Dimension name to value for the interval. Each event carries its meter's dimensions plus deployment, tenant, project, catalog, template, and meter_type. The meter's dimensions are listed in the Dimensions table of each resource section; the identity dimensions are listed under Resources and meters. |
+| `usage` | object | required | - | One measured interval. From is inclusive and to is exclusive. |
+| `usage.semantics` | string, always `interval` | required | - | Always interval: the quantity covers one interval and is never cumulative. |
+| `usage.from` | string | required | UTC, whole seconds | Start of the interval, inclusive. |
+| `usage.to` | string | required | UTC, whole seconds | End of the interval, exclusive. |
+| `usage.quantity` | string | required | the meter's unit | Measured quantity as fixed-point text with exactly six decimals. Negative for a correction. |
+| `usage.unit` | string | required | - | Meter unit, for example second or gibibyte_second. |
+| `usage.precision` | string, always `second` | required | - | Source clock precision. Always second; every timestamp is whole seconds. |
+| `heartbeat_time` | string | required | UTC, whole seconds | Round time that produced the event. It is part of the deduplication key. |
+| `last_applied_offset` | integer | required | event-log offset | Position in the tenant's event topic the round had folded. |
+| `rules_revision` | string | required | - | Rule revision that produced the event, for example 0001. |
+| `external_billing_account_id` | string | optional | - | Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists. |
 
 The billable line that `component` names is listed in the Component column of each resource table below.
 
@@ -381,9 +420,13 @@ Tracked fields:
 
 ## Billing account id
 
-Schema version `v1` and later carry `external_billing_account_id` when the tenant has one. A tenant without one omits it. The field is optional. The provider supplies it and ensures it matches the account in their billing system; OSAC copies it as given. M360 keeps its own mapping.
+Schema version `v1` and later carry `external_billing_account_id` when the producer has a value. The field is optional. Its source and meaning are defined by each version:
 
-The id never correlates usage. Match a correction to the event it corrects by tenant, resource, meter, component, and billing dimensions. The id can change while usage is in flight: metering stamps each event with the id current when its round builds it and never rewrites published events.
+In schema version `v1`: Tenant's external billing account id, when the tenant has one. The provider supplies it; OSAC copies it as given. M360 keeps its own mapping. The event omits it otherwise.
+
+In schema version `v2`: Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists.
+
+The value is a routing label, not a usage identity. Match a correction to the event it corrects by tenant, resource, meter, component, and billing dimensions. Metering reads the current value when it produces each heartbeat and never rewrites published events.
 
 ## Regenerating this reference
 

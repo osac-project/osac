@@ -58,6 +58,14 @@ spec:
             items:
               - key: bundle.pem
                 path: bundle.pem
+        {{- if .Values.fulfillment.credentialsSecret }}
+        - name: fulfillment-credentials
+          secret:
+            secretName: {{ .Values.fulfillment.credentialsSecret }}
+            items:
+              - key: {{ .Values.fulfillment.clientSecretKey }}
+                path: client-secret
+        {{- end }}
       initContainers:
         {{- include "osac-metering.kafkaSecretsInitContainer" (list . (include "osac-metering.kafkaSaslSecretName" .)) | nindent 8 }}
       containers:
@@ -83,6 +91,18 @@ spec:
               value: {{ include "osac-metering.kafkaSaslUsername" . | quote }}
             - name: KAFKA_SASL_PASSWORD_FILE
               value: /etc/kafka-secrets/password
+            - name: FULFILLMENT_ADDRESS
+              value: {{ .Values.fulfillment.address | quote }}
+            - name: FULFILLMENT_TOKEN_URL
+              value: {{ .Values.fulfillment.tokenUrl | quote }}
+            - name: FULFILLMENT_CLIENT_ID
+              value: osac-metering
+            - name: FULFILLMENT_CA_CERT_FILE
+              value: /etc/ca-bundle/bundle.pem
+            {{- if .Values.fulfillment.credentialsSecret }}
+            - name: FULFILLMENT_CLIENT_SECRET_FILE
+              value: /etc/fulfillment/credentials/client-secret
+            {{- end }}
           volumeMounts:
             - name: kafka-secrets
               mountPath: /etc/kafka-secrets
@@ -93,6 +113,11 @@ spec:
             - name: ca-bundle
               mountPath: /etc/ca-bundle
               readOnly: true
+            {{- if .Values.fulfillment.credentialsSecret }}
+            - name: fulfillment-credentials
+              mountPath: /etc/fulfillment/credentials
+              readOnly: true
+            {{- end }}
           ports:
             - name: health
               containerPort: 8080

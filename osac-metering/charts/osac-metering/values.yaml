@@ -21,6 +21,17 @@ certs:
   caBundle:
     configMap: ca-bundle
 
+# Optional Fulfillment private API read used to stamp each produced heartbeat
+# with the current CONNECTED assignment. Provision the osac-metering OAuth client
+# through the existing OIDC client-credentials mechanism and store its secret in
+# the referenced Kubernetes Secret. With these values empty, metering continues
+# without the optional event field.
+fulfillment:
+  address: ""
+  tokenUrl: ""
+  credentialsSecret: ""
+  clientSecretKey: client-secret
+
 # Sizing: one catch-up pass reads up to CatchUpBatch (500) round groups of
 # heartbeats into memory before applying them one group per transaction. A
 # caught heartbeat costs ~460 bytes in use (a 208-byte struct plus its ID and

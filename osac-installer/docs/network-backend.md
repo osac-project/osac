@@ -63,7 +63,15 @@ aap:
   enforces. The installer rejects the value for any other Fabric Manager and
   rejects a raw `AGENTLESS_NET_TRANSIT_POOL` entry in
   `aap.instanceGroups.networkFulfillment`. It cannot change while
-  VirtualNetworks exist.
+  VirtualNetworks exist. The pool is a provider-wide resource shared by every
+  tenant: each VirtualNetwork holds one `/31` from creation, including a
+  VirtualNetwork without any Subnet, so a tenant that creates many
+  VirtualNetworks can exhaust the pool for the whole installation. Exhaustion
+  is reported as a provider-wide `transit_pool_exhausted` failure rather than
+  a per-tenant one; per-tenant VirtualNetwork quotas are separate work. The
+  pool prefix also appears in the tenant-facing "overlaps the excluded range"
+  error, because telling a tenant which range is reserved is part of the
+  validation contract; it is not treated as a secret.
 - `networkClass.defaults` and `networkClass.eastWestCapabilities` become the
   NetworkClass and cannot change after installation. Rules use SecurityGroup
   rule fields: TCP and UDP rules need `portFrom` and `portTo`; ICMP and ALL

@@ -268,7 +268,9 @@ path remains available as an advanced `AGENTLESS_NET_STATE_FILE` override.
 `/31` transit link is allocated from. The installer sets it from
 `global.networking.agentlessNet.transitPoolCidr`; it must be `/19` or shorter
 and must not overlap the tenant address plan or the provider infrastructure
-ranges. It cannot change while VirtualNetworks exist.
+ranges. It cannot change while VirtualNetworks exist. The pool is shared by
+every tenant and a VirtualNetwork holds its `/31` from creation even without a
+Subnet, so exhaustion is a provider-wide condition.
 
 `AGENTLESS_NET_IPAM_STATE_FILE` remains the separate legacy CaaS IPAM state
 override. `AGENTLESS_NET_EXTERNAL_INTERFACE` selects the uplink for AgentlessNet

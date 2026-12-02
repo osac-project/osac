@@ -3895,14 +3895,11 @@ class StateStore:
                                 ),
                             )
                         }
-                        # At most one transit link exists per provider VLAN, so a
-                        # contiguous run of that many slots always reaches a free
-                        # one in a pool that meets the minimum size.
-                        probe_limit = min(
-                            slot_count, MAX_VLAN_ID - MIN_VLAN_ID + 1
-                        )
+                        # Occupancy is an in-memory set, so scanning the whole
+                        # ring costs one set lookup per slot and never reports a
+                        # false exhaustion while a free slot remains.
                         transit_network = None
-                        for offset in range(probe_limit):
+                        for offset in range(slot_count):
                             slot = (seed + offset) % slot_count
                             address = int(transit_pool.network_address) + (slot * 2)
                             if address in occupied_starts:

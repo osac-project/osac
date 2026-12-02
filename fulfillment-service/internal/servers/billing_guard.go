@@ -22,7 +22,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // Stable reasons carried in the ErrorInfo detail of the provider-dependent billing failures.
@@ -80,6 +83,24 @@ func NewBillingAvailabilityInterceptor(provider *billing.Provider,
 		}
 		return handler(ctx, request)
 	}
+}
+
+func connectedTenantBillingAccount(ctx context.Context, assignments *dao.GenericDAO[*privatev1.TenantBillingAssignment],
+	accounts *dao.GenericDAO[*privatev1.BillingAccount], tenantID string,
+) (account *privatev1.BillingAccount, ineligible, err error) {
+	unavailable := failedPreconditionWithReason(billingAccountUnavailableReason,
+		"tenant has no connected billing account")
+	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
+		return nil, unavailable, nil
+	}
+	_, account, err = connectedActiveAssignmentAccount(ctx, assignments, accounts, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if account == nil || assignmentAccountState(account) != billing.AccountActive {
+		return nil, unavailable, nil
+	}
+	return account, nil, nil
 }
 
 // billingFailure builds a status error carrying the stable reason as an ErrorInfo detail, falling back to the plain

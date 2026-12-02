@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,7 +38,11 @@ func TestNodeOnlyDriverServesNoController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("removing %s: %v", dir, err)
+		}
+	})
 	socketPath := filepath.Join(dir, "csi.sock")
 
 	d, err := NewDriver("csi.osac.openshift.io", "test", "unix://"+socketPath, "node-1", "",
@@ -47,8 +52,19 @@ func TestNodeOnlyDriverServesNoController(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = d.RunWithContext(ctx) }()
+	runErr := make(chan error, 1)
+	go func() { runErr <- d.RunWithContext(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-runErr:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("driver stopped with an error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("driver did not stop after its context was cancelled")
+		}
+	})
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -65,7 +81,11 @@ func TestNodeOnlyDriverServesNoController(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("closing client connection: %v", err)
+		}
+	}()
 
 	_, err = csi.NewControllerClient(conn).ControllerGetCapabilities(ctx, &csi.ControllerGetCapabilitiesRequest{})
 	assertGRPCCode(t, err, codes.Unimplemented)

@@ -3181,7 +3181,8 @@ reconciles the `ConfigMap` from those values.
   release. See
   [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
   for the suite's current coverage. This release does not ship those profile
-  tests, so that report is not available yet; the lab checks in step 13 of
+  tests, so that report is not available yet and the production support
+  condition for provider networking is not met. The lab checks in step 13 of
   [Section 7](#7-verifying-the-installation) are readiness checks, not support
   evidence. For a CaaS-only installation, step 13 covers the cluster checks
   instead of the VM checks. The report is self-reported, and OSAC does not

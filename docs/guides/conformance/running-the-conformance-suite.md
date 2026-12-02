@@ -71,9 +71,10 @@ You need:
   The configuration requires both, even though the tests in this release read
   the hub and not the fulfillment API.
 
-The suite runs as UID 1001 in its container. With rootless Podman,
-`--userns=keep-id:uid=1001,gid=1001` maps it to your user so it can write the
-results directory.
+The image runs as UID 1001 by default. Rootless Podman with
+`--userns=keep-id:uid=1001,gid=1001` maps that UID to you, so you can read the
+credentials and write the results. The rootful Podman and Docker alternatives
+run the suite as your own UID and GID.
 
 ## 4. Configure the run
 
@@ -174,13 +175,18 @@ Write `config/conformance.yaml` as shown in
 (
 set -e
 umask 077
-SERVICE_ACCOUNT="osac-conformance"   # replace with your service account
-NAMESPACE="osac"                     # replace with the OSAC namespace
-ADMIN_KUBECONFIG="admin-hub.kubeconfig"
-trap 'rm -f "$ADMIN_KUBECONFIG"' EXIT
+TARGET_KUBECONFIG="$HOME/.kube/target-hub.kubeconfig"  # replace with the target hub kubeconfig
+SERVICE_ACCOUNT="osac-conformance"                    # replace with your service account
+NAMESPACE="osac"                                      # replace with the OSAC namespace
+ADMIN_KUBECONFIG=$(mktemp)
+
+cleanup() {
+  rm -f "$ADMIN_KUBECONFIG"
+}
+trap cleanup EXIT
 
 rm -f config/hub.kubeconfig config/suite-token
-kubectl --kubeconfig target-hub.kubeconfig config view \
+kubectl --kubeconfig "$TARGET_KUBECONFIG" config view \
   --flatten --minify --raw > "$ADMIN_KUBECONFIG"
 kubectl --kubeconfig "$ADMIN_KUBECONFIG" create token \
   "$SERVICE_ACCOUNT" -n "$NAMESPACE" --duration=12h > config/suite-token
@@ -189,29 +195,84 @@ server=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify \
   -o jsonpath='{.clusters[0].cluster.server}')
 ca=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify --raw \
   -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-kubectl config set-cluster conformance --server="$server" \
-  --certificate-authority-data="$ca" --embed-certs=true \
-  --kubeconfig=config/hub.kubeconfig
-kubectl config set-credentials conformance \
-  --token="$(cat config/suite-token)" --kubeconfig=config/hub.kubeconfig
-kubectl config set-context conformance --cluster=conformance \
-  --user=conformance --kubeconfig=config/hub.kubeconfig
-kubectl config use-context conformance --kubeconfig=config/hub.kubeconfig
+tls_server_name=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify \
+  -o jsonpath='{.clusters[0].cluster.tls-server-name}')
+suite_token=$(cat config/suite-token)
+
+ca_line="    insecure-skip-tls-verify: true"
+if [ -n "$ca" ]; then
+  ca_line="    certificate-authority-data: \"$ca\""
+fi
+tls_line=""
+if [ -n "$tls_server_name" ]; then
+  tls_line="    tls-server-name: \"$tls_server_name\"
+"
+fi
+
+cat > config/hub.kubeconfig <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+- name: conformance
+  cluster:
+    server: "$server"
+${ca_line}
+${tls_line}users:
+- name: conformance
+  user:
+    token: "$suite_token"
+contexts:
+- name: conformance
+  context:
+    cluster: conformance
+    user: conformance
+current-context: conformance
+EOF
+
+unset suite_token
 chmod 600 config/hub.kubeconfig config/suite-token
 )
 ```
 
-The administrator kubeconfig is used only to create the token and is removed
-when the block exits. `config/hub.kubeconfig` is rebuilt with the
-service-account token, so the suite never receives the administrator
-credentials. The staged kubeconfig is self-contained: `--flatten` embeds the
-certificate data, and static bearer-token credentials mean the suite container
-does not need a host-only exec plugin.
+The administrator kubeconfig is written to a temporary file, used only to
+create the token, and removed when the block exits. `config/hub.kubeconfig` is
+rebuilt with the service-account token, so the suite never receives the
+administrator credentials. The staged kubeconfig is self-contained:
+`--flatten` embeds the certificate data, and static bearer-token credentials
+mean the suite container does not need a host-only exec plugin. The block
+preserves the cluster's `tls-server-name` when the administrator kubeconfig
+sets one.
 
-Use a dedicated service account with the least access the suite needs. Create
-a token long enough for a full run. Deleting the token file does not revoke
-the token: it stays valid until it expires, so revoke it from the cluster when
-the run ends if your policy requires that.
+Grant the service account read access to the OSAC namespace. It needs
+`get`/`list` on `configmaps`, `pods`, `events`, and `deployments`, and `get`
+on `pods/log`. For example:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-conformance-reader
+  namespace: osac
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "pods", "events"]
+  verbs: ["get", "list"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+```
+
+Bind the Role to the service account with a RoleBinding. When the run collects
+a test Tenant's resources, the diagnostics bundle runs
+`kubectl get all -A` with the tenant label and needs cluster-wide read access.
+
+Create a token long enough for a full run. At the end of the run, delete both
+`config/suite-token` and `config/hub.kubeconfig`; both contain the token.
+Deleting the files does not revoke the token, so revoke it from the cluster
+when your policy requires that.
 
 ### Run the container
 
@@ -228,33 +289,35 @@ podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   "$IMAGE@$digest" run
 ```
 
-With rootful Podman, drop `--userns=keep-id:uid=1001,gid=1001` and grant UID
-1001 access to both mounts with ACLs:
+Rootless Podman with `--userns=keep-id` is the supported path. The rootful
+Podman and Docker alternatives run the suite as your own UID and GID, so the
+credentials stay readable only by you and the results stay writable by you.
+
+With rootful Podman:
 
 ```sh
-setfacl -m u:1001:x config
-setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/suite-token
-setfacl -R -m u:1001:rwx results/2026-11-29-full
+podman run --rm --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -v "$PWD/config:/config:ro,Z" \
+  -v "$PWD/results/2026-11-29-full:/results:Z" \
+  "$IMAGE@$digest" run
 ```
 
-With Docker, grant the same access first, then run:
+With Docker:
 
 ```sh
-setfacl -m u:1001:x config
-setfacl -m u:1001:r-- config/conformance.yaml config/hub.kubeconfig config/suite-token
-setfacl -R -m u:1001:rwx results/2026-11-29-full
-docker run --rm --user 1001 \
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/results/2026-11-29-full:/results" \
   "$IMAGE@$digest" run
 ```
 
-The ACLs give UID 1001 only the access it needs. Your user keeps ownership of
-the credentials and results, so you can read the report after the run and no
-credentials are handed to whatever host user has UID 1001. With rootless
-Podman and `keep-id`, the host user already owns the files and no change is
-needed.
+If your platform cannot run the container as your UID, run it as a dedicated
+isolated user that owns only `config/` and `results/2026-11-29-full`. Do not
+use a shared host UID.
 
 Notes:
 
@@ -377,7 +440,9 @@ always empty and the `no-leftovers` check always passes.
 
 The report is self-reported, not independently verified, and it can be edited.
 `suiteImageDigest` lets a reader rerun the same suite. Attach the report to the
-component's design.
+component's design together with the component version and
+execution-environment image digest you tested. `suiteImageDigest` identifies
+the suite, not the component.
 
 Before onboarding or support, the Cloud Infrastructure Admin reviews the
 report:
@@ -387,7 +452,9 @@ report:
   `conformant` result alone is not enough: a plan with no blocking test can be
   `conformant` even when a non-blocking test failed;
 - `osacRelease` is the release to run;
-- `suiteImageDigest` is the digest published for that release.
+- `suiteImageDigest` is the digest published for that release;
+- the component version and execution-environment image digest recorded with
+  the report match what the installation runs.
 
 ### The networking support condition
 
@@ -397,7 +464,10 @@ For networking, the support condition is defined in
 
 This release ships the suite core and the networking domain's Netris settings
 check. It does not yet ship the networking task tests or profile tests, so a
-report from this release does not prove the data path.
+report from this release does not prove the data path and cannot satisfy the
+networking support condition. The release workflow also does not publish the
+suite image. A local developer build is a diagnostic and does not close that
+gap.
 
 ## 10. Troubleshoot configuration errors
 

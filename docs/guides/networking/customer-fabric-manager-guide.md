@@ -1481,8 +1481,10 @@ its configuration, its report, and the meaning of each result are covered in
 
 A `conformant` report is evidence only when it covers a service profile with
 tests. Read its individual test results; a `conformant` result alone does not
-mean every test passed. It does not replace the end-to-end lab verification
-below.
+mean every test passed. Record your manager's collection version and EE image
+digest with the report; `suiteImageDigest` is the suite, not your manager.
+Attach the report to your manager design. It does not replace the end-to-end
+lab verification below.
 
 After a fix, build a new image, have the Cloud Infrastructure Admin roll it
 out (`aap.configAsCode.eeImage`), repeat the applicable
@@ -1492,12 +1494,24 @@ when the release ships your service profile.
 ### Verify the data path
 
 The conformance report does not prove the data path in this release. Before
-go-live, verify end to end in the lab:
+go-live, verify end to end in the lab.
+
+When VMaaS is enabled:
 
 - two VMs on one Subnet reach their gateway and each other;
 - a VM reaches an outside address through a NATGateway;
 - an ExternalIP attached to a VM accepts ingress from outside the tenant
-  networks;
+  networks.
+
+When standard CaaS is enabled:
+
+- a cluster's ingress reservation is stable across retries and is released on
+  delete, including a repeated release;
+- the cluster's API and `*.apps` endpoints answer, and pod egress uses the
+  NATGateway.
+
+For every manager:
+
 - if your fabric enforces SecurityGroups, a rule allows traffic, its absence
   denies it, a rule update takes effect, and traffic that crosses your
   switches is enforced. If your manager has documented SecurityGroup no-ops,
@@ -1507,9 +1521,7 @@ go-live, verify end to end in the lab:
 - deleting every resource leaves no live object in your backend for its API
   ID; a tombstone that rejects late writes may remain;
 - with your backend unreachable, a create stays PENDING with your message and
-  the next retry time, and becomes READY once the backend is back;
-- when standard CaaS is enabled, a cluster's ingress reservation is stable
-  across retries and is released on delete, including a repeated release.
+  the next retry time, and becomes READY once the backend is back.
 
 ### Go-live checklist
 
@@ -1578,15 +1590,16 @@ go-live, verify end to end in the lab:
 - [ ] Shared values agreed, and your fabric prepared, before the install.
 - [ ] Image, settings, secrets, and registration manifest handed over.
 - [ ] OSAC installed with your manager.
-- [ ] End-to-end lab verification passed: VM-to-VM and gateway reachability,
-      NAT egress, ExternalIP ingress, fabric route targets and second-Subnet
-      routing, retry recovery, clean deletes, SecurityGroup allow/deny when
-      your manager enforces them, and, when CaaS is enabled, cluster ingress
-      reservation and release.
+- [ ] End-to-end lab verification passed for the services you enable: the
+      VMaaS checks when VMaaS is enabled, the CaaS checks when CaaS is
+      enabled, and the fabric, retry, delete, and SecurityGroup checks for
+      every manager.
 - [ ] When this release ships the service profile your lab uses, a
-      `conformant` report that covers it is attached to your manager design.
-      If those profile tests are not available, the report cannot be produced;
-      the lab checks above are readiness checks, not support evidence.
+      `conformant` report that covers it is attached to your manager design,
+      with your manager's collection version and EE image digest.
+      If those profile tests are not available, the report cannot be produced,
+      the production support condition is not met, and the lab checks above
+      are readiness checks only.
 
 ## 7. Operate and change a manager
 

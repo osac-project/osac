@@ -483,6 +483,39 @@ var _ = Describe("Private compute instances server", func() {
 			return result.GetObject()
 		}
 
+		It("Rejects a defaulted network attachment when the tenant default networking is not ready", func() {
+			createTemplate("gate-not-ready")
+
+			tenantsDao := fixtureDAO[*privatev1.Tenant]()
+			tenantResponse, err := tenantsDao.Get().SetId(testTenant).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			tenant := tenantResponse.GetObject()
+			tenant.GetStatus().SetConditions([]*privatev1.TenantCondition{
+				privatev1.TenantCondition_builder{
+					Type:    privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+					Status:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					Reason:  proto.String("ResourcesPending"),
+					Message: proto.String(tenantDefaultNetworkingPendingDetail),
+				}.Build(),
+			})
+			_, err = tenantsDao.Update().SetObject(tenant).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: fmt.Sprintf("gate-not-ready-%s", uuid.NewString()[:8]),
+					}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "gate-not-ready"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(tenantDefaultNetworkingPendingMessage))
+		})
+
 		It("Creates object", func() {
 			// Create a template first
 			createTemplate("general.small")

@@ -73,7 +73,7 @@ jobs:
         if: inputs.kind == 'e2e-workflow-policy'
         with:
           repository: osac-project/osac-ci
-          ref: c5ad0858e6a30ea99c7a2a4b0d4869580b3b655e
+          ref: 3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
           path: osac-ci
           persist-credentials: false
       - uses: ./.github/actions/setup-python
@@ -315,6 +315,27 @@ jobs:
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-fulfillment-service'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-fulfillment-service'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            fulfillment-service/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-fulfillment-service'
         env:
@@ -411,6 +432,26 @@ jobs:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-osac-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-osac-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-operator'
         env:
@@ -505,6 +546,27 @@ jobs:
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
           uv run --project . python osac-installer/scripts/test-bmf-netbox-render.py --live-lookup-only
 
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            bare-metal-fulfillment-operator/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         env:
@@ -595,11 +657,16 @@ jobs:
         with:
           version: v3.22.0
 
+      - name: Prepare AAP integration manifests
+        if: inputs.kind == 'it-osac-aap'
+        uses: ./.github/actions/prepare-aap-manifests
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
         run: uv run make test
         env:
+          OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
   # osac-installer's own smoke test: deploy the umbrella chart (which

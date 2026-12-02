@@ -113,9 +113,10 @@ fields:
       default_value:
         items:
           workers:
-            baremetal_instance_type:
-              name: fc430
-              tenant: shared
+            bare_metal:
+              instance_type:
+                name: fc430
+                tenant: shared
             size: 1
   network:
     pod_cidr:
@@ -287,7 +288,7 @@ fields; in YAML, write them as nested mappings.
 | `version` | `--version` | ClusterVersion reference for the OpenShift release |
 | `network.pod_cidr` | `--pod-cidr` | Pod network CIDR (system default: `10.128.0.0/14`) |
 | `network.service_cidr` | `--service-cidr` | Service network CIDR (system default: `172.30.0.0/16`) |
-| `node_sets` | — | Policy for the complete node-set map, including sizes and BareMetalInstanceType references |
+| `node_sets` | — | Policy for the complete node-set map |
 | `network_attachment` | — | Subnet and security-group attachment |
 | `auto_external_ip_attachment` | — | Whether to provision external IP attachments automatically |
 | `add_on_operators` | `--add-on-operator` | Policy for the complete list of published add-on operators |
@@ -297,8 +298,9 @@ Templates that declare the `supports_automatic_caas_endpoints` capability
 external access. Fulfillment stores `auto_external_ip_attachment: true` for
 these templates. A request or catalog policy that explicitly sets the field
 to `false` is rejected with `InvalidArgument`; do not lock it to `false` in a
-catalog item. Automatic ExternalIPs are created only when provider networking
-is enabled. CI and NICo template behavior is unchanged.
+catalog item. Automatic ExternalIPs are created when provider networking is enabled,
+regardless of worker kind. VM-backed clusters consume quota and pool capacity for two
+addresses, which remain unattached while cluster provisioning is unsupported.
 
 **ComputeInstanceCatalogItem** policies:
 
@@ -382,17 +384,15 @@ resource behavior applies, including compute default-network selection.
 A catalog cannot set an empty locked or default network-attachment list. The `items` wrapper is
 only for policies; resource lists do not use it.
 
-Cluster `node_sets` policies apply to the complete map, also under `items`. A locked map rejects an
-explicit user map; a nonempty user map replaces an editable default in full. Every node set must
-have a positive size and a resolvable BareMetalInstanceType reference. Catalog node-set hardware references and the effective Cluster map are both resolved from
-**shared** BareMetalInstanceTypes after applying policies; a tenant-owned catalog item does not
-make a tenant-only hardware type selectable for CaaS. Tenant-scoped hardware types remain valid
-for non-CaaS BMIs, and CaaS tenant/shared precedence is not defined. A concrete catalog network-attachment policy also requires a fabric
-port on every catalog-selected BareMetalInstanceType. For a request-supplied network attachment,
-fulfillment checks the effective types for fabric ports during cluster creation.
+Cluster `node_sets` policies govern the complete map under `items`. An omitted or empty caller map
+uses the catalog's locked value or editable default. A nonempty caller map is rejected by a locked
+policy and replaces an editable default in full; entries are never merged. Without a caller map or
+catalog value, creation fails because templates do not supply node sets.
 
-When the user omits the map or supplies an empty one, the catalog's locked map or editable default
-is used. Without a catalog value, creation fails: cluster templates never supply node sets.
+Each map must satisfy the [cluster worker requirements](../../docs/architecture/cluster-fulfillment.md#fulfillment-service---cluster-api).
+Bare-metal selections use shared BareMetalInstanceTypes. A concrete catalog network-attachment
+policy requires a fabric port on every catalog-selected bare-metal type; request-supplied attachments
+are checked against the effective map during cluster creation.
 
 Cluster add-on operator policies use the same complete-list semantics:
 
@@ -570,11 +570,6 @@ osac create cluster --template sandbox \
   --node-set name=workers,size=1,baremetal-instance-type=<shared-bmit-name>
 osac create computeinstance --template osac.templates.ocp_virt_vm
 ```
-
-For Cluster creation (including direct-template creation), select a shared BareMetalInstanceType
-by name. The shared `fc430` reference above belongs to the catalog policy, not the template.
-The private CaaS worker BMI path uses the fixed shared `osac.templates.bm_host_provisioning`
-template directly, not an unrestricted `system` passthrough catalog item.
 
 The bare metal CLI subcommand requires `--catalog-item`. To create directly from a template, use
 the API or `osac create -f` with `spec.template`.

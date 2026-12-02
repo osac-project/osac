@@ -22,12 +22,18 @@ import {
   tenantCredentialsFilePath,
   updateTenantCredentialsPassword,
 } from '../../../../libs/test-utils/src/tenants.page';
-import { writeTenantRunState } from '../shared/run_state';
-import { catalogTestRunId, tenantNameOrSkip, tenantPassword } from '../shared/test_data';
+import { readTenantRunState, writeTenantRunState } from '../shared/run_state';
+import {
+  catalogTestRunId,
+  storageTierTestData,
+  tenantNameOrSkip,
+  tenantPassword,
+} from '../shared/test_data';
+import { prepareVmTenant } from '../shared/vm_tenant_setup';
 
 test('creates a tenant from the Administration tenants page', async ({ page }) => {
   // Allow backend reconciliation and tenant-admin provisioning waits to complete.
-  test.setTimeout(420_000);
+  test.setTimeout(720_000);
   const configuredTenantName = tenantNameOrSkip();
   if (!configuredTenantName) {
     logProgress('tenant-create', 'Skipped: tenant_name is not configured.');
@@ -73,7 +79,9 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     async () => {
       await openCreateTenantPage(page);
       if (!tenantBootstrapConfig) {
-        await createTenant(page, configuredTenantName);
+        await createTenant(page, configuredTenantName, (tenant) =>
+          writeTenantRunState(catalogTestRunId, tenant),
+        );
         return;
       }
 
@@ -94,6 +102,20 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
     `Verify tenant "${configuredTenantName}" is Synced after creation`,
     () => expectTenantToBeSynced(page, configuredTenantName),
   );
+
+  if (test.info().project.name === 'vmaas-full-flow-pre-resource-base') {
+    await testStep(
+      'tenant-create',
+      'Prepare VM quota and wait for default networking',
+      async () => {
+        const tenant = await readTenantRunState(catalogTestRunId);
+        if (!tenant || tenant.id !== configuredTenantName || !storageTierTestData.name) {
+          throw new Error('VM setup requires a run-owned tenant and a configured storage tier.');
+        }
+        await prepareVmTenant(page, tenant, storageTierTestData.name);
+      },
+    );
+  }
 
   const credentialsFile = tenantCredentialsFilePath(configuredTenantName);
   const tenantCredentials = await testStep(

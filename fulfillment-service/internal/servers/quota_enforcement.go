@@ -40,6 +40,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/quotausage"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	quota "github.com/osac-project/osac/proto/quota"
 )
@@ -505,6 +506,14 @@ func isQuotaRefusal(err error) bool {
 	return false
 }
 
+func (e *quotaEnforcer) price(object proto.Message, lookup quota.TypeLookup) (quota.Quote, error) {
+	options := []quota.PriceOption{quota.WithoutCreatesOf(e.uncreated...)}
+	if cluster, ok := object.(*privatev1.Cluster); ok && clusterHasVirtualMachineWorkers(cluster) {
+		options = append(options, quota.WithoutCreatesOf("BareMetalInstance"))
+	}
+	return quota.Price(object.ProtoReflect(), lookup, options...)
+}
+
 // check prices the candidate, counts the tenant's usage from the database and compares each
 // dimension the request adds to against the limits of the request's project, each ancestor
 // project and the tenant. A request that adds nothing to a dimension fits even at a limit of 0.
@@ -524,9 +533,7 @@ func (e *quotaEnforcer) check(
 	project := metadata.GetProject()
 
 	lookup := &quotaTypeLookup{ctx: ctx, tenant: tenant, enforcer: e}
-	candidateQuote, err := quota.Price(
-		candidate.ProtoReflect(), lookup, quota.WithoutCreatesOf(e.uncreated...),
-	)
+	candidateQuote, err := e.price(candidate, lookup)
 	if lookup.failure != nil {
 		return e.internalCheckError(ctx, tenant, lookup.failure)
 	}
@@ -555,9 +562,7 @@ func (e *quotaEnforcer) check(
 			}
 		}
 	} else {
-		currentQuote, err := quota.Price(
-			current.ProtoReflect(), lookup, quota.WithoutCreatesOf(e.uncreated...),
-		)
+		currentQuote, err := e.price(current, lookup)
 		if lookup.failure != nil {
 			return e.internalCheckError(ctx, tenant, lookup.failure)
 		}
@@ -738,7 +743,7 @@ func (e *quotaEnforcer) candidatePriceError(ctx context.Context, tenant string, 
 
 // missingPriceValue reads the price error that names a value the request left out: an
 // annotation reads a field the candidate doesn't set, as in "creates set path
-// 'baremetal_instance_type' isn't set". The price returns plain errors, so their two shapes
+// 'bare_metal.instance_type' isn't set". The price returns plain errors, so their two shapes
 // are matched here.
 func missingPriceValue(err error) (value string, ok bool) {
 	const suffix = "' isn't set"

@@ -70,7 +70,7 @@ describe('StorageBackendDetailsPage', () => {
     expect(await screen.findByText('Storage backend not found')).toBeInTheDocument();
   });
 
-  it('renders backend details without status or credentials', async () => {
+  it('renders backend details and never renders credentials', async () => {
     renderPage();
 
     expect(await screen.findByRole('heading', { name: 'vast-prod' })).toBeInTheDocument();
@@ -79,9 +79,6 @@ describe('StorageBackendDetailsPage', () => {
     expect(screen.getByText('OSAC-managed')).toBeInTheDocument();
     expect(screen.getByText('vast.example.com:443')).toBeInTheDocument();
     expect(screen.getByText('Primary VAST cluster')).toBeInTheDocument();
-    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
-    expect(screen.queryByText('Status message')).not.toBeInTheDocument();
-    expect(screen.queryByText('Reachable')).not.toBeInTheDocument();
     expect(screen.queryByText('test-admin')).not.toBeInTheDocument();
     expect(screen.queryByText('test-secret')).not.toBeInTheDocument();
   });

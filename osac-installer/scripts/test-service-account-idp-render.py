@@ -85,6 +85,8 @@ def check_service_client_reconciliation(infra, clients):
             "metadata": {"resourceVersion": "42"},
             "data": {"osac-aap-secret-reader": base64.b64encode(b"reader-fixture").decode()},
         }
+        # Synthetic fixture shared only by stub processes in this private temporary directory.
+        # codeql[py/clear-text-storage-sensitive-data]
         (state / "secret").write_text(json.dumps(initial_secret))
         for name in ("oc", "curl"):
             command = state / name

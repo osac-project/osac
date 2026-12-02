@@ -702,6 +702,24 @@ if ! ok "$rc" && log_has "$WORK/s14o" "values URLs cannot be checked" \
   pass "14o values URL rejected with the download-it-locally message"
 else fail "14o values URL rejected with the download-it-locally message (rc=$rc)"; fi
 
+# The attached --values=<url> spelling reaches Helm too (pflag accepts
+# --flag=value); it must be rejected like the detached URL form.
+rc=$(run_make "$WORK/s14p" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="--values=https://example.com/overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14p" "values URLs cannot be checked" \
+   && log_has "$WORK/s14p" "https://example.com/overlay.yaml" \
+   && ! log_has "$WORK/s14p" "helm upgrade" ; then
+  pass "14p attached --values URL rejected"
+else fail "14p attached --values URL rejected (rc=$rc)"; fi
+
+# Helm's values flag is a string slice: -f a.yaml,b.yaml is two files.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-cs-empty.yaml"
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-cs-set.yaml"
+rc=$(run_make "$WORK/s14q" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-cs-empty.yaml,$WORK/gwaddr-cs-set.yaml")
+if ! ok "$rc" && log_has "$WORK/s14q" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14q" "gwaddr-cs-set.yaml" && ! log_has "$WORK/s14q" "gwaddr-cs-empty.yaml"; then
+  pass "14q comma-separated values files checked individually"
+else fail "14q comma-separated values files checked individually (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

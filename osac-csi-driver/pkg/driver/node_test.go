@@ -1161,6 +1161,9 @@ func TestNodeStageSavesRouteBeforeVendorCall(t *testing.T) {
 		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
 
 		assertGRPCCode(t, stage(ns), codes.Internal)
+		if !plugin.stageCalled {
+			t.Fatal("vendor NodeStageVolume was not called")
+		}
 		route, ok, err := store.Load("vol-s")
 		if err != nil || !ok {
 			t.Fatalf("route after a failed vendor stage: ok=%v err=%v, want saved", ok, err)
@@ -1217,8 +1220,8 @@ func TestNodePublishSavesRouteOnlyWhenChanged(t *testing.T) {
 		if err := publish(ns); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
-		if got, ok, _ := store.Load("vol-p"); !ok || got != same {
-			t.Errorf("stored route = %+v ok=%v, want %+v", got, ok, same)
+		if got, ok, err := store.Load("vol-p"); err != nil || !ok || got != same {
+			t.Errorf("stored route = %+v ok=%v err=%v, want %+v", got, ok, err, same)
 		}
 	})
 
@@ -1236,19 +1239,22 @@ func TestNodePublishSavesRouteOnlyWhenChanged(t *testing.T) {
 		if err := publish(ns); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
-		if got, _, _ := store.Load("vol-p"); got != same {
-			t.Errorf("stored route = %+v, want %+v", got, same)
+		if got, ok, err := store.Load("vol-p"); err != nil || !ok || got != same {
+			t.Errorf("stored route = %+v ok=%v err=%v, want %+v", got, ok, err, same)
 		}
 	})
 
-	t.Run("a failed save of a new route is returned", func(t *testing.T) {
-		sock, _, cleanup := startFakeNodePlugin(t)
+	t.Run("a failed save of a new route does not reach the vendor", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
 		defer cleanup()
 		store := newFakeRouteStore()
 		store.saveErr = errors.New("disk full")
 		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
 
 		assertGRPCCode(t, publish(ns), codes.Internal)
+		if plugin.publishCalled {
+			t.Error("vendor NodePublishVolume was called although the route could not be saved")
+		}
 	})
 }
 
@@ -1291,6 +1297,9 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 			withReachabilityChecker(checker.check), withMounter(&fakeMounter{}))
 
 		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("probed %v, want [pool.example:2049]", checker.checked)
+		}
 		if plugin.publishCalled {
 			t.Error("vendor was called although the VIP is unreachable")
 		}
@@ -1305,6 +1314,9 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 			withMounter(&fakeMounter{mounted: true, mountErr: errors.New("mountinfo unreadable")}))
 
 		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("probed %v, want [pool.example:2049]", checker.checked)
+		}
 		if plugin.publishCalled {
 			t.Error("vendor was called although the VIP is unreachable")
 		}

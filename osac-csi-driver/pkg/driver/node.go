@@ -222,6 +222,13 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	if err != nil {
 		return nil, err
 	}
+
+	// Record the route before the vendor mounts anything, so that unpublish
+	// can always reach the vendor for a target it has mounted.
+	if err := n.ensureRoute(req.GetVolumeId(), route); err != nil {
+		return nil, err
+	}
+
 	vendorReq := proto.Clone(req).(*csi.NodePublishVolumeRequest)
 	vendorReq.VolumeId = route.VendorVolumeID
 	resp, err := vendorClient.NodePublishVolume(ctx, vendorReq)
@@ -233,9 +240,6 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 		return nil, err
 	}
 
-	if err := n.ensureRoute(req.GetVolumeId(), route); err != nil {
-		return nil, err
-	}
 	klog.Infof("NodePublishVolume succeeded: volumeId=%s", req.GetVolumeId())
 	return resp, nil
 }

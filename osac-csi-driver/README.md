@@ -34,7 +34,10 @@ no protocol-specific entry. The controller plugin routes `--vendor-controllers`
 by `osac.backend` alone, so that map takes bare `<backend>` keys only.
 
 A vendor socket or controller mapping must stay unchanged and available while
-volumes routed to it are active, until they drain.
+volumes routed to it are active, until they drain. Do not add a
+protocol-specific key, such as `vast/nfs`, for a backend whose active volumes
+use its bare key: unstage and unpublish resolve the recorded backend and
+protocol against the current map, so the new key redirects those volumes.
 
 ## Build
 

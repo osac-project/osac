@@ -27,7 +27,7 @@ The CI job runs the installer's Kind target with the operator suite
 ## VM create/delete simulation
 
 From `osac-operator/`, select the `computeinstance-dst` Ginkgo label to run
-the baseline and scheduler specs without Envtest. Verbose Go and Ginkgo
+the lifecycle, scheduler, and persistence specs without Envtest. Verbose Go and Ginkgo
 output includes the event trace.
 
 ```bash
@@ -47,6 +47,36 @@ task engine with virtual time. Kubernetes persistence, AAP jobs, and KubeVirt
 progression are simulated. The baseline uses a ready tenant and disabled
 provider networking. It requires no Envtest assets, running services, or
 credentials. Envtest and deployed lifecycle suites cover their own boundaries.
+
+### Persistence failures
+
+The simulation injects a rejection before commit, a competing resource
+version, and response loss after commit. It also drives a temporary
+authoritative cleanup read failure while the target cache lags. The
+scenarios check that retries recover the persisted job ID and that the
+ComputeInstance finalizer remains while owned resources are present.
+
+Run the matching real Kubernetes API and etcd checks in the existing
+controller Envtest suite. Set `KUBEBUILDER_ASSETS` to the Envtest assets
+prepared by `make test`, then run from `osac-operator/`:
+
+```bash
+go test ./internal/controller -run '^TestControllers$' -count=1 \
+  -args -ginkgo.label-filter=computeinstance-persistence-fidelity -ginkgo.fail-on-empty
+```
+
+| Modeled behavior | Envtest evidence |
+|---|---|
+| Resource versions and separate status and metadata writes | A successful status write advances the version and preserves annotations. Stale status and metadata writes conflict. A metadata write preserves status. |
+| Deletion timestamps, finalizers, and object identity | The API retains a terminating object with its UID and finalizer, then removes it after finalizer release. Writes from the old version cannot mutate its replacement. |
+| Authoritative cleanup reads | Real API reads cover VM and VMI names and owned Pod and Secret labels. The real API observations govern cleanup while the target cache is controlled by the test. |
+
+The modeled store guards against a fake resource-version collision across
+replacements. Envtest checks stale versions from actual replacements.
+The simulation injects response loss and cache lag in its adapters. Envtest
+does not simulate transport failure or establish cache propagation timing.
+DataVolumes are simulated. The Envtest target has no CDI API, so it checks
+cleanup with CDI absent. AAP and guest progression remain test controlled.
 
 ## Coverage boundaries
 

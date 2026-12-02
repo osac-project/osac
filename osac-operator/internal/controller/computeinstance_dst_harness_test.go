@@ -88,22 +88,25 @@ type dstEvent struct {
 }
 
 type dstSimulation struct {
-	ctx               context.Context
-	start             time.Time
-	clock             *clocktesting.FakeClock
-	rng               *rand.Rand
-	events            []dstEvent
-	trace             []string
-	store             client.Client
-	aap               *wlFakeAAP
-	reconciler        *ComputeInstanceReconciler
-	key               client.ObjectKey
-	resources         []client.Object
-	provisionLive     bool
-	provisionAccepted bool
-	ready             bool
-	deleted           bool
-	retryDelay        time.Duration
+	ctx                  context.Context
+	start                time.Time
+	clock                *clocktesting.FakeClock
+	rng                  *rand.Rand
+	events               []dstEvent
+	trace                []string
+	store                client.Client
+	persistence          *dstPersistence
+	target               *dstCluster
+	aap                  *wlFakeAAP
+	reconciler           *ComputeInstanceReconciler
+	key                  client.ObjectKey
+	resources            []client.Object
+	provisionLive        bool
+	provisionAccepted    bool
+	ready                bool
+	deleted              bool
+	retryDelay           time.Duration
+	removeResourcesAfter time.Duration
 }
 
 func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revision string) *dstSimulation {
@@ -141,19 +144,22 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 		WithObjects(ci, tenant, sentinel).Build()
 	provider := newWLFakeAAP()
 	clock := clocktesting.NewFakeClock(start)
-	engine := networktask.New(store, store, provider, networktask.Config{Organization: "dst", PollInterval: dstPoll}).WithClock(clock)
+	persistence := &dstPersistence{Client: store}
+	target := &dstCluster{cached: store, authoritative: store}
+	engine := networktask.New(persistence, store, provider, networktask.Config{Organization: "dst", PollInterval: dstPoll}).WithClock(clock)
 	sim := &dstSimulation{
-		ctx: ctx, start: start, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
-		store: store, aap: provider, key: client.ObjectKeyFromObject(ci),
+		ctx: ctx, start: start, removeResourcesAfter: 3 * time.Second, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
+		store: store, persistence: persistence, target: target, aap: provider, key: client.ObjectKeyFromObject(ci),
 		reconciler: &ComputeInstanceReconciler{
-			Client: store, APIReader: store, Scheme: scheme, Recorder: events.NewFakeRecorder(100),
-			mgr:    dstManager{target: dstCluster{cached: store, authoritative: store}},
+			Client: persistence, APIReader: store, Scheme: scheme, Recorder: events.NewFakeRecorder(100),
+			mgr:    dstManager{target: target},
 			Engine: engine, ProvisionTemplate: dstProvision, DeprovisionTemplate: dstDeprovision,
 			TenantNamespace: tenant.Namespace, NetworkingNamespace: ci.Namespace,
 			StatusPollInterval: dstPoll, targetCluster: mcmanager.LocalCluster, now: clock.Now,
 		},
 	}
 	sim.record("scenario=%s seed=%d revision=%s providerNetworking=false poll=%s instance=%s uid=%s apiID=%s", scenario, seed, revision, dstPoll, sim.key, ci.UID, dstAPIID)
+	persistence.record = sim.record
 	provider.onLaunch = sim.onLaunch
 	return sim
 }
@@ -253,7 +259,7 @@ func (s *dstSimulation) onLaunch(job wlLaunch) {
 		s.schedule(time.Second, "deprovision job completes", func() {
 			s.aap.setJobStatus(fmt.Sprint(job.id), "successful")
 		})
-		s.schedule(3*time.Second, "provider removes resources", func() {
+		s.schedule(s.removeResourcesAfter, "provider removes resources", func() {
 			for _, obj := range s.resources {
 				if err := s.store.Delete(s.ctx, obj); err != nil {
 					s.fail("remove %T %s: %v", obj, client.ObjectKeyFromObject(obj), err)

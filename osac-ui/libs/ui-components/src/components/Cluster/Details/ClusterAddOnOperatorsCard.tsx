@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Content, Gallery, Stack, StackItem, Title } from '@patternfly/react-core';
+import { Content, Divider, Stack, StackItem, Title } from '@patternfly/react-core';
 
 import { AddOnOperatorInstallState, type AddOnOperatorStatus, type Cluster } from '@osac/types';
 
@@ -55,18 +55,20 @@ const ClusterAddOnOperatorsCard = ({ cluster }: ClusterAddOnOperatorsCardProps) 
         {statuses.length === 0 ? (
           <Content component="p">{t('No add-on operator status reported.')}</Content>
         ) : (
-          <Gallery hasGutter minWidths={{ default: '320px' }}>
+          <Stack hasGutter>
             {statuses.map((status, index) => {
               const matches = references.filter((reference) => reference.name === status.name);
               return (
-                <ClusterAddOnOperatorStatus
-                  key={`${status.name}-${index}`}
-                  status={status}
-                  reference={matches.length === 1 ? matches[0] : undefined}
-                />
+                <StackItem key={`${status.name}-${index}`}>
+                  {index > 0 && <Divider className="pf-v6-u-mb-md" />}
+                  <ClusterAddOnOperatorStatus
+                    status={status}
+                    reference={matches.length === 1 ? matches[0] : undefined}
+                  />
+                </StackItem>
               );
             })}
-          </Gallery>
+          </Stack>
         )}
         <span role="status" aria-live="polite" aria-atomic="true" className="pf-v6-u-screen-reader">
           {announcement}

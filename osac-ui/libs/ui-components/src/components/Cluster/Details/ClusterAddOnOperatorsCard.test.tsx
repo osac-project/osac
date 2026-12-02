@@ -89,10 +89,10 @@ describe('cluster add-on operator outcomes', () => {
     renderPage(clusterWith([status(state)]));
 
     await screen.findByRole('heading', { name: 'gpu-operator', level: 3 });
-    const card = screen.getByRole('heading', { name: 'gpu-operator' }).closest('.pf-v6-c-card');
-    expect(card).not.toBeNull();
-    expect(within(card as HTMLElement).getByText(label)).toBeInTheDocument();
-    expect(card?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    const row = screen.getByRole('article', { name: 'gpu-operator' });
+    expect(within(row).getByText(label)).toBeInTheDocument();
+    expect(row.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(row.closest('.pf-v6-c-card')).toBeNull();
   });
 
   it('keeps the failure message with its operator and shows Degraded as a separate condition', async () => {
@@ -113,13 +113,13 @@ describe('cluster add-on operator outcomes', () => {
     renderPage(cluster);
 
     await screen.findByText('Subscription timed out');
-    const card = screen.getByRole('heading', { name: 'gpu-operator' }).closest('.pf-v6-c-card');
-    expect(within(card as HTMLElement).getByText('Failed')).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByText('Subscription timed out')).toBeInTheDocument();
+    const row = screen.getByRole('article', { name: 'gpu-operator' });
+    expect(within(row).getByText('Failed')).toBeInTheDocument();
+    expect(within(row).getByText('Subscription timed out')).toBeInTheDocument();
     const conditions = screen.getByRole('grid', { name: 'Cluster conditions' });
     expect(within(conditions).getByText('DEGRADED')).toBeInTheDocument();
     expect(within(conditions).getByText('Operator installation failed')).toBeInTheDocument();
-    expect(card).not.toContainElement(conditions);
+    expect(row).not.toContainElement(conditions);
     expect(screen.getByRole('status')).toHaveTextContent(
       'gpu-operator: Failed. Subscription timed out',
     );
@@ -153,10 +153,14 @@ describe('cluster add-on operator outcomes', () => {
     });
 
     await screen.findByRole('heading', { name: 'GPU Operator' });
+    const row = screen.getByRole('article', { name: 'GPU Operator' });
     expect(screen.getByText('Installs GPU workloads')).toBeInTheDocument();
-    expect(screen.getByText('4.17 – 4.19')).toBeInTheDocument();
-    expect(screen.getByText('certificate-operator')).toBeInTheDocument();
-    expect(screen.getByText('legacy-gpu')).toBeInTheDocument();
+    expect(within(row).getByText('OpenShift compatibility: 4.17 – 4.19')).toBeInTheDocument();
+    expect(within(row).getByText('Includes certificate-operator')).toBeInTheDocument();
+    expect(within(row).getByText('Excludes legacy-gpu')).toBeInTheDocument();
+    expect(
+      within(row).getByText('Includes certificate-operator').closest('.pf-v6-c-label'),
+    ).toHaveClass('pf-m-purple');
     expect(
       unary.mock.calls.filter(([method]) => method === AddOnOperators.method.get),
     ).toHaveLength(1);
@@ -211,6 +215,27 @@ describe('cluster add-on operator outcomes', () => {
     );
     expect(screen.getByText('Installed')).toBeInTheDocument();
     expect(screen.queryByText('Could not load operator details.')).not.toBeInTheDocument();
+  });
+
+  it('uses the stored name when the current operator record is unpublished', async () => {
+    const unpublished = clone(AddOnOperatorSchema, operator);
+    unpublished.published = false;
+    const { unary } = renderPage(clusterWith([status(AddOnOperatorInstallState.INSTALLED)]), {
+      operators: [unpublished],
+    });
+
+    await waitFor(() =>
+      expect(
+        unary.mock.calls.filter(([method]) => method === AddOnOperators.method.get),
+      ).toHaveLength(1),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Loading operator details…')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('article', { name: 'gpu-operator' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'GPU Operator' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Installs GPU workloads')).not.toBeInTheDocument();
+    expect(screen.getByText('Installed')).toBeInTheDocument();
   });
 
   it('uses the stored name while public metadata is loading and when no record is returned', async () => {

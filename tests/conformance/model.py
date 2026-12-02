@@ -157,3 +157,4 @@ class Report:
     leftovers: tuple[ObjectRecord, ...]
     complete: bool
     result: Verdict
+    release_check_skipped: bool = False

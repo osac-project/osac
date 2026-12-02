@@ -26,18 +26,21 @@ The CI job runs the installer's Kind target with the operator suite
 
 ## VM create/delete simulation
 
-From `osac-operator/`, use the Go toolchain to run the baseline and scheduler
-checks. The verbose output includes the event trace:
+From `osac-operator/`, select the `computeinstance-dst` Ginkgo label to run
+the baseline and scheduler specs without Envtest. Verbose Go and Ginkgo
+output includes the event trace.
 
 ```bash
-go test ./internal/controller -run '^TestComputeInstanceDST' -count=1 -v \
-  -args -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
+go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
 ```
 
-To replay a lifecycle trace, select its scenario with
-`-run '^TestComputeInstanceDST$/^create-delete$'` or
-`-run '^TestComputeInstanceDST$/^delete-before-launch$'`. Use the recorded
-seed and revision and restore the same source, including any local edits.
+For a single lifecycle scenario, add
+`-ginkgo.focus='ComputeInstance DST create-delete$'` or
+`-ginkgo.focus='ComputeInstance DST delete-before-launch$'`.
+Use the recorded seed and revision and restore the same source, including
+any local edits.
 
 These unit tests drive the production ComputeInstance reconciler and AAP
 task engine with virtual time. Kubernetes persistence, AAP jobs, and KubeVirt

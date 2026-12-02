@@ -22,9 +22,10 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
+	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -87,7 +88,6 @@ type dstEvent struct {
 }
 
 type dstSimulation struct {
-	t                 *testing.T
 	ctx               context.Context
 	start             time.Time
 	clock             *clocktesting.FakeClock
@@ -106,13 +106,11 @@ type dstSimulation struct {
 	retryDelay        time.Duration
 }
 
-func newDSTSimulation(t *testing.T, scenario string, seed uint64, revision string) *dstSimulation {
-	t.Helper()
+func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revision string) *dstSimulation {
+	GinkgoHelper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{v1alpha1.AddToScheme, corev1.AddToScheme, kubevirtv1.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		Expect(add(scheme)).To(Succeed())
 	}
 	dvGVK := dataVolumeListGVK
 	dvGVK.Kind = "DataVolume"
@@ -145,7 +143,7 @@ func newDSTSimulation(t *testing.T, scenario string, seed uint64, revision strin
 	clock := clocktesting.NewFakeClock(start)
 	engine := networktask.New(store, store, provider, networktask.Config{Organization: "dst", PollInterval: dstPoll}).WithClock(clock)
 	sim := &dstSimulation{
-		t: t, ctx: t.Context(), start: start, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
+		ctx: ctx, start: start, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
 		store: store, aap: provider, key: client.ObjectKeyFromObject(ci),
 		reconciler: &ComputeInstanceReconciler{
 			Client: store, APIReader: store, Scheme: scheme, Recorder: events.NewFakeRecorder(100),
@@ -164,9 +162,11 @@ func (s *dstSimulation) record(format string, args ...any) {
 	s.trace = append(s.trace, fmt.Sprintf("%s %s", s.clock.Since(s.start), fmt.Sprintf(format, args...)))
 }
 
+func (s *dstSimulation) traceText() string { return strings.Join(s.trace, "\n") }
+
 func (s *dstSimulation) fail(format string, args ...any) {
-	s.t.Helper()
-	s.t.Fatalf("%s\ntrace:\n%s", fmt.Sprintf(format, args...), strings.Join(s.trace, "\n"))
+	GinkgoHelper()
+	Fail(fmt.Sprintf("%s\ntrace:\n%s", fmt.Sprintf(format, args...), s.traceText()))
 }
 
 func (s *dstSimulation) schedule(delay time.Duration, name string, run func()) {
@@ -174,7 +174,7 @@ func (s *dstSimulation) schedule(delay time.Duration, name string, run func()) {
 }
 
 func (s *dstSimulation) drain(afterEvent func()) {
-	s.t.Helper()
+	GinkgoHelper()
 	for step := 0; len(s.events) > 0; step++ {
 		slices.SortStableFunc(s.events, func(a, b dstEvent) int { return a.at.Compare(b.at) })
 		if step >= 100 || s.events[0].at.Sub(s.start) > time.Minute {

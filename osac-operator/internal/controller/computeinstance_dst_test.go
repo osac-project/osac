@@ -22,18 +22,21 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
+	. "github.com/onsi/gomega"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+const computeInstanceDSTLabel = "computeinstance-dst"
 
 var (
 	dstSeed     = flag.Uint64("dst-seed", 1, "seed for VM lifecycle simulation")
 	dstRevision = flag.String("dst-revision", "", "source revision label for VM lifecycle simulation")
 )
 
-func TestComputeInstanceDST(t *testing.T) {
+func dstSourceRevision() string {
 	revision := "working-tree"
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range info.Settings {
@@ -45,10 +48,14 @@ func TestComputeInstanceDST(t *testing.T) {
 	if *dstRevision != "" {
 		revision = *dstRevision
 	}
+	return revision
+}
+
+var _ = Describe("ComputeInstance DST", Label(computeInstanceDSTLabel), func() {
 	for _, scenario := range []string{"create-delete", "delete-before-launch"} {
-		t.Run(scenario, func(t *testing.T) {
+		It(scenario, func(ctx SpecContext) {
 			replay := func() []string {
-				sim := newDSTSimulation(t, scenario, *dstSeed, revision)
+				sim := newDSTSimulation(ctx, scenario, *dstSeed, dstSourceRevision())
 				var sawReady bool
 				if scenario == "delete-before-launch" {
 					sim.schedule(0, "request delete", sim.delete)
@@ -58,36 +65,32 @@ func TestComputeInstanceDST(t *testing.T) {
 				}
 				sim.drain(func() {
 					if sim.ready && !sawReady {
-						if !sim.provisionAccepted || sim.provisionLive || len(sim.resources) == 0 {
-							sim.fail("ready without completed provisioning and modeled resources")
-						}
+						Expect(sim.provisionAccepted && !sim.provisionLive && len(sim.resources) > 0).
+							To(BeTrue(), "ready without completed provisioning and modeled resources\n%s", sim.traceText())
 						sawReady = true
 						sim.schedule(0, "request delete", sim.delete)
 					}
 				})
-				if !sim.deleted || len(sim.resources) != 0 {
-					sim.fail("delete did not converge")
-				}
-				if scenario == "create-delete" && (!sawReady || len(sim.aap.launches) != 2) {
-					sim.fail("expected readiness, provisioning, and deprovisioning")
-				}
-				if scenario == "delete-before-launch" && len(sim.aap.launches) != 0 {
-					sim.fail("provider job accepted after early delete")
+				Expect(sim.deleted).To(BeTrue(), "deletion did not converge\n%s", sim.traceText())
+				Expect(sim.resources).To(BeEmpty(), "resources remained after deletion\n%s", sim.traceText())
+				if scenario == "create-delete" {
+					Expect(sawReady).To(BeTrue(), "creation did not reach readiness\n%s", sim.traceText())
+					Expect(sim.aap.launches).To(HaveLen(2), "expected provisioning and deprovisioning\n%s", sim.traceText())
+				} else {
+					Expect(sim.aap.launches).To(BeEmpty(), "provider job accepted after early delete\n%s", sim.traceText())
 				}
 				return sim.trace
 			}
 			first, second := replay(), replay()
-			if !slices.Equal(first, second) {
-				t.Fatalf("replay diverged\nfirst: %v\nsecond: %v", first, second)
-			}
-			t.Logf("trace:\n%s", strings.Join(first, "\n"))
+			Expect(second).To(Equal(first), "replay diverged")
+			GinkgoWriter.Printf("trace:\n%s\n", strings.Join(first, "\n"))
 		})
 	}
-}
+})
 
-func TestComputeInstanceDSTScheduler(t *testing.T) {
-	t.Run("retry and requeue timing", func(t *testing.T) {
-		sim := newDSTSimulation(t, "scheduler", 1, "test")
+var _ = Describe("ComputeInstance DST scheduler", Label(computeInstanceDSTLabel), func() {
+	It("honors retry and requeue timing", func(ctx SpecContext) {
+		sim := newDSTSimulation(ctx, "scheduler", 1, "test")
 		var times []time.Duration
 		var run func()
 		run = func() {
@@ -102,14 +105,12 @@ func TestComputeInstanceDSTScheduler(t *testing.T) {
 		sim.schedule(0, "initial", run)
 		sim.drain(func() {})
 		want := []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 8 * time.Second}
-		if !slices.Equal(times, want) {
-			t.Fatalf("event times %v, want %v", times, want)
-		}
+		Expect(times).To(Equal(want))
 	})
 
-	t.Run("same-time events and descendants all run", func(t *testing.T) {
+	It("runs same-time events and descendants in replayable order", func(ctx SpecContext) {
 		replay := func() []string {
-			sim := newDSTSimulation(t, "scheduler", 7, "test")
+			sim := newDSTSimulation(ctx, "scheduler", 7, "test")
 			var ran []string
 			sim.schedule(0, "parent", func() {
 				ran = append(ran, "parent")
@@ -120,9 +121,8 @@ func TestComputeInstanceDSTScheduler(t *testing.T) {
 			return ran
 		}
 		first, second := replay(), replay()
-		if !slices.Equal(first, second) || len(first) != 3 ||
-			slices.Index(first, "peer") < 0 || slices.Index(first, "parent") >= slices.Index(first, "child") {
-			t.Fatalf("events did not drain in replayable order: %v and %v", first, second)
-		}
+		Expect(second).To(Equal(first))
+		Expect(first).To(ConsistOf("parent", "child", "peer"))
+		Expect(slices.Index(first, "parent")).To(BeNumerically("<", slices.Index(first, "child")))
 	})
-}
+})

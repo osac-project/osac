@@ -2,7 +2,6 @@ import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StorageBackend } from '@osac/types/private';
-import { StorageBackendState } from '@osac/types/private';
 import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 
 import { StorageBackendsListPage } from './StorageBackendsListPage';
@@ -17,23 +16,16 @@ vi.mock('react-router-dom', async (importOriginal) => {
   };
 });
 
-const makeBackend = (
-  id: string,
-  name: string,
-  provider: string,
-  endpoint: string,
-  state?: StorageBackendState,
-) =>
+const makeBackend = (id: string, name: string, provider: string, endpoint: string) =>
   ({
     id,
     metadata: { name },
     spec: { provider, endpoint },
-    status: state !== undefined ? { state } : undefined,
   }) as StorageBackend;
 
 const defaultBackends = [
-  makeBackend('b-1', 'vast-prod', 'vast', 'vast.example.com', StorageBackendState.READY),
-  makeBackend('b-2', 'ceph-dev', 'ceph', 'ceph.example.com', StorageBackendState.UNSPECIFIED),
+  makeBackend('b-1', 'vast-prod', 'vast', 'vast.example.com'),
+  makeBackend('b-2', 'ceph-dev', 'ceph', 'ceph.example.com'),
 ];
 
 const renderPage = (
@@ -60,7 +52,6 @@ describe('StorageBackendsListPage', () => {
     });
     expect(screen.getByRole('columnheader', { name: 'Provider' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Endpoint' })).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
   });
 
   it('renders a row per backend with name, provider, and endpoint', async () => {
@@ -89,17 +80,15 @@ describe('StorageBackendsListPage', () => {
     );
   });
 
-  it.each(['list', 'cards'])('omits backend status labels in %s view', async (view) => {
-    localStorage.setItem(getViewTypePrefKey('storage-backends'), view);
+  it('renders backend cards with name, provider, and endpoint', async () => {
+    localStorage.setItem(getViewTypePrefKey('storage-backends'), 'cards');
     renderPage();
 
     expect(await screen.findByRole('link', { name: 'vast-prod' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'ceph-dev' })).toBeInTheDocument();
-    expect(screen.queryAllByRole('grid', { name: 'Storage backends' })).toHaveLength(
-      view === 'list' ? 1 : 0,
-    );
-    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
-    expect(screen.queryByText('Unspecified')).not.toBeInTheDocument();
+    expect(screen.getByText('VAST Data')).toBeInTheDocument();
+    expect(screen.getByText('vast.example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('grid', { name: 'Storage backends' })).not.toBeInTheDocument();
   });
 
   it('shows empty state when there are no backends', async () => {

@@ -60,7 +60,7 @@ describe('StorageBackendsListPage', () => {
     });
     expect(screen.getByRole('columnheader', { name: 'Provider' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Endpoint' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Status' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
   });
 
   it('renders a row per backend with name, provider, and endpoint', async () => {
@@ -89,14 +89,17 @@ describe('StorageBackendsListPage', () => {
     );
   });
 
-  it('renders status labels for each backend', async () => {
-    localStorage.setItem(getViewTypePrefKey('storage-backends'), 'list');
+  it.each(['list', 'cards'])('omits backend status labels in %s view', async (view) => {
+    localStorage.setItem(getViewTypePrefKey('storage-backends'), view);
     renderPage();
 
-    await waitFor(() => {
-      expect(screen.getByText('Ready')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Unspecified')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'vast-prod' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'ceph-dev' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('grid', { name: 'Storage backends' })).toHaveLength(
+      view === 'list' ? 1 : 0,
+    );
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unspecified')).not.toBeInTheDocument();
   });
 
   it('shows empty state when there are no backends', async () => {

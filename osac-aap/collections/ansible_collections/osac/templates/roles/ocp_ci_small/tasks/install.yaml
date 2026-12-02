@@ -35,6 +35,13 @@
   vars:
     hosted_cluster_name: "{{ cluster_order.metadata.name }}"
     hosted_cluster_namespace: "{{ cluster_working_namespace }}"
+    # The baremetalworker creates the cluster InfraEnv (and therefore the
+    # Agents) in the ClusterOrder's own namespace; CAP-Agent binds workers
+    # from the HostedCluster's agentNamespace. Pointing it at the order's
+    # namespace matches where the agents actually register -- the role's
+    # hardware-inventory default assumes a day-0 seeded inventory that
+    # per-order flows never create.
+    hosted_cluster_default_agent_namespace: "{{ cluster_order.metadata.namespace }}"
     hosted_cluster_settings:
       ocp_release_image: "{{ ocp_release_image }}"
       pull_secret: "{{ template_parameters.pull_secret }}"

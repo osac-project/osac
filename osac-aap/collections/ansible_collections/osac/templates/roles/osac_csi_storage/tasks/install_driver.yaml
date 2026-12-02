@@ -52,6 +52,9 @@
         labels:
           app.kubernetes.io/managed-by: osac-aap
           osac.openshift.io/tenant: "{{ tenant_name }}"
+          # The OSAC CSI node plugin runs privileged (chart node.privileged: true)
+          # with hostPath mounts and Bidirectional mount propagation for the vendor
+          # sockets, so its namespace needs the privileged Pod Security level.
           pod-security.kubernetes.io/enforce: privileged
           pod-security.kubernetes.io/warn: privileged
 

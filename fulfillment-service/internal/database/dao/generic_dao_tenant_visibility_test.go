@@ -792,7 +792,7 @@ var _ = Describe("Generic DAO visibility", func() {
 			Expect(page.GetItems()[0].GetId()).To(Equal(all.GetItems()[1].GetId()))
 
 			_, err = images.List().SetFilter(`0 in this.spec.architecture`).Do(ctx)
-			Expect(err).To(MatchError(ContainSubstring("does not support zero values stored as null")))
+			Expect(err).To(MatchError(ContainSubstring("invalid enum value 0 for field 'spec.architecture'")))
 		})
 
 		It("Includes granted named projects and their descendants", func() {

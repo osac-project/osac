@@ -453,9 +453,11 @@ var _ = Describe("handleCreateComputeInstance", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(createdID).ToNot(BeEmpty())
-		Expect(output).To(Equal(CreateComputeInstanceOutput{
+		expectedOutput := CreateComputeInstanceOutput{
 			ID: createdID, Version: 4, State: "COMPUTE_INSTANCE_STATE_STARTING",
-		}))
+		}
+		expectedOutput.setOriginalGRPCCode("Unavailable")
+		Expect(output).To(Equal(expectedOutput))
 		Expect(verificationToken).To(Equal("Bearer api-for-raw-bearer-value"))
 		Expect(createCalls).To(Equal(1))
 		Expect(getCalls).To(Equal(1))
@@ -521,10 +523,12 @@ var _ = Describe("handleCreateComputeInstance", func() {
 			Expect(getCalls).To(Equal(1))
 			if expectConfirmed {
 				Expect(err).ToNot(HaveOccurred())
-				Expect(output).To(Equal(CreateComputeInstanceOutput{
+				expectedOutput := CreateComputeInstanceOutput{
 					ID: createdID, Version: 11,
 					State: "COMPUTE_INSTANCE_STATE_STARTING",
-				}))
+				}
+				expectedOutput.setOriginalGRPCCode("ResourceExhausted")
+				Expect(output).To(Equal(expectedOutput))
 				return
 			}
 

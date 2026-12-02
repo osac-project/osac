@@ -236,6 +236,13 @@ The full-flow projects run in this order:
 5. `tenant-delete` removes the tenant-admin RoleBinding and OSAC User, SSH
    public-key Secret, tenant, generated credential file, and full-flow state.
 
+The provider-admin browser session must be permitted to create tenant quota
+limits. The full flow creates limits on its own test tenant for networking,
+compute, and the test storage tier, then waits for `DefaultNetworkingReady`
+before creating a VM. These limits are removed with the tenant; the flow does
+not alter deployment-wide quota defaults. A READY NetworkClass and, when
+provider networking is enabled, an available ExternalIP pool are also required.
+
 `vmaas-all-full-flows` is the aggregator for complete VMaaS flows. It depends
 on `vmaas_full_happy_basic` and `vmaas-full-resize`; add future full-flow
 projects to its dependencies in `playwright.config.ts`.
@@ -570,6 +577,13 @@ Optional:
 | Variable              | Description                                                                                                                                                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
+
+### Security group (networking) flows
+
+`apps/e2e-tests/src/networking/` covers Security group create and edit-rules.
+See [`apps/e2e-tests/README.md`](../e2e-tests/README.md#security-group-networking-suite)
+for prerequisites, environment variables and the `security-group` project
+command.
 
 Testing against a local `pnpm dev` instance instead of a remote deployment:
 requires `pnpm dev` running in another terminal, and still needs

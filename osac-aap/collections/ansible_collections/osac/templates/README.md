@@ -60,9 +60,12 @@ created by this phase.
 #### `ocp_small`
 Minimal OpenShift cluster configuration.
 
-Node counts and hardware types come from the Cluster request or a Cluster
-Catalog Item NodeSet policy. Every node set selects a BareMetalInstanceType;
-this template does not provide hardware defaults.
+Worker configuration comes from the Cluster request or its catalog item:
+
+- Node count for each node set
+- BareMetalInstanceType for each node set
+
+The template does not provide worker defaults.
 
 **Cluster credentials:**
 - `spec_defaults.pull_secret_secret`: Reference to a platform-managed pull Secret
@@ -139,12 +142,14 @@ validation, and lifecycle management.
        required: true
    ```
 
-Cluster requests must include `spec.node_sets` with a positive size and a
-`baremetal_instance_type` reference, unless a Cluster Catalog Item supplies
-a locked or default NodeSet map. The resulting ClusterOrder passes each
-selected hardware type as `nodeRequests[].bareMetal.instanceType`.
+3. Implement provisioning tasks in `roles/my_cluster_template/tasks/install.yaml`.
 
-3. Implement provisioning tasks in `roles/my_cluster_template/tasks/install.yaml`
+   Cluster templates receive worker configuration through `ClusterOrder.spec.nodeRequests`.
+   Each entry contains:
+
+   - `numberOfNodes`: Requested worker count
+   - `bareMetal.instanceType`: Selected BareMetalInstanceType name
+
 4. Implement cleanup tasks in `roles/my_cluster_template/tasks/delete.yaml`
 
 The referenced Secret must be created by a platform administrator in the `shared` tenant before

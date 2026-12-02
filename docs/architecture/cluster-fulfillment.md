@@ -45,18 +45,14 @@ lifecycle operations:
 A cluster request includes:
 - `template` or `catalog_item`: The provisioning template or published catalog offering
 - `template_parameters`: A map of parameters specific to the selected template
-- `node_sets`: A required effective map of worker groups, keyed by node set identifier, each containing:
-  - `baremetal_instance_type`: Reference to a BareMetalInstanceType hardware profile
+- `node_sets`: A nonempty map of worker groups, keyed by node-set identifier, each containing:
   - `size`: Positive number of nodes in the set
+  - Either `bare_metal.instance_type` (BareMetalInstanceType hardware profile) or
+    `virtual_machine.instance_type` (InstanceType virtual-machine profile)
 
-The caller supplies node sets directly or a catalog item supplies the whole map through a locked or
-editable default `fields.node_sets` policy. Templates never supply hardware selections. Fulfillment
-validates and canonicalizes each effective CaaS hardware reference in the shared tenant after
-catalog policy application; an absent map or invalid shared type fails before provisioning.
-Catalog policy hardware references use the same shared-only rule, even when the catalog item
-belongs to a tenant. Tenant-local BMITs still work for other resources; CaaS tenant-scoped
-selection and same-name precedence remain undecided. A concrete network attachment requires
-each selected type to have a fabric port.
+Specify node sets in your request, or use a catalog item that provides them. Cluster templates do
+not supply node sets. Bare-metal workers must use BareMetalInstanceTypes from the shared tenant.
+When attaching a network, each selected bare-metal type must have a fabric port.
 
 **Public API Operations** (`proto/public/osac/public/v1/clusters_service.proto`):
 
@@ -239,7 +235,7 @@ A cluster catalog item includes:
 - `template`: Reference to the underlying cluster template ID
 - `published`: Whether this item is visible in the public API (only published items appear in public List/Get responses)
 - `metadata.tenant` and `metadata.project`: Ownership and visibility scope
-- `fields`: Typed locked/editable policies, including a complete `node_sets` map with BMIT references
+- `fields`: Typed locked/editable policies, including a complete `node_sets` map
 
 **Field Policies**:
 

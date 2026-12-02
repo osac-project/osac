@@ -14,10 +14,18 @@ language governing permissions and limitations under the License.
 package diskimage
 
 import (
+	"context"
+	"io"
+	"log/slog"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -132,5 +140,59 @@ var _ = Describe("Enum parsing", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("invalid architecture"))
 		})
+	})
+})
+
+type tenantScopedDiskImagesServer struct {
+	publicv1.UnimplementedDiskImagesServer
+	request *publicv1.DiskImagesCreateRequest
+}
+
+func (s *tenantScopedDiskImagesServer) Create(
+	_ context.Context, request *publicv1.DiskImagesCreateRequest,
+) (*publicv1.DiskImagesCreateResponse, error) {
+	s.request = request
+	return publicv1.DiskImagesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
+
+var _ = Describe("Create diskimage metadata", func() {
+	It("uses the effective tenant and project", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		images := &tenantScopedDiskImagesServer{}
+		publicv1.RegisterDiskImagesServer(server.Registrar(), images)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+		ctx = config.ProjectIntoContext(ctx, "project-a")
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--name", "tenant-image",
+			"--source-ref", "quay.io/example/image:latest",
+			"--architecture", "amd64",
+		})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(images.request).NotTo(BeNil())
+		Expect(images.request.GetObject().GetMetadata().GetTenant()).To(Equal("tenant-a"))
+		Expect(images.request.GetObject().GetMetadata().GetProject()).To(Equal("project-a"))
+		Expect(images.request.GetObject().GetMetadata().GetName()).To(Equal("tenant-image"))
 	})
 })

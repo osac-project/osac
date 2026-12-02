@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Check the rendered VAST NFS CSI transport and certificate sources."""
+
+from __future__ import annotations
+
+import pathlib
+import subprocess
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BACKENDS = ROOT / "osac-csi-driver/charts/csi-backends"
+BLOCK = "vast-csi-controller"
+NFS = "vast-csi-controller-nfs"
+
+
+def render(chart: pathlib.Path, *values: str) -> list[dict]:
+    command = ["helm", "template", "osac-vendor-test", str(chart), "--namespace", "osac-test"]
+    for value in values:
+        flag = "--set" if value.endswith(("=true", "=false")) else "--set-string"
+        command.extend((flag, value))
+    output = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return [resource for resource in yaml.safe_load_all(output) if resource]
+
+
+def resource(manifests: list[dict], kind: str, name: str) -> dict:
+    matches = [r for r in manifests if r["kind"] == kind and r["metadata"]["name"] == name]
+    assert len(matches) == 1, f"expected one {kind}/{name}, got {len(matches)}"
+    return matches[0]
+
+
+def check_vendor() -> None:
+    assert not render(BACKENDS, "vast.protocols.nfs.enabled=true")
+    block_only = render(BACKENDS, "vast.enabled=true")
+    block = resource(block_only, "Deployment", BLOCK)
+    block_service = resource(block_only, "Service", BLOCK)
+    assert [c["name"] for c in block["spec"]["template"]["spec"]["containers"]] == ["vast-csi"]
+    assert not any(r["metadata"]["name"].startswith(NFS) for r in block_only)
+
+    mixed = render(BACKENDS, "vast.enabled=true", "vast.protocols.nfs.enabled=true")
+    assert resource(mixed, "Deployment", BLOCK) == block
+    assert resource(mixed, "Service", BLOCK) == block_service
+    nfs = resource(mixed, "Deployment", NFS)
+    service = resource(mixed, "Service", NFS)
+    serving_cert_annotation = "service.beta.openshift.io/serving-cert-secret-name"
+    assert service["metadata"]["annotations"][serving_cert_annotation] == NFS + "-tls"
+    assert service["spec"]["ports"] == [
+        {"name": "csi-grpc-tls", "port": 50051, "targetPort": "csi-grpc-tls", "protocol": "TCP"}
+    ]
+    pod = nfs["spec"]["template"]["spec"]
+    containers = {c["name"]: c for c in pod["containers"]}
+    assert set(containers) == {"vast-csi", "envoy"}
+    vendor = containers["vast-csi"]
+    assert not vendor.get("ports")
+    upstream = "tcp://127.0.0.1:50052"
+    assert {"name": "CSI_ENDPOINT", "value": upstream} in vendor["env"]
+    assert "csi-serving-cert" not in {m["name"] for m in vendor.get("volumeMounts", [])}
+    assert any(m["name"] == "csi-serving-cert" for m in containers["envoy"]["volumeMounts"])
+
+    config = resource(mixed, "ConfigMap", NFS + "-envoy")["data"]
+    envoy = yaml.safe_load(config["envoy.yaml"])
+    chain = envoy["static_resources"]["listeners"][0]["filter_chains"][0]
+    tls = chain["transport_socket"]["typed_config"]["common_tls_context"]
+    assert tls["alpn_protocols"] == ["h2"]
+    assert tls["tls_params"]["tls_minimum_protocol_version"] == "TLSv1_2"
+    assert tls["tls_certificate_sds_secret_configs"][0]["sds_config"]["path_config_source"]["path"].endswith(
+        "/sds.yaml"
+    )
+    sds = yaml.safe_load(config["sds.yaml"])["resources"][0]["tls_certificate"]
+    assert sds["watched_directory"]["path"] == "/etc/envoy/tls"
+    assert envoy["static_resources"]["clusters"][0]["load_assignment"]["endpoints"][0]["lb_endpoints"][0][
+        "endpoint"
+    ]["address"]["socket_address"] == {"address": "127.0.0.1", "port_value": 50052}
+
+    nfs_only = render(
+        BACKENDS,
+        "vast.enabled=true",
+        "vast.protocols.block.enabled=false",
+        "vast.protocols.nfs.enabled=true",
+        "vast.protocols.nfs.tls.existingSecret=external-csi-cert",
+    )
+    assert not any(r["kind"] in ("Deployment", "Service") and r["metadata"]["name"] == BLOCK for r in nfs_only)
+    assert serving_cert_annotation not in resource(nfs_only, "Service", NFS)["metadata"].get("annotations", {})
+    volumes = resource(nfs_only, "Deployment", NFS)["spec"]["template"]["spec"]["volumes"]
+    assert next(v["secret"]["secretName"] for v in volumes if v["name"] == "csi-serving-cert") == "external-csi-cert"
+
+
+if __name__ == "__main__":
+    check_vendor()

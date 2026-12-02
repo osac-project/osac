@@ -10,7 +10,8 @@ metadata:
 {{- range $protocol := list "block" "nfs" }}
 {{- $settings := index $.Values.vast.protocols $protocol }}
 {{- if $settings.enabled }}
-{{- $name := ternary "vast-csi-controller" (printf "vast-csi-controller-%s" $protocol) (eq $protocol "block") }}
+{{- $isNFS := eq $protocol "nfs" }}
+{{- $name := ternary "vast-csi-controller-nfs" "vast-csi-controller" $isNFS }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -44,7 +45,11 @@ spec:
             - name: X_CSI_MODE
               value: {{ $.Values.vast.config.mode | quote }}
             - name: CSI_ENDPOINT
+              {{- if $isNFS }}
+              value: "tcp://127.0.0.1:50052"
+              {{- else }}
               value: "tcp://0.0.0.0:{{ $.Values.vast.service.port }}"
+              {{- end }}
             - name: X_CSI_VMS_HOST
               value: {{ $.Values.vast.config.vmsHost | quote }}
             - name: X_CSI_VIP_POOL_NAME
@@ -57,26 +62,78 @@ spec:
               value: INFO
             - name: X_CSI_VERIFY_SSL
               value: {{ $.Values.vast.config.verifySsl | quote }}
+          {{- if not $isNFS }}
           ports:
             - containerPort: {{ $.Values.vast.service.port }}
               name: csi-grpc
               protocol: TCP
+          {{- end }}
           {{- if $.Values.vast.config.credentialsSecret }}
           volumeMounts:
             - name: vast-credentials
               mountPath: /opt/vms-auth
               readOnly: true
+          {{- end }}
+        {{- if $isNFS }}
+        - name: envoy
+          image: "{{ $settings.envoy.image.repository }}:{{ $settings.envoy.image.tag }}"
+          imagePullPolicy: {{ $settings.envoy.image.pullPolicy }}
+          command: ["envoy"]
+          args: ["--config-path", "/etc/envoy/envoy.yaml", "--disable-hot-restart"]
+          ports:
+            - name: csi-grpc-tls
+              containerPort: 8443
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: csi-grpc-tls
+          securityContext:
+            runAsNonRoot: true
+            {{- if not ($.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
+            runAsUser: 65532
+            {{- end }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml $settings.envoy.resources | nindent 12 }}
+          volumeMounts:
+            - name: csi-envoy-config
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: csi-serving-cert
+              mountPath: /etc/envoy/tls
+              readOnly: true
+        {{- end }}
+      {{- if or $isNFS $.Values.vast.config.credentialsSecret }}
       volumes:
+        {{- if $isNFS }}
+        - name: csi-envoy-config
+          configMap:
+            name: {{ $name }}-envoy
+        - name: csi-serving-cert
+          secret:
+            secretName: {{ $settings.tls.existingSecret | default (printf "%s-tls" $name) | quote }}
+        {{- end }}
+        {{- if $.Values.vast.config.credentialsSecret }}
         - name: vast-credentials
           secret:
             secretName: {{ $.Values.vast.config.credentialsSecret }}
-          {{- end }}
+        {{- end }}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
   namespace: {{ $.Values.namespace }}
+  {{- if and $isNFS (not $settings.tls.existingSecret) }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: {{ $name }}-tls
+  {{- end }}
   labels:
     {{- include "csi-backends.labels" $ | nindent 4 }}
     app.kubernetes.io/name: {{ $name }}
@@ -84,10 +141,17 @@ spec:
   selector:
     app.kubernetes.io/name: {{ $name }}
   ports:
+    {{- if $isNFS }}
+    - name: csi-grpc-tls
+      port: {{ $.Values.vast.service.port }}
+      targetPort: csi-grpc-tls
+      protocol: TCP
+    {{- else }}
     - name: csi-grpc
       port: {{ $.Values.vast.service.port }}
       targetPort: {{ $.Values.vast.service.port }}
       protocol: TCP
+    {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

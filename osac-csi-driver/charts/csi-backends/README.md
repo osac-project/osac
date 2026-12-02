@@ -84,6 +84,22 @@ matching Services: `vast=vast-csi-controller.osac-csi-backends.svc:50051` and
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.
 
+#### VAST NFS CSI TLS
+
+The NFS Service accepts TLS gRPC on its configured Service port. Envoy presents
+the Service certificate and forwards gRPC to VAST CSI on pod loopback.
+On OpenShift the Service requests a certificate for
+`vast-csi-controller-nfs.<namespace>.svc` from the service CA.
+
+On other clusters, create a Kubernetes TLS Secret in the chart namespace and
+set `vast.protocols.nfs.tls.existingSecret` to its name. Use a certificate whose
+DNS name matches the operator’s `vast/nfs` route. The operator needs the issuing
+CA in its own namespace. See the [operator vendor controller settings][operator].
+Update the serving Secret in place when renewing the certificate. For a CA
+change, add the new root to the operator bundle before issuing the new leaf.
+
+[operator]: ../../../osac-operator/README.md
+
 ### Pure Storage
 
 Pure requires its CRDs (`PureVolume`, `PureSnapshot`, `StorageNodeInitiator`)

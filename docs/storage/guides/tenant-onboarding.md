@@ -79,6 +79,13 @@ New tiers can be configured after a tenant is onboarded:
 
 ## VAST NFS preparation for CLaaS
 
+Before provisioning tenant volumes, the platform administrator enables the
+[VAST NFS CSI controller](../../../osac-csi-driver/charts/csi-backends/README.md#vast-nfs-csi-tls)
+on the hub and configures the operator's
+[`vast/nfs` route](../../../osac-operator/README.md#vendor-csi-controller-routes).
+On OpenShift, the charts request the serving certificate and trust bundle from
+the cluster's Service CA.
+
 The Cloud Provider Admin can prepare the credentials before CLaaS class setup
 and volume provisioning are connected to the resolver. Create one OPAQUE
 Secret per OSAC tenant and registered VAST backend. For example, tenant

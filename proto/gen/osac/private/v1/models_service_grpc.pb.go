@@ -41,6 +41,7 @@ const (
 	Models_Update_FullMethodName                = "/osac.private.v1.Models/Update"
 	Models_Delete_FullMethodName                = "/osac.private.v1.Models/Delete"
 	Models_ListPlacementClusters_FullMethodName = "/osac.private.v1.Models/ListPlacementClusters"
+	Models_Signal_FullMethodName                = "/osac.private.v1.Models/Signal"
 )
 
 // ModelsClient is the client API for Models service.
@@ -63,6 +64,8 @@ type ModelsClient interface {
 	Delete(ctx context.Context, in *ModelsDeleteRequest, opts ...grpc.CallOption) (*ModelsDeleteResponse, error)
 	// Lists inference clusters that currently meet model placement requirements.
 	ListPlacementClusters(ctx context.Context, in *ModelsListPlacementClustersRequest, opts ...grpc.CallOption) (*ModelsListPlacementClustersResponse, error)
+	// Signals the model after an asynchronous operation changes its state.
+	Signal(ctx context.Context, in *ModelsSignalRequest, opts ...grpc.CallOption) (*ModelsSignalResponse, error)
 }
 
 type modelsClient struct {
@@ -133,6 +136,16 @@ func (c *modelsClient) ListPlacementClusters(ctx context.Context, in *ModelsList
 	return out, nil
 }
 
+func (c *modelsClient) Signal(ctx context.Context, in *ModelsSignalRequest, opts ...grpc.CallOption) (*ModelsSignalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ModelsSignalResponse)
+	err := c.cc.Invoke(ctx, Models_Signal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ModelsServer is the server API for Models service.
 // All implementations must embed UnimplementedModelsServer
 // for forward compatibility.
@@ -153,6 +166,8 @@ type ModelsServer interface {
 	Delete(context.Context, *ModelsDeleteRequest) (*ModelsDeleteResponse, error)
 	// Lists inference clusters that currently meet model placement requirements.
 	ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error)
+	// Signals the model after an asynchronous operation changes its state.
+	Signal(context.Context, *ModelsSignalRequest) (*ModelsSignalResponse, error)
 	mustEmbedUnimplementedModelsServer()
 }
 
@@ -180,6 +195,9 @@ func (UnimplementedModelsServer) Delete(context.Context, *ModelsDeleteRequest) (
 }
 func (UnimplementedModelsServer) ListPlacementClusters(context.Context, *ModelsListPlacementClustersRequest) (*ModelsListPlacementClustersResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListPlacementClusters not implemented")
+}
+func (UnimplementedModelsServer) Signal(context.Context, *ModelsSignalRequest) (*ModelsSignalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Signal not implemented")
 }
 func (UnimplementedModelsServer) mustEmbedUnimplementedModelsServer() {}
 func (UnimplementedModelsServer) testEmbeddedByValue()                {}
@@ -310,6 +328,24 @@ func _Models_ListPlacementClusters_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Models_Signal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ModelsSignalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ModelsServer).Signal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Models_Signal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ModelsServer).Signal(ctx, req.(*ModelsSignalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Models_ServiceDesc is the grpc.ServiceDesc for Models service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -340,6 +376,10 @@ var Models_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPlacementClusters",
 			Handler:    _Models_ListPlacementClusters_Handler,
+		},
+		{
+			MethodName: "Signal",
+			Handler:    _Models_Signal_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

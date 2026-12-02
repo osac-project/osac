@@ -53,10 +53,6 @@ const (
 	modelCatalogStatusTimeout   = 4 * time.Second
 )
 
-type modelsBackend interface {
-	call(ctx context.Context, hubID, method string, request, response any) error
-}
-
 type gitModelsBackend struct {
 	writer                gitops.Writer
 	hubClientProvider     HubClientProvider
@@ -141,7 +137,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 		if err != nil {
 			return err
 		}
-		b.applyCatalogStatus(ctx, hubID, []backendModel{model})
+		model = b.withCatalogStatus(ctx, hubID, model)
 		return encodeModelsValue(backendModelResponse{Object: model}, response)
 	case "ai_grid.v1.Models/Delete":
 		var req backendModelsDeleteRequest
@@ -305,6 +301,12 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string,
 	}
 }
 
+func (b *gitModelsBackend) withCatalogStatus(ctx context.Context, hubID string, model backendModel) backendModel {
+	models := []backendModel{model}
+	b.applyCatalogStatus(ctx, hubID, models)
+	return models[0]
+}
+
 func setCatalogStatusUnavailable(models []backendModel, err error) {
 	reason := "StatusUnavailable"
 	message := "Deployment status could not be read from the AI Grid hub."
@@ -409,8 +411,7 @@ func (b *gitModelsBackend) get(ctx context.Context, hubID, id string) (backendMo
 	if err != nil {
 		return backendModel{}, err
 	}
-	b.applyCatalogStatus(ctx, hubID, []backendModel{model})
-	return model, nil
+	return b.withCatalogStatus(ctx, hubID, model), nil
 }
 
 func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backendModel) (backendModel, error) {
@@ -443,7 +444,7 @@ func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backe
 		return nil
 	})
 	if err == nil {
-		b.applyCatalogStatus(ctx, hubID, []backendModel{created})
+		created = b.withCatalogStatus(ctx, hubID, created)
 	}
 	return created, err
 }
@@ -673,6 +674,7 @@ func readGitBackendModel(head gitops.Snapshot, id string) (backendModel, error) 
 	model.Spec.Scaling = modelScalingFromAny(spec["scaling"])
 	delete(model.Metadata.Annotations, modelsGitVersionAnnotation)
 	delete(model.Metadata.Annotations, modelsGitClustersAnnotation)
+	delete(model.Metadata.Labels, modelsGitLabel)
 	delete(model.Metadata.Labels, modelsGitManagedByLabel)
 	return model, nil
 }

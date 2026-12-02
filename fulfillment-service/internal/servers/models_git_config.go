@@ -72,6 +72,12 @@ func newModelsGitWriterFromEnv() (gitops.Writer, error) {
 	}, time.Second), nil
 }
 
+// NewModelsGitWriterFromEnv builds the background Git writer used by the
+// fulfillment controller to project model state into the AI Grid catalog.
+func NewModelsGitWriterFromEnv() (gitops.Writer, error) {
+	return newModelsGitWriterFromEnv()
+}
+
 func envOrDefault(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {
 		return value

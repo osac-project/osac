@@ -190,6 +190,12 @@ message SubscriptionStatus {
   repeated ResourceRefStatus model_ref_statuses = 3;
   // Per generated TokenRateLimitPolicy status.
   repeated TokenRateLimitStatus token_rate_limit_statuses = 4;
+
+  // Observed managed AuthPolicy details returned by the private Get API.
+  repeated AuthPolicy auth_policies = 5 [(cleanapi.field).private = true];
+
+  // Observed model registration details returned by the private Get API.
+  repeated ModelRegistration model_registrations = 6 [(cleanapi.field).private = true];
 }
 
 // One entry of a Kubernetes-style status.conditions list.

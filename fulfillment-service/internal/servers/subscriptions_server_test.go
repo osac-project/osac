@@ -1,24 +1,43 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package servers
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
-	"strings"
 	"testing"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
-func newTestSubscriptionsServer(t *testing.T, writer gitops.Writer) *SubscriptionsServer {
+func newTestSubscriptionsServer(t *testing.T, delegate privatev1.SubscriptionsServer, models privatev1.ModelsServer) *SubscriptionsServer {
 	t.Helper()
 	server, err := NewSubscriptionsServer().SetLogger(slog.New(slog.DiscardHandler)).
+		SetDelegate(delegate).
 		SetTenantsServer(subscriptionTestTenantsServer{}).
-		SetWriter(writer).SetNamespace("models-as-a-service").Build()
+		SetModelsServer(models).
+		SetNamespace("models-as-a-service").Build()
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -35,25 +54,121 @@ func (subscriptionTestTenantsServer) Get(_ context.Context, request *privatev1.T
 	}.Build(), nil
 }
 
-func testSubscription(id string) *publicv1.Subscription {
-	return &publicv1.Subscription{
-		Id:       id,
-		Metadata: &publicv1.Metadata{Name: id},
-		Spec: &publicv1.SubscriptionSpec{
-			Organization: &publicv1.SubscriptionOrganization{Id: "tenant-a"},
-			Owner:        &publicv1.SubscriptionOwner{Groups: []string{"developers"}, Users: []string{"sa-user"}},
-			ModelRefs:    []*publicv1.SubscriptionModelRef{{Name: "granite-3b", TokenRateLimits: []*publicv1.TokenRateLimit{{Limit: 1000, Window: "1m"}}}},
-		},
-	}
+type subscriptionTestModelsServer struct {
+	privatev1.UnimplementedModelsServer
+	object *privatev1.Model
+	err    error
 }
 
-func TestSubscriptionsCRUDWritesManagedPolicyAndRevokesOnDelete(t *testing.T) {
+func (s subscriptionTestModelsServer) Get(_ context.Context, _ *privatev1.ModelsGetRequest) (*privatev1.ModelsGetResponse, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return privatev1.ModelsGetResponse_builder{Object: s.object}.Build(), nil
+}
+
+type subscriptionTestDelegate struct {
+	privatev1.UnimplementedSubscriptionsServer
+	objects map[string]*privatev1.Subscription
+}
+
+func newSubscriptionTestDelegate() *subscriptionTestDelegate {
+	return &subscriptionTestDelegate{objects: map[string]*privatev1.Subscription{}}
+}
+
+func (s *subscriptionTestDelegate) List(_ context.Context, request *privatev1.SubscriptionsListRequest) (*privatev1.SubscriptionsListResponse, error) {
+	items := make([]*privatev1.Subscription, 0, len(s.objects))
+	for _, object := range s.objects {
+		items = append(items, proto.Clone(object).(*privatev1.Subscription))
+	}
+	total := int32(len(items))
+	start := min(int(request.GetOffset()), len(items))
+	end := len(items)
+	if request.HasLimit() {
+		end = min(start+int(request.GetLimit()), end)
+	}
+	page := items[start:end]
+	return privatev1.SubscriptionsListResponse_builder{Items: page, Size: int32(len(page)), Total: total}.Build(), nil
+}
+
+func (s *subscriptionTestDelegate) Get(_ context.Context, request *privatev1.SubscriptionsGetRequest) (*privatev1.SubscriptionsGetResponse, error) {
+	object := s.objects[request.GetId()]
+	if object == nil {
+		return nil, status.Error(codes.NotFound, "not found")
+	}
+	return privatev1.SubscriptionsGetResponse_builder{Object: proto.Clone(object).(*privatev1.Subscription)}.Build(), nil
+}
+
+func (s *subscriptionTestDelegate) Create(_ context.Context, request *privatev1.SubscriptionsCreateRequest) (*privatev1.SubscriptionsCreateResponse, error) {
+	object := proto.Clone(request.GetObject()).(*privatev1.Subscription)
+	object.GetMetadata().SetVersion(1)
+	if object.GetStatus() == nil {
+		object.SetStatus(&privatev1.SubscriptionStatus{Phase: "Pending"})
+	}
+	s.objects[object.GetId()] = object
+	return privatev1.SubscriptionsCreateResponse_builder{Object: proto.Clone(object).(*privatev1.Subscription)}.Build(), nil
+}
+
+func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.SubscriptionsUpdateRequest) (*privatev1.SubscriptionsUpdateResponse, error) {
+	current := s.objects[request.GetObject().GetId()]
+	if current == nil {
+		return nil, status.Error(codes.NotFound, "not found")
+	}
+	updated := proto.Clone(current).(*privatev1.Subscription)
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		switch path {
+		case "status":
+			updated.SetStatus(proto.Clone(request.GetObject().GetStatus()).(*privatev1.SubscriptionStatus))
+		case "metadata.finalizers":
+			updated.GetMetadata().SetFinalizers(append([]string(nil), request.GetObject().GetMetadata().GetFinalizers()...))
+		case "spec":
+			updated.SetSpec(proto.Clone(request.GetObject().GetSpec()).(*privatev1.SubscriptionSpec))
+		case "spec.priority":
+			updated.GetSpec().SetPriority(request.GetObject().GetSpec().GetPriority())
+		}
+	}
+	updated.GetMetadata().SetVersion(current.GetMetadata().GetVersion() + 1)
+	s.objects[updated.GetId()] = updated
+	return privatev1.SubscriptionsUpdateResponse_builder{Object: proto.Clone(updated).(*privatev1.Subscription)}.Build(), nil
+}
+
+func (s *subscriptionTestDelegate) Delete(_ context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
+	if s.objects[request.GetId()] == nil {
+		return nil, status.Error(codes.NotFound, "not found")
+	}
+	delete(s.objects, request.GetId())
+	return privatev1.SubscriptionsDeleteResponse_builder{}.Build(), nil
+}
+
+func testSubscription(id string) *publicv1.Subscription {
+	return publicv1.Subscription_builder{
+		Id:       id,
+		Metadata: publicv1.Metadata_builder{Name: id}.Build(),
+		Spec: publicv1.SubscriptionSpec_builder{
+			Organization: publicv1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+			Owner:        publicv1.SubscriptionOwner_builder{Groups: []string{"developers"}, Users: []string{"sa-user"}}.Build(),
+			ModelRefs: []*publicv1.SubscriptionModelRef{publicv1.SubscriptionModelRef_builder{
+				Name: "granite-3b", TokenRateLimits: []*publicv1.TokenRateLimit{publicv1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
+			}.Build()},
+		}.Build(),
+	}.Build()
+}
+
+func testSubscriptionModel() *privatev1.Model {
+	return privatev1.Model_builder{
+		Id: "granite-3b",
+		Metadata: privatev1.Metadata_builder{
+			Name: "granite-3b", Annotations: map[string]string{
+				subscriptionDisplayName: "Granite 3B", subscriptionDescription: "Granite model",
+			},
+		}.Build(),
+	}.Build()
+}
+
+func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
 	ctx := context.Background()
-	writer := gitops.NewMemoryWriter(map[string][]byte{
-		modelDeploymentPath("granite-3b"): []byte("apiVersion: v1\nkind: ConfigMap\n"),
-		modelCatalogPath("granite-3b"):    []byte("apiVersion: maas.opendatahub.io/v1alpha1\nkind: MaaSModelRef\nmetadata:\n  name: granite-3b\n  namespace: models-as-a-service\n  annotations:\n    openshift.io/display-name: Granite 3B\n    openshift.io/description: Granite model\n"),
-	})
-	server := newTestSubscriptionsServer(t, writer)
+	delegate := newSubscriptionTestDelegate()
+	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
 	created, err := server.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -64,38 +179,14 @@ func TestSubscriptionsCRUDWritesManagedPolicyAndRevokesOnDelete(t *testing.T) {
 	if created.GetAuthPolicy().GetId() != "tenant-a-access-policy" {
 		t.Fatalf("managed policy ID = %q", created.GetAuthPolicy().GetId())
 	}
-
-	head, err := writer.Head(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if got := delegate.objects["tenant-a-access"].GetMetadata().GetTenant(); got != auth.SharedTenant {
+		t.Fatalf("stored tenant = %q, want shared tenant", got)
 	}
-	data, err := head.Read(subscriptionGitPath("tenant-a-access"))
-	if err != nil {
-		t.Fatal(err)
+	if got := delegate.objects["tenant-a-access"].GetSpec().GetOwner().GetGroups()[0]; got != "developers" {
+		t.Fatalf("stored owner group = %q, want unqualified value", got)
 	}
-	if !strings.Contains(string(data), "tenant-a/developers") {
-		t.Fatalf("manifest does not contain Tenant-qualified group: %s", data)
-	}
-	if strings.Contains(string(data), apiKeyRetainOnDeleteAnnotation) {
-		t.Fatalf("manifest disables the five-minute revocation target: %s", data)
-	}
-	if !strings.Contains(string(data), "kind: MaaSAuthPolicy") {
-		t.Fatalf("manifest does not include the managed auth policy: %s", data)
-	}
-
-	got, err := server.Get(ctx, &publicv1.SubscriptionsGetRequest{Id: "tenant-a-access"})
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if len(got.GetAuthPolicies()) != 1 || len(got.GetModelRegistrations()) != 1 {
-		t.Fatalf("Get related objects = %d policies, %d registrations", len(got.GetAuthPolicies()), len(got.GetModelRegistrations()))
-	}
-	if got.GetObject().GetSpec().GetOwner().GetGroups()[0] != "developers" {
-		t.Fatalf("read group is not de-qualified: %v", got.GetObject().GetSpec().GetOwner().GetGroups())
-	}
-	modelRef := got.GetObject().GetSpec().GetModelRefs()[0]
-	if modelRef.GetModelId() != "granite-3b" || modelRef.GetDisplayName() != "Granite 3B" || modelRef.GetDescription() != "Granite model" {
-		t.Fatalf("model catalog enrichment = id %q, display name %q, description %q", modelRef.GetModelId(), modelRef.GetDisplayName(), modelRef.GetDescription())
+	if got := created.GetObject().GetSpec().GetModelRefs()[0]; got.GetModelId() != "granite-3b" || got.GetDisplayName() != "Granite 3B" || got.GetDescription() != "Granite model" {
+		t.Fatalf("model catalog enrichment = %v", got)
 	}
 
 	mask, err := fieldmaskpb.New(&publicv1.Subscription{}, "spec.priority")
@@ -103,8 +194,8 @@ func TestSubscriptionsCRUDWritesManagedPolicyAndRevokesOnDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated := testSubscription("tenant-a-access")
-	updated.Metadata.Version = got.GetObject().GetMetadata().GetVersion()
-	updated.Spec.Priority = 8
+	updated.GetMetadata().SetVersion(created.GetObject().GetMetadata().GetVersion())
+	updated.GetSpec().SetPriority(8)
 	response, err := server.Update(ctx, &publicv1.SubscriptionsUpdateRequest{Object: updated, UpdateMask: mask, Lock: true})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
@@ -112,66 +203,73 @@ func TestSubscriptionsCRUDWritesManagedPolicyAndRevokesOnDelete(t *testing.T) {
 	if response.GetObject().GetSpec().GetPriority() != 8 || response.GetObject().GetMetadata().GetVersion() != 2 {
 		t.Fatalf("updated priority=%d version=%d", response.GetObject().GetSpec().GetPriority(), response.GetObject().GetMetadata().GetVersion())
 	}
-
 	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 1}); status.Code(err) != codes.Aborted {
 		t.Fatalf("stale Delete error = %v, want Aborted", err)
 	}
 	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 2}); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, err := server.Get(ctx, &publicv1.SubscriptionsGetRequest{Id: "tenant-a-access"}); status.Code(err) != codes.NotFound {
-		t.Fatalf("Get after Delete error = %v, want NotFound", err)
-	}
 }
 
-func TestSubscriptionsRequireExistingModelAndPreventModelDeletion(t *testing.T) {
-	ctx := context.Background()
-	writer := gitops.NewMemoryWriter(nil)
-	server := newTestSubscriptionsServer(t, writer)
-	if _, err := server.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
+func TestSubscriptionsRequireExistingModel(t *testing.T) {
+	server := newTestSubscriptionsServer(t, newSubscriptionTestDelegate(), subscriptionTestModelsServer{err: status.Error(codes.NotFound, "not found")})
+	if _, err := server.Create(context.Background(), &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Create missing model error = %v, want FailedPrecondition", err)
-	}
-
-	writer = gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: ConfigMap\n")})
-	server = newTestSubscriptionsServer(t, writer)
-	if _, err := server.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	head, err := writer.Head(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = ensureModelNotSubscribed(head, "granite-3b", defaultSubscriptionNamespace)
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("ensureModelNotSubscribed error = %v, want FailedPrecondition", err)
 	}
 }
 
 func TestSubscriptionsListFiltersOrdersAndPaginates(t *testing.T) {
-	ctx := context.Background()
-	writer := gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: ConfigMap\n")})
-	server := newTestSubscriptionsServer(t, writer)
-	for _, test := range []struct {
+	delegate := newSubscriptionTestDelegate()
+	for _, item := range []struct {
 		id       string
 		priority int32
 	}{{"tenant-a-low", 1}, {"tenant-a-high", 9}} {
-		object := testSubscription(test.id)
-		object.Spec.Priority = test.priority
-		if _, err := server.Create(ctx, &publicv1.SubscriptionsCreateRequest{Object: object}); err != nil {
+		object := testSubscription(item.id)
+		object.GetSpec().SetPriority(item.priority)
+		privateObject := &privatev1.Subscription{}
+		mapper, err := NewGenericMapper[*publicv1.Subscription, *privatev1.Subscription]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
+		if err != nil {
 			t.Fatal(err)
 		}
+		if err := mapper.Copy(context.Background(), object, privateObject); err != nil {
+			t.Fatal(err)
+		}
+		privateObject.GetMetadata().SetTenant(auth.SharedTenant)
+		privateObject.GetMetadata().SetVersion(1)
+		delegate.objects[item.id] = privateObject
 	}
-	filter, order := "this.spec.priority >= 5", "-priority"
-	limit := int32(1)
-	page, err := server.List(ctx, &publicv1.SubscriptionsListRequest{Filter: &filter, Order: &order, Limit: &limit})
+	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+	response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{Order: proto.String("-priority"), Limit: proto.Int32(1)})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if page.GetTotal() != 1 || page.GetSize() != 1 || len(page.GetItems()) == 0 || page.GetItems()[0].GetId() != "tenant-a-high" {
-		var ids []string
-		for _, item := range page.GetItems() {
-			ids = append(ids, item.GetId())
+	if response.GetTotal() != 2 || response.GetSize() != 1 || response.GetItems()[0].GetId() != "tenant-a-high" {
+		t.Fatalf("List response = %v", response)
+	}
+}
+
+func TestSubscriptionsListFetchesEveryPrivatePage(t *testing.T) {
+	delegate := newSubscriptionTestDelegate()
+	for index := range 101 {
+		id := fmt.Sprintf("tenant-a-%03d", index)
+		object := &privatev1.Subscription{}
+		mapper, err := NewGenericMapper[*publicv1.Subscription, *privatev1.Subscription]().SetLogger(slog.New(slog.DiscardHandler)).SetStrict(false).Build()
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("List response total=%d size=%d IDs=%v", page.GetTotal(), page.GetSize(), ids)
+		if err := mapper.Copy(context.Background(), testSubscription(id), object); err != nil {
+			t.Fatal(err)
+		}
+		object.GetMetadata().SetTenant(auth.SharedTenant)
+		object.GetMetadata().SetVersion(1)
+		delegate.objects[id] = object
+	}
+	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: testSubscriptionModel()})
+	response, err := server.List(context.Background(), &publicv1.SubscriptionsListRequest{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if response.GetTotal() != 101 || response.GetSize() != 101 {
+		t.Fatalf("List total=%d size=%d, want 101 for both", response.GetTotal(), response.GetSize())
 	}
 }

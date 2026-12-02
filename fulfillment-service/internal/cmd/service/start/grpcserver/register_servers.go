@@ -107,6 +107,9 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 // same code path.
 func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, //nolint:gocyclo
 	deps ResourceServerDeps) (*ResourceServers, error) {
+	var privateModelsServer *servers.PrivateModelsServer
+	var privateSubscriptionsServer *servers.PrivateSubscriptionsServer
+
 	// CaaS: public cluster templates and catalog items
 	if deps.Services.CaaS {
 		deps.Logger.InfoContext(ctx, "Creating cluster templates server")
@@ -439,17 +442,18 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 
 	if deps.Services.MaaS {
-		deps.Logger.InfoContext(ctx, "Creating models server")
-		modelsServer, err := servers.NewModelsServer().
+		deps.Logger.InfoContext(ctx, "Creating private models server")
+		privateModelsServer, err = servers.NewPrivateModelsServer().
 			SetLogger(deps.Logger).
-			SetHubsServer(privateHubsServer).
-			SetHubClientProvider(hubClientProvider).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
 			Build()
 		if err != nil {
-			return nil, fmt.Errorf("failed to create models server: %w", err)
+			return nil, fmt.Errorf("failed to create private models server: %w", err)
 		}
-		publicv1.RegisterModelsServer(registrar, modelsServer)
-
+		privatev1.RegisterModelsServer(registrar, privateModelsServer)
 	}
 
 	hubSecretFetcher, err := servers.NewHubSecretFetcher().
@@ -1128,17 +1132,49 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	privatev1.RegisterTenantsServer(registrar, privateTenantsServer)
 	if deps.Services.MaaS {
-		deps.Logger.InfoContext(ctx, "Creating subscriptions server")
+		deps.Logger.InfoContext(ctx, "Creating private subscriptions server")
+		privateSubscriptionsServer, err = servers.NewPrivateSubscriptionsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PrivateAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetFilterDesc((*publicv1.Subscription)(nil).ProtoReflect().Descriptor()).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create private subscriptions server: %w", err)
+		}
+		privatev1.RegisterSubscriptionsServer(registrar, privateSubscriptionsServer)
+		privateModelsServer.SetSubscriptionsServer(privateSubscriptionsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public subscriptions server")
 		subscriptionsServer, err := servers.NewSubscriptionsServer().
 			SetLogger(deps.Logger).
-			SetHubsServer(privateHubsServer).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetDelegate(privateSubscriptionsServer).
 			SetTenantsServer(privateTenantsServer).
-			SetHubClientProvider(hubClientProvider).
+			SetModelsServer(privateModelsServer).
 			Build()
 		if err != nil {
 			return nil, fmt.Errorf("failed to create subscriptions server: %w", err)
 		}
 		publicv1.RegisterSubscriptionsServer(registrar, subscriptionsServer)
+
+		deps.Logger.InfoContext(ctx, "Creating public models server")
+		modelsServer, err := servers.NewModelsServer().
+			SetLogger(deps.Logger).
+			SetAttributionLogic(deps.PublicAttributionLogic).
+			SetTenancyLogic(deps.TenancyLogic).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			SetHubsServer(privateHubsServer).
+			SetHubClientProvider(hubClientProvider).
+			SetDelegate(privateModelsServer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create public models server: %w", err)
+		}
+		publicv1.RegisterModelsServer(registrar, modelsServer)
 	}
 
 	// Create the public identity providers server:

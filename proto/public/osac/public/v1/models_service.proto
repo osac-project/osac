@@ -30,6 +30,10 @@ message ModelsListRequest {
   // Maximum number of models to return. When omitted, all models are returned.
   // Set to zero to return no items while still receiving the total count.
   optional int32 limit = 2;
+
+  // CEL filter expression used to select models. If omitted or empty, all
+  // models visible to the caller are returned.
+  optional string filter = 3;
 }
 
 // Page of models matching a list request.

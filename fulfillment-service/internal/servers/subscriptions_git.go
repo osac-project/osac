@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +54,8 @@ const (
 	maasAuthPolicyKind             = "MaaSAuthPolicy"
 	maasModelRefKind               = "MaaSModelRef"
 	apiKeyRetainOnDeleteAnnotation = "maas.opendatahub.io/retain-api-keys-on-delete"
+	subscriptionPolicySuffix       = "-policy"
+	subscriptionMaxIDLength        = 63 - len(subscriptionPolicySuffix)
 )
 
 var subscriptionTokenWindowPattern = regexp.MustCompile(`^[1-9]\d{0,3}(s|m|h)$`)
@@ -365,126 +366,6 @@ func subscriptionGitError(op, id string, err error) error {
 	}
 }
 
-func (s *SubscriptionsServer) gitList(ctx context.Context, reports map[string]ObjectReports) ([]*publicv1.Subscription, error) {
-	head, err := s.writer.Head(ctx)
-	if err != nil {
-		return nil, subscriptionGitError("list", "", err)
-	}
-	names, err := head.List(subscriptionsGitDir)
-	if err != nil && !errors.Is(err, gitops.ErrNotFound) {
-		return nil, subscriptionGitError("list", "", err)
-	}
-	ids := make([]string, 0, len(names))
-	for _, name := range names {
-		if id, ok := strings.CutSuffix(name, ".yaml"); ok {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	catalog := subscriptionModelCatalog{head: head, namespace: s.namespace, cache: map[string]*unstructured.Unstructured{}}
-	items := make([]*publicv1.Subscription, 0, len(ids))
-	for _, id := range ids {
-		doc, err := readSubscriptionDoc(head, id)
-		if err != nil {
-			return nil, err
-		}
-		catalog.join(doc.object)
-		items = append(items, withSubscriptionStatus(doc.object, reports["subscriptions"]))
-	}
-	return items, nil
-}
-
-func (s *SubscriptionsServer) gitGet(ctx context.Context, id string, reports map[string]ObjectReports) (*publicv1.SubscriptionsGetResponse, error) {
-	head, err := s.writer.Head(ctx)
-	if err != nil {
-		return nil, subscriptionGitError("get", id, err)
-	}
-	doc, err := readSubscriptionDoc(head, id)
-	if err != nil {
-		return nil, err
-	}
-	(&subscriptionModelCatalog{head: head, namespace: s.namespace, cache: map[string]*unstructured.Unstructured{}}).join(doc.object)
-	response := &publicv1.SubscriptionsGetResponse{
-		Object:             withSubscriptionStatus(doc.object, reports["subscriptions"]),
-		ModelRegistrations: subscriptionModelRegistrations(doc.object, s.namespace, reports["models"]),
-	}
-	if doc.policy != nil {
-		response.AuthPolicies = []*publicv1.AuthPolicy{withAuthPolicyStatus(doc.policy, reports["policies"])}
-	}
-	return response, nil
-}
-
-func (s *SubscriptionsServer) gitCreate(ctx context.Context, object *publicv1.Subscription) (*publicv1.SubscriptionsCreateResponse, error) {
-	id := subscriptionID(object)
-	head, err := s.writer.Head(ctx)
-	if err != nil {
-		return nil, subscriptionGitError("create", id, err)
-	}
-	if _, err := head.Read(subscriptionGitPath(id)); err == nil {
-		return nil, status.Errorf(codes.AlreadyExists, "Subscription %q already exists", id)
-	} else if !errors.Is(err, gitops.ErrNotFound) {
-		return nil, subscriptionGitError("create", id, err)
-	}
-	read, err := s.ensureSubscriptionModelsExist(head, "create", object)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := s.commitSubscription(ctx, head, "create", object, 1, read)
-	if err != nil {
-		return nil, err
-	}
-	reports := s.statusReports(ctx)
-	(&subscriptionModelCatalog{head: head, namespace: s.namespace, cache: map[string]*unstructured.Unstructured{}}).join(doc.object)
-	return &publicv1.SubscriptionsCreateResponse{Object: withSubscriptionStatus(doc.object, reports["subscriptions"]), AuthPolicy: withAuthPolicyStatus(doc.policy, reports["policies"])}, nil
-}
-
-func (s *SubscriptionsServer) gitUpdate(ctx context.Context, request *publicv1.SubscriptionsUpdateRequest, paths subscriptionPaths) (*publicv1.SubscriptionsUpdateResponse, error) {
-	id := subscriptionID(request.GetObject())
-	head, err := s.writer.Head(ctx)
-	if err != nil {
-		return nil, subscriptionGitError("update", id, err)
-	}
-	current, err := readSubscriptionDoc(head, id)
-	if err != nil {
-		return nil, err
-	}
-	if request.GetLock() && request.GetObject().GetMetadata().GetVersion() != current.object.GetMetadata().GetVersion() {
-		return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", id)
-	}
-	candidate := mergeSubscription(current.object, request.GetObject(), paths)
-	candidate.Status = nil
-	if err := validateSubscriptionMetadata(candidate.GetMetadata()); err != nil {
-		return nil, err
-	}
-	if paths.anySpec() {
-		if err := validateSubscriptionSpec(candidate.GetSpec()); err != nil {
-			return nil, err
-		}
-		if err := validateSubscriptionOrganizationImmutable(current.object.GetSpec(), candidate.GetSpec()); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.validateSubscriptionTenant(ctx, candidate.GetSpec().GetOrganization().GetId()); err != nil {
-		return nil, err
-	}
-	if !paths.labels && !paths.annotations && !paths.anySpec() {
-		return &publicv1.SubscriptionsUpdateResponse{Object: withSubscriptionStatus(current.object, s.statusReports(ctx)["subscriptions"])}, nil
-	}
-	read := []string{}
-	if paths.anySpec() {
-		read, err = s.ensureSubscriptionModelsExist(head, "update", candidate)
-		if err != nil {
-			return nil, err
-		}
-	}
-	doc, err := s.commitSubscription(ctx, head, "update", candidate, current.object.GetMetadata().GetVersion()+1, read)
-	if err != nil {
-		return nil, err
-	}
-	(&subscriptionModelCatalog{head: head, namespace: s.namespace, cache: map[string]*unstructured.Unstructured{}}).join(doc.object)
-	return &publicv1.SubscriptionsUpdateResponse{Object: withSubscriptionStatus(doc.object, s.statusReports(ctx)["subscriptions"])}, nil
-}
-
 func validateSubscriptionOrganizationImmutable(current, next *publicv1.SubscriptionSpec) error {
 	oldID, newID := current.GetOrganization().GetId(), next.GetOrganization().GetId()
 	if oldID != "" && oldID != newID {
@@ -493,28 +374,12 @@ func validateSubscriptionOrganizationImmutable(current, next *publicv1.Subscript
 	return nil
 }
 
-func (s *SubscriptionsServer) gitDelete(ctx context.Context, id string, version int32) error {
-	head, err := s.writer.Head(ctx)
-	if err != nil {
-		return subscriptionGitError("delete", id, err)
-	}
-	doc, err := readSubscriptionDoc(head, id)
-	if err != nil {
-		return err
-	}
-	if version != 0 && version != doc.object.GetMetadata().GetVersion() {
-		return status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", id)
-	}
-	if _, err := s.writer.Commit(ctx, head.Revision(), gitops.Change{Delete: []string{subscriptionGitPath(id)}, Message: "subscriptions: delete " + id}); err != nil {
-		if errors.Is(err, gitops.ErrConflict) {
-			return err
-		}
-		return subscriptionGitError("delete", id, err)
-	}
-	return nil
+type subscriptionGitStore struct {
+	writer    gitops.Writer
+	namespace string
 }
 
-func (s *SubscriptionsServer) ensureSubscriptionModelsExist(head gitops.Snapshot, operation string, object *publicv1.Subscription) ([]string, error) {
+func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapshot, operation string, object *publicv1.Subscription) ([]string, error) {
 	var read []string
 	for _, ref := range object.GetSpec().GetModelRefs() {
 		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
@@ -531,7 +396,7 @@ func (s *SubscriptionsServer) ensureSubscriptionModelsExist(head gitops.Snapshot
 	return read, nil
 }
 
-func (s *SubscriptionsServer) commitSubscription(ctx context.Context, head gitops.Snapshot, operation string, object *publicv1.Subscription, version int32, read []string) (*subscriptionDoc, error) {
+func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gitops.Snapshot, operation string, object *publicv1.Subscription, version int32, read []string) (*subscriptionDoc, error) {
 	data, err := renderSubscriptionDoc(object, s.namespace, version)
 	if err != nil {
 		return nil, err
@@ -577,21 +442,6 @@ func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, vers
 	return data, nil
 }
 
-func readSubscriptionDoc(head gitops.Snapshot, id string) (*subscriptionDoc, error) {
-	data, err := head.Read(subscriptionGitPath(id))
-	if errors.Is(err, gitops.ErrNotFound) {
-		return nil, status.Errorf(codes.NotFound, "Subscription %q not found", id)
-	}
-	if err != nil {
-		return nil, subscriptionGitError("get", id, err)
-	}
-	doc, err := parseSubscriptionDoc(id, data)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read %s: %v", subscriptionGitPath(id), err)
-	}
-	return doc, nil
-}
-
 func parseSubscriptionDoc(id string, data []byte) (*subscriptionDoc, error) {
 	objects, err := unmarshalSubscriptionYAML(data)
 	if err != nil {
@@ -625,48 +475,6 @@ func parseSubscriptionDoc(id string, data []byte) (*subscriptionDoc, error) {
 		doc.object.GetSpec().GetOwner().Groups[i] = strings.TrimPrefix(group, prefix)
 	}
 	return doc, nil
-}
-
-type subscriptionModelCatalog struct {
-	head      gitops.Snapshot
-	namespace string
-	cache     map[string]*unstructured.Unstructured
-}
-
-func (c *subscriptionModelCatalog) join(sub *publicv1.Subscription) {
-	for _, ref := range sub.GetSpec().GetModelRefs() {
-		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
-		if !validModelID(ref.GetName()) {
-			continue
-		}
-		entry, loaded := c.cache[ref.GetName()]
-		if !loaded {
-			file := modelCatalogPath(ref.GetName())
-			data, err := c.head.Read(file)
-			if err == nil {
-				objects, unmarshalErr := unmarshalSubscriptionYAML(data)
-				if unmarshalErr == nil {
-					for _, obj := range objects {
-						if obj.GetKind() == maasModelRefKind {
-							entry = obj
-							break
-						}
-					}
-				}
-			}
-			c.cache[ref.GetName()] = entry
-		}
-		namespace := ref.GetNamespace()
-		if namespace == "" {
-			namespace = c.namespace
-		}
-		if entry == nil || entry.GetName() != ref.GetName() || entry.GetNamespace() != namespace {
-			continue
-		}
-		ref.ModelId = entry.GetName()
-		ref.DisplayName = entry.GetAnnotations()[subscriptionDisplayName]
-		ref.Description = entry.GetAnnotations()[subscriptionDescription]
-	}
 }
 
 func subscriptionToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {

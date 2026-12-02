@@ -254,6 +254,7 @@ var _ = Describe("buildSpec", func() {
 			ID: "ci-01a1",
 		}))
 		Expect(spec.Cluster).To(BeNil())
+		Expect(spec.DiskKey).To(Equal("boot"))
 		Expect(spec.DiskImage).To(Equal(&osacv1alpha1.DiskImageReference{
 			ID:      "img-1",
 			Name:    "fedora",

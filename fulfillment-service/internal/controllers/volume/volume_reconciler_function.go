@@ -504,10 +504,11 @@ func (t *task) setFailed(err error) {
 }
 
 // buildSpec maps the proto VolumeSpec to the osac-operator CRD VolumeSpec.
-// Access mode is converted from the proto enum to the CRD typed string. The
-// CR target is not mapped here: it is resolved from the owner's published
-// placement when the CR is created, and carried over from the existing CR on
-// updates.
+// Access mode is converted from the proto enum to the CRD typed string.
+// disk_key is projected so the Volume controller can derive the DataVolume
+// name with the owner arm; supplied_hub is deliberately not projected — it
+// is fulfillment-internal routing input, consumed by hub selection, and the
+// operator never reads it.
 func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	var topology *osacv1alpha1.VolumeTopology
 	if source := t.volume.GetSpec().GetTopology(); source != nil {
@@ -525,6 +526,7 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 		Topology:        topology,
 		ComputeInstance: protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
 		Cluster:         protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
+		DiskKey:         t.volume.GetSpec().GetDiskKey(),
 		DiskImage:       protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
 	}
 }

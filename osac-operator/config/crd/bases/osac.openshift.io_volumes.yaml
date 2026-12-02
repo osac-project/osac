@@ -143,6 +143,14 @@ spec:
                 required:
                 - id
                 type: object
+              diskKey:
+                description: |-
+                  DiskKey is which of the owner's disks this volume is ("boot",
+                  "disk-1", ...), projected from the record. The Volume controller
+                  uses it with the owner arm to derive the DataVolume name
+                  (`ci-<owner-id>-<disk-key>`).
+                minLength: 1
+                type: string
               sizeGiB:
                 description: SizeGiB is the requested storage capacity in gibibytes.
                 format: int64

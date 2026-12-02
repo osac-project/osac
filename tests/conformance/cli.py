@@ -58,6 +58,14 @@ def _parser() -> argparse.ArgumentParser:
     parent.add_argument("--tree", default="tests")
     # Omit the flag to discover the Podman or Docker unix socket.
     parent.add_argument("--runtime-socket", default=None)
+    parent.add_argument(
+        "--skip-release-check",
+        action="store_true",
+        help=(
+            "run even when osacRelease, the installed OSAC release, and the suite image "
+            "release disagree (development images only)"
+        ),
+    )
 
     parser = _Parser(prog="osac-conformance", add_help=True)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -321,7 +329,15 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
     active: Runtime | None = None
     try:
         active = runtime or _build_runtime(args)
-        verify_releases(active.config, active.suite_image_release)
+        if args.skip_release_check:
+            print(
+                "osac-conformance: warning: release check skipped; osacRelease, the installed "
+                "OSAC release, and the suite image release were not compared. "
+                f"Running osacRelease {active.config.osac_release!r} against an unverified target.",
+                file=sys.stderr,
+            )
+        else:
+            verify_releases(active.config, active.suite_image_release)
         if args.command == "list":
             return _run_list(active)
         return _run_plan(active, plan_path=Path(args.plan) if args.plan else None, keep=args.keep)

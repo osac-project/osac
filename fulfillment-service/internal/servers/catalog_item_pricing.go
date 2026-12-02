@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -38,12 +39,53 @@ type catalogPricingComponent struct {
 }
 
 type catalogPricingInput struct {
+	itemID       string
 	components   []catalogPricingComponent
 	priceMayVary bool
 }
 
+// newCatalogPricingSupport builds what a catalog server needs to price its reads: the pricer, the resolver and the
+// metrics. A nil pricer or resolver is built by default, and the resolver is only built when billing is configured.
+func newCatalogPricingSupport(logger *slog.Logger, provider *billing.Provider, pricer *pricing.CatalogPricer,
+	resolver catalogPricingResolver, registerer prometheus.Registerer,
+) (*pricing.CatalogPricer, catalogPricingResolver, *catalogPricingMetrics, error) {
+	var err error
+	if pricer == nil {
+		pricer, err = pricing.NewCatalogPricer(pricing.CatalogOptions{})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if resolver == nil && provider != nil && provider.IsConfigured() {
+		tenantResolver, err := newTenantCatalogPricingResolver(logger, provider, pricer)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		resolver = tenantResolver
+	}
+	providerKey := ""
+	if provider != nil {
+		providerKey = provider.Key()
+	}
+	metrics, err := newCatalogPricingMetrics(registerer, providerKey)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return pricer, resolver, metrics, nil
+}
+
+// catalogPricingTarget is the caller's priced billing account. It is read once per catalog read, before any item is
+// priced, so the database is never touched concurrently while items are priced in parallel.
+type catalogPricingTarget struct {
+	tenant  string
+	account *privatev1.BillingAccount
+	// adapter is nil when the provider adapter could not be built, so every priced item is UNAVAILABLE.
+	adapter billing.Adapter
+}
+
 type catalogPricingResolver interface {
-	resolve(context.Context, catalogPricingInput) *publicv1.CatalogItemPricing
+	prepare(context.Context) *catalogPricingTarget
+	resolve(context.Context, *catalogPricingTarget, catalogPricingInput) *publicv1.CatalogItemPricing
 }
 
 type tenantCatalogPricingResolver struct {
@@ -51,10 +93,11 @@ type tenantCatalogPricingResolver struct {
 	provider          *billing.Provider
 	tenantAssignments *dao.GenericDAO[*privatev1.TenantBillingAssignment]
 	billingAccounts   *dao.GenericDAO[*privatev1.BillingAccount]
-	now               func() time.Time
+	pricer            *pricing.CatalogPricer
 }
 
-func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Provider) (*tenantCatalogPricingResolver, error) {
+func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Provider,
+	pricer *pricing.CatalogPricer) (*tenantCatalogPricingResolver, error) {
 	tenantAssignments, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().
 		SetLogger(logger).
 		SetTableName("tenant_billing_assignments").
@@ -73,12 +116,14 @@ func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Prov
 	}
 	return &tenantCatalogPricingResolver{
 		logger: logger, provider: provider, tenantAssignments: tenantAssignments, billingAccounts: billingAccounts,
-		now: time.Now,
+		pricer: pricer,
 	}, nil
 }
 
-func (r *tenantCatalogPricingResolver) resolve(ctx context.Context, input catalogPricingInput) *publicv1.CatalogItemPricing {
-	if len(input.components) == 0 || r.provider == nil || !r.provider.IsConfigured() {
+// prepare reads the caller's billing account. It returns nil, with no pricing shown, when billing is off, the caller has
+// no tenant, or the tenant has no connected active account; a storage failure is logged and also yields nil.
+func (r *tenantCatalogPricingResolver) prepare(ctx context.Context) *catalogPricingTarget {
+	if r.provider == nil || !r.provider.IsConfigured() {
 		return nil
 	}
 	subject := auth.SubjectFromContext(ctx)
@@ -95,35 +140,62 @@ func (r *tenantCatalogPricingResolver) resolve(ctx context.Context, input catalo
 	if account == nil || assignmentAccountState(account) != billing.AccountActive {
 		return nil
 	}
-
 	adapter, err := r.provider.Adapter()
-	if err != nil || adapter == nil {
-		return unavailableCatalogPricing(input, account.GetStatus().GetBaseCurrency())
+	if err != nil {
+		return &catalogPricingTarget{tenant: subject.Tenant, account: account}
+	}
+	return &catalogPricingTarget{tenant: subject.Tenant, account: account, adapter: adapter}
+}
+
+func (r *tenantCatalogPricingResolver) resolve(ctx context.Context, target *catalogPricingTarget,
+	input catalogPricingInput) *publicv1.CatalogItemPricing {
+	baseCurrency := target.account.GetStatus().GetBaseCurrency()
+	if target.adapter == nil {
+		return unavailableCatalogPricing(input, baseCurrency)
 	}
 	components := make([]pricing.ComponentRequest, 0, len(input.components))
 	for _, component := range input.components {
 		components = append(components, component.request)
 	}
-	result, err := pricing.NewResolver(adapter).Resolve(ctx, pricing.Request{
-		Account:  billing.NewAccountRef(account.GetStatus().GetProviderAccountReference()),
-		Currency: account.GetStatus().GetBaseCurrency(), Components: components,
-	})
-	if err != nil {
-		return unavailableCatalogPricing(input, account.GetStatus().GetBaseCurrency())
+	key := pricing.CatalogKey{
+		Provider: r.provider.Key(), Tenant: target.tenant, Account: target.account.GetId(), Item: input.itemID,
+		Fingerprint: pricing.Fingerprint(components), Currency: baseCurrency,
 	}
-	if result.Aggregate != pricing.AggregateCurrent || len(result.Components) != len(input.components) {
-		currency := result.Currency
-		if currency == "" {
-			currency = account.GetStatus().GetBaseCurrency()
-		}
+	quote := r.pricer.Price(ctx, key, func(ctx context.Context) (pricing.Result, error) {
+		return pricing.NewResolver(target.adapter).Resolve(ctx, pricing.Request{
+			Account:  billing.NewAccountRef(target.account.GetStatus().GetProviderAccountReference()),
+			Currency: baseCurrency, Components: components,
+		})
+	})
+	return catalogPricingFromQuote(input, quote, baseCurrency)
+}
+
+// catalogPricingFromQuote renders a quote as public pricing. Only a CURRENT quote carries an as-of time: a STALE one
+// is shown without it, and an UNAVAILABLE one carries no amount.
+func catalogPricingFromQuote(input catalogPricingInput, quote pricing.CatalogQuote,
+	fallbackCurrency string) *publicv1.CatalogItemPricing {
+	currency := quote.Currency
+	if currency == "" {
+		currency = fallbackCurrency
+	}
+	var status publicv1.CatalogPricingStatus
+	switch quote.Status {
+	case pricing.CatalogCurrent:
+		status = publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT
+	case pricing.CatalogStale:
+		status = publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_STALE
+	default:
+		return unavailableCatalogPricing(input, currency)
+	}
+	if len(quote.Result.Components) != len(input.components) {
 		return unavailableCatalogPricing(input, currency)
 	}
 
 	pricedComponents := make([]*publicv1.CatalogPriceComponent, 0, len(input.components))
 	for index, component := range input.components {
-		resolved := result.Components[index]
+		resolved := quote.Result.Components[index]
 		if resolved.State != pricing.StateCovered {
-			return unavailableCatalogPricing(input, result.Currency)
+			return unavailableCatalogPricing(input, currency)
 		}
 		pricedComponents = append(pricedComponents, publicv1.CatalogPriceComponent_builder{
 			Id: component.id, Attribute: resolved.Dimension, Amount: resolved.PerSecond.String(),
@@ -131,18 +203,20 @@ func (r *tenantCatalogPricingResolver) resolve(ctx context.Context, input catalo
 		}.Build())
 	}
 	priced := publicv1.CatalogItemPricing_builder{
-		Status:     publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+		Status:     status,
 		Components: pricedComponents, PriceMayVary: input.priceMayVary,
-		AsOf: timestamppb.New(r.now().UTC()),
 	}.Build()
-	if result.Currency != "" {
-		priced.SetCurrencyCode(result.Currency)
+	if status == publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT {
+		priced.SetAsOf(timestamppb.New(quote.AsOf.UTC()))
 	}
-	if result.EffectiveFrom != nil {
-		priced.SetEffectiveFrom(timestamppb.New(*result.EffectiveFrom))
+	if currency != "" {
+		priced.SetCurrencyCode(currency)
 	}
-	if result.EffectiveTo != nil {
-		priced.SetEffectiveTo(timestamppb.New(*result.EffectiveTo))
+	if quote.Result.EffectiveFrom != nil {
+		priced.SetEffectiveFrom(timestamppb.New(*quote.Result.EffectiveFrom))
+	}
+	if quote.Result.EffectiveTo != nil {
+		priced.SetEffectiveTo(timestamppb.New(*quote.Result.EffectiveTo))
 	}
 	return priced
 }
@@ -156,6 +230,54 @@ func unavailableCatalogPricing(input catalogPricingInput, currency string) *publ
 		result.SetCurrencyCode(strings.ToUpper(currency))
 	}
 	return result
+}
+
+// pricedCatalogItem is one item's pricing with the time its resolution took.
+type pricedCatalogItem struct {
+	pricing *publicv1.CatalogItemPricing
+	elapsed time.Duration
+}
+
+// priceCatalogItems prices the inputs that carry metered components within the pricer's budgets, and records the
+// state and latency of each pricing it returns. An item that does not finish within its budget is UNAVAILABLE, so one
+// slow item never fails the page. The result is aligned with inputs; nil means no pricing is shown for that item.
+func priceCatalogItems(ctx context.Context, resolver catalogPricingResolver, pricer *pricing.CatalogPricer,
+	metrics *catalogPricingMetrics, inputs []catalogPricingInput) []*publicv1.CatalogItemPricing {
+	pricings := make([]*publicv1.CatalogItemPricing, len(inputs))
+	if resolver == nil {
+		return pricings
+	}
+	priced := make([]int, 0, len(inputs))
+	for index, input := range inputs {
+		if len(input.components) > 0 {
+			priced = append(priced, index)
+		}
+	}
+	if len(priced) == 0 {
+		return pricings
+	}
+	target := resolver.prepare(ctx)
+	if target == nil {
+		return pricings
+	}
+	start := time.Now()
+	results, done := pricing.ForEach(ctx, pricer, len(priced), func(itemCtx context.Context, position int) pricedCatalogItem {
+		itemStart := time.Now()
+		item := resolver.resolve(itemCtx, target, inputs[priced[position]])
+		return pricedCatalogItem{pricing: item, elapsed: time.Since(itemStart)}
+	})
+	for position, index := range priced {
+		if !done[position] {
+			pricings[index] = unavailableCatalogPricing(inputs[index], "")
+			metrics.record(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE, time.Since(start))
+			continue
+		}
+		pricings[index] = results[position].pricing
+		if results[position].pricing != nil {
+			metrics.record(results[position].pricing.GetStatus(), results[position].elapsed)
+		}
+	}
+	return pricings
 }
 
 func computeInstanceCatalogPricingInput(item *privatev1.ComputeInstanceCatalogItem) catalogPricingInput {
@@ -175,7 +297,7 @@ func clusterCatalogPricingInput(item *privatev1.ClusterCatalogItem) catalogPrici
 }
 
 func catalogPricingInputFromInventory(inventory catalogPricingInventory, service, itemID string) catalogPricingInput {
-	input := catalogPricingInput{}
+	input := catalogPricingInput{itemID: itemID}
 	values := make(map[string]string)
 	for _, row := range inventory.inputs {
 		if row.GetService() != service || !catalogInputContainsItem(row, itemID) {

@@ -36,7 +36,12 @@ type catalogPricingResolverSpy struct {
 	inputs []catalogPricingInput
 }
 
-func (s *catalogPricingResolverSpy) resolve(_ context.Context, input catalogPricingInput) *publicv1.CatalogItemPricing {
+func (s *catalogPricingResolverSpy) prepare(context.Context) *catalogPricingTarget {
+	return &catalogPricingTarget{}
+}
+
+func (s *catalogPricingResolverSpy) resolve(_ context.Context, _ *catalogPricingTarget,
+	input catalogPricingInput) *publicv1.CatalogItemPricing {
 	s.inputs = append(s.inputs, input)
 	components := make([]*publicv1.CatalogPriceComponent, 0, len(input.components))
 	for _, component := range input.components {

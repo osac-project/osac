@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strconv"
 	"sync"
@@ -100,7 +101,9 @@ type Fake struct {
 	mu       sync.Mutex
 	scenario Scenario
 	accounts []AccountSpec
+	failures map[string]Failure
 	failed   map[string]int
+	delays   map[string]time.Duration
 	calls    []Call
 }
 
@@ -108,10 +111,41 @@ var _ billing.Adapter = (*Fake)(nil)
 
 // New builds a Fake from a scenario. The scenario is copied, so later changes to it do not reach the Fake.
 func New(s Scenario) *Fake {
+	failures := maps.Clone(s.Failures)
+	if failures == nil {
+		failures = map[string]Failure{}
+	}
 	return &Fake{
 		scenario: s,
 		accounts: append([]AccountSpec(nil), s.Accounts...),
+		failures: failures,
 		failed:   map[string]int{},
+		delays:   map[string]time.Duration{},
+	}
+}
+
+// SetFailure scripts every later call to op to fail with spec, restarting the count of failed calls. A zero Reason
+// clears the failure, so a test can script an outage that later recovers.
+func (f *Fake) SetFailure(op string, spec Failure) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if spec.Reason == "" {
+		delete(f.failures, op)
+	} else {
+		f.failures[op] = spec
+	}
+	f.failed[op] = 0
+}
+
+// SetDelay makes every later call to op wait for d before it runs. A call whose context ends during the wait fails
+// with a TIMEOUT *Error, as a provider request does when its deadline passes. A zero d removes the delay.
+func (f *Fake) SetDelay(op string, d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d <= 0 {
+		delete(f.delays, op)
+	} else {
+		f.delays[op] = d
 	}
 }
 
@@ -144,20 +178,38 @@ func (f *Fake) count(op string, onlySucceeded bool) int {
 	return n
 }
 
-// run records a call, applies the scripted failure and otherwise runs body, all under the lock.
-func (f *Fake) run(op, account, value string, body func() error) error {
+// run records a call, waits for any scripted delay outside the lock so concurrent calls overlap, then applies the
+// scripted failure and otherwise runs body under the lock.
+func (f *Fake) run(ctx context.Context, op, account, value string, body func() error) error {
+	f.mu.Lock()
+	index := len(f.calls)
+	f.calls = append(f.calls, Call{Op: op, Account: account, Value: value})
+	delay := f.delays[op]
+	f.mu.Unlock()
+
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.calls[index].Failed = true
+			return billing.NewError(billing.ReasonTimeout, op, true, 0)
+		}
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, Call{Op: op, Account: account, Value: value})
-	call := &f.calls[len(f.calls)-1]
 	var err error
-	if spec, ok := f.scenario.Failures[op]; ok && (spec.Times == 0 || f.failed[op] < spec.Times) {
+	if spec, ok := f.failures[op]; ok && (spec.Times == 0 || f.failed[op] < spec.Times) {
 		f.failed[op]++
 		err = billing.NewError(spec.Reason, op, spec.Retryable, spec.Status)
 	} else {
 		err = body()
 	}
-	call.Failed = err != nil
+	f.calls[index].Failed = err != nil
 	return err
 }
 
@@ -180,9 +232,9 @@ func toAccount(a *AccountSpec) billing.Account {
 }
 
 // ListAccounts implements billing.Adapter over the scenario accounts.
-func (f *Fake) ListAccounts(_ context.Context, filter billing.AccountFilter, page billing.Page) (
+func (f *Fake) ListAccounts(ctx context.Context, filter billing.AccountFilter, page billing.Page) (
 	result billing.AccountPage, err error) {
-	err = f.run("ListAccounts", "", "", func() error {
+	err = f.run(ctx, "ListAccounts", "", "", func() error {
 		result.Accounts = []billing.Account{}
 		for i := range f.accounts {
 			a := &f.accounts[i]
@@ -206,8 +258,8 @@ func (f *Fake) ListAccounts(_ context.Context, filter billing.AccountFilter, pag
 }
 
 // GetAccount implements billing.Adapter.
-func (f *Fake) GetAccount(_ context.Context, ref billing.AccountRef) (account billing.Account, err error) {
-	err = f.run("GetAccount", ref.ID(), "", func() error {
+func (f *Fake) GetAccount(ctx context.Context, ref billing.AccountRef) (account billing.Account, err error) {
+	err = f.run(ctx, "GetAccount", ref.ID(), "", func() error {
 		a, err := f.find(ref.ID())
 		if err == nil {
 			account = toAccount(a)
@@ -218,8 +270,8 @@ func (f *Fake) GetAccount(_ context.Context, ref billing.AccountRef) (account bi
 }
 
 // CorrelationValue implements billing.Adapter.
-func (f *Fake) CorrelationValue(_ context.Context, ref billing.AccountRef) (value string, present bool, err error) {
-	err = f.run("CorrelationValue", ref.ID(), "", func() error {
+func (f *Fake) CorrelationValue(ctx context.Context, ref billing.AccountRef) (value string, present bool, err error) {
+	err = f.run(ctx, "CorrelationValue", ref.ID(), "", func() error {
 		a, err := f.find(ref.ID())
 		if err == nil {
 			value, present = a.ExternalID, a.ExternalID != ""
@@ -240,8 +292,8 @@ func (f *Fake) service(id string) *ServiceSpec {
 }
 
 // FindServiceByName implements billing.Adapter.
-func (f *Fake) FindServiceByName(_ context.Context, name string) (ref billing.ServiceRef, err error) {
-	err = f.run("FindServiceByName", "", name, func() error {
+func (f *Fake) FindServiceByName(ctx context.Context, name string) (ref billing.ServiceRef, err error) {
+	err = f.run(ctx, "FindServiceByName", "", name, func() error {
 		var found []string
 		for _, s := range f.scenario.Services {
 			if s.Name == name {
@@ -261,9 +313,9 @@ func (f *Fake) FindServiceByName(_ context.Context, name string) (ref billing.Se
 }
 
 // ListPriceableAttributes implements billing.Adapter.
-func (f *Fake) ListPriceableAttributes(_ context.Context, svc billing.ServiceRef) (
+func (f *Fake) ListPriceableAttributes(ctx context.Context, svc billing.ServiceRef) (
 	attrs []billing.PriceableAttribute, err error) {
-	err = f.run("ListPriceableAttributes", "", svc.ID(), func() error {
+	err = f.run(ctx, "ListPriceableAttributes", "", svc.ID(), func() error {
 		if s := f.service(svc.ID()); s != nil {
 			attrs = append([]billing.PriceableAttribute(nil), s.Attributes...)
 			return nil
@@ -274,8 +326,8 @@ func (f *Fake) ListPriceableAttributes(_ context.Context, svc billing.ServiceRef
 }
 
 // ListServiceRateCardCurrencies implements billing.Adapter.
-func (f *Fake) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) (currencies []string, err error) {
-	err = f.run("ListServiceRateCardCurrencies", "", svc.ID(), func() error {
+func (f *Fake) ListServiceRateCardCurrencies(ctx context.Context, svc billing.ServiceRef) (currencies []string, err error) {
+	err = f.run(ctx, "ListServiceRateCardCurrencies", "", svc.ID(), func() error {
 		s := f.service(svc.ID())
 		if s == nil {
 			return billing.ErrServiceNotFound
@@ -291,9 +343,9 @@ func (f *Fake) ListServiceRateCardCurrencies(_ context.Context, svc billing.Serv
 }
 
 // GetServiceRateCard implements billing.Adapter.
-func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, currency string) (
+func (f *Fake) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef, currency string) (
 	card billing.RateCard, err error) {
-	err = f.run("GetServiceRateCard", "", svc.ID(), func() error {
+	err = f.run(ctx, "GetServiceRateCard", "", svc.ID(), func() error {
 		s := f.service(svc.ID())
 		if s == nil {
 			return billing.ErrRateCardNotFound
@@ -315,6 +367,6 @@ func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, cur
 }
 
 // HealthCheck implements billing.Adapter and always succeeds.
-func (f *Fake) HealthCheck(context.Context) error {
-	return f.run("HealthCheck", "", "", func() error { return nil })
+func (f *Fake) HealthCheck(ctx context.Context) error {
+	return f.run(ctx, "HealthCheck", "", "", func() error { return nil })
 }

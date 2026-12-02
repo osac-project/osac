@@ -29,6 +29,4 @@ type Subject struct {
 
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
-
-	SystemProjectProvisioner bool
 }

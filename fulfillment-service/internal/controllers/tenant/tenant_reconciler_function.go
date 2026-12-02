@@ -81,7 +81,7 @@ func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder
 	return b
 }
 
-// SetSystemProjectCreator enables system project provisioning with a scoped client.
+// SetSystemProjectCreator sets the Projects client used to ensure the tenant's system Project.
 func (b *FunctionBuilder) SetSystemProjectCreator(client privatev1.ProjectsClient) *FunctionBuilder {
 	b.systemProjectCreator = client
 	return b

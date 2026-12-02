@@ -32,15 +32,13 @@ func TestController(t *testing.T) {
 	RunSpecs(t, "Controller command")
 }
 
-var _ = Describe("System Project provisioner configuration", func() {
+var _ = Describe("System Project controller credentials", func() {
 	It("does not expose a provisioning activation flag", func() {
 		Expect(Cmd().Flags().Lookup("system-project-provisioning-enabled")).To(BeNil())
 	})
 
-	It("requires a dedicated credential file", func() {
-		command := Cmd()
-		command.SetArgs([]string{})
-		Expect(command.Execute()).To(MatchError(ContainSubstring("--system-project-provisioner-secret-file")))
+	It("does not expose a dedicated system Project credential flag", func() {
+		Expect(Cmd().Flags().Lookup("system-project-provisioner-secret-file")).To(BeNil())
 	})
 })
 

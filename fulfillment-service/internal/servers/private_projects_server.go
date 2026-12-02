@@ -27,7 +27,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
-	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -190,9 +189,9 @@ func (s *PrivateProjectsServer) Create(ctx context.Context,
 	}
 	metadata.SetProject(project)
 
-	if auth.IsSystemProjectProvisioner(ctx) {
-		if !auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
-			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the provisioner can only create a tenant system project")
+	if auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
+		if !auth.IsControllerServiceAccount(ctx) {
+			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
 		}
 		return s.createSystemProject(ctx, request)
 	}
@@ -229,7 +228,6 @@ func (s *PrivateProjectsServer) createSystemProject(ctx context.Context,
 
 	subject := *auth.SubjectFromContext(ctx)
 	subject.Tenant = tenant
-	subject.Tenants = collections.NewSet(tenant)
 	ctx = auth.ContextWithSubject(ctx, &subject)
 	createErr := tx.Savepoint(ctx, func(ctx context.Context) error {
 		return s.generic.Create(ctx, request, &response)

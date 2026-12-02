@@ -126,8 +126,6 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/prepare.xml)"
 endif
 	NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	  IT_SYSTEM_PROJECT_PROVISIONER_SECRET=osac-tenant-project-provisioner \
-	  IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE=osac \
 	  ginkgo run --procs=1 --fail-on-empty --timeout=15m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
 
 run: _kubeconfig-check

@@ -808,19 +808,6 @@
           },
           "additionalProperties": false
         },
-        "systemProjectProvisioning": {
-          "type": "object",
-          "description": "Credential Secret for automatic reserved system Project provisioning during tenant onboarding",
-          "properties": {
-            "secretName": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Kubernetes Secret containing the provisioner's client-secret key"
-            }
-          },
-          "required": ["secretName"],
-          "additionalProperties": false
-        },
         "externalHostname": {
           "type": "string",
           "minLength": 1,

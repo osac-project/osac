@@ -222,52 +222,20 @@ var _ = Describe("Role authorization evaluator", func() {
 		)
 	})
 
-	Describe("System Project provisioner", func() {
-		const issuer = "https://keycloak.example/realms/osac"
-		const create = "/osac.private.v1.Projects/Create"
-		const client = "osac-tenant-project-provisioner"
-		var identity *AuthContext
+	Describe("Reserved system Project creation authorization", func() {
+		It("uses the existing controller admin grant for private Project creation", func(ctx context.Context) {
+			evaluator, err := NewEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
 
-		BeforeEach(func() {
-			identity = &AuthContext{
-				AuthMethod: "jwt", Issuer: issuer, AuthorizedParty: client,
-				ClientID: client, Username: "service-account-" + client,
-				Audiences: []string{Audience}, Groups: []any{"admins"},
+			for _, username := range []string{"service-account-osac-controller", "service-account-osac-admin"} {
+				identity := &AuthContext{Username: username, AuthMethod: "jwt"}
+				decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Projects/Create")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue())
+				Expect(decision.SubjectUser).To(Equal(username))
+				Expect(decision.SubjectTenants).To(ContainElement("*"))
 			}
 		})
-
-		It("grants only reserved Project creation authority", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().SetSystemProjectProvisionerIssuer(issuer).Build()
-			Expect(err).NotTo(HaveOccurred())
-			decision, err := evaluator.Evaluate(ctx, identity, create)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(decision.Allowed).To(BeTrue())
-			Expect(decision.SystemProjectProvisioner).To(BeTrue())
-			Expect(decision.SubjectTenants).To(BeEmpty())
-		})
-
-		DescribeTable("denies requests outside the dedicated grant",
-			func(ctx context.Context, configured, method string, mutate func(*AuthContext)) {
-				if mutate != nil {
-					mutate(identity)
-				}
-				evaluator, err := NewEvaluator().SetSystemProjectProvisionerIssuer(configured).Build()
-				Expect(err).NotTo(HaveOccurred())
-				decision, err := evaluator.Evaluate(ctx, identity, method)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(decision.Allowed).To(BeFalse())
-				Expect(decision.SystemProjectProvisioner).To(BeFalse())
-			},
-			Entry("missing provisioner issuer", "", create, nil),
-			Entry("public create", issuer, "/osac.public.v1.Projects/Create", nil),
-			Entry("private list", issuer, "/osac.private.v1.Projects/List", nil),
-			Entry("wrong issuer", issuer, create, func(i *AuthContext) { i.Issuer = "https://other.example" }),
-			Entry("wrong audience", issuer, create, func(i *AuthContext) { i.Audiences = []string{"other"} }),
-			Entry("wrong client ID", issuer, create, func(i *AuthContext) { i.ClientID = "other" }),
-			Entry("wrong authorized party", issuer, create, func(i *AuthContext) { i.AuthorizedParty = "other" }),
-			Entry("wrong subject", issuer, create, func(i *AuthContext) { i.Username = "ordinary-user" }),
-			Entry("managed client", issuer, create, func(i *AuthContext) { i.ManagedServiceAccountCandidate = true }),
-		)
 	})
 
 	Describe("Evaluate", func() {

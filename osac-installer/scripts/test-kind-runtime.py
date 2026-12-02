@@ -1360,7 +1360,7 @@ printf 'new Kind credentials and unrelated context\\n'
         service_only = next(line for line in result.stdout.splitlines() if "--skip " in line)
         self.assertIn("ComputeInstance storage handoff", service_only)
 
-    def test_fulfillment_suite_uses_installed_system_project_credential(self):
+    def test_fulfillment_suite_does_not_require_extra_system_project_credential(self):
         result = subprocess.run(
             ["make", "--no-print-directory", "-n", "-C", str(INSTALLER), "test",
              "PLATFORM=kind", "PROFILE=dev", "NS=osac", "SUITE=fulfillment", "MAKE=true"],
@@ -1368,9 +1368,8 @@ printf 'new Kind credentials and unrelated context\\n'
         )
         self.assert_success(result)
         self.assertGreaterEqual(result.stdout.count("ginkgo run "), 4)
-        self.assertIn("IT_SYSTEM_PROJECT_PROVISIONER_SECRET=osac-tenant-project-provisioner", result.stdout)
-        self.assertIn("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE=osac", result.stdout)
-        self.assertNotIn("FULFILLMENT_SYSTEM_PROJECT_TEST", result.stdout)
+        self.assertNotIn("IT_SYSTEM_PROJECT_PROVISIONER", result.stdout)
+        self.assertNotIn("osac-tenant-project-provisioner", result.stdout)
         self.assertNotIn("systemProjectProvisioning.enabled", result.stdout)
 
     def prepare_helm_dependencies(self):

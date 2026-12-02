@@ -40,9 +40,8 @@ def check_service_client_reconciliation(infra, clients):
                 key = query.split("{.data.", 1)[1].split("}", 1)[0]
                 existing = os.environ.get("READER_TEST_EXISTING")
                 data = {
-                    "osac-aap-secret-reader": base64.b64encode(b"reader-fixture").decode(),
-                    "osac-tenant-project-provisioner": (
-                        base64.b64encode(b"existing-provisioner-fixture").decode() if existing else ""
+                    "osac-aap-secret-reader": (
+                        base64.b64encode(b"existing-reader-fixture").decode() if existing else ""
                     ),
                 }
                 version = "43" if existing else "42"
@@ -54,10 +53,10 @@ def check_service_client_reconciliation(infra, clients):
                     sys.exit(1)
                 if os.environ.get("READER_TEST_EXISTING"):
                     sys.exit("existing Secret should not be patched")
-                assert set(patch["data"]) == {"osac-tenant-project-provisioner"}
-                provisioner_secret = base64.b64decode(patch["data"]["osac-tenant-project-provisioner"]).decode()
-                assert len(provisioner_secret) == 24
-                (state / "provisioner-created").write_text("true")
+                assert set(patch["data"]) == {"osac-aap-secret-reader"}
+                reader_secret = base64.b64decode(patch["data"]["osac-aap-secret-reader"]).decode()
+                assert len(reader_secret) == 24
+                (state / "reader-created").write_text("true")
             sys.exit()
 
         url = next(arg for arg in args if arg.startswith("https://"))
@@ -78,9 +77,12 @@ def check_service_client_reconciliation(infra, clients):
             client = json.load(sys.stdin)
             client_secret = client.pop("secret")
             if client["clientId"] == "osac-aap-secret-reader":
-                assert client_secret == "reader-fixture"
+                if os.environ.get("READER_TEST_EXISTING"):
+                    assert client_secret == "existing-reader-fixture"
+                else:
+                    assert len(client_secret) == 24
             elif os.environ.get("READER_TEST_EXISTING"):
-                assert client_secret == "existing-provisioner-fixture"
+                raise AssertionError(f"unexpected client {client['clientId']}")
             else:
                 assert len(client_secret) == 24
             (state / ("client-" + client["clientId"])).write_text(json.dumps(client))
@@ -111,7 +113,7 @@ def check_service_client_reconciliation(infra, clients):
         assert result.returncode != 0 and not calls.exists()
 
         subprocess.run(hook, env=env, check=True, timeout=30)
-        assert (state / "provisioner-created").read_text() == "true"
+        assert (state / "reader-created").read_text() == "true"
         for client in clients:
             expected = {key: value for key, value in client.items() if key != "secret"}
             actual = json.loads((state / ("client-" + client["clientId"])).read_text())
@@ -170,20 +172,8 @@ def check():
     static_controller = next(u for u in static_realm["users"] if u["username"] == "service-account-osac-controller")
     assert set(static_controller["clientRoles"]["realm-management"]) == expected
     for candidate in (realm, static_realm):
-        provisioner_id = "osac-tenant-project-provisioner"
-        provisioner = next(client for client in candidate["clients"] if client["clientId"] == provisioner_id)
-        assert provisioner["serviceAccountsEnabled"] is True
-        assert provisioner["publicClient"] is False
-        assert provisioner["fullScopeAllowed"] is False
-        assert provisioner["standardFlowEnabled"] is False
-        assert provisioner["directAccessGrantsEnabled"] is False
-        assert provisioner["secret"] == "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__"
-        assert {"osac-api", "service_account"}.issubset(provisioner["defaultClientScopes"])
-        provisioner_user = next(
-            u for u in candidate["users"] if u["username"] == "service-account-" + provisioner_id
-        )
-        assert provisioner_user["serviceAccountClientId"] == provisioner_id
-        assert not any(provisioner_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
+        assert not any(client["clientId"] == "osac-tenant-project-provisioner" for client in candidate["clients"])
+        assert not any(user["username"] == "service-account-osac-tenant-project-provisioner" for user in candidate["users"])
         registrants = {
             user["username"] for user in candidate["users"]
             if "create-client" in user.get("clientRoles", {}).get("realm-management", [])
@@ -240,18 +230,7 @@ def check():
     reader_user = next(u for u in realm["users"] if u["username"] == "service-account-" + reader_id)
     assert reader_user["serviceAccountClientId"] == reader_id
     assert not any(reader_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
-    provisioner_id = "osac-tenant-project-provisioner"
-    provisioner = next(client for client in realm["clients"] if client["clientId"] == provisioner_id)
-    assert provisioner["serviceAccountsEnabled"] is True
-    assert provisioner["publicClient"] is False
-    assert provisioner["fullScopeAllowed"] is False
-    assert provisioner["standardFlowEnabled"] is False
-    assert provisioner["directAccessGrantsEnabled"] is False
-    assert provisioner["secret"] == "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__"
-    assert {"osac-api", "service_account"}.issubset(provisioner["defaultClientScopes"])
-    provisioner_user = next(u for u in realm["users"] if u["username"] == "service-account-" + provisioner_id)
-    assert provisioner_user["serviceAccountClientId"] == provisioner_id
-    assert not any(provisioner_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
+    assert not any(client["clientId"] == "osac-tenant-project-provisioner" for client in realm["clients"])
 
     infra = INSTALLER / "charts/osac-infra"
     production_docs = render(infra, "--set", "keycloak.realmOverwrite=false")
@@ -268,8 +247,8 @@ def check():
         d for d in production_docs if "kind: ConfigMap\n" in d and "  name: keycloak-init-scripts\n" in d
     )
     assert "ensure-keycloak-client-secret.sh" in keycloak_scripts
-    assert "ensure_system_project_provisioner_secret" in keycloak_scripts
-    assert "reconcile_client osac-tenant-project-provisioner" in keycloak_scripts
+    assert "ensure_system_project_provisioner_secret" not in keycloak_scripts
+    assert "reconcile_client osac-tenant-project-provisioner" not in keycloak_scripts
     publication_hook = next(
         d for d in production_docs if "kind: Job\n" in d and "  name: osac-infra-create-creds\n" in d
     )
@@ -277,18 +256,16 @@ def check():
         d for d in production_docs if "kind: ConfigMap\n" in d and "  name: osac-infra-hook-scripts\n" in d
     )
     publish_script = textwrap.dedent(hook_scripts.split("  create-controller-credentials.sh: |\n", 1)[1])
-    assert "osac-tenant-project-provisioner" in publish_script
-    assert "oc create secret generic osac-tenant-project-provisioner" in publish_script
+    assert "osac-tenant-project-provisioner" not in publish_script
     publication_role = next(
         d for d in production_docs
         if "kind: ClusterRole\n" in d and "  name: osac-infra-create-creds\n" in d
     )
-    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials," in publication_role
-    assert "osac-tenant-project-provisioner]" in publication_role
+    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials]" in publication_role
     assert 'helm.sh/hook-weight: "17"' in publication_hook
     external_docs = render(infra, "--set", "keycloak.enabled=false")
     assert not any("osac-infra-reconcile-aap-reader" in d for d in external_docs)
-    check_service_client_reconciliation(infra, [reader, provisioner])
+    check_service_client_reconciliation(infra, [reader])
 
     platform = INSTALLER / "charts/osac"
     values = str(platform / "ci/default-values.yaml")
@@ -310,9 +287,9 @@ def check():
     controller_deployment = next(
         d for d in reader_docs if "kind: Deployment\n" in d and "  name: fulfillment-controller\n" in d
     )
-    assert "--system-project-provisioner-secret-file=/etc/fulfillment-controller/system-project-provisioner/client-secret" in controller_deployment
+    assert "--system-project-provisioner-secret-file" not in controller_deployment
     assert "--system-project-provisioning-enabled" not in controller_deployment
-    assert 'secretName: "osac-tenant-project-provisioner"' in controller_deployment
+    assert "name: fulfillment-controller-credentials" in controller_deployment
     assert "--system-project-provisioning-enabled" not in deployment
     bootstrap = next(d for d in reader_docs if "kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d)
     assert bootstrap.count("name: aap-fulfillment-secret-reader") == 2

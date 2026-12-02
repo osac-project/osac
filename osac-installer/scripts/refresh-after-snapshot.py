@@ -488,16 +488,6 @@ def create_secrets(config: RefreshConfig) -> None:
                     f"--from-literal=client-id={fc_id}",
                     f"--from-literal=client-secret={fc_secret}")
 
-    provisioner_id = "osac-tenant-project-provisioner"
-    provisioner_result = oc("get", "secret", "keycloak-client-secrets", "-n", config.keycloak_ns,
-                            "-o", f"jsonpath={{.data.{provisioner_id}}}", capture=True)
-    provisioner_secret = base64.b64decode(provisioner_result.stdout.strip()).decode()
-    if not provisioner_secret:
-        raise RuntimeError(f"No key '{provisioner_id}' in keycloak-client-secrets -n {config.keycloak_ns}")
-
-    oc_apply_secret("osac-tenant-project-provisioner", config.namespace,
-                    f"--from-literal=client-secret={provisioner_secret}")
-
     license_path = Path(config.values_dir) / "license.zip"
     if not license_path.exists():
         raise FileNotFoundError(f"AAP license not found: {license_path}")

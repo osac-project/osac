@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	SystemProjectName                = "system"
-	SystemProjectProvisionerClientID = "osac-tenant-project-provisioner"
+	SystemProjectName = "system"
 )
 
 func isRegularTenant(tenant string) bool {
@@ -37,15 +36,9 @@ func IsInReservedSystemProjectScope(tenant, project string) bool {
 	return isRegularTenant(tenant) && (project == SystemProjectName || strings.HasPrefix(project, SystemProjectName+"."))
 }
 
-// IsSystemProjectProvisioner reports the capability granted by the authorization policy for this request.
-func IsSystemProjectProvisioner(ctx context.Context) bool {
-	subject, ok := ctx.Value(subjectContextKey).(*Subject)
-	return ok && subject != nil && subject.SystemProjectProvisioner
-}
-
 // HideSystemProjects reports whether the subject lacks platform project visibility.
 func HideSystemProjects(ctx context.Context) bool {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
-	return ok && subject != nil && !subject.SystemProjectProvisioner &&
+	return ok && subject != nil &&
 		(subject.ManagedServiceAccount || subject.Tenants.Finite() || IsAAPSecretReader(ctx))
 }

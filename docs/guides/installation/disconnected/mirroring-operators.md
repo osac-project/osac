@@ -347,6 +347,8 @@ mirror configuration was rendered and consumed. Do not overwrite these files on
 a retry; delete them only when starting a new mirror update.
 
 ```bash
+set -euo pipefail
+
 registries_conf() {
   oc get machineconfig "$1" -o json |
     jq -r '[.spec.config.storage.files[]? |
@@ -366,13 +368,38 @@ registries_mc_baseline() {
     while read -r pool; do
       [ -n "$pool" ] || continue
       mc="99-${pool}-generated-registries"
-      hash=$(registries_hash "$mc" 2>/dev/null || true)
-      printf '%s %s\n' "$mc" "${hash:-missing}"
+      if ! name=$(oc get machineconfig "$mc" --ignore-not-found -o name); then
+        echo "ERROR: cannot read MachineConfig $mc" >&2
+        exit 1
+      fi
+      if [ -z "$name" ]; then
+        printf '%s missing\n' "$mc"
+        continue
+      fi
+      hash=$(registries_hash "$mc") || {
+        echo "ERROR: cannot read MachineConfig $mc" >&2
+        exit 1
+      }
+      printf '%s %s\n' "$mc" "$hash"
     done
 }
-test -s mcp-before.txt || oc get mcp \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-before.txt
-test -s registries-mc-before.txt || registries_mc_baseline > registries-mc-before.txt
+if [ ! -s mcp-before.txt ]; then
+  oc get mcp \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-before.txt.tmp || {
+    rm -f mcp-before.txt.tmp
+    echo "ERROR: could not record the MachineConfigPool baseline" >&2
+    exit 1
+  }
+  mv mcp-before.txt.tmp mcp-before.txt
+fi
+if [ ! -s registries-mc-before.txt ]; then
+  registries_mc_baseline > registries-mc-before.txt.tmp || {
+    rm -f registries-mc-before.txt.tmp
+    echo "ERROR: could not record the registry MachineConfig baseline" >&2
+    exit 1
+  }
+  mv registries-mc-before.txt.tmp registries-mc-before.txt
+fi
 ```
 
 Run the following as a standalone **Bash** script with **Mike Farah yq v4**
@@ -490,7 +517,10 @@ mirror_rules() {
       | sort_by([.kind, .source, (.mirrors | join(",")), .policy])
     ' > "$1"
 }
-test -s mirror-rules-before.json || mirror_rules mirror-rules-before.json
+if [ ! -s mirror-rules-before.json ]; then
+  mirror_rules mirror-rules-before.json.tmp
+  mv mirror-rules-before.json.tmp mirror-rules-before.json
+fi
 oc apply --server-side -f "$policy_work/mirrors.json"
 oc apply --server-side -f "$policy_work/CatalogSource.json"
 oc apply --server-side -f "$policy_work/ClusterCatalog.json"

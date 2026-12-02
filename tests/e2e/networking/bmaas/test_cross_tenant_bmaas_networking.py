@@ -89,28 +89,28 @@ def _disk_image_from_catalog_item(item: dict[str, Any]) -> str:
     return str(locked.get("name") or default.get("name") or "").strip()
 
 
-def _lab_disk_image_name(grpc: GRPCClient, *catalog_names: str) -> str | None:
-    """Optional DiskImage name. Lab catalogs (ci-bm-default) have no disk_image policy.
-
-    DiskImages RPCs are VMaaS-gated on this hub, so do not List/Create them.
-    """
-    named = os.environ.get("OSAC_BMI_DISK_IMAGE", "").strip()
-    if named:
-        return named
+def _catalog_disk_image_name(grpc: GRPCClient, catalog_name: str) -> str:
+    """Return the disk image named by this catalog item, or an empty string."""
     items = grpc.call(service=f"{PRIVATE_API}.BareMetalInstanceCatalogItems/List").get("items") or []
-    wanted = {n for n in catalog_names if n}
     for item in items:
         meta_name = str((item.get("metadata") or {}).get("name") or "")
-        if wanted and meta_name not in wanted:
+        if meta_name != catalog_name:
             continue
-        di = _disk_image_from_catalog_item(item)
-        if di:
-            return di
-    for item in items:
-        di = _disk_image_from_catalog_item(item)
-        if di:
-            return di
-    return None
+        return _disk_image_from_catalog_item(item)
+    return ""
+
+
+def _bmi_disk_image(grpc: GRPCClient, catalog_name: str) -> str | None:
+    """Disk image to set on the BMI when the catalog item does not already have one.
+
+    The catalog item's disk image is applied by the reconciler (OSAC-4894).
+    The BMI does not repeat that image. OSAC_BMI_DISK_IMAGE is sent only for a
+    catalog item that names none.
+    """
+    if _catalog_disk_image_name(grpc, catalog_name):
+        return None
+    named = os.environ.get("OSAC_BMI_DISK_IMAGE", "").strip()
+    return named or None
 
 
 def _sg_deny_workaround() -> bool:
@@ -479,7 +479,6 @@ class TestCrossTenantBmaasNetworking:
                 t1["cidr_base"] + ".1.",
             ),
         ]
-        disk_image = _lab_disk_image_name(private_grpc, catalog_item_name, auto_eip_catalog_item_name)
         ssh_keys_by_tenant: dict[str, str] = {}
         ssh_keys: list[dict[str, str]] = list(self.__class__.state.get("ssh_keys") or [])
         for index, tenant in enumerate(dict.fromkeys((t1["tenant"], t2["tenant"])), start=1):
@@ -511,7 +510,7 @@ class TestCrossTenantBmaasNetworking:
                 security_group_id=sg,
                 ssh_key=ssh_keys_by_tenant[tenant],
                 tenant=tenant,
-                disk_image=disk_image,
+                disk_image=_bmi_disk_image(private_grpc, catalog),
                 user_data=bmi_user_data,
                 auto_eip=auto_eip,
                 instance_type=bmi_instance_type,

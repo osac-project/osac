@@ -26,11 +26,22 @@ The CI job runs the installer's Kind target with the operator suite
 
 ## Coverage boundaries
 
-The Kind operator leg disables provider networking and Fulfillment: it proves
-CRD/admission/RBAC and controller wiring, not a deployed Fulfillment endpoint,
-AAP job or provider. Manager registration enables networking only to inspect
-registrations, not to run provider tasks. Inspect the deployed suite before a
-focused run.
+The standard Kind operator install disables provider networking and Fulfillment.
+It exercises CRDs, admission, RBAC and controller wiring. The manager
+registration phase enables networking to inspect registrations.
+
+The installer's Kind operator suite (`SUITE=operator`) also runs two VAST NFS
+TLS checks.
+
+- The [Service transport test](../../osac-operator/test/integration/vendor_csi_tls_test.go)
+  uses real Envoy and VAST CSI to verify TLS with a CSI Identity request,
+  reject plaintext and check serving certificate reload.
+- The [installed operator test](../../osac-operator/test/integration/vendor_csi_operator_test.go)
+  uses the operator chart's projected CA, synthetic Fulfillment responses and
+  a recording CSI server. It checks that create and delete wait for trust and
+  resume after the CA is available.
+
+Real-array provisioning is tracked in [OSAC-7842](https://redhat.atlassian.net/browse/OSAC-7842).
 
 The networking suite and task engine use an in-memory AAP; shared wire goldens
 under `../tests/contract/network-task/` bind covered producer inputs and result

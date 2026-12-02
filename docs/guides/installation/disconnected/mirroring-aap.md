@@ -153,6 +153,38 @@ oc get packagemanifest ansible-automation-platform-operator \
   -n openshift-marketplace -o jsonpath='{.status.channels[*].name}'
 ```
 
+This command only proves that the package and the expected channel are present.
+Before handoff, compare the live catalog reference, selected channel, CSV and
+bundle digest with the approved evidence recorded before the mirror run (see
+[Operator-managed images](#operator-managed-images-not-controlled-by-helm)):
+
+```bash
+approved_catalog_ref='<catalog reference recorded before mirroring>'
+approved_channel='stable-2.6-cluster-scoped'
+approved_csv='<CSV recorded before mirroring>'
+
+catalog_image=$(oc get catalogsource redhat-operators -n openshift-marketplace \
+  -o jsonpath='{.spec.image}')
+selected_csv=$(oc get packagemanifest ansible-automation-platform-operator \
+  -n openshift-marketplace \
+  -o jsonpath="{.status.channels[?(@.name==\"${approved_channel}\")].currentCSV}")
+
+printf 'catalog: %s\nchannel: %s -> CSV: %s\n' \
+  "$catalog_image" "$approved_channel" "$selected_csv"
+[[ "$catalog_image" == "$approved_catalog_ref" ]] || {
+  echo "ERROR: mirrored catalog reference does not match approved evidence" >&2
+  exit 1
+}
+[[ "$selected_csv" == "$approved_csv" ]] || {
+  echo "ERROR: selected CSV does not match approved evidence" >&2
+  exit 1
+}
+```
+
+If the live catalog reference is tag-based, resolve it to a digest before
+comparing. A different catalog digest, channel, CSV or bundle digest stops the
+handoff; do not infer the approved bundle identity from an installed CSV.
+
 <!-- Moved to operators.md §2. Install the Selected Operators. See docs/guides/installation/disconnected/operators.md -->
 <!-- Moved to installation.md §11.2 Other installation failures. See docs/guides/installation/disconnected/installation.md -->
 

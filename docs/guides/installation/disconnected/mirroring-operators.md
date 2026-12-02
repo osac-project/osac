@@ -342,6 +342,13 @@ is nonempty is not content validation. Retain the reviewed artifact and its
 namespace/name with the selected digests for the handoff. If the work is
 regenerated, repeat this review; do not overlap regeneration and application.
 
+Before applying, record each pool's current rendered configuration so Step 2e
+can prove that the new mirror configuration was consumed:
+
+```bash
+oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-before.txt
+```
+
 Run the following as a standalone **Bash** script with **Mike Farah yq v4**
 and **jq**. It handles multiple files and YAML documents, preserves non-mirror
 documents semantically, validates input before mutation, then checks all
@@ -474,10 +481,43 @@ can reject the logical source reference even when a mirror exists.
 
 #### 2e. Wait for MCPs to converge
 
-Adding new digest-only IDMS entries does not trigger node drain.
-Modifying or deleting existing IDMS/ITMS entries may cause MachineConfig
-rollouts that drain and reboot worker nodes. Allow MachineConfigPool
-updates to complete before proceeding:
+Adding new digest-only IDMS entries does not trigger a node drain.
+Modifying or deleting existing IDMS/ITMS entries, or adding tag-based ITMS
+entries, can trigger MachineConfig rollouts that drain and reboot worker nodes.
+
+An `Updated=True` condition can still describe the configuration from before
+the apply. When Step 2d modifies or deletes existing mirror entries, require
+every pool to advance to a new rendered configuration and then report
+`Updated=True`:
+
+```bash
+test -s mcp-before.txt || {
+  echo "ERROR: mcp-before.txt is missing; run the Step 2d snapshot first" >&2
+  exit 1
+}
+deadline=$((SECONDS + 1800))
+while :; do
+  pending=0
+  while read -r pool before; do
+    current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}')
+    if [ "$current" = "$before" ] ||
+       ! oc wait mcp/"$pool" --for=condition=Updated --timeout=1s >/dev/null 2>&1; then
+      pending=1
+    fi
+  done < mcp-before.txt
+  [ "$pending" -eq 0 ] && break
+  [ "$SECONDS" -lt "$deadline" ] || {
+    echo "ERROR: MCPs did not consume the new mirror configuration" >&2
+    exit 1
+  }
+  sleep 15
+done
+```
+
+When the apply only appends new digest-only entries and does not modify or
+delete existing rules, no rendered configuration change is expected. Keep the
+standard wait and record the unchanged rendered configuration as the no-change
+evidence:
 
 ```bash
 oc wait mcp --all --for=condition=Updated --timeout=30m
@@ -585,7 +625,9 @@ if [ "$platform_selected" = true ]; then
   printf '%s/%s\n' "$signature_namespace" "$signature_name"
 fi
 
-# 7. MCPs converged
+# 7. MCPs converged. This condition check is a liveness check only;
+# Step 2e's before/after rendered-configuration evidence is the proof
+# that the new mirror configuration was consumed.
 oc wait mcp --all --for=condition=Updated --timeout=0 || {
   echo "ERROR: MachineConfigPools have not converged" >&2
   exit 1

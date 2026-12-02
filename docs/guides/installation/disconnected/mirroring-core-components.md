@@ -170,7 +170,11 @@ then run the canonical mirror command from
 ### Step 2 — Apply IDMS/ITMS (disconnected cluster)
 
 Do not apply the raw generated files here. Run Category A's canonical
-[Step 2d](mirroring-operators.md#2d-apply-generated-artifacts) to set
+[Step 2 sequence](mirroring-operators.md#step-2--apply-generated-cluster-resources-disconnected-cluster):
+complete [Step 2a](mirroring-operators.md#2a-disable-default-catalog-sources),
+[Step 2b](mirroring-operators.md#2b-verify-the-generated-catalogsource-name) and
+[Step 2c](mirroring-operators.md#2c-merge-read-only-pull-credentials) first,
+then run [Step 2d](mirroring-operators.md#2d-apply-generated-artifacts) to set
 `NeverContactSource` on every entry in every generated IDMS and ITMS document,
 validate **both** kinds before **any** apply, and apply the reviewed artifacts.
 This policy requirement is unconditional for Core, not gated on VMaaS.
@@ -210,7 +214,12 @@ After the shared mirror and Category A apply gate, verify selected-tier package
 manifests are visible and the selected Core images are present at their direct
 mirror references in the approved administration-host mirror-read client
 context. Require the [live-rule acceptance check](README.md#live-core-image-mirror-rules)
-before handoff. Selected-tier CSV verification remains in `installation.md`
+before handoff. Then complete the
+[Category A handoff verification](mirroring-operators.md#handoff-verification-doc-1-gate)
+(CatalogSource and ClusterCatalog readiness, release signatures, and
+MachineConfigPool convergence) and the
+[Doc 1 Acceptance Gate](README.md#doc-1-acceptance-gate). Selected-tier CSV
+verification remains in `installation.md`
 (Core=3, Core+VMaaS=6, Full-stack=7), after operator installation.
 
 Doc 1 ends after mirror inventory and handoff verification. Continue to

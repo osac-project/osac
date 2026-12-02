@@ -13,8 +13,7 @@
   - [Execution Steps](#execution-steps)
     - [Step 1 — Mirror images (connected bastion)](#step-1--mirror-images-connected-bastion)
     - [Step 2 — Apply IDMS/ITMS (disconnected cluster)](#step-2--apply-idmsitms-disconnected-cluster)
-    - [Step 3 - Deliver the OCI Helm chart to the disconnected site](#step-3---deliver-the-oci-helm-chart-to-the-disconnected-site)
-    - [Step 4 - Continue to disconnected prerequisites and installation](#step-4---continue-to-disconnected-prerequisites-and-installation)
+    - [Step 3 - Continue to disconnected prerequisites and installation](#step-3---continue-to-disconnected-prerequisites-and-installation)
   - [Mirror Validation Commands](#mirror-validation-commands)
   - [Known Gaps / Limitations](#known-gaps--limitations)
 
@@ -30,11 +29,16 @@ are in [installation.md](installation.md).
 > consolidated `additionalImages` inventory. It does not install Helm
 > charts; installation belongs in [installation.md](installation.md).
 
+> **Support scope**: This guide describes the disconnected deployment
+> inventory; it is not a product support statement. Listing an image here does
+> not make it a supported Red Hat product. For a productized installation, use
+> a supported image and version approved for the product release.
+
 ## Prerequisites
 
 | Check | Command / evidence |
 | ----- | ------------------ |
-| Category A inventory and package selection composed for the selected profile | Shared ISC selects the required operator packages and `mirror.additionalImages` contains the selected core component images below; no post-apply handoff is required yet |
+| Operator packages and core component images selected for the chosen profile | The shared `ImageSetConfiguration` includes the Category A operator packages and the core images listed below. No post-apply handoff is required at this stage. |
 | Mirror registry reachable and TLS-trusted from bastion | `status=$(curl -sS -o /dev/null -w '%{http_code}' https://<registry>:8443/v2/) && { [ "$status" = 200 ] \|\| [ "$status" = 401 ]; }` |
 | `oc-mirror` v2 available on bastion | `oc-mirror version` |
 | `helm` CLI available on workstation (bastion laptop) | `helm version` |
@@ -96,6 +100,11 @@ such as trust management, identity, and databases.
     - name: quay.io/openshift/origin-cli:4.20.0
     - name: quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2
 ```
+
+The digest-pinned PostgreSQL entry is handled by an ImageDigestMirrorSet
+(IDMS); the tagged entries are handled by an ImageTagMirrorSet (ITMS).
+`oc-mirror` generates the matching resource type for each entry, and the
+Step 2d gate validates and applies both kinds.
 
 | Image | Version | Purpose |
 | ----- | ------- | ------- |
@@ -177,38 +186,8 @@ complete [Step 2a](mirroring-operators.md#2a-disable-default-catalog-sources),
 then run [Step 2d](mirroring-operators.md#2d-apply-generated-artifacts) to set
 `NeverContactSource` on every entry in every generated IDMS and ITMS document,
 validate **both** kinds before **any** apply, and apply the reviewed artifacts.
-This policy requirement is unconditional for Core, not gated on VMaaS.
 
-Image resolution is handled transparently by the kubelet/CRI-O layer
-using the IDMS and ITMS resources.  Pods reference upstream image names;
-the node daemon resolves them to the mirror registry.
-
-### Step 3 - Deliver the OCI Helm chart to the disconnected site
-
-`oc-mirror` v2 supports mirroring Helm charts via the `mirror.helm`
-configuration for charts stored locally or in a repository index.
-However, the OSAC charts on `ghcr.io` use the OCI registry protocol,
-which `oc-mirror` does not yet support for Helm:
-
-- No OCI registry pull for Helm charts ([RFE-8713][rfe-8713])
-- No values passthrough for Helm charts ([RFE-8748][rfe-8748])
-
-Until RFE-8713 is resolved, use an internet-connected workstation
-(bastion laptop) to pull OCI charts from `ghcr.io` for delivery to
-the disconnected site.
-
-<!-- Moved to installation.md §4.1 Preparing the cluster. See docs/guides/installation/disconnected/installation.md -->
-
-[rfe-8713]: https://issues.redhat.com/browse/RFE-8713
-[rfe-8748]: https://issues.redhat.com/browse/RFE-8748
-
-```text
-Connected workstation (OCI chart) --> approved artifact transfer --> disconnected chart staging
-```
-
-<!-- Moved to installation.md §4.1 Preparing the cluster. See docs/guides/installation/disconnected/installation.md -->
-
-### Step 4 - Continue to disconnected prerequisites and installation
+### Step 3 - Continue to disconnected prerequisites and installation
 
 After the shared mirror and Category A apply gate, verify selected-tier package
 manifests are visible and the selected Core images are present at their direct
@@ -252,8 +231,10 @@ Installed services, OSAC Deployments, and Helm releases are verified in
 1. **OCI Helm chart mirroring not supported** — `oc-mirror` v2 can
    mirror Helm charts from local or repository-index sources via
    `mirror.helm`, but cannot pull OCI-format charts from a registry
-   (RFE-8713) or pass Helm values (RFE-8748).  The bastion laptop
-   approach is the recommended workaround for OSAC's OCI charts.
+   ([RFE-8713][rfe-8713]) or pass Helm values ([RFE-8748][rfe-8748]).
+   Use an internet-connected bastion laptop to pull the OCI charts from
+   `ghcr.io` and deliver them to the disconnected site; this is the
+   recommended workaround for OSAC's OCI charts.
 
 2. **No `global.imageRegistry` value** — OSAC does not expose a global
    image registry override in its Helm values.  Disconnected image
@@ -266,3 +247,6 @@ Installed services, OSAC Deployments, and Helm releases are verified in
 3. **PostgreSQL pinned by digest** — The PostgreSQL image is referenced
    by digest (`@sha256:...`) rather than tag.  This ensures exact version
    matching but requires the IDMS (not ITMS) to handle resolution.
+
+[rfe-8713]: https://issues.redhat.com/browse/RFE-8713
+[rfe-8748]: https://issues.redhat.com/browse/RFE-8748

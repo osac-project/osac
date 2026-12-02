@@ -1186,3 +1186,30 @@ var _ = Describe("Reflection helper", func() {
 		})
 	})
 })
+
+var _ = Describe("computeUpdateMask", func() {
+	DescribeTable(
+		"Computes optional field mask paths for the UEFI Secure Boot declaration",
+		func(original, edited *publicv1.BareMetalHardwareSpec, expectedPaths []string) {
+			mask, err := computeUpdateMask(original, edited)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mask.Paths).To(ConsistOf(expectedPaths))
+		},
+		Entry("preserves the declaration when it is untouched",
+			&publicv1.BareMetalHardwareSpec{},
+			&publicv1.BareMetalHardwareSpec{},
+			[]string{}),
+		Entry("adds the path when the declaration is set from absent",
+			&publicv1.BareMetalHardwareSpec{},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			[]string{"uefi_secure_boot_supported"}),
+		Entry("adds the path when the declaration changes value",
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(false)},
+			[]string{"uefi_secure_boot_supported"}),
+		Entry("adds the path when the declaration is explicitly cleared",
+			&publicv1.BareMetalHardwareSpec{UefiSecureBootSupported: proto.Bool(true)},
+			&publicv1.BareMetalHardwareSpec{},
+			[]string{"uefi_secure_boot_supported"}),
+	)
+})

@@ -578,6 +578,13 @@ Optional:
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
 
+### Security group (networking) flows
+
+`apps/e2e-tests/src/networking/` covers Security group create and edit-rules.
+See [`apps/e2e-tests/README.md`](../e2e-tests/README.md#security-group-networking-suite)
+for prerequisites, environment variables and the `security-group` project
+command.
+
 Testing against a local `pnpm dev` instance instead of a remote deployment:
 requires `pnpm dev` running in another terminal, and still needs
 `OSAC_ADMIN_USERNAME`/`OSAC_ADMIN_PASSWORD`.

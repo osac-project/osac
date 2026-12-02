@@ -61,15 +61,20 @@ provisioning.
 
 When the shared ISC selects platform release mirroring through
 `mirror.platform.channels`, the Metal3 and Ironic images are mirrored with the
-hub OCP release payload. No separate BMaaS mirror run is required. If the hub
-release is mirrored by another mechanism, confirm that its payload includes
-those images before handoff.
+hub OCP release payload only when the selected channel range includes the
+running hub release version and the selected architecture matches the hub.
+Select the hub's release channel and architecture; a range for another
+release or architecture mirrors a different payload and leaves the required
+images absent. No separate BMaaS mirror run is required for a matching
+selection. If the hub release is mirrored by another mechanism, confirm that
+its payload includes those images before handoff.
 
 ### Step 2 — Apply IDMS/ITMS (disconnected cluster)
 
 Use Category A's canonical
-[Step 2d](mirroring-operators.md#2d-apply-generated-artifacts), not a direct
-apply of raw IDMS/ITMS files. Every entry in every generated document of both
+[Step 2](mirroring-operators.md#step-2--apply-generated-cluster-resources-disconnected-cluster),
+which runs Steps 2a–2d in order, not a direct apply of raw IDMS/ITMS files.
+Every entry in every generated document of both
 kinds must use `NeverContactSource` before apply or handoff, including an
 explicit `AllowContactingSource` replacement. Complete validation of both
 kinds before either is applied. An absent ITMS is legitimate only when the
@@ -85,6 +90,19 @@ Verify the `bare-metal-fulfillment-operator` image at its direct mirror
 reference using the approved administration-host mirror-read client context,
 and require its live-rule coverage and `NeverContactSource` using the
 [live-rule acceptance check](README.md#live-core-image-mirror-rules).
+
+Also confirm that the hub release payload's Metal3 and Ironic image references
+are present in the mirror. List them from the running hub release and verify
+each reference resolves in the approved mirror-read client context:
+
+```bash
+hub_release=$(oc get clusterversion version -o jsonpath='{.status.desired.image}')
+oc adm release info "$hub_release" --pullspecs |
+  grep -Ei 'ironic|metal3|baremetal'
+```
+
+A missing reference means the platform channel or architecture selection did
+not cover the hub release; correct the selection and re-mirror before handoff.
 
 The BMaaS install preflight requires the `baremetalhosts.metal3.io` CRD and a
 `Provisioning` resource with `spec.watchAllNamespaces: true`. OSAC does not

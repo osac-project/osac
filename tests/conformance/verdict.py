@@ -46,6 +46,7 @@ def evaluate(
     *,
     osac_release: str,
     suite_image_digest: str,
+    release_check_skipped: bool = False,
 ) -> Report:
     by_id = {outcome.identity.id: outcome for outcome in outcomes}
     tests = tuple(_outcome_for(plan, by_id, test.id) for test in plan.tests)
@@ -112,6 +113,7 @@ def evaluate(
         leftovers=tuple(leftovers),
         complete=plan.complete,
         result=overall,
+        release_check_skipped=release_check_skipped,
     )
 
 

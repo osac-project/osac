@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.conformance import cli, release
 from tests.conformance.catalog import Catalog, ProfileDefinition
 from tests.conformance.cli import Runtime, main
 from tests.conformance.config import load_config
@@ -17,6 +18,13 @@ from tests.conformance.redact import Redactor
 from tests.conformance.testtree import PytestTestTree
 
 _REDACTION_MARKER = "redaction-marker"
+
+
+@pytest.fixture(autouse=True)
+def _target_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The synthetic tree has no live target; every other check stays real.
+    monkeypatch.setattr(release, "installed_release", lambda *_args, **_kwargs: "1.4.0")
+    monkeypatch.setattr(cli, "suite_image_release", lambda *_args, **_kwargs: "1.4.0")
 
 
 def _config(path: Path, token: Path, hub: Path) -> Path:
@@ -79,6 +87,7 @@ def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
         redactor=redactor,
         output=OutputSink(results, redactor),
         suite_image_digest="sha256:test",
+        suite_image_release=config.osac_release,
     )
 
 

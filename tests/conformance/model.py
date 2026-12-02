@@ -118,3 +118,4 @@ class Report:
     leftovers: tuple[str, ...]
     complete: bool
     result: Verdict
+    release_check_skipped: bool = False

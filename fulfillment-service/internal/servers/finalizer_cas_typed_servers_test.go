@@ -179,14 +179,14 @@ type storeFailingSecretStore struct {
 	failures int
 }
 
-// Store fails while fail is set, and otherwise stores in memory.
-func (s *storeFailingSecretStore) Store(ctx context.Context, tenant, project, name string,
-	data map[string][]byte) error {
+// StoreCAS fails while fail is set, and otherwise stores in memory.
+func (s *storeFailingSecretStore) StoreCAS(ctx context.Context, tenant, project, name string,
+	data map[string][]byte, version int) error {
 	if s.fail {
 		s.failures++
 		return errors.New("vault is unavailable")
 	}
-	return s.memorySecretStore.Store(ctx, tenant, project, name, data)
+	return s.memorySecretStore.StoreCAS(ctx, tenant, project, name, data, version)
 }
 
 // withOnlyIDAndMetadata avoids duplicating the spec on servers whose merge appends repeated fields.

@@ -199,7 +199,7 @@ tls_server_name=$(kubectl --kubeconfig "$ADMIN_KUBECONFIG" config view --minify 
   -o jsonpath='{.clusters[0].cluster.tls-server-name}')
 suite_token=$(cat config/suite-token)
 
-ca_line="    insecure-skip-tls-verify: true"
+ca_line=""
 if [ -n "$ca" ]; then
   ca_line="    certificate-authority-data: \"$ca\""
 fi
@@ -241,7 +241,11 @@ administrator credentials. The staged kubeconfig is self-contained:
 `--flatten` embeds the certificate data, and static bearer-token credentials
 mean the suite container does not need a host-only exec plugin. The block
 preserves the cluster's `tls-server-name` when the administrator kubeconfig
-sets one.
+sets one. When the administrator kubeconfig has no
+`certificate-authority-data`, the staged kubeconfig has none either, so
+kubectl verifies the hub with the system trust store. The block never sets
+`insecure-skip-tls-verify`; if your hub uses a private CA, stage a kubeconfig
+that embeds it.
 
 Grant the service account read access to the OSAC namespace. It needs
 `get`/`list` on `configmaps`, `pods`, `events`, and `deployments`, and `get`

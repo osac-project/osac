@@ -442,18 +442,26 @@ func (n *NodeServer) checkVIPReachable(ctx context.Context, volumeID, targetPath
 		return nil
 	}
 
-	mounted, err := n.mounter.IsMountPoint(targetPath)
-	if err != nil {
-		klog.Warningf("Checking whether %s is mounted: %v", targetPath, err)
-	} else if mounted {
-		klog.Infof("Target %s is already mounted, skipping the NFS VIP reachability check", targetPath)
-		return nil
+	// With the random prefix on, the vendor mounts "<random label>.<fqdn>", a
+	// new label on every publish. It then treats an existing mount as stale and
+	// remounts it, so a mounted target is probed too: a down VIP must stop the
+	// call before the vendor unmounts a working mount. Without the prefix the
+	// vendor leaves a mounted target alone, so the probe is skipped.
+	randomPrefix := volumeContext[vipPoolFQDNRandomPrefixKey] == "true"
+	if !randomPrefix {
+		mounted, err := n.mounter.IsMountPoint(targetPath)
+		if err != nil {
+			klog.Warningf("Checking whether %s is mounted: %v", targetPath, err)
+		} else if mounted {
+			klog.Infof("Target %s is already mounted, skipping the NFS VIP reachability check", targetPath)
+			return nil
+		}
 	}
 
-	// The vendor mounts "<random label>.<fqdn>" when the random prefix is on,
-	// and the pool's DNS need only cover "*.<fqdn>", so probe the same shape.
+	// The pool's DNS need only cover "*.<fqdn>", so probe the shape the
+	// vendor mounts.
 	host := fqdn
-	if volumeContext[vipPoolFQDNRandomPrefixKey] == "true" {
+	if randomPrefix {
 		host = randomDNSLabel() + "." + fqdn
 	}
 

@@ -1289,6 +1289,32 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 		}
 	})
 
+	t.Run("mounted target with a random prefix is still probed", func(t *testing.T) {
+		// The vendor remounts a prefixed target on every publish, so a down
+		// VIP must stop the call before the vendor unmounts the working mount.
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check), withMounter(&fakeMounter{mounted: true}))
+
+		prefixed := map[string]string{"vip_pool_fqdn_random_prefix": "true"}
+		for k, v := range nfsContext {
+			prefixed[k] = v
+		}
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(), VolumeContext: prefixed,
+		})
+		assertGRPCCode(t, err, codes.Unavailable)
+		if len(checker.checked) != 1 {
+			t.Errorf("probed %v, want one probe", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although the VIP is unreachable")
+		}
+	})
+
 	t.Run("unmounted target is probed", func(t *testing.T) {
 		sock, plugin, cleanup := startFakeNodePlugin(t)
 		defer cleanup()

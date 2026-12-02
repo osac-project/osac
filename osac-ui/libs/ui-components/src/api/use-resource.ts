@@ -156,19 +156,6 @@ export const useGetResource = <Input extends DescMessage, Output extends DescMes
   });
 };
 
-/** Runs a resource read that needs to compose multiple API requests. */
-export const useResourceQuery = <Data>(
-  service: { typeName: string },
-  key: readonly unknown[],
-  queryFn: (signal: AbortSignal) => Promise<Data>,
-  enabled = true,
-) =>
-  useQuery({
-    queryKey: [service.typeName, ...key],
-    queryFn: ({ signal }) => queryFn(signal),
-    enabled,
-  });
-
 export const useCreateResource = <Input extends DescMessage, Output extends DescMessage>(
   service: ResourceService<'create', Input, Output>,
   options: ResourceMutationOptions<Output, MessageInitShape<Input>> = {},

@@ -83,6 +83,9 @@ describe('ClusterCatalogItemDetailPage', () => {
     expect(await screen.findByText('Later operator')).toBeInTheDocument();
     expect(screen.getByText('stored-name')).toBeInTheDocument();
     expect(screen.getByText('Editable')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Add-on operators' }).closest('.pf-v6-l-split'),
+    ).toContainElement(screen.getByText('Editable'));
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(onList).toHaveBeenCalledOnce();
   });

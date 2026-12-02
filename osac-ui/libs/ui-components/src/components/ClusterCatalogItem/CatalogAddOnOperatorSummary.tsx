@@ -1,4 +1,13 @@
-import { Alert, Button, Content, Stack, StackItem, Title } from '@patternfly/react-core';
+import {
+  Alert,
+  Button,
+  Content,
+  Split,
+  SplitItem,
+  Stack,
+  StackItem,
+  Title,
+} from '@patternfly/react-core';
 
 import { type AddOnOperator, AddOnOperators, type ClusterCatalogItem } from '@osac/types';
 
@@ -37,18 +46,25 @@ const CatalogAddOnOperatorSummary = ({
     enabled: resolveMetadata && ids.length > 0,
   });
   const operators = data?.items ?? [];
+  const editabilityLabel = (
+    <CatalogFieldEditabilityLabel behavior={catalogFieldPolicyBehavior(policy) ?? 'editable'} />
+  );
 
   return (
     <Stack hasGutter>
-      {showHeading ? (
-        <StackItem>
-          <Title headingLevel="h3" size="md">
-            {t('Add-on operators')}
-          </Title>
-        </StackItem>
-      ) : null}
       <StackItem>
-        <CatalogFieldEditabilityLabel behavior={catalogFieldPolicyBehavior(policy) ?? 'editable'} />
+        {showHeading ? (
+          <Split hasGutter>
+            <SplitItem isFilled>
+              <Title headingLevel="h3" size="md">
+                {t('Add-on operators')}
+              </Title>
+            </SplitItem>
+            <SplitItem>{editabilityLabel}</SplitItem>
+          </Split>
+        ) : (
+          editabilityLabel
+        )}
       </StackItem>
       <StackItem>
         {references.length ? (

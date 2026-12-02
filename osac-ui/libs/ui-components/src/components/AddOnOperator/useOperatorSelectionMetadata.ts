@@ -1,11 +1,12 @@
 import { toJsonString } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
+// eslint-disable-next-line no-restricted-imports -- Dependency lookup needs a single cached query spanning multiple API reads.
+import { useQuery } from '@tanstack/react-query';
 
 import { type AddOnOperator, AddOnOperatorSchema, AddOnOperators } from '@osac/types';
 
-import { useApiFetch } from '../api-context';
-import { cel } from '../cel';
-import { useResourceQuery } from '../use-resource';
+import { useApiFetch } from '../../api/api-context';
+import { cel } from '../../api/cel';
 
 /** Resolves only the visible choices, selected references, and their dependencies. */
 export const useOperatorSelectionMetadata = (
@@ -17,10 +18,9 @@ export const useOperatorSelectionMetadata = (
   const seedIds = [...new Set([...page.map((operator) => operator.id), ...selectedIds])].sort();
   const pageSnapshot = page.map((operator) => toJsonString(AddOnOperatorSchema, operator));
 
-  return useResourceQuery(
-    AddOnOperators,
-    ['selection-metadata', seedIds, pageSnapshot],
-    async (signal) => {
+  return useQuery({
+    queryKey: [AddOnOperators.typeName, 'selection-metadata', seedIds, pageSnapshot],
+    queryFn: async ({ signal }) => {
       const operators = new Map(page.map((operator) => [operator.id, operator]));
       const missing = new Set<string>();
       const getById = async (id: string) => {
@@ -85,5 +85,5 @@ export const useOperatorSelectionMetadata = (
       return [...operators.values()];
     },
     enabled,
-  );
+  });
 };

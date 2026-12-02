@@ -18,7 +18,6 @@ import { type AddOnOperator, AddOnOperators } from '@osac/types';
 
 import { cel } from '../../api/cel';
 import { useListResource } from '../../api/use-resource';
-import { useOperatorSelectionMetadata } from '../../api/v1/add-on-operators';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -30,6 +29,7 @@ import {
   resolveOperatorReference,
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
+import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
 
 interface AddOnOperatorFieldProps {
   name: string;

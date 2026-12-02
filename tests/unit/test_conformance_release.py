@@ -221,6 +221,21 @@ def test_unknown_suite_image_release_is_a_configuration_error() -> None:
     assert SKIP_RELEASE_CHECK_FLAG in message
 
 
+def test_forbidden_secret_access_mentions_the_required_permission() -> None:
+    def fail(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError(
+            'secrets is forbidden: User "system:serviceaccount:osac:conformance" '
+            'cannot list resource "secrets" in API group "" in the namespace "osac"'
+        )
+
+    with pytest.raises(ConfigError) as raised:
+        verify_releases(_config(), "0.0.1", run_command=fail)
+
+    message = str(raised.value)
+    assert "get and list on secrets" in message
+    assert SKIP_RELEASE_CHECK_FLAG in message
+
+
 def test_an_unreadable_installed_release_mentions_the_skip_flag() -> None:
     def fail(*_args: object, **_kwargs: object) -> str:
         raise RuntimeError("kubectl unavailable")

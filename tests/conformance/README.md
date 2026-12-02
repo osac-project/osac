@@ -140,6 +140,11 @@ determined - the namespace has no deployed `osac` Helm release, has more than
 one, or the kubeconfig cannot list secrets - both commands exit 2 with a
 diagnostic naming the cause (kubectl's error text when it cannot list secrets).
 
+The check reads the release from a Helm Secret, so the kubeconfig - or the
+ServiceAccount of an in-cluster job - needs `get` and `list` on `secrets` in
+`target.namespace`. Nothing else in the suite requires that permission. A
+`forbidden` error names this requirement in the diagnostic.
+
 The image build stamps the label:
 
 ```sh

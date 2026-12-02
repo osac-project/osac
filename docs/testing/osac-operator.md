@@ -48,9 +48,6 @@ progression are simulated. The baseline uses a ready tenant and disabled
 provider networking. It requires no Envtest assets, running services, or
 credentials. Envtest and deployed lifecycle suites cover their own boundaries.
 
-The [extended-discovery evidence pack](dst-discovery-timeout/README.md) includes a portable failing simulation,
-a source audit, and two real-AAP validation procedures. It records an unconfirmed provider assumption, not a deployed incident.
-
 ### Persistence failures
 
 The simulation injects a rejection before commit, a competing resource
@@ -166,11 +163,9 @@ events and one hour of virtual time across all drain calls. A run with
 work remaining after reaching a bound fails. The diagnostic includes
 outstanding events, faults, resources, and create-capable jobs.
 
-Keep a failing seed and trace with any candidate bug report. The separate
-[discovery-timeout reproducer](dst-discovery-timeout/README.md) records an
-expected failure with a longer provider visibility delay. The passing
-corpus does not establish safety for that delay or provide live AAP,
-KubeVirt, or Fulfillment evidence.
+Keep a failing seed and trace with a separate bug investigation. The passing
+corpus covers its modeled schedules and does not establish safety for arbitrary
+provider visibility delays or provide live AAP, KubeVirt, or Fulfillment evidence.
 
 ## Coverage boundaries
 

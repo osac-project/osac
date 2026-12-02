@@ -100,17 +100,16 @@ def _catalog_disk_image_name(grpc: GRPCClient, catalog_name: str) -> str:
     return ""
 
 
-def _bmi_disk_image(grpc: GRPCClient, catalog_name: str) -> str | None:
+def _bmi_disk_image(grpc: GRPCClient, catalog_name: str, configured_disk_image: str) -> str | None:
     """Disk image to set on the BMI when the catalog item does not already have one.
 
     The catalog item's disk image is applied by the reconciler (OSAC-4894).
-    The BMI does not repeat that image. OSAC_BMI_DISK_IMAGE is sent only for a
+    The BMI leaves that field unset. The configured name is sent only for a
     catalog item that names none.
     """
     if _catalog_disk_image_name(grpc, catalog_name):
         return None
-    named = os.environ.get("OSAC_BMI_DISK_IMAGE", "").strip()
-    return named or None
+    return configured_disk_image or None
 
 
 def _sg_deny_workaround() -> bool:
@@ -443,6 +442,7 @@ class TestCrossTenantBmaasNetworking:
         bmh_ssh_hosts: dict[str, str],
         bmi_user_data: str,
         bmi_instance_type: str,
+        configured_bmi_disk_image: str,
     ) -> None:
         _require(self.state, "t2_net", "t1_net")
         t2 = self.state["t2_net"]
@@ -510,7 +510,7 @@ class TestCrossTenantBmaasNetworking:
                 security_group_id=sg,
                 ssh_key=ssh_keys_by_tenant[tenant],
                 tenant=tenant,
-                disk_image=_bmi_disk_image(private_grpc, catalog),
+                disk_image=_bmi_disk_image(private_grpc, catalog, configured_bmi_disk_image),
                 user_data=bmi_user_data,
                 auto_eip=auto_eip,
                 instance_type=bmi_instance_type,

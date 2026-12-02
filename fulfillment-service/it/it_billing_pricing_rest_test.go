@@ -14,16 +14,20 @@ language governing permissions and limitations under the License.
 package it
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -34,6 +38,51 @@ import (
 // These specs drive the deployed gateway's private pricing REST routes end to end - route resolution, method mapping,
 // the interceptor chain and handler - and pin that the REST result matches the private gRPC path.
 var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"), Serial, func() {
+	It("exposes PriceEstimates.Create to tenant callers and maps disabled billing over public REST", func(ctx context.Context) {
+		request := publicv1.PriceEstimatesCreateRequest_builder{
+			Configuration: publicv1.PriceEstimateConfiguration_builder{
+				ComputeInstance: publicv1.ComputeInstancePriceEstimate_builder{
+					CatalogItem:  publicv1.ComputeInstanceCatalogItemReference_builder{Id: "catalog-item"}.Build(),
+					InstanceType: publicv1.InstanceTypeReference_builder{Name: "small"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		_, grpcErr := publicv1.NewPriceEstimatesClient(tool.ExternalView().UserConn()).Create(ctx, request)
+		Expect(status.Code(grpcErr)).To(Equal(codes.FailedPrecondition))
+		Expect(grpcErrorReason(grpcErr)).To(Equal("BILLING_NOT_CONFIGURED"))
+
+		body, statusCode, err := postBillingPricingREST(ctx, tool.ExternalView().UserClient(),
+			"/api/fulfillment/v1/billing/price_estimates",
+			[]byte(`{"configuration":{"compute_instance":{"catalog_item":{"id":"catalog-item"},"instance_type":{"name":"small"}}}}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusCode).To(Equal(http.StatusBadRequest))
+		var rejection struct {
+			Code    int32 `json:"code"`
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		}
+		Expect(json.Unmarshal(body, &rejection)).To(Succeed())
+		Expect(rejection.Code).To(Equal(int32(codes.FailedPrecondition)))
+		Expect(rejection.Details).To(ContainElement(HaveField("Reason", "BILLING_NOT_CONFIGURED")))
+	})
+
+	It("sends an estimate request through the deployed CLI", func(ctx context.Context) {
+		homeDir, err := tool.NewCLIHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.RemoveAll(homeDir)).To(Succeed()) })
+		_, stderr, exitCode := tool.RunCLI(ctx, homeDir, "login", "https://"+internalServiceAddr,
+			"--private", "--insecure", "--flow=password", "--user="+adminUsername, "--password="+adminsPassword)
+		Expect(exitCode).To(Equal(0), "login: %s", stderr)
+
+		requestFile := filepath.Join(GinkgoT().TempDir(), "estimate.yaml")
+		request := []byte("configuration:\n  compute_instance:\n    catalog_item:\n      id: catalog-item\n    instance_type:\n      name: small\n")
+		Expect(os.WriteFile(requestFile, request, 0o600)).To(Succeed())
+		_, stderr, exitCode = tool.RunCLI(ctx, homeDir, "create", "priceestimate", "--filename", requestFile)
+		Expect(exitCode).NotTo(Equal(0))
+		Expect(stderr).To(ContainSubstring("billing is not configured"))
+	})
+
 	It("lists the catalog pricing inputs over private REST identically to private gRPC", func(ctx context.Context) {
 		// Seed one published item offering any instance type, so the spec asserts a real aggregated row through the
 		// deployed routes instead of passing on an empty catalog.
@@ -170,6 +219,37 @@ func getBillingPricingREST(ctx context.Context, client *http.Client, target stri
 		return nil, response.StatusCode, fmt.Errorf("read billing pricing REST response: %w", err)
 	}
 	return body, response.StatusCode, nil
+}
+
+func postBillingPricingREST(ctx context.Context, client *http.Client, target string, body []byte) ([]byte, int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, fmt.Errorf("build billing pricing REST request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, 0, fmt.Errorf("send billing pricing REST request: %w", err)
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, response.StatusCode, fmt.Errorf("read billing pricing REST response: %w", err)
+	}
+	return responseBody, response.StatusCode, nil
+}
+
+func grpcErrorReason(err error) string {
+	st, ok := status.FromError(err)
+	if !ok {
+		return ""
+	}
+	for _, detail := range st.Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok {
+			return info.GetReason()
+		}
+	}
+	return ""
 }
 
 // expectCatalogPricingInputsRESTParity asserts a catalog pricing inputs REST body carries the same inventory the

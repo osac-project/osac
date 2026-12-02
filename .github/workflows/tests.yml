@@ -205,7 +205,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-caas'
         uses: $/.github/actions/prepare-helm-infra
@@ -303,7 +303,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
       - name: Install Helm
         if: inputs.kind == 'it-fulfillment-service'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
@@ -426,7 +426,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
 
       - name: Install Helm
         if: inputs.kind == 'it-osac-operator'
@@ -534,7 +534,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
 
       - name: Install Helm
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -665,7 +665,7 @@ jobs:
           cluster_name: osac-test
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
 
       - name: Set up Helm
         if: inputs.kind == 'it-osac-aap'
@@ -728,7 +728,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
 
       - name: Prepare infrastructure Helm charts
         if: inputs.kind == 'it-osac-installer'
@@ -979,7 +979,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
       - name: Build chart dependencies
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')

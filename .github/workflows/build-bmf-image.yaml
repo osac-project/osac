@@ -42,7 +42,7 @@ jobs:
         with:
           install_only: true
           version: v0.31.0
-          kubectl_version: v1.35.0
+          kubectl_version: v1.37.3
       - name: Run unit tests
         working-directory: bare-metal-fulfillment-operator
         run: make test

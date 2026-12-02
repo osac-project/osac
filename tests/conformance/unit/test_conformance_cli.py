@@ -77,6 +77,13 @@ def test_default_collection_root_covers_the_shipped_tests() -> None:
     assert args.tree == "tests"
 
 
+@pytest.mark.parametrize("command", ["list", "run"])
+def test_skip_release_check_is_available_on_both_commands(command: str) -> None:
+    args = _parser().parse_args([command, "--skip-release-check"])
+
+    assert args.skip_release_check is True
+
+
 def test_relative_config_is_resolved_before_the_child_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("token", "hub"):
         (tmp_path / name).write_text(name)
@@ -243,3 +250,38 @@ def test_a_release_mismatch_refuses_before_writing_any_output(
     assert not tree.ran
     assert list(results.iterdir()) == []
     assert "does not match the suite image release" in capsys.readouterr().err
+
+
+def test_skip_release_check_lets_list_run_despite_a_mismatch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, tree, results = _runtime(tmp_path)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("verify_releases must not be called when the check is skipped")
+
+    monkeypatch.setattr(cli, "verify_releases", fail)
+
+    assert main(["list", "--skip-release-check"], runtime=runtime) == 0
+
+    assert tree.collected
+    assert (results / "conformance-plan.yaml").exists()
+    assert "release check skipped" in capsys.readouterr().err
+
+
+def test_skip_release_check_reaches_the_run_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _tree, _results = _runtime(tmp_path)
+    dispatched: list[str] = []
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("verify_releases must not be called when the check is skipped")
+
+    monkeypatch.setattr(cli, "verify_releases", fail)
+    monkeypatch.setattr(cli, "_run_plan", lambda *_args, **_kwargs: dispatched.append("run") or 0)
+
+    assert main(["run", "--skip-release-check"], runtime=runtime) == 0
+
+    assert dispatched == ["run"]
+    assert "release check skipped" in capsys.readouterr().err

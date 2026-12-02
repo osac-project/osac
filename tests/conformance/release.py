@@ -21,6 +21,12 @@ UMBRELLA_CHART_NAME = "osac"
 _HELM_SELECTOR = "owner=helm,status=deployed"
 _GZIP_MAGIC = b"\x1f\x8b"
 
+SKIP_RELEASE_CHECK_FLAG = "--skip-release-check"
+_SKIP_HINT = (
+    f"re-run with {SKIP_RELEASE_CHECK_FLAG} to skip the release check and run anyway "
+    "(development images only; tests may fail or misreport against a different OSAC release)"
+)
+
 
 def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable[..., str] | None = None) -> str:
     """The deployed OSAC umbrella chart version in the target namespace."""
@@ -65,7 +71,10 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
 
 def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] | None = None) -> None:
     """Raise ConfigError unless the configured, installed, and image releases agree."""
-    installed = installed_release(config.target_kubeconfig, config.target_namespace, run_command=run_command)
+    try:
+        installed = installed_release(config.target_kubeconfig, config.target_namespace, run_command=run_command)
+    except ConfigError as exc:
+        raise ConfigError([*exc.checks, _SKIP_HINT]) from None
     checks: list[str] = []
     if config.osac_release != installed:
         checks.append(
@@ -82,6 +91,7 @@ def verify_releases(config: Config, suite_image_release: str, *, run_command: Ca
             f"osacRelease {config.osac_release!r} does not match the suite image release {suite_image_release!r}"
         )
     if checks:
+        checks.append(_SKIP_HINT)
         raise ConfigError(checks)
 
 

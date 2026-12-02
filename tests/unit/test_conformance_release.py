@@ -13,7 +13,7 @@ import pytest
 
 from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
-from tests.conformance.release import installed_release, verify_releases
+from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, installed_release, verify_releases
 from tests.conformance.testing import make_config
 
 _KUBECONFIG = make_config(Path("/config")).target_kubeconfig
@@ -205,9 +205,10 @@ def test_every_mismatch_is_reported() -> None:
         verify_releases(_config("0.0.3"), "0.0.2", run_command=_kubectl(_release_secret(version="0.0.1")))
 
     checks = raised.value.checks
-    assert len(checks) == 2
+    assert len(checks) == 3
     assert any("0.0.1" in check for check in checks)
     assert any("0.0.2" in check for check in checks)
+    assert checks[-1].startswith(f"re-run with {SKIP_RELEASE_CHECK_FLAG}")
 
 
 def test_unknown_suite_image_release_is_a_configuration_error() -> None:
@@ -217,3 +218,16 @@ def test_unknown_suite_image_release_is_a_configuration_error() -> None:
     message = str(raised.value)
     assert "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE" in message
     assert "org.osac.conformance.release" in message
+    assert SKIP_RELEASE_CHECK_FLAG in message
+
+
+def test_an_unreadable_installed_release_mentions_the_skip_flag() -> None:
+    def fail(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("kubectl unavailable")
+
+    with pytest.raises(ConfigError) as raised:
+        verify_releases(_config(), "0.0.1", run_command=fail)
+
+    message = str(raised.value)
+    assert "cannot read the OSAC release installed" in message
+    assert SKIP_RELEASE_CHECK_FLAG in message

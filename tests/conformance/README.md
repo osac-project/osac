@@ -158,6 +158,18 @@ With no container runtime socket, neither the label nor the tag is readable, so
 an in-cluster `list` or `run` must set
 `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE`.
 
+### Skipping the release check
+
+`--skip-release-check` runs `list` and `run` without comparing `osacRelease`,
+the installed release, and the suite image release. Use it only for
+development, for example to run a suite image built from `main` against the
+release installed on a development host. The command prints a warning, and the
+results may be wrong because the suite was not built for that OSAC release.
+
+Both refusal paths mention the flag: a mismatch, and a target whose release
+cannot be read. That way the operator knows the option exists when the check
+stops a run that was deliberately meant to cross releases.
+
 ## Running the image
 
 The operator pulls the suite image; it does not build it. The image reference is

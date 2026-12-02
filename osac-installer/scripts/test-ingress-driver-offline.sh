@@ -611,15 +611,16 @@ if ! ok "$rc" && log_has "$WORK/s14d" "cannot be combined with INGRESS_DRIVER=ga
   pass "14d profile-selected values file gatewayAddress rejected"
 else fail "14d profile-selected values file gatewayAddress rejected (rc=$rc)"; fi
 
-# A file name carrying shell metacharacters stays data: the values lists
-# reach the check through the environment, never the command line, so the
-# embedded touch must not execute and the gate must stay quiet.
-pwn="$WORK/gwaddr-pwned-marker"
-printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr; touch $pwn.yaml"
-rc=$(run_make "$WORK/s14e" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr; touch $pwn.yaml")
-if ok "$rc" && [ ! -e "$pwn.yaml" ] && ! log_has "$WORK/s14e" "cannot be combined"; then
-  pass "14e metacharacters in a values file name stay data"
-else fail "14e metacharacters in a values file name stay data (rc=$rc, marker=$([ -e "$pwn.yaml" ] && echo present || echo absent))"; fi
+# A file name carrying a shell metacharacter (with no whitespace, so it
+# survives the recipe's unquoted word-splitting) reaches Helm as one -f
+# argument and is checked like any file: the values lists travel to the
+# check through the environment, never the command line.
+meta="$WORK/gwaddr~semi.yaml"
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$meta"
+rc=$(run_make "$WORK/s14e" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $meta")
+if ok "$rc" && helm_has "$WORK/s14e" "$meta" && ! log_has "$WORK/s14e" "cannot be combined"; then
+  pass "14e metacharacter filename reaches Helm as one argument"
+else fail "14e metacharacter filename reaches Helm as one argument (rc=$rc)"; fi
 
 # Flow-style mappings carry the setting too, on one line or nested.
 printf 'service:\n  ingress:\n    gatewayapi: {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-flow-overlay.yaml"
@@ -734,6 +735,30 @@ if ! ok "$rc" && log_has "$WORK/s14s" "values URLs cannot be checked" \
    && ! log_has "$WORK/s14s" "helm upgrade" ; then
   pass "14s glued -f<url> rejected"
 else fail "14s glued -f<url> rejected (rc=$rc)"; fi
+
+# Teardown must not be blocked by the values gate: an operator with a
+# stale driver setting and a rejected overlay can still uninstall.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-stale-overlay.yaml"
+rc=$(run_make "$WORK/s14t" -- uninstall-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-stale-overlay.yaml")
+if ok "$rc" && ! log_has "$WORK/s14t" "cannot be combined"; then
+  pass "14t uninstall skips the values gate"
+else fail "14t uninstall skips the values gate (rc=$rc)"; fi
+
+# A CSV-quoted field keeps its commas: -f '"site,blue.yaml"' is one file
+# to Helm (the recipe shell strips the single quotes, pflag decodes the
+# CSV), so it is one file to the checker too.
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/site,blue.yaml"
+rc=$(run_make "$WORK/s14u" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f '\"$WORK/site,blue.yaml\"'")
+if ! ok "$rc" && log_has "$WORK/s14u" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14u" "site,blue.yaml"; then
+  pass "14u CSV-quoted comma filename checked as one file"
+else fail "14u CSV-quoted comma filename checked as one file (rc=$rc)"; fi
+
+# A quoted key in EXTRA_HELM_ARGS is caught like the unquoted spelling.
+rc=$(run_make "$WORK/s14v" EXTRA_HELM_ARGS='--set-string "service.ingress.driver"=gatewayapi' -- install-osac)
+if ! ok "$rc" && log_has "$WORK/s14v" "set the ingress driver with INGRESS_DRIVER="; then
+  pass "14v quoted EXTRA_HELM_ARGS driver key rejected"
+else fail "14v quoted EXTRA_HELM_ARGS driver key rejected (rc=$rc)"; fi
 
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"

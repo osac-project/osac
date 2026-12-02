@@ -236,8 +236,11 @@ $(error INGRESS_DRIVER must be envoy or gatewayapi)
 endif
 endif
 # findstring, not filter: an override can hide inside a comma-joined
-# --set value, where make word-splitting never sees it as a word.
-ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS)))
+# --set value, where make word-splitting never sees it as a word. The
+# searches run on a copy with quote characters removed, so a quoted key
+# (--set-string "service.ingress.driver"=gatewayapi) is caught too.
+EXTRA_HELM_ARGS_PLAIN := $(subst ",,$(subst ',,$(EXTRA_HELM_ARGS)))
+ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error set the ingress driver with INGRESS_DRIVER=, not EXTRA_HELM_ARGS --set service.ingress.driver)
 endif
 ifeq ($(INGRESS_DRIVER),gatewayapi)
@@ -246,10 +249,10 @@ ifneq ($(PLATFORM),openshift)
 $(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API))
 endif
 endif
-ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS)))
+ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
 endif
-ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS)))
+ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
 $(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
 endif
 endif
@@ -447,12 +450,19 @@ export INSTANCE_VALUES_EXTRA
 # spelling of the setting counts. A failed check run - including a
 # missing uv - must fail the install rather than read as "no
 # gatewayAddress anywhere", so the sentinel turns a nonzero script exit
-# into an error too.
+# into an error too. Teardown goals skip the check: an operator with a
+# stale driver setting or a rejected overlay must still be able to
+# uninstall.
 ifeq ($(INGRESS_DRIVER),gatewayapi)
+ifeq ($(filter uninstall%,$(MAKECMDGOALS)),)
 export INSTANCE_VALUES
+export MAKE_VERSION
 GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
 ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
 $(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
+endif
+ifneq (,$(findstring make-version:,$(GATEWAYADDR_VALUES_RAW)))
+$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (older makes do not pass exported variables to $$(shell) calls, so the values check would see no files); found $(filter make-version:%,$(GATEWAYADDR_VALUES_RAW)))
 endif
 ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
 $(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)
@@ -460,6 +470,7 @@ endif
 GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
 ifneq (,$(GATEWAYADDR_VALUES_HIT))
 $(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
 endif
 endif
 

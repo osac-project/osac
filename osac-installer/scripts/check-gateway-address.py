@@ -35,8 +35,10 @@ Run: uv run --script scripts/check-gateway-address.py   (no arguments)
 """
 from __future__ import annotations
 
+import csv
 import glob
 import os
+import shlex
 import sys
 from typing import Iterator
 
@@ -45,22 +47,59 @@ import yaml
 PATH_KEYS = ("service", "ingress", "gatewayapi", "gatewayAddress")
 
 
+def make_version() -> tuple[int, int]:
+    """Return GNU Make's major.minor version as a comparable pair.
+
+    GNU Make only started passing exported variables to $(shell ...) calls
+    in 4.4; on older makes this checker would see empty values lists and
+    wrongly report success. Reported through the "make-version:" marker.
+    """
+    parts = os.environ.get("MAKE_VERSION", "").split(".")[:2]
+    try:
+        major, minor = (int(part) for part in parts)
+    except ValueError:
+        return (0, 0)
+    return (major, minor)
+
+
+def split_csv(value: str) -> list[str]:
+    """Split a values-file argument the way Helm's string-slice flag does.
+
+    Helm decodes -f/--values values as CSV, so a quoted field keeps its
+    commas: -f '"site,blue.yaml"' is one file. Fall back to the whole
+    value when it is not decodable CSV.
+    """
+    try:
+        return next(csv.reader([value]))
+    except csv.Error:
+        return [value]
+
+
 def values_pieces() -> Iterator[str]:
     """Yield every values-file argument piece Helm receives.
 
     The recipes pass the lists to Helm unquoted, so the shell word-splits
-    and glob-expands them; expand the same patterns here (sorted, like the
-    shell) so a globbed overlay cannot slip past the check. Helm's flag
-    parser also accepts every attached spelling of the values flag
-    (-f=x, -fx, --values=x) and, being a string-slice flag, splits every
-    value on commas - mirror all of them. An attached value is not
+    them with quote removal first; split the same way here (shlex, with a
+    plain whitespace fallback when the quotes do not balance - the recipe
+    shell would mangle those too, and Helm fails on its own). The shell
+    then glob-expands the words; expand the same patterns here (sorted,
+    like the shell) so a globbed overlay cannot slip past the check.
+    Helm's flag parser accepts every attached spelling of the values flag
+    (-f=x, -fx, --values=x) and, being a string-slice flag, decodes every
+    value as CSV (commas split, quoted fields keep theirs) - mirror all
+    of them. An attached value is not
     shell-globbed (the pattern would have to match the whole word
     including the flag), so it is not globbed here either. A glob pattern
     that matches nothing stays unmatched here and fails in Helm on its
     own.
     """
-    words = os.environ.get("INSTANCE_VALUES", "").split()
-    words += os.environ.get("INSTANCE_VALUES_EXTRA", "").split()
+    combined = " ".join(
+        [os.environ.get("INSTANCE_VALUES", ""), os.environ.get("INSTANCE_VALUES_EXTRA", "")]
+    )
+    try:
+        words = shlex.split(combined)
+    except ValueError:
+        words = combined.split()
     for word in words:
         if word in ("-f", "--values"):
             continue
@@ -76,10 +115,13 @@ def values_pieces() -> Iterator[str]:
         else:
             candidates = [word]
         for candidate in candidates:
-            yield from candidate.split(",")
+            yield from split_csv(candidate)
 
 
 def main() -> int:
+    if make_version() < (4, 4):
+        print(f"make-version:{os.environ.get('MAKE_VERSION') or 'unknown'}")
+        return 0
     pieces = list(values_pieces())
     urls = [piece for piece in pieces if piece.startswith(("http://", "https://"))]
     for url in urls:

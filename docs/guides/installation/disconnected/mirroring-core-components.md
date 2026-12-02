@@ -71,11 +71,11 @@ ImageSetConfiguration below:
 | `quay.io/jetstack/trust-pkg-debian-bookworm` | quay.io | Base trust-store package |
 | `quay.io/keycloak/keycloak` | quay.io | Identity provider |
 | `quay.io/openshift/origin-cli` | quay.io | Helm hook jobs and EE image builds |
-| `quay.io/sclorg/postgresql-18-c10s` | quay.io | Primary relational database (digest-pinned) |
+| `quay.io/sclorg/postgresql-18-c10s` | quay.io | OSAC database-init helper (digest-pinned) |
 | `ghcr.io/osac-project/osac-operator` | ghcr.io | Core platform operator |
 | `ghcr.io/osac-project/fulfillment-service` | ghcr.io | Resource lifecycle and Volume API |
 | `ghcr.io/osac-project/envoy` | ghcr.io | OSAC Envoy build |
-| `ghcr.io/osac-project/osac-aap:0.0.48` | ghcr.io | AAP integration workload |
+| `ghcr.io/osac-project/osac-aap:0.4.0-rc.5` | ghcr.io | AAP integration workload |
 | `ghcr.io/osac-project/osac-ui` | ghcr.io | Web console |
 | `ghcr.io/osac-project/bare-metal-fulfillment-operator` | ghcr.io | BMaaS fulfillment *(BMaaS only)* |
 | `ghcr.io/osac-project/metering-service` | ghcr.io | Usage metering (mandatory) |
@@ -111,27 +111,27 @@ such as trust management, identity, and databases.
 Extract the tag of each sub-component from the released chart:
 
 ```bash
-helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.2 > values-upstream.yaml
+helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5 > values-upstream.yaml
 ```
 
 | Image | Tag | Condition |
 | ----- | --- | --------- |
-| `ghcr.io/osac-project/osac-operator` | `0.0.42` | Always |
-| `ghcr.io/osac-project/fulfillment-service` | `0.0.134` | Always |
+| `ghcr.io/osac-project/osac-operator` | `0.4.0-rc.5` | Always |
+| `ghcr.io/osac-project/fulfillment-service` | `0.4.0-rc.5` | Always |
 | `ghcr.io/osac-project/envoy` | `v1.33.0` | Always |
-| `ghcr.io/osac-project/osac-aap` | `0.0.48` | Always |
-| `ghcr.io/osac-project/osac-ui` | `0.0.33` | Always |
-| `ghcr.io/osac-project/metering-service` | `0.0.30` | Always (mandatory) |
-| `ghcr.io/osac-project/bare-metal-fulfillment-operator` | `0.0.41` | BMaaS only |
+| `ghcr.io/osac-project/osac-aap` | `0.4.0-rc.5` | Always |
+| `ghcr.io/osac-project/osac-ui` | `0.4.0-rc.5` | Always |
+| `ghcr.io/osac-project/metering-service` | `0.4.0-rc.5` | Always (mandatory) |
+| `ghcr.io/osac-project/bare-metal-fulfillment-operator` | `0.4.0-rc.5` | BMaaS only |
 
 ```yaml
-    # --- OSAC core components (chart 0.4.0) ---
-    - name: ghcr.io/osac-project/osac-operator:0.0.42
-    - name: ghcr.io/osac-project/fulfillment-service:0.0.134
+    # --- OSAC core components (chart 0.4.0-rc.5) ---
+    - name: ghcr.io/osac-project/osac-operator:0.4.0-rc.5
+    - name: ghcr.io/osac-project/fulfillment-service:0.4.0-rc.5
     - name: ghcr.io/osac-project/envoy:v1.33.0
-    - name: ghcr.io/osac-project/osac-aap:0.0.48
-    - name: ghcr.io/osac-project/osac-ui:0.0.33
-    - name: ghcr.io/osac-project/metering-service:0.0.30
+    - name: ghcr.io/osac-project/osac-aap:0.4.0-rc.5
+    - name: ghcr.io/osac-project/osac-ui:0.4.0-rc.5
+    - name: ghcr.io/osac-project/metering-service:0.4.0-rc.5
 ```
 
 ### Conditional Images - BMaaS
@@ -140,7 +140,7 @@ Include only when `global.services.bmaas.enabled: true`:
 
 ```yaml
     # --- BMaaS only (conditional: global.services.bmaas.enabled) ---
-    - name: ghcr.io/osac-project/bare-metal-fulfillment-operator:0.0.41
+    - name: ghcr.io/osac-project/bare-metal-fulfillment-operator:0.4.0-rc.5
 ```
 
 ### Metering Images
@@ -152,9 +152,9 @@ enabling M360 integration:
 
 ```yaml
     # --- OSAC metering service (mandatory) ---
-    - name: ghcr.io/osac-project/metering-service:0.0.30
+    # metering-service is already listed in the core inventory above.
     # --- OSAC metering adapter (M360) — optional; uncomment when enabling M360 ---
-    # - name: ghcr.io/osac-project/metering-m360-adapter:0.0.30
+    # - name: ghcr.io/osac-project/metering-m360-adapter:0.4.0-rc.5
 ```
 
 ## Execution Steps
@@ -249,8 +249,8 @@ Installed services, OSAC Deployments, and Helm releases are verified in
 2. **No `global.imageRegistry` value** — OSAC does not expose a global
    image registry override in its Helm values.  Disconnected image
    resolution relies entirely on IDMS/ITMS at the kubelet/CRI-O level.
-   The only disconnected-specific Helm value is `cliImage` (scoped to
-   the `osac` chart).  The mirrored CatalogSource must be named
+   Review both the umbrella `cliImage` and `aap.bootstrap.cliImage`
+   independently, and the separate AAP EE and approved image overrides.  The mirrored CatalogSource must be named
    `redhat-operators` because operator Subscriptions reference that
    source name.
 

@@ -334,6 +334,14 @@ and allow fallback to the original source when the policy is unset. This
 generator behavior explains why the policy must be checked after every run;
 it does not override the generated-resource restriction above.
 
+Before running this block, use the exact ISC and reviewed workspace generation
+from the mirror run. On the platform-selected path, reconcile the selected OCP
+payload digests with the signed payloads in `signature-configmap.yaml`. Missing,
+stale or mismatched evidence stops before any apply; checking only that the file
+is nonempty is not content validation. Retain the reviewed artifact and its
+namespace/name with the selected digests for the handoff. If the work is
+regenerated, repeat this review; do not overlap regeneration and application.
+
 Run the following as a standalone **Bash** script with **Mike Farah yq v4**
 and **jq**. It handles multiple files and YAML documents, preserves non-mirror
 documents semantically, validates input before mutation, then checks all
@@ -446,7 +454,7 @@ The artifact set includes the generated mirror sets and selected catalogs;
 the release-signature ConfigMap is additionally required only when the actual
 ISC selects release mirroring through `mirror.platform.channels`. Use the same
 `imageset-config.yaml` that produced this workspace. An operators/additionalImages-only
-run need not produce release signatures. A stale signature file does not select
+run does not generate a release-signature ConfigMap. A stale signature file does not select
 platform mirroring, and missing signatures for a selected platform stop **all**
 applies rather than being silently skipped.
 
@@ -567,16 +575,14 @@ if [ "$platform_selected" = true ]; then
     echo "ERROR: platform selected but release signature artifact is missing" >&2
     exit 1
   }
-  signature_configmaps="$(
-    oc get configmap -n openshift-config-managed \
-      -l release.openshift.io/verification-signatures \
-      -o name 2>/dev/null
-  )" || exit 1
-  if [ -z "$signature_configmaps" ]; then
-    echo "ERROR: no managed signature ConfigMap found in openshift-config-managed" >&2
-    exit 1
-  fi
-  printf '%s\n' "$signature_configmaps"
+  signature_file=oc-mirror-workspace/working-dir/cluster-resources/signature-configmap.yaml
+  signature_name=$(yq -e -r '.metadata.name' "$signature_file") || exit 1
+  signature_namespace=$(yq -e -r '.metadata.namespace' "$signature_file") || exit 1
+  test "$signature_namespace" = openshift-config-managed || exit 1
+  expected=$(yq -o=json '.' "$signature_file" | jq -cSe '.binaryData | select(type == "object" and length > 0)') || exit 1
+  observed=$(oc --request-timeout=30s get configmap "$signature_name" -n "$signature_namespace" -o json | jq -cSe '.binaryData | select(type == "object" and length > 0)') || exit 1
+  test "$observed" = "$expected" || { echo "ERROR: live release signatures do not match the reviewed ConfigMap" >&2; exit 1; }
+  printf '%s/%s\n' "$signature_namespace" "$signature_name"
 fi
 
 # 7. MCPs converged

@@ -37,6 +37,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/virtualnetwork"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/workloadcluster"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -61,6 +62,7 @@ var _ = Describe("Create command", func() {
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
+		Entry("workloadcluster", workloadcluster.Cmd, (*privatev1.WorkloadCluster)(nil)),
 		Entry("subnet", subnet.Cmd, (*publicv1.Subnet)(nil)),
 		Entry("secret", secret.Cmd, (*publicv1.Secret)(nil)),
 		Entry("securitygroup", securitygroup.Cmd, (*publicv1.SecurityGroup)(nil)),
@@ -95,6 +97,7 @@ var _ = Describe("Create command", func() {
 				"secret",
 				"securitygroup",
 				"tenant",
+				"workloadcluster",
 			))
 		})
 	})
@@ -104,7 +107,7 @@ var _ = Describe("Create command", func() {
 			cmd := Cmd()
 			privateNames := map[string]bool{
 				"baremetalinstancetype": true, "hub": true, "instancetype": true, "clusterversion": true,
-				"storagebackend": true, "storagetier": true, "tenant": true,
+				"storagebackend": true, "storagetier": true, "tenant": true, "workloadcluster": true,
 			}
 			for _, sub := range cmd.Commands() {
 				if privateNames[sub.Name()] {

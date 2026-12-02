@@ -6,6 +6,27 @@ metadata:
     {{- include "osac-operator.labels" . | nindent 4 }}
 rules:
 - apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters/status
+  verbs:
+  - patch
+- apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters/finalizers
+  verbs:
+  - update
+- apiGroups:
   - ""
   resources:
   - namespaces

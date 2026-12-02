@@ -373,6 +373,23 @@ func finalizerCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant)
 			},
 		),
+		newFinalizerCase(privatev1.WorkloadClusters_ServiceDesc,
+			func() *privatev1.WorkloadCluster {
+				return privatev1.WorkloadCluster_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   finalizerName("workload-cluster"),
+						Tenant: auth.SharedTenant,
+					}.Build(),
+					Spec: privatev1.WorkloadClusterSpec_builder{
+						SourceHub:    privatev1.HubLocalReference_builder{Name: "source-hub"}.Build(),
+						ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_VMAAS},
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.WorkloadCluster]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
 		newFinalizerCase(privatev1.Roles_ServiceDesc,
 			func() *privatev1.Role {
 				return privatev1.Role_builder{

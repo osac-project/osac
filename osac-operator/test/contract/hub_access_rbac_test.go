@@ -205,6 +205,18 @@ func expectedHubAccessVerbs() []verbExpectation {
 			verbs: []string{"get", "patch", "update"},
 		},
 		{
+			name:      "WorkloadCluster projection resources",
+			apiGroup:  "osac.openshift.io",
+			resources: []string{"workloadclusters"},
+			verbs:     []string{"create", "delete", "get", "patch"},
+		},
+		{
+			name:      "WorkloadCluster projection status",
+			apiGroup:  "osac.openshift.io",
+			resources: []string{"workloadclusters/status"},
+			verbs:     []string{"patch"},
+		},
+		{
 			name:     "console.osac.openshift.io console/vnc subresources",
 			apiGroup: "console.osac.openshift.io",
 			resources: []string{
@@ -321,6 +333,9 @@ func TestHubAccessStatusSubresourceVerbs(t *testing.T) {
 			if !strings.HasSuffix(res, "/status") {
 				continue
 			}
+			if res == "workloadclusters/status" {
+				continue
+			}
 
 			verbSet := toSet(rule.Verbs)
 			for _, required := range requiredStatusVerbs {
@@ -329,6 +344,34 @@ func TestHubAccessStatusSubresourceVerbs(t *testing.T) {
 						"(have %v, need %v)",
 						res, required, rule.Verbs, requiredStatusVerbs)
 				}
+			}
+		}
+	}
+}
+
+func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
+	roles := loadHubAccessClusterRoles(t)
+	cr := findMainHubAccessRole(t, roles)
+
+	for _, test := range []struct {
+		resource string
+		want     []string
+	}{
+		{resource: "workloadclusters", want: []string{"create", "delete", "get", "patch"}},
+		{resource: "workloadclusters/status", want: []string{"patch"}},
+	} {
+		got, ok := clusterRoleRuleVerbs(cr, "osac.openshift.io", []string{test.resource})
+		if !ok {
+			t.Fatalf("no hub-access rule found for %s", test.resource)
+		}
+		gotSet, wantSet := toSet(got), toSet(test.want)
+		if len(gotSet) != len(wantSet) {
+			t.Errorf("%s verbs = %v, want only %v", test.resource, got, test.want)
+			continue
+		}
+		for verb := range wantSet {
+			if !gotSet[verb] {
+				t.Errorf("%s verbs = %v, missing required %q", test.resource, got, verb)
 			}
 		}
 	}
@@ -370,6 +413,7 @@ func TestHubAccessExpectedResources(t *testing.T) {
 		"tenants",
 		"virtualnetworks",
 		"volumes",
+		"workloadclusters",
 	}
 
 	for _, res := range expected {

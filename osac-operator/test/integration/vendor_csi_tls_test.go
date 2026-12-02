@@ -231,10 +231,17 @@ func TestVASTNFSCSITransport(t *testing.T) {
 func vendorTestKindClient(t *testing.T, kubeconfig string) (*kubernetes.Clientset, string) {
 	t.Helper()
 	raw, err := clientcmd.LoadFromFile(kubeconfig)
-	if err != nil || !strings.HasPrefix(raw.CurrentContext, "kind-") {
+	if err != nil {
 		t.Fatalf("an explicit Kind kubeconfig is required: %v", err)
 	}
-	cfg, err := clientcmd.NewNonInteractiveClientConfig(*raw, raw.CurrentContext,
+	kubeContext := os.Getenv("OSAC_TEST_KIND_CONTEXT")
+	if kubeContext == "" {
+		kubeContext = raw.CurrentContext
+	}
+	if !strings.HasPrefix(kubeContext, "kind-") || raw.Contexts[kubeContext] == nil {
+		t.Fatalf("the selected context %q must exist and refer to Kind", kubeContext)
+	}
+	cfg, err := clientcmd.NewNonInteractiveClientConfig(*raw, kubeContext,
 		&clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +250,7 @@ func vendorTestKindClient(t *testing.T, kubeconfig string) (*kubernetes.Clientse
 	if err != nil {
 		t.Fatal(err)
 	}
-	return kube, raw.CurrentContext
+	return kube, kubeContext
 }
 
 func waitForMissingServingSecret(ctx context.Context, pods coreclient.PodInterface,

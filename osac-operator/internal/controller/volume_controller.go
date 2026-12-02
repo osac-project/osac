@@ -378,6 +378,9 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 
 	var vastNFSConfig *VASTNFSConfig
 	if isVASTNFSVolume(vol) {
+		if routeErr := validateVendorRoute(provisioner, provider, vol.Status.Protocol); routeErr != nil {
+			return waitForVendorController(vol, routeErr), nil
+		}
 		_, config, resolveErr := resolveVASTNFSVolumeConfig(
 			ctx,
 			r.TiersClient,
@@ -393,11 +396,6 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 
 		apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
-		if routeValidator, ok := provisioner.(vendorRouteValidator); ok {
-			if routeErr := routeValidator.ValidateRoute(provider, vol.Status.Protocol); routeErr != nil {
-				return waitForVendorController(vol, routeErr), nil
-			}
-		}
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
 			// Checkpoint intent in the existing VendorProvisioned condition before
 			// the CSI request. No new Volume status field is needed to make an
@@ -500,12 +498,24 @@ func (r *VolumeReconciler) failProvisioning(vol *v1alpha1.Volume, message string
 	return ctrl.Result{}, nil
 }
 
-const vendorCSITrustUnavailableReason = "VendorControllerTrustUnavailable"
+const (
+	vendorCSITrustUnavailableReason     = "VendorControllerTrustUnavailable"
+	vendorControllerNotConfiguredReason = "VendorControllerNotConfigured"
+	vendorDeletionRetryingReason        = "DeletionRetrying"
+)
+
+func validateVendorRoute(provisioner VendorProvisioner, provider string, protocol v1alpha1.VolumeProtocol) error {
+	if validator, ok := provisioner.(vendorRouteValidator); ok {
+		return validator.ValidateRoute(provider, protocol)
+	}
+	return nil
+}
 
 func waitForVendorController(vol *v1alpha1.Volume, err error) ctrl.Result {
 	vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+	apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
 	if !vastNFSCreateMayHaveReachedVendor(vol) {
-		reason, message := "VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry."
+		reason, message := vendorControllerNotConfiguredReason, "The vendor controller route is not configured; provisioning will retry."
 		if errors.Is(err, ErrVendorCSITrustUnavailable) {
 			reason, message = vendorCSITrustUnavailableReason, "Waiting for the VAST NFS CSI CA bundle; provisioning will retry."
 		}
@@ -573,6 +583,9 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 		}
 		var vastNFSConfig *VASTNFSConfig
 		if isVASTNFSVolume(vol) {
+			if routeErr := validateVendorRoute(provisioner, provider, vol.Status.Protocol); routeErr != nil {
+				return waitForVASTNFSDeletion(vol, routeErr), nil
+			}
 			_, config, resolveErr := resolveVASTNFSVolumeConfig(
 				ctx,
 				r.TiersClient,
@@ -600,9 +613,7 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 		})
 		if err != nil {
 			if errors.Is(err, ErrVendorCSITrustUnavailable) {
-				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-					vendorCSITrustUnavailableReason, "Waiting for the VAST NFS CSI CA bundle; cleanup will retry.")
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				return waitForVASTNFSDeletion(vol, err), nil
 			}
 			if vastNFSConfig != nil {
 				log.Info("VAST NFS delete failed; cleanup will retry", "grpcCode", grpcstatus.Code(err).String())
@@ -611,9 +622,7 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
 					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 				}
-				reason, message := "DeletionRetrying", "VAST has not confirmed NFS volume deletion; cleanup will retry."
-				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				return waitForVASTNFSDeletion(vol, err), nil
 			}
 			log.Error(err, "vendor deprovisioning failed")
 			reason, message := deleteFailureCondition(err)
@@ -633,11 +642,28 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 	return ctrl.Result{}, nil
 }
 
+func waitForVASTNFSDeletion(vol *v1alpha1.Volume, err error) ctrl.Result {
+	apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
+	reason, message := vendorDeletionRetryingReason, "VAST has not confirmed NFS volume deletion; cleanup will retry."
+	if errors.Is(err, ErrVendorCSITrustUnavailable) {
+		reason, message = vendorCSITrustUnavailableReason, "Waiting for the VAST NFS CSI CA bundle; cleanup will retry."
+	}
+	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
+	return ctrl.Result{RequeueAfter: vastNFSRetryInterval}
+}
+
 func isVASTNFSVolume(vol *v1alpha1.Volume) bool {
 	return vol != nil && vol.Status.Provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolNFS
 }
 
 func setVASTNFSPreparationNotReady(vol *v1alpha1.Volume) {
+	vendorCondition := string(v1alpha1.VolumeConditionVendorProvisioned)
+	if current := apimeta.FindStatusCondition(vol.Status.Conditions, vendorCondition); current != nil {
+		switch current.Reason {
+		case vendorControllerNotConfiguredReason, vendorCSITrustUnavailableReason, vendorDeletionRetryingReason:
+			apimeta.RemoveStatusCondition(&vol.Status.Conditions, vendorCondition)
+		}
+	}
 	apimeta.SetStatusCondition(&vol.Status.Conditions, metav1.Condition{
 		Type:               string(v1alpha1.VolumeConditionVASTNFSPreparationReady),
 		Status:             metav1.ConditionFalse,

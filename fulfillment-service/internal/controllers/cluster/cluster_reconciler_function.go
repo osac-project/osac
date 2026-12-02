@@ -202,6 +202,13 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 }
 
 func (t *task) update(ctx context.Context) error {
+	// VM-backed clusters currently support API storage only.
+	for _, nodeSet := range t.cluster.GetSpec().GetNodeSets() {
+		if nodeSet.HasVirtualMachine() {
+			return nil
+		}
+	}
+
 	// Add the finalizer and return immediately if it was added. This ensures the finalizer is persisted before any
 	// other work is done, reducing the chance of the object being deleted before the finalizer is saved.
 	if t.addFinalizer() {
@@ -583,12 +590,12 @@ func (t *task) prepareNodeRequests() []osacv1alpha1.NodeRequest {
 }
 
 func (t *task) prepareNodeRequest(key string, nodeSet *privatev1.ClusterNodeSet) osacv1alpha1.NodeRequest {
-	bmitName := nodeSet.GetBaremetalInstanceType().GetName()
+	bmitName := nodeSet.GetBareMetal().GetInstanceType().GetName()
 	return osacv1alpha1.NodeRequest{
 		NodeSet:         key,
 		NumberOfNodes:   int(nodeSet.GetSize()),
 		BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: bmitName},
-		FabricInterface: nodeSet.GetFabricInterface(),
+		FabricInterface: nodeSet.GetBareMetal().GetFabricInterface(),
 	}
 }
 

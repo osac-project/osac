@@ -1032,7 +1032,7 @@ func syncClusterOrderNodeRequests(ctx context.Context, clusterOrder *ckv1alpha1.
 			log.Error(nil, "Failed to find the requested node set", "node_set", nodeSetID)
 			continue
 		}
-		instanceType := requestedNodeSet.GetBaremetalInstanceType()
+		instanceType := requestedNodeSet.GetBareMetal().GetInstanceType()
 		if instanceType.GetName() != instanceTypeName {
 			log.Error(nil, "Node set instance type does not match", "node_set", nodeSetID, "instance_type", instanceTypeName)
 			continue
@@ -1048,7 +1048,9 @@ func syncClusterOrderNodeRequests(ctx context.Context, clusterOrder *ckv1alpha1.
 			nodeSet = privatev1.ClusterNodeSetStatus_builder{}.Build()
 			nodeSets[nodeSetID] = nodeSet
 		}
-		nodeSet.SetBaremetalInstanceType(proto.Clone(instanceType).(*privatev1.BareMetalInstanceTypeReference))
+		nodeSet.SetBareMetal(privatev1.ClusterBareMetalWorkers_builder{
+			InstanceType: proto.Clone(instanceType).(*privatev1.BareMetalInstanceTypeReference),
+		}.Build())
 
 		oldValue := nodeSet.GetSize()
 		newValue := int32(nodeRequest.NumberOfNodes)

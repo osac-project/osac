@@ -63,7 +63,7 @@ def test_cluster_create_with_two_node_sets(
             template=cluster_template,
             version=version["name"],
             node_sets={
-                node_set: {"size": 1, "baremetal_instance_type": {"name": instance_type}}
+                node_set: {"size": 1, "bare_metal": {"instance_type": {"name": instance_type}}}
                 for node_set, instance_type in instance_types.items()
             },
             pull_secret=pull_secret_name,

@@ -148,9 +148,9 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		spec := &privatev1.ClusterSpec{}
 		spec.SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "bm.large",
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 		})
 		mockClient = &mockClustersClient{

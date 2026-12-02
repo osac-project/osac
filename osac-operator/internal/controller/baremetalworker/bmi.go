@@ -130,10 +130,10 @@ func (r *Reconciler) buildBMICreateRequest(
 
 	var netAttachments []*privatev1.BareMetalNetworkAttachment
 	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" {
-		if nodeSet.FabricInterface == "" {
+		if nodeSet.BareMetal.FabricInterface == "" {
 			return nil, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nodeSet.NodeSet)
 		}
-		fabricInterface := nodeSet.FabricInterface
+		fabricInterface := nodeSet.BareMetal.FabricInterface
 		sgRefs := make([]*privatev1.SecurityGroupLocalReference, 0, len(na.SecurityGroupRefs))
 		for _, sg := range na.SecurityGroupRefs {
 			sgRefs = append(sgRefs, privatev1.SecurityGroupLocalReference_builder{Name: sg}.Build())

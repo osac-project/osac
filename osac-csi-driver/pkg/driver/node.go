@@ -483,8 +483,9 @@ func (n *NodeServer) checkVIPReachable(ctx context.Context, volumeID, targetPath
 	// new label on every publish. It then treats an existing mount as stale and
 	// remounts it, so a mounted target is probed too: a down VIP must stop the
 	// call before the vendor unmounts a working mount. Without the prefix the
-	// vendor leaves a mounted target alone, so the probe is skipped.
-	randomPrefix := volumeContext[vipPoolFQDNRandomPrefixKey] == "true"
+	// vendor leaves a mounted target alone, so the probe is skipped. The vendor
+	// turns the prefix on for any non-empty value, including "false".
+	randomPrefix := volumeContext[vipPoolFQDNRandomPrefixKey] != ""
 	if !randomPrefix {
 		mounted, err := n.mounter.IsMountPoint(targetPath)
 		if err != nil {

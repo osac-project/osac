@@ -15,7 +15,8 @@ network manager contract §4.2, DECISIONS 3, 8, 16, 18):
      networking CR create by a non-OSAC user that RBAC allows (kubectl --as),
      while the same user may still create an ordinary object; the VM target
      annotation is immutable after creation for every identity, including the
-     OSAC controllers (OSAC-8394);
+     OSAC controllers (OSAC-8394), and an isolated copy of that rule proves the
+     same for cluster-admin without the ownership rule masking it;
   3. the operator and fulfillment Deployments carry
      OSAC_PROVISIONING_ENABLED / --networking-provisioning-enabled as rendered
      from the profile's global.networking.provisioningEnabled;
@@ -559,6 +560,12 @@ def vm_target_probes() -> list[dict]:
             "denied": False,
             "patch": {"metadata": {"annotations": {"osac.openshift.io/immutability-probe": "ok"}}},
         },
+        {
+            "case": "unrelated-absent",
+            "target": None,
+            "denied": False,
+            "patch": {"metadata": {"annotations": {"osac.openshift.io/immutability-probe": "ok"}}},
+        },
     ]
 
 
@@ -622,52 +629,203 @@ def check_vm_target_immutability(c: Checks, ns: str) -> None:
                         patched.returncode == 0,
                         patched.stderr.strip() or patched.stdout.strip(),
                     )
-                    current = kubectl_json("get", kind.lower(), name, "-n", ns)
-                    annotations = current["metadata"].get("annotations") or {}
-                    c.check(
-                        f"{kind} keeps {VM_TARGET_ANNOTATION}={probe['target']!r} after an unrelated update",
-                        annotations.get(VM_TARGET_ANNOTATION) == probe["target"],
-                        short(annotations),
-                    )
+                # Every attempt, rejected or not, must leave the stored target as
+                # it was: present with the original value, or still absent.
+                current = kubectl_json("get", kind.lower(), name, "-n", ns)
+                annotations = current["metadata"].get("annotations") or {}
+                expected = "absent" if probe["target"] is None else repr(probe["target"])
+                c.check(
+                    f"{kind} {probe['case']}: target stays {expected} after the attempt",
+                    annotations.get(VM_TARGET_ANNOTATION) == probe["target"],
+                    short(annotations),
+                )
             finally:
                 run(
                     ["kubectl", "delete", kind.lower(), name, "-n", ns, "--as", operator,
                      "--ignore-not-found", "--wait=false"],
                     check=False,
                 )
-        # A cluster admin whose RBAC allows every write still cannot retarget;
-        # either policy validation may deny it first.
-        name = f"it-vmtarget-{kind.lower()}-admin-{uuid.uuid4().hex[:6]}"
-        fixture = vm_target_fixture(kind, name, ns, "vw1")
+        # A cluster admin whose RBAC allows every write still cannot retarget.
+        # That is proven in check_vm_target_immutability_isolated, where only the
+        # immutability rule is active: in this namespace the installed ownership
+        # rule would deny the admin first and mask the result.
+
+
+def derived_immutability_policy(policy: dict, name: str, namespace: str) -> list[dict]:
+    """A copy of the installed policy that keeps only the VM-target validation.
+
+    The installed policy also denies every write from a non-OSAC identity. That
+    rule would mask an immutability denial, so the admin probe applies this copy
+    with a binding for one scratch namespace.
+    """
+    validations = [
+        validation
+        for validation in policy["spec"]["validations"]
+        if VM_TARGET_ANNOTATION in validation.get("message", "")
+    ]
+    if len(validations) != 1:
+        raise ValueError(
+            f"expected one {VM_TARGET_ANNOTATION} validation, found {len(validations)}"
+        )
+    probe_policy = {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "kind": "ValidatingAdmissionPolicy",
+        "metadata": {"name": name},
+        "spec": {
+            "failurePolicy": policy["spec"].get("failurePolicy", "Fail"),
+            "matchConstraints": policy["spec"]["matchConstraints"],
+            "variables": policy["spec"]["variables"],
+            "validations": validations,
+        },
+    }
+    binding = {
+        "apiVersion": "admissionregistration.k8s.io/v1",
+        "kind": "ValidatingAdmissionPolicyBinding",
+        "metadata": {"name": name},
+        "spec": {
+            "policyName": name,
+            "validationActions": ["Deny"],
+            "matchResources": {
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": namespace},
+                },
+            },
+        },
+    }
+    return [probe_policy, binding]
+
+
+def wait_for_immutability_denial(namespace: str, timeout: float = 60.0) -> bool:
+    """Wait until the isolated rule rejects a target change in namespace."""
+    deadline = time.monotonic() + timeout
+    patch = json.dumps({"metadata": {"annotations": {VM_TARGET_ANNOTATION: "vw2"}}})
+    while True:
+        name = f"it-vmtarget-enforce-{uuid.uuid4().hex[:6]}"
+        fixture = vm_target_fixture("VirtualNetwork", name, namespace, "vw1")
         created = run(
-            ["kubectl", "create", "--as", operator, "-n", ns, "-f", "-"],
+            ["kubectl", "create", "-n", namespace, "-f", "-"],
             stdin=json.dumps(fixture),
             check=False,
         )
-        if c.check(
-            f"{kind} admin probe fixture is created as the OSAC identity",
-            created.returncode == 0,
-            created.stderr.strip() or created.stdout.strip(),
+        denied = False
+        if created.returncode == 0:
+            patched = run(
+                [
+                    "kubectl", "patch", "virtualnetwork", name, "-n", namespace,
+                    "--type=merge", "-p", patch,
+                ],
+                check=False,
+            )
+            denied = VM_TARGET_IMMUTABLE_MESSAGE in patched.stderr
+            run(
+                ["kubectl", "delete", "virtualnetwork", name, "-n", namespace,
+                 "--ignore-not-found", "--wait=false"],
+                check=False,
+            )
+        if denied:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1)
+
+
+def check_vm_target_immutability_isolated(c: Checks, ns: str) -> None:
+    """Prove the immutability rule alone denies cluster-admin target changes."""
+    c.section("VM target immutability denies cluster-admin (isolated rule)")
+    installed = f"{ns}-osac-managed-resources"
+    try:
+        policy = kubectl_json("get", "validatingadmissionpolicy", installed)
+    except RuntimeError as err:
+        c.check(f"policy {installed} is readable for the isolated probe", False, str(err))
+        return
+    probe_ns = f"{ns}-vmtarget-probe"
+    name = f"{probe_ns}-immutability"
+    try:
+        documents = derived_immutability_policy(policy, name, probe_ns)
+    except (KeyError, ValueError) as err:
+        c.check("the installed policy carries the immutability validation", False, str(err))
+        return
+    run(["kubectl", "create", "namespace", probe_ns], check=False)
+    try:
+        run(
+            ["kubectl", "apply", "-f", "-"],
+            stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": documents}),
+        )
+        if not c.check(
+            f"the isolated rule rejects a target change in {probe_ns}",
+            wait_for_immutability_denial(probe_ns),
+            "the API server did not enforce the isolated policy within a minute",
         ):
-            try:
-                patched = run(
-                    [
-                        "kubectl", "patch", kind.lower(), name, "-n", ns, "--type=merge",
-                        "-p", json.dumps({"metadata": {"annotations": {VM_TARGET_ANNOTATION: "vw2"}}}),
-                    ],
+            return
+        for kind in VM_TARGET_KINDS:
+            can_patch = run(
+                [
+                    "kubectl", "auth", "can-i", "patch",
+                    f"{kind.lower()}s.osac.openshift.io", "-n", probe_ns,
+                ],
+                check=False,
+            )
+            if not c.check(
+                f"cluster-admin may patch {kind} in {probe_ns}, so the rule is what denies it",
+                can_patch.stdout.strip() == "yes",
+                can_patch.stdout.strip() or can_patch.stderr.strip(),
+            ):
+                continue
+            for probe in vm_target_probes():
+                if not probe["denied"]:
+                    continue
+                fixture_name = f"it-vmtarget-{kind.lower()}-{probe['case']}-{uuid.uuid4().hex[:6]}"
+                fixture = vm_target_fixture(kind, fixture_name, probe_ns, probe["target"])
+                created = run(
+                    ["kubectl", "create", "-n", probe_ns, "-f", "-"],
+                    stdin=json.dumps(fixture),
                     check=False,
                 )
-                c.check(
-                    f"{kind} target change as cluster-admin is denied",
-                    patched.returncode != 0,
-                    patched.stderr.strip() or patched.stdout.strip(),
-                )
-            finally:
-                run(
-                    ["kubectl", "delete", kind.lower(), name, "-n", ns, "--as", operator,
-                     "--ignore-not-found", "--wait=false"],
-                    check=False,
-                )
+                if not c.check(
+                    f"{kind} {probe['case']}: admin fixture is created in {probe_ns}",
+                    created.returncode == 0,
+                    created.stderr.strip() or created.stdout.strip(),
+                ):
+                    continue
+                try:
+                    patched = run(
+                        [
+                            "kubectl", "patch", kind.lower(), fixture_name, "-n", probe_ns,
+                            "--type=merge", "-p", json.dumps(probe["patch"]),
+                        ],
+                        check=False,
+                    )
+                    c.info(
+                        f"isolated {kind} {probe['case']}: rc={patched.returncode} "
+                        f"{patched.stderr.strip()!r}"
+                    )
+                    c.check(
+                        f"{kind} {probe['case']} as cluster-admin is denied by the immutability rule",
+                        patched.returncode != 0
+                        and VM_TARGET_IMMUTABLE_MESSAGE in patched.stderr,
+                        patched.stderr.strip() or patched.stdout.strip(),
+                    )
+                    current = kubectl_json("get", kind.lower(), fixture_name, "-n", probe_ns)
+                    annotations = current["metadata"].get("annotations") or {}
+                    expected = "absent" if probe["target"] is None else repr(probe["target"])
+                    c.check(
+                        f"{kind} {probe['case']}: admin attempt leaves the target {expected}",
+                        annotations.get(VM_TARGET_ANNOTATION) == probe["target"],
+                        short(annotations),
+                    )
+                finally:
+                    run(
+                        ["kubectl", "delete", kind.lower(), fixture_name, "-n", probe_ns,
+                         "--ignore-not-found", "--wait=false"],
+                        check=False,
+                    )
+    finally:
+        run(["kubectl", "delete", "validatingadmissionpolicybinding", name,
+             "--ignore-not-found"], check=False)
+        run(["kubectl", "delete", "validatingadmissionpolicy", name,
+             "--ignore-not-found"], check=False)
+        run(["kubectl", "delete", "namespace", probe_ns, "--ignore-not-found",
+             "--wait=false"], check=False)
 
 
 def _container_flag(container: dict) -> list[str]:
@@ -861,6 +1019,7 @@ def main() -> int:
         lambda: check_network_class(c, args.namespace, args.release, values),
         lambda: check_admission_policy(c, args.namespace),
         lambda: check_vm_target_immutability(c, args.namespace),
+        lambda: check_vm_target_immutability_isolated(c, args.namespace),
         lambda: check_provisioning_flags(c, args.namespace, args.release, values),
         lambda: check_installation_settings_refusal(c, args.namespace),
     )

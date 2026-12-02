@@ -21,12 +21,88 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 const realmArtifactDrift = "shipped realm artifacts must have identical JSON content"
+const shippedRealmArtifactDrift = "shipped realms must match apart from the exact Helm-only AAP records"
+
+// OSAC-7892 adds the AAP reader only to Helm. Insert its complete reviewed
+// records at their shipped positions in the expected prerequisites document,
+// then compare every value; no fields or records are discarded.
+func compatibleShippedRealmArtifacts(chart, prerequisites string) error {
+	actual, err := readRealmArtifact(chart)
+	if err != nil {
+		return err
+	}
+	raw, err := readRealmArtifact(prerequisites)
+	if err != nil {
+		return err
+	}
+	expected, ok := raw.(map[string]any)
+	if !ok {
+		return errors.New(shippedRealmArtifactDrift)
+	}
+	for _, addition := range []struct {
+		collection, key, before string
+		record                  map[string]any
+	}{
+		{"clients", "clientId", "osac-controller", map[string]any{
+			"clientId":                  "osac-aap-secret-reader",
+			"name":                      "OSAC AAP Secret reader",
+			"enabled":                   true,
+			"clientAuthenticatorType":   "client-secret",
+			"secret":                    "__OSAC_AAP_SECRET_READER_CLIENT_SECRET__",
+			"standardFlowEnabled":       false,
+			"implicitFlowEnabled":       false,
+			"directAccessGrantsEnabled": false,
+			"serviceAccountsEnabled":    true,
+			"publicClient":              false,
+			"protocol":                  "openid-connect",
+			"attributes": map[string]any{
+				"oauth2.device.authorization.grant.enabled": "false",
+				"standard.token.exchange.enabled":           "false",
+			},
+			"fullScopeAllowed":     false,
+			"defaultClientScopes":  []any{"basic", "profile", "osac-api", "service_account"},
+			"optionalClientScopes": []any{},
+		}},
+		{"users", "username", "service-account-osac-controller", map[string]any{
+			"username":               "service-account-osac-aap-secret-reader",
+			"enabled":                true,
+			"serviceAccountClientId": "osac-aap-secret-reader",
+		}},
+	} {
+		records, ok := expected[addition.collection].([]any)
+		if !ok {
+			return errors.New(shippedRealmArtifactDrift)
+		}
+		position := -1
+		for i, value := range records {
+			record, ok := value.(map[string]any)
+			if !ok || record[addition.key] == addition.record[addition.key] {
+				return errors.New(shippedRealmArtifactDrift)
+			}
+			if record[addition.key] == addition.before {
+				if position != -1 {
+					return errors.New(shippedRealmArtifactDrift)
+				}
+				position = i
+			}
+		}
+		if position == -1 {
+			return errors.New(shippedRealmArtifactDrift)
+		}
+		expected[addition.collection] = slices.Insert(records, position, any(addition.record))
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		return errors.New(shippedRealmArtifactDrift)
+	}
+	return nil
+}
 
 // Compare every value before substitution. Object key order and whitespace are
 // insignificant; array order, numeric representations, IDs and placeholders are not.
@@ -113,9 +189,102 @@ var _ = Describe("Raw shipped realm equivalence", func() {
 	const chart = "../../../osac-installer/charts/osac-infra/files/realm.json"
 	const prerequisites = "../../../osac-installer/prerequisites/keycloak/service/files/realm.json"
 
-	It("compares the complete artifacts before secret substitution", func() {
-		Expect(equivalentRealmArtifacts(chart, prerequisites)).To(Succeed())
+	It("compares complete shared content and exact Helm-only AAP records before substitution", func() {
+		Expect(compatibleShippedRealmArtifacts(chart, prerequisites)).To(Succeed())
 	})
+
+	DescribeTable("requires the intentional difference in the correct export", func(left, right string) {
+		Expect(compatibleShippedRealmArtifacts(left, right)).To(MatchError(shippedRealmArtifactDrift))
+	},
+		Entry("AAP records must be present in Helm", prerequisites, prerequisites),
+		Entry("AAP records must be absent from prerequisites", chart, chart),
+		Entry("exports cannot be swapped", prerequisites, chart),
+	)
+
+	writeRealm := func(realm any) string {
+		GinkgoHelper()
+		data, err := json.MarshalIndent(realm, "", "  ")
+		Expect(err).ToNot(HaveOccurred())
+		path := filepath.Join(GinkgoT().TempDir(), "realm.json")
+		Expect(os.WriteFile(path, data, 0600)).To(Succeed())
+		return path
+	}
+
+	DescribeTable("rejects drift in a Helm-only record", func(collection, field string, value any) {
+		realm, err := readRealmArtifact(chart)
+		Expect(err).ToNot(HaveOccurred())
+		object := realm.(map[string]any)
+		found := false
+		for _, item := range object[collection].([]any) {
+			record := item.(map[string]any)
+			if record["clientId"] == "osac-aap-secret-reader" ||
+				record["username"] == "service-account-osac-aap-secret-reader" {
+				record[field] = value
+				found = true
+			}
+		}
+		Expect(found).To(BeTrue())
+		Expect(compatibleShippedRealmArtifacts(writeRealm(realm), prerequisites)).To(MatchError(shippedRealmArtifactDrift))
+	},
+		Entry("widened scope", "clients", "fullScopeAllowed", true),
+		Entry("changed placeholder", "clients", "secret", "__CHANGED_PLACEHOLDER__"),
+		Entry("additional client field", "clients", "unexpected", true),
+		Entry("reordered scopes", "clients", "defaultClientScopes", []any{"profile", "basic", "osac-api", "service_account"}),
+		Entry("changed service-account pairing", "users", "serviceAccountClientId", "osac-controller"),
+		Entry("additional role grant", "users", "realmRoles", []any{"osac-csi-driver"}),
+	)
+
+	DescribeTable("rejects missing or duplicate Helm-only records", func(collection string, duplicate bool) {
+		realm, err := readRealmArtifact(chart)
+		Expect(err).ToNot(HaveOccurred())
+		object := realm.(map[string]any)
+		var records []any
+		found := false
+		for _, item := range object[collection].([]any) {
+			record := item.(map[string]any)
+			if record["clientId"] == "osac-aap-secret-reader" ||
+				record["username"] == "service-account-osac-aap-secret-reader" {
+				found = true
+				if !duplicate {
+					continue
+				}
+				records = append(records, item)
+			}
+			records = append(records, item)
+		}
+		Expect(found).To(BeTrue())
+		object[collection] = records
+		Expect(compatibleShippedRealmArtifacts(writeRealm(realm), prerequisites)).To(MatchError(shippedRealmArtifactDrift))
+	},
+		Entry("missing client", "clients", false),
+		Entry("duplicate client", "clients", true),
+		Entry("missing service account", "users", false),
+		Entry("duplicate service account", "users", true),
+	)
+
+	DescribeTable("retains strict shared parity on either side", func(path, field string) {
+		realm, err := readRealmArtifact(path)
+		Expect(err).ToNot(HaveOccurred())
+		object := realm.(map[string]any)
+		if field == "clients" {
+			clients := object["clients"].([]any)
+			clients[0], clients[1] = clients[1], clients[0]
+		} else {
+			object[field] = "deliberate-drift"
+		}
+		left, right := chart, prerequisites
+		if path == chart {
+			left = writeRealm(realm)
+		} else {
+			right = writeRealm(realm)
+		}
+		Expect(compatibleShippedRealmArtifacts(left, right)).To(MatchError(shippedRealmArtifactDrift))
+	},
+		Entry("Helm shared scalar", chart, "enabled"),
+		Entry("prerequisites shared scalar", prerequisites, "enabled"),
+		Entry("Helm shared array order", chart, "clients"),
+		Entry("prerequisites shared array order", prerequisites, "clients"),
+	)
 
 	It("detects deliberately mutated unrelated-client drift in a temporary copy", func() {
 		realm, err := readRealmArtifact(chart)
@@ -141,6 +310,7 @@ var _ = Describe("Raw shipped realm equivalence", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "mutated-realm.json")
 		Expect(os.WriteFile(path, data, 0600)).To(Succeed())
 		Expect(equivalentRealmArtifacts(chart, path)).To(MatchError(realmArtifactDrift))
+		Expect(compatibleShippedRealmArtifacts(path, prerequisites)).To(MatchError(shippedRealmArtifactDrift))
 	})
 
 	DescribeTable("compares strict JSON without normalizing values", func(left, right string, equivalent bool) {

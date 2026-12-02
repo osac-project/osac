@@ -28,7 +28,8 @@ import (
 
 // The only stand-in on the import path is a pre-existing Kubernetes Secret.
 // Accept just the argument vectors used by the shipped resolvers, including
-// Helm's namespace and MCP-key probe. Mutations and unknown lookups fail closed.
+// Helm's namespace, MCP-key probe and versioned AAP lookup. Mutations and
+// unknown lookups fail closed.
 const secretStore = `#!/usr/bin/env bash
 set -euo pipefail
 [[ $# -ge 3 ]] || exit 1
@@ -47,6 +48,10 @@ case "$2" in
   'jsonpath={.data.osac-csi-driver}') secret="${REALM_TEST_CSI_SECRET}" ;;
   'jsonpath={.data.osac-ui-backend}') secret="${REALM_TEST_UI_SECRET}" ;;
   'jsonpath={.data.osac-mcp-exchange}') secret="${REALM_TEST_MCP_SECRET}" ;;
+  'jsonpath={.metadata.resourceVersion}{" "}{.data.osac-aap-secret-reader}')
+    printf '1 '
+    secret="${REALM_TEST_AAP_SECRET}"
+    ;;
   *) exit 1 ;;
 esac
 printf '%s' "$secret" | base64 | tr -d '\n'
@@ -63,11 +68,12 @@ func newSecretStoreFixture(dir string) secretStoreFixture {
 	fixture := secretStoreFixture{
 		path: filepath.Join(dir, "oc"),
 		clients: map[string]string{
-			"osac-controller":   rand.Text(),
-			"osac-admin":        rand.Text(),
-			"osac-csi-driver":   rand.Text(),
-			"osac-ui-backend":   rand.Text(),
-			"osac-mcp-exchange": rand.Text(),
+			"osac-controller":        rand.Text(),
+			"osac-admin":             rand.Text(),
+			"osac-csi-driver":        rand.Text(),
+			"osac-ui-backend":        rand.Text(),
+			"osac-mcp-exchange":      rand.Text(),
+			"osac-aap-secret-reader": rand.Text(),
 		},
 		realmAdmin: rand.Text(),
 	}
@@ -82,6 +88,7 @@ func (f secretStoreFixture) environment() []string {
 		"REALM_TEST_CSI_SECRET="+f.clients["osac-csi-driver"],
 		"REALM_TEST_UI_SECRET="+f.clients["osac-ui-backend"],
 		"REALM_TEST_MCP_SECRET="+f.clients["osac-mcp-exchange"],
+		"REALM_TEST_AAP_SECRET="+f.clients["osac-aap-secret-reader"],
 	)
 }
 
@@ -117,6 +124,28 @@ var _ = Describe("Realm secret-store fixture", func() {
 		csi := fixture.read(ctx, "osac-csi-driver")
 		distinct := controller != csi
 		Expect(distinct).To(BeTrue(), "controller and CSI lookups must return distinct secrets")
+	})
+
+	It("supports the shipped AAP reader's versioned lookup without writes", func(ctx SpecContext) {
+		command := exec.CommandContext(ctx, "bash", "-c",
+			`source "$1"; ensure_aap_reader_secret keycloak`, "--",
+			"../../../osac-installer/charts/osac-infra/files/hooks/ensure-aap-reader-secret.sh")
+		command.Env = append(fixture.environment(),
+			"PATH="+filepath.Dir(fixture.path)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		output, err := command.Output()
+		if err != nil {
+			Fail("the shipped AAP reader must use the seeded lookup without mutations (output withheld)")
+		}
+		value := string(output)
+		Expect(value != "" && value == fixture.clients["osac-aap-secret-reader"]).To(BeTrue(), "AAP lookup must match its seed")
+		distinct := value != fixture.realmAdmin
+		Expect(distinct).To(BeTrue(), "AAP and administrator credentials must differ")
+		for client, credential := range fixture.clients {
+			if client != "osac-aap-secret-reader" {
+				distinct := value != credential
+				Expect(distinct).To(BeTrue(), "AAP and other client credentials must differ")
+			}
+		}
 	})
 
 	It("keeps all client credentials separate from each other and the realm administrator", func(ctx SpecContext) {
@@ -157,6 +186,10 @@ var _ = Describe("Realm secret-store fixture", func() {
 	},
 		Entry("unknown JSONPath key", []string{
 			"get", "secret", "keycloak-client-secrets", "-o", "jsonpath={.data.unknown}",
+		}),
+		Entry("unknown versioned JSONPath key", []string{
+			"get", "secret", "keycloak-client-secrets", "-n", "keycloak", "-o",
+			`jsonpath={.metadata.resourceVersion}{" "}{.data.unknown}`,
 		}),
 		Entry("different Secret with the same prefix", []string{
 			"get", "secret", "keycloak-client-secrets-backup", "-o", "jsonpath={.data.osac-csi-driver}",

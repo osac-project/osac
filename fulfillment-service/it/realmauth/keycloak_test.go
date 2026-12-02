@@ -44,8 +44,8 @@ func startKeycloak(ctx context.Context, source string) keycloakFixture {
 	installer := filepath.Join(root, "osac-installer")
 	chart := filepath.Join(installer, "charts/osac-infra")
 	prerequisites := filepath.Join(installer, "prerequisites/keycloak/service")
-	// Compare the complete shipped documents before either resolver substitutes secrets.
-	Expect(equivalentRealmArtifacts(filepath.Join(chart, "files/realm.json"),
+	// Check complete shared parity and the exact Helm-only AAP records before substitution.
+	Expect(compatibleShippedRealmArtifacts(filepath.Join(chart, "files/realm.json"),
 		filepath.Join(prerequisites, "files/realm.json"))).To(Succeed())
 	var values struct {
 		Keycloak struct {

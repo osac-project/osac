@@ -140,8 +140,8 @@ var _ = Describe("Node set removal", func() {
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
-						"workers": publicv1.ClusterNodeSet_builder{Size: new(int32(3)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: workerBmitName, Tenant: "shared"}.Build()}.Build(),
-						"storage": publicv1.ClusterNodeSet_builder{Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: storageBmitName, Tenant: "shared"}.Build()}.Build(),
+						"workers": publicv1.ClusterNodeSet_builder{Size: new(int32(3)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: workerBmitName, Tenant: "shared"}.Build()}.Build()}.Build(),
+						"storage": publicv1.ClusterNodeSet_builder{Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: storageBmitName, Tenant: "shared"}.Build()}.Build()}.Build(),
 					},
 				}.Build(),
 			}.Build(),

@@ -200,7 +200,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
@@ -232,7 +232,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
@@ -263,7 +263,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
@@ -295,7 +295,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
@@ -328,7 +328,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
@@ -365,7 +365,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 				Spec: publicv1.ClusterSpec_builder{
 					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-						Size: proto.Int32(2), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build(),
+						Size: proto.Int32(2), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Tenant: "shared"}.Build()}.Build(),
 					}.Build()},
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{

@@ -73,7 +73,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -100,8 +100,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Network:     publicv1.ClusterNetwork_builder{ServiceCidr: new("172.32.0.0/16")}.Build(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{
 					"extra": publicv1.ClusterNodeSet_builder{
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Tenant: "shared"}.Build(),
-						Size:                  new(int32(3)),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Tenant: "shared"}.Build()}.Build(),
+						Size:      new(int32(3)),
 					}.Build(),
 				},
 				TemplateParameters: map[string]*anypb.Any{"size": catalogItemParameterValue(wrapperspb.Int32(0))},
@@ -207,7 +207,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			locked := publicv1.ClusterNodeSetMap_builder{
 				Items: map[string]*publicv1.ClusterCatalogNodeSet{
 					"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 					}.Build(),
 				},
 			}.Build()
@@ -284,7 +284,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
@@ -346,7 +346,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						PullSecretSecret:  publicv1.SecretLocalReference_builder{Id: secret}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -390,7 +390,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Template:          publicv1.ClusterTemplateReference_builder{Id: template, Tenant: usersGroup}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -402,7 +402,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Template:          publicv1.ClusterTemplateReference_builder{Id: systemTemplate, Tenant: "shared"}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -436,7 +436,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						NetworkAttachment: bad,
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -477,7 +477,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -568,7 +568,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				SshKey:            publicv1.SecretReference_builder{Id: memberSSHKeySecret}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			created, err := createClusterFixture(ctx, memberConn, spec)
@@ -762,7 +762,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						Locked: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -806,8 +806,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Tenant: "shared"}.Build(),
+								Size:      3,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build(),
@@ -932,7 +932,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"extra": publicv1.ClusterCatalogNodeSet_builder{Size: 3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Tenant: "shared"}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build()}.Build(),
@@ -985,7 +985,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			first, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
@@ -1158,8 +1158,8 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 					Editable: publicv1.EditableClusterNodeSetMap_builder{
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  1,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+								Size:      1,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
 					}.Build(),

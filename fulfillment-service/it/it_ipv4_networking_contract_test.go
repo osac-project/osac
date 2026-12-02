@@ -1002,8 +1002,8 @@ var _ = Describe("IPv4-only controller endpoint gRPC contract", Label("ipv4-netw
 			Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NodeSets: map[string]*publicv1.ClusterNodeSet{
 				"workers": publicv1.ClusterNodeSet_builder{
-					Size:                  new(int32(1)),
-					BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build(),
+					Size:      new(int32(1)),
+					BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build(),
 			},
 			NetworkAttachment: network.clusterAttachment(),

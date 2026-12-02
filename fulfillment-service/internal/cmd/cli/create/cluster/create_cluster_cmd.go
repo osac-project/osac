@@ -941,9 +941,9 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 	}
 
 	if bmitName := values["baremetal-instance-type"]; bmitName != "" {
-		builder.BaremetalInstanceType = publicv1.BareMetalInstanceTypeReference_builder{
+		builder.BareMetal = publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
 			Name: bmitName, Tenant: auth.SharedTenant,
-		}.Build()
+		}.Build()}.Build()
 	}
 
 	return name, builder.Build(), nil

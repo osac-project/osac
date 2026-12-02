@@ -88,6 +88,179 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		return ""
 	}
 
+	DescribeTable("maps every onboarding component status",
+		func(
+			component OnboardingComponent,
+			conditionType privatev1.TenantConditionType,
+			conditionStatus privatev1.ConditionStatus,
+			reason string,
+			wantComponent OnboardingComponentState,
+			wantAggregate OnboardingAggregateState,
+		) {
+			conditions := successfulConditions()
+			replaced := false
+			for i, current := range conditions {
+				if current.GetType() == conditionType {
+					conditions[i] = condition(conditionType, conditionStatus, reason)
+					replaced = true
+					break
+				}
+			}
+			Expect(replaced).To(BeTrue())
+
+			status := projector.Project(tenantWith(conditions...), nil, time.Now())
+
+			Expect(componentState(status, component)).To(Equal(wantComponent))
+			Expect(status.State).To(Equal(wantAggregate))
+			Expect(status.Onboarded).
+				To(Equal(wantAggregate == OnboardingAggregateStateOnBoarded))
+		},
+		Entry(
+			"networking succeeds",
+			OnboardingComponentNetworking,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"AllResourcesReady",
+			OnboardingComponentStateSucceeded,
+			OnboardingAggregateStateOnBoarded,
+		),
+		Entry(
+			"networking is pending",
+			OnboardingComponentNetworking,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"ResourcesPending",
+			OnboardingComponentStateInProgress,
+			OnboardingAggregateStateInProgress,
+		),
+		Entry(
+			"networking is unavailable",
+			OnboardingComponentNetworking,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
+			"NetworkingStatusUnknown",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"networking failed",
+			OnboardingComponentNetworking,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"ResourceFailed",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"workload storage succeeds",
+			OnboardingComponentWorkloadStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"StorageReady",
+			OnboardingComponentStateSucceeded,
+			OnboardingAggregateStateOnBoarded,
+		),
+		Entry(
+			"workload storage is pending",
+			OnboardingComponentWorkloadStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"StorageReadyPending",
+			OnboardingComponentStateInProgress,
+			OnboardingAggregateStateInProgress,
+		),
+		Entry(
+			"workload storage is unavailable",
+			OnboardingComponentWorkloadStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
+			"StorageReadyStatusUnknown",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"workload storage failed",
+			OnboardingComponentWorkloadStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"StorageReadyFailed",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"Secret Storage succeeds",
+			OnboardingComponentSecretStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"NamespaceReady",
+			OnboardingComponentStateSucceeded,
+			OnboardingAggregateStateOnBoarded,
+		),
+		Entry(
+			"Secret Storage is pending",
+			OnboardingComponentSecretStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"VaultProvisioningPending",
+			OnboardingComponentStateInProgress,
+			OnboardingAggregateStateInProgress,
+		),
+		Entry(
+			"Secret Storage is unavailable",
+			OnboardingComponentSecretStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
+			"VaultStatusUnknown",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"Secret Storage failed",
+			OnboardingComponentSecretStorage,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"ProvisionFailed",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"Breakglass succeeds",
+			OnboardingComponentBreakglass,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			"CredentialsReady",
+			OnboardingComponentStateSucceeded,
+			OnboardingAggregateStateOnBoarded,
+		),
+		Entry(
+			"Breakglass is pending",
+			OnboardingComponentBreakglass,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"CredentialPersistencePending",
+			OnboardingComponentStateInProgress,
+			OnboardingAggregateStateInProgress,
+		),
+		Entry(
+			"Breakglass is unavailable",
+			OnboardingComponentBreakglass,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED,
+			"CredentialPersistenceStatusUnknown",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+		Entry(
+			"Breakglass failed",
+			OnboardingComponentBreakglass,
+			privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			"CredentialPersistenceFailed",
+			OnboardingComponentStateFailed,
+			OnboardingAggregateStateFailed,
+		),
+	)
+
 	It("maps four successful components to On-Boarded", func() {
 		status := projector.Project(tenantWith(successfulConditions()...), nil, time.Now())
 
@@ -289,6 +462,25 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(tenant.GetStatus().GetOnboarded()).To(BeFalse())
 	})
 
+	It("treats an expired active attempt as failed when its condition is true", func() {
+		tenant := tenantWith(successfulConditions()...)
+		now := time.Now()
+		attempts := map[OnboardingComponent]OnboardingAttemptEvidence{
+			OnboardingComponentNetworking: {
+				ID:       "attempt-1",
+				Active:   true,
+				Deadline: timestamppb.New(now.Add(-time.Minute)),
+			},
+		}
+
+		status := projector.Project(tenant, attempts, now)
+
+		Expect(status.Onboarded).To(BeFalse())
+		Expect(status.State).To(Equal(OnboardingAggregateStateFailed))
+		Expect(componentState(status, OnboardingComponentNetworking)).
+			To(Equal(OnboardingComponentStateFailed))
+	})
+
 	It("maps missing required evidence to failed", func() {
 		conditions := successfulConditions()[:3]
 
@@ -328,19 +520,5 @@ var _ = Describe("Tenant onboarding status projector", func() {
 
 		Expect(status.State).To(Equal(OnboardingAggregateStateInProgress))
 		Expect(status.Onboarded).To(BeFalse())
-	})
-
-	It("clears the computed aggregate without changing conditions", func() {
-		tenant := privatev1.Tenant_builder{
-			Status: privatev1.TenantStatus_builder{
-				Onboarded:  true,
-				Conditions: successfulConditions(),
-			}.Build(),
-		}.Build()
-
-		projector.ClearComputedStatus(tenant)
-
-		Expect(tenant.GetStatus().GetOnboarded()).To(BeFalse())
-		Expect(tenant.GetStatus().GetConditions()).To(HaveLen(4))
 	})
 })

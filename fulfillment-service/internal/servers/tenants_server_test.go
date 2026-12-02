@@ -83,6 +83,26 @@ var _ = Describe("Public tenants server", func() {
 	})
 
 	Describe("Behaviour", func() {
+		successfulOnboardingConditions := func() []*privatev1.TenantCondition {
+			return []*privatev1.TenantCondition{
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				}.Build(),
+				privatev1.TenantCondition_builder{
+					Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				}.Build(),
+			}
+		}
 		It("Lists tenants", func() {
 			// Create the tenant using the private server, as that isn't implemented for the public server:
 			_, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
@@ -134,37 +154,18 @@ var _ = Describe("Public tenants server", func() {
 			Expect(fields.Get(0).Number()).To(Equal(protoreflect.FieldNumber(1)))
 		})
 
-		It("Computes the public onboarding status from conditions", func() {
+		It("Returns the stored onboarding status", func() {
 			privateMessage := "private detail"
 			createResponse, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
-					Metadata: &privatev1.Metadata{
-						Name: "status-tenant",
-					},
+					Metadata: &privatev1.Metadata{Name: "status-tenant"},
 					Status: privatev1.TenantStatus_builder{
 						Onboarded:        false,
 						State:            privatev1.TenantState_TENANT_STATE_SYNCED,
 						Message:          &privateMessage,
 						IdpTenantName:    "idp-tenant",
 						BreakGlassUserId: "breakglass-user",
-						Conditions: []*privatev1.TenantCondition{
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-						},
+						Conditions:       successfulOnboardingConditions(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -173,19 +174,19 @@ var _ = Describe("Public tenants server", func() {
 
 			publicGet, err := publicServer.Get(ctx, publicv1.TenantsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(publicGet.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+			Expect(publicGet.GetObject().GetStatus().GetOnboarded()).To(BeFalse())
 
 			publicList, err := publicServer.List(ctx, publicv1.TenantsListRequest_builder{
 				Filter: new("this.metadata.name == 'status-tenant'"),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(publicList.GetItems()).To(HaveLen(1))
-			Expect(publicList.GetItems()[0].GetStatus().GetOnboarded()).To(BeTrue())
+			Expect(publicList.GetItems()[0].GetStatus().GetOnboarded()).To(BeFalse())
 
 			privateGet, err := privateServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			privateStatus := privateGet.GetObject().GetStatus()
-			Expect(privateStatus.GetOnboarded()).To(BeTrue())
+			Expect(privateStatus.GetOnboarded()).To(BeFalse())
 			Expect(privateStatus.GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 			Expect(privateStatus.GetMessage()).To(Equal("private detail"))
 			Expect(privateStatus.GetIdpTenantName()).To(Equal("idp-tenant"))
@@ -193,29 +194,69 @@ var _ = Describe("Public tenants server", func() {
 			Expect(privateStatus.GetConditions()).To(HaveLen(4))
 		})
 
-		It("Does not persist a caller-supplied onboarding aggregate", func() {
+		It("Persists controller-owned onboarding status through private update", func() {
 			createResponse, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
-					Metadata: &privatev1.Metadata{
-						Name: "aggregate-write-tenant",
-					},
-					Status: privatev1.TenantStatus_builder{
-						Onboarded: true,
-						Conditions: []*privatev1.TenantCondition{
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-						},
-					}.Build(),
+					Metadata: &privatev1.Metadata{Name: "aggregate-write-tenant"},
+					Status:   privatev1.TenantStatus_builder{Onboarded: false}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			getResponse, err := privateServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			updateResponse, err := privateServer.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Id:     id,
+					Status: privatev1.TenantStatus_builder{Onboarded: true}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.onboarded"}},
+			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(getResponse.GetObject().GetStatus().GetOnboarded()).To(BeFalse())
+			Expect(updateResponse.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+
+			storedResponse, err := privateServer.dao.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(storedResponse.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+
+			publicGet, err := publicServer.Get(ctx, publicv1.TenantsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicGet.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+		})
+
+		It("Filters tenants by stored onboarding status", func() {
+			for _, tenant := range []struct {
+				name      string
+				onboarded bool
+			}{
+				{name: "onboarding-filter-true", onboarded: true},
+				{name: "onboarding-filter-false", onboarded: false},
+			} {
+				_, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+					Object: privatev1.Tenant_builder{
+						Metadata: &privatev1.Metadata{Name: tenant.name},
+						Status:   privatev1.TenantStatus_builder{Onboarded: tenant.onboarded}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			}
+
+			filter := "this.status.onboarded == true"
+
+			publicList, err := publicServer.List(ctx, publicv1.TenantsListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(publicList.GetTotal()).To(Equal(int32(1)))
+			Expect(publicList.GetItems()).To(HaveLen(1))
+			Expect(publicList.GetItems()[0].GetMetadata().GetName()).To(Equal("onboarding-filter-true"))
+
+			privateList, err := privateServer.List(ctx, privatev1.TenantsListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(privateList.GetTotal()).To(Equal(int32(1)))
+			Expect(privateList.GetItems()).To(HaveLen(1))
+			Expect(privateList.GetItems()[0].GetMetadata().GetName()).To(Equal("onboarding-filter-true"))
 		})
 
 		It("Creates a tenant without status", func() {
@@ -231,31 +272,13 @@ var _ = Describe("Public tenants server", func() {
 			Expect(response.GetObject().GetMetadata().GetName()).To(Equal("public-tenant"))
 		})
 
-		It("Computes public tenant status after an update", func() {
+		It("Returns stored public tenant status after an update", func() {
 			createResponse, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
-					Metadata: &privatev1.Metadata{
-						Name: "status-restore-tenant",
-					},
+					Metadata: &privatev1.Metadata{Name: "status-restore-tenant"},
 					Status: privatev1.TenantStatus_builder{
-						Conditions: []*privatev1.TenantCondition{
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-							privatev1.TenantCondition_builder{
-								Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
-								Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-							}.Build(),
-						},
+						Onboarded:  true,
+						Conditions: successfulOnboardingConditions(),
 					}.Build(),
 				}.Build(),
 			}.Build())

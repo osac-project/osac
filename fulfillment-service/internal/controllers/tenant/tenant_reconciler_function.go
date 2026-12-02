@@ -216,6 +216,7 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 	} else {
 		reconcileErr = task.update(ctx)
 		tenant = task.tenant
+		task.applyOnboardingStatus(time.Now())
 	}
 
 	updateMask := r.maskCalculator.Calculate(oldTenant, tenant)
@@ -239,6 +240,17 @@ type task struct {
 }
 
 const defaultRetryTimeout = 60 * time.Second
+
+func (t *task) applyOnboardingStatus(now time.Time) {
+	if t == nil || t.tenant == nil {
+		return
+	}
+	if !t.tenant.HasStatus() {
+		t.tenant.SetStatus(&privatev1.TenantStatus{})
+	}
+	status := NewTenantOnboardingStatusProjector().Project(t.tenant, nil, now)
+	t.tenant.GetStatus().SetOnboarded(status.Onboarded)
+}
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.

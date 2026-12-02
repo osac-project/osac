@@ -69,8 +69,8 @@ type OnboardingAttemptEvidence struct {
 	Deadline *timestamppb.Timestamp
 }
 
-// TenantOnboardingStatus is the read-time projection of Tenant onboarding
-// evidence.
+// TenantOnboardingStatus is the controller-time projection of Tenant
+// onboarding evidence.
 type TenantOnboardingStatus struct {
 	Onboarded  bool
 	State      OnboardingAggregateState
@@ -161,15 +161,6 @@ func (p *TenantOnboardingStatusProjector) Project(
 	}
 }
 
-// ClearComputedStatus removes the computed aggregate from a Tenant before it
-// is persisted or published.
-func (p *TenantOnboardingStatusProjector) ClearComputedStatus(tenant *privatev1.Tenant) {
-	if tenant == nil || tenant.GetStatus() == nil {
-		return
-	}
-	tenant.GetStatus().SetOnboarded(false)
-}
-
 func breakglassPrerequisiteState(
 	secretStorageState OnboardingComponentState,
 ) (OnboardingComponentState, string, string) {
@@ -204,13 +195,13 @@ func projectOnboardingComponent(
 	if condition == nil {
 		return OnboardingComponentStateFailed, "EvidenceMissing", "Required onboarding evidence is missing"
 	}
+	if attempt.Active && attempt.Deadline != nil && !attempt.Deadline.AsTime().After(now) {
+		return OnboardingComponentStateFailed, "AttemptExpired", "Onboarding attempt validity deadline passed"
+	}
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
 		return OnboardingComponentStateSucceeded, condition.GetReason(), condition.GetMessage()
 	}
 	if attempt.Active {
-		if attempt.Deadline != nil && !attempt.Deadline.AsTime().After(now) {
-			return OnboardingComponentStateFailed, "AttemptExpired", "Onboarding attempt validity deadline passed"
-		}
 		return OnboardingComponentStateInProgress, "AttemptActive", "Onboarding attempt is active"
 	}
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED {

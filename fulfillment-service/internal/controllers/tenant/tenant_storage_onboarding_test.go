@@ -290,6 +290,43 @@ var _ = Describe("Tenant storage onboarding feedback", func() {
 		observe(clientWith(cr))
 		Expect(check(complete).GetLastTransitionTime()).To(BeNil())
 	})
+	It("persists the onboarding aggregate from controller conditions", func() {
+		tenant.GetStatus().SetOnboarded(false)
+		tenant.GetStatus().SetConditions(append(tenant.GetStatus().GetConditions(),
+			privatev1.TenantCondition_builder{
+				Type:   privatev1.TenantConditionType_TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY,
+				Status: complete,
+			}.Build(),
+		))
+		observe(clientWith(object(metav1.ConditionTrue)))
+
+		check(complete)
+
+		Expect(tenants.updates[0].GetObject().GetStatus().GetOnboarded()).To(BeTrue())
+		Expect(tenants.updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.onboarded"))
+	})
+
+	It("persists a false aggregate when required evidence is missing", func() {
+		tenant.GetStatus().SetOnboarded(true)
+		observe(clientWith(object(metav1.ConditionTrue)))
+
+		check(complete)
+
+		Expect(tenants.updates[0].GetObject().GetStatus().GetOnboarded()).To(BeFalse())
+		Expect(tenants.updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.onboarded"))
+	})
+
+	It("preserves the saved aggregate during deletion", func() {
+		tenant.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+		tenant.GetMetadata().SetFinalizers([]string{finalizers.TenantOnboarding})
+		tenant.GetStatus().SetOnboarded(true)
+
+		Expect(reconciler.Run(ctx, tenant)).To(Succeed())
+
+		Expect(tenants.updates).To(BeEmpty())
+		Expect(tenant.GetStatus().GetOnboarded()).To(BeTrue())
+	})
+
 	It("does not update an unchanged projection", func() {
 		observe(clientWith(object(metav1.ConditionTrue)))
 		check(complete)

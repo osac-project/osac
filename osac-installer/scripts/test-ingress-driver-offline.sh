@@ -617,6 +617,28 @@ if ok "$rc" && [ ! -e "$pwn.yaml" ] && ! log_has "$WORK/s14e" "cannot be combine
   pass "14e metacharacters in a values file name stay data"
 else fail "14e metacharacters in a values file name stay data (rc=$rc, marker=$([ -e "$pwn.yaml" ] && echo present || echo absent))"; fi
 
+# Flow-style mappings carry the setting too, on one line or nested.
+printf 'service:\n  ingress:\n    gatewayapi: {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-flow-overlay.yaml"
+rc=$(run_make "$WORK/s14f" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-flow-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14f" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14f" "gwaddr-flow-overlay.yaml"; then
+  pass "14f flow-style values-file gatewayAddress rejected"
+else fail "14f flow-style values-file gatewayAddress rejected (rc=$rc)"; fi
+
+printf 'service: {ingress: {gatewayapi: {gatewayAddress: "192.0.2.99"}}}\n' > "$WORK/gwaddr-flow1-overlay.yaml"
+rc=$(run_make "$WORK/s14g" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-flow1-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14g" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14g" "gwaddr-flow1-overlay.yaml"; then
+  pass "14g single-line flow gatewayAddress rejected"
+else fail "14g single-line flow gatewayAddress rejected (rc=$rc)"; fi
+
+# A quoted string that merely mentions the key is not a setting.
+printf 'service:\n  ingress:\n    gatewayapi: {note: "gatewayAddress: 192.0.2.99"}\n' > "$WORK/gwaddr-note-overlay.yaml"
+rc=$(run_make "$WORK/s14h" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-note-overlay.yaml")
+if ok "$rc"; then
+  pass "14h quoted string mentioning gatewayAddress is not a setting"
+else fail "14h quoted string mentioning gatewayAddress is not a setting (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

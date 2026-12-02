@@ -13,9 +13,11 @@
 # environment keeps every entry data.
 #
 # gatewayAddress is matched only at its full service.ingress.gatewayapi
-# path (block-style YAML, tracked by indentation), not anywhere in the
-# file, and a quoted value counts as set only when it holds at least one
-# character: "", '', null and ~ mean unset.
+# path — in block style (tracked by indentation) and in flow style
+# (gatewayapi: {gatewayAddress: ...}, searched inside the braces with
+# quoted scalars masked so a string that merely mentions the key is not
+# a setting). A quoted value counts as set only when it holds at least
+# one character: "", '', null and ~ mean unset.
 #
 # Usage: check-gateway-address.sh   (from osac-installer/, no arguments)
 set -euo pipefail
@@ -28,42 +30,97 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
   # instead of reading a broken lookup as "no gatewayAddress anywhere";
   # awk's error text reaches the installer's stderr unchanged.
   out=$(awk -v q="'" '
-    # Track the mapping path by indentation: every "key:" line extends the
-    # path of its parent mapping, and only the exact
-    # service.ingress.gatewayapi.gatewayAddress path counts, so a
-    # same-named key under an unrelated mapping is ignored.
-    BEGIN { n = 0 }
+    BEGIN { target = "service.ingress.gatewayapi.gatewayAddress"; n = 0 }
+
     # Blank lines, comments and list items do not change the path.
     /^[[:space:]]*(#|$)/ { next }
     /^[[:space:]]*-[[:space:]]/ { next }
     {
       match($0, /^[[:space:]]*/); ind = RLENGTH
       line = substr($0, RLENGTH + 1)
-      if (line !~ /^[A-Za-z0-9_.-]+:/) next
+      if (line !~ /^[A-Za-z0-9_.-]+[[:space:]]*:/) next
       key = line
       sub(/:.*/, "", key)
-      # Drop keys at or below this indentation, then extend the parent path.
+      sub(/[[:space:]]+$/, "", key)
+      # Drop keys at or below this indentation, then extend the parent
+      # path; only the exact target path counts, so a same-named key
+      # under an unrelated mapping is ignored.
       while (n > 0 && indents[n] >= ind) n--
       parent = (n > 0 ? paths[n] : "")
       n++; indents[n] = ind; paths[n] = (parent == "" ? key : parent "." key)
-      if (paths[n] != "service.ingress.gatewayapi.gatewayAddress") next
       val = line
       sub(/^[^:]*:[[:space:]]*/, "", val)
       sub(/[[:space:]]+$/, "", val)
-      c1 = substr(val, 1, 1)
-      # Quoted: set only when at least one character follows the opening
-      # quote, so "" and a trailing comment after it both mean unset.
-      if (c1 == "\"") {
-        if (substr(val, 2, 1) != "\"") { print "1"; exit }
-        next
+      if (paths[n] == target) {
+        c1 = substr(val, 1, 1)
+        # Quoted: set only when at least one character follows the opening
+        # quote, so "" and a trailing comment after it both mean unset.
+        if (c1 == "\"") {
+          if (substr(val, 2, 1) != "\"") { print "1"; exit }
+          next
+        }
+        if (c1 == q) {
+          if (substr(val, 2, 1) != q) { print "1"; exit }
+          next
+        }
+        # Bare: empty, comment, null and ~ mean unset.
+        if (val == "" || val ~ /^#/ || val == "~" || val == "null") next
+        print "1"; exit
       }
-      if (c1 == q) {
-        if (substr(val, 2, 1) != q) { print "1"; exit }
-        next
+      # A flow mapping on this line can carry the rest of the target path:
+      # service: {ingress: {gatewayapi: {gatewayAddress: ...}}}.
+      if (substr(val, 1, 1) == "{" && index(target, paths[n] ".") == 1) {
+        inner = substr(val, 2)
+        if (flowfind(inner, maskquotes(inner), substr(target, length(paths[n]) + 2))) {
+          print "1"; exit
+        }
       }
-      # Bare: empty, comment, null and ~ mean unset.
-      if (val == "" || val ~ /^#/ || val == "~" || val == "null") next
-      print "1"; exit
+    }
+
+    # Replace the contents of quoted scalars with spaces, keeping the
+    # delimiters, so a key search cannot match inside a quoted value.
+    # Length-preserving, so match offsets index the original string too.
+    function maskquotes(s,   out, i, c, qc) {
+      out = s
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\"" || c == q) {
+          qc = c
+          i++
+          while (i <= length(s) && substr(s, i, 1) != qc) {
+            out = substr(out, 1, i - 1) " " substr(out, i + 1)
+            i++
+          }
+        }
+      }
+      return out
+    }
+
+    # Search a flow mapping for the remaining dotted key path and report
+    # whether its final gatewayAddress key holds a non-empty value.
+    # content is the original, mcontent the quote-masked copy (same
+    # length); the key search runs on mcontent, the value read on content.
+    function flowfind(content, mcontent, remaining,   nk, rest, mrest, c1, v) {
+      split(remaining, parts, ".")
+      nk = parts[1]
+      if (!match(mcontent, "(^|[,{[:space:]])" nk "[[:space:]]*:")) return 0
+      rest = substr(content, RSTART + RLENGTH)
+      mrest = substr(mcontent, RSTART + RLENGTH)
+      sub(/^[[:space:]]+/, "", rest)
+      sub(/^[[:space:]]+/, "", mrest)
+      if (remaining ~ /\./) {
+        # Nested flow mapping: search inside the braces.
+        if (substr(mrest, 1, 1) != "{") return 0
+        return flowfind(substr(rest, 2), substr(mrest, 2), \
+                        substr(remaining, length(nk) + 2))
+      }
+      c1 = substr(rest, 1, 1)
+      if (c1 == "\"") return (substr(rest, 2, 1) != "\"")
+      if (c1 == q) return (substr(rest, 2, 1) != q)
+      v = rest
+      sub(/[},].*/, "", v)
+      sub(/[[:space:]]+$/, "", v)
+      return (v != "" && v != "~" && v != "null" && v !~ /^#/)
     }
   ' "$f")
   if [ -n "$out" ]; then

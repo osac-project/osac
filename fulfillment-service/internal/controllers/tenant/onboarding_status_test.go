@@ -289,6 +289,25 @@ var _ = Describe("Tenant onboarding status projector", func() {
 		Expect(tenant.GetStatus().GetOnboarded()).To(BeFalse())
 	})
 
+	It("treats an expired active attempt as failed when its condition is true", func() {
+		tenant := tenantWith(successfulConditions()...)
+		now := time.Now()
+		attempts := map[OnboardingComponent]OnboardingAttemptEvidence{
+			OnboardingComponentNetworking: {
+				ID:       "attempt-1",
+				Active:   true,
+				Deadline: timestamppb.New(now.Add(-time.Minute)),
+			},
+		}
+
+		status := projector.Project(tenant, attempts, now)
+
+		Expect(status.Onboarded).To(BeFalse())
+		Expect(status.State).To(Equal(OnboardingAggregateStateFailed))
+		Expect(componentState(status, OnboardingComponentNetworking)).
+			To(Equal(OnboardingComponentStateFailed))
+	})
+
 	It("maps missing required evidence to failed", func() {
 		conditions := successfulConditions()[:3]
 

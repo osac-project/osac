@@ -213,6 +213,10 @@ var _ = Describe("Public tenants server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
+			storedResponse, err := privateServer.dao.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(storedResponse.GetObject().GetStatus().GetOnboarded()).To(BeFalse())
+
 			getResponse, err := privateServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(getResponse.GetObject().GetStatus().GetOnboarded()).To(BeFalse())

@@ -204,13 +204,13 @@ func projectOnboardingComponent(
 	if condition == nil {
 		return OnboardingComponentStateFailed, "EvidenceMissing", "Required onboarding evidence is missing"
 	}
+	if attempt.Active && attempt.Deadline != nil && !attempt.Deadline.AsTime().After(now) {
+		return OnboardingComponentStateFailed, "AttemptExpired", "Onboarding attempt validity deadline passed"
+	}
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
 		return OnboardingComponentStateSucceeded, condition.GetReason(), condition.GetMessage()
 	}
 	if attempt.Active {
-		if attempt.Deadline != nil && !attempt.Deadline.AsTime().After(now) {
-			return OnboardingComponentStateFailed, "AttemptExpired", "Onboarding attempt validity deadline passed"
-		}
 		return OnboardingComponentStateInProgress, "AttemptActive", "Onboarding attempt is active"
 	}
 	if condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED {

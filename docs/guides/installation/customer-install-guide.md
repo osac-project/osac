@@ -2397,6 +2397,17 @@ configure endpoint routes and DNS outside OSAC.
    published by this hook. Set `bmf.metal3.namespace` to the
    namespace where your `BareMetalHost` resources live.
 
+   With the NetBox or BCM backend, the chart creates the namespace set
+   in `bmf.netbox.bmhNamespace` or `bmf.bcm.bmhNamespace` only when it
+   does not exist; a namespace that already exists is left untouched.
+   Once created it is never deleted by Helm: it holds `BareMetalHost`
+   resources and their BMC Secrets, so it carries
+   `helm.sh/resource-policy: keep` through uninstall, rollback and
+   later upgrades that no longer render it. The one exception is an
+   upgrade run with `--cleanup-on-fail`: on failure Helm deletes what
+   that upgrade created without honoring the keep policy, so do not
+   use the flag on an upgrade that creates this namespace.
+
    If CaaS or VMaaS is also enabled with chart-managed AAP, set
    `aap.instanceGroups.publishTemplates.enabled: true` or remove this
    BMaaS-only `false` override so the hook publishes their required templates.

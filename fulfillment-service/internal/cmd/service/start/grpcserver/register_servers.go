@@ -53,7 +53,15 @@ type ResourceServerDeps struct {
 
 	Services *services.Flags
 
-	// NetworkingSettings are the networking installation settings.
+	// QuotaDefaultLimitScanner is the shared worker that writes the warnings a default limit
+	// change leaves behind. Both default limits servers, the public one and the private one,
+	// schedule their after-commit scans on it, so one worker serializes every scan. Optional:
+	// without it the servers change defaults but schedule no scan.
+	QuotaDefaultLimitScanner *servers.QuotaDefaultLimitScanner
+
+	// NetworkingSettings are the networking settings of this installation. The
+	// startup publishes them before it builds any server. Set them; a zero
+	// value means networking and BMaaS are off, not that defaults apply.
 	NetworkingSettings servers.NetworkingSettings
 }
 
@@ -923,6 +931,135 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		return nil, fmt.Errorf("failed to create private NAT gateways server: %w", err)
 	}
 	privatev1.RegisterNATGatewaysServer(registrar, privateNATGatewaysServer)
+
+	// Create the public quota limits server:
+	deps.Logger.InfoContext(ctx, "Creating quota limits server")
+	quotaLimitsServer, err := servers.NewQuotaLimitsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create quota limits server: %w", err)
+	}
+	publicv1.RegisterQuotaLimitsServer(registrar, quotaLimitsServer)
+
+	// Create the private quota limits server:
+	deps.Logger.InfoContext(ctx, "Creating private quota limits server")
+	privateQuotaLimitsServer, err := servers.NewPrivateQuotaLimitsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private quota limits server: %w", err)
+	}
+	privatev1.RegisterQuotaLimitsServer(registrar, privateQuotaLimitsServer)
+
+	// Create the public quota default limits server:
+	deps.Logger.InfoContext(ctx, "Creating quota default limits server")
+	quotaDefaultLimitsServer, err := servers.NewQuotaDefaultLimitsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetScanner(deps.QuotaDefaultLimitScanner).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create quota default limits server: %w", err)
+	}
+	publicv1.RegisterQuotaDefaultLimitsServer(registrar, quotaDefaultLimitsServer)
+
+	// Create the private quota default limits server:
+	deps.Logger.InfoContext(ctx, "Creating private quota default limits server")
+	privateQuotaDefaultLimitsServer, err := servers.NewPrivateQuotaDefaultLimitsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetScanner(deps.QuotaDefaultLimitScanner).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private quota default limits server: %w", err)
+	}
+	privatev1.RegisterQuotaDefaultLimitsServer(registrar, privateQuotaDefaultLimitsServer)
+
+	// Create the public quota thresholds server:
+	deps.Logger.InfoContext(ctx, "Creating quota thresholds server")
+	quotaThresholdsServer, err := servers.NewQuotaThresholdsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create quota thresholds server: %w", err)
+	}
+	publicv1.RegisterQuotaThresholdsServer(registrar, quotaThresholdsServer)
+
+	// Create the private quota thresholds server:
+	deps.Logger.InfoContext(ctx, "Creating private quota thresholds server")
+	privateQuotaThresholdsServer, err := servers.NewPrivateQuotaThresholdsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private quota thresholds server: %w", err)
+	}
+	privatev1.RegisterQuotaThresholdsServer(registrar, privateQuotaThresholdsServer)
+
+	// Create the public quota limit requests server:
+	deps.Logger.InfoContext(ctx, "Creating quota limit requests server")
+	quotaLimitRequestsServer, err := servers.NewQuotaLimitRequestsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PublicAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create quota limit requests server: %w", err)
+	}
+	publicv1.RegisterQuotaLimitRequestsServer(registrar, quotaLimitRequestsServer)
+
+	// Create the private quota limit requests server:
+	deps.Logger.InfoContext(ctx, "Creating private quota limit requests server")
+	privateQuotaLimitRequestsServer, err := servers.NewPrivateQuotaLimitRequestsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private quota limit requests server: %w", err)
+	}
+	privatev1.RegisterQuotaLimitRequestsServer(registrar, privateQuotaLimitRequestsServer)
+
+	// Create the public quota usage server:
+	deps.Logger.InfoContext(ctx, "Creating quota usage server")
+	quotaUsageServer, err := servers.NewQuotaUsageServer().
+		SetLogger(deps.Logger).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create quota usage server: %w", err)
+	}
+	publicv1.RegisterQuotaUsageServer(registrar, quotaUsageServer)
+
+	// Create the private quota usage server:
+	deps.Logger.InfoContext(ctx, "Creating private quota usage server")
+	privateQuotaUsageServer, err := servers.NewPrivateQuotaUsageServer().
+		SetLogger(deps.Logger).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private quota usage server: %w", err)
+	}
+	privatev1.RegisterQuotaUsageServer(registrar, privateQuotaUsageServer)
 
 	// Create the public tenants server:
 	deps.Logger.InfoContext(ctx, "Creating public tenants server")

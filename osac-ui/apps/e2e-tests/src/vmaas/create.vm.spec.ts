@@ -1,13 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
-import {
-  catalogTestData,
-  instanceTypeTestData,
-  storageTierTestData,
-  tenantNameOrSkip,
-  vmTestName,
-} from './test_data';
 import { VmCreatePage } from '../../../../libs/locators/vms';
 import { expectComputeInstanceCatalogItem } from '../../../../libs/osac-cli/src/compute_instance';
 import {
@@ -30,6 +23,13 @@ import {
   openVmsPage,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
+import {
+  catalogTestData,
+  instanceTypeTestData,
+  storageTierTestData,
+  tenantNameOrSkip,
+  vmTestName,
+} from '../shared/test_data';
 
 const vmName = vmTestName;
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
@@ -144,10 +144,10 @@ test('tenant creates a VM from the published catalog item', async ({ page }) => 
     await expect(page.getByText('Tenant default', { exact: true })).toBeVisible();
     await expect(page.getByText('Yes', { exact: true })).toBeVisible();
     await expect(
-      page.getByText('100 GB, ' + storageTierTestData.name, { exact: true }),
+      page.getByText('100 GiB, ' + storageTierTestData.name, { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText('30 GB, ' + storageTierTestData.name, { exact: true }),
+      page.getByText('30 GiB, ' + storageTierTestData.name, { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(...VmCreatePage.userDataProvided)).toBeVisible();
     await expect(page.getByRole(...VmCreatePage.create)).toBeVisible();

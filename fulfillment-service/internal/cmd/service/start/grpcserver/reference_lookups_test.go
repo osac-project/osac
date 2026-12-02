@@ -138,9 +138,9 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			requestType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "Clusters" + method + "Request"))
 			Expect(err).ToNot(HaveOccurred())
 			request = requestType.New().Interface()
-			body := `{"object":{"spec":{"nodeSets":{"workers":{"size":1,"baremetalInstanceType":{"name":"worker-type","shared":true}}}}}}`
+			body := `{"object":{"spec":{"nodeSets":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"worker-type","shared":true}}}}}}}`
 			if method == "Update" {
-				body = `{"object":{"id":"cluster-id","spec":{"nodeSets":{"workers":{"size":1,"baremetalInstanceType":{"name":"worker-type","shared":true}}}}},"updateMask":"spec.nodeSets"}`
+				body = `{"object":{"id":"cluster-id","spec":{"nodeSets":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"worker-type","shared":true}}}}}},"updateMask":"spec.nodeSets"}`
 			}
 			Expect(protojson.Unmarshal([]byte(body), request)).To(Succeed())
 			info = &grpc.UnaryServerInfo{FullMethod: "/" + prefix + "Clusters/" + method}
@@ -164,7 +164,8 @@ var _ = Describe("RegisterReferenceLookups", func() {
 				object := message.Get(message.Descriptor().Fields().ByName("object")).Message()
 				spec := object.Get(object.Descriptor().Fields().ByName("spec")).Message()
 				node := spec.Get(spec.Descriptor().Fields().ByName("node_sets")).Map().Get(protoreflect.ValueOfString("workers").MapKey()).Message()
-				ref := node.Get(node.Descriptor().Fields().ByName("baremetal_instance_type")).Message()
+				workers := node.Get(node.Descriptor().Fields().ByName("bare_metal")).Message()
+				ref := workers.Get(workers.Descriptor().Fields().ByName("instance_type")).Message()
 				Expect(ref.Get(ref.Descriptor().Fields().ByName("id")).String()).To(Equal("worker-type-id"))
 				return "ok", nil
 			})
@@ -178,7 +179,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			Expect(err).ToNot(HaveOccurred())
 			_, err = invokeCatalogRPC(layer, "Clusters", method, string(body))
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err).To(MatchError(ContainSubstring(`reference validation failed: object.spec.node_sets["workers"].baremetal_instance_type`)))
+			Expect(err).To(MatchError(ContainSubstring(`reference validation failed: object.spec.node_sets["workers"].bare_metal.instance_type`)))
 		})
 	},
 		Entry("public create", "public", "Create"),
@@ -197,7 +198,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		requestType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "ClusterCatalogItems" + method + "Request"))
 		Expect(err).ToNot(HaveOccurred())
 		request := requestType.New().Interface()
-		nodeMap := `{"items":{"workers":{"size":1,"baremetalInstanceType":{"name":"unresolved-type","shared":true}}}}`
+		nodeMap := `{"items":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"unresolved-type","shared":true}}}}}`
 		if behavior == "editable" {
 			nodeMap = `{"defaultValue":` + nodeMap + `}`
 		}
@@ -483,6 +484,40 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		_, err = create("grpc-roleless-binding", nil)
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 		Expect(grpcstatus.Convert(err).Message()).To(Equal("a role reference must specify an ID or name"))
+	})
+
+	It("resolves a Tenant default Role by name and ignores an out-of-mask Role through gRPC", func() {
+		client := privatev1.NewTenantsClient(conn)
+		response, err := client.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: "grpc-default-role"}.Build(),
+				Spec: privatev1.TenantSpec_builder{
+					DefaultRole: privatev1.RoleReference_builder{Name: "tenant-user"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		canonical := response.GetObject().GetSpec().GetDefaultRole()
+		Expect(canonical.GetId()).NotTo(BeEmpty())
+		Expect(canonical.GetTenant()).To(Equal(auth.SharedTenant))
+
+		id := response.GetObject().GetId()
+		_, err = client.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Id: id,
+				Spec: privatev1.TenantSpec_builder{
+					Domains:     []string{"example.com"},
+					DefaultRole: privatev1.RoleReference_builder{Name: "missing-default-role"}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.domains"}},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+
+		stored, err := client.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stored.GetObject().GetSpec().GetDomains()).To(Equal([]string{"example.com"}))
+		Expect(proto.Equal(stored.GetObject().GetSpec().GetDefaultRole(), canonical)).To(BeTrue())
 	})
 })
 

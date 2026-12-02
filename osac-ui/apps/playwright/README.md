@@ -221,6 +221,10 @@ The creation and VM portion of the full-flow journey runs in this order:
    `ComputeInstance` reaches `Running`, and the VM appears in both the tenant
    VM list and its details page.
 
+The tenant, infrastructure, and catalog item specs live in
+`apps/e2e-tests/src/generic/`. Their projects are dependencies and teardowns
+of the VM specs in `apps/e2e-tests/src/vmaas/`.
+
 The full-flow projects run in this order:
 
 1. `vmaas-full-flow-pre-resource` creates the infrastructure resources, catalog
@@ -231,6 +235,13 @@ The full-flow projects run in this order:
    instance type, and storage tier as the admin user.
 5. `tenant-delete` removes the tenant-admin RoleBinding and OSAC User, SSH
    public-key Secret, tenant, generated credential file, and full-flow state.
+
+The provider-admin browser session must be permitted to create tenant quota
+limits. The full flow creates limits on its own test tenant for networking,
+compute, and the test storage tier, then waits for `DefaultNetworkingReady`
+before creating a VM. These limits are removed with the tenant; the flow does
+not alter deployment-wide quota defaults. A READY NetworkClass and, when
+provider networking is enabled, an available ExternalIP pool are also required.
 
 `vmaas-all-full-flows` is the aggregator for complete VMaaS flows. It depends
 on `vmaas_full_happy_basic` and `vmaas-full-resize`; add future full-flow
@@ -522,11 +533,57 @@ Use `--headed` when a graphical display is available. Run these commands from
 the `osac-ui/` workspace root; pass only the spec filename because the
 Playwright configuration already defines the VMaaS spec directory.
 
+### External IP (networking) flows
+
+`apps/e2e-tests/src/networking/` covers the tenant External IP management UI:
+list columns and states, create wizard validation, create, delete, tenant
+scoping, and the list error state. It reads environment variables rather than
+`extravars.yaml`:
+
+| Variable                                                              | Purpose                                                          |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `OSAC_E2E_TENANT_NAME`                                                | Tenant whose break-glass credentials the flows log in with       |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD`           | Alternative to the credentials file                              |
+| `OSAC_EXT_IP_CIDR`                                                    | CIDR for the pool the suite creates and later deletes            |
+| `OSAC_EXT_IP_POOL`                                                    | Reuse an existing pool instead of creating one                   |
+| `OSAC_EXT_IP_PROJECT`                                                 | Optional project for the created External IP                     |
+| `OSAC_E2E_SECOND_TENANT_USERNAME` / `OSAC_E2E_SECOND_TENANT_PASSWORD` | Second tenant's admin; enables the cross-tenant denial assertion |
+| `OSAC_E2E_INSTANCE`                                                   | Run index appended to resource names, default `1`                |
+
+```bash
+export OSAC_UI_BASE_URL=https://osac-ui-<namespace>.<cluster-domain>
+export OSAC_ADMIN_USERNAME=<keycloak-user>
+export OSAC_E2E_TENANT_NAME=<tenant-name>
+export OSAC_EXT_IP_CIDR=172.27.9.0/24
+read -rs OSAC_ADMIN_PASSWORD && export OSAC_ADMIN_PASSWORD
+
+# Pool, then the tenant flows; the teardown deletes the External IP and the pool.
+pnpm --filter @osac/playwright exec playwright test --project=external-ip
+```
+
+The full variable table and the per-project commands are in
+[`apps/e2e-tests/README.md`](../e2e-tests/README.md#external-ip-networking-suite).
+Allocation is asynchronous: the create flow polls until the row shows
+`Allocated` and fails with the observed row text when the pool CIDR cannot be
+allocated on that cluster.
+
+A suite-created pool that a tenant uses for its `default-nat` address is
+**retained** by the teardown rather than deleted: the provider rejects deleting
+a pool with allocated addresses, so the run reports the pool and the reason
+instead of failing. Delete the tenant first, or remove the pool by hand.
+
 Optional:
 
 | Variable              | Description                                                                                                                                                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `IGNORE_HTTPS_ERRORS` | Set to `true` to trust self-signed/cluster-internal CA certs, common on dev and lab clusters. Off by default because this flow submits a real Keycloak password — it disables TLS verification for the whole browser context, not just `localhost`, so only enable it against clusters you trust. |
+
+### Security group (networking) flows
+
+`apps/e2e-tests/src/networking/` covers Security group create and edit-rules.
+See [`apps/e2e-tests/README.md`](../e2e-tests/README.md#security-group-networking-suite)
+for prerequisites, environment variables and the `security-group` project
+command.
 
 Testing against a local `pnpm dev` instance instead of a remote deployment:
 requires `pnpm dev` running in another terminal, and still needs

@@ -29,6 +29,12 @@ on:
         description: The pull request number
         required: true
         type: string
+      tier:
+        description: >-
+          "full" when the VMaaS sanity + regression variant started this run, empty for sanity tests
+        required: false
+        type: string
+        default: ""
       # The decision sends these two with every suite. They are not used: `verify` reads the author and association from
       # the pull request, so a dispatch cannot claim to be a member.
       fork-pr-author:
@@ -49,7 +55,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@728d1b064cdbfa429c68ce5bc5a35b47b6c127d7  # v1.3.10
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
     with:
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}
@@ -57,12 +63,13 @@ jobs:
 
   # Named after the suite id of .github/e2e-policy.yml: the line of the suite follows the deepest job of this run.
   vmaas:
-    needs: [verify]
+    needs: verify
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/e2e-vmaas-full-install.yml
     with:
+      tier: ${{ inputs.tier }}
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}
       pr-number: ${{ inputs.pr-number }}

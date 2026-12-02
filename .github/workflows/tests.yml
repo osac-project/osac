@@ -19,8 +19,8 @@ on:  # yamllint disable-line rule:truthy
       kind:
         description: >-
           Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit or
-          it-osac-installer-preflight-helm3/-helm322/-helm4
+          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
+          it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
       dir:
@@ -56,6 +56,35 @@ jobs:
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'e2e-workflow-policy'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'e2e-workflow-policy'
+        with:
+          repository: osac-project/osac-test-infra
+          # Keep this immutable so flake repetitions use the same runner policy.
+          ref: 622921ac820ff992a88327b925933595c8d552bd
+          path: osac-test-infra
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'e2e-workflow-policy'
+        with:
+          repository: osac-project/osac-ci
+          ref: 3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
+          path: osac-ci
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'e2e-workflow-policy'
+      - name: Test E2E workflow selection and coverage contracts
+        if: inputs.kind == 'e2e-workflow-policy'
+        env:
+          OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
+          PYTHONPATH: ${{ github.workspace }}/osac-ci/src
+        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'go-unit'
@@ -150,6 +179,17 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-caas'
+        # Best effort: only the prepull step uses this checkout, and it warns
+        # on a miss so the CaaS prepare can fall back to the source registry.
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'it-caas'
         with:
@@ -161,15 +201,40 @@ jobs:
           version: v3.22.0
       - name: Install Kind
         if: inputs.kind == 'it-caas'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+      - name: Prepare infrastructure Helm charts
+        if: inputs.kind == 'it-caas'
+        uses: $/.github/actions/prepare-helm-infra
+      - name: Prepare devstack Helm charts
+        if: inputs.kind == 'it-caas'
+        uses: $/.github/actions/prepare-helm-devstack
+      # Docker resolves the retagged source names from local storage, so the
+      # prepare step's image builds skip the anonymous token request that
+      # intermittently fails. Best effort: on a miss they fall back.
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-caas'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            tests/integration/caas/Containerfile \
+            osac-aap/Containerfile \
+            fulfillment-service/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            bare-metal-fulfillment-operator/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
       - name: Prepare CaaS integration environment
         if: inputs.kind == 'it-caas'
         env:
           CONTAINER_TOOL: docker
           LOG_LEVEL: debug
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
@@ -181,21 +246,46 @@ jobs:
         env:
           CONTAINER_TOOL: docker
           LOG_LEVEL: debug
+          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: make -C tests/integration/caas run
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |
-          log_dir=tests/integration/caas/logs
-          mkdir -p "$log_dir"
-          kind export logs "$log_dir" --name osac-dev-caas || true
-      - if: inputs.kind == 'it-caas' && failure()
+          export KUBECONFIG="$HOME/.kube/osac-dev-caas-kind.kubeconfig"
+          # The upload below takes this directory, so every gather below writes into it.
+          mkdir -p it-logs/kind
+          kind export logs it-logs/kind --name osac-dev-caas || true
+          # The suite's own cleanup exported the Kind cluster's logs next to its module.
+          if [ -d fulfillment-service/logs ]; then
+            cp -r fulfillment-service/logs it-logs/suite-cluster-logs
+          fi
+          {
+            echo "=== Pods ==="
+            kubectl get pods -n osac -o wide
+            echo "=== Deployments ==="
+            kubectl get deployments -n osac
+            echo "=== Events ==="
+            kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+          } 2>&1 | tee it-logs/diagnostics.txt
+          echo "=== Collecting pod logs to files ==="
+          for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do
+            echo "Collecting logs for $pod..."
+            kubectl logs -n osac "$pod" --all-containers --tail=500 --prefix > "it-logs/${pod}.log" 2>&1 || echo "Failed to get logs for $pod"
+            # Previous-container logs exist only where a pod's containers restarted; for the rest
+            # the failed call writes its error message into the file instead.
+            kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
+          done
+          echo "=== Pod descriptions ==="
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+      - name: Merge JUnit reports
+        if: inputs.kind == 'it-caas' && always()
+        run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
+      - if: inputs.kind == 'it-caas' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: caas-integration-logs${{ inputs.artifact_suffix }}
-          path: |
-            tests/integration/caas/logs
-            fulfillment-service/logs
-          retention-days: 7
+          name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          retention-days: 30
 
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -209,23 +299,50 @@ jobs:
           working-directory: fulfillment-service
       - name: Install Kind
         if: inputs.kind == 'it-fulfillment-service'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
       - name: Install Helm
         if: inputs.kind == 'it-fulfillment-service'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+      - name: Prepare infrastructure Helm charts
+        if: inputs.kind == 'it-fulfillment-service'
+        uses: $/.github/actions/prepare-helm-infra
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-fulfillment-service'
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-fulfillment-service'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-fulfillment-service'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            fulfillment-service/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-fulfillment-service'
         env:
           CONTAINER_TOOL: docker
           MCP_TEST_ENABLED: "true"
-          FULFILLMENT_IT_REPORT_DIR: ${{ github.workspace }}/fulfillment-service/logs/timings
+          FULFILLMENT_IT_REPORT_DIR: ${{ github.workspace }}/it-logs/ginkgo-reports
+          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 fulfillment-internal-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
@@ -233,11 +350,11 @@ jobs:
           echo '127.0.0.1 mcp.osac.localhost' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment
       - name: Collect diagnostic logs
-        if: inputs.kind == 'it-fulfillment-service' && always()
+        if: inputs.kind == 'it-fulfillment-service' && failure()
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
           # The upload below takes this directory, so the diagnostics go to a file in it as well as to the log.
-          mkdir -p fulfillment-service/logs
+          mkdir -p it-logs
           {
             echo "=== Pods ==="
             kubectl get pods -n osac -o wide
@@ -249,13 +366,30 @@ jobs:
             kubectl logs -n osac -l 'app in (fulfillment-console-proxy,fulfillment-controller,fulfillment-grpc-server,fulfillment-rest-gateway,fulfillment-ingress-proxy)' --tail=100 --all-containers
             echo "=== Events ==="
             kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
-          } 2>&1 | tee fulfillment-service/logs/diagnostics.txt
+          } 2>&1 | tee it-logs/diagnostics.txt
+          echo "=== Collecting pod logs to files ==="
+          for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do
+            echo "Collecting logs for $pod..."
+            kubectl logs -n osac "$pod" --all-containers --tail=500 --prefix > "it-logs/${pod}.log" 2>&1 || echo "Failed to get logs for $pod"
+            # Previous-container logs exist only where a pod's containers restarted; for the rest
+            # the failed call writes its error message into the file instead.
+            kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
+          done
+          echo "=== Pod descriptions ==="
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+          # The suite's own cleanup exported the Kind cluster's logs next to its module.
+          if [ -d fulfillment-service/logs ]; then
+            cp -r fulfillment-service/logs it-logs/suite-cluster-logs
+          fi
+      - name: Merge JUnit reports
+        if: inputs.kind == 'it-fulfillment-service' && always()
+        run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
       - if: inputs.kind == 'it-fulfillment-service' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: logs${{ inputs.artifact_suffix }}
-          path: fulfillment-service/logs
-          retention-days: 7
+          name: osac-logs-it-fulfillment-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          retention-days: 30
       # --- integration test: osac-operator
       - name: Checkout repository
         if: inputs.kind == 'it-osac-operator'
@@ -272,9 +406,11 @@ jobs:
 
       - name: Install Kind
         if: inputs.kind == 'it-osac-operator'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
 
       - name: Install Helm
         if: inputs.kind == 'it-osac-operator'
@@ -286,30 +422,78 @@ jobs:
           GODEBUG: http2client=0
         run: go install github.com/onsi/ginkgo/v2/ginkgo@v2.32.0  # keep in sync with go.mod's github.com/onsi/ginkgo/v2 version
 
+      - name: Prepare infrastructure Helm charts
+        if: inputs.kind == 'it-osac-operator'
+        uses: $/.github/actions/prepare-helm-infra
+
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-osac-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-osac-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-operator'
         env:
           CONTAINER_TOOL: docker
+          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=operator
 
       - name: Collect diagnostic logs
-        if: inputs.kind == 'it-osac-operator' && always()
+        if: inputs.kind == 'it-osac-operator' && failure()
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
-          echo "=== Pods ==="
-          kubectl get pods -n osac -o wide
-          echo "=== Deployments ==="
-          kubectl get deployments -n osac
-          echo "=== Operator logs ==="
-          kubectl logs -n osac -l control-plane=controller-manager --tail=100
-          echo "=== Events ==="
-          kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+          # The upload below takes this directory, so the diagnostics go to a file in it as well as to the log.
+          mkdir -p it-logs
+          {
+            echo "=== Pods ==="
+            kubectl get pods -n osac -o wide
+            echo "=== Deployments ==="
+            kubectl get deployments -n osac
+            echo "=== Operator logs ==="
+            kubectl logs -n osac -l control-plane=controller-manager --tail=100
+            echo "=== Events ==="
+            kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+          } 2>&1 | tee it-logs/diagnostics.txt
+          echo "=== Collecting pod logs to files ==="
+          for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do
+            echo "Collecting logs for $pod..."
+            kubectl logs -n osac "$pod" --all-containers --tail=500 --prefix > "it-logs/${pod}.log" 2>&1 || echo "Failed to get logs for $pod"
+            # Previous-container logs exist only where a pod's containers restarted; for the rest
+            # the failed call writes its error message into the file instead.
+            kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
+          done
+          echo "=== Pod descriptions ==="
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+      - name: Merge JUnit reports
+        if: inputs.kind == 'it-osac-operator' && always()
+        run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
+      - if: inputs.kind == 'it-osac-operator' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: osac-logs-it-operator-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          retention-days: 30
       # --- integration test: bare-metal-fulfillment-operator
       - name: Checkout repository
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -330,9 +514,11 @@ jobs:
 
       - name: Install Kind
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
 
       - name: Install Helm
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -343,6 +529,10 @@ jobs:
         env:
           GODEBUG: http2client=0
         run: go install github.com/onsi/ginkgo/v2/ginkgo@v2.32.0  # keep in sync with go.mod's github.com/onsi/ginkgo/v2 version
+
+      - name: Prepare infrastructure Helm charts
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        uses: $/.github/actions/prepare-helm-infra
 
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
@@ -356,30 +546,75 @@ jobs:
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
           uv run --project . python osac-installer/scripts/test-bmf-netbox-render.py --live-lookup-only
 
+      - name: Check out osac-test-infra
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: osac-project/osac-test-infra
+          ref: main
+          path: osac-test-infra
+          persist-credentials: false
+
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            bare-metal-fulfillment-operator/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
+
       - name: Run integration tests
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         env:
           CONTAINER_TOOL: docker
+          JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=bmf
 
       - name: Collect diagnostic logs
-        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && always()
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && failure()
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
-          echo "=== Pods ==="
-          kubectl get pods -n osac -o wide
-          echo "=== Deployments ==="
-          kubectl get deployments -n osac
-          echo "=== BMF operator logs ==="
-          kubectl logs -n osac -l app.kubernetes.io/name=bmf --tail=100
-          echo "=== BareMetalPools ==="
-          kubectl get baremetalpools -n osac -o yaml
-          echo "=== BareMetalInstances ==="
-          kubectl get baremetalinstances -n osac -o yaml
-          echo "=== BareMetalHosts ==="
-          kubectl get baremetalhosts -n osac -o yaml
-          echo "=== Events ==="
-          kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+          # The upload below takes this directory, so the diagnostics go to a file in it as well as to the log.
+          mkdir -p it-logs
+          {
+            echo "=== Pods ==="
+            kubectl get pods -n osac -o wide
+            echo "=== Deployments ==="
+            kubectl get deployments -n osac
+            echo "=== BMF operator logs ==="
+            kubectl logs -n osac -l app.kubernetes.io/name=bmf --tail=100
+            echo "=== BareMetalPools ==="
+            kubectl get baremetalpools -n osac -o yaml
+            echo "=== BareMetalInstances ==="
+            kubectl get baremetalinstances -n osac -o yaml
+            echo "=== BareMetalHosts ==="
+            kubectl get baremetalhosts -n osac -o yaml
+            echo "=== Events ==="
+            kubectl get events -n osac --sort-by='.lastTimestamp' | tail -50
+          } 2>&1 | tee it-logs/diagnostics.txt
+          echo "=== Collecting pod logs to files ==="
+          for pod in $(kubectl get pods -n osac -o jsonpath='{.items[*].metadata.name}'); do
+            echo "Collecting logs for $pod..."
+            kubectl logs -n osac "$pod" --all-containers --tail=500 --prefix > "it-logs/${pod}.log" 2>&1 || echo "Failed to get logs for $pod"
+            # Previous-container logs exist only where a pod's containers restarted; for the rest
+            # the failed call writes its error message into the file instead.
+            kubectl logs -n osac "$pod" --all-containers --previous --tail=500 --prefix > "it-logs/${pod}-previous.log" 2>&1 || true
+          done
+          echo "=== Pod descriptions ==="
+          kubectl describe pods -n osac > it-logs/pod-descriptions.txt 2>&1
+      - name: Merge JUnit reports
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && always()
+        run: python3 .github/scripts/merge_junit.py it-junit it-logs/junit.xml
+      - if: inputs.kind == 'it-bare-metal-fulfillment-operator' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: osac-logs-it-bmf-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          path: it-logs
+          retention-days: 30
       # --- integration test: osac-aap
       - name: Checkout
         if: inputs.kind == 'it-osac-aap'
@@ -409,10 +644,12 @@ jobs:
 
       - name: Install kind
         if: inputs.kind == 'it-osac-aap'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           cluster_name: osac-test
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
 
       - name: Set up Helm
         if: inputs.kind == 'it-osac-aap'
@@ -420,11 +657,16 @@ jobs:
         with:
           version: v3.22.0
 
+      - name: Prepare AAP integration manifests
+        if: inputs.kind == 'it-osac-aap'
+        uses: ./.github/actions/prepare-aap-manifests
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
         run: uv run make test
         env:
+          OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
   # osac-installer's own smoke test: deploy the umbrella chart (which
@@ -466,19 +708,28 @@ jobs:
 
       - name: Install Kind
         if: inputs.kind == 'it-osac-installer'
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+
+      - name: Prepare infrastructure Helm charts
+        if: inputs.kind == 'it-osac-installer'
+        uses: $/.github/actions/prepare-helm-infra
 
       - name: Lint charts
         if: inputs.kind == 'it-osac-installer'
         working-directory: osac-installer
         run: |
-          make helm-infra-deps
           helm dependency build charts/osac/
           helm lint charts/osac-deps/
           helm lint charts/osac-infra/ --values values/dev/infra.yaml
           helm lint charts/osac/ --values values/dev/kind-instance.yaml
+
+      - name: Prepare devstack Helm charts
+        if: inputs.kind == 'it-osac-installer'
+        uses: $/.github/actions/prepare-helm-devstack
 
       - name: Validate Helm networking values
         if: inputs.kind == 'it-osac-installer'
@@ -509,6 +760,20 @@ jobs:
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+
+      # Docker resolves the retagged source names from local storage, so the
+      # builds below skip the anonymous token request that intermittently
+      # fails. Best effort: on a miss they fall back to the source registry.
+      - name: Preload UBI base images from the CI mirror
+        if: inputs.kind == 'it-osac-installer'
+        env:
+          UBI_RUNTIME: docker
+        run: |
+          osac-test-infra/.github/scripts/ubi-mirror.sh prepull \
+            fulfillment-service/Containerfile \
+            osac-operator/Containerfile \
+            osac-metering/metering-service/Containerfile \
+            || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
       - name: Build fulfillment-service image from PR
         if: inputs.kind == 'it-osac-installer'
@@ -655,9 +920,7 @@ jobs:
       - name: Build chart dependencies
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
-        run: |
-          make helm-infra-deps
-          helm dependency build charts/osac/
+        run: helm dependency build charts/osac/
       - name: Test metering reader rendering
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
@@ -666,6 +929,21 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: uv run --script scripts/test-preflight-render.py
+      # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'python-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'python-unit'
+      # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
+      # separate change.
+      - name: Run conformance unit tests
+        if: inputs.kind == 'python-unit'
+        run: |
+          uv sync
+          uv run pytest -q tests/conformance/unit
 
       # --- integration test: osac-installer install preflight on Kind. Helm 3.18.0 is the oldest Helm that prints a
       # failed hook's log (helm.sh/hook-output-log-policy); 4.2.2 is the Helm 4 line.
@@ -682,14 +960,15 @@ jobs:
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
       - name: Create Kind cluster
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc  # v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
+        with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
       # The failed-hook case renders the real db-init Job, which needs the chart's subchart archives (not committed).
       - name: Build chart dependencies
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         working-directory: osac-installer
-        run: |
-          make helm-infra-deps
-          helm dependency build charts/osac/
+        run: helm dependency build charts/osac/
       - name: Test the install preflight
         if: startsWith(inputs.kind, 'it-osac-installer-preflight')
         working-directory: osac-installer

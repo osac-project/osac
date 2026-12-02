@@ -177,6 +177,10 @@ var _ = Describe("Reflection helper", func() {
 				"natgateway",
 				"project",
 				"projectmembership",
+				"quotadefaultlimit",
+				"quotalimit",
+				"quotalimitrequest",
+				"quotathreshold",
 				"role",
 				"rolebinding",
 				"secret",
@@ -211,6 +215,10 @@ var _ = Describe("Reflection helper", func() {
 				"natgateways",
 				"projectmemberships",
 				"projects",
+				"quotadefaultlimits",
+				"quotalimits",
+				"quotalimitrequests",
+				"quotathresholds",
 				"roles",
 				"rolebindings",
 				"secrets",
@@ -460,8 +468,8 @@ var _ = Describe("Reflection helper", func() {
 							Spec: publicv1.ClusterSpec_builder{
 								NodeSets: map[string]*publicv1.ClusterNodeSet{
 									"xyz": publicv1.ClusterNodeSet_builder{
-										BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-										Size:                  proto.Int32(3),
+										BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+										Size:      proto.Int32(3),
 									}.Build(),
 								},
 							}.Build(),
@@ -473,8 +481,8 @@ var _ = Describe("Reflection helper", func() {
 							Spec: publicv1.ClusterSpec_builder{
 								NodeSets: map[string]*publicv1.ClusterNodeSet{
 									"xyz": publicv1.ClusterNodeSet_builder{
-										BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-										Size:                  proto.Int32(3),
+										BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+										Size:      proto.Int32(3),
 									}.Build(),
 								},
 							}.Build(),
@@ -494,8 +502,8 @@ var _ = Describe("Reflection helper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"xyz": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-							Size:                  proto.Int32(3),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+							Size:      proto.Int32(3),
 						}.Build(),
 					},
 				}.Build(),
@@ -508,8 +516,8 @@ var _ = Describe("Reflection helper", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"xyz": publicv1.ClusterNodeSet_builder{
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-								Size:                  proto.Int32(3),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+								Size:      proto.Int32(3),
 							}.Build(),
 						},
 					}.Build(),
@@ -542,8 +550,8 @@ var _ = Describe("Reflection helper", func() {
 							Spec: publicv1.ClusterSpec_builder{
 								NodeSets: map[string]*publicv1.ClusterNodeSet{
 									"xyz": publicv1.ClusterNodeSet_builder{
-										BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-										Size:                  proto.Int32(3),
+										BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+										Size:      proto.Int32(3),
 									}.Build(),
 								},
 							}.Build(),
@@ -578,8 +586,8 @@ var _ = Describe("Reflection helper", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"xyz": publicv1.ClusterNodeSet_builder{
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build(),
-								Size:                  proto.Int32(3),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "acme_1tib"}.Build()}.Build(),
+								Size:      proto.Int32(3),
 							}.Build(),
 						},
 					}.Build(),

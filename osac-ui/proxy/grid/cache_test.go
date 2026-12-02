@@ -64,8 +64,13 @@ func TestTokenCache_SetSweepsExpiredEntries(t *testing.T) {
 	c.entries[cacheKey{"gone-session", "g1"}] = tokenEntry{token: "t", expiresAt: now}
 	c.Set("live-session", "g2", "t2", time.Hour)
 
-	if _, ok := c.Get("gone-session", "g1"); ok {
-		t.Error("expected expired entry to be gone after Set sweep")
+	// Inspect the map directly: Get returns false for expired entries even
+	// when they are still present, so it cannot prove the sweep removed this.
+	c.mu.RLock()
+	_, swept := c.entries[cacheKey{"gone-session", "g1"}]
+	c.mu.RUnlock()
+	if swept {
+		t.Error("expected expired entry to be removed from the map by the Set sweep")
 	}
 	if _, ok := c.Get("live-session", "g2"); !ok {
 		t.Error("expected live entry to survive the Set sweep")

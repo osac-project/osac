@@ -1310,6 +1310,31 @@ var _ = Describe("Role authorization evaluator", func() {
 		)
 	})
 
+	Describe("price estimate authorization", func() {
+		const (
+			publicEstimateCreate  = "/osac.public.v1.PriceEstimates/Create"
+			privateEstimateCreate = "/osac.private.v1.PriceEstimates/Create"
+		)
+		DescribeTable("allows the public estimate to tenant callers and admins only",
+			func(method string, roles []any, groups []any, allowed bool) {
+				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				decision, err := evaluator.Evaluate(context.Background(), &AuthContext{
+					Username: "estimate-test", Groups: groups, AuthMethod: "jwt",
+					Organization: []any{"acme-corp"}, RealmAccess: map[string]any{"roles": roles}, Tenant: "acme-corp",
+				}, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("public: tenant user", publicEstimateCreate, []any{"user"}, []any{}, true),
+			Entry("public: tenant admin", publicEstimateCreate, []any{"tenant-admin"}, []any{}, true),
+			Entry("public: platform admin", publicEstimateCreate, []any{"cloud-provider-admin"}, []any{}, true),
+			Entry("public: tenant reader", publicEstimateCreate, []any{"tenant-reader"}, []any{}, false),
+			Entry("private: tenant user", privateEstimateCreate, []any{"user"}, []any{}, false),
+			Entry("private: platform admin", privateEstimateCreate, []any{"cloud-provider-admin"}, []any{}, true),
+		)
+	})
+
 	Describe("catalog pricing inputs authorization", func() {
 		const privateCatalogPricingInputsList = "/osac.private.v1.CatalogPricingInputs/List"
 		DescribeTable("only admins may list the metered catalog inventory",

@@ -99,7 +99,7 @@ func newPrivateRoleBindingsServer(deps ResourceServerDeps, permissionCatalog *ca
 // because the provider is constructed by the caller. Unsupported CRUD methods use generated Unimplemented scaffolds
 // and are denied by the closed billing authorization allow-list.
 func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceRegistrar, logger *slog.Logger,
-	provider *billing.Provider) error {
+	provider *billing.Provider, tenancyLogic auth.TenancyLogic, metricsRegisterer prometheus.Registerer) error {
 	logger.InfoContext(ctx, "Creating billing accounts servers")
 	privateBillingAccountsServer, err := servers.NewPrivateBillingAccountsServer().
 		SetLogger(logger).
@@ -119,6 +119,24 @@ func registerBillingResourceServers(ctx context.Context, registrar grpc.ServiceR
 		return fmt.Errorf("failed to create private tenant billing assignments server: %w", err)
 	}
 	privatev1.RegisterTenantBillingAssignmentsServer(registrar, privateTenantBillingAssignmentsServer)
+
+	logger.InfoContext(ctx, "Creating private price estimates server")
+	privatePriceEstimatesServer, err := servers.NewPrivatePriceEstimatesServer().
+		SetLogger(logger).SetProvider(provider).SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private price estimates server: %w", err)
+	}
+	privatev1.RegisterPriceEstimatesServer(registrar, privatePriceEstimatesServer)
+
+	logger.InfoContext(ctx, "Creating public price estimates server")
+	priceEstimatesServer, err := servers.NewPriceEstimatesServer().
+		SetLogger(logger).SetProvider(provider).SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).Build()
+	if err != nil {
+		return fmt.Errorf("failed to create public price estimates server: %w", err)
+	}
+	publicv1.RegisterPriceEstimatesServer(registrar, priceEstimatesServer)
 	return nil
 }
 

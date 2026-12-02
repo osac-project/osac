@@ -1,0 +1,415 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/
+
+package servers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/shopspring/decimal"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
+
+// PrivatePriceEstimatesServerBuilder builds the private estimate service.
+type PrivatePriceEstimatesServerBuilder struct {
+	logger            *slog.Logger
+	provider          *billing.Provider
+	tenancyLogic      auth.TenancyLogic
+	metricsRegisterer prometheus.Registerer
+}
+
+// PrivatePriceEstimatesServer evaluates selected catalog configurations using fresh provider data.
+type PrivatePriceEstimatesServer struct {
+	privatev1.UnimplementedPriceEstimatesServer
+	provider            *billing.Provider
+	tenancyLogic        auth.TenancyLogic
+	computeCatalogItems *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
+	clusterCatalogItems *dao.GenericDAO[*privatev1.ClusterCatalogItem]
+	assignments         *dao.GenericDAO[*privatev1.TenantBillingAssignment]
+	accounts            *dao.GenericDAO[*privatev1.BillingAccount]
+}
+
+var _ privatev1.PriceEstimatesServer = (*PrivatePriceEstimatesServer)(nil)
+
+// NewPrivatePriceEstimatesServer starts building the private estimate service.
+func NewPrivatePriceEstimatesServer() *PrivatePriceEstimatesServerBuilder {
+	return &PrivatePriceEstimatesServerBuilder{}
+}
+
+// SetLogger sets the logger. This is mandatory.
+func (b *PrivatePriceEstimatesServerBuilder) SetLogger(value *slog.Logger) *PrivatePriceEstimatesServerBuilder {
+	b.logger = value
+	return b
+}
+
+// SetProvider sets the billing provider. This is mandatory.
+func (b *PrivatePriceEstimatesServerBuilder) SetProvider(value *billing.Provider) *PrivatePriceEstimatesServerBuilder {
+	b.provider = value
+	return b
+}
+
+// SetTenancyLogic sets the tenancy logic used by project and catalog lookups. This is mandatory.
+func (b *PrivatePriceEstimatesServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *PrivatePriceEstimatesServerBuilder {
+	b.tenancyLogic = value
+	return b
+}
+
+// SetMetricsRegisterer sets the registerer used by the underlying DAOs.
+func (b *PrivatePriceEstimatesServerBuilder) SetMetricsRegisterer(value prometheus.Registerer) *PrivatePriceEstimatesServerBuilder {
+	b.metricsRegisterer = value
+	return b
+}
+
+// Build constructs the private estimate service and its tenant-scoped read dependencies.
+func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServer, error) {
+	if b.logger == nil {
+		return nil, errors.New("logger is mandatory")
+	}
+	if b.provider == nil {
+		return nil, errors.New("provider is mandatory")
+	}
+	if b.tenancyLogic == nil {
+		return nil, errors.New("tenancy logic is mandatory")
+	}
+	computeItems, err := dao.NewGenericDAO[*privatev1.ComputeInstanceCatalogItem]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
+	clusterItems, err := dao.NewGenericDAO[*privatev1.ClusterCatalogItem]().
+		SetLogger(b.logger).SetTenancyLogic(b.tenancyLogic).SetMetricsRegisterer(b.metricsRegisterer).Build()
+	if err != nil {
+		return nil, err
+	}
+	assignments, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().
+		SetLogger(b.logger).SetTableName("tenant_billing_assignments").
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).Build()
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := dao.NewGenericDAO[*privatev1.BillingAccount]().
+		SetLogger(b.logger).SetTableName("billing_accounts").
+		SetTenancyLogic(billingAccountsTenancy{}).Build()
+	if err != nil {
+		return nil, err
+	}
+	return &PrivatePriceEstimatesServer{
+		provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
+		clusterCatalogItems: clusterItems, assignments: assignments, accounts: accounts,
+	}, nil
+}
+
+type priceEstimateComponent struct {
+	request     pricing.ComponentRequest
+	description string
+}
+
+func (s *PrivatePriceEstimatesServer) Create(ctx context.Context,
+	request *privatev1.PriceEstimatesCreateRequest) (*privatev1.PriceEstimatesCreateResponse, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.ReportError(&err)
+
+	adapter, err := requireAdapter(s.provider)
+	if err != nil {
+		if status.Code(err) == codes.Unavailable {
+			return nil, billingFailure(codes.FailedPrecondition, "billing pricing is unavailable", pricing.ReasonCoverageUnavailable)
+		}
+		return nil, err
+	}
+	if request == nil || request.GetConfiguration() == nil {
+		return nil, status.Error(codes.InvalidArgument, "configuration is required")
+	}
+	tenantID := request.GetTenantId()
+	if tenantID == "" {
+		return nil, status.Error(codes.InvalidArgument, "tenant_id is required")
+	}
+	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
+		return nil, status.Error(codes.PermissionDenied, "tenant is not authorized")
+	}
+
+	configuration := request.GetConfiguration()
+	var components []priceEstimateComponent
+	switch selected := configuration.GetService().(type) {
+	case *privatev1.PriceEstimateConfiguration_ComputeInstance:
+		components, err = s.computeInstanceComponents(ctx, tenantID, configuration.GetProject(), selected.ComputeInstance)
+	case *privatev1.PriceEstimateConfiguration_Cluster:
+		components, err = s.clusterComponents(ctx, tenantID, configuration.GetProject(), selected.Cluster)
+	default:
+		return nil, billingFailure(codes.InvalidArgument, "service is not supported for estimates", "UNSUPPORTED_SERVICE")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(components) == 0 {
+		return nil, billingFailure(codes.FailedPrecondition, "configuration has no billable components", pricing.ReasonCoverageGap)
+	}
+
+	account, ineligible, err := connectedTenantBillingAccount(ctx, s.assignments, s.accounts, tenantID)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to resolve tenant billing account")
+	}
+	if ineligible != nil {
+		return nil, ineligible
+	}
+	componentRequests := make([]pricing.ComponentRequest, 0, len(components))
+	for _, component := range components {
+		componentRequests = append(componentRequests, component.request)
+	}
+	resolved, err := pricing.NewResolver(adapter).Resolve(ctx, pricing.Request{
+		Currency: account.GetStatus().GetBaseCurrency(), Components: componentRequests,
+	})
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "configuration has invalid billable values")
+	}
+	if resolved.Aggregate != pricing.AggregateCurrent {
+		return nil, priceEstimateResolutionError(resolved)
+	}
+
+	responseComponents := make([]*privatev1.PriceEstimateComponent, 0, len(resolved.Components))
+	hourlyTotal, monthlyTotal := decimal.Zero, decimal.Zero
+	for index, component := range resolved.Components {
+		hourlyTotal = hourlyTotal.Add(component.PerHour)
+		monthlyTotal = monthlyTotal.Add(component.PerMonth)
+		responseComponents = append(responseComponents, privatev1.PriceEstimateComponent_builder{
+			Service: component.Service, Description: components[index].description,
+			RateAmount: component.PerSecond.String(), RateUnit: "second",
+			HourlyAmount: component.PerHour.String(), MonthlyAmount: component.PerMonth.String(),
+		}.Build())
+	}
+	estimate := privatev1.PriceEstimate_builder{
+		CurrencyCode: resolved.Currency, Components: responseComponents,
+		HourlyAmount: hourlyTotal.String(), MonthlyAmount: monthlyTotal.String(),
+		Status: privatev1.PriceEstimateStatus_PRICE_ESTIMATE_STATUS_CURRENT,
+	}.Build()
+	return privatev1.PriceEstimatesCreateResponse_builder{Object: estimate}.Build(), nil
+}
+
+func (s *PrivatePriceEstimatesServer) ensureProjectVisible(ctx context.Context, tenantID, project string) error {
+	if project == "" {
+		return nil
+	}
+	visibility, err := s.tenancyLogic.DetermineVisibility(ctx)
+	if err != nil {
+		return status.Error(codes.Internal, "failed to verify project authorization")
+	}
+	if !visibility.IsProjectVisible(tenantID, project) {
+		return status.Error(codes.PermissionDenied, "project is not authorized")
+	}
+	return nil
+}
+
+func (s *PrivatePriceEstimatesServer) computeCatalogItem(ctx context.Context, tenantID, project string,
+	reference *privatev1.ComputeInstanceCatalogItemReference) (*privatev1.ComputeInstanceCatalogItem, error) {
+	if reference == nil || (reference.GetId() == "" && reference.GetName() == "") {
+		return nil, status.Error(codes.InvalidArgument, "compute_instance.catalog_item must specify id or name")
+	}
+	owner := privatev1.Metadata_builder{Tenant: tenantID, Project: project}.Build()
+	ref := proto.Clone(reference).(*privatev1.ComputeInstanceCatalogItemReference)
+	item, err := resolveAndCanonicalizeReference(ctx, s.computeCatalogItems, owner, ref,
+		"compute instance catalog item", codes.NotFound)
+	if err != nil {
+		return nil, visibleCatalogItemError(err)
+	}
+	if !visibleCatalogItem(item, tenantID) {
+		return nil, status.Error(codes.NotFound, "selected catalog item is not visible")
+	}
+	return item, nil
+}
+
+func (s *PrivatePriceEstimatesServer) clusterCatalogItem(ctx context.Context, tenantID, project string,
+	reference *privatev1.ClusterCatalogItemReference) (*privatev1.ClusterCatalogItem, error) {
+	if reference == nil || (reference.GetId() == "" && reference.GetName() == "") {
+		return nil, status.Error(codes.InvalidArgument, "cluster.catalog_item must specify id or name")
+	}
+	owner := privatev1.Metadata_builder{Tenant: tenantID, Project: project}.Build()
+	ref := proto.Clone(reference).(*privatev1.ClusterCatalogItemReference)
+	item, err := resolveAndCanonicalizeReference(ctx, s.clusterCatalogItems, owner, ref,
+		"cluster catalog item", codes.NotFound)
+	if err != nil {
+		return nil, visibleCatalogItemError(err)
+	}
+	if !visibleCatalogItem(item, tenantID) {
+		return nil, status.Error(codes.NotFound, "selected catalog item is not visible")
+	}
+	return item, nil
+}
+
+func visibleCatalogItem(item catalogItem, tenantID string) bool {
+	metadata := item.GetMetadata()
+	return metadata != nil && !metadata.HasDeletionTimestamp() && item.GetPublished() &&
+		(metadata.GetTenant() == tenantID || metadata.GetTenant() == auth.SharedTenant)
+}
+
+func visibleCatalogItemError(err error) error {
+	if status.Code(err) == codes.InvalidArgument {
+		message := status.Convert(err).Message()
+		if strings.Contains(message, "must belong") || strings.Contains(message, "has been deleted") {
+			return status.Error(codes.NotFound, "selected catalog item is not visible")
+		}
+	}
+	return err
+}
+
+func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Context, tenantID, project string,
+	selection *privatev1.ComputeInstancePriceEstimate) ([]priceEstimateComponent, error) {
+	if selection == nil {
+		return nil, status.Error(codes.InvalidArgument, "compute_instance is required")
+	}
+	if err := s.ensureProjectVisible(ctx, tenantID, project); err != nil {
+		return nil, err
+	}
+	item, err := s.computeCatalogItem(ctx, tenantID, project, selection.GetCatalogItem())
+	if err != nil {
+		return nil, err
+	}
+	fields := item.GetFields()
+	if fields != nil && fields.GetInstanceType() != nil && fields.GetInstanceType().HasEditable() &&
+		selection.GetInstanceType() == nil {
+		return nil, status.Error(codes.InvalidArgument, "compute_instance.instance_type must be explicit")
+	}
+	spec := &privatev1.ComputeInstanceSpec{}
+	if selection.GetInstanceType() != nil {
+		spec.SetInstanceType(proto.Clone(selection.GetInstanceType()).(*privatev1.InstanceTypeReference))
+	}
+	if len(selection.GetAdditionalDisks()) > 0 ||
+		(fields != nil && fields.GetAdditionalDisks() != nil && fields.GetAdditionalDisks().HasEditable()) {
+		spec.SetAdditionalDisks(privatev1.ComputeInstanceDiskList_builder{Items: selection.GetAdditionalDisks()}.Build())
+	}
+	if err := applyComputeInstanceCatalogItemPolicies(spec, fields); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "billable values do not match the catalog item")
+	}
+	instanceType := spec.GetInstanceType()
+	if instanceType == nil || instanceType.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "compute_instance.instance_type must be explicit")
+	}
+	components := []priceEstimateComponent{newEstimateComponent(serviceComputeInstance, dimensionInstanceType,
+		instanceType.GetName(), map[string]string{dimensionInstanceType: instanceType.GetName()})}
+	for index, disk := range spec.GetAdditionalDisks().GetItems() {
+		if disk == nil || !disk.HasSizeGib() || disk.GetSizeGib() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "compute_instance.additional_disks[%d].size_gib is required", index)
+		}
+		values := map[string]string{dimensionAdditionalDiskSize: strconv.Itoa(int(disk.GetSizeGib()))}
+		if tier := disk.GetStorageTier(); tier != nil && tier.GetName() != "" {
+			values[dimensionAdditionalStorageTier] = tier.GetName()
+		}
+		components = append(components, newEstimateComponent(serviceComputeInstance, dimensionAdditionalDiskSize,
+			fmt.Sprintf("additional disk %d GiB", disk.GetSizeGib()), values))
+		if tier := values[dimensionAdditionalStorageTier]; tier != "" {
+			components = append(components, newEstimateComponent(serviceComputeInstance, dimensionAdditionalStorageTier,
+				"additional disk storage tier "+tier, values))
+		}
+	}
+	return components, nil
+}
+
+func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, tenantID, project string,
+	selection *privatev1.ClusterPriceEstimate) ([]priceEstimateComponent, error) {
+	if selection == nil {
+		return nil, status.Error(codes.InvalidArgument, "cluster is required")
+	}
+	if err := s.ensureProjectVisible(ctx, tenantID, project); err != nil {
+		return nil, err
+	}
+	item, err := s.clusterCatalogItem(ctx, tenantID, project, selection.GetCatalogItem())
+	if err != nil {
+		return nil, err
+	}
+	fields := item.GetFields()
+	if fields != nil && fields.GetNodeSets() != nil && fields.GetNodeSets().HasEditable() && len(selection.GetNodeSets()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "cluster.node_sets must be explicit")
+	}
+	spec := &privatev1.ClusterSpec{}
+	if len(selection.GetNodeSets()) > 0 {
+		nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(selection.GetNodeSets()))
+		for name, nodeSet := range selection.GetNodeSets() {
+			if nodeSet == nil {
+				return nil, status.Error(codes.InvalidArgument, "cluster node set is required")
+			}
+			nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+		}
+		spec.SetNodeSets(nodeSets)
+	}
+	if err := applyClusterCatalogItemPolicies(spec, fields); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "billable values do not match the catalog item")
+	}
+	keys := slices.Sorted(maps.Keys(spec.GetNodeSets()))
+	if len(keys) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "cluster.node_sets must be explicit")
+	}
+	components := make([]priceEstimateComponent, 0, len(keys)*2)
+	for _, name := range keys {
+		nodeSet := spec.GetNodeSets()[name]
+		if nodeSet == nil || !nodeSet.HasSize() || nodeSet.GetSize() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "cluster.node_sets[%q].size is required", name)
+		}
+		typeName, typeDimension := "", ""
+		if worker := nodeSet.GetBareMetal(); worker != nil {
+			typeName, typeDimension = worker.GetInstanceType().GetName(), dimensionBaremetalInstanceType
+		} else if worker := nodeSet.GetVirtualMachine(); worker != nil {
+			typeName, typeDimension = worker.GetInstanceType().GetName(), dimensionInstanceType
+		}
+		if typeName == "" {
+			return nil, status.Errorf(codes.InvalidArgument, "cluster.node_sets[%q] requires an explicit worker type", name)
+		}
+		count := strconv.Itoa(int(nodeSet.GetSize()))
+		values := map[string]string{dimensionNodeCount: count, typeDimension: typeName}
+		components = append(components,
+			newEstimateComponent(serviceCluster, dimensionNodeCount, fmt.Sprintf("%s (%s nodes)", name, count), values),
+			newEstimateComponent(serviceCluster, typeDimension, fmt.Sprintf("%s (%s)", name, typeName), values),
+		)
+	}
+	return components, nil
+}
+
+func newEstimateComponent(service, dimension, description string, values map[string]string) priceEstimateComponent {
+	return priceEstimateComponent{
+		request:     pricing.ComponentRequest{Service: service, Dimension: dimension, Values: values},
+		description: description,
+	}
+}
+
+func priceEstimateResolutionError(result pricing.Result) error {
+	for _, component := range result.Components {
+		if component.State != pricing.StateUnavailable && component.State != pricing.StateAmbiguous {
+			continue
+		}
+		reason := pricing.ReasonCoverageUnavailable
+		switch component.Reason {
+		case pricing.ReasonCurrencyMismatch, pricing.ReasonCurrencyUnresolved, pricing.ReasonRateShapeUnsupported,
+			pricing.ReasonRateAmbiguous:
+			reason = component.Reason
+		}
+		return billingFailure(codes.FailedPrecondition, "one or more required rates are unavailable", reason)
+	}
+	return billingFailure(codes.FailedPrecondition, "one or more required rates are missing", pricing.ReasonCoverageGap)
+}

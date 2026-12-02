@@ -15,6 +15,8 @@ package billing_test
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -98,6 +100,11 @@ func (f *fakeAdapter) FindServiceByName(_ context.Context, name string) (billing
 // ListPriceableAttributes implements billing.Adapter.
 func (f *fakeAdapter) ListPriceableAttributes(context.Context, billing.ServiceRef) ([]billing.PriceableAttribute, error) {
 	return []billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}, nil
+}
+
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (f *fakeAdapter) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) ([]string, error) {
+	return slices.Sorted(maps.Keys(f.rates[svc.ID()])), nil
 }
 
 // GetServiceRateCard implements billing.Adapter.

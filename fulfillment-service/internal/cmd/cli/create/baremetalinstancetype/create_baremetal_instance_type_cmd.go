@@ -346,7 +346,7 @@ To create a bare metal instance type:
   --network-port data-0:fabric:Ethernet:100Gbps \
   --network-port mgmt-0:management:Ethernet:1Gbps \
   --capability tpm-version=2.0 \
-  --uefi-secure-boot-supported true \
+  --uefi-secure-boot-supported=true \
   --host-label rack=r1 \
   --host-label zone=us-west-1a
 {{ bt 3 }}
@@ -405,7 +405,7 @@ Example: {{ bt }}--network-port data-0:fabric:Ethernet:100Gbps --network-port mg
 
 const capabilityFlagHelp = `
 _CAPABILITY_ - Capability key-value pair in format {{ bt }}key=value{{ bt }}. Can be specified multiple times.
-Example: {{ bt }}--capability secure-boot=enabled --capability tpm-version=2.0{{ bt }}
+Example: {{ bt }}--capability tpm-version=2.0 --capability sr-iov=enabled{{ bt }}
 `
 
 const hostLabelFlagHelp = `
@@ -414,7 +414,7 @@ Example: {{ bt }}--host-label rack=r1 --host-label zone=us-west-1a{{ bt }}
 `
 
 const uefiSecureBootSupportedFlagHelp = `
-_SECURE BOOT_ - Whether the hardware supports UEFI Secure Boot. Optional. Omitting it creates no
+_[BOOLEAN]_ - Whether the hardware supports UEFI Secure Boot. Optional. Omitting it creates no
 declaration, which is interpreted as unsupported.
 `
 

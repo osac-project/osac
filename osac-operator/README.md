@@ -144,14 +144,27 @@ configure a separate `vast/nfs` route for NFS volumes when its NFS controller
 Service is deployed:
 
 ```text
-OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller:50051,vast/nfs=nfs-csi-controller.example.svc:50051
+OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller:50051,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051
 ```
 
 The Volume status selects provider `vast`; the provisioner then selects the
 protocol-specific endpoint. The Helm value is `vendorControllers`, with keys
-`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. The current
-`csi-backends` chart creates only the block-mode VAST controller. The separate
-NFS-mode deployment and Service are a prerequisite tracked in OSAC-4262.
+`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. Enable the
+separate NFS controller in the `csi-backends` chart before configuring its route.
+
+The operator requires verified TLS for `vast/nfs`. Use the DNS name in the
+Service certificate. On OpenShift, the operator chart requests a public service
+CA bundle in its namespace when `vast/nfs` is configured. For a separately
+issued certificate, provide a ConfigMap in the operator namespace containing
+the issuing CA PEM, then set `vendorCSI.tls.caBundle.configMap` and
+`vendorCSI.tls.caBundle.key` to its name and data key.
+
+Deployments outside the operator Helm chart must mount the issuing CA and set
+`OSAC_VENDOR_CSI_CA_FILE` to its file path. Mount the containing directory so the
+operator can read the current bundle on every NFS operation. If NFS create or
+delete waits for trust, check the mounted CA file and make sure the Service
+certificate matches the configured route. The operator retries once trust is
+available.
 
 ### Namespaces
 

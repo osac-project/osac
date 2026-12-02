@@ -786,6 +786,36 @@
           },
           "additionalProperties": false
         },
+        "vendorCSI": {
+          "type": "object",
+          "description": "Trust settings for the hub VAST NFS CSI service",
+          "properties": {
+            "tls": {
+              "type": "object",
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "CA ConfigMap in the operator namespace. Leave empty to request OpenShift service CA injection.",
+                      "default": ""
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "PEM data key in a supplied CA ConfigMap.",
+                      "minLength": 1,
+                      "default": "service-ca.crt"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"

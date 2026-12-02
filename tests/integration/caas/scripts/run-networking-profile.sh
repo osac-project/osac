@@ -9,6 +9,8 @@ manifest="$module_dir/networking-profiles.json"
 default_kind_config="$repo_root/osac-installer/kind-config-dev-caas.yaml"
 kind_config_helper="$module_dir/scripts/kind_config_with_extra_mount.py"
 profile="${1:-}"
+# The installer registers the CaaS Hub in the OSAC release namespace.
+hub_namespace="${NS:-osac}"
 password_file=""
 agentless_workspace=""
 agentless_kind_config=""
@@ -22,6 +24,9 @@ fail() {
 }
 
 cleanup_agentless_fixture() {
+	if [[ -n "$agentless_seed_file" ]]; then
+		rm -f -- "$agentless_seed_file"
+	fi
 	if [[ -n "$agentless_workspace" && -d "$agentless_workspace" ]]; then
 		if ! python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
 			--cleanup-workspace "$agentless_workspace"; then
@@ -34,9 +39,6 @@ cleanup_agentless_fixture() {
 	fi
 	if [[ -n "$agentless_env_dir" ]]; then
 		rm -rf -- "$agentless_env_dir"
-	fi
-	if [[ -n "$agentless_seed_file" ]]; then
-		rm -f -- "$agentless_seed_file"
 	fi
 }
 
@@ -69,7 +71,7 @@ prepare_agentless_fixture_env() {
 	local -n _make_args=$2
 
 	[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
-		fail "profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
+		fail "AgentlessNet fixture helper is missing from this checkout"
 	[[ -f "$kind_config_helper" ]] || fail "Kind config helper is missing: $kind_config_helper"
 
 	host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
@@ -88,7 +90,7 @@ prepare_agentless_fixture_env() {
 	)"
 	agentless_workspace="$(jq -er '.workspace' <<<"$prepared")"
 	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
-	agentless_seed_file="$(mktemp "${TMPDIR:-/tmp}/osac-7925-agentless-seed.XXXXXX.json")"
+	agentless_seed_file="$agentless_workspace/seed-switch.json"
 	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
 
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.
@@ -100,18 +102,36 @@ prepare_agentless_fixture_env() {
 		printf '%s' "$value" >"$file_path"
 		chmod 600 "$file_path"
 	done < <(
-		jq -r '.job_environment | keys[]' <<<"$prepared" | grep -E '^(AGENTLESS_NET_|OSAC_AGENTLESS_|ANSIBLE_SSH_EXECUTABLE|PYTHONPATH)$'
+		jq -r '.job_environment | keys[]' <<<"$prepared" | grep -Fx \
+			-e AGENTLESS_NET_VN_INVENTORY \
+			-e AGENTLESS_NET_STATE_FILE \
+			-e AGENTLESS_NET_SSH_PRIVATE_KEY \
+			-e ANSIBLE_SSH_EXECUTABLE \
+			-e OSAC_AGENTLESS_SWITCH_STATE_FILE \
+			-e OSAC_AGENTLESS_SWITCH_FAIL_MARKER \
+			-e OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE \
+			-e OSAC_AGENTLESS_DHCP_LEASE_FILE \
+			-e PYTHONPATH
 	)
+	for key in \
+		AGENTLESS_NET_VN_INVENTORY \
+		AGENTLESS_NET_STATE_FILE \
+		ANSIBLE_SSH_EXECUTABLE \
+		OSAC_AGENTLESS_SWITCH_STATE_FILE \
+		OSAC_AGENTLESS_SWITCH_FAIL_MARKER \
+		OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE \
+		OSAC_AGENTLESS_DHCP_LEASE_FILE \
+		PYTHONPATH; do
+		[[ -s "$agentless_env_dir/$key" ]] || fail "AgentlessNet fixture did not provide required worker setting $key"
+	done
 
 	_make_args+=(
 		"KIND_CONFIG=$agentless_kind_config"
 		"AGENTLESS_ENV_DIR=$agentless_env_dir"
 		"AGENTLESS_FIXTURE_NODE_PATH=$node_path"
 		"AGENTLESS_FAKE_WORKSPACE=$agentless_workspace"
-		"AGENTLESS_FAKE_SWITCH_SEED=$agentless_seed_file"
 	)
 	export AGENTLESS_FAKE_WORKSPACE="$agentless_workspace"
-	export AGENTLESS_FAKE_SWITCH_SEED="$agentless_seed_file"
 }
 
 if [[ "$profile" == "__run-deployed" ]]; then
@@ -121,26 +141,27 @@ fi
 
 [[ -n "$profile" ]] || fail "usage: make -C tests/integration/caas profile PROFILE=<name>"
 command -v jq >/dev/null || fail "jq is required to read the checked-in profile matrix"
-command -v kind >/dev/null || fail "kind is required to create an isolated profile cluster"
 [[ -f "$manifest" ]] || fail "profile matrix is missing: $manifest"
-[[ -f "$default_kind_config" ]] || fail "default Kind config is missing: $default_kind_config"
 
 profile_json="$(jq -ce --arg name "$profile" '.profiles[] | select(.name == $name)' "$manifest")" ||
 	fail "unknown profile '$profile'; see $manifest"
+
+unqualified_profiles="$(jq -r '[.profiles[] | select(.status == "unqualified") | .name] | join(", ")' "$manifest")"
+[[ -z "$unqualified_profiles" ]] || fail "profile matrix has unqualified rows: $unqualified_profiles"
 
 status="$(jq -r '.status' <<<"$profile_json")"
 case "$status" in
 	runnable) ;;
 	runnable-after-6194)
 		[[ -f "$repo_root/osac-aap/tests/integration/fixtures/netris/kind_fixture.py" ]] ||
-			fail "$profile requires the unmerged OSAC-6194 Netris fixture (PR #2612)"
-		;;
-	runnable-after-6195)
-		[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
-			fail "$profile requires the unmerged OSAC-6195 AgentlessNet AWX fixture (PR #2611)"
+			fail "$profile requires the OSAC-6194 Netris fixture from PR #2612"
 		;;
 	contract-rejected)
-		fail "$profile is expected to be rejected by the documented manager contract; it is not a runnable profile"
+		rejection_boundary="$(jq -r '.expectedRejection.boundary // empty' <<<"$profile_json")"
+		case "$rejection_boundary" in
+			installer-render | network-class) ;;
+			*) fail "$profile has no supported rejection boundary in $manifest" ;;
+		esac
 		;;
 	unqualified)
 		fail "$profile has no support/rejection evidence and must not be run as a supported profile"
@@ -157,6 +178,32 @@ services="$(jq -r '.services | join(",")' <<<"$profile_json")"
 fabric_manager="$(jq -r '.fabricManager' <<<"$profile_json")"
 k8s_manager="$(jq -r '.k8sManager' <<<"$profile_json")"
 fixture="$(jq -r '.fixture' <<<"$profile_json")"
+rejection_boundary="$(jq -r '.expectedRejection.boundary // empty' <<<"$profile_json")"
+rejection_message="$(jq -r '.expectedRejection.messageContains // empty' <<<"$profile_json")"
+
+profile_make_args=(
+	"NS=$hub_namespace"
+	"NETWORK_PROFILE_VALUES=$overlay_path"
+	"NETWORK_PROFILE_NAME=$profile"
+	"NETWORK_PROFILE_SERVICES=$services"
+	"EXPECTED_FABRIC_MANAGER=$fabric_manager"
+	"EXPECTED_K8S_MANAGER=$k8s_manager"
+	"NETWORKING_ENABLED=$networking_enabled"
+)
+
+if [[ "$status" == "contract-rejected" && "$rejection_boundary" == "installer-render" ]]; then
+	[[ -n "$rejection_message" ]] || fail "$profile has no expected installer rejection message"
+	if output="$(make -C "$module_dir" _profile-render "${profile_make_args[@]}" 2>&1)"; then
+		fail "$profile unexpectedly passed installer rendering"
+	fi
+	grep -Fq -- "$rejection_message" <<<"$output" ||
+		fail "$profile was rejected, but not with the expected installer validation"
+	printf 'Verified installer rejection for %s: %s\n' "$profile" "$rejection_message"
+	exit 0
+fi
+
+command -v kind >/dev/null || fail "kind is required to create an isolated profile cluster"
+[[ -f "$default_kind_config" ]] || fail "default Kind config is missing: $default_kind_config"
 
 profile_key="${profile//[^a-z0-9]/-}"
 run_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex[:8])')"
@@ -195,12 +242,7 @@ trap 'exit 143' TERM
 make_args=(
 	"KIND_CLUSTER_NAME=$cluster_name"
 	"KUBECONFIG=$KUBECONFIG"
-	"NETWORK_PROFILE_VALUES=$overlay_path"
-	"NETWORK_PROFILE_NAME=$profile"
-	"NETWORK_PROFILE_SERVICES=$services"
-	"EXPECTED_FABRIC_MANAGER=$fabric_manager"
-	"EXPECTED_K8S_MANAGER=$k8s_manager"
-	"NETWORKING_ENABLED=$networking_enabled"
+	"${profile_make_args[@]}"
 )
 
 printf 'Running networking profile %s in fresh Kind cluster %s\n' "$profile" "$cluster_name"
@@ -214,10 +256,30 @@ fi
 make -C "$module_dir" _prepare-platform _ee-image-build "${make_args[@]}"
 make -C "$module_dir" _ee-image-load "${make_args[@]}"
 
+if [[ "$status" == "contract-rejected" && "$rejection_boundary" == "network-class" ]]; then
+	[[ -n "$rejection_message" ]] || fail "$profile has no expected NetworkClass rejection message"
+	make -C "$module_dir" _deploy "${make_args[@]}"
+	deadline=$((SECONDS + 180))
+	while (( SECONDS < deadline )); do
+		if network_classes="$(kubectl --namespace "$hub_namespace" --request-timeout=20s \
+			get networkclasses.osac.openshift.io -o json 2>/dev/null)" &&
+			jq -e --arg expected "$rejection_message" '
+				any(.items[]?; any(.status.conditions[]?;
+					.type == "Ready" and .status == "False" and .reason == "Failed" and
+					(.message | contains($expected))))
+			' <<<"$network_classes" >/dev/null; then
+			printf 'Verified NetworkClass rejection for %s: %s\n' "$profile" "$rejection_message"
+			exit 0
+		fi
+		sleep 2
+	done
+	fail "$profile did not produce the expected NetworkClass rejection"
+fi
+
 if [[ "$fixture" == "netris" || "$fixture" == "netris-and-ovn" ]]; then
 	python3 "$repo_root/osac-aap/tests/integration/fixtures/netris/kind_fixture.py" run \
 		--kubeconfig "$KUBECONFIG" \
-		--namespace osac \
+		--namespace "$hub_namespace" \
 		--image localhost/osac-aap:it \
 		--pull-policy Never \
 		-- bash "$script_path" __run-deployed "${make_args[@]}"

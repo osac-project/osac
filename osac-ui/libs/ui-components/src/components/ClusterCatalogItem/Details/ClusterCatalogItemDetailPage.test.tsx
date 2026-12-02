@@ -114,8 +114,15 @@ describe('ClusterCatalogItemDetailPage', () => {
       },
     );
 
-    const term = (await screen.findByText('Cluster version')).closest('dt');
-    expect(term).toHaveTextContent('Editable');
+    const versionHeading = await screen.findByRole('heading', { name: 'Cluster version' });
+    const operatorHeading = screen.getByRole('heading', { name: 'Add-on operators' });
+    const versionRow = versionHeading.closest('.pf-v6-l-split');
+    const operatorRow = operatorHeading.closest('.pf-v6-l-split');
+
+    expect(versionHeading.className).toBe(operatorHeading.className);
+    expect(versionRow?.className).toBe(operatorRow?.className);
+    expect(versionRow?.lastElementChild).toHaveTextContent('Editable');
+    expect(operatorRow?.lastElementChild).toHaveTextContent('Editable');
   });
 
   it('retains stored operator names during a metadata error and retries the read', async () => {

@@ -5,8 +5,6 @@ import {
   DescriptionListTerm,
   Flex,
   FlexItem,
-  Split,
-  SplitItem,
 } from '@patternfly/react-core';
 
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -20,15 +18,9 @@ interface CatalogConfigurationRowProps {
   label: string;
   value: ReactNode;
   policy: FieldPolicyLike;
-  policyLabelInTerm?: boolean;
 }
 
-export const CatalogConfigurationRow = ({
-  label,
-  value,
-  policy,
-  policyLabelInTerm = false,
-}: CatalogConfigurationRowProps) => {
+export const CatalogConfigurationRow = ({ label, value, policy }: CatalogConfigurationRowProps) => {
   const { t } = useTranslation();
   const behavior = catalogFieldPolicyBehavior(policy);
 
@@ -38,29 +30,14 @@ export const CatalogConfigurationRow = ({
 
   return (
     <DescriptionListGroup>
-      <DescriptionListTerm>
-        {policyLabelInTerm ? (
-          <Split hasGutter>
-            <SplitItem isFilled>{label}</SplitItem>
-            <SplitItem>
-              <CatalogFieldEditabilityLabel behavior={behavior} />
-            </SplitItem>
-          </Split>
-        ) : (
-          label
-        )}
-      </DescriptionListTerm>
+      <DescriptionListTerm>{label}</DescriptionListTerm>
       <DescriptionListDescription>
-        {policyLabelInTerm ? (
-          (value ?? t('Not set'))
-        ) : (
-          <Flex flexWrap={{ default: 'nowrap' }} gap={{ default: 'gapXs' }}>
-            <FlexItem>{value ?? t('Not set')}</FlexItem>
-            <FlexItem>
-              <CatalogFieldEditabilityLabel behavior={behavior} />
-            </FlexItem>
-          </Flex>
-        )}
+        <Flex flexWrap={{ default: 'nowrap' }} gap={{ default: 'gapXs' }}>
+          <FlexItem>{value ?? t('Not set')}</FlexItem>
+          <FlexItem>
+            <CatalogFieldEditabilityLabel behavior={behavior} />
+          </FlexItem>
+        </Flex>
       </DescriptionListDescription>
     </DescriptionListGroup>
   );

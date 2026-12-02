@@ -126,10 +126,10 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   1,
-					FabricInterface: "data-0",
+					NumberOfNodes: 1,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -329,24 +329,32 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 		Expect(fc.CreateCalls()).To(HaveLen(creates), "no BMI is created while the stale worker waits for its retry")
 	})
 
-	It("ignores ClusterOrders without a bare-metal node set", func() {
+	DescribeTable("ignores ClusterOrders without a bare-metal node set", func(name string, requests []osacv1alpha1.NodeRequest) {
 		co := &osacv1alpha1.ClusterOrder{
-			ObjectMeta: metav1.ObjectMeta{Name: "bmw-none", Namespace: testNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID:   "test",
-				NodeRequests: nil,
+				NodeRequests: requests,
 			},
 		}
 		create(co)
 
-		res, err := runReconcile("bmw-none")
+		res, err := runReconcile(name)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res).To(Equal(reconcile.Result{}))
 
-		ie := newInfraEnv("bmw-none-infraenv")
+		Expect(getClusterOrder(name).Finalizers).To(BeEmpty())
+		Expect(fc.CreateCalls()).To(BeEmpty())
+		ie := newInfraEnv(name + "-infraenv")
 		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(ie), ie)
-		Expect(err).To(HaveOccurred(), "no InfraEnv should be created for a non-bare-metal ClusterOrder")
-	})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	},
+		Entry("no node sets", "bmw-none", nil),
+		Entry("VM node set", "bmw-vm", []osacv1alpha1.NodeRequest{{
+			NodeSet: "workers", NumberOfNodes: 3,
+			VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
+		}}),
+	)
 
 	It("skips a ClusterOrder annotated management-state=unmanaged", func() {
 		co := newBareMetalClusterOrder("bmw-unmanaged")
@@ -603,10 +611,10 @@ var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalw
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   1,
-					FabricInterface: "data-0",
+					NumberOfNodes: 1,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -863,10 +871,10 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   numWorkers,
-					FabricInterface: "data-0",
+					NumberOfNodes: numWorkers,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -1255,8 +1263,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		co := newBareMetalClusterOrder("bmw-reference-membership", 1)
 		co.Spec.NodeRequests[0].NodeSet = "compute"
 		co.Spec.NodeRequests = append(co.Spec.NodeRequests, osacv1alpha1.NodeRequest{NodeSet: "batch",
-			NumberOfNodes: 1, FabricInterface: "data-0",
-			BareMetal: &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard"},
+			NumberOfNodes: 1,
+			BareMetal:     &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard", FabricInterface: "data-0"},
 		})
 		create(co)
 		makeInfraEnvReady(co.Name)
@@ -1351,7 +1359,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 	It("does not create a BMI when the stored fabric interface is missing", func() {
 		preloadDiskImageChain()
 		co := newBareMetalClusterOrder("bmw-missing-fabric-interface", 1)
-		co.Spec.NodeRequests[0].FabricInterface = ""
+		co.Spec.NodeRequests[0].BareMetal.FabricInterface = ""
 		create(co)
 		_, err := runReconcile("bmw-missing-fabric-interface")
 		Expect(err).ToNot(HaveOccurred())
@@ -1379,14 +1387,12 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{
 					{NodeSet: "bm-standard",
-						NumberOfNodes:   1,
-						FabricInterface: "data-0",
-						BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard"},
+						NumberOfNodes: 1,
+						BareMetal:     &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard", FabricInterface: "data-0"},
 					},
 					{NodeSet: "bm-gpu",
-						NumberOfNodes:   1,
-						FabricInterface: "gpu-data-0",
-						BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-gpu"},
+						NumberOfNodes: 1,
+						BareMetal:     &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-gpu", FabricInterface: "gpu-data-0"},
 					},
 				},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -1506,10 +1512,10 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   numWorkers,
-					FabricInterface: "data-0",
+					NumberOfNodes: numWorkers,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -2199,10 +2205,10 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   1,
-					FabricInterface: "data-0",
+					NumberOfNodes: 1,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -2489,10 +2495,10 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   numWorkers,
-					FabricInterface: "data-0",
+					NumberOfNodes: numWorkers,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -2799,10 +2805,10 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   1,
-					FabricInterface: "data-0",
+					NumberOfNodes: 1,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -3095,10 +3101,10 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   numWorkers,
-					FabricInterface: "data-0",
+					NumberOfNodes: numWorkers,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
@@ -3525,10 +3531,10 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   numWorkers,
-					FabricInterface: "data-0",
+					NumberOfNodes: numWorkers,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{

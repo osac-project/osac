@@ -223,6 +223,15 @@ class Cleaner:
             raise ConfigError([f"object {record_id} needs an apiId to be created"])
         if delete is not None and not callable(delete):
             raise ConfigError([f"object {record_id} has an invalid delete"])
+        if existing.state is not ObjectState.PENDING:
+            raise ConfigError([f"object journal entry {record_id} is already {existing.state.value}"])
+        # Keep the cleanup capability and known address even if the journal write
+        # below fails.
+        cached = {record.record_id: record for record in self._records}
+        cached[record_id] = replace(existing, state=ObjectState.CREATED, api_id=new_api_id)
+        self._records = list(cached.values())
+        if delete is not None:
+            self._deletes[record_id] = delete
 
         def mutate(records: list[ObjectRecord]) -> None:
             index = self._index(records, record_id)
@@ -240,8 +249,6 @@ class Cleaner:
             records[index] = replace(current, state=ObjectState.CREATED, api_id=new_api_id)
 
         self._mutate(mutate)
-        if delete is not None:
-            self._deletes[record_id] = delete
 
     def rejected(self, record_id: str) -> None:
         def mutate(records: list[ObjectRecord]) -> None:
@@ -260,7 +267,7 @@ class Cleaner:
     def run(self, *, keep: bool = False) -> tuple[ObjectRecord, ...]:
         if self._leftovers is not None:
             return self._leftovers
-        for record in reversed(self.records()):
+        for record in reversed(self._records_for_cleanup()):
             if record.state not in {ObjectState.PENDING, ObjectState.CREATED}:
                 continue
             delete = self._deletes.get(record.record_id)
@@ -278,8 +285,22 @@ class Cleaner:
             else:
                 self._log(f"cleaner: deleted {record.object}/{record.api_id}")
                 self._record_state(record, ObjectState.DELETED)
-        self._leftovers = tuple(record for record in self.records() if record.state in _LEFTOVER_STATES)
+        self._leftovers = tuple(record for record in self._records_for_cleanup() if record.state in _LEFTOVER_STATES)
         return self._leftovers
+
+    def _records_for_cleanup(self) -> tuple[ObjectRecord, ...]:
+        try:
+            records = self.records()
+        except ConfigError as exc:
+            self._log(f"cleaner: could not read journal, using local records: {exc}")
+            return tuple(self._records)
+        local = {record.record_id: record for record in self._records}
+        return tuple(
+            local[record.record_id]
+            if record.record_id in local and local[record.record_id].api_id and not record.api_id
+            else record
+            for record in records
+        )
 
     def _find(self, record_id: str) -> ObjectRecord:
         records = self._read()
@@ -303,17 +324,18 @@ class Cleaner:
 
     def _record_state(self, record: ObjectRecord, state: ObjectState) -> None:
         try:
-            self._set_state(record.record_id, state)
+            self._set_state(record.record_id, state, record.api_id)
         except ConfigError as exc:
             self._log(f"cleaner: could not record {state.value} for {record.object}/{record.api_id}: {exc}")
 
-    def _set_state(self, record_id: str, state: ObjectState) -> None:
+    def _set_state(self, record_id: str, state: ObjectState, api_id: str) -> None:
         def mutate(records: list[ObjectRecord]) -> None:
             index = self._index(records, record_id)
-            records[index] = replace(records[index], state=state)
+            records[index] = replace(records[index], state=state, api_id=api_id or records[index].api_id)
 
         self._mutate(mutate)
 
     def _log(self, text: str) -> None:
         if self._output is not None:
-            self._output.line(text)
+            with contextlib.suppress(OSError):
+                self._output.line(text)

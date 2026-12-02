@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import signal
 from collections.abc import Callable
 from pathlib import Path
 
@@ -227,6 +229,28 @@ def test_first_interrupt_cleans_up_and_writes_a_report(tmp_path: Path, monkeypat
     )
 
     code = _run(tmp_path, tree, monkeypatch)
+
+    assert code == 130
+    assert deleted == ["tenant-1"]
+    assert (tmp_path / "conformance-report.yaml").exists()
+
+
+def test_first_interrupt_during_diagnostics_still_cleans_up_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deleted: list[str] = []
+    identity = _identity()
+    outcome = TestOutcome(identity, Result.PASS, 0.1, "", tmp_path)
+    tree = _FakeTree((outcome,), register=lambda context: _api(context, delete=lambda: deleted.append("tenant-1")))
+
+    class InterruptingDiagnostics:
+        def collect(self, _context: object, _tenant: str | None) -> Path:
+            os.kill(os.getpid(), signal.SIGINT)
+            return Path()
+
+    monkeypatch.setattr(cli, "DiagnosticsCollector", InterruptingDiagnostics)
+
+    code = cli.main(["run"], runtime=_runtime(tmp_path, tree))
 
     assert code == 130
     assert deleted == ["tenant-1"]

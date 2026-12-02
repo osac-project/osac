@@ -264,37 +264,41 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
     outcomes: tuple[TestOutcome, ...] = ()
     error: Exception | None = None
     try:
-        outcomes = runtime.tree.run(plan, context, keep=keep, interrupt=gate)
-    except Interrupted as exc:
-        outcomes = exc.outcomes
-        interrupted = True
+        try:
+            outcomes = runtime.tree.run(plan, context, keep=keep, interrupt=gate)
+        except Interrupted as exc:
+            outcomes = exc.outcomes
+            interrupted = True
+        except KeyboardInterrupt:
+            return 130
+        except Exception as exc:
+            error = exc
+
+        with gate.absorb_first():
+            if error is None:
+                try:
+                    DiagnosticsCollector().collect(context, context.tenant)
+                except Exception as exc:
+                    runtime.output.line(f"diagnostics: collection failed: {exc}")
+            leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
+            if error is not None:
+                raise error
+            profiles = _derive_profiles(plan, outcomes, runtime.catalog)
+            report = evaluate(
+                plan,
+                outcomes,
+                profiles,
+                leftovers,
+                osac_release=runtime.config.osac_release,
+                suite_image_digest=runtime.suite_image_digest,
+            )
+            write_report(report, runtime.results, runtime.redactor)
+            write_junit(report, runtime.results, runtime.redactor)
     except KeyboardInterrupt:
         return 130
-    except Exception as exc:
-        error = exc
     finally:
         gate.restore()
     interrupted = interrupted or gate.first
-
-    if error is None:
-        try:
-            DiagnosticsCollector().collect(context, context.tenant)
-        except Exception as exc:
-            runtime.output.line(f"diagnostics: collection failed: {exc}")
-    leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
-    if error is not None:
-        raise error
-    profiles = _derive_profiles(plan, outcomes, runtime.catalog)
-    report = evaluate(
-        plan,
-        outcomes,
-        profiles,
-        leftovers,
-        osac_release=runtime.config.osac_release,
-        suite_image_digest=runtime.suite_image_digest,
-    )
-    write_report(report, runtime.results, runtime.redactor)
-    write_junit(report, runtime.results, runtime.redactor)
     runtime.output.line(f"result: {report.result.value}, exit {exit_code(report, focused=not plan.complete)}")
     if interrupted:
         return 130

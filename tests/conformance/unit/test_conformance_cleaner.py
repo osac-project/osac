@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import tests.conformance.cleaner as cleaner_module
 from tests.conformance.cleaner import Cleaner, Delete, load_records
 from tests.conformance.errors import ConfigError
 from tests.conformance.model import CreationPath, ObjectState
@@ -126,6 +127,57 @@ def test_concurrent_cleaners_merge_all_records(tmp_path: Path) -> None:
     records = load_records(tmp_path / "object-journal.yaml")
     assert len(records) == 40
     assert len({record.record_id for record in records}) == 40
+
+
+def test_created_write_failure_keeps_the_cleanup_capability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cleaner = Cleaner(tmp_path, _RUN_ID)
+    record_id = cleaner.record(creation_path=CreationPath.API, object="Tenant", name=_NAME)
+    original = cleaner_module._write
+    calls = {"count": 0}
+
+    def fail_once(*args: object, **kwargs: object) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ConfigError(["disk full"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr("tests.conformance.cleaner._write", fail_once)
+    deleted: list[str] = []
+    with pytest.raises(ConfigError):
+        cleaner.created(record_id, "tenant-1", delete=lambda: deleted.append("tenant-1"))
+
+    assert cleaner.run() == ()
+    assert deleted == ["tenant-1"]
+    [record] = cleaner.records()
+    assert record.state is ObjectState.DELETED
+    assert record.api_id == "tenant-1"
+
+
+def test_cleanup_uses_local_records_when_journal_is_unreadable(tmp_path: Path) -> None:
+    deleted: list[str] = []
+    cleaner = Cleaner(tmp_path, _RUN_ID)
+    _api(cleaner, api_id="tenant-1", delete=lambda: deleted.append("tenant-1"))
+    _job(cleaner, api_id="api-1", delete=lambda: deleted.append("api-1"))
+    (tmp_path / "object-journal.yaml").write_text("not: [valid")
+
+    leftovers = cleaner.run()
+
+    assert deleted == ["api-1", "tenant-1"]
+    assert len(leftovers) == 2
+
+
+def test_logging_failure_does_not_stop_cleanup(tmp_path: Path) -> None:
+    class FailingOutput:
+        def line(self, _text: str) -> None:
+            raise OSError("results filesystem is full")
+
+    deleted: list[str] = []
+    cleaner = Cleaner(tmp_path, _RUN_ID, FailingOutput())  # type: ignore[arg-type]
+    _api(cleaner, api_id="tenant-1", delete=lambda: deleted.append("tenant-1"))
+    _job(cleaner, api_id="api-1", delete=lambda: deleted.append("api-1"))
+
+    assert cleaner.run() == ()
+    assert deleted == ["api-1", "tenant-1"]
 
 
 def test_failed_transition_write_leaves_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

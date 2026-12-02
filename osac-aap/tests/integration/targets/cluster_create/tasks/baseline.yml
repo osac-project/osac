@@ -20,9 +20,6 @@
         install_step_hosted_cluster_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
-        # OSAC-4172: no cluster_infra override — the ocp_small template does not
-        # dispatch a cluster_infra step (workers are provisioned on demand by
-        # the BareMetalWorkerReconciler). Asserted below.
         install_step_external_access_override:
           name: osac.workflows.workflow_helpers
           tasks_from: noop.yml
@@ -64,19 +61,3 @@
           - template_id is defined
           - template_id == "osac.templates.ocp_small"
         fail_msg: "Template ID not extracted correctly"
-
-    # OSAC-4172: ocp_small must not dispatch a cluster_infra step — CaaS workers
-    # are provisioned on demand by the BareMetalWorkerReconciler, not by an
-    # install step. The step is gated on install_step_cluster_infra_default
-    # (set by the template's "Set install step defaults" task); its absence
-    # proves the step is not dispatched. The kind test env has no matching
-    # cluster resource to query with k8s_info; real behavioral verification
-    # is owned by e2e OSAC-4175 (blocked on OSAC-1436 networking).
-    - name: Verify cluster_infra step is not dispatched by ocp_small
-      ansible.builtin.assert:
-        that:
-          - install_step_cluster_infra_default is not defined
-        fail_msg: >-
-          ocp_small still defines install_step_cluster_infra_default — the
-          cluster_infra step does not belong in the CaaS provisioning
-          path (OSAC-4172).

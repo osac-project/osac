@@ -51,17 +51,20 @@ import (
 )
 
 const (
-	maasHubHealthCheckInterval   = 5 * time.Minute
-	maasHubObserverFinalizer     = "osac.openshift.io/maas-hub-observer"
-	aiGridEnabledLabel           = "ai-grid/enabled"
-	aiGridRoleLabel              = "ai-grid/role"
-	aiGridRoleInference          = "inference"
-	aiGridRoleIngress            = "ingress"
-	aiGridRoleCombined           = "combined"
-	workloadClusterStatusTrue    = "True"
-	workloadClusterStatusFalse   = "False"
-	maasHubRegistrationsPageSize = 200
-	sharedTenant                 = "shared"
+	maasHubHealthCheckInterval        = 5 * time.Minute
+	maasHubObserverFinalizer          = "osac.openshift.io/maas-hub-observer"
+	aiGridEnabledLabel                = "ai-grid/enabled"
+	aiGridRoleLabel                   = "ai-grid/role"
+	aiGridRoleInference               = "inference"
+	aiGridRoleIngress                 = "ingress"
+	aiGridRoleCombined                = "combined"
+	workloadClusterStatusTrue         = "True"
+	workloadClusterStatusFalse        = "False"
+	maasHubRegistrationsPageSize      = 200
+	sharedTenant                      = "shared"
+	maasCredentialsUnavailableMessage = "Could not load the registered MaaS Hub credentials."
+	maasHubUnavailableMessage         = "Could not query the registered MaaS Hub."
+	maasSpokeUnavailableMessage       = "Could not read the registered ManagedCluster from the MaaS Hub."
 )
 
 var managedClusterGVR = schema.GroupVersionResource{
@@ -199,13 +202,13 @@ func (r *MaaSWorkloadClusterReconciler) Reconcile(ctx context.Context, request c
 
 	secretVersion, remote, err := r.remoteClient(ctx, registration)
 	if err != nil {
-		r.reportHubObservation(ctx, registration, false, "CredentialsUnavailable", err.Error())
+		r.reportHubObservation(ctx, registration, false, "CredentialsUnavailable", maasCredentialsUnavailableMessage)
 		r.markSpokesUnreachable(ctx, registration.Name)
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 	}
 	if _, err := remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
 		r.stopWatcher(registration.Name)
-		r.reportHubObservation(ctx, registration, false, "MaaSHubUnreachable", err.Error())
+		r.reportHubObservation(ctx, registration, false, "MaaSHubUnreachable", maasHubUnavailableMessage)
 		r.markSpokesUnreachable(ctx, registration.Name)
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 	}
@@ -408,7 +411,7 @@ func (r *MaaSWorkloadClusterReconciler) observeRegisteredSpoke(ctx context.Conte
 	}
 	_, remote, err := r.remoteClient(ctx, hub)
 	if err != nil {
-		return r.updateSpokeFailure(ctx, spoke.Name, "MaaSHubUnreachable", err.Error(), true)
+		return r.updateSpokeFailure(ctx, spoke.Name, "MaaSHubUnreachable", maasCredentialsUnavailableMessage, true)
 	}
 	name := spoke.Spec.MaasSpokeConfig.ManagedClusterName
 	if name == "" {
@@ -419,7 +422,7 @@ func (r *MaaSWorkloadClusterReconciler) observeRegisteredSpoke(ctx context.Conte
 		if apierrors.IsNotFound(err) {
 			return r.updateSpokeFailure(ctx, spoke.Name, "ManagedClusterNotFound", "ACM ManagedCluster was not found", false)
 		}
-		return r.updateSpokeFailure(ctx, spoke.Name, "MaaSHubUnreachable", err.Error(), true)
+		return r.updateSpokeFailure(ctx, spoke.Name, "MaaSHubUnreachable", maasSpokeUnavailableMessage, true)
 	}
 	return r.reconcileManagedCluster(ctx, spoke.Namespace, hub, managedCluster, true)
 }

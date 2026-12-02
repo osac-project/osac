@@ -1,0 +1,5 @@
+keycloak:
+  enabled: false
+# OpenBao bootstraps against Keycloak's OIDC discovery endpoint.
+bundledVault:
+  enabled: false

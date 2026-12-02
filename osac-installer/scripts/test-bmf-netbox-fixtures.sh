@@ -6,6 +6,26 @@ set -euo pipefail
 bmf_dir=../bare-metal-fulfillment-operator
 testdata="$bmf_dir/test/integration/testdata"
 
+create_fixture_resource() {
+    kubectl annotate --local -f - -o yaml \
+        osac.openshift.io/tenant=system osac.openshift.io/owner-reference=bmf-netbox-integration \
+        | kubectl create -n "$NS" -f -
+}
+
+namespace=$(kubectl get namespace "$NS" --ignore-not-found -o name)
+if [[ -z "$namespace" ]]; then
+    kubectl create namespace "$NS" --dry-run=client -o yaml | create_fixture_resource
+fi
+
+# On shared Kind setups the credentials may already exist for another suite.
+oauth_credentials=$(kubectl get secret -n "$NS" fulfillment-controller-credentials --ignore-not-found -o name)
+if [[ -z "$oauth_credentials" ]]; then
+    oauth_secret=$(openssl rand -hex 24)
+    kubectl create secret generic fulfillment-controller-credentials -n "$NS" \
+        --from-literal=client-id=bmf-netbox-fixture --from-literal=client-secret="$oauth_secret" \
+        --dry-run=client -o yaml | create_fixture_resource
+fi
+
 fixture_dir=$(mktemp -d)
 trap 'rm -rf -- "$fixture_dir"' EXIT
 arch=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}')

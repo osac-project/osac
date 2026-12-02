@@ -21,10 +21,18 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 | Component integration (Kind) | Installer BMF NetBox test target | Deployed BMF controller, Kubernetes API, Metal3 CRDs | NetBox, the Secret API and OAuth token issuance are mocked in-cluster; Metal3/Ironic/BMC hardware remains absent. See [OSAC-7519](https://redhat.atlassian.net/browse/OSAC-7519). |
 | E2E | Cross-component suites | Fulfillment-to-operator journeys where available | Real hardware and providers remain environment-dependent. |
 
-The NetBox component suite runs from the repository root with
-`make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=bmf-netbox`
-after provisioning the Kind infrastructure. The happy path checks allocation
-and release with credentials returned by a test-only TLS gRPC Secret API.
+Run the NetBox component suite from the repository root on a dedicated Kind cluster:
+
+```bash
+make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox \
+  INFRA_VALUES_EXTRA='-f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-infra-values.yaml'
+make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox SUITE=bmf-netbox
+```
+
+The infrastructure overlay disables Keycloak and its OpenBao integration.
+The fixture setup supplies test OAuth credentials for the mock token endpoint.
+The happy path checks host claim and release with credentials from a test-only
+TLS gRPC Secret API.
 The recovery cases exercise empty NetBox lists, connections closed without a
 response, HTTP 500 responses, and timeouts. A missing BMC Secret makes BMF
 mark the device failed. Secret API timeouts and server errors preserve the

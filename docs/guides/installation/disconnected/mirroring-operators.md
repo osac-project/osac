@@ -512,6 +512,7 @@ while :; do
   }
   sleep 15
 done
+oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
 ```
 
 When the apply only appends new digest-only entries and does not modify or
@@ -521,6 +522,7 @@ evidence:
 
 ```bash
 oc wait mcp --all --for=condition=Updated --timeout=30m
+oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
 ```
 
 ## Handoff Verification (Doc 1 gate)
@@ -625,9 +627,18 @@ if [ "$platform_selected" = true ]; then
   printf '%s/%s\n' "$signature_namespace" "$signature_name"
 fi
 
-# 7. MCPs converged. This condition check is a liveness check only;
-# Step 2e's before/after rendered-configuration evidence is the proof
-# that the new mirror configuration was consumed.
+# 7. MCPs converged and match the Step 2e post-apply record.
+test -s mcp-after.txt || {
+  echo "ERROR: mcp-after.txt is missing; run Step 2e first" >&2
+  exit 1
+}
+while read -r pool expected; do
+  current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}')
+  if [ "$current" != "$expected" ]; then
+    echo "ERROR: $pool configuration changed since Step 2e" >&2
+    exit 1
+  fi
+done < mcp-after.txt
 oc wait mcp --all --for=condition=Updated --timeout=0 || {
   echo "ERROR: MachineConfigPools have not converged" >&2
   exit 1

@@ -865,8 +865,8 @@ class GRPCClient:
         if disk_image:
             spec["disk_image"] = {"name": disk_image, "shared": True}
         if instance_type:
-            # BareMetalInstanceType lives in shared; LocalReference has no shared
-            # field in proto, but the JSON mapping accepts it for name lookup.
+            # BareMetalInstanceType is shared. BareMetalInstanceTypeReference.shared
+            # selects that tenant on name lookup (PR 1230).
             spec["instance_type"] = {"name": instance_type, "shared": True}
         if user_data:
             spec["user_data_source"] = {"inline": user_data}

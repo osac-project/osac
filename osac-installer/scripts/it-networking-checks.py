@@ -738,16 +738,17 @@ def check_vm_target_immutability_isolated(c: Checks, ns: str) -> None:
     except RuntimeError as err:
         c.check(f"policy {installed} is readable for the isolated probe", False, str(err))
         return
-    probe_ns = f"{ns}-vmtarget-probe-{uuid.uuid4().hex[:6]}"
+    # A unique namespace per run keeps a still-terminating namespace from an
+    # earlier run of this check (the installer suite runs it twice) from
+    # breaking the fixtures here. A fixed prefix keeps the name within
+    # Kubernetes' 63-character limit whatever the release namespace is.
+    probe_ns = f"osac-vmtarget-probe-{uuid.uuid4().hex[:6]}"
     name = f"{probe_ns}-immutability"
     try:
         documents = derived_immutability_policy(policy, name, probe_ns)
     except (KeyError, ValueError) as err:
         c.check("the installed policy carries the immutability validation", False, str(err))
         return
-    # A unique namespace per run keeps a still-terminating namespace from an
-    # earlier run of this check (the installer suite runs it twice) from
-    # breaking the fixtures here.
     created_ns = run(["kubectl", "create", "namespace", probe_ns], check=False)
     if not c.check(
         f"isolated probe namespace {probe_ns} is created",

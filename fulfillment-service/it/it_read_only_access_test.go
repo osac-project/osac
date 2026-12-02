@@ -85,9 +85,8 @@ var _ = Describe("Reader API access", func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 
 		createdName := "reader-create-denied-" + uuid.New()[24:]
-		deniedNetwork := createCatalogItemNetworkFixture(ctx, usersGroup, "")
 		createResponse, err := readerClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
-			Object: readerTestClusterObject(createdName, usersGroup, assets, deniedNetwork),
+			Object: readerTestClusterObject(createdName, usersGroup, assets),
 		}.Build())
 		if err == nil {
 			Expect(createResponse).ToNot(BeNil())
@@ -161,17 +160,12 @@ var _ = Describe("Reader API access", func() {
 	})
 })
 
-func readerTestClusterObject(
-	name, tenant string,
-	assets readerTestAssets,
-	network catalogItemNetworkFixture,
-) *publicv1.Cluster {
+func readerTestClusterObject(name, tenant string, assets readerTestAssets) *publicv1.Cluster {
 	return publicv1.Cluster_builder{
 		Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 		Spec: publicv1.ClusterSpec_builder{
-			Template:          publicv1.ClusterTemplateReference_builder{Id: assets.templateID, Tenant: "shared"}.Build(),
-			NetworkAttachment: network.clusterAttachment(),
-			NodeSets:          testClusterNodeSets(assets.instanceTypeID, 3),
+			Template: publicv1.ClusterTemplateReference_builder{Id: assets.templateID, Tenant: "shared"}.Build(),
+			NodeSets: testClusterNodeSets(assets.instanceTypeID, 3),
 		}.Build(),
 	}.Build()
 }
@@ -184,13 +178,9 @@ func createReaderTestAssets(ctx context.Context) readerTestAssets {
 	}
 }
 
-func readerTestClusterCreateRequest(
-	name, tenant string,
-	assets readerTestAssets,
-	network catalogItemNetworkFixture,
-) *publicv1.ClustersCreateRequest {
+func readerTestClusterCreateRequest(name, tenant string, assets readerTestAssets) *publicv1.ClustersCreateRequest {
 	return publicv1.ClustersCreateRequest_builder{
-		Object: readerTestClusterObject(name, tenant, assets, network),
+		Object: readerTestClusterObject(name, tenant, assets),
 	}.Build()
 }
 
@@ -207,7 +197,9 @@ func createReaderTestCluster(
 	GinkgoHelper()
 	network := createCatalogItemNetworkFixture(ctx, tenant, "")
 	client := publicv1.NewClustersClient(conn)
-	response, err := client.Create(ctx, readerTestClusterCreateRequest(name, tenant, assets, network))
+	request := readerTestClusterCreateRequest(name, tenant, assets)
+	request.GetObject().GetSpec().SetNetworkAttachment(network.clusterAttachment())
+	response, err := client.Create(ctx, request)
 	Expect(err).ToNot(HaveOccurred())
 	cluster := response.GetObject()
 	deferClusterDeletion(cluster.GetId(), tool.InternalView().AdminConn())

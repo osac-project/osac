@@ -341,8 +341,7 @@ var _ = Describe("Role binding reconciler", func() {
 			}
 
 			createdName := "role-sync-new-token-create-" + uuid.New()[24:]
-			deniedNetwork := createCatalogItemNetworkFixture(ctx, tenant, "")
-			createResponse, err := newClient.Create(ctx, readerTestClusterCreateRequest(createdName, tenant, assets, deniedNetwork))
+			createResponse, err := newClient.Create(ctx, readerTestClusterCreateRequest(createdName, tenant, assets))
 			if err == nil {
 				Expect(createResponse).ToNot(BeNil())
 				Expect(createResponse.GetObject()).ToNot(BeNil())

@@ -394,7 +394,7 @@ Bare-metal selections use shared BareMetalInstanceTypes. A concrete catalog netw
 policy requires a fabric port on every catalog-selected bare-metal type; request-supplied attachments
 are checked against the effective map during cluster creation.
 
-Cluster add-on operator policies use the same complete-list semantics:
+Cluster add-on operator policies govern the complete list:
 
 ```yaml
 fields:
@@ -405,11 +405,27 @@ fields:
           tenant: shared
 ```
 
-The referenced operators must be published platform operators. A locked list is applied when the
-cluster is created and rejects a user-supplied list. An editable default is used when the user omits
-`--add-on-operator`; a nonempty user list replaces the default rather than merging with it. Operator
-dependencies are resolved automatically. Installation progress is available in the cluster's
-`status.add_on_operators` field.
+The referenced operators must be published platform operators. When the caller omits the
+selection, Create uses the locked list or editable default. An explicit selection replaces the
+editable default in full. A locked policy rejects any explicit selection, including an empty list.
+
+To select no operators, send `"add_on_operators": {"items": []}` in the cluster's `spec`. An explicit
+empty selection stays empty with an editable or unset policy. A nonempty `items` list is the complete
+selection. Repeated CLI `--add-on-operator` flags populate `items`. Without those flags, the CLI omits
+the selection so the catalog can supply it.
+
+The REST Create URL still accepts the cluster object directly. Clients that sent an array at
+`spec.add_on_operators` must send the object with `items` instead. This is an intentional API shape
+change. The protobuf wrapper uses field 17 and the former repeated field's tag 12 is reserved.
+
+Migration 160 wraps existing selections in live and archived clusters and in pending cluster events.
+Stop older Fulfillment processes that read or write the database before applying this migration.
+Older readers expect arrays, and older writers can reintroduce arrays after the backfill.
+Take a database backup before migrating. Reverting the Fulfillment binary leaves wrapped selections
+in storage, so returning to the old format requires restoring the pre-migration database.
+
+Operator dependencies are resolved automatically. Installation progress is available in the
+cluster's `status.add_on_operators` field.
 
 ### Template parameter policies
 

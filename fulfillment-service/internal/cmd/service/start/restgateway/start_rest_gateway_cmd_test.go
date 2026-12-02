@@ -14,13 +14,31 @@ language governing permissions and limitations under the License.
 package restgateway
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"runtime"
 	"strings"
 
+	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
+
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+type clusterCreateTestConn struct {
+	grpc.ClientConnInterface
+	invoke func(string, any, any)
+}
+
+func (c clusterCreateTestConn) Invoke(_ context.Context, method string, request, response any, _ ...grpc.CallOption) error {
+	c.invoke(method, request, response)
+	return nil
+}
 
 func handlerName(h handlerRegistrar) string {
 	name := runtime.FuncForPC(reflect.ValueOf(h).Pointer()).Name()
@@ -156,4 +174,67 @@ var _ = Describe("buildHandlerList", func() {
 		Expect(containsAll(names, diskImagesHandlers)).To(BeEmpty(), "missing DiskImages handlers")
 		Expect(containsAll(names, sharedHandlers)).To(BeEmpty(), "missing shared handlers")
 	})
+})
+
+var _ = Describe("Clusters Create REST binding", func() {
+	DescribeTable("reads the selection from the cluster object body",
+		func(path, method, body string, wantStatus int, wantPresent bool, wantIDs []string) {
+			var invoked bool
+			var present bool
+			var ids []string
+			conn := clusterCreateTestConn{invoke: func(gotMethod string, request, response any) {
+				invoked = true
+				Expect(gotMethod).To(Equal(method))
+				switch req := request.(type) {
+				case *publicv1.ClustersCreateRequest:
+					object := req.GetObject()
+					Expect(object.GetMetadata().GetName()).To(Equal("cluster-order"))
+					spec := object.GetSpec()
+					present = spec.HasAddOnOperators()
+					for _, item := range spec.GetAddOnOperators().GetItems() {
+						ids = append(ids, item.GetId())
+					}
+					response.(*publicv1.ClustersCreateResponse).SetObject(object)
+				case *privatev1.ClustersCreateRequest:
+					object := req.GetObject()
+					Expect(object.GetMetadata().GetName()).To(Equal("cluster-order"))
+					spec := object.GetSpec()
+					present = spec.HasAddOnOperators()
+					for _, item := range spec.GetAddOnOperators().GetItems() {
+						ids = append(ids, item.GetId())
+					}
+					response.(*privatev1.ClustersCreateResponse).SetObject(object)
+				default:
+					Fail("unexpected Clusters Create request")
+				}
+			}}
+			ctx := context.Background()
+			mux := gwruntime.NewServeMux()
+			Expect(publicv1.RegisterClustersHandlerClient(ctx, mux, publicv1.NewClustersClient(conn))).To(Succeed())
+			Expect(privatev1.RegisterClustersHandlerClient(ctx, mux, privatev1.NewClustersClient(conn))).To(Succeed())
+
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+
+			Expect(res.Code).To(Equal(wantStatus), res.Body.String())
+			Expect(invoked).To(Equal(wantStatus == http.StatusOK))
+			if invoked {
+				Expect(present).To(Equal(wantPresent))
+				Expect(ids).To(ConsistOf(wantIDs))
+			}
+		},
+		Entry("public omission", "/api/fulfillment/v1/clusters", publicv1.Clusters_Create_FullMethodName,
+			`{"metadata":{"name":"cluster-order"},"spec":{}}`, http.StatusOK, false, []string{}),
+		Entry("public explicit empty", "/api/fulfillment/v1/clusters", publicv1.Clusters_Create_FullMethodName,
+			`{"metadata":{"name":"cluster-order"},"spec":{"add_on_operators":{"items":[]}}}`, http.StatusOK, true, []string{}),
+		Entry("private explicit empty", "/api/private/v1/clusters", privatev1.Clusters_Create_FullMethodName,
+			`{"metadata":{"name":"cluster-order"},"spec":{"add_on_operators":{"items":[]}}}`, http.StatusOK, true, []string{}),
+		Entry("private nonempty", "/api/private/v1/clusters", privatev1.Clusters_Create_FullMethodName,
+			`{"metadata":{"name":"cluster-order"},"spec":{"add_on_operators":{"items":[{"id":"operator-one"}]}}}`,
+			http.StatusOK, true, []string{"operator-one"}),
+		Entry("rejects the former array shape", "/api/fulfillment/v1/clusters", publicv1.Clusters_Create_FullMethodName,
+			`{"metadata":{"name":"cluster-order"},"spec":{"add_on_operators":[]}}`, http.StatusBadRequest, false, []string{}),
+	)
 })

@@ -285,7 +285,7 @@ message EditableBareMetalNetworkAttachmentList {
   BareMetalNetworkAttachmentList default_value = 1;
 }
 
-// Wraps add-on operator references for use in a field policy.
+// Wraps a complete list of add-on operator references.
 message AddOnOperatorReferenceList {
   repeated AddOnOperatorReference items = 1 [(buf.validate.field).repeated.max_items = 32];
 }

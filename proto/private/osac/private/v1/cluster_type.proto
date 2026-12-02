@@ -20,13 +20,13 @@ import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
-import "osac/private/v1/add_on_operator_type.proto";
 import "osac/private/v1/cluster_catalog_item_type.proto";
 import "osac/private/v1/cluster_common_type.proto";
 import "osac/private/v1/cluster_template_type.proto";
 import "osac/private/v1/cluster_version_type.proto";
 import "osac/private/v1/cluster_worker_type.proto";
 import "osac/private/v1/condition_status_type.proto";
+import "osac/private/v1/field_policy_type.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/metering_type.proto";
 import "osac/private/v1/quota_type.proto";
@@ -201,11 +201,13 @@ message ClusterSpec {
   // the default pull secret.
   SecretLocalReference pull_secret_secret = 11;
 
-  // Add-on operators requested for the cluster. The field is immutable after creation.
-  repeated AddOnOperatorReference add_on_operators = 12 [
-    (google.api.field_behavior) = IMMUTABLE,
-    (buf.validate.field).repeated.max_items = 32
-  ];
+  // The former repeated add-on operator field used wire tag 12.
+  reserved 12;
+
+  // Add-on operator selection for the cluster. Omit it on Create to use the catalog policy.
+  // Provide the wrapper with empty items to explicitly select no operators.
+  // The resolved selection is immutable after creation.
+  AddOnOperatorReferenceList add_on_operators = 17 [(google.api.field_behavior) = IMMUTABLE];
 
   // Whether the selected template supports automatic API and ingress ExternalIPs.
   bool supports_automatic_caas_endpoints = 16 [(cleanapi.field).private = true];

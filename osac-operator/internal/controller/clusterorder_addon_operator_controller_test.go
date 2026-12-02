@@ -194,6 +194,16 @@ var _ = Describe("AddOnOperatorReconciler", func() {
 		return order
 	}
 
+	It("does not dispatch jobs for a Ready ClusterOrder with no selected operators", func() {
+		order := newOrder("no-operators", osacv1alpha1.ClusterOrderPhaseReady)
+		Expect(k8sClient.Create(ctx, order)).To(Succeed())
+
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: order.Name, Namespace: namespace}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(provider.triggeredOperators).To(BeEmpty())
+		Expect(getOrder(order.Name).Status.AddOnOperatorJobs).To(BeEmpty())
+	})
+
 	It("does not dispatch until the ClusterOrder is Ready", func() {
 		order := newOrder("not-ready", osacv1alpha1.ClusterOrderPhaseProgressing, "cert-manager")
 		Expect(k8sClient.Create(ctx, order)).To(Succeed())

@@ -1197,7 +1197,7 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 		clusters := publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		persisted, err := clusters.Get(ctx, publicv1.ClustersGetRequest_builder{Id: created.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		selected := persisted.GetObject().GetSpec().GetAddOnOperators()
+		selected := persisted.GetObject().GetSpec().GetAddOnOperators().GetItems()
 		Expect(selected).To(HaveLen(1))
 		Expect(selected[0].GetId()).To(Equal(operator.GetId()))
 		Expect(selected[0].GetName()).To(Equal(operator.GetMetadata().GetName()))

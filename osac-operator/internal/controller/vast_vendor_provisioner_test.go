@@ -71,7 +71,7 @@ func newProvisioner(t *testing.T, csiCli *fakeCSIClient, secret *corev1.Secret) 
 		reader:          builder.Build(),
 		configNamespace: "osac-system",
 		endpoints:       map[string]string{"vast": "vast-csi-controller.osac-csi-backends.svc:50051"},
-		dial: func(_ context.Context, _ string) (vendorCSIClient, func() error, error) {
+		dial: func(_ string, _ v1alpha1.VolumeProtocol) (vendorCSIClient, func() error, error) {
 			return dialed, func() error { return nil }, nil
 		},
 	}, dialed
@@ -242,16 +242,16 @@ func TestDeleteVolumeVendorError(t *testing.T) {
 
 func TestNewVastVendorProvisionerFailFast(t *testing.T) {
 	reader := fake.NewClientBuilder().Build()
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil, ""); err == nil {
 		t.Errorf("expected error for empty endpoints")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for empty config namespace")
 	}
-	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for nil reader")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}); err != nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}, ""); err != nil {
 		t.Errorf("unexpected error for valid config: %v", err)
 	}
 }

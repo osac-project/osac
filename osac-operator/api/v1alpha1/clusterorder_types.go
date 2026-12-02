@@ -192,7 +192,8 @@ type UpgradeObservation struct {
 	// control-plane observations. Feedback compares Version with the private
 	// attempt target.
 	ReadyAtVersion bool `json:"readyAtVersion,omitempty"`
-	// State reports observed progress or success for the selected component.
+	// State reports observed progress or a terminal result for the selected
+	// component.
 	// +kubebuilder:validation:Enum=Progressing;Succeeded
 	State UpgradeObservationState `json:"state,omitempty"`
 }

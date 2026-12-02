@@ -604,8 +604,9 @@ spec:
                             attempt target.
                           type: boolean
                         state:
-                          description: State reports observed progress or success
-                            for the selected component.
+                          description: |-
+                            State reports observed progress or a terminal result for the selected
+                            component.
                           enum:
                           - Progressing
                           - Succeeded
@@ -739,8 +740,9 @@ spec:
                       attempt target.
                     type: boolean
                   state:
-                    description: State reports observed progress or success for the
-                      selected component.
+                    description: |-
+                      State reports observed progress or a terminal result for the selected
+                      component.
                     enum:
                     - Progressing
                     - Succeeded

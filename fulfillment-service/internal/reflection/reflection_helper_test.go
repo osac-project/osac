@@ -53,6 +53,23 @@ func testProjectIntoContext(ctx context.Context, project string) context.Context
 	return context.WithValue(ctx, testProjectKey{}, project)
 }
 
+// diskImagesUpdateMaskRecorder records the update mask of each update call.
+type diskImagesUpdateMaskRecorder struct {
+	publicv1.UnimplementedDiskImagesServer
+	masks [][]string
+}
+
+func (r *diskImagesUpdateMaskRecorder) Update(
+	ctx context.Context, request *publicv1.DiskImagesUpdateRequest,
+) (*publicv1.DiskImagesUpdateResponse, error) {
+	defer GinkgoRecover()
+	r.masks = append(r.masks, request.GetUpdateMask().GetPaths())
+	response := publicv1.DiskImagesUpdateResponse_builder{
+		Object: request.GetObject(),
+	}.Build()
+	return response, nil
+}
+
 var _ = Describe("Reflection helper", func() {
 	var (
 		ctx        context.Context
@@ -666,6 +683,57 @@ var _ = Describe("Reflection helper", func() {
 			_, err := objectHelper.UpdateWithMask(ctx, original, edited)
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		DescribeTable("Computes an explicit mask for the optional secure boot declaration",
+			func(originalValue *bool, editedValue *bool, expected []string) {
+				// Register a disk images server that records the update mask
+				// of each update call:
+				recorder := &diskImagesUpdateMaskRecorder{}
+				publicv1.RegisterDiskImagesServer(server.Registrar(), recorder)
+
+				// Start the server:
+				server.Start()
+
+				// Use the helper to run the edit flow update:
+				objectHelper := helper.Lookup("diskimage")
+				Expect(objectHelper).ToNot(BeNil())
+				original := publicv1.DiskImage_builder{
+					Id: "123",
+					Spec: publicv1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: originalValue,
+					}.Build(),
+				}.Build()
+				edited := publicv1.DiskImage_builder{
+					Id: "123",
+					Spec: publicv1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: editedValue,
+					}.Build(),
+				}.Build()
+				_, err := objectHelper.UpdateWithMask(ctx, original, edited)
+				Expect(err).ToNot(HaveOccurred())
+
+				// The recorded mask decides whether the stored declaration is
+				// preserved: only explicit changes are sent to the server:
+				Expect(recorder.masks).To(HaveLen(1))
+				if len(expected) == 0 {
+					Expect(recorder.masks[0]).To(BeEmpty())
+				} else {
+					Expect(recorder.masks[0]).To(Equal(expected))
+				}
+			},
+			Entry("absent to declared compatible",
+				nil, proto.Bool(true), []string{"spec.uefi_secure_boot_compatible"}),
+			Entry("absent to declared incompatible",
+				nil, proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+			Entry("unchanged declaration is not masked",
+				proto.Bool(true), proto.Bool(true), nil),
+			Entry("absent in both is not masked",
+				nil, nil, nil),
+			Entry("declared compatible to declared incompatible",
+				proto.Bool(true), proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
+			Entry("removed declaration is masked",
+				proto.Bool(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
+		)
 
 		It("Invokes delete method", func() {
 			// Register a clusters server that responds to the delete request:

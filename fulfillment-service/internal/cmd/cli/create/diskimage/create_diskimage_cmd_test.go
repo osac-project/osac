@@ -62,6 +62,18 @@ var _ = Describe("Create diskimage flag registration", func() {
 		Expect(flag).NotTo(BeNil())
 		Expect(flag.Usage).To(ContainSubstring("architecture"))
 	})
+
+	It("should register --uefi-secure-boot-compatible flag as optional bool", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("uefi-secure-boot-compatible")
+		Expect(flag).NotTo(BeNil())
+		Expect(flag.Value.Type()).To(Equal("bool"))
+		Expect(flag.DefValue).To(Equal("false"))
+		Expect(flag.NoOptDefVal).To(Equal("true"))
+		Expect(flag.Usage).To(ContainSubstring("UEFI Secure Boot"))
+		Expect(flag.Usage).To(ContainSubstring("omitted"))
+		Expect(flag.Usage).To(ContainSubstring("incompatible"))
+	})
 })
 
 var _ = Describe("Enum parsing", func() {

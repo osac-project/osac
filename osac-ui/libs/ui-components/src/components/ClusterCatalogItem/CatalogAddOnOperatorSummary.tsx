@@ -2,11 +2,14 @@ import {
   Alert,
   Button,
   Content,
-  Split,
-  SplitItem,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
+  Flex,
+  FlexItem,
   Stack,
   StackItem,
-  Title,
 } from '@patternfly/react-core';
 
 import { type AddOnOperator, AddOnOperators, type ClusterCatalogItem } from '@osac/types';
@@ -49,39 +52,43 @@ const CatalogAddOnOperatorSummary = ({
   const editabilityLabel = (
     <CatalogFieldEditabilityLabel behavior={catalogFieldPolicyBehavior(policy) ?? 'editable'} />
   );
+  const operatorNames = references.length ? (
+    <ul>
+      {references.map((reference) => {
+        const operator = resolveOperatorReference(operators, reference);
+        return (
+          <li key={reference.id || reference.name}>
+            {operator ? operatorDisplayName(operator) : reference.name || reference.id}
+          </li>
+        );
+      })}
+    </ul>
+  ) : (
+    <Content component="p">{t('No operators configured')}</Content>
+  );
 
   return (
     <Stack hasGutter>
-      <StackItem>
-        {showHeading ? (
-          <Split hasGutter>
-            <SplitItem isFilled>
-              <Title headingLevel="h3" size="md">
-                {t('Add-on operators')}
-              </Title>
-            </SplitItem>
-            <SplitItem>{editabilityLabel}</SplitItem>
-          </Split>
-        ) : (
-          editabilityLabel
-        )}
-      </StackItem>
-      <StackItem>
-        {references.length ? (
-          <ul>
-            {references.map((reference) => {
-              const operator = resolveOperatorReference(operators, reference);
-              return (
-                <li key={reference.id || reference.name}>
-                  {operator ? operatorDisplayName(operator) : reference.name || reference.id}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <Content component="p">{t('No operators configured')}</Content>
-        )}
-      </StackItem>
+      {showHeading ? (
+        <StackItem>
+          <DescriptionList isCompact>
+            <DescriptionListGroup>
+              <DescriptionListTerm>{t('Add-on operators')}</DescriptionListTerm>
+              <DescriptionListDescription>
+                <Flex flexWrap={{ default: 'nowrap' }} gap={{ default: 'gapXs' }}>
+                  <FlexItem>{operatorNames}</FlexItem>
+                  <FlexItem>{editabilityLabel}</FlexItem>
+                </Flex>
+              </DescriptionListDescription>
+            </DescriptionListGroup>
+          </DescriptionList>
+        </StackItem>
+      ) : (
+        <>
+          <StackItem>{editabilityLabel}</StackItem>
+          <StackItem>{operatorNames}</StackItem>
+        </>
+      )}
       {resolveMetadata && ids.length && isPending && !error ? (
         <StackItem role="status">{t('Loading operator details…')}</StackItem>
       ) : null}

@@ -44,6 +44,12 @@ describe('ClusterCatalogItemDetailPage', () => {
       id: 'catalog-cluster',
       metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
       fields: {
+        version: {
+          behavior: {
+            case: 'editable',
+            value: { defaultValue: { id: 'version-1', name: '4-18-0' } },
+          },
+        },
         addOnOperators: {
           behavior: {
             case: 'editable',
@@ -82,47 +88,19 @@ describe('ClusterCatalogItemDetailPage', () => {
 
     expect(await screen.findByText('Later operator')).toBeInTheDocument();
     expect(screen.getByText('stored-name')).toBeInTheDocument();
-    expect(screen.getByText('Editable')).toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: 'Add-on operators' }).closest('.pf-v6-l-split'),
-    ).toContainElement(screen.getByText('Editable'));
+    expect(screen.getAllByText('Editable')).toHaveLength(2);
+    const versionTerm = screen.getByText('Cluster version').closest('dt');
+    const operatorTerm = screen.getByText('Add-on operators').closest('dt');
+    expect(operatorTerm?.className).toBe(versionTerm?.className);
+    expect(operatorTerm?.nextElementSibling?.className).toBe(
+      versionTerm?.nextElementSibling?.className,
+    );
+    expect(operatorTerm?.nextElementSibling?.querySelector('.pf-v6-l-flex')?.className).toBe(
+      versionTerm?.nextElementSibling?.querySelector('.pf-v6-l-flex')?.className,
+    );
+    expect(operatorTerm?.nextElementSibling).toHaveTextContent('Editable');
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(onList).toHaveBeenCalledOnce();
-  });
-
-  it('places the cluster version policy beside its title', async () => {
-    const item = create(ClusterCatalogItemSchema, {
-      id: 'catalog-cluster',
-      metadata: { name: 'catalog-cluster', tenant: 'test-tenant' },
-      fields: {
-        version: {
-          behavior: {
-            case: 'editable',
-            value: { defaultValue: { id: 'version-1', name: '4-18-0' } },
-          },
-        },
-      },
-    });
-
-    renderWithProviders(
-      <Routes>
-        <Route path="/catalog/clusters/:id" element={<ClusterCatalogItemDetailPage />} />
-      </Routes>,
-      {
-        routerEntries: ['/catalog/clusters/catalog-cluster'],
-        apiFixtures: { clusterCatalogItems: [item] },
-      },
-    );
-
-    const versionHeading = await screen.findByRole('heading', { name: 'Cluster version' });
-    const operatorHeading = screen.getByRole('heading', { name: 'Add-on operators' });
-    const versionRow = versionHeading.closest('.pf-v6-l-split');
-    const operatorRow = operatorHeading.closest('.pf-v6-l-split');
-
-    expect(versionHeading.className).toBe(operatorHeading.className);
-    expect(versionRow?.className).toBe(operatorRow?.className);
-    expect(versionRow?.lastElementChild).toHaveTextContent('Editable');
-    expect(operatorRow?.lastElementChild).toHaveTextContent('Editable');
   });
 
   it('retains stored operator names during a metadata error and retries the read', async () => {

@@ -18,7 +18,7 @@ import (
 
 var _ = DescribeMigration("Create audit records table", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 165)).To(Succeed())
 	})
 
 	It("stores audit records with their event ID and tenant metadata", func(ctx context.Context) {

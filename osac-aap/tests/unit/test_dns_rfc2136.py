@@ -282,8 +282,53 @@ def test_publish_exact_rrsets_in_one_signed_update_per_endpoint(tmp_path, protoc
         assert [shape(rr)[0] for rr in update.update] == [wildcard, wildcard]
         assert state.records[(dns.name.from_text(wildcard), dns.rdatatype.A)] == (1800, {ADDRESS})
         assert all(state.records[key] == value for key, value in preserved.items())
-        assert len(state.queries) == 2
+        expected_queries = [
+            (MARKER, dns.rdatatype.TXT),
+            (ingress_marker, dns.rdatatype.TXT),
+            *[(owner, dns.rdatatype.A) for owner in (api, internal) * 4],
+            (wildcard, dns.rdatatype.A),
+        ]
+        assert [(query.question[0].name.to_text(), query.question[0].rdtype) for query in state.queries] == (
+            expected_queries
+        )
+        assert all(query.had_tsig and not query.flags & dns.flags.RD for query in state.queries)
         assert set(state.transports) == {protocol}
+
+
+def test_publish_fails_when_primary_acknowledges_but_caps_ttl(tmp_path, server):
+    state = server.state
+    state.seed(MARKER, "TXT", '"active:1"')
+    state.max_zone_ttl = 300
+    output = invoke(tmp_path, server, "publish", dns_address=ADDRESS, dns_ttl=600, success=False)
+    update, = state.applied_updates
+    assert shape(update.prerequisite[0]) == (MARKER, dns.rdatatype.TXT, None, 0, {'"active:1"'})
+    for prefix in ("api", "api-int"):
+        owner = dns.name.from_text(f"{prefix}.{CLUSTER}.{ZONE}")
+        assert state.records[(owner, dns.rdatatype.A)] == (300, {ADDRESS})
+    assert "Check the endpoint address and the primary's TTL policy" in output
+
+
+@pytest.mark.parametrize("fault", ["wrong_address", "extra_address", "missing", "unsigned", "nonauthoritative"])
+def test_publish_requires_exact_authoritative_readback(tmp_path, server, fault):
+    state = server.state
+    marker = f"_osac-publish-ingress.{CLUSTER}.{ZONE}"
+    owner = f"*.apps.{CLUSTER}.{ZONE}"
+    state.seed(marker, "TXT", '"active:1"')
+    if fault == "unsigned":
+        state.unsigned_query = True
+    elif fault == "nonauthoritative":
+        state.authoritative = False
+    elif fault == "missing":
+        state.answer = []
+    else:
+        values = ["192.0.2.200"]
+        if fault == "extra_address":
+            values.append(ADDRESS)
+        state.answer = [dns.rrset.from_text(owner, 1800, "IN", "A", *values)]
+    invoke(tmp_path, server, "publish", dns_endpoint_kind="ingress", dns_address=ADDRESS, success=False)
+    assert len(state.applied_updates) == 1
+    query, = state.queries
+    assert query.question[0].name.to_text() == owner
 
 
 @pytest.mark.parametrize("values", [(), ('"revoked:1"',), ('"active:2"',), ('"active:1"', '"other"')])

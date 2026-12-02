@@ -58,6 +58,9 @@
           prerequisite: >-
             DNS prerequisite failed. Check generation and record ownership.
           verification: Could not verify the exact active marker on the primary.
+          publication_verification: >-
+            Could not verify the published A RRset.
+            Check the endpoint address and the primary's TTL policy.
           transport: >-
             Check DNS_RFC2136_SERVER reachability with the configured transport.
           invalid_response: >-

@@ -33,6 +33,7 @@ class ServerState:
     unsigned_query: bool = False
     authoritative: bool = True
     refuse_updates: bool = False
+    max_zone_ttl: int | None = None
     answer: list | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -115,7 +116,8 @@ class ServerState:
                 if rdtype != dns.rdatatype.CNAME and (owner, dns.rdatatype.CNAME) in self.records:
                     continue
                 _, values = self.records.get(key, (0, set()))
-                self.records[key] = (rrset.ttl, values | {item.to_text() for item in rrset})
+                ttl = rrset.ttl if self.max_zone_ttl is None else min(rrset.ttl, self.max_zone_ttl)
+                self.records[key] = (ttl, values | {item.to_text() for item in rrset})
             elif rrset.deleting == dns.rdataclass.ANY:
                 if rdtype == dns.rdatatype.ANY:
                     for existing in [item for item in self.records if item[0] == owner]:

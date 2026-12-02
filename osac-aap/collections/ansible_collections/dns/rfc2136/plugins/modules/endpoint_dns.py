@@ -19,6 +19,7 @@ try:
     import dns.rcode
     import dns.rdataclass
     import dns.rdatatype
+    import dns.rrset
     import dns.tsig
     import dns.update
 except ImportError:
@@ -36,6 +37,7 @@ author:
   - OSAC project
 description:
   - Initializes or advances endpoint TXT markers and replaces endpoint A RRsets using signed RFC 2136 transactions.
+  - Confirms the published address and TTL using signed authoritative queries to the primary.
   - The caller must own the persisted endpoint identity and generation.
 requirements:
   - dnspython
@@ -315,27 +317,41 @@ def require_success(response: dns.message.Message) -> None:
         raise DriverError(failure)
 
 
-def confirm_active(request: EndpointRequest, *, require_literal: bool) -> None:
-    query = dns.message.make_query(request.marker, "TXT", flags=0)
+def read_singleton_rrset(request: EndpointRequest, owner: dns.name.Name, rdtype: int, failure: str) -> dns.rrset.RRset:
+    query = dns.message.make_query(owner, rdtype, flags=0)
     query.use_tsig(request.key, algorithm=request.key.algorithm)
     response = exchange(query, request)
     require_success(response)
     if not response.flags & dns.flags.AA or len(response.answer) != 1:
-        raise DriverError("verification")
+        raise DriverError(failure)
     rrset = response.answer[0]
     if (
-        rrset.name != request.marker
-        or rrset.rdtype != dns.rdatatype.TXT
+        rrset.name != owner
+        or rrset.rdtype != rdtype
         or rrset.rdclass != dns.rdataclass.IN
         or len(rrset) != 1
-        or rrset[0].strings != (f"active:{request.generation}".encode("ascii"),)
     ):
+        raise DriverError(failure)
+    return rrset
+
+
+def confirm_active(request: EndpointRequest, *, require_literal: bool) -> None:
+    rrset = read_singleton_rrset(request, request.marker, dns.rdatatype.TXT, "verification")
+    if rrset[0].strings != (f"active:{request.generation}".encode("ascii"),):
         raise DriverError("verification")
     if require_literal:
         # Unlike a query answer, a prerequisite cannot match a synthesized wildcard.
         proof = new_update(request)
         proof.present(request.marker, "TXT", request.active)
         require_success(exchange(proof, request))
+
+
+def confirm_publication(request: EndpointRequest) -> None:
+    # The primary can acknowledge the update but cap the stored TTL.
+    for owner in request.owners:
+        rrset = read_singleton_rrset(request, owner, dns.rdatatype.A, "publication_verification")
+        if rrset.ttl != request.ttl or rrset[0].address != request.address:
+            raise DriverError("publication_verification")
 
 
 def apply_request(request: EndpointRequest) -> bool:
@@ -348,7 +364,9 @@ def apply_request(request: EndpointRequest) -> bool:
         confirm_active(request, require_literal=True)
         return False
     require_success(response)
-    if request.operation != "publish":
+    if request.operation == "publish":
+        confirm_publication(request)
+    else:
         confirm_active(request, require_literal=False)
     return True
 

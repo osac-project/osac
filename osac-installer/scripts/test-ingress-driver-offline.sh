@@ -654,6 +654,14 @@ if ! ok "$rc" && log_has "$WORK/s14j" "cannot be combined with INGRESS_DRIVER=ga
   pass "14j quoted-key single-line flow gatewayAddress rejected"
 else fail "14j quoted-key single-line flow gatewayAddress rejected (rc=$rc)"; fi
 
+# An anchored flow mapping (&name {…}) sets the value like any other.
+printf 'service:\n  ingress:\n    gatewayapi: &gateway {gatewayAddress: "192.0.2.99"}\n' > "$WORK/gwaddr-anchor-overlay.yaml"
+rc=$(run_make "$WORK/s14k" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-anchor-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14k" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14k" "gwaddr-anchor-overlay.yaml"; then
+  pass "14k anchored flow values-file gatewayAddress rejected"
+else fail "14k anchored flow values-file gatewayAddress rejected (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

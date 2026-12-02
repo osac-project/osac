@@ -16,8 +16,10 @@
 # path — in block style (tracked by indentation) and in flow style
 # (gatewayapi: {gatewayAddress: ...}, searched inside the braces with
 # quoted scalars masked so a string that merely mentions the key is not
-# a setting). A quoted value counts as set only when it holds at least
-# one character: "", '', null and ~ mean unset.
+# a setting; a quoted span followed by a colon is a key and is kept).
+# Anchored mappings (&name {…}) are searched too; alias references
+# (*name) are not resolved. A quoted value counts as set only when it
+# holds at least one character: "", '', null and ~ mean unset.
 #
 # Usage: check-gateway-address.sh   (from osac-installer/, no arguments)
 set -euo pipefail
@@ -74,9 +76,12 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
         print "1"; exit
       }
       # A flow mapping on this line can carry the rest of the target path:
-      # service: {ingress: {gatewayapi: {gatewayAddress: ...}}}.
-      if (substr(val, 1, 1) == "{" && index(target, paths[n] ".") == 1) {
-        inner = substr(val, 2)
+      # service: {ingress: {gatewayapi: {gatewayAddress: ...}}}. The
+      # mapping may be anchored (&name): strip the anchor before the brace.
+      fval = val
+      sub(/^&[^[:space:]]+[[:space:]]+/, "", fval)
+      if (substr(fval, 1, 1) == "{" && index(target, paths[n] ".") == 1) {
+        inner = substr(fval, 2)
         if (flowfind(inner, maskquotes(inner), substr(target, length(paths[n]) + 2))) {
           print "1"; exit
         }
@@ -121,9 +126,15 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
       sub(/^[[:space:]]+/, "", rest)
       sub(/^[[:space:]]+/, "", mrest)
       if (remaining ~ /\./) {
-        # Nested flow mapping: search inside the braces.
-        if (substr(mrest, 1, 1) != "{") return 0
-        return flowfind(substr(rest, 2), substr(mrest, 2), \
+        # Nested flow mapping, possibly anchored: strip the anchor from
+        # both copies (the anchor name carries no quotes, so the same
+        # text is removed from each) and search inside the braces.
+        nrest = rest
+        nmrest = mrest
+        sub(/^&[^[:space:]]+[[:space:]]+/, "", nrest)
+        sub(/^&[^[:space:]]+[[:space:]]+/, "", nmrest)
+        if (substr(nmrest, 1, 1) != "{") return 0
+        return flowfind(substr(nrest, 2), substr(nmrest, 2), \
                         substr(remaining, length(nk) + 2))
       }
       c1 = substr(rest, 1, 1)

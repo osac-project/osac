@@ -33,6 +33,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/priceestimate"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/subnet"
@@ -62,6 +63,7 @@ var _ = Describe("Create command", func() {
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
 		Entry("identityprovider", identityprovider.Cmd, (*publicv1.IdentityProvider)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
+		Entry("priceestimate", priceestimate.Cmd, (*publicv1.PriceEstimate)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
 		Entry("subnet", subnet.Cmd, (*publicv1.Subnet)(nil)),
 		Entry("secret", secret.Cmd, (*publicv1.Secret)(nil)),
@@ -93,6 +95,7 @@ var _ = Describe("Create command", func() {
 				"hub",
 				"identityprovider",
 				"natgateway",
+				"priceestimate",
 				"virtualnetwork",
 				"subnet",
 				"secret",

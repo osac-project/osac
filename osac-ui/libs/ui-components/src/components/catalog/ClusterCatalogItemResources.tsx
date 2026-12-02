@@ -24,6 +24,7 @@ import {
   formatClusterCatalogVersionRow,
   primaryClusterCatalogNodeSet,
 } from './clusterCatalogItemResourceDisplay';
+import CatalogAddOnOperatorSummary from '../ClusterCatalogItem/CatalogAddOnOperatorSummary';
 import { GuestOsIcon } from '../shared/GuestOsIcon';
 
 interface ClusterCatalogItemResourcesProps {
@@ -98,6 +99,12 @@ const ClusterCatalogItemResources = ({
               <CatalogFieldEditabilityLabel behavior={nodeSetsPolicyBehavior} />
             </FlexItem>
           </Flex>
+        </DescriptionListDescription>
+      </DescriptionListGroup>
+      <DescriptionListGroup>
+        <DescriptionListTerm>{t('Add-on operators')}</DescriptionListTerm>
+        <DescriptionListDescription>
+          <CatalogAddOnOperatorSummary item={catalogItem} />
         </DescriptionListDescription>
       </DescriptionListGroup>
     </DescriptionList>

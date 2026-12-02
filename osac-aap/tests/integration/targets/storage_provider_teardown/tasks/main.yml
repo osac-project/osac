@@ -99,6 +99,24 @@
             tenant_manager_id: "7"
             tenant_role_id: "8"
 
+    - name: Create the operator alias Secret fixture (owned by this backend)
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "vast-tenant-config-test-teardown"
+            namespace: "osac-system"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-backend-id: be-test
+              osac.openshift.io/storage-config-alias: "true"
+          type: Opaque
+          stringData:
+            vast_tenant_id: "1"
+            vast_endpoint: "127.0.0.1:18443"
+
     - name: Create StorageClass fixture (setup-created)
       kubernetes.core.k8s:
         state: present
@@ -301,6 +319,21 @@
           - _td_hub.resources | length == 0
         fail_msg: "Hub Secret 'vast-tenant-config-test-teardown-be-test' was not deleted (cleanup may have failed)"
         success_msg: "Hub Secret deleted"
+
+    - name: Check the operator alias Secret deleted
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "vast-tenant-config-test-teardown"
+        namespace: "osac-system"
+      register: _td_alias
+
+    - name: Assert the operator alias Secret deleted
+      ansible.builtin.assert:
+        that:
+          - _td_alias.resources | length == 0
+        fail_msg: "Alias Secret 'vast-tenant-config-test-teardown' owned by this backend was not deleted"
+        success_msg: "Alias Secret deleted"
 
     - name: Check VolumeSnapshotClass CRD exists for verification
       kubernetes.core.k8s_info:
@@ -756,6 +789,15 @@
         api_version: v1
         kind: Secret
         name: "vast-tenant-config-test-teardown-be-test"
+        namespace: "osac-system"
+      failed_when: false
+
+    - name: Delete the alias Secret (safety net)
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "vast-tenant-config-test-teardown"
         namespace: "osac-system"
       failed_when: false
 

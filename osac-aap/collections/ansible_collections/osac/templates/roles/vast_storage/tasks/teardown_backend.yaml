@@ -228,6 +228,34 @@
         namespace: "{{ vast_storage_config_namespace }}"
       no_log: true
 
+    # setup.yaml also publishes an unsuffixed alias (vast-tenant-config-<tenant>)
+    # for the operator's vendor Volume provisioner. It is per tenant, so delete
+    # it only when it belongs to this backend; another backend may own it.
+    - name: Read the operator alias tenant config Secret
+      when: _vast_teardown_clean | bool
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ vast_storage_config_namespace }}"
+      register: _vast_teardown_alias
+      no_log: true
+
+    - name: Delete the operator alias Secret when it belongs to this backend
+      when:
+        - _vast_teardown_clean | bool
+        - _vast_teardown_alias.resources | default([]) | length > 0
+        - >-
+          (_vast_teardown_alias.resources[0].metadata.labels | default({}))
+          .get('osac.openshift.io/storage-backend-id', '') == _vast_backend_id
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ vast_storage_config_namespace }}"
+      no_log: true
+
     - name: Warn if tenant config Secret preserved due to cleanup failures
       when: >-
         _vast_teardown_config.resources | length > 0 and

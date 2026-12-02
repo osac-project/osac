@@ -197,15 +197,33 @@
 # "certificate verify failed: self-signed certificate in certificate chain".
 # Run it outside the install block so an already-installed driver is corrected
 # too (self-healing install).
-- name: Match VAST CSI TLS verification to the backend setting
+#
+# Only existing VastCSIDriver CRs are patched: a driver that was installed some
+# other way (or a cluster without the operator's CRD) has nothing to patch, and
+# k8s_info reports that as an empty result rather than an error.
+- name: Read the VastCSIDriver CRs to align with the backend TLS setting
   when: not (vast_storage_validate_certs | bool)
-  kubernetes.core.k8s:
-    state: patched
+  kubernetes.core.k8s_info:
     api_version: storage.vastdata.com/v1
     kind: VastCSIDriver
     name: "{{ vast_storage_csi_provisioner_map[item] }}"
     namespace: "{{ vast_storage_csi_operator_namespace }}"
+  loop: "{{ _vast_required_protocols }}"
+  register: _vast_csi_driver_crs
+
+- name: Match VAST CSI TLS verification to the backend setting
+  when:
+    - not (vast_storage_validate_certs | bool)
+    - item.resources | default([]) | length > 0
+  kubernetes.core.k8s:
+    state: patched
+    api_version: storage.vastdata.com/v1
+    kind: VastCSIDriver
+    name: "{{ item.resources[0].metadata.name }}"
+    namespace: "{{ vast_storage_csi_operator_namespace }}"
     definition:
       spec:
         verifySsl: false
-  loop: "{{ _vast_required_protocols }}"
+  loop: "{{ _vast_csi_driver_crs.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"

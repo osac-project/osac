@@ -361,10 +361,19 @@
         # above keeps per-backend data distinct for this role; publish the
         # operator's lookup name as an alias too so a standalone BLOCK Volume
         # can resolve its tenant credentials. The provisioner supports one VAST
-        # connection per tenant today, so an alias is unambiguous.
+        # connection per tenant today; with several backends the alias holds the
+        # last one that ran.
+        #
+        # The alias deliberately has no tenant or storage-provider label: the
+        # operator's storage readiness and the shared-tenant check list hub
+        # Secrets by those labels and expect one Secret per backend. The
+        # backend-id label records which backend owns it for teardown.
         - name: Alias the tenant config Secret to the operator's lookup name
           kubernetes.core.k8s:
             state: present
+            # Replace rather than merge, so an alias written by an earlier
+            # version loses the tenant and storage-provider labels.
+            force: true
             definition:
               apiVersion: v1
               kind: Secret
@@ -373,9 +382,8 @@
                 namespace: "{{ vast_storage_config_namespace }}"
                 labels:
                   app.kubernetes.io/managed-by: osac-aap
-                  osac.openshift.io/storage-provider: vast
                   osac.openshift.io/storage-backend-id: "{{ _vast_backend_id }}"
-                  osac.openshift.io/tenant: "{{ tenant_name }}"
+                  osac.openshift.io/storage-config-alias: "true"
               type: Opaque
               stringData: "{{ _vast_tenant_config_data }}"
           no_log: true

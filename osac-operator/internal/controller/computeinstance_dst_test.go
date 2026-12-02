@@ -65,7 +65,7 @@ var _ = Describe("ComputeInstance DST", Label(computeInstanceDSTLabel), func() {
 				}
 				sim.drain(func() {
 					if sim.ready && !sawReady {
-						Expect(sim.provisionAccepted && !sim.provisionLive && len(sim.resources) > 0).
+						Expect(sim.provisionAccepted && !sim.aap.canStillCreate() && len(sim.resources) > 0).
 							To(BeTrue(), "ready without completed provisioning and modeled resources\n%s", sim.traceText())
 						sawReady = true
 						sim.schedule(0, "request delete", sim.delete)

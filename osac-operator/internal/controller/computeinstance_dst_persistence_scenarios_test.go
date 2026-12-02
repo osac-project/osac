@@ -46,7 +46,7 @@ func dstJob(ci *v1alpha1.ComputeInstance, task string) *v1alpha1.NetworkJobStatu
 	return networktask.FindJob(ci.Status.Jobs, task, v1alpha1.NetworkJobManagerNone)
 }
 
-func replayDSTPersistence(ctx SpecContext, name string, run func(*dstSimulation)) {
+func replayDSTScenario(ctx SpecContext, name string, run func(*dstSimulation)) {
 	GinkgoHelper()
 	replay := func() []string {
 		sim := newDSTSimulation(ctx, name, *dstSeed, dstSourceRevision())
@@ -54,7 +54,7 @@ func replayDSTPersistence(ctx SpecContext, name string, run func(*dstSimulation)
 		return sim.trace
 	}
 	first, second := replay(), replay()
-	Expect(second).To(Equal(first), "persistence schedule did not replay")
+	Expect(second).To(Equal(first), "schedule did not replay")
 	GinkgoWriter.Printf("trace:\n%s\n", strings.Join(first, "\n"))
 }
 
@@ -100,7 +100,7 @@ func (r *dstCleanupReader) Get(ctx context.Context, key client.ObjectKey, obj cl
 var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabel), func() {
 	DescribeTable("recovers from a failed provisioning job ID write",
 		func(ctx SpecContext, mode dstWriteMode) {
-			replayDSTPersistence(ctx, "provision-job-id-"+string(mode), func(s *dstSimulation) {
+			replayDSTScenario(ctx, "provision-job-id-"+string(mode), func(s *dstSimulation) {
 				s.persistence.fault = &dstWriteFault{
 					name: "provision-job-id", mode: mode, status: true,
 					matches: func(ci *v1alpha1.ComputeInstance) bool {
@@ -138,7 +138,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 	)
 
 	It("retries recording successful cleanup after a conflict", func(ctx SpecContext) {
-		replayDSTPersistence(ctx, "cleanup-status-conflict", func(s *dstSimulation) {
+		replayDSTScenario(ctx, "cleanup-status-conflict", func(s *dstSimulation) {
 			s.persistence.fault = &dstWriteFault{
 				name: "deprovision-succeeded", mode: dstConflict, status: true,
 				matches: func(ci *v1alpha1.ComputeInstance) bool {
@@ -159,7 +159,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 	})
 
 	It("observes deletion after losing the finalizer update response", func(ctx SpecContext) {
-		replayDSTPersistence(ctx, "finalizer-response-lost", func(s *dstSimulation) {
+		replayDSTScenario(ctx, "finalizer-response-lost", func(s *dstSimulation) {
 			s.persistence.fault = &dstWriteFault{
 				name: "remove-finalizer", mode: dstLoseResponse,
 				matches: func(ci *v1alpha1.ComputeInstance) bool {
@@ -178,7 +178,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 	})
 
 	It("uses authoritative cleanup reads despite a lagging cache and an API error", func(ctx SpecContext) {
-		replayDSTPersistence(ctx, "lagged-cleanup-observations", func(s *dstSimulation) {
+		replayDSTScenario(ctx, "lagged-cleanup-observations", func(s *dstSimulation) {
 			s.removeResourcesAfter = 5 * time.Second
 			var frozenResources []client.Object
 			sawAbsentWhileLive, sawPresentAfterRemoval, readFailed := false, false, false

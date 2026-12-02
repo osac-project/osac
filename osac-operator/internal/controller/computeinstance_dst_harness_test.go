@@ -97,11 +97,12 @@ type dstSimulation struct {
 	store                client.Client
 	persistence          *dstPersistence
 	target               *dstCluster
-	aap                  *wlFakeAAP
+	aap                  *dstAAP
 	reconciler           *ComputeInstanceReconciler
 	key                  client.ObjectKey
 	resources            []client.Object
-	provisionLive        bool
+	checkpoint           func(dstCheckpoint)
+	controllerEpoch      int
 	provisionAccepted    bool
 	ready                bool
 	deleted              bool
@@ -142,26 +143,33 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 			return autoExternalIPAttachmentOwnerIndexValues(obj.(*v1alpha1.ExternalIPAttachment))
 		}).
 		WithObjects(ci, tenant, sentinel).Build()
-	provider := newWLFakeAAP()
+	provider := &dstAAP{wlFakeAAP: newWLFakeAAP(), operations: make(map[int]*dstOperation)}
 	clock := clocktesting.NewFakeClock(start)
 	persistence := &dstPersistence{Client: store}
 	target := &dstCluster{cached: store, authoritative: store}
-	engine := networktask.New(persistence, store, provider, networktask.Config{Organization: "dst", PollInterval: dstPoll}).WithClock(clock)
 	sim := &dstSimulation{
 		ctx: ctx, start: start, removeResourcesAfter: 3 * time.Second, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
 		store: store, persistence: persistence, target: target, aap: provider, key: client.ObjectKeyFromObject(ci),
-		reconciler: &ComputeInstanceReconciler{
-			Client: persistence, APIReader: store, Scheme: scheme, Recorder: events.NewFakeRecorder(100),
-			mgr:    dstManager{target: target},
-			Engine: engine, ProvisionTemplate: dstProvision, DeprovisionTemplate: dstDeprovision,
-			TenantNamespace: tenant.Namespace, NetworkingNamespace: ci.Namespace,
-			StatusPollInterval: dstPoll, targetCluster: mcmanager.LocalCluster, now: clock.Now,
-		},
 	}
 	sim.record("scenario=%s seed=%d revision=%s providerNetworking=false poll=%s instance=%s uid=%s apiID=%s", scenario, seed, revision, dstPoll, sim.key, ci.UID, dstAPIID)
 	persistence.record = sim.record
-	provider.onLaunch = sim.onLaunch
+	provider.sim = sim
+	sim.startController()
 	return sim
+}
+
+func (s *dstSimulation) startController() {
+	s.controllerEpoch++
+	s.retryDelay = 0
+	engine := networktask.New(s.persistence, s.store, s.aap, networktask.Config{
+		Organization: "dst", PollInterval: dstPoll,
+	}).WithClock(s.clock)
+	s.reconciler = &ComputeInstanceReconciler{
+		Client: s.persistence, APIReader: s.store, Scheme: s.store.Scheme(), Recorder: events.NewFakeRecorder(100),
+		mgr: dstManager{target: s.target}, Engine: engine, ProvisionTemplate: dstProvision, DeprovisionTemplate: dstDeprovision,
+		TenantNamespace: s.key.Namespace, NetworkingNamespace: s.key.Namespace,
+		StatusPollInterval: dstPoll, targetCluster: mcmanager.LocalCluster, now: s.clock.Now,
+	}
 }
 
 func (s *dstSimulation) record(format string, args ...any) {
@@ -183,7 +191,7 @@ func (s *dstSimulation) drain(afterEvent func()) {
 	GinkgoHelper()
 	for step := 0; len(s.events) > 0; step++ {
 		slices.SortStableFunc(s.events, func(a, b dstEvent) int { return a.at.Compare(b.at) })
-		if step >= 100 || s.events[0].at.Sub(s.start) > time.Minute {
+		if step >= 100 || s.events[0].at.Sub(s.start) > 5*time.Minute {
 			s.fail("drain budget exhausted; next event %q", s.events[0].name)
 		}
 		tied := 1
@@ -202,11 +210,26 @@ func (s *dstSimulation) drain(afterEvent func()) {
 }
 
 func (s *dstSimulation) reconcile() {
+	defer func() {
+		if stopped := recover(); stopped != nil {
+			if stopped != dstControllerCrash {
+				panic(stopped)
+			}
+			s.record("controller crashed epoch=%d", s.controllerEpoch)
+			s.startController()
+			s.schedule(0, "reconcile after restart", s.reconcile)
+		}
+	}()
+	epoch := s.controllerEpoch
 	result, err := s.reconciler.Reconcile(s.ctx, mcreconcile.Request{
 		Request: reconcile.Request{NamespacedName: s.key}, ClusterName: mcmanager.LocalCluster,
 	})
 	s.record("requeueAfter=%s error=%v", result.RequeueAfter, err)
-	s.scheduleRequeue(result, err, s.reconcile)
+	s.scheduleRequeue(result, err, func() {
+		if epoch == s.controllerEpoch {
+			s.reconcile()
+		}
+	})
 }
 
 func (s *dstSimulation) scheduleRequeue(result reconcile.Result, err error, run func()) {
@@ -234,42 +257,6 @@ func (s *dstSimulation) delete() {
 		s.fail("request deletion: %v", err)
 	}
 	s.schedule(0, "delete observation", s.reconcile)
-}
-
-// Called inside the AAP double's launch. Provider effects advance through
-// scheduled events after the controller returns.
-func (s *dstSimulation) onLaunch(job wlLaunch) {
-	s.record("job=%d template=%s label=%s accepted", job.id, job.template, job.label)
-	switch job.template {
-	case dstProvision:
-		if s.provisionAccepted {
-			s.fail("unexpected second provision launch")
-		}
-		s.provisionAccepted = true
-		s.provisionLive = true
-		s.schedule(time.Second, "provision job completes", func() {
-			s.aap.setJobStatus(fmt.Sprint(job.id), "successful")
-		})
-		s.schedule(3*time.Second, "provider creates resources", func() {
-			s.createResources()
-			s.provisionLive = false
-			s.schedule(0, "VM ready observation", s.reconcile)
-		})
-	case dstDeprovision:
-		s.schedule(time.Second, "deprovision job completes", func() {
-			s.aap.setJobStatus(fmt.Sprint(job.id), "successful")
-		})
-		s.schedule(s.removeResourcesAfter, "provider removes resources", func() {
-			for _, obj := range s.resources {
-				if err := s.store.Delete(s.ctx, obj); err != nil {
-					s.fail("remove %T %s: %v", obj, client.ObjectKeyFromObject(obj), err)
-				}
-			}
-			s.resources = nil
-		})
-	default:
-		s.fail("unexpected job template %q", job.template)
-	}
 }
 
 func (s *dstSimulation) createResources() {
@@ -316,7 +303,7 @@ func (s *dstSimulation) observe() {
 	s.deleted = apierrors.IsNotFound(err)
 	finalizer := controllerutil.ContainsFinalizer(ci, osacComputeInstanceFinalizer)
 	if !ci.DeletionTimestamp.IsZero() || s.deleted {
-		if !finalizer && (s.provisionLive || len(s.resources) != 0) {
+		if !finalizer && (s.aap.canStillCreate() || len(s.resources) != 0) {
 			s.fail("cleanup finalizer removed with live provisioning or resources")
 		}
 	}

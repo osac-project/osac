@@ -52,8 +52,9 @@ type dstWriteFault struct {
 // store continues to own resource versions, status and finalizer semantics.
 type dstPersistence struct {
 	client.Client
-	fault  *dstWriteFault
-	record func(string, ...any)
+	fault       *dstWriteFault
+	afterCommit func(before, after *v1alpha1.ComputeInstance)
+	record      func(string, ...any)
 }
 
 func (p *dstPersistence) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
@@ -104,7 +105,11 @@ func (p *dstPersistence) write(ctx context.Context, obj client.Object, status bo
 	}
 	fault := p.fault
 	if fault == nil || fault.status != status || !fault.matches(ci) {
-		return commit(obj)
+		err := commit(obj)
+		if err == nil && p.afterCommit != nil {
+			p.afterCommit(current, ci)
+		}
+		return err
 	}
 	p.fault = nil
 	p.record("write-fault=%s mode=%s rv=%s", fault.name, fault.mode, ci.ResourceVersion)

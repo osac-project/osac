@@ -81,6 +81,27 @@ control plane checks cleanup with the CDI API absent. These checks cover
 Kubernetes API persistence and selection. CDI reconciliation, storage
 provisioning, AAP, and guest progression remain outside their scope.
 
+### Uncertain provider jobs and restarts
+
+The standalone label also runs the deletion and restart schedules. Add
+`-ginkgo.focus='ComputeInstance DST uncertain jobs and restarts'` to the
+same command to replay just these schedules. The test names identify the
+provider-call, reconcile, or persisted-state checkpoint under test.
+
+The production reconciler and task engine are reconstructed from fresh
+in-memory state at restart. The simulated Kubernetes store, accepted AAP
+operations, and provider resources survive. The provider model separates
+accepted launches from visible jobs and accepted cancellations from
+terminal completion. Its operation ledger tracks whether any accepted
+launch can still create resources, including jobs temporarily hidden
+from the controller. The tests also verify that a failed deprovision
+job retries without changing resource ownership.
+
+The delayed discovery case becomes visible within the production job
+discovery timeout. These scenarios exercise the operator against a
+deterministic AAP model. Live AAP cancellation, visibility, and retry
+behavior require separate provider evidence.
+
 ## Coverage boundaries
 
 The Kind operator leg disables provider networking and Fulfillment: it proves

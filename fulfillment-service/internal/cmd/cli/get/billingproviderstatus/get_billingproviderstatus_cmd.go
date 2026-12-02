@@ -20,7 +20,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -161,12 +160,7 @@ func orDash(value string) string {
 	if value == "" {
 		return "-"
 	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
+	return terminal.SanitizeTerminalText(value)
 }
 
 const shortHelp = `Show the billing provider status`

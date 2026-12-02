@@ -131,6 +131,14 @@ type VolumeSpec struct {
 	// owner semantics.
 	Cluster *ClusterLocalReference `json:"cluster,omitempty"`
 
+	// DiskKey is which of the owner's disks this volume is ("boot",
+	// "disk-1", ...), projected from the record. The Volume controller
+	// uses it with the owner arm to derive the DataVolume name
+	// (`ci-<owner-id>-<disk-key>`).
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	DiskKey string `json:"diskKey,omitempty"`
+
 	// DiskImage references the DiskImage catalog object the volume is
 	// provisioned from. Absent for blank disks. Immutable after creation.
 	// +kubebuilder:validation:Optional

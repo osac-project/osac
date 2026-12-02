@@ -16,7 +16,7 @@ permissions: {}
 
 jobs:
   comment:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-comment.yml@60208a49722b73ffa08069d3267555cc9b3e5ef9  # v1.3.17
     permissions: {}
     secrets:
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

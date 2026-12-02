@@ -268,7 +268,8 @@ class OsacCLI:
                     args.extend(
                         [
                             "--node-set",
-                            f"name={key},size={val['size']},baremetal-instance-type={val['baremetal_instance_type']['name']}",
+                            f"name={key},size={val['size']},"
+                            f"baremetal-instance-type={val['bare_metal']['instance_type']['name']}",
                         ]
                     )
             elif isinstance(node_sets, list):

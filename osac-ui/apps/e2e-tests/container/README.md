@@ -349,6 +349,15 @@ a runner that can reach the deployment, and configure the variables, secrets,
 pre-run checks, and cleanup for your environment. This fragment does not
 implement OSAC CI's pull-request authorization or integration requirements.
 
+Replace the placeholder deployment step with your job's deployment procedure.
+It must deploy a specific fulfillment-service image and set its
+`fulfillment_image` output to that image's immutable local ID (`sha256:...`)
+or registry digest (`repository@sha256:...`). Capture the ID when the image is
+built or loaded and use that same image for the deployment. Do not resolve a
+shared mutable tag later: another job can move it before CLI extraction. A
+local ID must be available in the test runner's Podman storage. The placeholder
+fails until the deployment is integrated.
+
 The example captures the container log and reports in a private temporary
 directory on the runner; it does not upload them. For OSAC CI, integrate the
 OSAC CI app's private `osac-project/osac-ci-artifacts` storage for both logs
@@ -383,6 +392,13 @@ jobs:
     runs-on: [self-hosted, YOUR_RUNNER_LABEL]
     steps:
       - uses: actions/checkout@v4
+      - name: Deploy OSAC for this job
+        id: deploy
+        run: |
+          # Deploy the captured immutable image, then publish the same value:
+          # printf 'fulfillment_image=%s\n' "$deployed_image_id" >> "$GITHUB_OUTPUT"
+          echo '::error::Replace this step with a deployment that outputs fulfillment_image.'
+          exit 1
       - name: Build the UI E2E image
         id: build
         run: |
@@ -400,8 +416,13 @@ jobs:
         env:
           OSAC_UI_E2E_IMAGE: ${{ steps.build.outputs.image_id }}
           OSAC_ADMIN_PASSWORD: ${{ secrets.OSAC_ADMIN_PASSWORD }}
-          FULFILLMENT_SERVICE_IMAGE: ${{ vars.FULFILLMENT_SERVICE_IMAGE }}
+          FULFILLMENT_SERVICE_IMAGE: ${{ steps.deploy.outputs.fulfillment_image }}
         run: |
+          if [[ ! "$FULFILLMENT_SERVICE_IMAGE" =~ ^sha256:[[:xdigit:]]{64}$ &&
+                ! "$FULFILLMENT_SERVICE_IMAGE" =~ ^[^[:space:]@]+@sha256:[[:xdigit:]]{64}$ ]]; then
+            echo 'Deployment must provide an immutable fulfillment-service image ID or digest.' >&2
+            exit 1
+          fi
           umask 077
           password_file=$(mktemp "${RUNNER_TEMP}/osac-ui-e2e-password.XXXXXXXX")
           cli_dir=$(mktemp -d "${RUNNER_TEMP}/osac-ui-e2e-cli.XXXXXXXX")

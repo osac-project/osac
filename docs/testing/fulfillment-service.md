@@ -65,6 +65,14 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   host-driven stop behavior remain with
   [OSAC-5852](https://redhat.atlassian.net/browse/OSAC-5852). Provider
   provisioning is out of scope.
+- MCP write diagnostics
+  ([OSAC-5881](https://redhat.atlassian.net/browse/OSAC-5881)) cover per-call
+  token exchange, success and error request IDs, immediate gRPC results, and
+  the exact sanitized diagnostic key set through `NewHandler` and the MCP SDK.
+  `it/it_mcp_write_diagnostics_test.go` adds the deployed Fulfillment and
+  PostgreSQL boundary for create, update, delete, cross-tenant rejection, an
+  early failure without a resource ID, and create-only creator behavior.
+  Provider correlation belongs to [QE] [OSAC-5882](https://redhat.atlassian.net/browse/OSAC-5882).
 - MCP network exposure ([DEV] [OSAC-5854](https://redhat.atlassian.net/browse/OSAC-5854)):
   `internal/cmd/service/start/mcpserver` covers typed exposure inputs,
   caller-token forwarding, public-client dispatch, result mapping, and safe
@@ -247,3 +255,5 @@ phase files into the single `junit.xml` at the root of the run's
 `osac-logs-it-<suite>-<run_id>` log bundle, which the ci-observe monitoring
 reads; the phases of one suite share Ginkgo's suite description, so each
 merged `<testsuite>` name carries the phase file's stem.
+
+BMaaS validation and public network-status coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

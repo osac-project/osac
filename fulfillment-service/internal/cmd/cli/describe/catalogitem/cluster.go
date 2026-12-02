@@ -93,7 +93,11 @@ func nodeSetDetails(items map[string]*publicv1.ClusterCatalogNodeSet) []string {
 	result := make([]string, 0, len(keys))
 	for _, key := range keys {
 		set := items[key]
-		result = append(result, fmt.Sprintf("%s: %d nodes; bare metal instance type: %s", key, set.GetSize(), formatFullRef(set.GetBaremetalInstanceType())))
+		kind, ref := "bare metal instance type", formatFullRef(set.GetBareMetal().GetInstanceType())
+		if set.HasVirtualMachine() {
+			kind, ref = "virtual machine instance type", formatFullRef(set.GetVirtualMachine().GetInstanceType())
+		}
+		result = append(result, fmt.Sprintf("%s: %d nodes; %s: %s", key, set.GetSize(), kind, ref))
 	}
 	return result
 }

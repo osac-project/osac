@@ -133,12 +133,12 @@ var _ = Describe("Generic mapper", func() {
 				Spec: privatev1.ClusterSpec_builder{
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"my-node-set": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "my_bmit"}.Build(),
-							Size:                  proto.Int32(123),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "my_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(123),
 						}.Build(),
 						"your-node-set": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "your_bmit"}.Build(),
-							Size:                  proto.Int32(456),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "your_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(456),
 						}.Build(),
 					},
 				}.Build(),
@@ -148,12 +148,12 @@ var _ = Describe("Generic mapper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"my-node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "my_bmit"}.Build(),
-							Size:                  proto.Int32(123),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "my_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(123),
 						}.Build(),
 						"your-node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "your_bmit"}.Build(),
-							Size:                  proto.Int32(456),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "your_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(456),
 						}.Build(),
 					},
 				}.Build(),
@@ -331,8 +331,8 @@ var _ = Describe("Generic mapper", func() {
 				Spec: privatev1.ClusterSpec_builder{
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"new-node-set": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "new_bmit"}.Build(),
-							Size:                  proto.Int32(789),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "new_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(789),
 						}.Build(),
 					},
 				}.Build(),
@@ -341,8 +341,8 @@ var _ = Describe("Generic mapper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"existing-node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "existing_bmit"}.Build(),
-							Size:                  proto.Int32(456),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "existing_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(456),
 						}.Build(),
 					},
 				}.Build(),
@@ -351,12 +351,12 @@ var _ = Describe("Generic mapper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"existing-node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "existing_bmit"}.Build(),
-							Size:                  proto.Int32(456),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "existing_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(456),
 						}.Build(),
 						"new-node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "new_bmit"}.Build(),
-							Size:                  proto.Int32(789),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "new_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(789),
 						}.Build(),
 					},
 				}.Build(),
@@ -368,8 +368,8 @@ var _ = Describe("Generic mapper", func() {
 				Spec: privatev1.ClusterSpec_builder{
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"node-set": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "updated_bmit"}.Build(),
-							Size:                  proto.Int32(999),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "updated_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(999),
 						}.Build(),
 					},
 				}.Build(),
@@ -378,8 +378,8 @@ var _ = Describe("Generic mapper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "original_bmit"}.Build(),
-							Size:                  proto.Int32(123),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "original_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(123),
 						}.Build(),
 					},
 				}.Build(),
@@ -388,8 +388,8 @@ var _ = Describe("Generic mapper", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					NodeSets: map[string]*publicv1.ClusterNodeSet{
 						"node-set": publicv1.ClusterNodeSet_builder{
-							BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "updated_bmit"}.Build(),
-							Size:                  proto.Int32(999),
+							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "updated_bmit"}.Build()}.Build(),
+							Size:      proto.Int32(999),
 						}.Build(),
 					},
 				}.Build(),
@@ -592,9 +592,9 @@ var _ = Describe("Generic mapper", func() {
 				},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"system-node": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 							Id: "system-instance-type-id", Name: "system-instance-type", Tenant: "system",
-						}.Build(),
+						}.Build()}.Build(),
 					}.Build(),
 				},
 			}.Build(),
@@ -624,7 +624,7 @@ var _ = Describe("Generic mapper", func() {
 		Expect(operators[1].GetId()).To(Equal("shared-addon-id"))
 		Expect(operators[1].GetTenant()).To(Equal("shared"))
 		Expect(operators[1].GetShared()).To(BeTrue())
-		nodeSetRef := publicObject.GetSpec().GetNodeSets()["system-node"].GetBaremetalInstanceType()
+		nodeSetRef := publicObject.GetSpec().GetNodeSets()["system-node"].GetBareMetal().GetInstanceType()
 		Expect(nodeSetRef.GetId()).To(BeEmpty())
 		Expect(nodeSetRef.GetTenant()).To(BeEmpty())
 		Expect(proto.Equal(privateObject, original)).To(BeTrue())

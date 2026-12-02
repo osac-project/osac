@@ -50,6 +50,7 @@ type mockComputeInstancesClient struct {
 	updateCount    int
 	lastUpdate     *privatev1.ComputeInstance
 	lastUpdateMask *fieldmaskpb.FieldMask
+	lastUpdateLock bool
 	signalCalled   bool
 	signalCount    int
 	signalID       string
@@ -80,6 +81,7 @@ func (m *mockComputeInstancesClient) Update(ctx context.Context, in *privatev1.C
 	m.updateCount++
 	m.lastUpdate = in.GetObject()
 	m.lastUpdateMask = in.GetUpdateMask()
+	m.lastUpdateLock = in.GetLock()
 	if m.updateError != nil {
 		return nil, m.updateError
 	}
@@ -868,8 +870,9 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mockClient.updateCalled).To(BeTrue())
 			Expect(mockClient.lastUpdate).NotTo(BeNil())
 			Expect(mockClient.lastUpdate.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING))
-			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volumes"))
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
+			Expect(mockClient.lastUpdateLock).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-delete-feedback"))
@@ -1252,8 +1255,9 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(interfaces[0].GetName()).To(Equal("tenant"))
 			Expect(interfaces[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(interfaces[0].GetMacAddress()).To(Equal("02:aa:00:00:00:02"))
-			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volumes"))
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
+			Expect(mockClient.lastUpdateLock).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-feedback"))

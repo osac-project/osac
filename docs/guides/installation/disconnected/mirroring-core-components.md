@@ -202,7 +202,8 @@ before handoff. Then complete the
 MachineConfigPool convergence) and the
 [Doc 1 Acceptance Gate](README.md#doc-1-acceptance-gate). Selected-tier CSV
 verification remains in `installation.md`
-(Core=3, Core+VMaaS=6, Full-stack=7), after operator installation.
+(Core=3, Core+VMaaS=6; BMaaS adds no operator package), after operator
+installation.
 
 Doc 1 ends after mirror inventory and handoff verification. Continue to
 [prerequisites and configuration](prereqs.md), then follow the

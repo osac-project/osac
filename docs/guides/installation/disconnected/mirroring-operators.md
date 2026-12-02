@@ -5,7 +5,7 @@
   - [Operator Package Tiers](#operator-package-tiers)
     - [Core tier - always required](#core-tier---always-required)
     - [VMaaS tier - conditional](#vmaas-tier---conditional)
-    - [BMaaS tier - conditional](#bmaas-tier---conditional)
+    - [BMaaS tier - no operator packages](#bmaas-tier---no-operator-packages)
     - [Profile package counts](#profile-package-counts)
   - [Prerequisites](#prerequisites)
     - [Credential Separation](#credential-separation)
@@ -31,10 +31,10 @@
 
 Mirror the three always-required core operator packages into a
 disconnected mirror registry using `oc-mirror` v2. Add the VMaaS package
-fragment only when `global.services.vmaas.enabled: true`, and add the
-BMaaS package fragment only when `global.services.bmaas.enabled: true`.
-All selected packages are merged into one catalog entry in the
-authoritative ISC and mirrored with one workspace lineage.
+fragment only when `global.services.vmaas.enabled: true`. BMaaS adds no
+operator package; its Metal3 and Ironic images are part of the hub OCP
+release payload. All selected packages are merged into one catalog entry in
+the authoritative ISC and mirrored with one workspace lineage.
 
 After mirroring, a `CatalogSource` CR is applied so that operator `Subscription`
 resources resolve against the local catalog instead of the
@@ -66,11 +66,12 @@ Include when `global.services.vmaas.enabled: true`:
 2. `lvms-operator` - channel `stable-4.22`
 3. `metallb-operator` - channel `stable`
 
-### BMaaS tier - conditional
+### BMaaS tier - no operator packages
 
-Include when `global.services.bmaas.enabled: true`:
-
-1. `multicluster-engine` - channel `stable-2.17`
+BMaaS uses the Bare Metal Operator and Ironic that ship with the hub OCP
+release. Do not add an OLM operator package for BMaaS; mirroring the hub OCP
+release payload covers those images. MCE and the assisted installer belong to
+CaaS, which is out of scope for this guide.
 
 ### Profile package counts
 
@@ -78,7 +79,7 @@ Include when `global.services.bmaas.enabled: true`:
 | ------- | ----------------- | ----- |
 | Core | Three core packages | 3 |
 | Core + VMaaS | Three core plus three VMaaS packages | 6 |
-| Full-stack | Three core plus three VMaaS packages plus MCE | 7 |
+| Full-stack (Core + VMaaS + BMaaS) | Three core plus three VMaaS packages; BMaaS adds no operator package | 6 |
 
 Do not create separate ISCs or workspaces for VMaaS or BMaaS. The dry
 run validates the complete selected package set atomically.
@@ -131,10 +132,10 @@ bastion and the cluster:
 ## ImageSetConfiguration Section
 
 The following YAML is the `operators` portion of the unified
-`ImageSetConfiguration`. It always includes the three core packages,
-adds the three VMaaS packages when VMaaS is selected, and adds MCE when
-BMaaS is selected. All selected packages use one catalog entry and one
-workspace lineage.
+`ImageSetConfiguration`. It always includes the three core packages and adds
+the three VMaaS packages when VMaaS is selected. BMaaS adds no operator
+packages; Metal3 and Ironic are part of the hub OCP release payload. All
+selected packages use one catalog entry and one workspace lineage.
 
 ### Operator Package Reference
 
@@ -149,7 +150,6 @@ constraints are specified in the ImageSetConfiguration below):
 | 4 | `kubevirt-hyperconverged` | VM workloads *(VMaaS only)* |
 | 5 | `lvms-operator` | Local volume provisioning *(VMaaS only)* |
 | 6 | `metallb-operator` | Bare-metal load balancing *(VMaaS only)* |
-| 7 | `multicluster-engine` | Cluster lifecycle and BMaaS *(BMaaS only)* |
 
 ```yaml
 apiVersion: mirror.openshift.io/v2alpha1
@@ -187,17 +187,11 @@ mirror:
         - name: metallb-operator
           channels:
             - name: stable
-
-        # --- BMaaS only (include when global.services.bmaas.enabled) ---
-        - name: multicluster-engine
-          channels:
-            - name: stable-2.17
 ```
 
-For a Core-only profile, remove the entire VMaaS and BMaaS package blocks
-from the example ISC. Keep the VMaaS block only when VMaaS is selected,
-and the BMaaS block only when BMaaS is selected. Make these selections
-before the dry run.
+For a Core-only profile, remove the entire VMaaS package block from the
+example ISC. Keep the VMaaS block only when VMaaS is selected. BMaaS adds no
+operator package. Make these selections before the dry run.
 
 > **Dry-run gate**: after constructing the ISC, run `oc mirror`
 > with `--dry-run` (see
@@ -215,7 +209,6 @@ before the dry run.
 | 4 | `kubevirt-hyperconverged` | `stable` | VM workloads (VMaaS); provides `HyperConverged` CRD *(VMaaS only)* |
 | 5 | `lvms-operator` | `stable-4.22` | Local volume provisioning; provides `LVMCluster` CRD *(VMaaS only)* |
 | 6 | `metallb-operator` | `stable` | Bare-metal load balancing; provides `IPAddressPool` and `L2Advertisement` CRDs *(VMaaS only)* |
-| 7 | `multicluster-engine` | `stable-2.17` | Cluster lifecycle and BMaaS agent services *(BMaaS only)* |
 
 ## Execution Steps
 
@@ -793,14 +786,11 @@ for pkg in "${core_packages[@]}"; do
     }
 done
 
-# 8b. Require the selected profile flags explicitly; never default an
+# 8b. Require the selected VMaaS flag explicitly; never default an
 # unset flag to false because that can skip required handoff checks.
 : "${ENABLE_VMAAS:?Set ENABLE_VMAAS=true or false from the selected profile}"
-: "${ENABLE_BMAAS:?Set ENABLE_BMAAS=true or false from the selected profile}"
 case "$ENABLE_VMAAS" in true|false) ;; *) echo "ERROR: ENABLE_VMAAS must be true or false" >&2; exit 1 ;; esac
-case "$ENABLE_BMAAS" in true|false) ;; *) echo "ERROR: ENABLE_BMAAS must be true or false" >&2; exit 1 ;; esac
-printf 'Selected profile flags: ENABLE_VMAAS=%s ENABLE_BMAAS=%s\n' \
-  "$ENABLE_VMAAS" "$ENABLE_BMAAS"
+printf 'Selected profile flag: ENABLE_VMAAS=%s\n' "$ENABLE_VMAAS"
 
 # 8c. VMaaS package manifests are required only when VMaaS is selected
 if [ "$ENABLE_VMAAS" = "true" ]; then
@@ -812,16 +802,6 @@ if [ "$ENABLE_VMAAS" = "true" ]; then
         exit 1
       }
   done
-fi
-
-# 8d. MCE is required only when BMaaS is selected
-if [ "$ENABLE_BMAAS" = "true" ]; then
-  oc get packagemanifest multicluster-engine \
-    -n openshift-marketplace -o name 2>/dev/null \
-    && echo "OK: BMaaS package multicluster-engine" || {
-      echo "MISSING: BMaaS package multicluster-engine"
-      exit 1
-    }
 fi
 ```
 
@@ -837,9 +817,8 @@ fi
 
 ## CatalogSource naming requirement
 
-The Subscription manifests for the three core packages, the three
-VMaaS packages when VMaaS is selected, and MCE when BMaaS is selected
-use `source: redhat-operators` and
+The Subscription manifests for the three core packages and the three
+VMaaS packages when VMaaS is selected use `source: redhat-operators` and
 `sourceNamespace: openshift-marketplace`. The mirrored CatalogSource
 must therefore use that exact name and namespace.
 
@@ -851,7 +830,6 @@ must therefore use that exact name and namespace.
 | `kubevirt-hyperconverged` | `redhat-operators` |
 | `lvms-operator` | `redhat-operators` |
 | `metallb-operator` | `redhat-operators` |
-| `multicluster-engine` | `redhat-operators` |
 
 **Consequence for disconnected installs**: the mirrored
 `CatalogSource` must be named `redhat-operators` in

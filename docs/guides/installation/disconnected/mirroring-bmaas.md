@@ -1,22 +1,20 @@
-# Category D: Mirroring BMaaS / Metal3 Images
+# Category D: Mirroring BMaaS Images
 
 ## WIP
 
 ## Aim
 
-Mirror Bare Metal as a Service (BMaaS) and Metal3 agent images into a
-disconnected mirror registry using the `additionalImages` section of the
-`oc-mirror` v2 `ImageSetConfiguration`.  Configure IDMS
-(ImageDigestMirrorSet) for image resolution and prepare for the
-post-OSAC-4558 OCI reference approach.
+Mirror the BMaaS-specific `bare-metal-fulfillment-operator` image and verify
+that the Metal3 and Ironic images required by BMaaS are present from the hub
+OCP release payload. BMaaS does not use the assisted installer or its MCE
+images; those belong to CaaS cluster installation.
 
-> **Relationship to the main guide**: this document covers BMaaS-specific
-> images that extend the base `ImageSetConfiguration` from
-> [README.md](README.md).  The operator
-> required for BMaaS (`multicluster-engine`) is covered in
-> [mirroring-operators.md](mirroring-operators.md).  The
-> `bare-metal-fulfillment-operator` core image is covered in
-> [mirroring-core-components.md](mirroring-core-components.md).
+> **Relationship to the main guide**: this document covers the BMaaS-specific
+> image inventory that extends the base `ImageSetConfiguration` from
+> [README.md](README.md). The `bare-metal-fulfillment-operator` core image is
+> covered in [mirroring-core-components.md](mirroring-core-components.md).
+> The Bare Metal Operator and Ironic ship with the hub OCP cluster; OSAC does
+> not install them.
 
 ## Prerequisites
 
@@ -24,10 +22,7 @@ post-OSAC-4558 OCI reference approach.
 | ----- | ------------------ |
 | Conditional Category B inventory included for BMaaS | Shared ISC `mirror.additionalImages` includes the selected `ghcr.io/osac-project/bare-metal-fulfillment-operator` image |
 | BMaaS enabled in OSAC Helm values | `global.services.bmaas.enabled: true` in values file |
-
-<!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS prerequisite operators. See docs/guides/installation/disconnected/operators.md -->
-
-<!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS prerequisite operands. See docs/guides/installation/disconnected/operators.md -->
+| Hub OCP release payload mirrored | The platform release mirror includes the Metal3 and Ironic images used by the Bare Metal Operator |
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS network diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
 
@@ -39,75 +34,38 @@ BMaaS provisioning-network qualification is separate and remains on hold.
 
 | Resource | Minimum |
 | -------- | ------- |
-| Additional disk (mirror registry) | ~5 GiB for agent and discovery ISO images |
+| Additional disk (mirror registry) | No separate BMaaS image set; the `bare-metal-fulfillment-operator` image is counted in Category B |
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS provisioning network. See docs/guides/installation/disconnected/prereqs.md -->
 
-<!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS prerequisite APIs. See docs/guides/installation/disconnected/operators.md -->
-
 ## ImageSetConfiguration Section
 
-Metal3 agent images are used during bare-metal host discovery and
-provisioning.  These images are pulled by the assisted-installer service
-and the Ironic provisioning agents.
-
-The `bare-metal-fulfillment-operator` image is already included in the
-core components (Category B).  The additional Metal3-specific images
-depend on the MCE version and are typically mirrored as part of the MCE
-operator catalog.
+No BMaaS-specific `additionalImages` entry is required beyond the
+`bare-metal-fulfillment-operator` image already listed in Category B. The
+Metal3 agent and Ironic images are part of the hub OCP release payload and are
+mirrored when the platform release is mirrored.
 
 ### Image Reference
 
-The following Metal3 agent images may be required (exact images depend on
-the MCE version; version tags are specified in the ImageSetConfiguration
-below):
-
 | Image | Registry | Purpose |
-| ------- | ---------- | --------- |
-| `registry.redhat.io/multicluster-engine/assisted-installer-agent-rhel9` | registry.redhat.io | Assisted installer discovery agent |
-| `registry.redhat.io/multicluster-engine/assisted-installer-rhel9` | registry.redhat.io | Assisted installer service |
-| `registry.redhat.io/multicluster-engine/assisted-image-service-rhel9` | registry.redhat.io | Assisted image service |
+| ----- | -------- | ------- |
+| `ghcr.io/osac-project/bare-metal-fulfillment-operator` | ghcr.io | BMaaS fulfillment operator (Category B) |
 
-### Agent images as additionalImages
-
-If specific Metal3 agent images need to be mirrored beyond what the MCE
-operator catalog provides, add them to the `additionalImages` section:
-
-```yaml
-  additionalImages:
-    # --- BMaaS / Metal3 agent images ---
-    # These are typically included in the MCE operator catalog mirror.
-    # Add explicit entries only if specific versions are needed or if
-    # the catalog mirror does not include them.
-    #
-    # The exact images depend on the MCE version and the assisted-service
-    # agent configuration.  Common images include:
-    # - name: registry.redhat.io/multicluster-engine/assisted-installer-agent-rhel9:<version>
-    # - name: registry.redhat.io/multicluster-engine/assisted-installer-rhel9:<version>
-    # - name: registry.redhat.io/multicluster-engine/assisted-image-service-rhel9:<version>
-```
-
-> **Note**: When the `multicluster-engine` operator is mirrored as part of
-> Category A, the MCE catalog includes its operand images.  Explicit
-> `additionalImages` entries are only needed for images not bundled in the
-> catalog (e.g., custom agent images or OSAC-specific overrides).
+Do not add assisted-installer or assisted-image-service images for BMaaS.
+Those images are used by MCE for CaaS cluster installation, not by bare-metal
+provisioning.
 
 ## Execution Steps
 
-### Step 1 — Add any additional agent images (if needed)
+### Step 1 — Confirm the hub release payload is mirrored
 
-If specific agent images are missing from the MCE catalog mirror, add them
-to the unified `ImageSetConfiguration` and re-run `oc mirror` using the
-canonical command from
-[mirroring-operators.md § Step 1](mirroring-operators.md#step-1--dry-run-connected-bastion)
-(dry run first, then full mirror).
+When the shared ISC selects platform release mirroring through
+`mirror.platform.channels`, the Metal3 and Ironic images are mirrored with the
+hub OCP release payload. No separate BMaaS mirror run is required. If the hub
+release is mirrored by another mechanism, confirm that its payload includes
+those images before handoff.
 
-### Step 2 — Apply IDMS (disconnected cluster)
-
-Metal3 agent images mirrored from the MCE operator catalog are
-typically referenced by digest and require an **ImageDigestMirrorSet**
-(IDMS).  If you added tagged `additionalImages` entries, also apply
-the generated **ImageTagMirrorSet** (ITMS):
+### Step 2 — Apply IDMS/ITMS (disconnected cluster)
 
 Use Category A's canonical
 [Step 2d](mirroring-operators.md#2d-apply-generated-artifacts), not a direct
@@ -116,19 +74,21 @@ kinds must use `NeverContactSource` before apply or handoff, including an
 explicit `AllowContactingSource` replacement. Complete validation of both
 kinds before either is applied. An absent ITMS is legitimate only when the
 selected inventory needs no tag-based mappings; malformed or empty entry
-arrays in an existing document are not an optional-file skip.
+arrays in an existing document are not an optional-file skip. No
+BMaaS-specific mirror rules are required beyond the shared rules; the
+`bare-metal-fulfillment-operator` image is covered by the Category B
+inventory.
 
-### Step 3 — Verify MCE operator images are mirrored
+### Step 3 — Verify the BMF image and Metal3 CRDs
 
-The `multicluster-engine` operator catalog, mirrored in Category A,
-includes most Metal3 agent images.  Verify they are present:
+Verify the `bare-metal-fulfillment-operator` image at its direct mirror
+reference using the approved administration-host mirror-read client context,
+and require its live-rule coverage and `NeverContactSource` using the
+[live-rule acceptance check](README.md#live-core-image-mirror-rules).
 
-```bash
-# Verify IDMS mirror rules include MCE/assisted entries
-# (this confirms mirror configuration, not that images are
-# present — test a pull to verify registry content)
-oc get idms -o yaml | grep -i "multicluster-engine\|assisted"
-```
+The BMaaS install preflight requires the `baremetalhosts.metal3.io` CRD and a
+`Provisioning` resource with `spec.watchAllNamespaces: true`. OSAC does not
+install the Bare Metal Operator.
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS mirrored-agent diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
 
@@ -137,8 +97,9 @@ oc get idms -o yaml | grep -i "multicluster-engine\|assisted"
 > **Scope note**: Doc 1 retains only BMaaS mirror inventory and
 > mirroring-artifact verification. BMaaS runtime procedures are removed;
 > any Doc 2 installation coverage awaits separate qualification.
-> MCE and BMF image pins are conditional on BMaaS selection
-> (`global.services.bmaas.enabled: true`).
+> The `bare-metal-fulfillment-operator` image pin is conditional on BMaaS
+> selection (`global.services.bmaas.enabled: true`). Metal3 and Ironic images
+> are owned by the hub OCP release, not by OSAC.
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS AgentServiceConfig. See docs/guides/installation/disconnected/operators.md -->
 
@@ -147,19 +108,14 @@ oc get idms -o yaml | grep -i "multicluster-engine\|assisted"
 ## Mirroring artifact checks
 
 After the shared mirror run and Category A apply gate, verify the selected
-`bare-metal-fulfillment-operator` image is present at its direct mirror reference
-using the approved administration-host mirror-read client context. Before
-handoff, require its live, reference-kind-specific mirror coverage and
+`bare-metal-fulfillment-operator` image is present at its direct mirror
+reference using the approved administration-host mirror-read client context.
+Before handoff, require its live, reference-kind-specific mirror coverage and
 `NeverContactSource` using the
 [live-rule acceptance check](README.md#live-core-image-mirror-rules).
 This operator is a Category B `additionalImages` entry, not an OLM package.
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS operator and operand diagnostics. See docs/guides/installation/disconnected/operators.md -->
-
-```bash
-# 4. Check IDMS entries for MCE/Metal3 images
-oc get idms -o yaml | grep -c "multicluster-engine"
-```
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS host and AgentServiceConfig diagnostics. See docs/guides/installation/disconnected/operators.md -->
 
@@ -170,13 +126,9 @@ oc get idms -o yaml | grep -c "multicluster-engine"
 
 ## Known Gaps / Limitations
 
-1. **MCE catalog completeness** — The `multicluster-engine` operator
-   catalog includes most Metal3 agent images, but the exact set depends
-   on the MCE version.  Verify that all required agent images are present
-   in the mirror after running `oc-mirror`.
+1. **Metal3/Ironic images come from the hub release** — They are not part of
+   the OSAC `additionalImages` inventory. Ensure the hub OCP release payload
+   was mirrored; otherwise BMaaS provisioning cannot pull the Ironic images.
 
-<!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS provisioning network. See docs/guides/installation/disconnected/prereqs.md -->
-
-2. **Agent image versioning** — Metal3 agent images are versioned with
-   the MCE release.  Ensure the mirrored MCE version matches the
-   installed operator version to avoid version skew.
+2. **BMaaS WIP** — Runtime qualification and full installation procedures
+   remain deferred to Doc 2.

@@ -81,14 +81,16 @@ The category pages contribute inventory to one authoritative
 Use the same ISC and `oc mirror` workspace for the dry run, full mirror,
 and incremental updates.
 
-- Category A contributes three always-required core operator packages,
-  three VMaaS packages when VMaaS is selected, and MCE when BMaaS is
-  selected.
+- Category A contributes three always-required core operator packages and
+  three VMaaS packages when VMaaS is selected. BMaaS adds no operator
+  package; Metal3 and Ironic are part of the hub OCP release payload.
 - Category B owns the single consolidated `additionalImages` list,
   including Envoy references and both required AAP
   references. BMF is included only for BMaaS.
-- Categories C-E identify VMaaS, BMaaS, and custom AAP images to append
-  before the dry run.
+- Categories C and E identify VMaaS containerdisks and custom AAP
+  execution-environment images to append before the dry run. Category D
+  verifies that the hub OCP release payload provides the Metal3 and Ironic
+  images.
 
 Do not create a separate ISC or workspace for a category. Run the
 canonical mirror commands once after the selected inventory is complete.
@@ -96,7 +98,8 @@ canonical mirror commands once after the selected inventory is complete.
 ### [Category A: Mirroring OLM Operators](mirroring-operators.md)
 
 Mirror OLM-managed operators for the selected OSAC profile
-(3 core always; add 3 VMaaS when selected; add `multicluster-engine` for BMaaS):
+(3 core always; add 3 VMaaS when selected. BMaaS adds no operator package;
+Metal3 and Ironic ship in the hub OCP release payload.):
 
 1. `openshift-cert-manager-operator` — TLS certificate lifecycle
 2. `ansible-automation-platform-operator` — AAP controller/hub
@@ -104,7 +107,6 @@ Mirror OLM-managed operators for the selected OSAC profile
 4. `kubevirt-hyperconverged` — VM workloads *(VMaaS)*
 5. `lvms-operator` — Local volume provisioning *(VMaaS)*
 6. `metallb-operator` — Bare-metal load balancing *(VMaaS)*
-7. `multicluster-engine` — Cluster lifecycle *(BMaaS only)*
 
 ### [Category B: Mirroring Core Components](mirroring-core-components.md)
 
@@ -134,7 +136,10 @@ Mirror VM disk images (containerdisks) for VMaaS:
 
 ### [Category D: Mirroring BMaaS Images](mirroring-bmaas.md)
 
-TODO: Placeholder section for BMaaS / Metal3 OCI images
+BMaaS uses the Bare Metal Operator and Ironic that ship in the hub OCP
+release payload. Mirror the hub release; no separate Metal3 or
+assisted-installer inventory is required. The only BMaaS-specific image is
+`bare-metal-fulfillment-operator` (Category B).
 
 ### [Category E: Mirroring AAP Images](mirroring-aap.md)
 
@@ -151,7 +156,7 @@ flowchart TD
     C1A[Category A: selected operator tiers] --> ISC[One authoritative ISC]
     C1B[Category B: consolidated additionalImages] --> ISC
     C1C[Category C: VMaaS image inventory] --> ISC
-    C1D[Category D: BMaaS image inventory] --> ISC
+    C1D[Category D: BMaaS hub release verification] -.-> GATE
     C1E[Category E: custom AAP EE inventory] --> ISC
     ISC --> DRY[Dry run]
     DRY -->|pass| FULL[Full mirror using same workspace]
@@ -193,10 +198,10 @@ flowchart TD
 
    <!-- Moved to installation.md §4.1 Preparing the cluster. See docs/guides/installation/disconnected/installation.md -->
 
-5. **Three-tier operator model** — Three core operators are always
+5. **Core and VMaaS operator tiers** — Three core operators are always
    required. Add three VMaaS operators when
-   `global.services.vmaas.enabled: true`. Add `multicluster-engine`
-   only when `global.services.bmaas.enabled: true`.
+   `global.services.vmaas.enabled: true`. BMaaS adds no operator
+   package; Metal3 and Ironic are part of the hub OCP release payload.
 
 ## Quick Reference
 
@@ -208,7 +213,7 @@ flowchart TD
 | Metering service (mandatory) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
 | Metering adapter (M360, optional) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
 | VM containerdisks | `additionalImages` in ISC | [Category C](mirroring-vmaas.md) |
-| Metal3 agent images | MCE operator catalog + `additionalImages` | [Category D](mirroring-bmaas.md) |
+| Metal3/Ironic images | Included in the hub OCP release payload; BMF image in Category B | [Category D](mirroring-bmaas.md) |
 | AAP controller/hub images | AAP operator catalog (via RELATED_IMAGE) | [Category E](mirroring-aap.md) |
 | Helm charts | Bastion laptop (NOT oc-mirror) | [Category B](mirroring-core-components.md) |
 
@@ -221,7 +226,7 @@ Complete this checklist before entering `prereqs.md` §2 and the remaining Doc 2
 - [ ] For each selected Core image, applied live rules of the applicable kind (ITMS for tags, IDMS for digests) have a most-specific matching source with nonempty mirrors and `mirrorSourcePolicy: NeverContactSource`; the check below passes, including all rules tied at that specificity
 - [ ] If VMaaS is selected, selected upstream containerdisk repositories and exact tags are retained in existing records, and Category C's most-specific source coverage and exact mirror-tag checks pass; CDI import acceptance remains separate
 - [ ] If VMaaS is selected, all three VMaaS package manifests are visible
-- [ ] If BMaaS is selected, the MCE package manifest is visible
+- [ ] If BMaaS is selected, the `bare-metal-fulfillment-operator` image is present at its direct mirror reference and its live-rule check passes
 - [ ] Representative selected-image pulls from the populated mirror succeed in the approved administration-host mirror-read client context, using read-only mirror credentials and direct mirror references; these are not the later original-reference node pull or actual CDI import tests
 - [ ] ISC and workspace metadata are archived for incremental updates
 

@@ -7,6 +7,9 @@ import type {
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
+  AddOnOperator,
+  AddOnOperators,
+  type AddOnOperatorsGetRequest,
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemsCreateRequest,
   BareMetalInstanceCatalogItemsCreateResponse,
@@ -243,6 +246,7 @@ import { UnauthorizedError } from '../utils/unauthorizedError';
 
 export type MockApiFixtures = {
   privateAddOnOperators?: PrivateAddOnOperator[];
+  addOnOperators?: AddOnOperator[];
   enabledServices?: ServiceTier[];
   catalogItems?: ComputeInstanceCatalogItem[];
   computeInstances?: ComputeInstance[];
@@ -531,6 +535,9 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
     | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
+  onAddOnOperatorGet?: (
+    req: AddOnOperatorsGetRequest,
+  ) => { object?: AddOnOperator } | Promise<{ object?: AddOnOperator }>;
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -583,7 +590,11 @@ export type MockTransportOverrides = {
     | MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>>;
   onClusterCreate?: (req: ClustersCreateRequest) => ClustersCreateResponse;
-  onClusterGet?: (req: ClustersGetRequest) => MessageInitShape<typeof ClustersGetResponseSchema>;
+  onClusterGet?: (
+    req: ClustersGetRequest,
+  ) =>
+    | MessageInitShape<typeof ClustersGetResponseSchema>
+    | Promise<MessageInitShape<typeof ClustersGetResponseSchema>>;
   onClusterUpdate?: (
     req: ClustersUpdateRequest,
   ) => MessageInitShape<typeof ClustersUpdateResponseSchema>;
@@ -772,6 +783,7 @@ export const createMockConnectTransport = (
   const clusterTemplates = fixtures.clusterTemplates ?? [];
   const computeInstanceTemplates = fixtures.computeInstanceTemplates ?? [];
   const clusterVersions = fixtures.clusterVersions ?? [];
+  const addOnOperators = fixtures.addOnOperators ?? [];
   const tenants = fixtures.tenants ?? [];
   const identityProviders = fixtures.identityProviders ?? [];
   const projects = fixtures.projects ?? [];
@@ -1014,6 +1026,18 @@ export const createMockConnectTransport = (
         get: (req) => ({
           object: clusterVersions.find((i) => i.id === req.id),
         }),
+      });
+
+      router.service(AddOnOperators, {
+        list: () => ({
+          items: addOnOperators,
+          size: addOnOperators.length,
+          total: addOnOperators.length,
+        }),
+        get: (req) =>
+          overrides.onAddOnOperatorGet?.(req) ?? {
+            object: addOnOperators.find((operator) => operator.id === req.id),
+          },
       });
 
       router.service(VirtualNetworks, {

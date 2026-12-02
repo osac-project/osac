@@ -50,6 +50,7 @@ type PrivateClusterCatalogItemsServer struct {
 	addOnOperatorsDao         *dao.GenericDAO[*privatev1.AddOnOperator]
 	generic                   *GenericServer[*privatev1.ClusterCatalogItem]
 	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType]
+	instanceTypesDao          *dao.GenericDAO[*privatev1.InstanceType]
 }
 
 func NewPrivateClusterCatalogItemsServer() *PrivateClusterCatalogItemsServerBuilder {
@@ -169,8 +170,17 @@ func (b *PrivateClusterCatalogItemsServerBuilder) Build() (result *PrivateCluste
 	if err != nil {
 		return
 	}
+	instanceTypesDao, err := dao.NewGenericDAO[*privatev1.InstanceType]().
+		SetLogger(b.logger).
+		SetTenancyLogic(b.tenancyLogic).
+		SetMetricsRegisterer(b.metricsRegisterer).
+		Build()
+	if err != nil {
+		return
+	}
 	result = &PrivateClusterCatalogItemsServer{
 		bareMetalInstanceTypesDao: bareMetalInstanceTypesDao,
+		instanceTypesDao:          instanceTypesDao,
 		templatesDao:              templatesDao,
 		clusterVersionsDao:        clusterVersionsDao,
 		secretsDao:                secretsDao,
@@ -231,7 +241,7 @@ func (s *PrivateClusterCatalogItemsServer) prepareCatalogItemCandidate(
 	if err := s.validateAndCanonicalizeTemplate(ctx, current, candidate); err != nil {
 		return err
 	}
-	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.bareMetalInstanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
+	if err := validateAndCanonicalizeClusterCatalogItemPolicies(ctx, candidate, s.bareMetalInstanceTypesDao, s.instanceTypesDao, s.clusterVersionsDao, s.secretsDao, s.subnetsDao, s.securityGroupsDao, s.addOnOperatorsDao); err != nil {
 		return err
 	}
 	return nil

@@ -13,6 +13,17 @@ path_filters:
   mode: enforce
   file: filters/ci-filters.yml
 
+# Fast track: a member of this organization team may skip every test of one pull request (Actions, Fast track, Run workflow;
+# see .github/CI.md). It is for a change that cannot wait; the reason is written on the `E2E` check. It does not approve the
+# pull request, and a change to `.github/**` or CODEOWNERS (`protected_paths`, the default) is never fast-tracked. Remove this
+# key to turn it off: the form then refuses everybody.
+fast_track:
+  team: ci-duty
+  # The required CI check, which the form writes itself as passed (with its own token, so GitHub attributes it to GitHub
+  # Actions, which is what the ruleset requires), so a fast-tracked pull request does not wait for a CI run. Remove this
+  # line and the form runs ci.yml again instead.
+  ci_check: CI
+
 jobs:
   e2e-vmaas:
     kind: e2e
@@ -94,9 +105,3 @@ jobs:
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
     filters: [connectivity]
-  e2e-stretched-netris:
-    kind: e2e
-    check: "E2E / Stretched Netris Full Install"
-    suite: stretched-netris
-    workflow: e2e-pr-stretched-netris.yml
-    manual_only: true

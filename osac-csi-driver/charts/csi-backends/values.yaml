@@ -29,6 +29,20 @@ vast:
       enabled: false
     nfs:
       enabled: false
+      tls:
+        # Leave empty for an OpenShift service-serving certificate.
+        existingSecret: ""
+      envoy:
+        image:
+          repository: ghcr.io/osac-project/envoy
+          tag: v1.33.0
+          pullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
   config:
     # X_CSI_MODE for the vendor controller:
     #   "controller"           -> controller-only; the operator issues only

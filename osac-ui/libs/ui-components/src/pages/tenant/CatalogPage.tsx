@@ -288,16 +288,6 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
     );
   };
 
-  const filteredText =
-    selectedTotalItems === undefined
-      ? undefined
-      : data.length === selectedTotalItems
-        ? t('{{count}} catalog item', { count: selectedTotalItems })
-        : t('{{shown}} of {{count}} catalog item', {
-            shown: data.length,
-            count: selectedTotalItems,
-          });
-
   return (
     <ListPage
       title={t('Catalog')}
@@ -314,9 +304,8 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={data.length === 0 || error || isLoading ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={!data.length ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

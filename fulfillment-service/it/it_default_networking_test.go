@@ -244,8 +244,8 @@ var _ = Describe("Default networking provisioning", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: templateID}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"workers": publicv1.ClusterNodeSet_builder{
-								Size:                  new(int32(1)),
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID}.Build(),
+								Size:      new(int32(1)),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID}.Build()}.Build(),
 							}.Build(),
 						},
 						NetworkAttachment: attachment,

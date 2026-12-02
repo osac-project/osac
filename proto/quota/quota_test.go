@@ -62,7 +62,7 @@ func TestKinds(t *testing.T) {
 				{Path: "spec.node_sets", Creates: &Creates{
 					Kind:       "BareMetalInstance",
 					CountField: "size",
-					Set:        map[string]string{"spec.instance_type": "baremetal_instance_type"},
+					Set:        map[string]string{"spec.instance_type": "bare_metal.instance_type"},
 				}},
 			},
 		},
@@ -335,8 +335,8 @@ func TestPriceCluster(t *testing.T) {
 		Spec: &privatev1.ClusterSpec{
 			NodeSets: map[string]*privatev1.ClusterNodeSet{
 				"compute": {
-					Size:                  proto.Int32(3),
-					BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"},
+					Size:   proto.Int32(3),
+					Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"}}.Build()},
 				},
 			},
 			AutoExternalIpAttachment: proto.Bool(true),
@@ -609,8 +609,8 @@ func TestPriceReferencesById(t *testing.T) {
 			Spec: &privatev1.ClusterSpec{
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"compute": {
-						Size:                  proto.Int32(2),
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Id: "host-id"},
+						Size:   proto.Int32(2),
+						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Id: "host-id"}}.Build()},
 					},
 				},
 			},
@@ -718,8 +718,8 @@ func TestPriceLargeNodeSet(t *testing.T) {
 		Spec: &privatev1.ClusterSpec{
 			NodeSets: map[string]*privatev1.ClusterNodeSet{
 				"compute": {
-					Size:                  proto.Int32(1000000),
-					BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"},
+					Size:   proto.Int32(1000000),
+					Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "metal-1tb"}}.Build()},
 				},
 			},
 		},

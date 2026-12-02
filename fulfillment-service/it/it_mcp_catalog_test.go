@@ -155,9 +155,9 @@ var _ = Describe("MCP catalog offering administration", func() {
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(deleted).To(Equal(mcpserver.DeleteCatalogOfferingOutput{
-			Kind: "compute_instance", ID: created.ID,
-		}))
+		Expect(deleted.RequestID).ToNot(BeEmpty())
+		Expect(deleted.Kind).To(Equal("compute_instance"))
+		Expect(deleted.ID).To(Equal(created.ID))
 
 		_, err = offerings.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{
 			Id: created.ID,
@@ -651,9 +651,9 @@ func assertMcpCatalogOfferingTenantIsolation(
 		},
 	)
 	Expect(err).ToNot(HaveOccurred())
-	Expect(deletedOwnOffering).To(Equal(mcpserver.DeleteCatalogOfferingOutput{
-		Kind: string(kind), ID: createdB.ID,
-	}))
+	Expect(deletedOwnOffering.RequestID).ToNot(BeEmpty())
+	Expect(deletedOwnOffering.Kind).To(Equal(string(kind)))
+	Expect(deletedOwnOffering.ID).To(Equal(createdB.ID))
 	_, err = accessB.get(ctx, createdB.ID)
 	Expect(status.Code(err)).To(Equal(codes.NotFound))
 

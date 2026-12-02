@@ -164,15 +164,15 @@ var _ = Describe("Cluster upgrade", func() {
 		return map[string]*publicv1.ClusterNodeSet{
 			"compute": publicv1.ClusterNodeSet_builder{
 				Size: proto.Int32(1),
-				BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+				BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
 					Id: bmitID, Shared: true,
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 			"gpu": publicv1.ClusterNodeSet_builder{
 				Size: proto.Int32(1),
-				BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+				BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
 					Id: bmitID, Shared: true,
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 		}
 	}

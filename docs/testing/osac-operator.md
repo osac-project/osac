@@ -48,6 +48,9 @@ progression are simulated. The baseline uses a ready tenant and disabled
 provider networking. It requires no Envtest assets, running services, or
 credentials. Envtest and deployed lifecycle suites cover their own boundaries.
 
+The [extended-discovery evidence pack](dst-discovery-timeout/README.md) includes a portable failing simulation,
+a source audit, and two real-AAP validation procedures. It records an unconfirmed provider assumption, not a deployed incident.
+
 ### Persistence failures
 
 The simulation injects a rejection before commit, a competing resource

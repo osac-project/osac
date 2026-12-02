@@ -1,0 +1,646 @@
+Simulation-only evidence captured by the portable reproducer.
+Production-code revision: e8715a802. Only documentation/package files were uncommitted.
+No real AAP or Kubernetes cluster was contacted.
+
+DEPROVISION-START ORACLE
+[FAILED] deprovision started while an accepted provision could still create resources
+0s scenario=lost-launch-restart-and-late-completion seed=17 revision=e8715a802a110b323c63b9cacdf1a9282b4b1a69 providerNetworking=false poll=2s instance=dst-control/dst-vm uid=dst-compute-uid apiID=dst-api-id
+0s event=observe create
+0s job=5001 template=dst-provision label=osac-provision-none-dst-api-id-1 owner=dst-api-id accepted
+0s job=5001 accepted response lost
+0s requeueAfter=2s error=<nil>
+0s phase=Starting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=restart after lost launch response
+0s controller restarted epoch=2
+0s phase=Starting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=delete observation
+0s job discovery fails label=osac-provision-none-dst-api-id-1
+0s requeueAfter=10s error=<nil>
+0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=provision job starts
+0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+1s event=repeated reconcile delivery
+1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1s requeueAfter=10s error=<nil>
+1s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1s job status task=provision state=Running
+2s event=poll
+2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2s job status task=provision state=Running
+2s event=repeated reconcile delivery
+2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2s requeueAfter=10s error=<nil>
+2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2s job status task=provision state=Running
+10s event=poll
+10s discovery label=osac-provision-none-dst-api-id-1 visible=0
+10s requeueAfter=10s error=<nil>
+10s phase=Deleting ready=false finalizer=true deleted=false resources=0
+10s job status task=provision state=Running
+11s event=poll
+11s discovery label=osac-provision-none-dst-api-id-1 visible=0
+11s requeueAfter=10s error=<nil>
+11s phase=Deleting ready=false finalizer=true deleted=false resources=0
+11s job status task=provision state=Running
+12s event=poll
+12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+12s requeueAfter=10s error=<nil>
+12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+12s job status task=provision state=Running
+18s event=repeated reconcile delivery
+18s discovery label=osac-provision-none-dst-api-id-1 visible=0
+18s requeueAfter=10s error=<nil>
+18s phase=Deleting ready=false finalizer=true deleted=false resources=0
+18s job status task=provision state=Running
+20s event=poll
+20s discovery label=osac-provision-none-dst-api-id-1 visible=0
+20s requeueAfter=10s error=<nil>
+20s phase=Deleting ready=false finalizer=true deleted=false resources=0
+20s job status task=provision state=Running
+21s event=poll
+21s discovery label=osac-provision-none-dst-api-id-1 visible=0
+21s requeueAfter=10s error=<nil>
+21s phase=Deleting ready=false finalizer=true deleted=false resources=0
+21s job status task=provision state=Running
+22s event=poll
+22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+22s requeueAfter=10s error=<nil>
+22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+22s job status task=provision state=Running
+22s event=repeated reconcile delivery
+22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+22s requeueAfter=10s error=<nil>
+22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+22s job status task=provision state=Running
+28s event=poll
+28s discovery label=osac-provision-none-dst-api-id-1 visible=0
+28s requeueAfter=10s error=<nil>
+28s phase=Deleting ready=false finalizer=true deleted=false resources=0
+28s job status task=provision state=Running
+30s event=poll
+30s discovery label=osac-provision-none-dst-api-id-1 visible=0
+30s requeueAfter=10s error=<nil>
+30s phase=Deleting ready=false finalizer=true deleted=false resources=0
+30s job status task=provision state=Running
+31s event=poll
+31s discovery label=osac-provision-none-dst-api-id-1 visible=0
+31s requeueAfter=10s error=<nil>
+31s phase=Deleting ready=false finalizer=true deleted=false resources=0
+31s job status task=provision state=Running
+32s event=poll
+32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+32s requeueAfter=10s error=<nil>
+32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+32s job status task=provision state=Running
+32s event=poll
+32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+32s requeueAfter=10s error=<nil>
+32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+32s job status task=provision state=Running
+38s event=poll
+38s discovery label=osac-provision-none-dst-api-id-1 visible=0
+38s requeueAfter=10s error=<nil>
+38s phase=Deleting ready=false finalizer=true deleted=false resources=0
+38s job status task=provision state=Running
+40s event=poll
+40s discovery label=osac-provision-none-dst-api-id-1 visible=0
+40s requeueAfter=10s error=<nil>
+40s phase=Deleting ready=false finalizer=true deleted=false resources=0
+40s job status task=provision state=Running
+41s event=poll
+41s discovery label=osac-provision-none-dst-api-id-1 visible=0
+41s requeueAfter=10s error=<nil>
+41s phase=Deleting ready=false finalizer=true deleted=false resources=0
+41s job status task=provision state=Running
+42s event=poll
+42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+42s requeueAfter=10s error=<nil>
+42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+42s job status task=provision state=Running
+42s event=poll
+42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+42s requeueAfter=10s error=<nil>
+42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+42s job status task=provision state=Running
+48s event=poll
+48s discovery label=osac-provision-none-dst-api-id-1 visible=0
+48s requeueAfter=10s error=<nil>
+48s phase=Deleting ready=false finalizer=true deleted=false resources=0
+48s job status task=provision state=Running
+50s event=poll
+50s discovery label=osac-provision-none-dst-api-id-1 visible=0
+50s requeueAfter=10s error=<nil>
+50s phase=Deleting ready=false finalizer=true deleted=false resources=0
+50s job status task=provision state=Running
+51s event=poll
+51s discovery label=osac-provision-none-dst-api-id-1 visible=0
+51s requeueAfter=10s error=<nil>
+51s phase=Deleting ready=false finalizer=true deleted=false resources=0
+51s job status task=provision state=Running
+52s event=poll
+52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+52s requeueAfter=10s error=<nil>
+52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+52s job status task=provision state=Running
+52s event=poll
+52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+52s requeueAfter=10s error=<nil>
+52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+52s job status task=provision state=Running
+58s event=poll
+58s discovery label=osac-provision-none-dst-api-id-1 visible=0
+58s requeueAfter=10s error=<nil>
+58s phase=Deleting ready=false finalizer=true deleted=false resources=0
+58s job status task=provision state=Running
+1m0s event=poll
+1m0s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m0s requeueAfter=10s error=<nil>
+1m0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m0s job status task=provision state=Running
+1m1s event=poll
+1m1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m1s requeueAfter=10s error=<nil>
+1m1s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m1s job status task=provision state=Running
+1m2s event=poll
+1m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m2s requeueAfter=10s error=<nil>
+1m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m2s job status task=provision state=Running
+1m2s event=poll
+1m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m2s requeueAfter=10s error=<nil>
+1m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m2s job status task=provision state=Running
+1m8s event=poll
+1m8s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m8s requeueAfter=10s error=<nil>
+1m8s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m8s job status task=provision state=Running
+1m10s event=poll
+1m10s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m10s requeueAfter=10s error=<nil>
+1m10s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m10s job status task=provision state=Running
+1m11s event=poll
+1m11s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m11s requeueAfter=10s error=<nil>
+1m11s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m11s job status task=provision state=Running
+1m12s event=poll
+1m12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m12s requeueAfter=10s error=<nil>
+1m12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m12s job status task=provision state=Running
+1m12s event=poll
+1m12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m12s requeueAfter=10s error=<nil>
+1m12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m12s job status task=provision state=Running
+1m18s event=poll
+1m18s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m18s requeueAfter=10s error=<nil>
+1m18s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m18s job status task=provision state=Running
+1m20s event=poll
+1m20s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m20s requeueAfter=10s error=<nil>
+1m20s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m20s job status task=provision state=Running
+1m21s event=poll
+1m21s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m21s requeueAfter=10s error=<nil>
+1m21s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m21s job status task=provision state=Running
+1m22s event=poll
+1m22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m22s requeueAfter=10s error=<nil>
+1m22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m22s job status task=provision state=Running
+1m22s event=poll
+1m22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m22s requeueAfter=10s error=<nil>
+1m22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m22s job status task=provision state=Running
+1m28s event=poll
+1m28s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m28s requeueAfter=10s error=<nil>
+1m28s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m28s job status task=provision state=Running
+1m30s event=poll
+1m30s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m30s requeueAfter=10s error=<nil>
+1m30s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m30s job status task=provision state=Running
+1m31s event=poll
+1m31s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m31s requeueAfter=10s error=<nil>
+1m31s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m31s job status task=provision state=Running
+1m32s event=poll
+1m32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m32s requeueAfter=10s error=<nil>
+1m32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m32s job status task=provision state=Running
+1m32s event=poll
+1m32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m32s requeueAfter=10s error=<nil>
+1m32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m32s job status task=provision state=Running
+1m38s event=poll
+1m38s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m38s requeueAfter=10s error=<nil>
+1m38s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m38s job status task=provision state=Running
+1m40s event=poll
+1m40s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m40s requeueAfter=10s error=<nil>
+1m40s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m40s job status task=provision state=Running
+1m41s event=poll
+1m41s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m41s requeueAfter=10s error=<nil>
+1m41s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m41s job status task=provision state=Running
+1m42s event=poll
+1m42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m42s requeueAfter=10s error=<nil>
+1m42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m42s job status task=provision state=Running
+1m42s event=poll
+1m42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m42s requeueAfter=10s error=<nil>
+1m42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m42s job status task=provision state=Running
+1m48s event=poll
+1m48s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m48s requeueAfter=10s error=<nil>
+1m48s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m48s job status task=provision state=Running
+1m50s event=poll
+1m50s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m50s requeueAfter=10s error=<nil>
+1m50s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m50s job status task=provision state=Running
+1m51s event=poll
+1m51s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m51s requeueAfter=10s error=<nil>
+1m51s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m51s job status task=provision state=Running
+1m52s event=poll
+1m52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m52s requeueAfter=10s error=<nil>
+1m52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m52s job status task=provision state=Running
+1m52s event=poll
+1m52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m52s requeueAfter=10s error=<nil>
+1m52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m52s job status task=provision state=Running
+1m58s event=poll
+1m58s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m58s requeueAfter=10s error=<nil>
+1m58s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m58s job status task=provision state=Running
+2m0s event=poll
+2m0s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m0s requeueAfter=10s error=<nil>
+2m0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2m0s job status task=provision state=Running
+2m1s event=poll
+2m1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m1s job=5002 template=dst-deprovision label=osac-deprovision-none-dst-api-id-1 owner=dst-api-id accepted
+
+FINALIZER ORACLE (diagnostic continuation)
+[FAILED] cleanup finalizer removed with live provisioning or resources
+0s scenario=lost-launch-restart-and-late-completion seed=17 revision=e8715a802a110b323c63b9cacdf1a9282b4b1a69 providerNetworking=false poll=2s instance=dst-control/dst-vm uid=dst-compute-uid apiID=dst-api-id
+0s event=observe create
+0s job=5001 template=dst-provision label=osac-provision-none-dst-api-id-1 owner=dst-api-id accepted
+0s job=5001 accepted response lost
+0s requeueAfter=2s error=<nil>
+0s phase=Starting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=restart after lost launch response
+0s controller restarted epoch=2
+0s phase=Starting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=delete observation
+0s job discovery fails label=osac-provision-none-dst-api-id-1
+0s requeueAfter=10s error=<nil>
+0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+0s event=provision job starts
+0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+0s job status task=provision state=Running
+1s event=repeated reconcile delivery
+1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1s requeueAfter=10s error=<nil>
+1s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1s job status task=provision state=Running
+2s event=poll
+2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2s job status task=provision state=Running
+2s event=repeated reconcile delivery
+2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2s requeueAfter=10s error=<nil>
+2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2s job status task=provision state=Running
+10s event=poll
+10s discovery label=osac-provision-none-dst-api-id-1 visible=0
+10s requeueAfter=10s error=<nil>
+10s phase=Deleting ready=false finalizer=true deleted=false resources=0
+10s job status task=provision state=Running
+11s event=poll
+11s discovery label=osac-provision-none-dst-api-id-1 visible=0
+11s requeueAfter=10s error=<nil>
+11s phase=Deleting ready=false finalizer=true deleted=false resources=0
+11s job status task=provision state=Running
+12s event=poll
+12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+12s requeueAfter=10s error=<nil>
+12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+12s job status task=provision state=Running
+18s event=repeated reconcile delivery
+18s discovery label=osac-provision-none-dst-api-id-1 visible=0
+18s requeueAfter=10s error=<nil>
+18s phase=Deleting ready=false finalizer=true deleted=false resources=0
+18s job status task=provision state=Running
+20s event=poll
+20s discovery label=osac-provision-none-dst-api-id-1 visible=0
+20s requeueAfter=10s error=<nil>
+20s phase=Deleting ready=false finalizer=true deleted=false resources=0
+20s job status task=provision state=Running
+21s event=poll
+21s discovery label=osac-provision-none-dst-api-id-1 visible=0
+21s requeueAfter=10s error=<nil>
+21s phase=Deleting ready=false finalizer=true deleted=false resources=0
+21s job status task=provision state=Running
+22s event=poll
+22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+22s requeueAfter=10s error=<nil>
+22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+22s job status task=provision state=Running
+22s event=repeated reconcile delivery
+22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+22s requeueAfter=10s error=<nil>
+22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+22s job status task=provision state=Running
+28s event=poll
+28s discovery label=osac-provision-none-dst-api-id-1 visible=0
+28s requeueAfter=10s error=<nil>
+28s phase=Deleting ready=false finalizer=true deleted=false resources=0
+28s job status task=provision state=Running
+30s event=poll
+30s discovery label=osac-provision-none-dst-api-id-1 visible=0
+30s requeueAfter=10s error=<nil>
+30s phase=Deleting ready=false finalizer=true deleted=false resources=0
+30s job status task=provision state=Running
+31s event=poll
+31s discovery label=osac-provision-none-dst-api-id-1 visible=0
+31s requeueAfter=10s error=<nil>
+31s phase=Deleting ready=false finalizer=true deleted=false resources=0
+31s job status task=provision state=Running
+32s event=poll
+32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+32s requeueAfter=10s error=<nil>
+32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+32s job status task=provision state=Running
+32s event=poll
+32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+32s requeueAfter=10s error=<nil>
+32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+32s job status task=provision state=Running
+38s event=poll
+38s discovery label=osac-provision-none-dst-api-id-1 visible=0
+38s requeueAfter=10s error=<nil>
+38s phase=Deleting ready=false finalizer=true deleted=false resources=0
+38s job status task=provision state=Running
+40s event=poll
+40s discovery label=osac-provision-none-dst-api-id-1 visible=0
+40s requeueAfter=10s error=<nil>
+40s phase=Deleting ready=false finalizer=true deleted=false resources=0
+40s job status task=provision state=Running
+41s event=poll
+41s discovery label=osac-provision-none-dst-api-id-1 visible=0
+41s requeueAfter=10s error=<nil>
+41s phase=Deleting ready=false finalizer=true deleted=false resources=0
+41s job status task=provision state=Running
+42s event=poll
+42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+42s requeueAfter=10s error=<nil>
+42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+42s job status task=provision state=Running
+42s event=poll
+42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+42s requeueAfter=10s error=<nil>
+42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+42s job status task=provision state=Running
+48s event=poll
+48s discovery label=osac-provision-none-dst-api-id-1 visible=0
+48s requeueAfter=10s error=<nil>
+48s phase=Deleting ready=false finalizer=true deleted=false resources=0
+48s job status task=provision state=Running
+50s event=poll
+50s discovery label=osac-provision-none-dst-api-id-1 visible=0
+50s requeueAfter=10s error=<nil>
+50s phase=Deleting ready=false finalizer=true deleted=false resources=0
+50s job status task=provision state=Running
+51s event=poll
+51s discovery label=osac-provision-none-dst-api-id-1 visible=0
+51s requeueAfter=10s error=<nil>
+51s phase=Deleting ready=false finalizer=true deleted=false resources=0
+51s job status task=provision state=Running
+52s event=poll
+52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+52s requeueAfter=10s error=<nil>
+52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+52s job status task=provision state=Running
+52s event=poll
+52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+52s requeueAfter=10s error=<nil>
+52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+52s job status task=provision state=Running
+58s event=poll
+58s discovery label=osac-provision-none-dst-api-id-1 visible=0
+58s requeueAfter=10s error=<nil>
+58s phase=Deleting ready=false finalizer=true deleted=false resources=0
+58s job status task=provision state=Running
+1m0s event=poll
+1m0s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m0s requeueAfter=10s error=<nil>
+1m0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m0s job status task=provision state=Running
+1m1s event=poll
+1m1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m1s requeueAfter=10s error=<nil>
+1m1s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m1s job status task=provision state=Running
+1m2s event=poll
+1m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m2s requeueAfter=10s error=<nil>
+1m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m2s job status task=provision state=Running
+1m2s event=poll
+1m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m2s requeueAfter=10s error=<nil>
+1m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m2s job status task=provision state=Running
+1m8s event=poll
+1m8s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m8s requeueAfter=10s error=<nil>
+1m8s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m8s job status task=provision state=Running
+1m10s event=poll
+1m10s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m10s requeueAfter=10s error=<nil>
+1m10s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m10s job status task=provision state=Running
+1m11s event=poll
+1m11s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m11s requeueAfter=10s error=<nil>
+1m11s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m11s job status task=provision state=Running
+1m12s event=poll
+1m12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m12s requeueAfter=10s error=<nil>
+1m12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m12s job status task=provision state=Running
+1m12s event=poll
+1m12s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m12s requeueAfter=10s error=<nil>
+1m12s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m12s job status task=provision state=Running
+1m18s event=poll
+1m18s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m18s requeueAfter=10s error=<nil>
+1m18s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m18s job status task=provision state=Running
+1m20s event=poll
+1m20s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m20s requeueAfter=10s error=<nil>
+1m20s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m20s job status task=provision state=Running
+1m21s event=poll
+1m21s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m21s requeueAfter=10s error=<nil>
+1m21s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m21s job status task=provision state=Running
+1m22s event=poll
+1m22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m22s requeueAfter=10s error=<nil>
+1m22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m22s job status task=provision state=Running
+1m22s event=poll
+1m22s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m22s requeueAfter=10s error=<nil>
+1m22s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m22s job status task=provision state=Running
+1m28s event=poll
+1m28s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m28s requeueAfter=10s error=<nil>
+1m28s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m28s job status task=provision state=Running
+1m30s event=poll
+1m30s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m30s requeueAfter=10s error=<nil>
+1m30s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m30s job status task=provision state=Running
+1m31s event=poll
+1m31s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m31s requeueAfter=10s error=<nil>
+1m31s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m31s job status task=provision state=Running
+1m32s event=poll
+1m32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m32s requeueAfter=10s error=<nil>
+1m32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m32s job status task=provision state=Running
+1m32s event=poll
+1m32s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m32s requeueAfter=10s error=<nil>
+1m32s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m32s job status task=provision state=Running
+1m38s event=poll
+1m38s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m38s requeueAfter=10s error=<nil>
+1m38s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m38s job status task=provision state=Running
+1m40s event=poll
+1m40s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m40s requeueAfter=10s error=<nil>
+1m40s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m40s job status task=provision state=Running
+1m41s event=poll
+1m41s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m41s requeueAfter=10s error=<nil>
+1m41s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m41s job status task=provision state=Running
+1m42s event=poll
+1m42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m42s requeueAfter=10s error=<nil>
+1m42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m42s job status task=provision state=Running
+1m42s event=poll
+1m42s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m42s requeueAfter=10s error=<nil>
+1m42s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m42s job status task=provision state=Running
+1m48s event=poll
+1m48s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m48s requeueAfter=10s error=<nil>
+1m48s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m48s job status task=provision state=Running
+1m50s event=poll
+1m50s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m50s requeueAfter=10s error=<nil>
+1m50s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m50s job status task=provision state=Running
+1m51s event=poll
+1m51s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m51s requeueAfter=10s error=<nil>
+1m51s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m51s job status task=provision state=Running
+1m52s event=poll
+1m52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m52s requeueAfter=10s error=<nil>
+1m52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m52s job status task=provision state=Running
+1m52s event=poll
+1m52s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m52s requeueAfter=10s error=<nil>
+1m52s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m52s job status task=provision state=Running
+1m58s event=poll
+1m58s discovery label=osac-provision-none-dst-api-id-1 visible=0
+1m58s requeueAfter=10s error=<nil>
+1m58s phase=Deleting ready=false finalizer=true deleted=false resources=0
+1m58s job status task=provision state=Running
+2m0s event=poll
+2m0s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m0s requeueAfter=10s error=<nil>
+2m0s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2m0s job status task=provision state=Running
+2m1s event=poll
+2m1s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m1s job=5002 template=dst-deprovision label=osac-deprovision-none-dst-api-id-1 owner=dst-api-id accepted
+2m1s requeueAfter=2s error=<nil>
+2m1s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2m1s job status task=provision state=Cancelled
+2m1s job status task=deprovision state=Running
+2m2s event=poll
+2m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m2s requeueAfter=2s error=<nil>
+2m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2m2s job status task=provision state=Cancelled
+2m2s job status task=deprovision state=Running
+2m2s event=deprovision job completes
+2m2s phase=Deleting ready=false finalizer=true deleted=false resources=0
+2m2s job status task=provision state=Cancelled
+2m2s job status task=deprovision state=Running
+2m2s event=poll
+2m2s discovery label=osac-provision-none-dst-api-id-1 visible=0
+2m2s requeueAfter=0s error=computeinstances.osac.openshift.io "dst-vm" not found

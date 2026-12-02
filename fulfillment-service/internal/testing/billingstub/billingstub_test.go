@@ -130,6 +130,9 @@ var _ = Describe("Billing stub", func() {
 		attrs, err := adapter.ListPriceableAttributes(ctx, ref)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(attrs).To(Equal([]billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}}))
+		currencies, err := adapter.ListServiceRateCardCurrencies(ctx, ref)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(currencies).To(Equal([]string{"USD"}))
 		card, err := adapter.GetServiceRateCard(ctx, ref, "USD")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(card.Rows).To(Equal([]billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}))
@@ -138,6 +141,42 @@ var _ = Describe("Billing stub", func() {
 		_, err = adapter.FindServiceByName(ctx, "missing")
 		Expect(err).To(MatchError(billing.ErrServiceNotFound))
 
+		Expect(stub.Writes()).To(BeEmpty())
+	})
+
+	It("pages through the unwrapped current rate card collection", func() {
+		rates := map[string]billingfake.RateCardSpec{}
+		for i := range 21 {
+			currency := fmt.Sprintf("A%c%c", rune('A'+i/26), rune('A'+i%26))
+			rates[currency] = billingfake.RateCardSpec{}
+		}
+		stub, adapter := start(billingfake.Scenario{Services: []billingfake.ServiceSpec{{ID: "s1", Name: "n", Rates: rates}}})
+		currencies, err := adapter.ListServiceRateCardCurrencies(ctx, billing.NewServiceRef("s1"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(currencies).To(HaveLen(21))
+		requests := stub.Requests()
+		Expect(requests).To(HaveLen(2))
+		Expect(requests[0].Op).To(Equal("ListServiceRateCardCurrencies"))
+		Expect(requests[0].Query).To(ContainSubstring("page=0"))
+		Expect(requests[0].Query).To(ContainSubstring("size=20"))
+		Expect(requests[1].Query).To(ContainSubstring("page=1"))
+		Expect(stub.Writes()).To(BeEmpty())
+	})
+
+	It("serves rate card effective dates as provider date strings", func() {
+		from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+		to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
+		stub, adapter := start(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
+			ID: "s1", Name: "n", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "cpu"}},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {
+				EffectiveFrom: &from, EffectiveTo: &to,
+				Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}},
+			}},
+		}}})
+		card, err := adapter.GetServiceRateCard(ctx, billing.NewServiceRef("s1"), "USD")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(card.EffectiveFrom).To(Equal(&from))
+		Expect(card.EffectiveTo).To(Equal(&to))
 		Expect(stub.Writes()).To(BeEmpty())
 	})
 

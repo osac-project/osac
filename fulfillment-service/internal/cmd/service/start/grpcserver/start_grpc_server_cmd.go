@@ -921,6 +921,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		TenancyLogic:              tenancyLogic,
 		ControllerOAuthIssuer:     controllerOAuthIssuer,
 		MetricsRegisterer:         metricsRegisterer,
+		BillingProvider:           billingProvider,
 		HubScheme:                 hubScheme,
 		SecretStore:               secretStore,
 		TierResolver:              tierResolver,

@@ -17,6 +17,7 @@ package osac.public.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
+import "osac/public/v1/catalog_item_pricing_type.proto";
 import "osac/public/v1/cluster_worker_type.proto";
 import "osac/public/v1/cluster_template_type.proto";
 import "osac/public/v1/field_policy_type.proto";
@@ -58,6 +59,9 @@ message ClusterCatalogItem {
 
   // Policies that govern cluster fields during resource creation.
   ClusterCatalogItemFields fields = 10;
+
+  // Pricing for the item's default configuration, when available.
+  CatalogItemPricing pricing = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Groups the policies for governable cluster fields.

@@ -23,12 +23,15 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 type ComputeInstanceCatalogItemsServerBuilder struct {
 	logger            *slog.Logger
+	provider          *billing.Provider
+	pricingResolver   catalogPricingResolver
 	attributionLogic  auth.AttributionLogic
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
@@ -39,10 +42,11 @@ var _ publicv1.ComputeInstanceCatalogItemsServer = (*ComputeInstanceCatalogItems
 type ComputeInstanceCatalogItemsServer struct {
 	publicv1.UnimplementedComputeInstanceCatalogItemsServer
 
-	logger    *slog.Logger
-	delegate  *PrivateComputeInstanceCatalogItemsServer
-	inMapper  *GenericMapper[*publicv1.ComputeInstanceCatalogItem, *privatev1.ComputeInstanceCatalogItem]
-	outMapper *GenericMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem]
+	logger          *slog.Logger
+	pricingResolver catalogPricingResolver
+	delegate        *PrivateComputeInstanceCatalogItemsServer
+	inMapper        *GenericMapper[*publicv1.ComputeInstanceCatalogItem, *privatev1.ComputeInstanceCatalogItem]
+	outMapper       *GenericMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem]
 }
 
 func NewComputeInstanceCatalogItemsServer() *ComputeInstanceCatalogItemsServerBuilder {
@@ -51,6 +55,18 @@ func NewComputeInstanceCatalogItemsServer() *ComputeInstanceCatalogItemsServerBu
 
 func (b *ComputeInstanceCatalogItemsServerBuilder) SetLogger(value *slog.Logger) *ComputeInstanceCatalogItemsServerBuilder {
 	b.logger = value
+	return b
+}
+
+// SetProvider sets the billing provider used for optional catalog pricing.
+func (b *ComputeInstanceCatalogItemsServerBuilder) SetProvider(value *billing.Provider) *ComputeInstanceCatalogItemsServerBuilder {
+	b.provider = value
+	return b
+}
+
+// SetPricingResolver replaces the optional resolver used to enrich catalog reads.
+func (b *ComputeInstanceCatalogItemsServerBuilder) SetPricingResolver(value catalogPricingResolver) *ComputeInstanceCatalogItemsServerBuilder {
+	b.pricingResolver = value
 	return b
 }
 
@@ -78,10 +94,18 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 		err = errors.New("tenancy logic is mandatory")
 		return
 	}
+	pricingResolver := b.pricingResolver
+	if pricingResolver == nil && b.provider != nil && b.provider.IsConfigured() {
+		pricingResolver, err = newTenantCatalogPricingResolver(b.logger, b.provider)
+		if err != nil {
+			return
+		}
+	}
 
 	inMapper, err := NewGenericMapper[*publicv1.ComputeInstanceCatalogItem, *privatev1.ComputeInstanceCatalogItem]().
 		SetLogger(b.logger).
 		SetStrict(true).
+		AddIgnoredFields("pricing").
 		Build()
 	if err != nil {
 		return
@@ -89,6 +113,7 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 	outMapper, err := NewGenericMapper[*privatev1.ComputeInstanceCatalogItem, *publicv1.ComputeInstanceCatalogItem]().
 		SetLogger(b.logger).
 		SetStrict(false).
+		AddIgnoredFields("pricing").
 		Build()
 	if err != nil {
 		return
@@ -106,10 +131,11 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 	}
 
 	result = &ComputeInstanceCatalogItemsServer{
-		logger:    b.logger,
-		delegate:  delegate,
-		inMapper:  inMapper,
-		outMapper: outMapper,
+		logger:          b.logger,
+		pricingResolver: pricingResolver,
+		delegate:        delegate,
+		inMapper:        inMapper,
+		outMapper:       outMapper,
 	}
 	return
 }
@@ -138,6 +164,12 @@ func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 			s.logger.ErrorContext(ctx, "Failed to map private compute instance catalog item to public", slog.Any("error", err))
 			return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog items")
 		}
+		if s.pricingResolver != nil {
+			input := computeInstanceCatalogPricingInput(privateItem)
+			if len(input.components) > 0 {
+				publicItem.SetPricing(s.pricingResolver.resolve(ctx, input))
+			}
+		}
 		publicItems[i] = publicItem
 	}
 
@@ -163,6 +195,12 @@ func (s *ComputeInstanceCatalogItemsServer) Get(ctx context.Context,
 	if err != nil {
 		s.logger.ErrorContext(ctx, "Failed to map private compute instance catalog item to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process compute instance catalog item")
+	}
+	if s.pricingResolver != nil {
+		input := computeInstanceCatalogPricingInput(privateResponse.GetObject())
+		if len(input.components) > 0 {
+			publicCatalogItem.SetPricing(s.pricingResolver.resolve(ctx, input))
+		}
 	}
 
 	response = &publicv1.ComputeInstanceCatalogItemsGetResponse{}

@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -48,8 +49,6 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	if len(req.Components) == 0 {
 		return Result{}, fmt.Errorf("pricing: request has no components")
 	}
-	resolutions := make(map[string]*resolution)
-	components := make([]ComponentResult, 0, len(req.Components))
 	for _, c := range req.Components {
 		if c.Service == "" || c.Dimension == "" {
 			return Result{}, fmt.Errorf("pricing: component requires a service and a dimension name")
@@ -58,9 +57,62 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 			return Result{}, fmt.Errorf(
 				"pricing: component %s/%s has no configured value for its required dimension", c.Service, c.Dimension)
 		}
+	}
+	resolutions := make(map[string]*resolution)
+	if req.Currency == "" {
+		req.Currency = r.resolveCurrency(ctx, req.Components, resolutions)
+	}
+	components := make([]ComponentResult, 0, len(req.Components))
+	for _, c := range req.Components {
 		components = append(components, r.resolveComponent(ctx, req, c, resolutions))
 	}
-	return Result{Components: components, Aggregate: aggregate(components)}, nil
+	result := Result{Components: components, Aggregate: aggregate(components)}
+	if req.Currency != "" {
+		result.Currency = strings.ToUpper(req.Currency)
+	}
+	if result.Aggregate == AggregateCurrent {
+		result.EffectiveFrom, result.EffectiveTo = commonEffectivePeriod(components)
+	}
+	return result, nil
+}
+
+func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
+	resolutions map[string]*resolution) string {
+	seenServices := make(map[string]struct{}, len(components))
+	currency := ""
+	consistent := true
+	for _, component := range components {
+		if _, seen := seenServices[component.Service]; seen {
+			continue
+		}
+		seenServices[component.Service] = struct{}{}
+		res := r.resolveService(ctx, component.Service, resolutions)
+		if res.serviceOutcome.failed {
+			continue
+		}
+		currencies, err := r.adapter.ListServiceRateCardCurrencies(ctx, res.svc)
+		if err != nil {
+			state, reason := classifyProviderError(err)
+			res.currencyOutcome = readOutcome{failed: true, state: state, reason: reason}
+			consistent = false
+			continue
+		}
+		if len(currencies) != 1 {
+			res.currencyOutcome = readOutcome{failed: true, state: StateUnavailable, reason: ReasonCurrencyUnresolved}
+			consistent = false
+			continue
+		}
+		res.currency = strings.ToUpper(currencies[0])
+		if currency == "" {
+			currency = res.currency
+		} else if !strings.EqualFold(currency, res.currency) {
+			consistent = false
+		}
+	}
+	if !consistent {
+		return ""
+	}
+	return currency
 }
 
 // aggregate implements the precedence documented on the Aggregate type: UNAVAILABLE/AMBIGUOUS beats GAP
@@ -87,14 +139,17 @@ func aggregate(components []ComponentResult) Aggregate {
 func (r *Resolver) resolveComponent(ctx context.Context, req Request, c ComponentRequest,
 	resolutions map[string]*resolution) ComponentResult {
 	result := ComponentResult{Service: c.Service, Dimension: c.Dimension}
-	if req.Currency == "" {
-		result.State, result.Reason = StateUnavailable, ReasonCurrencyUnresolved
-		return result
-	}
-
 	res := r.resolveService(ctx, c.Service, resolutions)
 	if res.serviceOutcome.failed {
 		result.State, result.Reason = res.serviceOutcome.state, res.serviceOutcome.reason
+		return result
+	}
+	if res.currencyOutcome.failed {
+		result.State, result.Reason = res.currencyOutcome.state, res.currencyOutcome.reason
+		return result
+	}
+	if req.Currency == "" {
+		result.State, result.Reason = StateUnavailable, ReasonCurrencyUnresolved
 		return result
 	}
 	attrID, attrMatch := attributeID(res.attrs, c.Dimension)
@@ -128,12 +183,34 @@ func (r *Resolver) resolveComponent(ctx context.Context, req Request, c Componen
 	}
 
 	result.State = StateCovered
-	result.Currency = req.Currency
+	result.Currency = strings.ToUpper(req.Currency)
 	result.Unit = unitSecond
 	result.PerSecond = amount
 	result.PerHour = amount.Mul(decimal.NewFromInt(hourSeconds))
 	result.PerMonth = result.PerHour.Mul(decimal.NewFromInt(monthHours))
+	result.EffectiveFrom = card.EffectiveFrom
+	result.EffectiveTo = card.EffectiveTo
 	return result
+}
+
+func commonEffectivePeriod(components []ComponentResult) (*time.Time, *time.Time) {
+	if len(components) == 0 {
+		return nil, nil
+	}
+	from, to := components[0].EffectiveFrom, components[0].EffectiveTo
+	for _, component := range components[1:] {
+		if !sameEffectiveDate(from, component.EffectiveFrom) || !sameEffectiveDate(to, component.EffectiveTo) {
+			return nil, nil
+		}
+	}
+	return from, to
+}
+
+func sameEffectiveDate(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
 }
 
 // resolution is one service's provider reads, shared by every component of that service within a single Resolve
@@ -146,9 +223,11 @@ type resolution struct {
 	// serviceOutcome is the classified outcome of the service lookup and the attribute listing.
 	serviceOutcome readOutcome
 	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
-	cardRead    bool
-	cardOutcome readOutcome
-	card        billing.RateCard
+	cardRead        bool
+	cardOutcome     readOutcome
+	card            billing.RateCard
+	currencyOutcome readOutcome
+	currency        string
 }
 
 // readOutcome is a classified provider-read failure: failed false means the read succeeded.

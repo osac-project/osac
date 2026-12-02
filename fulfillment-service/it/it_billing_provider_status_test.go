@@ -32,12 +32,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingstub"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end. They need no
@@ -736,6 +738,172 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		))
 		Expect(stub.Requests()).To(HaveEach(SatisfyAll(HaveField("Method", http.MethodGet),
 			HaveField("Failed", false), HaveField("Authorization", "Bearer "+billingStubToken))))
+		Expect(stub.Writes()).To(BeEmpty())
+		expectCleanLog(ctx)
+	})
+
+	It("prices VMaaS and CaaS catalog List/Get through the configured provider", func(ctx context.Context) {
+		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
+		instanceType, err := privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
+			privatev1.InstanceTypesGetRequest_builder{Id: instanceTypeID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		instanceTypeName := instanceType.GetObject().GetMetadata().GetName()
+		bmitID := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
+		bmit, err := privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
+			privatev1.BareMetalInstanceTypesGetRequest_builder{Id: bmitID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		bmitName := bmit.GetObject().GetMetadata().GetName()
+
+		from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+		to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
+		scenario := billingRateCardScenario(instanceTypeName)
+		scenario.Accounts = accountScenario().Accounts
+		computeCard := scenario.Services[0].Rates["USD"]
+		computeCard.EffectiveFrom, computeCard.EffectiveTo = &from, &to
+		scenario.Services[0].Rates["USD"] = computeCard
+		scenario.Services = append(scenario.Services, billingfake.ServiceSpec{
+			ID: "billing-it-cluster", Name: "cluster",
+			Attributes: []billing.PriceableAttribute{
+				{ID: "billing-it-node-count", Name: "node_count"},
+				{ID: "billing-it-baremetal-type", Name: "baremetal_instance_type"},
+			},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {
+				EffectiveFrom: &from, EffectiveTo: &to,
+				Rows: []billing.RateRow{
+					{DimensionID: "billing-it-node-count", PriceMethod: "QUANTITY", UnitRate: "0.01",
+						AttributeValues: []billing.AttributeValue{{Name: "node_count", Value: "3"},
+							{Name: "baremetal_instance_type", Value: bmitName}}},
+					{DimensionID: "billing-it-baremetal-type", PriceMethod: "QUANTITY", UnitRate: "0.05",
+						AttributeValues: []billing.AttributeValue{{Name: "node_count", Value: "3"},
+							{Name: "baremetal_instance_type", Value: bmitName}}},
+				},
+			}},
+		})
+		stub.SetScenario(scenario)
+
+		tenant, tenantAdminConn := createCatalogItemTenantAdminFixture(ctx)
+		account := findAccount(ctx, accounts[0].Name)
+		Expect(account.GetStatus().GetBaseCurrency()).To(BeEmpty(), "M360 supplies catalog currency through its rate cards")
+		assignment, err := privatev1.NewTenantBillingAssignmentsClient(tool.InternalView().AdminConn()).Create(ctx,
+			privatev1.TenantBillingAssignmentsCreateRequest_builder{
+				Object: privatev1.TenantBillingAssignment_builder{
+					Metadata: privatev1.Metadata_builder{Name: "billing-" + uuid.New(), Tenant: tenant}.Build(),
+					Spec: privatev1.TenantBillingAssignmentSpec_builder{
+						BillingAccount: privatev1.BillingAccountReference_builder{Id: account.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(assignment.GetObject().GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+
+		computeTemplate := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		computeItem := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
+			publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: auth.SharedTenant}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
+						Locked: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Shared: true}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+
+		clusterVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
+		clusterTemplate := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
+			Version: privatev1.ClusterVersionReference_builder{Id: clusterVersion}.Build(),
+		}.Build(), nil)
+		clusterItem := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
+			publicv1.ClusterCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: auth.SharedTenant}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: clusterTemplate}.Build(),
+				Published: true,
+				Fields: publicv1.ClusterCatalogItemFields_builder{
+					Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
+						Locked: publicv1.ClusterVersionReference_builder{Id: clusterVersion, Shared: true}.Build(),
+					}.Build(),
+					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{
+						Locked: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
+							"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 3,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitID, Name: bmitName, Shared: true}.Build()}.Build(),
+							}.Build(),
+						}}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+
+		computeItems := publicv1.NewComputeInstanceCatalogItemsClient(tenantAdminConn)
+		clusterItems := publicv1.NewClusterCatalogItemsClient(tenantAdminConn)
+		beforeRateLookups := stub.Succeeded("GetServiceRateCard")
+		beforeCurrencyLookups := stub.Succeeded("ListServiceRateCardCurrencies")
+		computeFilter := new(fmt.Sprintf("this.id == %q", computeItem.GetId()))
+		computeList, err := computeItems.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{Filter: computeFilter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(computeList.GetItems()).To(HaveLen(1))
+		computePricing := computeList.GetItems()[0].GetPricing()
+		Expect(computePricing.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		Expect(computePricing.GetCurrencyCode()).To(Equal("USD"))
+		Expect(computePricing.GetComponents()).To(HaveLen(1))
+		Expect(computePricing.GetComponents()[0].GetAmount()).To(Equal("0.00125"))
+		Expect(computePricing.GetComponents()[0].GetUnit()).To(Equal("second"))
+		Expect(computePricing.GetAsOf()).ToNot(BeNil())
+		Expect(computePricing.GetEffectiveFrom().AsTime()).To(Equal(from))
+		Expect(computePricing.GetEffectiveTo().AsTime()).To(Equal(to))
+
+		computeGet, err := computeItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: computeItem.GetId()}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(computeGet.GetObject().GetPricing().GetStatus()).To(Equal(
+			publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		clusterFilter := new(fmt.Sprintf("this.id == %q", clusterItem.GetId()))
+		clusterList, err := clusterItems.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: clusterFilter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(clusterList.GetItems()).To(HaveLen(1))
+		clusterPricing := clusterList.GetItems()[0].GetPricing()
+		Expect(clusterPricing.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		Expect(clusterPricing.GetCurrencyCode()).To(Equal("USD"))
+		Expect(clusterPricing.GetComponents()).To(HaveLen(2))
+		Expect(clusterPricing.GetComponents()).To(ConsistOf(
+			SatisfyAll(HaveField("Amount", "0.01"), HaveField("Unit", "second")),
+			SatisfyAll(HaveField("Amount", "0.05"), HaveField("Unit", "second")),
+		))
+		clusterGet, err := clusterItems.Get(ctx, publicv1.ClusterCatalogItemsGetRequest_builder{Id: clusterItem.GetId()}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(clusterGet.GetObject().GetPricing().GetStatus()).To(Equal(
+			publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
+		Expect(stub.Succeeded("GetServiceRateCard") - beforeRateLookups).To(Equal(4))
+		Expect(stub.Succeeded("ListServiceRateCardCurrencies") - beforeCurrencyLookups).To(Equal(4))
+
+		encoded, err := protojson.Marshal(computePricing)
+		Expect(err).ToNot(HaveOccurred())
+		for _, providerID := range []string{"billing-it-compute", "billing-it-instance-type", accounts[0].ID,
+			accounts[0].ExternalID, "external_billing_account_id"} {
+			Expect(string(encoded)).ToNot(ContainSubstring(providerID))
+		}
+
+		_, hiddenAdminConn := createCatalogItemTenantAdminFixture(ctx)
+		hiddenItem := createComputeInstanceCatalogItemFixture(ctx, hiddenAdminConn,
+			publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					InstanceType: publicv1.InstanceTypeReferenceFieldPolicy_builder{
+						Locked: publicv1.InstanceTypeReference_builder{Id: instanceTypeID, Name: instanceTypeName, Shared: true}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+		beforeHiddenGet := stub.Succeeded("GetServiceRateCard")
+		beforeHiddenCurrencyList := stub.Succeeded("ListServiceRateCardCurrencies")
+		_, err = computeItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: hiddenItem.GetId()}.Build())
+		expectCatalogItemStatusCode(err, codes.NotFound)
+		hiddenList, err := computeItems.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.id == %q", hiddenItem.GetId())),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(hiddenList.GetItems()).To(BeEmpty())
+		Expect(stub.Succeeded("GetServiceRateCard")).To(Equal(beforeHiddenGet))
+		Expect(stub.Succeeded("ListServiceRateCardCurrencies")).To(Equal(beforeHiddenCurrencyList))
 		Expect(stub.Writes()).To(BeEmpty())
 		expectCleanLog(ctx)
 	})

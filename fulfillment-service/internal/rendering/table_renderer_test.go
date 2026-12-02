@@ -605,6 +605,99 @@ var _ = Describe("Table renderer", func() {
 		}
 	})
 
+	Describe("Catalog pricing columns", func() {
+		renderCatalog := func(ctx context.Context, objects ...proto.Message) string {
+			objectHelper := makeObjectHelper(objects[0])
+			helper := reflection.NewMockHelper(ctrl)
+			helper.EXPECT().Lookup(objectHelper.String()).Return(objectHelper).AnyTimes()
+			helper.EXPECT().Lookup(gomock.Any()).Return(makeLookupHelper()).AnyTimes()
+			buffer := &bytes.Buffer{}
+			renderer, err := NewTableRenderer().SetLogger(logger).SetHelper(helper).SetWriter(buffer).Build()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(renderer.Render(ctx, objects)).To(Succeed())
+			return buffer.String()
+		}
+		headers := func(output string) []string {
+			lines := strings.Split(strings.TrimSpace(output), "\n")
+			Expect(lines).NotTo(BeEmpty())
+			return strings.Fields(lines[0])
+		}
+		pricedItem := func(kind string, pricing *publicv1.CatalogItemPricing) proto.Message {
+			switch kind {
+			case "compute":
+				return publicv1.ComputeInstanceCatalogItem_builder{Id: "compute-id", Pricing: pricing}.Build()
+			case "cluster":
+				return publicv1.ClusterCatalogItem_builder{Id: "cluster-id", Pricing: pricing}.Build()
+			default:
+				panic("unknown catalog item kind " + kind)
+			}
+		}
+		component := func(attribute, amount, unit string) *publicv1.CatalogPriceComponent {
+			return publicv1.CatalogPriceComponent_builder{Attribute: attribute, Amount: amount, Unit: unit}.Build()
+		}
+		for _, kind := range []string{"compute", "cluster"} {
+			Describe(kind, func() {
+				It("renders the current price summary with every component and unit verbatim", func(ctx context.Context) {
+					pricing := publicv1.CatalogItemPricing_builder{
+						Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+						CurrencyCode: proto.String("USD"),
+						Components: []*publicv1.CatalogPriceComponent{
+							component("instance_type", "0.00125", "second"),
+							component("accelerator", "0.0000002", "accelerator-second-with-a-long-unit"),
+						},
+						PriceMayVary: true,
+					}.Build()
+					output := renderCatalog(ctx, pricedItem(kind, pricing))
+					Expect(headers(output)).To(ContainElement("PRICE"))
+					Expect(output).To(ContainSubstring(
+						"CURRENT USD instance_type=0.00125/second; " +
+							"accelerator=0.0000002/accelerator-second-with-a-long-unit (may vary)",
+					))
+				})
+
+				It("marks a stale price as browsing only", func(ctx context.Context) {
+					pricing := publicv1.CatalogItemPricing_builder{
+						Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_STALE,
+						CurrencyCode: proto.String("EUR"),
+						Components:   []*publicv1.CatalogPriceComponent{component("instance_type", "0.5", "second")},
+					}.Build()
+					output := renderCatalog(ctx, pricedItem(kind, pricing))
+					Expect(output).To(ContainSubstring("STALE EUR instance_type=0.5/second (browsing only)"))
+				})
+
+				It("renders unavailable as price unavailable without an amount", func(ctx context.Context) {
+					pricing := publicv1.CatalogItemPricing_builder{
+						Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE,
+						CurrencyCode: proto.String("USD"),
+					}.Build()
+					output := renderCatalog(ctx, pricedItem(kind, pricing))
+					Expect(headers(output)).To(ContainElement("PRICE"))
+					Expect(output).To(ContainSubstring("USD price unavailable"))
+					Expect(output).NotTo(ContainSubstring("=0"))
+				})
+
+				It("omits the price column when no item carries pricing", func(ctx context.Context) {
+					output := renderCatalog(ctx, pricedItem(kind, nil))
+					Expect(headers(output)).NotTo(ContainElement("PRICE"))
+				})
+
+				It("shows the price column when any listed item carries pricing", func(ctx context.Context) {
+					pricing := publicv1.CatalogItemPricing_builder{
+						Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+						CurrencyCode: proto.String("USD"),
+						Components:   []*publicv1.CatalogPriceComponent{component("instance_type", "1", "second")},
+					}.Build()
+					output := renderCatalog(ctx, pricedItem(kind, pricing), pricedItem(kind, nil))
+					Expect(headers(output)).To(ContainElement("PRICE"))
+					lines := strings.Split(strings.TrimSpace(output), "\n")
+					Expect(lines).To(HaveLen(3))
+					Expect(strings.Fields(lines[1])).To(ContainElement("CURRENT"))
+					Expect(strings.Fields(lines[2])[len(strings.Fields(lines[2]))-1]).To(Equal("-"))
+				})
+			})
+		}
+	})
+
 	It("Compiles CEL expressions successfully for all table definitions", func(ctx context.Context) {
 		// Collect all table definition files:
 		tableFiles, err := filepath.Glob("tables/*.yaml")

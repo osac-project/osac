@@ -781,7 +781,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		})
 		stub.SetScenario(scenario)
 
-		tenant, tenantAdminConn := createCatalogItemTenantAdminFixture(ctx)
+		identity := createCatalogItemTenantAdminIdentityFixture(ctx)
+		tenant, tenantAdminConn := identity.TenantID, identity.Conn
 		account := findAccount(ctx, accounts[0].Name)
 		Expect(account.GetStatus().GetBaseCurrency()).To(BeEmpty(), "M360 supplies catalog currency through its rate cards")
 		assignment, err := privatev1.NewTenantBillingAssignmentsClient(tool.InternalView().AdminConn()).Create(ctx,
@@ -873,6 +874,60 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 			publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
 		Expect(stub.Succeeded("GetServiceRateCard") - beforeRateLookups).To(Equal(4))
 		Expect(stub.Succeeded("ListServiceRateCardCurrencies") - beforeCurrencyLookups).To(Equal(4))
+
+		By("rendering the catalog price through the tenant CLI")
+		homeDir, err := tool.NewCLIHomeDir()
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func() { Expect(os.RemoveAll(homeDir)).To(Succeed()) })
+		_, stderr, exitCode := tool.LoginCLI(ctx, homeDir, identity.Username, identity.Password)
+		Expect(exitCode).To(Equal(0), "login: %s", stderr)
+		computeOut, stderr, exitCode := tool.RunCLI(ctx, homeDir, "get", "computeinstancecatalogitem",
+			computeItem.GetMetadata().GetName())
+		Expect(exitCode).To(Equal(0), "get compute: %s", stderr)
+		Expect(computeOut).To(ContainSubstring("PRICE"))
+		Expect(computeOut).To(ContainSubstring("CURRENT USD"))
+		Expect(computeOut).To(ContainSubstring("instance_type=0.00125/second"))
+		Expect(computeOut).To(ContainSubstring("(may vary)"))
+		clusterOut, stderr, exitCode := tool.RunCLI(ctx, homeDir, "get", "clustercatalogitem",
+			clusterItem.GetMetadata().GetName())
+		Expect(exitCode).To(Equal(0), "get cluster: %s", stderr)
+		Expect(clusterOut).To(ContainSubstring("CURRENT USD"))
+		Expect(clusterOut).To(ContainSubstring("node_count=0.01/second"))
+		Expect(clusterOut).To(ContainSubstring("baremetal_instance_type=0.05/second"))
+		describeOut, stderr, exitCode := tool.RunCLI(ctx, homeDir, "describe", "computeinstancecatalogitem",
+			computeItem.GetMetadata().GetName())
+		Expect(exitCode).To(Equal(0), "describe compute: %s", stderr)
+		Expect(describeOut).To(ContainSubstring("PRICING"))
+		Expect(describeOut).To(ContainSubstring("Status:          CURRENT"))
+		Expect(describeOut).To(ContainSubstring("Currency:        USD"))
+		Expect(describeOut).To(ContainSubstring("instance_type  0.00125/second"))
+		Expect(describeOut).To(ContainSubstring("Price may vary:  Yes"))
+		Expect(describeOut).To(ContainSubstring("Effective:       2026-01-01 to 2026-12-31"))
+
+		jsonOut, stderr, exitCode := tool.RunCLI(ctx, homeDir, "get", "computeinstancecatalogitem",
+			computeItem.GetMetadata().GetName(), "-o", "json")
+		Expect(exitCode).To(Equal(0), "get compute json: %s", stderr)
+		var payload map[string]any
+		Expect(json.Unmarshal([]byte(jsonOut), &payload)).To(Succeed())
+		pricing, ok := payload["pricing"].(map[string]any)
+		Expect(ok).To(BeTrue(), "the CLI must keep the API pricing schema: %s", jsonOut)
+		Expect(pricing).To(HaveKeyWithValue("status", "CATALOG_PRICING_STATUS_CURRENT"))
+		Expect(pricing).To(HaveKeyWithValue("currency_code", "USD"))
+		Expect(pricing).To(HaveKey("price_may_vary"))
+		Expect(pricing).To(HaveKey("as_of"))
+		components, ok := pricing["components"].([]any)
+		Expect(ok).To(BeTrue())
+		Expect(components).To(HaveLen(1))
+		Expect(components[0]).To(SatisfyAll(
+			HaveKeyWithValue("attribute", "instance_type"),
+			HaveKeyWithValue("amount", "0.00125"),
+			HaveKeyWithValue("unit", "second"),
+		))
+		for _, forbidden := range []string{
+			"external_billing_account_id", "correlation_id", "provider_account_reference",
+		} {
+			Expect(jsonOut).ToNot(ContainSubstring(forbidden))
+		}
 
 		encoded, err := protojson.Marshal(computePricing)
 		Expect(err).ToNot(HaveOccurred())

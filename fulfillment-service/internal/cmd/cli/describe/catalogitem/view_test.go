@@ -212,6 +212,81 @@ var _ = Describe("Catalog item views", func() {
 		Expect(output).To(ContainSubstring("User data source"))
 	})
 
+	It("renders current catalog pricing with every component verbatim", func() {
+		item := publicv1.ComputeInstanceCatalogItem_builder{
+			Metadata: publicv1.Metadata_builder{Name: "priced"}.Build(),
+			Pricing: publicv1.CatalogItemPricing_builder{
+				Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT,
+				CurrencyCode: new("USD"),
+				Components: []*publicv1.CatalogPriceComponent{
+					publicv1.CatalogPriceComponent_builder{
+						Attribute: "instance_type", Amount: "0.00125", Unit: "second", Description: "small",
+					}.Build(),
+					publicv1.CatalogPriceComponent_builder{
+						Attribute: "accelerator", Amount: "0.0000002", Unit: "accelerator-second-with-a-long-unit",
+					}.Build(),
+				},
+				PriceMayVary:  true,
+				AsOf:          timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+				EffectiveFrom: timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+				EffectiveTo:   timestamppb.New(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)),
+			}.Build(),
+		}.Build()
+		output := printView(computeView(item), false)
+		requireContains(output, "PRICING", "Status:          CURRENT", "Currency:        USD",
+			"instance_type  0.00125/second  (small)",
+			"accelerator  0.0000002/accelerator-second-with-a-long-unit",
+			"Price may vary:  Yes", "As of:           2026-01-02T03:04:05Z", "Effective:       2026-01-01 to 2026-12-31")
+		Expect(output).NotTo(ContainSubstring("total"))
+		for _, forbidden := range []string{
+			"external_billing_account_id", "correlation_id", "provider_account_reference",
+		} {
+			Expect(output).NotTo(ContainSubstring(forbidden))
+		}
+	})
+
+	It("marks stale catalog pricing as browsing only and without an as-of time", func() {
+		item := publicv1.ClusterCatalogItem_builder{
+			Metadata: publicv1.Metadata_builder{Name: "stale"}.Build(),
+			Pricing: publicv1.CatalogItemPricing_builder{
+				Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_STALE,
+				CurrencyCode: new("EUR"),
+				Components: []*publicv1.CatalogPriceComponent{
+					publicv1.CatalogPriceComponent_builder{Attribute: "node_count", Amount: "0.5", Unit: "second"}.Build(),
+				},
+				AsOf: timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+			}.Build(),
+		}.Build()
+		output := printView(clusterView(item), false)
+		requireContains(output, "Status:          STALE (browsing only)", "Currency:        EUR",
+			"node_count  0.5/second", "Price may vary:  No")
+		Expect(output).NotTo(ContainSubstring("As of:"))
+	})
+
+	It("renders unavailable catalog pricing without an amount", func() {
+		item := publicv1.ComputeInstanceCatalogItem_builder{
+			Metadata: publicv1.Metadata_builder{Name: "unavailable"}.Build(),
+			Pricing: publicv1.CatalogItemPricing_builder{
+				Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE,
+				CurrencyCode: new("USD"),
+				Components: []*publicv1.CatalogPriceComponent{
+					publicv1.CatalogPriceComponent_builder{Attribute: "instance_type", Amount: "0.00125", Unit: "second"}.Build(),
+				},
+			}.Build(),
+		}.Build()
+		output := printView(computeView(item), false)
+		requireContains(output, "Status:          UNAVAILABLE", "Currency:        USD", "price unavailable")
+		Expect(output).NotTo(ContainSubstring("0.00125"))
+		Expect(output).NotTo(ContainSubstring("Components"))
+	})
+
+	It("omits the pricing section when the item has no pricing", func() {
+		item := publicv1.ClusterCatalogItem_builder{
+			Metadata: publicv1.Metadata_builder{Name: "unpriced"}.Build(),
+		}.Build()
+		Expect(printView(clusterView(item), false)).NotTo(ContainSubstring("PRICING"))
+	})
+
 	It("sanitizes terminal controls without changing the colored layout", func() {
 		v := view{name: "a\x1b[31m\tname\u202e", id: "id", title: "title\x1b[31m", description: "hello\rworld", kind: "clustercatalogitem",
 			fields: []row{{label: "Disk image", state: "LOCKED", value: "image"}, {label: "SSH key", state: "EDITABLE"}}}

@@ -24,6 +24,7 @@ import (
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+	configv1 "github.com/openshift/api/config/v1"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -56,9 +57,11 @@ func readyClusterOrderNodePool(instanceType string, replicas int32) hypershiftv1
 		},
 		Status: hypershiftv1beta1.NodePoolStatus{
 			Replicas: replicas,
+			Version:  "4.18.0",
 			Conditions: []hypershiftv1beta1.NodePoolCondition{
-				{Type: hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, Status: corev1.ConditionTrue},
-				{Type: hypershiftv1beta1.NodePoolReadyConditionType, Status: corev1.ConditionTrue},
+				{Type: hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 1},
+				{Type: hypershiftv1beta1.NodePoolReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 1},
+				{Type: hypershiftv1beta1.NodePoolUpdatingVersionConditionType, Status: corev1.ConditionFalse, ObservedGeneration: 1},
 			},
 		},
 	}
@@ -740,6 +743,81 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(instance.IsStatusConditionTrue(v1alpha1.ConditionControlPlaneAvailable)).To(BeTrue())
 			Expect(instance.IsStatusConditionTrue(v1alpha1.ConditionClusterAvailable)).To(BeTrue())
 		})
+
+		DescribeTable("sets WorkersReady from live NodePool capacity",
+			func(name string, replicas int32, expectedReady bool) {
+				instance := &v1alpha1.ClusterOrder{
+					ObjectMeta: metav1.ObjectMeta{Name: "workers-" + name + "-live", Namespace: "default"},
+					Status:     v1alpha1.ClusterOrderStatus{Phase: v1alpha1.ClusterOrderPhaseProgressing},
+					Spec: v1alpha1.ClusterOrderSpec{
+						NodeRequests: []v1alpha1.NodeRequest{{
+							NodeSet: "worker", BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "worker"}, NumberOfNodes: 1,
+						}},
+					},
+				}
+				hc := &hypershiftv1beta1.HostedCluster{
+					ObjectMeta: metav1.ObjectMeta{Name: "workers-" + name + "-live", Namespace: "default"},
+					Status: hypershiftv1beta1.HostedClusterStatus{Conditions: []metav1.Condition{
+						{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue},
+						{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse},
+						{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue},
+					}},
+				}
+				initialReplicas := int32(1)
+				if expectedReady {
+					initialReplicas = 0
+				}
+				nodePool := readyClusterOrderNodePool("worker", initialReplicas)
+				nodePool.ObjectMeta = metav1.ObjectMeta{
+					Name:      "workers-" + name + "-live-worker",
+					Namespace: "default",
+					Labels: map[string]string{
+						agentNodeSetLabel:         "worker",
+						osacClusterOrderNameLabel: instance.Name,
+						agentInstanceTypeLabel:    "worker",
+					},
+				}
+				Expect(k8sClient.Create(ctx, &nodePool)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, &nodePool))).To(Succeed())
+				})
+				nodePool.Status.Conditions = []hypershiftv1beta1.NodePoolCondition{
+					{Type: hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 1},
+					{Type: hypershiftv1beta1.NodePoolReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 1},
+					{Type: hypershiftv1beta1.NodePoolUpdatingVersionConditionType, Status: corev1.ConditionFalse, ObservedGeneration: 1},
+				}
+				nodePool.Status.Version = "4.18.0"
+				statusBase := nodePool.DeepCopy()
+				statusBase.Status = hypershiftv1beta1.NodePoolStatus{}
+				nodePool.Status.Replicas = replicas
+				Expect(k8sClient.Status().Patch(ctx, &nodePool, client.MergeFrom(statusBase))).To(Succeed())
+				reconciler.Client = k8sClient
+
+				stored := &hypershiftv1beta1.NodePool{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&nodePool), stored)).To(Succeed())
+				Expect(stored.Status.Replicas).To(Equal(replicas))
+				Expect(stored.Status.Conditions).To(HaveLen(3))
+				Expect(stored.Status.Conditions[0].Status).To(Equal(corev1.ConditionTrue))
+				Expect(stored.Status.Conditions[1].Status).To(Equal(corev1.ConditionTrue))
+				Expect(stored.Status.Conditions[2].Status).To(Equal(corev1.ConditionFalse))
+				Expect(reconciler.handleHostedCluster(ctx, instance, hc)).To(Succeed())
+
+				workersReady := apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionWorkersReady)
+				Expect(workersReady).NotTo(BeNil())
+				expectedStatus := metav1.ConditionFalse
+				if expectedReady {
+					expectedStatus = metav1.ConditionTrue
+				}
+				Expect(workersReady.Status).To(Equal(expectedStatus))
+				expectedReason := v1alpha1.ReasonAsExpected
+				if !expectedReady {
+					expectedReason = v1alpha1.ReasonWorkersJoining
+				}
+				Expect(workersReady.Reason).To(Equal(expectedReason))
+			},
+			Entry("matching capacity", "ready", int32(1), true),
+			Entry("incomplete capacity", "not-ready", int32(0), false),
+		)
 
 		It("should finalize Ready after provisioning and live worker readiness", func() {
 			instance := &v1alpha1.ClusterOrder{
@@ -2689,6 +2767,135 @@ var _ = Describe("ClusterOrder phase transition time", func() {
 
 		Expect(instance.Status.PhaseTransitionTime.Time).To(Equal(stamped.Time))
 	})
+})
+
+var _ = Describe("current management-cluster readiness", func() {
+	currentControlPlane := func() *hypershiftv1beta1.HostedCluster {
+		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
+		hc.Status.Conditions = []metav1.Condition{
+			{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue, ObservedGeneration: 3},
+			{Type: string(hypershiftv1beta1.HostedClusterDegraded), Status: metav1.ConditionFalse, ObservedGeneration: 3},
+			{Type: string(hypershiftv1beta1.ClusterVersionSucceeding), Status: metav1.ConditionTrue, ObservedGeneration: 3},
+			{Type: string(hypershiftv1beta1.ClusterVersionProgressing), Status: metav1.ConditionFalse, ObservedGeneration: 3},
+		}
+		hc.Status.Version = &hypershiftv1beta1.ClusterVersionStatus{
+			ObservedGeneration: 3,
+			Desired:            configv1.Release{Version: "4.18.0"},
+			History: []configv1.UpdateHistory{{
+				Version: "4.18.0", State: configv1.CompletedUpdate,
+			}},
+		}
+		hc.Status.ControlPlaneVersion = hypershiftv1beta1.ControlPlaneVersionStatus{
+			ObservedGeneration: 3,
+			Desired:            configv1.Release{Version: "4.18.0"},
+			History: []hypershiftv1beta1.ControlPlaneUpdateHistory{{
+				Version: "4.18.0", State: configv1.CompletedUpdate,
+			}},
+		}
+		return hc
+	}
+
+	controlPlaneAvailable := func(hc *hypershiftv1beta1.HostedCluster) bool {
+		remote := privatev1.Cluster_builder{Status: privatev1.ClusterStatus_builder{}.Build()}.Build()
+		setControlPlaneAvailable(remote, hc)
+		return findClusterCondition(remote,
+			privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE).GetStatus() ==
+			privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+	}
+
+	It("accepts current control-plane health and matching completed histories", func() {
+		Expect(controlPlaneAvailable(currentControlPlane())).To(BeTrue())
+	})
+
+	DescribeTable("rejects a missing, stale, or partial control-plane signal",
+		func(change func(*hypershiftv1beta1.HostedCluster)) {
+			hc := currentControlPlane()
+			change(hc)
+			Expect(controlPlaneAvailable(hc)).To(BeFalse())
+		},
+		Entry("Available is absent", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions = hc.Status.Conditions[1:]
+		}),
+		Entry("Available is false", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions[0].Status = metav1.ConditionFalse
+		}),
+		Entry("Degraded is true", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions[1].Status = metav1.ConditionTrue
+		}),
+		Entry("ClusterVersionSucceeding is false", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions[2].Status = metav1.ConditionFalse
+		}),
+		Entry("ClusterVersionProgressing is true", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions[3].Status = metav1.ConditionTrue
+		}),
+		Entry("control-plane history is partial", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.ControlPlaneVersion.History[0].State = configv1.PartialUpdate
+		}),
+		Entry("guest history is partial", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Version.History[0].State = configv1.PartialUpdate
+		}),
+		Entry("newest histories report different versions", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.ControlPlaneVersion.History[0].Version = "4.19.0"
+		}),
+		Entry("a required condition is stale", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Conditions[0].ObservedGeneration = 2
+		}),
+		Entry("control-plane version status is stale", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.ControlPlaneVersion.ObservedGeneration = 2
+		}),
+		Entry("guest version status is stale", func(hc *hypershiftv1beta1.HostedCluster) {
+			hc.Status.Version.ObservedGeneration = 2
+		}),
+	)
+
+	currentReadyPool := func(nodeSet string, replicas int32) hypershiftv1beta1.NodePool {
+		pool := readyClusterOrderNodePool(nodeSet, replicas)
+		pool.Generation = 2
+		pool.Status.Version = "4.18.0"
+		pool.Status.Conditions = []hypershiftv1beta1.NodePoolCondition{
+			{Type: hypershiftv1beta1.NodePoolReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 2},
+			{Type: hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, Status: corev1.ConditionTrue, ObservedGeneration: 2},
+			{Type: hypershiftv1beta1.NodePoolUpdatingVersionConditionType, Status: corev1.ConditionFalse, ObservedGeneration: 2},
+		}
+		return pool
+	}
+	workerRequests := func() []v1alpha1.NodeRequest {
+		return []v1alpha1.NodeRequest{{
+			NodeSet: "compute", NumberOfNodes: 2,
+			BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "compute"},
+		}}
+	}
+
+	It("accepts current worker health, version, and capacity", func() {
+		Expect(nodePoolsMatchRequests(workerRequests(),
+			[]hypershiftv1beta1.NodePool{currentReadyPool("compute", 2)})).To(BeTrue())
+	})
+
+	DescribeTable("rejects a missing, stale, or updating worker signal",
+		func(change func(*hypershiftv1beta1.NodePool)) {
+			pool := currentReadyPool("compute", 2)
+			change(&pool)
+			Expect(nodePoolsMatchRequests(workerRequests(), []hypershiftv1beta1.NodePool{pool})).To(BeFalse())
+		},
+		Entry("status version is empty", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Version = ""
+		}),
+		Entry("UpdatingVersion is true", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Conditions[2].Status = corev1.ConditionTrue
+		}),
+		Entry("Ready is false", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Conditions[0].Status = corev1.ConditionFalse
+		}),
+		Entry("AllMachinesReady is false", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Conditions[1].Status = corev1.ConditionFalse
+		}),
+		Entry("a required condition is stale", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Conditions[0].ObservedGeneration = 1
+		}),
+		Entry("observed replicas do not match the request", func(pool *hypershiftv1beta1.NodePool) {
+			pool.Status.Replicas = 1
+		}),
+	)
 })
 
 // extraVarsCaptureProvider records the extra variables supplied at launch.

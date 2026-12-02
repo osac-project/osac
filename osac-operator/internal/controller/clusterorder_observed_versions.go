@@ -28,15 +28,8 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 	if hc == nil || hc.Labels[osacClusterOrderNameLabel] != order.Name {
 		return
 	}
-	if hc.Status.Version != nil {
-		for _, entry := range hc.Status.Version.History {
-			if entry.State == configv1.CompletedUpdate {
-				if entry.Version != "" {
-					order.Status.ObservedVersion = entry.Version
-				}
-				break
-			}
-		}
+	if version, current := hostedClusterVersionBaseline(hc); current {
+		order.Status.ObservedVersion = version
 	}
 
 	requested := make(map[string]bool, len(order.Spec.NodeRequests))
@@ -76,6 +69,23 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 			statusByNodeSet[name].ObservedVersion = version
 		}
 	}
+}
+
+// hostedClusterVersionBaseline reports the semver only when both newest version
+// histories are completed, agree, and were observed for the current generation.
+func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster) (string, bool) {
+	if hc == nil || hc.Status.Version == nil ||
+		hc.Status.ControlPlaneVersion.ObservedGeneration < hc.Generation ||
+		hc.Status.Version.ObservedGeneration < hc.Generation {
+		return "", false
+	}
+	controlPlane := controlPlaneVersionAtState(
+		&hc.Status.ControlPlaneVersion, configv1.CompletedUpdate)
+	guest := versionAtState(hc.Status.Version, configv1.CompletedUpdate)
+	if controlPlane == "" || controlPlane != guest {
+		return "", false
+	}
+	return controlPlane, true
 }
 
 // syncClusterOrderObservedVersions copies the order's live observations to the

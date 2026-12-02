@@ -68,8 +68,12 @@ Selected OSAC execution-environment image to mirror: `ghcr.io/osac-project/osac-
 
 <!-- Moved to installation.md §5. Helm chart configuration parameters. See docs/guides/installation/disconnected/installation.md -->
 
-Before the mirror run, record the approved catalog index digest, package/channel,
-selected CSV and bundle digest. Review the selected bundle’s `relatedImages`
+Before the mirror run, record the source catalog index digest, package/channel,
+selected CSV and bundle digest. Category A filters the source catalog to the
+selected packages, so `oc-mirror` rebuilds the index and the mirrored digest
+differs from the source digest. After the mirror run, review the rebuilt catalog
+and record its index digest as the approved handoff value; retain the source
+digest separately as source evidence. Review the selected bundle’s `relatedImages`
 and the needed sidecar, init, operand and enabled execution-environment images.
 `oc-mirror` collects declared related images, but catalog selection alone does
 not prove coverage. If the approved inventory has gaps, add the missing
@@ -159,7 +163,7 @@ bundle digest with the approved evidence recorded before the mirror run (see
 [Operator-managed images](#operator-managed-images-not-controlled-by-helm)):
 
 ```bash
-approved_catalog_digest='<catalog index digest recorded before mirroring>'
+approved_rebuilt_catalog_digest='<approved rebuilt catalog index digest recorded after mirroring>'
 approved_channel='stable-2.6-cluster-scoped'
 approved_csv='<CSV recorded before mirroring>'
 
@@ -182,7 +186,7 @@ if [[ -z "$catalog_digest" ]]; then
   echo "ERROR: could not resolve the mirrored catalog digest" >&2
   exit 1
 fi
-[[ "$catalog_digest" == "$approved_catalog_digest" ]] || {
+[[ "$catalog_digest" == "$approved_rebuilt_catalog_digest" ]] || {
   echo "ERROR: mirrored catalog index digest does not match approved evidence" >&2
   exit 1
 }
@@ -192,10 +196,12 @@ fi
 }
 ```
 
-The script compares the catalog index digest, not the tag or digest reference:
-if the live reference is tag-based, `oc image info --show-multiarch` resolves it
-first. A different catalog index digest, channel, CSV or bundle digest stops the
-handoff; do not infer the approved bundle identity from an installed CSV.
+The script compares the live catalog index digest with the approved rebuilt
+catalog digest; the source digest recorded before mirroring is provenance
+evidence, not the handoff comparison value. If the live reference is tag-based,
+`oc image info --show-multiarch` resolves it first. A different rebuilt catalog
+index digest, channel, CSV or bundle digest stops the handoff; do not infer the
+approved bundle identity from an installed CSV.
 
 <!-- Moved to operators.md §2. Install the Selected Operators. See docs/guides/installation/disconnected/operators.md -->
 <!-- Moved to installation.md §11.2 Other installation failures. See docs/guides/installation/disconnected/installation.md -->

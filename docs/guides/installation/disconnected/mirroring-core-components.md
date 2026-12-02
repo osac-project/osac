@@ -79,6 +79,7 @@ ImageSetConfiguration below:
 | `ghcr.io/osac-project/osac-operator` | ghcr.io | Core platform operator |
 | `ghcr.io/osac-project/fulfillment-service` | ghcr.io | Resource lifecycle and Volume API |
 | `ghcr.io/osac-project/envoy` | ghcr.io | OSAC Envoy build |
+| `docker.io/envoyproxy/envoy` | docker.io | Upstream Envoy proxy (fulfillment-service default) |
 | `ghcr.io/osac-project/osac-aap:0.4.0-rc.5` | ghcr.io | AAP integration workload |
 | `ghcr.io/osac-project/osac-ui` | ghcr.io | Web console |
 | `ghcr.io/osac-project/bare-metal-fulfillment-operator` | ghcr.io | BMaaS fulfillment *(BMaaS only)* |
@@ -128,6 +129,7 @@ helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5 > v
 | `ghcr.io/osac-project/osac-operator` | `0.4.0-rc.5` | Always |
 | `ghcr.io/osac-project/fulfillment-service` | `0.4.0-rc.5` | Always |
 | `ghcr.io/osac-project/envoy` | `v1.33.0` | Always |
+| `docker.io/envoyproxy/envoy` | `v1.37.1` | Always (fulfillment-service default) |
 | `ghcr.io/osac-project/osac-aap` | `0.4.0-rc.5` | Always |
 | `ghcr.io/osac-project/osac-ui` | `0.4.0-rc.5` | Always |
 | `ghcr.io/osac-project/metering-service` | `0.4.0-rc.5` | Always (mandatory) |
@@ -138,6 +140,7 @@ helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5 > v
     - name: ghcr.io/osac-project/osac-operator:0.4.0-rc.5
     - name: ghcr.io/osac-project/fulfillment-service:0.4.0-rc.5
     - name: ghcr.io/osac-project/envoy:v1.33.0
+    - name: docker.io/envoyproxy/envoy:v1.37.1
     - name: ghcr.io/osac-project/osac-aap:0.4.0-rc.5
     - name: ghcr.io/osac-project/osac-ui:0.4.0-rc.5
     - name: ghcr.io/osac-project/metering-service:0.4.0-rc.5

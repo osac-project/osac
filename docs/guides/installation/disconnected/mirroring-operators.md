@@ -449,12 +449,29 @@ jq -e '
   .metadata.name == "redhat-operators" and
   .metadata.namespace == "openshift-marketplace"
 ' "$policy_work/CatalogSource.json" >/dev/null
+mirror_rules() {
+  oc get imagedigestmirrorset,imagetagmirrorset -o json |
+    jq -S '
+      [ .items[] as $item
+        | (if $item.kind == "ImageDigestMirrorSet"
+           then $item.spec.imageDigestMirrors
+           else $item.spec.imageTagMirrors end)[]
+        | { kind: $item.kind,
+            source: .source,
+            mirrors: .mirrors,
+            policy: (.mirrorSourcePolicy // "AllowContactingSource") } ]
+      | unique_by([.kind, .source, (.mirrors | join(",")), .policy])
+      | sort_by([.kind, .source, (.mirrors | join(",")), .policy])
+    ' > "$1"
+}
+mirror_rules mirror-rules-before.json
 oc apply --server-side -f "$policy_work/mirrors.json"
 oc apply --server-side -f "$policy_work/CatalogSource.json"
 oc apply --server-side -f "$policy_work/ClusterCatalog.json"
 if [ "$platform_selected" = true ]; then
   oc apply --server-side -f "$resource_dir/signature-configmap.yaml"
 fi
+mirror_rules mirror-rules-after.json
 ```
 
 The artifact set includes the generated mirror sets and selected catalogs;
@@ -482,52 +499,63 @@ can reject the logical source reference even when a mirror exists.
 #### 2e. Wait for MCPs to converge
 
 Adding a digest-only IDMS entry does not drain nodes, but it can still change
-`registries.conf` and produce a new rendered MachineConfig. Treat it as a
-change, not as a no-op. Modifying or deleting existing IDMS/ITMS entries, or
-adding tag-based ITMS entries, can additionally trigger rollouts that drain
-and reboot worker nodes.
+`registries.conf` and produce a new rendered MachineConfig. Treat an effective
+configuration change as a change, not as a no-op. Modifying or deleting existing
+IDMS/ITMS entries, or adding tag-based ITMS entries, can additionally trigger
+rollouts that drain and reboot worker nodes.
 
 An `Updated=True` condition can still describe the configuration from before
-the apply. Whenever Step 2d changes any mirror entry, including a digest-only
-addition, require every pool to advance to a new rendered configuration and
-then report `Updated=True`:
+the apply. The Step 2d rule snapshot distinguishes an effective no-change from
+a configuration that needs a rollout:
+
+- If the deduplicated IDMS/ITMS rule set is unchanged, the merged registry
+  configuration does not change. This covers an idempotent re-apply and an
+  addition that only duplicates an existing source, mirrors and policy. Record
+  the unchanged rendered configuration and keep the standard wait.
+- If any effective rule changed, including a digest-only addition, require
+  every pool to advance to a new rendered configuration and then report
+  `Updated=True`.
 
 ```bash
 test -s mcp-before.txt || {
   echo "ERROR: mcp-before.txt is missing; run the Step 2d snapshot first" >&2
   exit 1
 }
-deadline=$((SECONDS + 1800))
-while :; do
-  pending=0
-  while read -r pool before; do
-    if ! current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}') ||
-       [ -z "$current" ]; then
-      pending=1
-      continue
-    fi
-    if [ "$current" = "$before" ] ||
-       ! oc wait mcp/"$pool" --for=condition=Updated --timeout=1s >/dev/null 2>&1; then
-      pending=1
-    fi
-  done < mcp-before.txt
-  [ "$pending" -eq 0 ] && break
-  [ "$SECONDS" -lt "$deadline" ] || {
-    echo "ERROR: MCPs did not consume the new mirror configuration" >&2
-    exit 1
-  }
-  sleep 15
-done
-oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
-```
+test -s mirror-rules-before.json || {
+  echo "ERROR: mirror-rules-before.json is missing; run Step 2d first" >&2
+  exit 1
+}
+test -s mirror-rules-after.json || {
+  echo "ERROR: mirror-rules-after.json is missing; run Step 2d first" >&2
+  exit 1
+}
 
-An idempotent re-apply that does not change any mirror entry is the only
-no-change case: the rendered configuration stays the same and there is no new
-configuration to consume. Record the unchanged configuration and keep the
-standard wait:
-
-```bash
-oc wait mcp --all --for=condition=Updated --timeout=30m
+if cmp -s mirror-rules-before.json mirror-rules-after.json; then
+  echo "Effective mirror configuration unchanged; recording the unchanged rendered configuration."
+  oc wait mcp --all --for=condition=Updated --timeout=30m
+else
+  deadline=$((SECONDS + 1800))
+  while :; do
+    pending=0
+    while read -r pool before; do
+      if ! current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}') ||
+         [ -z "$current" ]; then
+        pending=1
+        continue
+      fi
+      if [ "$current" = "$before" ] ||
+         ! oc wait mcp/"$pool" --for=condition=Updated --timeout=1s >/dev/null 2>&1; then
+        pending=1
+      fi
+    done < mcp-before.txt
+    [ "$pending" -eq 0 ] && break
+    [ "$SECONDS" -lt "$deadline" ] || {
+      echo "ERROR: MCPs did not consume the new mirror configuration" >&2
+      exit 1
+    }
+    sleep 15
+  done
+fi
 oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
 ```
 

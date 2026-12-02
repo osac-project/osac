@@ -639,6 +639,21 @@ if ok "$rc"; then
   pass "14h quoted string mentioning gatewayAddress is not a setting"
 else fail "14h quoted string mentioning gatewayAddress is not a setting (rc=$rc)"; fi
 
+# Quoted keys are keys: "gatewayAddress" sets the same value.
+printf 'service:\n  ingress:\n    gatewayapi:\n      "gatewayAddress": "192.0.2.99"\n' > "$WORK/gwaddr-qkey-overlay.yaml"
+rc=$(run_make "$WORK/s14i" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-qkey-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14i" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14i" "gwaddr-qkey-overlay.yaml"; then
+  pass "14i quoted-key values-file gatewayAddress rejected"
+else fail "14i quoted-key values-file gatewayAddress rejected (rc=$rc)"; fi
+
+printf 'service: {"ingress": {"gatewayapi": {"gatewayAddress": "192.0.2.99"}}}\n' > "$WORK/gwaddr-qkey1-overlay.yaml"
+rc=$(run_make "$WORK/s14j" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-qkey1-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14j" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14j" "gwaddr-qkey1-overlay.yaml"; then
+  pass "14j quoted-key single-line flow gatewayAddress rejected"
+else fail "14j quoted-key single-line flow gatewayAddress rejected (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

@@ -30,7 +30,8 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
   # instead of reading a broken lookup as "no gatewayAddress anywhere";
   # awk's error text reaches the installer's stderr unchanged.
   out=$(awk -v q="'" '
-    BEGIN { target = "service.ingress.gatewayapi.gatewayAddress"; n = 0 }
+    BEGIN { target = "service.ingress.gatewayapi.gatewayAddress"; n = 0
+            QR = "[\"" q "]" }
 
     # Blank lines, comments and list items do not change the path.
     /^[[:space:]]*(#|$)/ { next }
@@ -38,10 +39,15 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
     {
       match($0, /^[[:space:]]*/); ind = RLENGTH
       line = substr($0, RLENGTH + 1)
-      if (line !~ /^[A-Za-z0-9_.-]+[[:space:]]*:/) next
+      # Keys may be quoted ("gatewayAddress": is valid YAML).
+      if (line !~ "^" QR "?[A-Za-z0-9_.-]+" QR "?[[:space:]]*:") next
       key = line
       sub(/:.*/, "", key)
       sub(/[[:space:]]+$/, "", key)
+      kc = substr(key, 1, 1)
+      if ((kc == "\"" || kc == q) && length(key) > 1 \
+          && substr(key, length(key), 1) == kc)
+        key = substr(key, 2, length(key) - 2)
       # Drop keys at or below this indentation, then extend the parent
       # path; only the exact target path counts, so a same-named key
       # under an unrelated mapping is ignored.
@@ -79,19 +85,25 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
 
     # Replace the contents of quoted scalars with spaces, keeping the
     # delimiters, so a key search cannot match inside a quoted value.
-    # Length-preserving, so match offsets index the original string too.
-    function maskquotes(s,   out, i, c, qc) {
+    # A quoted span followed by a colon is a key, not a value, and is
+    # kept intact. Length-preserving, so match offsets index the
+    # original string too.
+    function maskquotes(s,   out, i, j, k, c, qc) {
       out = s
       for (i = 1; i <= length(s); i++) {
         c = substr(s, i, 1)
-        if (c == "\"" || c == q) {
-          qc = c
-          i++
-          while (i <= length(s) && substr(s, i, 1) != qc) {
+        if (c != "\"" && c != q) continue
+        qc = c
+        j = i + 1
+        while (j <= length(s) && substr(s, j, 1) != qc) j++
+        if (j > length(s)) continue
+        k = j + 1
+        while (k <= length(s) && substr(s, k, 1) == " ") k++
+        if (substr(s, k, 1) != ":") {
+          for (i = i + 1; i < j; i++)
             out = substr(out, 1, i - 1) " " substr(out, i + 1)
-            i++
-          }
         }
+        i = j
       }
       return out
     }
@@ -103,7 +115,7 @@ for f in ${INSTANCE_VALUES:-} ${INSTANCE_VALUES_EXTRA:-}; do
     function flowfind(content, mcontent, remaining,   nk, rest, mrest, c1, v) {
       split(remaining, parts, ".")
       nk = parts[1]
-      if (!match(mcontent, "(^|[,{[:space:]])" nk "[[:space:]]*:")) return 0
+      if (!match(mcontent, "(^|[,{[:space:]])" QR "?" nk QR "?[[:space:]]*:")) return 0
       rest = substr(content, RSTART + RLENGTH)
       mrest = substr(mcontent, RSTART + RLENGTH)
       sub(/^[[:space:]]+/, "", rest)

@@ -18,16 +18,20 @@ package controller
 
 import (
 	"context"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -78,6 +82,74 @@ var _ = Describe("ComputeInstance persistence fidelity", Label("computeinstance-
 		cluster.cached = fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(actions...).Build()
 		Expect(r.vmResourcesGone(ctx, ci, metadata.Namespace)).To(BeTrue())
 	})
+	It("blocks cleanup for an owned DataVolume despite an empty target cache", func(ctx SpecContext) {
+		// Keep CDI discovery and storage isolated from the shared suite,
+		// which exercises cleanup with the CDI API absent.
+		useExistingCluster := false
+		env := &envtest.Environment{
+			UseExistingCluster:    &useExistingCluster,
+			BinaryAssetsDirectory: testEnv.BinaryAssetsDirectory,
+			CRDDirectoryPaths: []string{
+				filepath.Join("..", "..", "config", "crd", "fakes", "kubevirt.io_virtualmachines.yaml"),
+				filepath.Join("..", "..", "config", "crd", "fakes", "kubevirt.io_virtualmachineinstances.yaml"),
+			},
+			ErrorIfCRDPathMissing: true,
+			CRDs: []*apiextensionsv1.CustomResourceDefinition{{
+				ObjectMeta: metav1.ObjectMeta{Name: "datavolumes." + dataVolumeListGVK.Group},
+				Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+					Group: dataVolumeListGVK.Group,
+					Scope: apiextensionsv1.NamespaceScoped,
+					Names: apiextensionsv1.CustomResourceDefinitionNames{
+						Plural: "datavolumes", Kind: "DataVolume", ListKind: dataVolumeListGVK.Kind,
+					},
+					Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+						Name: dataVolumeListGVK.Version, Served: true, Storage: true,
+						Schema: &apiextensionsv1.CustomResourceValidation{
+							OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object"},
+						},
+					}},
+				},
+			}},
+		}
+		// Start waits for the CRDs to appear in discovery. Stopping this
+		// control plane also disposes of all resources created by the spec.
+		config, err := env.Start()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(env.Stop)
+		reader, err := client.New(config, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		cache := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
+		cluster := &dstCluster{cached: cache, authoritative: reader}
+		r := &ComputeInstanceReconciler{mgr: dstManager{target: cluster}, targetCluster: mcmanager.LocalCluster}
+
+		const namespace = "default"
+		const otherNamespace = "dst-other-tenant"
+		const owner = "dst-data-volume-owner"
+		ci := &v1alpha1.ComputeInstance{ObjectMeta: metav1.ObjectMeta{
+			Name: "dst-data-volume-vm", Labels: map[string]string{osacComputeInstanceIDLabel: owner},
+		}}
+		Expect(reader.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: otherNamespace}})).To(Succeed())
+		newDataVolume := func(namespace, name, instanceID string) *unstructured.Unstructured {
+			dv := &unstructured.Unstructured{}
+			dv.SetGroupVersionKind(dataVolumeListGVK.GroupVersion().WithKind("DataVolume"))
+			dv.SetNamespace(namespace)
+			dv.SetName(name)
+			dv.SetLabels(map[string]string{computeInstanceIDVMLabel: instanceID})
+			return dv
+		}
+
+		owned := newDataVolume(namespace, "owned", owner)
+		Expect(reader.Create(ctx, newDataVolume(namespace, "unrelated", "another-instance"))).To(Succeed())
+		Expect(reader.Create(ctx, newDataVolume(otherNamespace, owned.GetName(), owner))).To(Succeed())
+		Expect(r.vmResourcesGone(ctx, ci, namespace)).To(BeTrue(), "unrelated or other-namespace DataVolumes blocked cleanup")
+
+		Expect(reader.Create(ctx, owned)).To(Succeed())
+		Expect(r.vmResourcesGone(ctx, ci, namespace)).To(BeFalse(), "the empty target cache hid an owned DataVolume")
+
+		Expect(reader.Delete(ctx, owned)).To(Succeed())
+		Expect(r.vmResourcesGone(ctx, ci, namespace)).To(BeTrue(), "cleanup remained blocked after the owned DataVolume was deleted")
+	})
+
 })
 
 var _ = Describe("ComputeInstance modeled persistence", Label(computeInstanceDSTLabel), func() {

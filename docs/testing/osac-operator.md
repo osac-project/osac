@@ -69,14 +69,17 @@ go test ./internal/controller -run '^TestControllers$' -count=1 \
 |---|---|
 | Resource versions and separate status and metadata writes | A successful status write advances the version and preserves annotations. Stale status and metadata writes conflict. A metadata write preserves status. |
 | Deletion timestamps, finalizers, and object identity | The API retains a terminating object with its UID and finalizer, then removes it after finalizer release. Writes from the old version cannot mutate its replacement. |
-| Authoritative cleanup reads | Real API reads cover VM and VMI names and owned Pod and Secret labels. The real API observations govern cleanup while the target cache is controlled by the test. |
+| Authoritative cleanup reads | Real API reads cover VM and VMI names and labels on owned Pods, Secrets, and DataVolumes. API observations govern cleanup while the target cache is controlled by the test. |
 
 The modeled store guards against a fake resource-version collision across
 replacements. Envtest checks stale versions from actual replacements.
 The simulation injects response loss and cache lag in its adapters. Envtest
 does not simulate transport failure or establish cache propagation timing.
-DataVolumes are simulated. The Envtest target has no CDI API, so it checks
-cleanup with CDI absent. AAP and guest progression remain test controlled.
+A separate Envtest control plane serves a minimal DataVolume CRD to check
+namespace and label filtering when the CDI API is present. The shared
+control plane checks cleanup with the CDI API absent. These checks cover
+Kubernetes API persistence and selection. CDI reconciliation, storage
+provisioning, AAP, and guest progression remain outside their scope.
 
 ## Coverage boundaries
 

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,10 +31,9 @@ import (
 )
 
 const (
-	networkNamespace = "osac-networking"
-	networkPlaybook  = "osac-aap/playbook_osac_network_task.yml"
-	profilePoolName  = "caas-it-network-profile-pool"
-	profilePoolCIDR  = "198.51.100.0/28"
+	networkPlaybook = "osac-aap/playbook_osac_network_task.yml"
+	profilePoolName = "caas-it-network-profile-pool"
+	profilePoolCIDR = "198.51.100.0/28"
 )
 
 type cudnStatusResource struct {
@@ -91,7 +89,7 @@ func ExpectNetworkClassReady(
 func findNetworkClass(ctx SpecContext, environment *harness.Environment) (*osacv1.NetworkClass, error) {
 	var classes osacv1.NetworkClassList
 
-	if err := environment.Client.List(ctx, &classes, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &classes, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, err
 	}
 
@@ -351,7 +349,7 @@ func EnsureProfileExternalIPPool(
 	var resources osacv1.ExternalIPPoolList
 
 	Eventually(func(g Gomega) {
-		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace), client.MatchingLabels{
+		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(environment.Namespace), client.MatchingLabels{
 			"osac.openshift.io/externalippool-uuid": pool.GetId(),
 		})).To(Succeed())
 		g.Expect(resources.Items).To(HaveLen(1), "the ExternalIPPool must be projected into the networking hub")
@@ -448,14 +446,25 @@ func ExpectAgentlessFixtureState() {
 	workspace := os.Getenv("AGENTLESS_FAKE_WORKSPACE")
 	Expect(workspace).NotTo(BeEmpty(), "the AgentlessNet profile must start its per-run fixture")
 
-	seedPath := os.Getenv("AGENTLESS_FAKE_SWITCH_SEED")
-	Expect(seedPath).NotTo(BeEmpty(), "the AgentlessNet profile must record the pre-job switch seed")
+	fixtureRoot, err := os.OpenRoot(workspace)
+	Expect(err).NotTo(HaveOccurred(), "open the per-run AgentlessNet fixture directory")
 
-	seedBody, err := os.ReadFile(seedPath)
-	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch seed")
+	defer fixtureRoot.Close()
 
-	body, err := os.ReadFile(filepath.Join(workspace, "switch.json"))
-	Expect(err).NotTo(HaveOccurred(), "read the AgentlessNet fixture switch state")
+	readFixtureFile := func(name string) []byte {
+		file, err := fixtureRoot.Open(name)
+		Expect(err).NotTo(HaveOccurred(), "open AgentlessNet fixture file %s", name)
+
+		defer file.Close()
+
+		body, err := io.ReadAll(file)
+		Expect(err).NotTo(HaveOccurred(), "read AgentlessNet fixture file %s", name)
+
+		return body
+	}
+
+	seedBody := readFixtureFile("seed-switch.json")
+	body := readFixtureFile("switch.json")
 	Expect(body).NotTo(Equal(seedBody), "production AgentlessNet jobs must change switch state from the seed")
 
 	var state struct {
@@ -658,7 +667,7 @@ func defaultNetworkResources(
 
 	var virtualNetworks osacv1.VirtualNetworkList
 
-	if err := environment.Client.List(ctx, &virtualNetworks, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &virtualNetworks, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, fmt.Errorf("list tenant VirtualNetworks: %w", err)
 	}
 
@@ -671,7 +680,7 @@ func defaultNetworkResources(
 
 	var subnets osacv1.SubnetList
 
-	if err := environment.Client.List(ctx, &subnets, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &subnets, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, fmt.Errorf("list tenant Subnets: %w", err)
 	}
 
@@ -684,7 +693,7 @@ func defaultNetworkResources(
 
 	var securityGroups osacv1.SecurityGroupList
 
-	if err := environment.Client.List(ctx, &securityGroups, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &securityGroups, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, fmt.Errorf("list tenant SecurityGroups: %w", err)
 	}
 
@@ -697,7 +706,7 @@ func defaultNetworkResources(
 
 	var externalIPs osacv1.ExternalIPList
 
-	if err := environment.Client.List(ctx, &externalIPs, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &externalIPs, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, fmt.Errorf("list tenant ExternalIPs: %w", err)
 	}
 
@@ -710,7 +719,7 @@ func defaultNetworkResources(
 
 	var natGateways osacv1.NATGatewayList
 
-	if err := environment.Client.List(ctx, &natGateways, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &natGateways, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, fmt.Errorf("list tenant NATGateways: %w", err)
 	}
 

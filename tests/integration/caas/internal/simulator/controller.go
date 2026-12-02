@@ -124,6 +124,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	cacheOptions := cache.Options{ReaderFailOnMissingInformer: true, ByObject: map[client.Object]cache.ByObject{
+		&corev1.ConfigMap{}:       {Namespaces: map[string]cache.Config{cfg.SettingsNamespace: {}}},
 		&assistedv1.Agent{}:       {Namespaces: namespaces},
 		&assistedv1.InfraEnv{}:    {Namespaces: namespaces},
 		&metal3v1.BareMetalHost{}: {Namespaces: map[string]cache.Config{cfg.Metal3Namespace: {}}},

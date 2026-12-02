@@ -33,6 +33,8 @@ const (
 	managerLabel = "osac.openshift.io/k8s-manager"
 	fixtureName  = "caas-it-networking-fixture"
 	heldCUDNsKey = "notReadyCudns"
+	// Retry held objects so a missed fixture settings event cannot leave them stuck.
+	heldRequeue = 5 * time.Second
 )
 
 var (
@@ -183,6 +185,10 @@ func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	if equality.Semantic.DeepEqual(object.Status.Conditions, wanted) {
+		if held {
+			return ctrl.Result{RequeueAfter: heldRequeue}, nil
+		}
+
 		return ctrl.Result{}, nil
 	}
 
@@ -191,6 +197,10 @@ func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err := r.Client.Status().Patch(ctx, next,
 		client.MergeFromWithOptions(object, client.MergeFromWithOptimisticLock{})); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if held {
+		return ctrl.Result{RequeueAfter: heldRequeue}, nil
 	}
 
 	return ctrl.Result{}, nil

@@ -27,6 +27,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/m360"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
 )
 
 const testContractToken = "super-secret-token"
@@ -81,6 +82,8 @@ func seededM360() (*m360Server, billing.Adapter) {
 			_, _ = w.Write([]byte(page(`[{"Id":"svc-1","Name":"GPU Hours"},{"Id":"svc-2","Name":"GPU Hours Extra"}]`)))
 		case "/services/svc-1/priceable-attributes":
 			_, _ = w.Write([]byte(page(`[{"id":"dim-1","name":"gpu_hours","dimensionDataType":"NUMBER"}]`)))
+		case "/services/svc-1/rate-cards":
+			_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true},{"currency":"EUR","isCurrent":false}],"page":0,"size":20,"totalElements":2,"totalPages":1}`))
 		case "/services/svc-1/rate-cards/USD":
 			_, _ = w.Write([]byte(`{"currency":"USD","rows":[{"priceDimId":"dim-1","priceMethod":"QUANTITY","unitRate":0.25}]}`))
 		default:
@@ -121,6 +124,21 @@ var _ = Describe("Adapter contract", func() {
 			},
 		},
 		{name: "native-shape fake", build: func() billing.Adapter { return seededFake() }, rawStatus: "enabled"},
+		{
+			name:      "deterministic billing fake",
+			rawStatus: "enabled",
+			build: func() billing.Adapter {
+				return billingfake.New(billingfake.Scenario{
+					Accounts: []billingfake.AccountSpec{{ID: "acct-1", ExternalID: "ext-1", State: billing.AccountActive,
+						RawStatus: "enabled", ApprovalStatus: "Approved"}},
+					Services: []billingfake.ServiceSpec{{ID: "svc-1", Name: "GPU Hours",
+						Attributes: []billing.PriceableAttribute{{ID: "dim-1", Name: "gpu_hours"}},
+						Rates: map[string]billingfake.RateCardSpec{"USD": {Rows: []billing.RateRow{{
+							DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}}},
+					}},
+				})
+			},
+		},
 	}
 
 	for _, p := range providers {
@@ -168,6 +186,9 @@ var _ = Describe("Adapter contract", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(card).To(Equal(billing.RateCard{Currency: "USD",
 					Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}}))
+				currencies, err := adapter.ListServiceRateCardCurrencies(ctx, svc)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(currencies).To(Equal([]string{"USD"}))
 			})
 
 			It("reports an unknown service as not-found", func() {

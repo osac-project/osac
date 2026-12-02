@@ -198,6 +198,7 @@ const maxPageSize = 20
 var (
 	versionPrefix = regexp.MustCompile(`^/api/[^/]+/external`)
 	rateCardPath  = regexp.MustCompile(`^/services/([^/]+)/rate-cards/([^/]+)$`)
+	rateCardsPath = regexp.MustCompile(`^/services/([^/]+)/rate-cards$`)
 	attrsPath     = regexp.MustCompile(`^/services/([^/]+)/priceable-attributes$`)
 )
 
@@ -244,6 +245,9 @@ func (s *Stub) route(request *Request, r *http.Request) (int, any) {
 		case attrsPath.MatchString(path):
 			request.Op = "ListPriceableAttributes"
 			serve = func() (int, any) { return s.attributes(attrsPath.FindStringSubmatch(path)[1], query) }
+		case rateCardsPath.MatchString(path):
+			request.Op = "ListServiceRateCardCurrencies"
+			serve = func() (int, any) { return s.rateCardCurrencies(rateCardsPath.FindStringSubmatch(path)[1], query) }
 		case rateCardPath.MatchString(path):
 			request.Op = "GetServiceRateCard"
 			m := rateCardPath.FindStringSubmatch(path)
@@ -388,6 +392,35 @@ func (s *Stub) attributes(id string, query url.Values) (int, any) {
 	return paged(items, query)
 }
 
+// rateCardCurrencies answers the unwrapped, paged current-card collection.
+func (s *Stub) rateCardCurrencies(id string, query url.Values) (int, any) {
+	svc := s.service(id)
+	if svc == nil {
+		return http.StatusNotFound, nil
+	}
+	currencies := slices.Sorted(maps.Keys(svc.Rates))
+	size, _ := strconv.Atoi(query.Get("size"))
+	if size <= 0 || size > maxPageSize {
+		size = maxPageSize
+	}
+	page, _ := strconv.Atoi(query.Get("page"))
+	page = max(page, 0)
+	start := min(page, len(currencies)) * size
+	end := min(start+size, len(currencies))
+	content := make([]map[string]any, 0, end-start)
+	for _, currency := range currencies[start:end] {
+		card := wireRateCard(svc.Rates[currency], currency)
+		card["versionNo"] = 1
+		card["isCurrent"] = true
+		content = append(content, card)
+	}
+	totalPages := (len(currencies) + size - 1) / size
+	return http.StatusOK, map[string]any{
+		"content": content, "page": page, "size": size,
+		"totalElements": len(currencies), "totalPages": totalPages,
+	}
+}
+
 // rateCard is not enveloped: M360 returns the card at the top level, with the currency and rows as the adapter
 // decodes them. A row without a unit rate (TIERED, NO_PRICE) sends null.
 func (s *Stub) rateCard(id, currency string) (int, any) {
@@ -399,6 +432,10 @@ func (s *Stub) rateCard(id, currency string) (int, any) {
 	if !ok {
 		return http.StatusNotFound, nil
 	}
+	return http.StatusOK, wireRateCard(spec, currency)
+}
+
+func wireRateCard(spec billingfake.RateCardSpec, currency string) map[string]any {
 	if spec.Currency != "" {
 		currency = spec.Currency
 	}
@@ -411,7 +448,14 @@ func (s *Stub) rateCard(id, currency string) (int, any) {
 		rows = append(rows, map[string]any{"priceDimId": row.DimensionID, "priceMethod": row.PriceMethod,
 			"unitRate": unitRate(row.UnitRate), "attributeValues": values})
 	}
-	return http.StatusOK, map[string]any{"currency": currency, "rows": rows}
+	card := map[string]any{"currency": currency, "rows": rows}
+	if spec.EffectiveFrom != nil {
+		card["fromDate"] = spec.EffectiveFrom.UTC().Format("2006-01-02")
+	}
+	if spec.EffectiveTo != nil {
+		card["toDate"] = spec.EffectiveTo.UTC().Format("2006-01-02")
+	}
+	return card
 }
 
 // unitRate keeps the provider's decimal text as a JSON number, exponent form included.

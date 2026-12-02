@@ -237,11 +237,34 @@ var _ = Describe("M360 services", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(paths).To(ConsistOf("/api/v1/external/services/s1/rate-cards/USD"))
 			Expect(card.Currency).To(Equal("USD"))
+			from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+			Expect(card.EffectiveFrom).To(Equal(&from))
+			Expect(card.EffectiveTo).To(BeNil())
 			Expect(card.Rows).To(Equal([]billing.RateRow{
 				{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "9.9E-9",
 					AttributeValues: []billing.AttributeValue{{Name: "gpu_model", Value: "H100"}}},
 				{DimensionID: "d4", PriceMethod: "QUANTITY", UnitRate: "0.1000000000000000055"},
 			}))
+		})
+
+		It("normalizes both provider effective dates to UTC midnight", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"currency":"USD","fromDate":"2026-01-01","toDate":"2026-12-31","rows":[{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":1}]}`))
+			})
+			card, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
+			Expect(err).ToNot(HaveOccurred())
+			from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+			to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
+			Expect(card.EffectiveFrom).To(Equal(&from))
+			Expect(card.EffectiveTo).To(Equal(&to))
+		})
+
+		It("rejects malformed provider effective dates", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"currency":"USD","fromDate":"not-a-date","rows":[{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":1}]}`))
+			})
+			_, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
 		})
 
 		It("passes through a tiered row with no unit rate without inferring tiers", func() {
@@ -396,6 +419,38 @@ var _ = Describe("M360 services", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) })
 			_, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
 			Expect(reasonOf(err)).To(Equal(billing.ReasonUnavailable))
+		})
+	})
+
+	Describe("ListServiceRateCardCurrencies", func() {
+		It("pages over the unwrapped response and returns only current card currencies", func() {
+			build(func(w http.ResponseWriter, r *http.Request) {
+				Expect(r.URL.Query().Get("size")).To(Equal("20"))
+				switch r.URL.Query().Get("page") {
+				case "0":
+					_, _ = w.Write([]byte(`{"content":[{"currency":"USD","isCurrent":true},{"currency":"EUR","isCurrent":false}],"page":0,"size":20,"totalElements":2,"totalPages":2}`))
+				case "1":
+					_, _ = w.Write([]byte(`{"content":[{"currency":"GBP","isCurrent":true}],"page":1,"size":20,"totalElements":3,"totalPages":2}`))
+				default:
+					Fail("unexpected page " + r.URL.Query().Get("page"))
+				}
+			})
+			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(currencies).To(Equal([]string{"GBP", "USD"}))
+			Expect(paths).To(Equal([]string{
+				"/api/v1/external/services/s1/rate-cards",
+				"/api/v1/external/services/s1/rate-cards",
+			}))
+		})
+
+		It("rejects a current card without a currency", func() {
+			build(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"content":[{"isCurrent":true}],"page":0,"size":20,"totalElements":1,"totalPages":1}`))
+			})
+			currencies, err := adapter.ListServiceRateCardCurrencies(context.Background(), billing.NewServiceRef("s1"))
+			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+			Expect(currencies).To(BeNil())
 		})
 	})
 })

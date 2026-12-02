@@ -1,0 +1,71 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "cleanapi/cleanapi.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// Status of the price shown for a catalog item's default configuration.
+enum CatalogPricingStatus {
+  CATALOG_PRICING_STATUS_UNSPECIFIED = 0;
+  CATALOG_PRICING_STATUS_CURRENT = 1;
+  CATALOG_PRICING_STATUS_STALE = 2;
+  CATALOG_PRICING_STATUS_UNAVAILABLE = 3;
+}
+
+// One provider rate used to price a metered catalog value.
+message CatalogPriceComponent {
+  // Stable catalog-derived identifier for this priced component.
+  string id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Metered attribute priced by this component.
+  string attribute = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Provider rate as a decimal string. OSAC does not round it.
+  string amount = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Unit advertised by the provider.
+  string unit = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Short label for the priced catalog value.
+  string description = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// Output-only pricing information for a catalog item's default configuration.
+message CatalogItemPricing {
+  CatalogPricingStatus status = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // ISO-4217 currency used to resolve the components, when known.
+  optional string currency_code = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // One entry for each priced metered part of the default configuration.
+  repeated CatalogPriceComponent components = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // True when an editable billable value can change the price.
+  bool price_may_vary = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Time at which fulfillment resolved a CURRENT price.
+  google.protobuf.Timestamp as_of = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Start of the provider rate's effective period, when supplied.
+  google.protobuf.Timestamp effective_from = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // End of the provider rate's effective period, when supplied.
+  google.protobuf.Timestamp effective_to = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

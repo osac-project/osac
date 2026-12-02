@@ -17,6 +17,7 @@ package osac.public.v1;
 
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
+import "osac/public/v1/catalog_item_pricing_type.proto";
 import "osac/public/v1/compute_instance_template_type.proto";
 import "osac/public/v1/field_policy_type.proto";
 import "osac/public/v1/metadata_type.proto";
@@ -55,6 +56,9 @@ message ComputeInstanceCatalogItem {
 
   // Policies that govern compute instance fields during resource creation.
   ComputeInstanceCatalogItemFields fields = 10;
+
+  // Pricing for the item's default configuration, when available.
+  CatalogItemPricing pricing = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Groups the policies for governable compute instance fields.

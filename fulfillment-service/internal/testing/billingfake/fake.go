@@ -20,8 +20,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
@@ -61,8 +63,10 @@ type ServiceSpec struct {
 // RateCardSpec scripts the card returned for a currency. Currency overrides the card's own currency, which
 // scripts a currency mismatch; it defaults to the requested one.
 type RateCardSpec struct {
-	Currency string            `json:"currency"`
-	Rows     []billing.RateRow `json:"rows"`
+	Currency      string            `json:"currency"`
+	EffectiveFrom *time.Time        `json:"effectiveFrom,omitempty"`
+	EffectiveTo   *time.Time        `json:"effectiveTo,omitempty"`
+	Rows          []billing.RateRow `json:"rows"`
 }
 
 // Failure scripts a classified adapter failure. Times is the number of calls that fail before the method starts
@@ -269,6 +273,23 @@ func (f *Fake) ListPriceableAttributes(_ context.Context, svc billing.ServiceRef
 	return
 }
 
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (f *Fake) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) (currencies []string, err error) {
+	err = f.run("ListServiceRateCardCurrencies", "", svc.ID(), func() error {
+		s := f.service(svc.ID())
+		if s == nil {
+			return billing.ErrServiceNotFound
+		}
+		currencies = make([]string, 0, len(s.Rates))
+		for currency := range s.Rates {
+			currencies = append(currencies, currency)
+		}
+		sort.Strings(currencies)
+		return nil
+	})
+	return
+}
+
 // GetServiceRateCard implements billing.Adapter.
 func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, currency string) (
 	card billing.RateCard, err error) {
@@ -281,7 +302,10 @@ func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, cur
 		if !ok {
 			return billing.ErrRateCardNotFound
 		}
-		card = billing.RateCard{Currency: currency, Rows: append([]billing.RateRow(nil), spec.Rows...)}
+		card = billing.RateCard{
+			Currency: currency, EffectiveFrom: spec.EffectiveFrom, EffectiveTo: spec.EffectiveTo,
+			Rows: append([]billing.RateRow(nil), spec.Rows...),
+		}
 		if spec.Currency != "" {
 			card.Currency = spec.Currency
 		}

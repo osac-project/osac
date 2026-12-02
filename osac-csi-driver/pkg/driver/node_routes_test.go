@@ -3,8 +3,10 @@ package driver
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -107,6 +109,50 @@ func TestFileRouteStoreRejectsBadFiles(t *testing.T) {
 	}
 }
 
+func TestFileRouteStoreLockStripes(t *testing.T) {
+	used := map[int]bool{}
+	for i := 0; i < 1000; i++ {
+		id := fmt.Sprintf("vol-%d", i)
+		stripe := routeLockStripe(id)
+		if stripe < 0 || stripe >= routeLockStripes {
+			t.Fatalf("stripe for %q = %d, want within [0, %d)", id, stripe, routeLockStripes)
+		}
+		if again := routeLockStripe(id); again != stripe {
+			t.Fatalf("stripe for %q changed from %d to %d", id, stripe, again)
+		}
+		used[stripe] = true
+	}
+	if len(used) < routeLockStripes/2 {
+		t.Errorf("1000 volume IDs used only %d of %d stripes", len(used), routeLockStripes)
+	}
+}
+
+func TestFileRouteStoreSerialisesOneVolume(t *testing.T) {
+	store := newFileRouteStore(t.TempDir())
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if err := store.Save("vol-1", nodeRoute{Backend: "vast", Protocol: "nfs", VendorVolumeID: "x"}); err != nil {
+					t.Errorf("save: %v", err)
+					return
+				}
+				if _, _, err := store.Load("vol-1"); err != nil {
+					t.Errorf("load: %v", err)
+					return
+				}
+				if err := store.Delete("vol-1"); err != nil {
+					t.Errorf("delete: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func TestMemoryRouteStoreRoundTrip(t *testing.T) {
 	store := newMemoryRouteStore()
 	want := nodeRoute{Version: 1, Backend: "netapp", Protocol: "block", VendorVolumeID: "v"}
@@ -120,7 +166,7 @@ func TestMemoryRouteStoreRoundTrip(t *testing.T) {
 	if err := store.Delete("vol-1"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, ok, _ := store.Load("vol-1"); ok {
-		t.Error("route still present after delete")
+	if _, ok, err := store.Load("vol-1"); err != nil || ok {
+		t.Errorf("load after delete: ok=%v err=%v, want not found", ok, err)
 	}
 }

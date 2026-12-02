@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"sync"
@@ -37,14 +38,19 @@ type nodeRouteStore interface {
 type fileRouteStore struct {
 	dir string
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	// locks is a fixed set of mutexes; a volume ID maps to one by hash, so
+	// operations on one volume are serialised and memory stays bounded.
+	locks [routeLockStripes]sync.Mutex
 }
+
+// routeLockStripes is the number of mutexes the file store spreads volumes
+// over.
+const routeLockStripes = 64
 
 // newFileRouteStore returns a store that keeps routes as files under dir.
 // The directory must exist.
 func newFileRouteStore(dir string) nodeRouteStore {
-	return &fileRouteStore{dir: dir, locks: make(map[string]*sync.Mutex)}
+	return &fileRouteStore{dir: dir}
 }
 
 func (s *fileRouteStore) path(volumeID string) string {
@@ -52,15 +58,16 @@ func (s *fileRouteStore) path(volumeID string) string {
 	return filepath.Join(s.dir, hex.EncodeToString(sum[:]))
 }
 
+// routeLockStripe returns the index of the lock that serialises volumeID.
+func routeLockStripe(volumeID string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(volumeID))
+	return int(h.Sum32() % routeLockStripes)
+}
+
 // lock serialises writes for one volume.
 func (s *fileRouteStore) lock(volumeID string) func() {
-	s.mu.Lock()
-	l, ok := s.locks[volumeID]
-	if !ok {
-		l = &sync.Mutex{}
-		s.locks[volumeID] = l
-	}
-	s.mu.Unlock()
+	l := &s.locks[routeLockStripe(volumeID)]
 	l.Lock()
 	return l.Unlock
 }

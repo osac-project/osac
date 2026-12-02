@@ -51,7 +51,7 @@ spec:
               value: {{ .Values.vast.config.viewPolicy | quote }}
             - name: X_CSI_LOG_LEVEL
               value: INFO
-            - name: X_CSI_VERIFY_SSL
+            - name: X_CSI_ENABLE_VMS_SSL_VERIFICATION
               value: {{ .Values.vast.config.verifySsl | quote }}
           ports:
             - containerPort: {{ .Values.vast.service.port }}

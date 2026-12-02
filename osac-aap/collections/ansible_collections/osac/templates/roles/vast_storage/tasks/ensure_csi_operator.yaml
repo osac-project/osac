@@ -190,3 +190,22 @@
       retries: 30
       delay: 10
       until: _vast_csi_driver_wait.resources | length > 0
+
+# The CSI driver validates the VMS certificate independently of the AAP role's
+# vast_storage_validate_certs (which only covers the VMS modules). Without this
+# the driver rejects a lab appliance with a self-signed certificate:
+# "certificate verify failed: self-signed certificate in certificate chain".
+# Run it outside the install block so an already-installed driver is corrected
+# too (self-healing install).
+- name: Match VAST CSI TLS verification to the backend setting
+  when: not (vast_storage_validate_certs | bool)
+  kubernetes.core.k8s:
+    state: patched
+    api_version: storage.vastdata.com/v1
+    kind: VastCSIDriver
+    name: "{{ vast_storage_csi_provisioner_map[item] }}"
+    namespace: "{{ vast_storage_csi_operator_namespace }}"
+    definition:
+      spec:
+        verifySsl: false
+  loop: "{{ _vast_required_protocols }}"

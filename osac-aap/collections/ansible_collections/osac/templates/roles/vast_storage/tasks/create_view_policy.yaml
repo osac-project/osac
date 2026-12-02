@@ -36,6 +36,27 @@
   ansible.builtin.set_fact:
     _vast_view_policy_id: "{{ _vast_view_policy_result.viewpolicies.id }}"
 
+# VAST defaults a new view policy to root_squash. KubeVirt's virt-launcher runs
+# qemu as a non-root user and must chown the disk image before boot, which the
+# squashed root identity cannot do: the VM fails with "Failed to change
+# ownership of HostDisk ... operation not permitted". Disable root squash for
+# the tenant's export; the policy remains tenant-scoped and the NFS export list
+# still restricts clients. The block flavor ignores these NFS fields.
+- name: Allow VM disks to be owned by the tenant (no NFS root squash)
+  ansible.builtin.uri:
+    url: "https://{{ _vast_vms_conn.host }}/api/latest/viewpolicies/{{ _vast_view_policy_id }}/"
+    method: PATCH
+    url_username: "{{ _vast_vms_conn.username }}"
+    url_password: "{{ _vast_vms_conn.password }}"
+    force_basic_auth: true
+    validate_certs: "{{ _vast_vms_conn.validate_certs }}"
+    body_format: json
+    body:
+      nfs_no_squash: ["*"]
+      nfs_root_squash: []
+    status_code: [200]
+  no_log: true
+
 - name: Accumulate view policy ID and name by protocol
   ansible.builtin.set_fact:
     _vast_view_policy_ids: >-

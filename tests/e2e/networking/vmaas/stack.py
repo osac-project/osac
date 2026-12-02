@@ -438,13 +438,6 @@ def wait_for_vm(
 
 def delete_vm(*, client: GRPCClient, k8s_hub_client: K8sClient, instance: dict[str, str]) -> None:
     """Delete a ComputeInstance through the owning tenant's client; safe when it is already gone."""
-    if os.environ.get("OSAC_E2E_KEEP_STORAGE_VMS"):
-        print(
-            f"KEEPING ComputeInstance {instance['name']} ({instance['id']}) "
-            f"ns={instance.get('vm_namespace', '?')}: unset OSAC_E2E_KEEP_STORAGE_VMS to delete",
-            flush=True,
-        )
-        return
     wait_owned_gone(
         description=f"ComputeInstance {instance['name']} gone",
         api_gone=lambda: instance["id"] not in client.list_compute_instance_ids(),

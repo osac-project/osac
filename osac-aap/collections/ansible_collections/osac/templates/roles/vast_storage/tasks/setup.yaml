@@ -320,6 +320,24 @@
         - name: Create per-tenant VMS manager with CSI role
           ansible.builtin.include_tasks: create_tenant_manager.yaml
 
+        - name: Build the tenant config Secret payload
+          ansible.builtin.set_fact:
+            _vast_tenant_config_data:
+              tenant_uid_hash: "{{ (tenant_uid | hash('sha256'))[:8] }}"
+              vast_tenant_id: "{{ _vast_tenant_result.tenants.id | string }}"
+              vast_local_provider_id: "{{ _vast_local_provider_id | string }}"
+              vip_pool_name: "{{ vast_storage_vip_pool_name }}"
+              vip_pool_fqdn: "{{ vast_storage_vip_pool_fqdn | default('') }}"
+              vast_endpoint: "{{ vast_endpoint }}"
+              storage_provider_type: "vast"
+              tenant_manager_name: "{{ _vast_tenant_manager_name }}"
+              tenant_manager_username: "{{ _vast_tenant_manager_username }}"
+              tenant_manager_password: "{{ _vast_tenant_manager_password }}"
+              tenant_manager_id: "{{ _vast_tenant_manager_id | default('') | string }}"
+              tenant_role_id: "{{ _vast_tenant_role_id | default('') | string }}"
+              block_encryption_passphrase: "{{ storage_provider_block_encryption_passphrase | default('') }}"
+          no_log: true
+
         - name: Persist tenant config to K8s Secret on hub cluster
           kubernetes.core.k8s:
             state: present
@@ -335,20 +353,31 @@
                   osac.openshift.io/storage-backend-id: "{{ _vast_backend_id }}"
                   osac.openshift.io/tenant: "{{ tenant_name }}"
               type: Opaque
-              stringData:
-                tenant_uid_hash: "{{ (tenant_uid | hash('sha256'))[:8] }}"
-                vast_tenant_id: "{{ _vast_tenant_result.tenants.id | string }}"
-                vast_local_provider_id: "{{ _vast_local_provider_id | string }}"
-                vip_pool_name: "{{ vast_storage_vip_pool_name }}"
-                vip_pool_fqdn: "{{ vast_storage_vip_pool_fqdn | default('') }}"
-                vast_endpoint: "{{ vast_endpoint }}"
-                storage_provider_type: "vast"
-                tenant_manager_name: "{{ _vast_tenant_manager_name }}"
-                tenant_manager_username: "{{ _vast_tenant_manager_username }}"
-                tenant_manager_password: "{{ _vast_tenant_manager_password }}"
-                tenant_manager_id: "{{ _vast_tenant_manager_id | default('') | string }}"
-                tenant_role_id: "{{ _vast_tenant_role_id | default('') | string }}"
-                block_encryption_passphrase: "{{ storage_provider_block_encryption_passphrase | default('') }}"
+              stringData: "{{ _vast_tenant_config_data }}"
+          no_log: true
+
+        # The vendor Volume provisioner in osac-operator reads the hub Secret by
+        # the tenant name alone (vast-tenant-config-<tenant>). The suffixed name
+        # above keeps per-backend data distinct for this role; publish the
+        # operator's lookup name as an alias too so a standalone BLOCK Volume
+        # can resolve its tenant credentials. The provisioner supports one VAST
+        # connection per tenant today, so an alias is unambiguous.
+        - name: Alias the tenant config Secret to the operator's lookup name
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+                namespace: "{{ vast_storage_config_namespace }}"
+                labels:
+                  app.kubernetes.io/managed-by: osac-aap
+                  osac.openshift.io/storage-provider: vast
+                  osac.openshift.io/storage-backend-id: "{{ _vast_backend_id }}"
+                  osac.openshift.io/tenant: "{{ tenant_name }}"
+              type: Opaque
+              stringData: "{{ _vast_tenant_config_data }}"
           no_log: true
 
       rescue:
@@ -388,6 +417,16 @@
             name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
             namespace: "{{ vast_storage_config_namespace }}"
           register: _vast_rollback_secret_delete
+          ignore_errors: true  # noqa: ignore-errors
+          no_log: true
+
+        - name: Rollback - delete the operator alias Secret
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Secret
+            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+            namespace: "{{ vast_storage_config_namespace }}"
           ignore_errors: true  # noqa: ignore-errors
           no_log: true
 

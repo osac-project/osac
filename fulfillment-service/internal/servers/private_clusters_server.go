@@ -356,7 +356,7 @@ func (s *PrivateClustersServer) Get(ctx context.Context,
 
 func (s *PrivateClustersServer) Create(ctx context.Context, request *privatev1.ClustersCreateRequest) (response *privatev1.ClustersCreateResponse, err error) {
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _ *privatev1.Cluster, candidate *privatev1.Cluster) error {
-		return s.prepareCreate(ctx, candidate, request.GetAddOnOperatorsSpecified())
+		return s.prepareCreate(ctx, candidate)
 	})
 	if err != nil {
 		return
@@ -377,7 +377,7 @@ func (s *PrivateClustersServer) Create(ctx context.Context, request *privatev1.C
 // prepareCreate fills the new Cluster before it is stored. It selects either a published
 // Catalog Item or a direct Template, applies Catalog rules and Template defaults, then
 // checks the resulting network, node sets, and other required inputs.
-func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *privatev1.Cluster, addOnOperatorsSpecified bool) (err error) {
+func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *privatev1.Cluster) (err error) {
 	// Ensure sane defaults:
 	s.setDefaults(candidate)
 	if err = validateClusterEndpointAddresses(candidate.GetStatus(), nil); err != nil {
@@ -392,7 +392,7 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		return
 	}
 
-	template, err := s.resolveCreationSource(ctx, candidate, addOnOperatorsSpecified)
+	template, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return err
 	}
@@ -462,14 +462,14 @@ const supportsAutomaticCAASEndpointsCapability = "supports_automatic_caas_endpoi
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the Cluster's assigned tenant/project.
 func (s *PrivateClustersServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.Cluster, addOnOperatorsSpecified bool) (*privatev1.ClusterTemplate, error) {
+	candidate *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
-		return s.resolveCatalogItem(ctx, candidate, addOnOperatorsSpecified)
+		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
@@ -1016,20 +1016,14 @@ func validateClusterTemplateImmutability(current, candidate *privatev1.Cluster, 
 func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	current, candidate *privatev1.Cluster, mask *fieldmaskpb.FieldMask,
 ) error {
-	currentOperators := current.GetSpec().GetAddOnOperators()
-	candidateOperators := candidate.GetSpec().GetAddOnOperators()
-	cloneCurrent := func() []*privatev1.AddOnOperatorReference {
-		result := make([]*privatev1.AddOnOperatorReference, len(currentOperators))
-		for i, ref := range currentOperators {
-			result[i] = cloneMessage(ref)
-		}
-		return result
-	}
-
-	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && len(candidateOperators) == 0) {
-		candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	currentSelection := current.GetSpec().GetAddOnOperators()
+	candidateSelection := candidate.GetSpec().GetAddOnOperators()
+	if !updateIncludesField(mask, "spec.add_on_operators") || (mask == nil && candidateSelection == nil) {
+		candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 		return nil
 	}
+	currentOperators := currentSelection.GetItems()
+	candidateOperators := candidateSelection.GetItems()
 	if len(currentOperators) != len(candidateOperators) {
 		return grpcstatus.Errorf(
 			grpccodes.InvalidArgument,
@@ -1040,12 +1034,12 @@ func (s *PrivateClustersServer) validateAddOnOperatorImmutability(
 	for i, ref := range candidateOperators {
 		stored := currentOperators[i]
 		if err := validateImmutableReferenceIdentity(
-			stored, ref, fmt.Sprintf("spec.add_on_operators[%d]", i), "add-on operators", true,
+			stored, ref, fmt.Sprintf("spec.add_on_operators.items[%d]", i), "add-on operators", true,
 		); err != nil {
 			return err
 		}
 	}
-	candidate.GetSpec().SetAddOnOperators(cloneCurrent())
+	candidate.GetSpec().SetAddOnOperators(cloneMessage(currentSelection))
 	return nil
 }
 
@@ -1603,7 +1597,7 @@ func (s *PrivateClustersServer) resolveClusterNodeSets(ctx context.Context, clus
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
 // and editable field and parameter rules and returns that Template for defaults.
 func (s *PrivateClustersServer) resolveCatalogItem(ctx context.Context,
-	cluster *privatev1.Cluster, addOnOperatorsSpecified bool) (*privatev1.ClusterTemplate, error) {
+	cluster *privatev1.Cluster) (*privatev1.ClusterTemplate, error) {
 	if cluster == nil {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
@@ -1632,7 +1626,7 @@ func (s *PrivateClustersServer) resolveCatalogItem(ctx context.Context,
 		return nil, resolveErr
 	}
 
-	if err := applyClusterCatalogItemPolicies(cluster.GetSpec(), catalogItem.GetFields(), addOnOperatorsSpecified); err != nil {
+	if err := applyClusterCatalogItemPolicies(cluster.GetSpec(), catalogItem.GetFields()); err != nil {
 		if _, ok := grpcstatus.FromError(err); ok {
 			return nil, err
 		}

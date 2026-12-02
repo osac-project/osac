@@ -78,12 +78,6 @@ message ClustersGetResponse {
 
 message ClustersCreateRequest {
   Cluster object = 1;
-
-  // Set to true to supply the complete spec.add_on_operators selection, including an empty list.
-  // A nonempty list is always a selection. An empty list with this flag false or omitted uses any
-  // catalog default or locked list. Locked catalog lists reject all supplied selections.
-  // REST clients set this flag as the add_on_operators_specified query parameter.
-  bool add_on_operators_specified = 2;
 }
 
 message ClustersCreateResponse {

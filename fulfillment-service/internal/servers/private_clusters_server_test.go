@@ -120,7 +120,7 @@ func createClusterWithAddOnOperators(ctx context.Context, server clusterCreator,
 			Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 			Spec: privatev1.ClusterSpec_builder{
 				Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-				AddOnOperators: operators,
+				AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{Items: operators}.Build(),
 			}.Build(),
 		}.Build(),
 	}.Build())
@@ -1725,7 +1725,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: operators,
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{Items: operators}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1735,7 +1735,7 @@ var _ = Describe("Private clusters server", func() {
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			storedOperators := getResponse.GetObject().GetSpec().GetAddOnOperators()
+			storedOperators := getResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()
 			Expect(storedOperators).To(HaveLen(len(operators)))
 			for i, operator := range operators {
 				Expect(storedOperators[i].GetId()).To(Equal(operator.GetId()))
@@ -1751,15 +1751,17 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: "operator-one"}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			operator := createResponse.GetObject().GetSpec().GetAddOnOperators()[0]
+			operator := createResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0]
 			Expect(operator.GetId()).To(Equal("operator-1"))
 			Expect(operator.GetName()).To(Equal("operator-one"))
 		})
@@ -1786,8 +1788,8 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			ids := make([]string, 0, len(object.GetSpec().GetAddOnOperators()))
-			for _, operator := range object.GetSpec().GetAddOnOperators() {
+			ids := make([]string, 0, len(object.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range object.GetSpec().GetAddOnOperators().GetItems() {
 				ids = append(ids, operator.GetId())
 			}
 			Expect(ids).To(ConsistOf(first.GetId(), second.GetId(), dependency.GetId()))
@@ -1860,8 +1862,8 @@ var _ = Describe("Private clusters server", func() {
 				return refs
 			}())
 			Expect(err).ToNot(HaveOccurred())
-			resolvedIDs := make([]string, 0, len(object.GetSpec().GetAddOnOperators()))
-			for _, operator := range object.GetSpec().GetAddOnOperators() {
+			resolvedIDs := make([]string, 0, len(object.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range object.GetSpec().GetAddOnOperators().GetItems() {
 				resolvedIDs = append(resolvedIDs, operator.GetId())
 			}
 			Expect(resolvedIDs).To(ConsistOf(rootIDs))
@@ -1905,12 +1907,12 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			firstIDs := make([]string, 0, len(firstCluster.GetSpec().GetAddOnOperators()))
-			for _, operator := range firstCluster.GetSpec().GetAddOnOperators() {
+			firstIDs := make([]string, 0, len(firstCluster.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range firstCluster.GetSpec().GetAddOnOperators().GetItems() {
 				firstIDs = append(firstIDs, operator.GetId())
 			}
-			secondIDs := make([]string, 0, len(secondCluster.GetSpec().GetAddOnOperators()))
-			for _, operator := range secondCluster.GetSpec().GetAddOnOperators() {
+			secondIDs := make([]string, 0, len(secondCluster.GetSpec().GetAddOnOperators().GetItems()))
+			for _, operator := range secondCluster.GetSpec().GetAddOnOperators().GetItems() {
 				secondIDs = append(secondIDs, operator.GetId())
 			}
 			Expect(firstIDs).To(ConsistOf(root.GetId(), first.GetId()))
@@ -1950,7 +1952,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(first.GetId()))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(second.GetId()))
 		})
@@ -1969,7 +1971,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[1]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[1]")
 		})
 
 		It("rejects an operator below its minimum cluster version", func() {
@@ -1981,7 +1983,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("4.18.0"))
 		})
 
@@ -1994,7 +1996,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("4.16.0"))
 		})
 
@@ -2018,7 +2020,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not published"))
 		})
 
@@ -2035,7 +2037,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
-			operators := object.GetSpec().GetAddOnOperators()
+			operators := object.GetSpec().GetAddOnOperators().GetItems()
 			Expect(operators).To(HaveLen(2))
 			Expect(operators[0].GetId()).To(Equal(dependency.GetId()))
 			Expect(operators[0].GetName()).To(Equal(dependency.GetMetadata().GetName()))
@@ -2054,7 +2056,7 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("id and name"))
 		})
 
@@ -2070,8 +2072,8 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Name: "same-operator-name", Shared: true}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(object.GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			resolved := object.GetSpec().GetAddOnOperators()[0]
+			Expect(object.GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			resolved := object.GetSpec().GetAddOnOperators().GetItems()[0]
 			Expect(resolved.GetId()).To(Equal(shared.GetId()))
 			Expect(resolved.GetName()).To(Equal(shared.GetMetadata().GetName()))
 			Expect(resolved.GetShared()).To(BeTrue())
@@ -2081,19 +2083,21 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Id: object.GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{
-								Name:   shared.GetMetadata().GetName(),
-								Shared: true,
-							}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{
+									Name:   shared.GetMetadata().GetName(),
+									Shared: true,
+								}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.add_on_operators"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetShared()).To(BeTrue())
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetShared()).To(BeTrue())
 		})
 
 		It("resolves an unscoped shared operator name from a non-default project", func() {
@@ -2116,16 +2120,18 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: operator.GetMetadata().GetName()}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Name: operator.GetMetadata().GetName()}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal(operator.GetId()))
-			Expect(response.GetObject().GetSpec().GetAddOnOperators()[0].GetTenant()).To(Equal(auth.SharedTenant))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetId()).To(Equal(operator.GetId()))
+			Expect(response.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetTenant()).To(Equal(auth.SharedTenant))
 		})
 
 		It("resolves same-name add-on references from their selected tenants", func() {
@@ -2142,7 +2148,7 @@ var _ = Describe("Private clusters server", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			operators := object.GetSpec().GetAddOnOperators()
+			operators := object.GetSpec().GetAddOnOperators().GetItems()
 			Expect(operators).To(HaveLen(2))
 			resolvedByID := make(map[string]*privatev1.AddOnOperatorReference, len(operators))
 			for _, operator := range operators {
@@ -2170,7 +2176,7 @@ var _ = Describe("Private clusters server", func() {
 				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
-			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
+			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators.items[0]")
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("deleted"))
 		})
 
@@ -2200,8 +2206,12 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2211,7 +2221,11 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Id: createResponse.GetObject().GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build()},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.add_on_operators"}},
@@ -2224,38 +2238,52 @@ var _ = Describe("Private clusters server", func() {
 			Expect(status.Message()).To(ContainSubstring("immutable"))
 		})
 
-		It("Rejects changing add-on operators on a full-object update", func() {
-			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
-				Object: privatev1.Cluster_builder{
-					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
-					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+		DescribeTable("rejects changing the selection on a full-object update",
+			func(selection *privatev1.AddOnOperatorReferenceList) {
+				createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
+						Spec: privatev1.ClusterSpec_builder{
+							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+							AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+								Items: []*privatev1.AddOnOperatorReference{
+									privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+								},
+							}.Build(),
+						}.Build(),
 					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
 
-			updated := proto.Clone(createResponse.GetObject()).(*privatev1.Cluster)
-			updated.GetSpec().SetAddOnOperators([]*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
-			})
-			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
-			Expect(err).To(HaveOccurred())
-			status, ok := grpcstatus.FromError(err)
-			Expect(ok).To(BeTrue())
-			Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(status.Message()).To(ContainSubstring("spec.add_on_operators"))
-			Expect(status.Message()).To(ContainSubstring("immutable"))
-		})
+				updated := proto.Clone(createResponse.GetObject()).(*privatev1.Cluster)
+				updated.GetSpec().SetAddOnOperators(selection)
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
+				Expect(err).To(HaveOccurred())
+				status, ok := grpcstatus.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
+				Expect(status.Message()).To(ContainSubstring("spec.add_on_operators"))
+				Expect(status.Message()).To(ContainSubstring("immutable"))
+			},
+			Entry("with a different operator", privatev1.AddOnOperatorReferenceList_builder{
+				Items: []*privatev1.AddOnOperatorReference{
+					privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+				},
+			}.Build()),
+			Entry("with an explicit empty selection", &privatev1.AddOnOperatorReferenceList{}),
+		)
 
 		It("Rejects a spec update when the masked spec is omitted", func() {
 			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2279,8 +2307,12 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2299,8 +2331,8 @@ var _ = Describe("Private clusters server", func() {
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetName()).To(Equal("operator-one"))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()).To(HaveLen(1))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetName()).To(Equal("operator-one"))
 			Expect(proto.Equal(updateResponse.GetObject().GetSpec(), createResponse.GetObject().GetSpec())).To(BeTrue())
 		})
 
@@ -2310,9 +2342,11 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-						},
+						AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+							Items: []*privatev1.AddOnOperatorReference{
+								privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							},
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2339,7 +2373,7 @@ var _ = Describe("Private clusters server", func() {
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetId()).To(Equal("operator-1"))
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators().GetItems()[0].GetId()).To(Equal("operator-1"))
 		})
 
 		It("Creates object with template specified by name", func() {
@@ -4372,19 +4406,20 @@ var _ = Describe("Private clusters server", func() {
 					createCatalogItem(unsetCatalogID, true, nil)
 				})
 
-				newOrder := func(catalogID string, specified bool, selected string) *privatev1.ClustersCreateRequest {
-					var operators []*privatev1.AddOnOperatorReference
-					if selected != "" {
-						operators = []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: selected}.Build()}
-					}
+				selectOperator := func(id string) *privatev1.AddOnOperatorReferenceList {
+					return privatev1.AddOnOperatorReferenceList_builder{
+						Items: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: id}.Build()},
+					}.Build()
+				}
+
+				newOrder := func(catalogID string, selection *privatev1.AddOnOperatorReferenceList) *privatev1.ClustersCreateRequest {
 					return privatev1.ClustersCreateRequest_builder{
-						AddOnOperatorsSpecified: specified,
 						Object: privatev1.Cluster_builder{
 							Id:       uuid.New(),
 							Metadata: privatev1.Metadata_builder{Name: "catalog-operator-order"}.Build(),
 							Spec: privatev1.ClusterSpec_builder{
 								CatalogItem:    privatev1.ClusterCatalogItemReference_builder{Id: catalogID}.Build(),
-								AddOnOperators: operators,
+								AddOnOperators: selection,
 							}.Build(),
 							Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
 						}.Build(),
@@ -4392,29 +4427,34 @@ var _ = Describe("Private clusters server", func() {
 				}
 
 				DescribeTable("persists the resolved selection through private Create and Get",
-					func(catalogID string, specified bool, selected string, wantIDs []string) {
-						request := newOrder(catalogID, specified, selected)
+					func(catalogID string, selection *privatev1.AddOnOperatorReferenceList, wantIDs []string, wantPresent bool) {
+						request := newOrder(catalogID, selection)
 						created, err := server.Create(ctx, request)
 						Expect(err).ToNot(HaveOccurred())
 						Expect(created.GetObject().GetId()).To(Equal(request.GetObject().GetId()))
-						expectAddOnOperatorIDs(created.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+						Expect(created.GetObject().GetSpec().HasAddOnOperators()).To(Equal(wantPresent))
+						expectAddOnOperatorIDs(created.GetObject().GetSpec().GetAddOnOperators().GetItems(), wantIDs)
 						stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
 						Expect(err).ToNot(HaveOccurred())
-						expectAddOnOperatorIDs(stored.GetObject().GetSpec().GetAddOnOperators(), wantIDs)
+						Expect(stored.GetObject().GetSpec().HasAddOnOperators()).To(Equal(wantPresent))
+						expectAddOnOperatorIDs(stored.GetObject().GetSpec().GetAddOnOperators().GetItems(), wantIDs)
 					},
 					Entry("editable with selection omitted uses all defaults",
-						editableCatalogID, false, "", []string{firstID, secondID, dependencyID}),
-					Entry("editable with explicit empty selection clears the defaults", editableCatalogID, true, "", []string{}),
+						editableCatalogID, nil, []string{firstID, secondID, dependencyID}, true),
+					Entry("editable with explicit empty selection clears the defaults",
+						editableCatalogID, &privatev1.AddOnOperatorReferenceList{}, []string{}, true),
 					Entry("editable with explicit nonempty selection removes an unselected default",
-						editableCatalogID, true, secondID, []string{secondID, dependencyID}),
-					Entry("editable treats a legacy nonempty selection as an override", editableCatalogID, false, firstID, []string{firstID}),
-					Entry("unset with explicit empty selection stays empty", unsetCatalogID, true, "", []string{}),
-					Entry("locked with selection omitted uses the locked list", lockedCatalogID, false, "", []string{secondID, dependencyID}),
+						editableCatalogID, selectOperator(secondID), []string{secondID, dependencyID}, true),
+					Entry("unset with explicit empty selection stays empty",
+						unsetCatalogID, &privatev1.AddOnOperatorReferenceList{}, []string{}, true),
+					Entry("unset with selection omitted stays absent", unsetCatalogID, nil, []string{}, false),
+					Entry("locked with selection omitted uses the locked list",
+						lockedCatalogID, nil, []string{secondID, dependencyID}, true),
 				)
 
 				DescribeTable("rejects locked overrides without storing a cluster",
-					func(specified bool, selected string) {
-						request := newOrder(lockedCatalogID, specified, selected)
+					func(selection *privatev1.AddOnOperatorReferenceList) {
+						request := newOrder(lockedCatalogID, selection)
 						created, err := server.Create(ctx, request)
 						Expect(created).To(BeNil())
 						expectAddOnOperatorFieldViolation(err, "spec.add_on_operators")
@@ -4423,9 +4463,8 @@ var _ = Describe("Private clusters server", func() {
 						_, err = server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: request.GetObject().GetId()}.Build())
 						Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 					},
-					Entry("explicit empty", true, ""),
-					Entry("explicit nonempty even when it matches the locked list", true, secondID),
-					Entry("legacy nonempty", false, secondID),
+					Entry("explicit empty", &privatev1.AddOnOperatorReferenceList{}),
+					Entry("explicit nonempty even when it matches the locked list", selectOperator(secondID)),
 				)
 			})
 

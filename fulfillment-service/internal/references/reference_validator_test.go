@@ -152,11 +152,12 @@ var _ = Describe("Reference validator", func() {
 				valid bool
 			}{
 				{path: "spec.add_on_operators", valid: true},
+				{path: "spec.add_on_operators.items", valid: true},
 				{path: "spec.node_sets.control-plane.size", valid: true},
 				{path: "metadata.labels.control-plane", valid: true},
 				{path: "spec .add_on_operators", valid: false},
-				{path: "spec.add_on_operators.-1", valid: false},
-				{path: "spec.add_on_operators.id", valid: false},
+				{path: "spec.add_on_operators.items.-1", valid: false},
+				{path: "spec.add_on_operators.items.id", valid: false},
 				{path: "spec.node_sets.control-plane.invalid-field", valid: false},
 				{path: "spec.node_sets.control-plane.size.host_type", valid: false},
 				{path: "metadata.labels.control-plane.name", valid: false},
@@ -167,9 +168,9 @@ var _ = Describe("Reference validator", func() {
 				}.Build()
 				err := validateCanonicalUpdateMask(request)
 				if test.valid {
-					Expect(err).ToNot(HaveOccurred())
+					Expect(err).ToNot(HaveOccurred(), "path %q", test.path)
 				} else {
-					Expect(err).To(HaveOccurred())
+					Expect(err).To(HaveOccurred(), "path %q", test.path)
 				}
 			}
 		})

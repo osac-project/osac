@@ -255,7 +255,6 @@ func (s *ClustersServer) Create(ctx context.Context,
 	// Delegate to the private server:
 	privateRequest := &privatev1.ClustersCreateRequest{}
 	privateRequest.SetObject(privateCluster)
-	privateRequest.SetAddOnOperatorsSpecified(request.GetAddOnOperatorsSpecified())
 	privateResponse, err := s.private.Create(ctx, privateRequest)
 	if err != nil {
 		return nil, err

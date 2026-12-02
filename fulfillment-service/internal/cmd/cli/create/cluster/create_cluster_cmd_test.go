@@ -431,7 +431,7 @@ var _ = Describe("Create cluster node sets", func() {
 })
 
 var _ = Describe("Create cluster add-on operators", func() {
-	It("passes repeated add-on operator names to cluster creation", func() {
+	DescribeTable("sends an operator selection only when the flags provide names", func(operatorFlags, wantNames []string) {
 		logger := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 		console, err := terminal.NewConsole().
 			SetLogger(logger).
@@ -469,20 +469,26 @@ var _ = Describe("Create cluster add-on operators", func() {
 		ctx = config.TenantIntoContext(ctx, settings.Tenant())
 
 		cmd := Cmd()
-		cmd.SetArgs([]string{
+		cmd.SetArgs(append([]string{
 			"--catalog-item", "catalog-item-id",
 			"--name", "test-cluster",
-			"--add-on-operator", "cert-manager",
-			"--add-on-operator", "gpu-operator",
-		})
+		}, operatorFlags...))
 		cmd.SetOut(GinkgoWriter)
 		cmd.SetErr(GinkgoWriter)
 		Expect(cmd.ExecuteContext(ctx)).To(Succeed())
 
 		request := <-createRequests
-		operators := request.GetObject().GetSpec().GetAddOnOperators()
-		Expect(operators).To(HaveLen(2))
-		Expect(operators[0].GetName()).To(Equal("cert-manager"))
-		Expect(operators[1].GetName()).To(Equal("gpu-operator"))
-	})
+		spec := request.GetObject().GetSpec()
+		Expect(spec.HasAddOnOperators()).To(Equal(len(wantNames) > 0))
+		operators := spec.GetAddOnOperators().GetItems()
+		Expect(operators).To(HaveLen(len(wantNames)))
+		for i, name := range wantNames {
+			Expect(operators[i].GetName()).To(Equal(name))
+		}
+	},
+		Entry("omits the selection to retain catalog defaults", []string{}, []string{}),
+		Entry("wraps the names from repeated flags",
+			[]string{"--add-on-operator", "cert-manager", "--add-on-operator", "gpu-operator"},
+			[]string{"cert-manager", "gpu-operator"}),
+	)
 })

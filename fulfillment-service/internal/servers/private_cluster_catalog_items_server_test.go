@@ -1339,7 +1339,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 		item := privatev1.ClusterCatalogItem_builder{Fields: fields}.Build()
 		spec := &privatev1.ClusterSpec{}
 
-		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields())).To(Succeed())
 		Expect(spec.GetVersion()).NotTo(BeIdenticalTo(version))
 		Expect(spec.GetVersion().GetName()).To(Equal("version"))
 		Expect(spec.GetPullSecretSecret().GetName()).To(Equal("pull-secret"))
@@ -1370,7 +1370,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 		item := privatev1.ClusterCatalogItem_builder{Fields: fields}.Build()
 		spec := &privatev1.ClusterSpec{}
 
-		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields())).To(Succeed())
 		Expect(spec.GetSshKey()).NotTo(BeIdenticalTo(sshKeyRef))
 		Expect(spec.GetSshKey().GetId()).To(Equal("policy-key-id"))
 		Expect(spec.GetSshKey().GetName()).To(Equal("policy-key"))
@@ -1390,7 +1390,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 			SshKey: privatev1.SecretReference_builder{Id: "caller-key-id"}.Build(),
 		}.Build()
 
-		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields())).To(Succeed())
 		Expect(spec.GetSshKey().GetId()).To(Equal("caller-key-id"))
 	})
 
@@ -1403,7 +1403,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 		item := privatev1.ClusterCatalogItem_builder{Fields: fields}.Build()
 		spec := &privatev1.ClusterSpec{}
 
-		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(spec, item.GetFields())).To(Succeed())
 		Expect(spec.GetSshKey()).To(BeNil(),
 			"an editable policy without default leaves the optional field to the caller")
 	})

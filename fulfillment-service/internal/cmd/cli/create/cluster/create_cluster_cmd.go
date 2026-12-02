@@ -382,14 +382,15 @@ func (c *runnerContext) applyOptionalSpecFields(
 		}
 	}
 	if len(c.args.addOnOperators) > 0 {
+		items := make([]*publicv1.AddOnOperatorReference, 0, len(c.args.addOnOperators))
 		for _, operatorName := range c.args.addOnOperators {
 			operatorName = strings.TrimSpace(operatorName)
 			if operatorName == "" {
 				return fmt.Errorf("empty --add-on-operator value")
 			}
-			specBuilder.AddOnOperators = append(specBuilder.AddOnOperators,
-				publicv1.AddOnOperatorReference_builder{Name: operatorName}.Build())
+			items = append(items, publicv1.AddOnOperatorReference_builder{Name: operatorName}.Build())
 		}
+		specBuilder.AddOnOperators = publicv1.AddOnOperatorReferenceList_builder{Items: items}.Build()
 	}
 	return nil
 }

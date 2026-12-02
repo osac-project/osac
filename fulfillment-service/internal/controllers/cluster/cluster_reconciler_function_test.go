@@ -154,7 +154,7 @@ var _ = Describe("update tenant annotation", func() {
 		DeferCleanup(ctrl.Finish)
 	})
 
-	It("creates a new ClusterOrder with tenant identity and no trust opt-in annotation", func() {
+	DescribeTable("creates a ClusterOrder with tenant identity and the resolved operator names", func(selection *privatev1.AddOnOperatorReferenceList, wantNames []string) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -174,10 +174,7 @@ var _ = Describe("update tenant annotation", func() {
 					Subnet:         &privatev1.SubnetLocalReference{Name: "created-subnet"},
 					SecurityGroups: []*privatev1.SecurityGroupLocalReference{{Name: "created-security-group"}},
 				}.Build(),
-				AddOnOperators: []*privatev1.AddOnOperatorReference{
-					privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-					privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
-				},
+				AddOnOperators: selection,
 			}.Build(),
 			Status: privatev1.ClusterStatus_builder{
 				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
@@ -207,12 +204,19 @@ var _ = Describe("update tenant annotation", func() {
 		Expect(createdCR.GetAnnotations()).To(HaveKeyWithValue(annotations.Tenant, tenantName))
 		Expect(createdCR.GetAnnotations()).NotTo(HaveKey("osac.openshift.io/fulfillment-trust-enabled"))
 		Expect(createdCR.GetLabels()).To(HaveKeyWithValue(labels.ClusterOrderUuid, clusterID))
-		Expect(createdCR.Spec.AddOnOperators).To(Equal([]string{"operator-one", "operator-two"}))
+		Expect(createdCR.Spec.AddOnOperators).To(ConsistOf(wantNames))
 		Expect(createdCR.Spec.NetworkAttachment).To(Equal(&osacv1alpha1.ClusterNetworkAttachment{
 			SubnetRef:         "created-subnet",
 			SecurityGroupRefs: []string{"created-security-group"},
 		}))
-	})
+	},
+		Entry("projects resolved operators",
+			privatev1.AddOnOperatorReferenceList_builder{Items: []*privatev1.AddOnOperatorReference{
+				privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+				privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+			}}.Build(), []string{"operator-one", "operator-two"}),
+		Entry("projects no operators for an explicit empty selection", &privatev1.AddOnOperatorReferenceList{}, []string{}),
+	)
 
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {
 		// Create an existing ClusterOrder with size 3:

@@ -176,9 +176,11 @@ var _ = Describe("Cluster reconciler", func() {
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          testClusterNodeSets(bmitName, 3),
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
@@ -255,9 +257,11 @@ var _ = Describe("Cluster reconciler", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
-					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
-					},
+					AddOnOperators: publicv1.AddOnOperatorReferenceList_builder{
+						Items: []*publicv1.AddOnOperatorReference{
+							publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
+						},
+					}.Build(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},

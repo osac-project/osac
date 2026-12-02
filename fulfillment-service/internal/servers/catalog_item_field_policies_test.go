@@ -278,7 +278,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 			}.Build(),
 		}.Build()
 		defaultedCluster := &privatev1.ClusterSpec{}
-		Expect(applyClusterCatalogItemPolicies(defaultedCluster, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(defaultedCluster, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields())).To(Succeed())
 		Expect(defaultedCluster.GetVersion().GetName()).To(Equal("default-version"))
 		Expect(defaultedCluster.GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
 
@@ -286,7 +286,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 		suppliedCluster := privatev1.ClusterSpec_builder{Version: suppliedVersion, NodeSets: map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{Size: policyTestInt32(5)}.Build(),
 		}}.Build()
-		Expect(applyClusterCatalogItemPolicies(suppliedCluster, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(suppliedCluster, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields())).To(Succeed())
 		Expect(suppliedCluster.GetVersion()).To(BeIdenticalTo(suppliedVersion))
 		Expect(suppliedCluster.GetNodeSets()["workers"].GetSize()).To(Equal(int32(5)))
 
@@ -399,7 +399,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 				Locked: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{"workers": privatev1.ClusterCatalogNodeSet_builder{Size: clusterSize}.Build()}}.Build(),
 			}.Build(),
 		}.Build()
-		Expect(applyClusterCatalogItemPolicies(clusterSpec, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields(), false)).To(Succeed())
+		Expect(applyClusterCatalogItemPolicies(clusterSpec, privatev1.ClusterCatalogItem_builder{Fields: clusterFields}.Build().GetFields())).To(Succeed())
 		Expect(clusterSpec.GetNodeSets()).To(HaveLen(1))
 
 		By("defaulting an empty bare metal attachment list")
@@ -426,16 +426,18 @@ var _ = Describe("Shared typed-policy helper", func() {
 		}.Build()
 
 		lockedSpec := &privatev1.ClusterSpec{}
-		Expect(applyClusterCatalogItemPolicies(lockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields(), false)).To(Succeed())
-		Expect(lockedSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(lockedSpec.GetAddOnOperators()[0].GetId()).To(Equal("locked-id"))
+		Expect(applyClusterCatalogItemPolicies(lockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields())).To(Succeed())
+		Expect(lockedSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(lockedSpec.GetAddOnOperators().GetItems()[0].GetId()).To(Equal("locked-id"))
 
 		suppliedLockedSpec := privatev1.ClusterSpec_builder{
-			AddOnOperators: []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build(),
-			},
+			AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+				Items: []*privatev1.AddOnOperatorReference{
+					privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build(),
+				},
+			}.Build(),
 		}.Build()
-		Expect(applyClusterCatalogItemPolicies(suppliedLockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields(), false)).To(MatchError(ContainSubstring("field is not editable")))
+		Expect(applyClusterCatalogItemPolicies(suppliedLockedSpec, privatev1.ClusterCatalogItem_builder{Fields: lockedFields}.Build().GetFields())).To(MatchError(ContainSubstring("field is not editable")))
 
 		defaultReference := privatev1.AddOnOperatorReference_builder{Id: "default-id", Name: "default"}.Build()
 		editableFields := privatev1.ClusterCatalogItemFields_builder{
@@ -448,18 +450,26 @@ var _ = Describe("Shared typed-policy helper", func() {
 			}.Build(),
 		}.Build()
 
-		emptyEditableSpec := privatev1.ClusterSpec{}
-		emptyEditableSpec.SetAddOnOperators([]*privatev1.AddOnOperatorReference{})
-		Expect(applyClusterCatalogItemPolicies(&emptyEditableSpec, privatev1.ClusterCatalogItem_builder{Fields: editableFields}.Build().GetFields(), false)).To(Succeed())
-		Expect(emptyEditableSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(emptyEditableSpec.GetAddOnOperators()[0].GetName()).To(Equal("default"))
+		omittedEditableSpec := &privatev1.ClusterSpec{}
+		Expect(applyClusterCatalogItemPolicies(omittedEditableSpec, editableFields)).To(Succeed())
+		Expect(omittedEditableSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(omittedEditableSpec.GetAddOnOperators().GetItems()[0].GetName()).To(Equal("default"))
+
+		emptyEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: &privatev1.AddOnOperatorReferenceList{}}.Build()
+		Expect(applyClusterCatalogItemPolicies(emptyEditableSpec, editableFields)).To(Succeed())
+		Expect(emptyEditableSpec.HasAddOnOperators()).To(BeTrue())
+		Expect(emptyEditableSpec.GetAddOnOperators().GetItems()).To(BeEmpty())
 
 		callerReference := privatev1.AddOnOperatorReference_builder{Id: "caller-id", Name: "caller"}.Build()
-		callerEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: []*privatev1.AddOnOperatorReference{callerReference}}.Build()
-		Expect(applyClusterCatalogItemPolicies(callerEditableSpec, privatev1.ClusterCatalogItem_builder{Fields: editableFields}.Build().GetFields(), false)).To(Succeed())
-		Expect(callerEditableSpec.GetAddOnOperators()).To(HaveLen(1))
-		Expect(callerEditableSpec.GetAddOnOperators()[0].GetId()).To(Equal("caller-id"))
-		Expect(callerEditableSpec.GetAddOnOperators()[0].GetName()).To(Equal("caller"))
+		callerEditableSpec := privatev1.ClusterSpec_builder{AddOnOperators: privatev1.AddOnOperatorReferenceList_builder{
+			Items: []*privatev1.AddOnOperatorReference{
+				callerReference,
+			},
+		}.Build()}.Build()
+		Expect(applyClusterCatalogItemPolicies(callerEditableSpec, privatev1.ClusterCatalogItem_builder{Fields: editableFields}.Build().GetFields())).To(Succeed())
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()).To(HaveLen(1))
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()[0].GetId()).To(Equal("caller-id"))
+		Expect(callerEditableSpec.GetAddOnOperators().GetItems()[0].GetName()).To(Equal("caller"))
 	})
 
 })

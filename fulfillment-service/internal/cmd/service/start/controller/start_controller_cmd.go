@@ -64,6 +64,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/user"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/virtualnetwork"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/volume"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/workloadcluster"
 	internalhealth "github.com/osac-project/osac/fulfillment-service/internal/health"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	hubscheme "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/scheme"
@@ -941,6 +942,34 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 				"NAT gateway reconciler failed",
 				slog.Any("error", err),
 			)
+		}
+	}()
+
+	// Create the WorkloadCluster projection reconciler.
+	r.logger.InfoContext(ctx, "Creating WorkloadCluster reconciler")
+	workloadClusterFunction, err := workloadcluster.NewFunction().
+		SetLogger(r.logger).
+		SetConnection(r.client).
+		SetHubCache(hubCache).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler function: %w", err)
+	}
+	workloadClusterReconciler, err := controllers.NewReconciler[*privatev1.WorkloadCluster]().
+		SetSync(r.args.sync).
+		SetLogger(r.logger).
+		SetName("workload-cluster").
+		SetClient(r.client).
+		SetFunction(workloadClusterFunction).
+		SetEventFilter("has(event.workload_cluster)").
+		SetHealthReporter(healthAggregator).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create WorkloadCluster reconciler: %w", err)
+	}
+	go func() {
+		if err := workloadClusterReconciler.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.logger.ErrorContext(ctx, "WorkloadCluster reconciler failed", slog.Any("error", err))
 		}
 	}()
 

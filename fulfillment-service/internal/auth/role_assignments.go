@@ -57,6 +57,7 @@ const (
 	platformClientRoleID      = "96536f41-0b4b-4b19-a252-80d22fe84e89"
 	emergencyRoleID           = "01a52273-245d-429d-816e-c1bfb6f56a75"
 	aapSecretReaderRoleID     = "4f498ad7-77ae-4b97-b634-f6b6bf046a6a"
+	meteringReaderRoleID      = "01a26171-89d0-7da0-a442-91925195513e"
 	projectViewerRoleID       = "d39c1a91-3e13-4c8c-a123-75d513f50fab"
 	projectManagerRoleID      = "d6d219c5-6d62-4374-8f38-858692bee191"
 	reflectionRoleID          = "2122939f-a586-499b-bf3d-90f9f10eeb57"
@@ -99,6 +100,8 @@ func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, 
 		return e.assignAAPReaderRole(identity, method), nil
 	case identity.ManagedServiceAccountCandidate:
 		return e.assignManagedRoles(ctx, identity, method)
+	case matchesClient(identity, meteringClientID):
+		return assignMeteringRoles(identity), nil
 	case identity.AuthMethod == "serviceaccount":
 		return e.assignKubernetesServiceAccountRoles(identity.Username, method), nil
 	case identity.AuthMethod == "jwt" && identity.Username != "":
@@ -115,6 +118,16 @@ func (e *RoleEvaluator) assignAAPReaderRole(identity *AuthContext, method string
 		subject.usePlatformScope()
 		subject.addRole(aapSecretReaderRoleID, SystemTenant)
 	}
+	return subject
+}
+
+// assignMeteringRoles gives the metering client its single private read across tenants. The Role
+// holds the active billing assignment read only, and the client never receives reflection.
+func assignMeteringRoles(identity *AuthContext) authorizationSubject {
+	var subject authorizationSubject
+	subject.decision.SubjectUser = identity.Username
+	subject.usePlatformScope()
+	subject.addRole(meteringReaderRoleID, SystemTenant)
 	return subject
 }
 

@@ -78,6 +78,32 @@ func NewPipelineWithRevisions(
 	t *testing.T, tenant string, store *database.Store, revisions []rules.Revision,
 ) *Pipeline {
 	t.Helper()
+	return newPipeline(t, tenant, store, revisions, nil, logr.Discard())
+}
+
+// NewPipelineWithAssignmentReader builds the in-process pipeline with the caller's
+// Fulfillment reader and logger.
+func NewPipelineWithAssignmentReader(
+	t *testing.T,
+	tenant string,
+	store *database.Store,
+	revisions []rules.Revision,
+	reader round.BillingAssignmentReader,
+	logger logr.Logger,
+) *Pipeline {
+	t.Helper()
+	return newPipeline(t, tenant, store, revisions, reader, logger)
+}
+
+func newPipeline(
+	t *testing.T,
+	tenant string,
+	store *database.Store,
+	revisions []rules.Revision,
+	reader round.BillingAssignmentReader,
+	logger logr.Logger,
+) *Pipeline {
+	t.Helper()
 	owners, err := usage.RegistryOwners()
 	if err != nil {
 		t.Fatalf("reading owners: %v", err)
@@ -91,8 +117,8 @@ func NewPipelineWithRevisions(
 		t.Fatalf("creating fold: %v", err)
 	}
 	roundLoop, err := round.New(
-		store, calculator, testenv.NewClient(t), testenv.NewConsumer(t), logr.Discard(),
-		&sync.RWMutex{}, "",
+		store, calculator, testenv.NewClient(t), testenv.NewConsumer(t), logger,
+		&sync.RWMutex{}, "", reader,
 	)
 	if err != nil {
 		t.Fatalf("creating round: %v", err)

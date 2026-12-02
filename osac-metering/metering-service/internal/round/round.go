@@ -40,6 +40,11 @@ const CatchUpBatch = 500
 // skipped.
 const ClockSkewLimit = 5 * time.Minute
 
+const (
+	billingAssignmentReadTimeout       = 2 * time.Second
+	billingAssignmentReadFailureReason = "FULFILLMENT_READ_FAILED"
+)
+
 // clockSkewTooLarge reports whether the pod clock and the database clock differ by more
 // than ClockSkewLimit. A round run at a stale time computes wrong usage and sends wrong
 // corrections, so it skips instead.
@@ -74,13 +79,19 @@ type Calculator interface {
 	) ([]usage.Piece, error)
 }
 
+// BillingAssignmentReader reads the connected assignment token for one tenant.
+type BillingAssignmentReader interface {
+	GetActiveBillingAssignment(ctx context.Context, tenantID string) (string, error)
+}
+
 // Round runs a tenant's heartbeat rounds.
 type Round struct {
-	store      *database.Store
-	calculator Calculator
-	client     sarama.Client
-	consumer   sarama.Consumer
-	logger     logr.Logger
+	store            *database.Store
+	calculator       Calculator
+	client           sarama.Client
+	consumer         sarama.Consumer
+	logger           logr.Logger
+	assignmentReader BillingAssignmentReader
 
 	// rulesGate is held for its read side by every tick, so a rule-revision change
 	// (which holds the write side) can neither swap the calculator between one
@@ -106,9 +117,8 @@ type Round struct {
 }
 
 // New creates a round runner. The client reads topic watermarks; the consumer reads the
-// heartbeat topic during catch-up. The rulesGate's read side brackets every tick; the
-// service's rules check holds the write side. eventPrefix is fulfillment's event-topic
-// prefix; empty uses the default.
+// heartbeat topic during catch-up. The assignment reader is queried at heartbeat production
+// time, and the rulesGate brackets each tick. Empty eventPrefix uses the default.
 func New(
 	store *database.Store,
 	calculator Calculator,
@@ -117,10 +127,12 @@ func New(
 	logger logr.Logger,
 	rulesGate *sync.RWMutex,
 	eventPrefix string,
+	assignmentReader BillingAssignmentReader,
 ) (*Round, error) {
 	return &Round{
 		store: store, calculator: calculator, client: client, consumer: consumer, logger: logger,
-		rulesGate: rulesGate, eventTarget: map[string]int64{}, catchUpBatch: CatchUpBatch,
+		assignmentReader: assignmentReader,
+		rulesGate:        rulesGate, eventTarget: map[string]int64{}, catchUpBatch: CatchUpBatch,
 		eventPrefix: topics.ResolvePrefix(eventPrefix),
 	}, nil
 }
@@ -238,13 +250,20 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		return nil
 	}
 
-	billingID, _, err := database.LatestFactValue(
-		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingField,
-	)
-	if err != nil {
-		return err
+	externalBillingAccountID := ""
+	if r.assignmentReader != nil {
+		lookupCtx, cancel := context.WithTimeout(ctx, billingAssignmentReadTimeout)
+		externalBillingAccountID, err = r.assignmentReader.GetActiveBillingAssignment(lookupCtx, tenant)
+		cancel()
+		if err != nil {
+			externalBillingAccountID = ""
+			if ctx.Err() == nil {
+				r.logger.Error(nil, "active billing assignment lookup failed",
+					"tenant", tenant, "reason", billingAssignmentReadFailureReason)
+			}
+		}
 	}
-	if err := r.compare(ctx, tx, tenant, progress, roundTime, billingID); err != nil {
+	if err := r.compare(ctx, tx, tenant, progress, roundTime, externalBillingAccountID); err != nil {
 		return err
 	}
 	if err := database.SetLastRound(ctx, tx, tenant, roundTime, progress.EventOffset, r.eventPrefix+tenant); err != nil {

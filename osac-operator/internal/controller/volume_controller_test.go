@@ -674,8 +674,17 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
 		// First delete pass records Deleting; the next pass calls the vendor.
 		reconcileCurrent()
+		mockProv.DeleteErr = ErrVendorCSITrustUnavailable
+		Expect(reconcileCurrent().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("VendorControllerTrustUnavailable"))
+
+		mockProv.DeleteErr = nil
 		reconcileCurrent()
-		Expect(mockProv.DeleteCallCount()).To(Equal(int64(1)))
+		Expect(mockProv.DeleteCallCount()).To(Equal(int64(2)))
 		Expect(mockProv.LastDeleteReq.VendorVolumeID).To(Equal("vast-nfs-volume-1"))
 		Expect(mockProv.LastDeleteReq.VASTNFSConfig).NotTo(BeNil())
 		Expect(mockProv.LastDeleteReq.VASTNFSConfig.StorageTenant).To(Equal("acme-on-vast"))
@@ -848,6 +857,15 @@ var _ = Describe("VolumeReconciler", func() {
 		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
 		Expect(condition).NotTo(BeNil())
 		Expect(condition.Reason).To(Equal(vastNFSReasonVendorControllerNotConfigured))
+		Expect(vastNFSCreateMayHaveReachedVendor(updated)).To(BeFalse())
+		Expect(mockProv.CreateCallCount()).To(BeZero())
+
+		routeProvider.routeErr = ErrVendorCSITrustUnavailable
+		Expect(reconcileCurrent().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("VendorControllerTrustUnavailable"))
 		Expect(vastNFSCreateMayHaveReachedVendor(updated)).To(BeFalse())
 		Expect(mockProv.CreateCallCount()).To(BeZero())
 

@@ -93,6 +93,7 @@ const (
 	// gRPC endpoints, comma-separated (e.g.
 	// "vast=vast-csi-controller.osac-csi-backends.svc:50051").
 	envVendorControllers = "OSAC_VENDOR_CONTROLLERS"
+	envVendorCSICAFile   = "OSAC_VENDOR_CSI_CA_FILE"
 	// defaultStorageConfigNamespace mirrors the osac-aap/storage controller
 	// default used when OSAC_STORAGE_CONFIG_NAMESPACE is unset
 	defaultStorageConfigNamespace = "osac-system"
@@ -939,7 +940,7 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		}
 		var perr error
 		provisioners, perr = newVendorProvisionerRegistry(
-			localMgr.GetAPIReader(), localMgr.GetClient(), configNamespace, endpoints,
+			localMgr.GetAPIReader(), localMgr.GetClient(), configNamespace, endpoints, os.Getenv(envVendorCSICAFile),
 		)
 		if perr != nil {
 			setupLog.Error(perr, "vendor provisioner registry init failed; some configured providers may be unavailable")
@@ -972,6 +973,7 @@ func newVendorProvisionerRegistry(
 	writer client.Client,
 	configNamespace string,
 	endpoints map[string]string,
+	vendorCSICAFile string,
 ) (controller.VendorProvisionerRegistry, error) {
 	registry := make(controller.VendorProvisionerRegistry)
 
@@ -1002,6 +1004,7 @@ func newVendorProvisionerRegistry(
 		reader,
 		configNamespace,
 		vastEndpoints,
+		vendorCSICAFile,
 	)
 	if err != nil {
 		return registry, err

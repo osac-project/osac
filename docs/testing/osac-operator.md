@@ -105,6 +105,27 @@ discovery timeout. These scenarios exercise the operator against a
 deterministic AAP model. Live AAP cancellation, visibility, and retry
 behavior require separate provider evidence.
 
+### Ownership and oracle checks
+
+Use `-ginkgo.focus='ComputeInstance DST ownership checks'` with the
+standalone label to replay the replacement and oracle self-checks. The
+production reconciler processes a delayed reconcile key and a stale
+terminating snapshot after a VM is recreated with a new API ID and UID.
+
+The simulated provider repeats cleanup from the old request using its
+saved resource UIDs. Its UID check is a model assumption. The tests
+verify that the replacement remains unchanged during that replay and
+that the oracle detects a stale effect if it bypasses the UID check.
+The harness compares other-tenant sentinel resources after each
+scheduled event.
+
+Separate records of accepted jobs and resource creation let the oracle
+detect missing provider accounting. The self-checks also demonstrate that
+the oracle rejects early finalizer removal with live resources or an
+accepted job that can still create them. These are controlled simulation
+checks. Live AAP ownership, tenant authorization, and guest isolation
+require separate evidence.
+
 ## Coverage boundaries
 
 The Kind operator leg disables provider networking and Fulfillment: it proves

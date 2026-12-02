@@ -101,6 +101,8 @@ type dstSimulation struct {
 	reconciler           *ComputeInstanceReconciler
 	key                  client.ObjectKey
 	resources            []client.Object
+	owner                dstOwner
+	evidence             dstOwnershipEvidence
 	checkpoint           func(dstCheckpoint)
 	controllerEpoch      int
 	provisionAccepted    bool
@@ -131,10 +133,10 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 		Status:     v1alpha1.TenantStatus{Phase: v1alpha1.TenantPhaseReady, Namespace: dstNamespace},
 	}
 	tenant.SetStatusCondition(v1alpha1.TenantConditionClusterStorageReady, metav1.ConditionTrue, "Ready", "")
-	sentinel := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "dst-other-tenant", Name: "dst-secret", UID: "dst-sentinel-uid",
-		Labels: map[string]string{computeInstanceIDVMLabel: dstAPIID},
-	}}
+	sentinels := []client.Object{
+		&corev1.Secret{ObjectMeta: dstSentinelMeta("dst-secret", "dst-sentinel-secret")},
+		&kubevirtv1.VirtualMachine{ObjectMeta: dstSentinelMeta(dstVMName, "dst-sentinel-vm")},
+	}
 	// The plain tracker avoids apply-field handling of KubeVirt uint64 fields.
 	tracker := clienttesting.NewObjectTracker(scheme, serializer.NewCodecFactory(scheme).UniversalDecoder())
 	store := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(tracker).
@@ -142,7 +144,7 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 		WithIndex(&v1alpha1.ExternalIPAttachment{}, autoExternalIPAttachmentOwnerIndexField, func(obj client.Object) []string {
 			return autoExternalIPAttachmentOwnerIndexValues(obj.(*v1alpha1.ExternalIPAttachment))
 		}).
-		WithObjects(ci, tenant, sentinel).Build()
+		WithObjects(ci, tenant).WithObjects(sentinels...).Build()
 	provider := &dstAAP{wlFakeAAP: newWLFakeAAP(), operations: make(map[int]*dstOperation)}
 	clock := clocktesting.NewFakeClock(start)
 	persistence := &dstPersistence{Client: store}
@@ -150,10 +152,16 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 	sim := &dstSimulation{
 		ctx: ctx, start: start, removeResourcesAfter: 3 * time.Second, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
 		store: store, persistence: persistence, target: target, aap: provider, key: client.ObjectKeyFromObject(ci),
+		owner:    dstOwner{apiID: dstAPIID, uid: ci.UID, tenant: dstTenant},
+		evidence: dstOwnershipEvidence{settled: make(map[int]bool), removed: make(map[types.UID]bool)},
 	}
 	sim.record("scenario=%s seed=%d revision=%s providerNetworking=false poll=%s instance=%s uid=%s apiID=%s", scenario, seed, revision, dstPoll, sim.key, ci.UID, dstAPIID)
 	persistence.record = sim.record
 	provider.sim = sim
+	for _, sentinel := range sentinels {
+		Expect(store.Get(ctx, client.ObjectKeyFromObject(sentinel), sentinel)).To(Succeed())
+		sim.evidence.sentinels = append(sim.evidence.sentinels, sentinel)
+	}
 	sim.startController()
 	return sim
 }
@@ -259,10 +267,11 @@ func (s *dstSimulation) delete() {
 	s.schedule(0, "delete observation", s.reconcile)
 }
 
-func (s *dstSimulation) createResources() {
+func (s *dstSimulation) createResources(owner dstOwner) {
 	metadata := func(name string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Namespace: dstNamespace, Name: name, UID: types.UID(name + "-uid"),
-			Labels: map[string]string{computeInstanceIDVMLabel: dstAPIID, osacComputeInstanceNameLabel: dstVMName}}
+			Labels:      map[string]string{computeInstanceIDVMLabel: owner.apiID, osacComputeInstanceNameLabel: dstVMName},
+			Annotations: map[string]string{osacTenantKey: owner.tenant}}
 	}
 	dv := &unstructured.Unstructured{}
 	gv := dataVolumeListGVK.GroupVersion().WithKind("DataVolume")
@@ -271,6 +280,7 @@ func (s *dstSimulation) createResources() {
 	dv.SetName("dst-disk")
 	dv.SetUID("dst-disk-uid")
 	dv.SetLabels(metadata("dst-disk").Labels)
+	dv.SetAnnotations(metadata("dst-disk").Annotations)
 	s.resources = []client.Object{
 		&kubevirtv1.VirtualMachine{ObjectMeta: metadata(dstVMName), Status: kubevirtv1.VirtualMachineStatus{
 			PrintableStatus: kubevirtv1.VirtualMachineStatusRunning,
@@ -282,19 +292,18 @@ func (s *dstSimulation) createResources() {
 		dv,
 	}
 	for i, obj := range s.resources {
-		obj.SetUID(types.UID(fmt.Sprintf("dst-resource-%d", i)))
+		obj.SetUID(types.UID(fmt.Sprintf("%s-resource-%d", owner.uid, i)))
 		if err := s.store.Create(s.ctx, obj); err != nil {
 			s.fail("create %T %s: %v", obj, client.ObjectKeyFromObject(obj), err)
 		}
-		s.record("created %T %s uid=%s", obj, client.ObjectKeyFromObject(obj), obj.GetUID())
+		s.evidence.created = append(s.evidence.created, dstCreatedResource{
+			owner: owner, object: obj.DeepCopyObject().(client.Object),
+		})
+		s.record("created %T %s uid=%s owner=%s", obj, client.ObjectKeyFromObject(obj), obj.GetUID(), owner.apiID)
 	}
 }
 
 func (s *dstSimulation) observe() {
-	sentinel := &corev1.Secret{}
-	if err := s.store.Get(s.ctx, client.ObjectKey{Namespace: "dst-other-tenant", Name: "dst-secret"}, sentinel); err != nil || sentinel.UID != "dst-sentinel-uid" {
-		s.fail("unrelated tenant sentinel changed: uid=%s error=%v", sentinel.UID, err)
-	}
 	ci := &v1alpha1.ComputeInstance{}
 	err := s.store.Get(s.ctx, s.key, ci)
 	if err != nil && !apierrors.IsNotFound(err) {
@@ -302,10 +311,8 @@ func (s *dstSimulation) observe() {
 	}
 	s.deleted = apierrors.IsNotFound(err)
 	finalizer := controllerutil.ContainsFinalizer(ci, osacComputeInstanceFinalizer)
-	if !ci.DeletionTimestamp.IsZero() || s.deleted {
-		if !finalizer && (s.aap.canStillCreate() || len(s.resources) != 0) {
-			s.fail("cleanup finalizer removed with live provisioning or resources")
-		}
+	if err := s.checkOwnership(ci); err != nil {
+		s.fail("%s", err)
 	}
 	s.ready = ci.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionReady)
 	// Condition and phase timestamps are written by production wall-clock

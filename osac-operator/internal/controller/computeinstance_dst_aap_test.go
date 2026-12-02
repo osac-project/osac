@@ -19,9 +19,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -48,7 +51,7 @@ const (
 
 type dstOperation struct {
 	launch    wlLaunch
-	owner     string
+	owner     dstOwner
 	visibleAt time.Time
 	canCreate bool
 }
@@ -85,13 +88,22 @@ func (a *dstAAP) LaunchJobTemplate(ctx context.Context, req aap.LaunchJobTemplat
 	}
 	network, _ := job.vars["vm_network"].(map[string]any)
 	labels, _ := network["labels"].(map[string]any)
-	owner, _ := labels[computeInstanceIDVMLabel].(string)
-	if owner != dstAPIID || network["namespace"] != dstNamespace {
-		a.sim.fail("job %d changed resource ownership: owner=%q namespace=%v", job.id, owner, network["namespace"])
+	resource, _ := job.vars["resource"].(map[string]any)
+	metadata, _ := resource["metadata"].(map[string]any)
+	annotations, _ := metadata["annotations"].(map[string]any)
+	apiID, _ := labels[computeInstanceIDVMLabel].(string)
+	uid, _ := metadata["uid"].(string)
+	tenant, _ := annotations[osacTenantKey].(string)
+	owner := dstOwner{apiID: apiID, uid: types.UID(uid), tenant: tenant}
+	if owner != a.sim.owner || network["namespace"] != dstNamespace {
+		a.sim.fail("lifecycle invariant: job %d changed resource ownership: owner=%+v namespace=%v", job.id, owner, network["namespace"])
 	}
 	op := &dstOperation{launch: job, owner: owner, visibleAt: a.sim.clock.Now()}
+	a.sim.evidence.accepted = append(a.sim.evidence.accepted, dstAcceptedOperation{
+		id: job.id, owner: owner, creates: job.template == dstProvision,
+	})
 	a.operations[job.id] = op
-	a.sim.record("job=%d template=%s label=%s owner=%s accepted", job.id, job.template, job.label, op.owner)
+	a.sim.record("job=%d template=%s label=%s owner=%s accepted", job.id, job.template, job.label, op.owner.apiID)
 	switch job.template {
 	case dstProvision:
 		a.sim.provisionAccepted = true
@@ -179,11 +191,12 @@ func (a *dstAAP) scheduleProvision(op *dstOperation) {
 	}
 	s.schedule(createAfter, "provider creates resources", func() {
 		if len(s.resources) == 0 {
-			s.createResources()
+			s.createResources(op.owner)
 		}
+		s.evidence.settled[op.launch.id] = true
 		op.canCreate = false
 		a.setJobStatus(id, "successful")
-		s.record("provision terminal job=%s owner=%s", id, op.owner)
+		s.record("provision terminal job=%s owner=%s", id, op.owner.apiID)
 		s.schedule(0, "VM ready observation", s.reconcile)
 	})
 }
@@ -202,15 +215,36 @@ func (a *dstAAP) scheduleDeprovision(op *dstOperation) {
 	s.schedule(time.Second, "deprovision job completes", func() {
 		a.setJobStatus(id, "successful")
 	})
+	// Use the identities captured when the request was accepted. A delayed
+	// effect does not get to discover new same-named resources as targets.
+	targets := slices.Clone(s.resources)
 	s.schedule(s.removeResourcesAfter, "provider removes resources", func() {
-		for _, obj := range s.resources {
-			if obj.GetLabels()[computeInstanceIDVMLabel] != op.owner {
-				s.fail("deprovision %d attempted to remove another owner's resource", op.launch.id)
-			}
-			if err := s.store.Delete(s.ctx, obj); err != nil {
-				s.fail("remove %T %s: %v", obj, client.ObjectKeyFromObject(obj), err)
-			}
-		}
-		s.resources = nil
+		a.removeOwnedResources(op, targets)
 	})
+}
+
+func (a *dstAAP) removeOwnedResources(op *dstOperation, targets []client.Object) {
+	s := a.sim
+	for _, target := range targets {
+		current := target.DeepCopyObject().(client.Object)
+		key := client.ObjectKeyFromObject(target)
+		err := s.store.Get(s.ctx, key, current)
+		switch {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			s.fail("provider model: read %T %s: %v", current, key, err)
+		case current.GetUID() != target.GetUID():
+			s.record("stale effect job=%d ignored %T %s oldUID=%s currentUID=%s", op.launch.id, current, key, target.GetUID(), current.GetUID())
+			continue
+		case current.GetLabels()[computeInstanceIDVMLabel] != op.owner.apiID ||
+			current.GetAnnotations()[osacTenantKey] != op.owner.tenant:
+			s.fail("lifecycle invariant: deprovision %d attempted to remove another owner's resource", op.launch.id)
+		}
+		if err := s.store.Delete(s.ctx, current); err != nil {
+			s.fail("provider model: remove %T %s: %v", current, key, err)
+		}
+		s.evidence.removed[current.GetUID()] = true
+		s.resources = slices.DeleteFunc(s.resources, func(obj client.Object) bool { return obj.GetUID() == current.GetUID() })
+	}
 }

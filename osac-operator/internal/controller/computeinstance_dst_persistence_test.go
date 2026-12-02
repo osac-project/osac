@@ -52,9 +52,21 @@ type dstWriteFault struct {
 // store continues to own resource versions, status and finalizer semantics.
 type dstPersistence struct {
 	client.Client
-	fault       *dstWriteFault
-	afterCommit func(before, after *v1alpha1.ComputeInstance)
-	record      func(string, ...any)
+	fault          *dstWriteFault
+	afterCommit    func(before, after *v1alpha1.ComputeInstance)
+	cachedInstance *v1alpha1.ComputeInstance
+	record         func(string, ...any)
+}
+
+func (p *dstPersistence) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if ci, ok := obj.(*v1alpha1.ComputeInstance); ok && p.cachedInstance != nil &&
+		key == client.ObjectKeyFromObject(p.cachedInstance) {
+		*ci = *p.cachedInstance.DeepCopy()
+		p.cachedInstance = nil
+		p.record("served stale ComputeInstance uid=%s rv=%s", ci.UID, ci.ResourceVersion)
+		return nil
+	}
+	return p.Client.Get(ctx, key, obj, opts...)
 }
 
 func (p *dstPersistence) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {

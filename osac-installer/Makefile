@@ -454,6 +454,9 @@ GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-addre
 ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
 $(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
 endif
+ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
+$(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)
+endif
 GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
 ifneq (,$(GATEWAYADDR_VALUES_HIT))
 $(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)

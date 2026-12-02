@@ -693,6 +693,15 @@ if ! ok "$rc" && log_has "$WORK/s14n" "cannot be combined with INGRESS_DRIVER=ga
   pass "14n globbed overlay gatewayAddress rejected with the offending file"
 else fail "14n globbed overlay gatewayAddress rejected with the offending file (rc=$rc)"; fi
 
+# A values URL cannot be checked without racing Helm's own download, so
+# the gate rejects the spelling in gatewayapi mode outright.
+rc=$(run_make "$WORK/s14o" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f https://example.com/overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14o" "values URLs cannot be checked" \
+   && log_has "$WORK/s14o" "https://example.com/overlay.yaml" \
+   && ! log_has "$WORK/s14o" "helm upgrade" ; then
+  pass "14o values URL rejected with the download-it-locally message"
+else fail "14o values URL rejected with the download-it-locally message (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

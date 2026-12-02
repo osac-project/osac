@@ -1640,6 +1640,12 @@ endif
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
 	cd ../osac-operator && IT_TEST_SUITE=operator ginkgo run $(call junit-report,operator) --timeout 30m -v test/integration
+ifeq ($(PLATFORM),kind)
+	cd ../osac-operator && KUBECONFIG="$$KIND_KUBECONFIG" \
+		OSAC_TEST_KIND_CONTEXT="kind-$(KIND_CLUSTER_NAME)" OSAC_TEST_VENDOR_CSI_TLS=1 \
+		OSAC_TEST_OPERATOR_IMAGE=localhost/osac-operator:it \
+		go test -v ./test/integration -run '^TestVASTNFSCSI(Operator|Transport)$$' -count=1
+endif
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP or networking CR is needed.
@@ -1741,7 +1747,7 @@ helm-template: helm-infra-deps ## Dry-run render all templates
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: helm-deps helm-infra-deps vendor-csi-tls-render-test ## Verify CSI and storage-provider chart rendering
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \
@@ -1843,6 +1849,9 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--set namespace=not-osac-csi; \
 		echo 'CSI render checks passed.'
+
+.PHONY: vendor-csi-tls-render-test
+vendor-csi-tls-render-test: ## Check the hub VAST NFS Service and operator trust templates
 	uv run --frozen --project .. python scripts/test-vendor-csi-tls-render.py
 
 .PHONY: fulfillment-trust-render-test

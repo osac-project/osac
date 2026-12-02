@@ -34,8 +34,8 @@ vast:
         existingSecret: ""
       envoy:
         image:
-          repository: ghcr.io/osac-project/envoy
-          tag: v1.33.0
+          repository: docker.io/envoyproxy/envoy
+          tag: v1.40.2
           pullPolicy: IfNotPresent
         resources:
           requests:

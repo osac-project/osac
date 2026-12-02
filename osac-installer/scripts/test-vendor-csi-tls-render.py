@@ -18,7 +18,7 @@ NFS = "vast-csi-controller-nfs"
 def render(chart: pathlib.Path, *values: str) -> list[dict]:
     command = ["helm", "template", "osac-vendor-test", str(chart), "--namespace", "osac-test"]
     for value in values:
-        flag = "--set" if value.endswith(("=true", "=false")) else "--set-string"
+        flag = "--set" if value.endswith(("=true", "=false", "=null")) else "--set-string"
         command.extend((flag, value))
     output = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     return [resource for resource in yaml.safe_load_all(output) if resource]
@@ -85,6 +85,14 @@ def check_vendor() -> None:
     volumes = resource(nfs_only, "Deployment", NFS)["spec"]["template"]["spec"]["volumes"]
     assert next(v["secret"]["secretName"] for v in volumes if v["name"] == "csi-serving-cert") == "external-csi-cert"
 
+    legacy_block = render(BACKENDS, "vast.enabled=true", "vast.protocols=null")
+    assert legacy_block == block_only
+    legacy_nfs = render(
+        BACKENDS, "vast.enabled=true", "vast.protocols.nfs.enabled=true",
+        "vast.protocols.nfs.tls=null", "vast.protocols.nfs.envoy=null",
+    )
+    assert legacy_nfs == mixed
+
 
 def check_operator() -> None:
     route = "vendorControllers.vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051"
@@ -133,6 +141,9 @@ def check_operator() -> None:
         "optional": True,
         "items": [{"key": "bundle.pem", "path": "ca.crt"}],
     }
+    for missing in ("vendorCSI=null", "vendorCSI.tls=null", "vendorCSI.tls.caBundle=null"):
+        assert render(OPERATOR, block_route, missing) == block_only
+        assert render(OPERATOR, route, block_route, missing) == default
 
 
 if __name__ == "__main__":

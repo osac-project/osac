@@ -31,6 +31,9 @@ metadata:
 {{- range $protocol := $enabledProtocols }}
 {{- $settings := index $protocols $protocol }}
 {{- $isNFS := eq $protocol "nfs" }}
+{{- $tls := $settings.tls | default dict }}
+{{- $envoy := $settings.envoy | default dict }}
+{{- $envoyImage := $envoy.image | default dict }}
 {{- $name := ternary "vast-csi-controller-nfs" "vast-csi-controller" $isNFS }}
 ---
 apiVersion: apps/v1
@@ -98,10 +101,10 @@ spec:
           {{- end }}
         {{- if $isNFS }}
         - name: envoy
-          image: "{{ $settings.envoy.image.repository }}:{{ $settings.envoy.image.tag }}"
-          imagePullPolicy: {{ $settings.envoy.image.pullPolicy }}
+          image: "{{ $envoyImage.repository | default "docker.io/envoyproxy/envoy" }}:{{ $envoyImage.tag | default "v1.40.2" }}"
+          imagePullPolicy: {{ $envoyImage.pullPolicy | default "IfNotPresent" }}
           command: ["envoy"]
-          args: ["--config-path", "/etc/envoy/envoy.yaml", "--disable-hot-restart"]
+          args: ["--config-path", "/etc/envoy/envoy.yaml", "--disable-hot-restart", "--concurrency", "1"]
           ports:
             - name: csi-grpc-tls
               containerPort: 8443
@@ -121,7 +124,7 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           resources:
-            {{- toYaml $settings.envoy.resources | nindent 12 }}
+            {{- toYaml ($envoy.resources | default (dict "requests" (dict "cpu" "25m" "memory" "32Mi") "limits" (dict "memory" "128Mi"))) | nindent 12 }}
           volumeMounts:
             - name: csi-envoy-config
               mountPath: /etc/envoy
@@ -138,7 +141,7 @@ spec:
             name: {{ $name }}-envoy
         - name: csi-serving-cert
           secret:
-            secretName: {{ $settings.tls.existingSecret | default (printf "%s-tls" $name) | quote }}
+            secretName: {{ $tls.existingSecret | default (printf "%s-tls" $name) | quote }}
         {{- end }}
         {{- if $config.credentialsSecret }}
         - name: vast-credentials
@@ -152,7 +155,7 @@ kind: Service
 metadata:
   name: {{ $name }}
   namespace: {{ $.Values.namespace }}
-  {{- if and $isNFS (not $settings.tls.existingSecret) }}
+  {{- if and $isNFS (not $tls.existingSecret) }}
   annotations:
     service.beta.openshift.io/serving-cert-secret-name: {{ $name }}-tls
   {{- end }}

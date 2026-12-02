@@ -1,5 +1,7 @@
 {{- $nfsRouteConfigured := hasKey (.Values.vendorControllers | default dict) "vast/nfs" }}
-{{- $vendorCA := .Values.vendorCSI.tls.caBundle }}
+{{- $vendorTLS := (.Values.vendorCSI | default dict).tls | default dict }}
+{{- $vendorCA := $vendorTLS.caBundle | default dict }}
+{{- $vendorCAName := $vendorCA.configMap | default "" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -239,10 +241,10 @@ spec:
         {{- if $nfsRouteConfigured }}
         - name: vendor-csi-ca
           configMap:
-            name: {{ $vendorCA.configMap | default (printf "%s-vendor-csi-ca" (include "osac-operator.fullname" .)) | quote }}
+            name: {{ $vendorCAName | default (printf "%s-vendor-csi-ca" (include "osac-operator.fullname" .)) | quote }}
             optional: true
             items:
-              - key: {{ ternary ($vendorCA.key | default "service-ca.crt") "service-ca.crt" (ne $vendorCA.configMap "") | quote }}
+              - key: {{ ternary ($vendorCA.key | default "service-ca.crt") "service-ca.crt" (ne $vendorCAName "") | quote }}
                 path: ca.crt
         {{- end }}
 

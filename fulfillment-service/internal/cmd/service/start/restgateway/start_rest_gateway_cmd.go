@@ -340,6 +340,8 @@ func buildHandlerList() []handlerRegistrar {
 		privatev1.RegisterBillingAccountsHandler,
 		privatev1.RegisterBillingProviderStatusesHandler,
 		privatev1.RegisterTenantBillingAssignmentsHandler,
+		privatev1.RegisterCatalogPricingInputsHandler,
+		privatev1.RegisterProviderRateCardItemsHandler,
 		privatev1.RegisterEventsHandler,
 		privatev1.RegisterHubsHandler,
 		privatev1.RegisterNetworkClassesHandler,

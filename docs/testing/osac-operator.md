@@ -24,6 +24,27 @@ The CI job runs the installer's Kind target with the operator suite
 | Contract | `test/contract/` | Helm RBAC templates vs permission contract | No deployed operator/provider. |
 | E2E | `../tests/e2e/` | Cross-component fulfillment journeys | Environment/provider-dependent. |
 
+## VM create/delete simulation
+
+From `osac-operator/`, use the Go toolchain to run the baseline and scheduler
+checks. The verbose output includes the event trace:
+
+```bash
+go test ./internal/controller -run '^TestComputeInstanceDST' -count=1 -v \
+  -args -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
+```
+
+To replay a lifecycle trace, select its scenario with
+`-run '^TestComputeInstanceDST$/^create-delete$'` or
+`-run '^TestComputeInstanceDST$/^delete-before-launch$'`. Use the recorded
+seed and revision and restore the same source, including any local edits.
+
+These unit tests drive the production ComputeInstance reconciler and AAP
+task engine with virtual time. Kubernetes persistence, AAP jobs, and KubeVirt
+progression are simulated. The baseline uses a ready tenant and disabled
+provider networking. It requires no Envtest assets, running services, or
+credentials. Envtest and deployed lifecycle suites cover their own boundaries.
+
 ## Coverage boundaries
 
 The Kind operator leg disables provider networking and Fulfillment: it proves

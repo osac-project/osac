@@ -21,7 +21,7 @@ import (
 	"path/filepath"
 )
 
-// ClientID is configured either inline or as a file projected into the pod.
+// ClientID is configured either inline or as a file.
 type ClientID struct {
 	Value string
 	File  string

@@ -106,12 +106,6 @@ type TokenSource struct {
 	openFunc         func(ctx context.Context, url string) error
 	pollInterval     time.Duration
 	redirectUri      string
-	// tokenOwnership is a one-slot semaphore for file-backed identifier checks,
-	// grants and cache writes.
-	tokenOwnership chan struct{}
-	// grantedClientID records the identifier used for the cached token.
-	// It is only accessed while tokenOwnership is held.
-	grantedClientID string
 }
 
 // flowRunner is the interface that defines the methods that are common to all objects that can run a flow.
@@ -368,9 +362,6 @@ func (b *TokenSourceBuilder) Build() (result *TokenSource, err error) {
 		pollInterval:     b.pollInterval,
 		redirectUri:      resolved.redirectUri,
 	}
-	if source.clientId.File != "" {
-		source.tokenOwnership = make(chan struct{}, 1)
-	}
 	source.flowRunner = b.createFlowRunner(source)
 
 	// Return the source:
@@ -521,7 +512,11 @@ func (b *TokenSourceBuilder) resolveDefaults() (cfg resolvedConfig, err error) {
 func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 	switch b.flow {
 	case CredentialsFlow:
-		return &credentialsFlow{source: source}
+		flow := &credentialsFlow{source: source}
+		if source.clientId.File != "" {
+			flow.tokenOwnership = make(chan struct{}, 1)
+		}
+		return flow
 	case CodeFlow:
 		return &codeFlow{
 			source:   source,
@@ -545,37 +540,14 @@ func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 }
 
 // Token returns a token, renewing it or requesting a new one as needed.
-func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error) {
-	if s.clientId.File != "" {
-		select {
-		case s.tokenOwnership <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		// Register release first so it runs after the deferred cache save.
-		defer func() { <-s.tokenOwnership }()
-		// Cancellation and acquisition can both be ready in the select.
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
-		// Check the client identifier on every call, even on cache hits, to
-		// drop the cached token as soon as rotation is observed. If the file
-		// is temporarily unreadable, keep the cached token. The next grant
-		// fails closed if the file is still unreadable.
-		if id, idErr := s.clientId.Resolve(); idErr == nil {
-			if s.grantedClientID != "" && s.grantedClientID != id {
-				if err = s.Invalidate(ctx); err != nil {
-					return nil, fmt.Errorf("failed to clear the token of the previous client identifier: %w", err)
-				}
-				s.logger.InfoContext(ctx, "Client identifier changed, requesting a new token")
-			}
-		} else {
-			s.logger.WarnContext(ctx, "Could not read the client identifier file, keeping the cached token",
-				slog.Any("error", idErr),
-			)
-		}
+func (s *TokenSource) Token(ctx context.Context) (*auth.Token, error) {
+	if flow, ok := s.flowRunner.(*credentialsFlow); ok && flow.tokenOwnership != nil {
+		return flow.tokenWithFileID(ctx)
 	}
+	return s.token(ctx)
+}
+
+func (s *TokenSource) token(ctx context.Context) (result *auth.Token, err error) {
 	// Try to load an existing token first, and remember to save it if there was no error and the returned token
 	// is different to the one we initially loaded.
 	loaded, err := s.store.Load(ctx)
@@ -829,10 +801,10 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 	// wrap provider-controlled details. This also covers refresh requests.
 	if s.flow == CredentialsFlow {
 		if err != nil {
-			return grantErrorCause(err, "token endpoint request failed")
+			return s.grantErrorCause(err, "token endpoint request failed")
 		}
 		defer response.Body.Close()
-		return decodeGrantResponse(response, result)
+		return s.decodeGrantResponse(response, result)
 	}
 	if err != nil {
 		return err
@@ -858,7 +830,7 @@ func (s *TokenSource) postForm(ctx context.Context, endpoint string, form any) (
 
 // grantErrorCause preserves only known local causes, never the original error
 // chain, which may contain a URL, header, or body from the token endpoint.
-func grantErrorCause(err error, operation string) error {
+func (*TokenSource) grantErrorCause(err error, operation string) error {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, io.ErrUnexpectedEOF, io.EOF} {
 		if errors.Is(err, cause) {
 			return fmt.Errorf("%s: %w", operation, cause)
@@ -867,7 +839,7 @@ func grantErrorCause(err error, operation string) error {
 	return errors.New(operation)
 }
 
-func decodeGrantResponse(response *http.Response, result any) error {
+func (s *TokenSource) decodeGrantResponse(response *http.Response, result any) error {
 	status := response.StatusCode
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if status == http.StatusOK {
@@ -875,7 +847,7 @@ func decodeGrantResponse(response *http.Response, result any) error {
 			return errors.New("token endpoint returned a non-JSON success response (HTTP 200)")
 		}
 		if err := json.NewDecoder(response.Body).Decode(result); err != nil {
-			return grantErrorCause(err, "failed to decode token endpoint response (HTTP 200)")
+			return s.grantErrorCause(err, "failed to decode token endpoint response (HTTP 200)")
 		}
 		return nil
 	}

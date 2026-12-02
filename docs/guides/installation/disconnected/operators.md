@@ -21,7 +21,7 @@
     - [AAP Git source handoff](#aap-git-source-handoff)
     - [AAP instance boundary and production TLS](#aap-instance-boundary-and-production-tls)
     - [Known Limitation — AAP Communication Security](#known-limitation--aap-communication-security)
-  - [5. Optional VMaaS Operands](#5-optional-vmaas-operands)
+  - [5. VMaaS Operands](#5-vmaas-operands)
     - [LVMS](#lvms)
     - [MetalLB](#metallb)
     - [OpenShift Virtualization](#openshift-virtualization)
@@ -32,15 +32,15 @@
     - [Day-2 boundaries](#day-2-boundaries)
     - [Existing-site DiskImage inventory — post-Phase 2 only](#existing-site-diskimage-inventory--post-phase-2-only)
 
-This is Doc 2b for OSAC **0.4.0**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares Phase 1; [installation.md](installation.md) owns the OSAC Helm release and Phase 2 acceptance.
+This is Doc 2b for OSAC **0.4.0-rc.5**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares Phase 1; [installation.md](installation.md) owns the OSAC Helm release and Phase 2 acceptance.
 
-The supported scope here is Core and optional VMaaS. BMaaS and CaaS provisioning are outside this procedure. Mirroring an operator package does not select it for installation.
+This procedure prepares Core + VMaaS, including the shared Core components. BMaaS and CaaS provisioning are outside this procedure. Mirroring an operator package does not select it for installation.
 
 Use the [customer installation guide](../customer-install-guide.md) for OSAC configuration semantics and the [Helm deployment guide](../helm-deployment-guide.md) for component responsibilities. Their connected-cluster downloads, development fixtures and internal-chart installation commands are not the disconnected deployment procedure.
 
 > Do not install the internal dependency or infrastructure charts. Use their release source only as reference. Production PostgreSQL, Keycloak and Vault/OpenBao remain customer-managed services.
 >
-> Validation in this guide is manual and evidence-based. The actual **0.4.0** chart, its schema, and the commands below are the validation surface; no companion toolkit is used.
+> Validation in this guide is manual and evidence-based. The actual **0.4.0-rc.5** chart, its schema, and the commands below are the validation surface; no companion toolkit is used.
 
 ## 1. Entry Contract
 
@@ -50,12 +50,12 @@ Set `NS="$OSAC_NAMESPACE"` from the protected prerequisite value; `$NS` is the s
 
 | Input | Required value or contract |
 | --- | --- |
-| OSAC chart | Actual downloaded `osac` chart, version `0.4.0` |
-| Release source | Approved checkout of `osac/v0.4.0`, with Git provenance |
+| OSAC chart | Actual downloaded `osac` chart, version `0.4.0-rc.5` |
+| Release source | Approved checkout of `osac/v0.4.0-rc.5`, with Git provenance |
 | OSAC namespace | `$OSAC_NAMESPACE`, `osac` in examples; use the namespace bound by prerequisites |
 | Values | Existing protected `values-osac.yaml`; never regenerate defaults over it |
 | Selection | `profile`, `enable_vmaas`, `with_lvms`, `with_metallb`, `kafka_provider`, `storage_class` |
-| Profile | `core` or `core-vmaas`; must agree with `global.services.vmaas.enabled` |
+| Profile | `core-vmaas` with `enable_vmaas=true` and `global.services.vmaas.enabled=true` |
 | Kafka | `external` or `in-cluster`; must agree with `kafka.enabled` |
 | Other service tiers | `global.services.bmaas.enabled=false`, `global.services.caas.enabled=false`, `global.services.maas.enabled=false` |
 | Optional providers | LVMS and MetalLB only when selected for VMaaS |
@@ -81,7 +81,7 @@ oc --request-timeout=30s get catalogsource redhat-operators -n openshift-marketp
 
 Expected: `true`. `$EXPECTED_CATALOG_IMAGE` comes from the approved Doc 1 artifact, including its tag or digest.
 
-Doc 1 owns IDMS/ITMS, ClusterCatalog/signatures and image availability. Prerequisites own DNS, mirror trust, read-only pull credentials and MCP convergence. Return failures to that owning boundary; never enable an online catalog to bypass them.
+Doc 1 owns IDMS/ITMS, both generated catalog identities, signature evidence when platform releases are selected, and image availability. Prerequisites own DNS, mirror trust, read-only pull credentials and MCP convergence. Return failures to that owning boundary; never enable an online catalog to bypass them.
 
 ### Private state and safe records
 
@@ -132,7 +132,7 @@ All OLM rows use `source: redhat-operators` and `sourceNamespace: openshift-mark
 | cert-manager | `cert-manager-operator` | `stable-v1` | None specified; record resolved CSV | Automatic | `redhat-operators` | Package/Subscription `openshift-cert-manager-operator`; use the recommended AllNamespaces installation mode for cert-manager Operator 1.15.0 and later; see the scope note below |
 | MetalLB | `metallb-system` | `stable` | None specified; record resolved CSV | Automatic | `redhat-operators` | Package/Subscription `metallb-operator`; OwnNamespace; only with MetalLB |
 | LVMS | `openshift-storage` | `stable-<cluster-major.minor>` | None specified; record resolved CSV | Automatic | `redhat-operators` | Package/Subscription `lvms-operator`; OwnNamespace; only with LVMS |
-| AMQ Streams | `osac-kafka` | `stable` | No cross-release fixed pin; review resolved CSV | Manual | `redhat-operators` | Package/Subscription `amq-streams`; OwnNamespace; only in-cluster Kafka |
+| AMQ Streams | `osac-kafka` (reference; actual namespace provider-defined) | `stable` | No `startingCSV` in the reference; review resolved CSV | Manual for a new reference install | `redhat-operators` | Package/Subscription `amq-streams`; OwnNamespace reference; required metering capability in both Fulfillment Kafka modes |
 | AAP | `ansible-aap` | `stable-2.6-cluster-scoped` | `aap-operator.v2.6.0-0.1787258256` | Manual, exact pin | `redhat-operators` | Package `ansible-automation-platform-operator`; Subscription `dev-ansible-automation-platform`; AllNamespaces |
 | OpenShift Virtualization / VMaaS | `openshift-cnv` | `stable` | None specified; record resolved CSV | Automatic | `redhat-operators` | Package/Subscription `kubevirt-hyperconverged`; OperatorGroup `kubevirt-hyperconverged-group` with `spec.targetNamespaces: [openshift-cnv]`; OwnNamespace; VMaaS only |
 
@@ -140,7 +140,7 @@ All OLM rows use `source: redhat-operators` and `sourceNamespace: openshift-mark
 
 ### Namespace preparation
 
-Before installing each selected operator, run only its namespace block below after the ownership review in the OLM pattern. The product-specific labels and annotations match the Namespace templates under `osac-installer/charts/osac-deps/templates/` at [`osac/v0.4.0`](https://github.com/osac-project/osac/tree/osac/v0.4.0/osac-installer/charts/osac-deps/templates). These are explicit administrator-managed resources, not an instruction to install the `osac-deps` or `osac-infra` Helm charts. Do not copy the common Helm release-tracking labels from `osac-deps.labels` onto these manually managed namespaces.
+Before installing each selected operator, run only its namespace block below after the ownership review in the OLM pattern. The product-specific labels and annotations match the Namespace templates under `osac-installer/charts/osac-deps/templates/` at [`osac/v0.4.0-rc.5`](https://github.com/osac-project/osac/tree/osac/v0.4.0-rc.5/osac-installer/charts/osac-deps/templates). These are explicit administrator-managed resources, not an instruction to install the `osac-deps` or `osac-infra` Helm charts. Do not copy the common Helm release-tracking labels from `osac-deps.labels` onto these manually managed namespaces.
 
 | Product | Namespace | Product-specific labels | Product-specific annotations | Release template |
 | --- | --- | --- | --- | --- |
@@ -191,7 +191,7 @@ oc create namespace cert-manager-operator --dry-run=client -o yaml | oc apply -f
 oc create namespace cert-manager --dry-run=client -o yaml | oc apply -f -
 ```
 
-**AMQ Streams — only for in-cluster Kafka:**
+**AMQ Streams — new reference namespace, for either Fulfillment Kafka mode:**
 
 ```bash
 oc create namespace osac-kafka --dry-run=client -o yaml | oc apply -f -
@@ -206,9 +206,9 @@ trust-manager reuses the `cert-manager` namespace prepared above. The upstream r
 
 **AAP security prerequisite** — before approving its Manual plan or accepting an adopted installation, require a recorded security-owner disposition in protected runtime evidence. Continuing with this pin requires an explicit, acknowledged risk-acceptance exception for CVE-2026-75884, bound to the exact CSV, reviewed bundle/image digests and verified CSV-to-image mapping. Missing, denied or deferred authorization blocks approval and acceptance; a patch decision returns to the release/security owners rather than silently changing the pin. Recheck this authorization and mapping at final acceptance; this guide does not grant an exception.
 
-**AMQ compatibility prerequisite** — for in-cluster Kafka, record the resolved AMQ Streams CSV and reviewed bundle, plus the operator/release owner's explicit compatibility decision for that exact release and the chart's `kafka.strimzi.io/v1` consumers, before approving its Manual plan or accepting an adopted installation. A floating `stable` channel is not compatibility evidence. Missing or incompatible decisions block progress; do not invent a compatible CSV. After installation, require the strict served-v1 checks below for all three Kafka CRDs, and recheck the recorded CSV/decision and APIs at final acceptance.
+**AMQ compatibility prerequisite — all profiles.** Before approving a new Manual plan or accepting an adopted provider, the operator and Kafka owners record the exact mirrored catalog, resolved AMQ CSV/bundle, supported OLM installation mode, and actual User/Topic Operator watch namespaces and credential-access RBAC for the target metering broker. The reference `osac-deps` installation has an OperatorGroup in `osac-kafka` with `spec.targetNamespaces: [osac-kafka]` (OwnNamespace), an `amq-streams` Subscription in the same namespace on `stable`, Manual approval, and no `startingCSV`. Use this reference only if the selected CSV and actual site layout support it. Do not assume AllNamespaces or change a compatible adopted provider to match the example. Use the single [OLM procedure above](#one-olm-pattern); only its authorized owner approves the reviewed plan. A floating channel is not compatibility evidence.
 
-Core with external Kafka requires two OLM installations, plus standalone trust-manager. MCE is not installed by this guide. The VMaaS product identity here is the source's OpenShift Virtualization/CNV, not multicluster engine.
+With external Fulfillment Kafka, Core + VMaaS still requires cert-manager, AAP, standalone trust-manager and the approved AMQ Streams provider for metering. Adopt compatible installations rather than installing duplicates. MCE is not installed by this guide. The VMaaS product identity here is the source's OpenShift Virtualization/CNV, not multicluster engine.
 
 For AllNamespaces, use an OperatorGroup with `spec: {}` and no `spec.targetNamespaces` restriction. For OwnNamespace, `spec.targetNamespaces` contains exactly the installation namespace. For cert-manager Operator 1.15.0 and later, follow the product-recommended AllNamespaces installation path in `cert-manager-operator`. The OwnNamespace setting in the internal `osac-deps` reference is an OLM installation-mode difference; do not describe it as proof that cert-manager cannot issue or manage certificates cluster-wide. Reuse an owner-approved compatible existing OperatorGroup; do not create a competing group or change an existing installation's scope without its owner's reviewed migration procedure.
 
@@ -220,7 +220,7 @@ For AllNamespaces, use an OperatorGroup with `spec: {}` and no `spec.targetNames
 
 Expected: `true`. For AAP, a later channel head is not by itself a failure. The approved `aap-operator.v2.6.0-0.1787258256` bundle and its required images must still be available in the approved catalog/mirror. Set that exact `startingCSV` and `installPlanApproval: Manual`, review the complete referenced InstallPlan and current security disposition, and approve only the reviewed plan under the existing identity/precondition rules.
 
-**Manual-plan gate** — use the frozen, reviewed plan UID, CSV set, bundle set, and Subscription specification from private inputs, including the AAP security authorization/verified mapping and, when selected, the AMQ resolved-CSV/v1 compatibility decision above. Missing authorization, mapping, or selected compatibility evidence blocks approval and acceptance. This gate performs no approval or mutation.
+**Manual-plan gate** — use the frozen, reviewed plan UID, CSV set, bundle set, and Subscription specification from private inputs, including the AAP security authorization/verified mapping and the AMQ resolved-CSV/v1 compatibility decision above. Missing authorization, mapping, or selected compatibility evidence blocks approval and acceptance. This gate performs no approval or mutation.
 
 **AAP installed-pin observation — after the approved plan completes:** set `$SUB=dev-ansible-automation-platform`, `$OPERATOR_NAMESPACE=ansible-aap` and `$CSV_PIN=aap-operator.v2.6.0-0.1787258256` from the reviewed product row. Check that the intended Subscription remains Manual, retains that `startingCSV`, and reports the same exact `status.installedCSV`:
 
@@ -262,12 +262,13 @@ Expected: `<CRD> condition met`.
 | cert-manager consumers | `certificates.cert-manager.io` |
 | trust-manager | `bundles.trust.cert-manager.io` |
 | AAP | `ansibleautomationplatforms.aap.ansible.com` |
-| In-cluster Kafka | `kafkas.kafka.strimzi.io`, `kafkanodepools.kafka.strimzi.io`, `kafkausers.kafka.strimzi.io` |
+| Mandatory metering (all profiles) | `kafkausers.kafka.strimzi.io`, `kafkatopics.kafka.strimzi.io` |
+| In-cluster Fulfillment Kafka | `kafkas.kafka.strimzi.io`, `kafkanodepools.kafka.strimzi.io`, `kafkausers.kafka.strimzi.io` |
 | LVMS | `lvmclusters.lvm.topolvm.io` |
 | MetalLB | `metallbs.metallb.io`, `ipaddresspools.metallb.io`, `l2advertisements.metallb.io` |
 | VMaaS | `hyperconvergeds.hco.kubevirt.io` |
 
-In-cluster Kafka additionally requires served `kafka.strimzi.io/v1` APIs for the recorded compatible AMQ CSV; a compatibility decision does not waive this gate or authorize substituting an older API in this procedure.
+For metering in every profile, check served `v1` for `kafkausers.kafka.strimzi.io` and `kafkatopics.kafka.strimzi.io`; if local Fulfillment Kafka is selected, also check `kafkas.kafka.strimzi.io` and `kafkanodepools.kafka.strimzi.io`. The approved AMQ compatibility decision does not waive these checks or authorize substituting an older API.
 
 ```bash
 oc --request-timeout=30s get crd "$KAFKA_CRD" -o json | jq -e 'any(.spec.versions[]; .name == "v1" and .served == true)'
@@ -409,7 +410,7 @@ This read-only certificate verification is not an admission probe or proof of AP
 
 Adopt the approved enterprise CA-backed issuer where available. A new OSAC-local CA requires explicit CA-owner approval; never regenerate an existing `default-ca` to clear a readiness failure.
 
-The [0.4.0 CA template](https://github.com/osac-project/osac/blob/osac/v0.4.0/osac-installer/charts/osac-infra/templates/ca-issuer.yaml) is gated by `caIssuer.enabled`. When enabled, Helm bootstraps the self-signed Issuer, CA Certificate and CA-backed ClusterIssuer shown below; cert-manager creates and reconciles the Certificate's `cert-manager/default-ca` Secret. That Secret holds this deployment's self-signed signing CA and private key, not a Red Hat CA bundle. Its `ca.crt` is the public trust source; `tls.crt` and `tls.key` support signing. The private key must never be distributed in a trust bundle.
+The [0.4.0-rc.5 CA template](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/templates/ca-issuer.yaml) is gated by `caIssuer.enabled`. When enabled, Helm bootstraps the self-signed Issuer, CA Certificate and CA-backed ClusterIssuer shown below; cert-manager creates and reconciles the Certificate's `cert-manager/default-ca` Secret. That Secret holds this deployment's self-signed signing CA and private key, not a Red Hat CA bundle. Its `ca.crt` is the public trust source; `tls.crt` and `tls.key` support signing. The private key must never be distributed in a trust bundle.
 
 These internal-chart resources are source references, not authorization to install `osac-infra` in this disconnected procedure. Each fragment belongs to the named resource; these are field references, not a multi-document apply file. With `caIssuer.enabled=false`, the internal chart creates neither this CA chain nor its Bundle hook; the approved external issuer and public-trust distribution must be supplied separately.
 
@@ -434,6 +435,7 @@ spec:
 spec:
   ca:
     secretName: default-ca
+
 ```
 
 Bind `service.certs.issuerRef` to the selected issuer's exact kind/name. This reference procedure supports CA-Secret-backed issuers only; other providers need a separately reviewed public-signer adapter and issuance gate.
@@ -456,9 +458,9 @@ oc --request-timeout=30s wait "$ISSUER_RESOURCE" --for=condition=Ready --timeout
 
 Expected: the selected issuer condition is met in its bound namespace or cluster scope. Missing, mismatched or unsupported kind/name blocks progress; do not retry against a same-name issuer in another scope.
 
-The [0.4.0 Bundle hook](https://github.com/osac-project/osac/blob/osac/v0.4.0/osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh), also gated by `caIssuer.enabled` in its [Job template](https://github.com/osac-project/osac/blob/osac/v0.4.0/osac-installer/charts/osac-infra/templates/hooks/apply-ca-bundle.yaml), reads `ca.crt` from the `default-ca` **Secret** in the cert-manager source namespace (here `cert-manager`). Trust-manager publishes the public certificates as `bundle.pem` in the target `ca-bundle` ConfigMaps. It never distributes `tls.key`.
+The [0.4.0-rc.5 Bundle hook](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh), also gated by `caIssuer.enabled` in its [Job template](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/templates/hooks/apply-ca-bundle.yaml), reads `ca.crt` from the `default-ca` **Secret** in the cert-manager source namespace (here `cert-manager`). Trust-manager publishes the public certificates as `bundle.pem` in the target `ca-bundle` ConfigMaps. It never distributes `tls.key`.
 
-For **0.4.0**, the target selector is `namespaceSelector.matchExpressions` on the standard `kubernetes.io/metadata.name` label, with `operator: In` and values from `RELEASE_NAMESPACE` and `OSAC_NAMESPACE`. Bind these to the approved infrastructure release namespace and OSAC namespace; do not invent a consumer opt-in label. The YAML below illustrates the default `osac`/`osac` bindings, not an additional apply step. The actual approved namespace values and rendered Bundle name remain authoritative.
+For **0.4.0-rc.5**, the target selector is `namespaceSelector.matchExpressions` on the standard `kubernetes.io/metadata.name` label, with `operator: In` and values from `RELEASE_NAMESPACE`, `OSAC_NAMESPACE` and, when configured, `KEYCLOAK_NAMESPACE`. Bind these to the approved infrastructure release, OSAC and applicable Keycloak namespaces; do not invent a consumer opt-in label. The YAML below illustrates the default `osac`/`osac` bindings, not an additional apply step. The actual approved namespace values and rendered Bundle name remain authoritative.
 
 ```yaml
 apiVersion: trust.cert-manager.io/v1alpha1
@@ -484,7 +486,7 @@ spec:
 
 The pinned hook can also add `useDefaultCAs: true` when `USE_DEFAULT_CAS=true` (bound to `keycloak.route.publicIngress`); under that same flag, if the OpenShift `router-ca` is accessible and nonempty, it copies the public ingress CA into `cert-manager/ingress-ca` and includes that Secret's `ca.crt`. These are conditional sources, not a general aggregation mechanism for external service roots. Review the effective sources rather than assuming the minimal example is the complete trust set.
 
-> **Newer-chart capability, not OSAC 0.4.0:** The [development hook](https://github.com/osac-project/osac/blob/main/osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh) additionally selects Secrets in the cert-manager source namespace labeled `osac.openshift.io/ca-bundle: additional`, reading their public `ca.crt` entries into the same bundle. The pinned 0.4.0 hook has no such selector; labeling a Secret alone does not add its root on this release. Do not silently backport this capability, substitute main's Bundle, or upgrade the chart pin. Any extra root on 0.4.0 requires an explicitly reviewed Bundle-source change and compatibility review. Neither path changes Kafka `osac-kafka-ca-bundle`, Vault `vault-ca-bundle`, or Netris `customer-netris-ca` trust behavior; those remain separate component contracts.
+> **Additional CA sources in the release reference:** The pinned hook also selects Secrets in the cert-manager source namespace labeled `osac.openshift.io/ca-bundle: additional` and uses their public `ca.crt` entries. The minimal Bundle example above omits that source. Verify the effective source set with the trust owner before adopting or creating a Bundle; the label is not authorization to add arbitrary roots. Kafka, Vault and Netris trust remain separate component contracts.
 
 **Trust ownership gate** — reject a foreign source/target or another Bundle whose namespace-name selector would compete for the same target ConfigMaps. Review the actual source namespace, Secret keys, conditional sources and target namespace names before creating or adopting the Bundle.
 
@@ -504,9 +506,9 @@ Expected: `true`.
 
 A failed set-equality or signer-membership check, or missing or unapproved certificates, blocks the affected consumers. PEM presence alone is not acceptance; retain the separate comparison and signer observations rather than a compound `signer-bundle: pass`.
 
-**Lifecycle and rotation** — Helm bootstraps the CA Certificate and issuers; cert-manager reconciles certificate issuance, renewal and the resulting Secret; trust-manager maintains the published public bundle as its configured sources change. For eligible tenant clusters with fulfillment trust enabled, OSAC's [FulfillmentTrustReconciler](https://github.com/osac-project/osac/blob/osac/v0.4.0/osac-operator/internal/controller/fulfillment_trust_controller.go) reads the management bundle, synchronizes tenant trust and verifies convergence. This is not a blanket update to every tenant's system trust store or to independent component trust.
+**Lifecycle and rotation** — Helm bootstraps the CA Certificate and issuers; cert-manager reconciles certificate issuance, renewal and the resulting Secret; trust-manager maintains the published public bundle as its configured sources change. For eligible tenant clusters with fulfillment trust enabled, OSAC's [FulfillmentTrustReconciler](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-operator/internal/controller/fulfillment_trust_controller.go) reads the management bundle, synchronizes tenant trust and verifies convergence. This is not a blanket update to every tenant's system trust store or to independent component trust.
 
-Automated certificate renewal is not an operational CA-root rollover procedure. Ordinary leaf renewal under an unchanged root does not change the trust set. Replacing a root requires overlapping old and new public roots and verified client convergence before removing the old root; follow the [CA bundle rotation design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-5343-cross-cluster-authentication-and-tls-trust-for-tenant-cluster-workloads/design.md#ca-bundle-rotation). On 0.4.0, retaining an overlap source requires the explicit reviewed Bundle-source change described above, not the newer label selector. This lifecycle description does not authorize rotation as a readiness repair or assign operational rollover ownership.
+Automated certificate renewal is not an operational CA-root rollover procedure. Ordinary leaf renewal under an unchanged root does not change the trust set. Replacing a root requires overlapping old and new public roots and verified client convergence before removing the old root; follow the [CA bundle rotation design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-5343-cross-cluster-authentication-and-tls-trust-for-tenant-cluster-workloads/design.md#ca-bundle-rotation). For 0.4.0-rc.5, the trust owner reviews the effective Bundle sources, including any approved label-selected sources, before relying on root overlap. This lifecycle description does not authorize rotation as a readiness repair or assign operational rollover ownership.
 
 ### Runtime Secret and ConfigMap contracts
 
@@ -554,12 +556,12 @@ Use the canonical guides rather than duplicating service provisioning:
 
 Record each applicable canonical identity observation separately; cleanup of temporary token inputs is required on failure as well as success. A token alone does not prove authorization.
 
-**Keycloak Route — reference/adopted setup only:** production Keycloak remains a governed customer-managed prerequisite; this note does not instruct customers to install the internal infrastructure chart or add its server-management fields to the `osac` umbrella values. If the identity owner used the approved 0.4.0 reference implementation, its Route renders only when both `keycloak.enabled=true` and the render capabilities include `route.openshift.io/v1`. For an approved offline render of that reference, supply the target cluster's reviewed Route API capability and inspect the emitted Route; setting a hostname or `publicIngress` alone does not establish that a Route exists. `keycloak.route.publicIngress=true` selects `reencrypt`; false selects `passthrough`.
+**Keycloak Route — reference/adopted setup only:** production Keycloak remains a governed customer-managed prerequisite; this note does not instruct customers to install the internal infrastructure chart or add its server-management fields to the `osac` umbrella values. If the identity owner used the approved 0.4.0-rc.5 reference implementation, its Route renders only when both `keycloak.enabled=true` and the render capabilities include `route.openshift.io/v1`. For an approved offline render of that reference, supply the target cluster's reviewed Route API capability and inspect the emitted Route; setting a hostname or `publicIngress` alone does not establish that a Route exists. `keycloak.route.publicIngress=true` selects `reencrypt`; false selects `passthrough`.
 
 For a selected `reencrypt` Route, complete the following before accepting routed identity checks:
 
 1. The identity/PKI owner identifies the actual Route, hostname, backend Service and certificate chain currently served by Keycloak. Obtain the approved **public backend-CA chain**; do not substitute the frontend ingress CA or access a signer private key merely to obtain public material.
-2. Check `spec.tls.destinationCACertificate`. In 0.4.0, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When Phase 1 separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
+2. Check `spec.tls.destinationCACertificate`. In 0.4.0-rc.5, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When Phase 1 separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
 3. Read back the exact destination public chain; verify the intended Route/host/service and admission state, router-to-backend TLS, and hostname/chain-validated issuer discovery from the required client contexts.
 
 **Database gate** — confirm rendered `dbInit.host`, database names, subjects and signer, including bootstrap `postgres` authorization and verify-full TLS.
@@ -574,9 +576,9 @@ Record the canonical service-owner handoff and each rendered credential/CA-refer
 
 [Kafka Configuration](../kafka-configuration.md) owns broker requirements, listeners, TLS/SASL, advertised addresses, ACLs, connection values, verification, rotation and troubleshooting. Do not copy its listener or ACL schema here.
 
-- External: consume the prerequisite canonical-service handoff; skip AMQ installation, broker creation and probe-user creation.
+- External Fulfillment Kafka: consume the prerequisite canonical-service handoff and do not create Fulfillment’s local broker or probe user. Set umbrella `kafka.enabled: false` with the approved `service.kafka.connection` inputs. AMQ Streams installation/adoption remains required for metering, which has its own `metering.kafka` connection.
 
-- In-cluster: after storage readiness, the Kafka owner supplies approved complete broker/NodePool operands and verifies every broker/operator/helper image against Doc 1. The canonical listener example assumes an existing broker; it is not a complete new-cluster manifest. The mandatory AMQ Streams prerequisite, its disconnected installation procedure and runtime requirements are in [prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint).
+- In-cluster: after storage readiness, the Kafka owner supplies approved complete broker/NodePool operands and verifies every broker/operator/helper image against Doc 1. The canonical listener example assumes an existing broker; it is not a complete new-cluster manifest. Use the single AMQ install/adopt procedure in §2 for both Fulfillment modes. The mandatory metering requirements and read-only checkpoint are in [prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint).
 
 - Reference coordinates are `osac-kafka/osac-kafka`; retain any approved override in `kafka.clusterNamespace` and `kafka.clusterName`.
 
@@ -620,7 +622,7 @@ operator:
     insecureSkipVerify: "false"
 ```
 
-The string `"false"` is deliberate for the 0.4.0 template. The shipped default is `"true"`; Bundle readiness does not by itself configure AAP HTTP-client trust. Do not invent an unconsumed AAP CA values key or use Fulfillment gRPC trust as proof of AAP HTTP trust.
+The string `"false"` is deliberate for the 0.4.0-rc.5 template. The shipped default is `"true"`; Bundle readiness does not by itself configure AAP HTTP-client trust. Do not invent an unconsumed AAP CA values key or use Fulfillment gRPC trust as proof of AAP HTTP trust.
 
 **AAP input gate** — exact approved ZIP, Secret ownership/label, pinned operator/API, Git source and rendered explicit HTTPS/verification settings.
 
@@ -650,9 +652,9 @@ Until these gaps are resolved, treat AAP communication as insecure.
 Deployers in security-sensitive or disconnected environments should
 account for this limitation when evaluating their trust boundaries.
 
-## 5. Optional VMaaS Operands
+## 5. VMaaS Operands
 
-Skip all new provider installation when the approved existing provider is selected. MetalLB installation is VMaaS-only; the LoadBalancer gate below also rechecks the prerequisite-selected `existing` provider for Core. Use the product procedures for standard setup, not a second OSAC-specific installation recipe.
+Skip new storage or LoadBalancer provider installation when an approved existing provider is selected for that role. The LoadBalancer gate applies to the selected existing provider or to MetalLB. Use the product procedures for standard setup, not a second OSAC-specific installation recipe.
 
 ### LVMS
 
@@ -703,7 +705,7 @@ spec:
 
 | `$LOADBALANCER_PROVIDER` | Required branch before the gate |
 | --- | --- |
-| `existing` | Requires `with_metallb=false`; adopt the approved existing provider and create no MetalLB resources. Recheck allocation and client traffic for both Core and Core + VMaaS. |
+| `existing` | Requires `with_metallb=false`; adopt the approved existing provider and create no MetalLB resources. Recheck allocation and client traffic. |
 | `metallb` | Requires `with_metallb=true` and VMaaS enabled; first verify the selected MetalLB operator and owner-approved operands, then test allocation and client traffic. |
 | `none` | No provider is declared. Do not install MetalLB automatically or report `loadbalancer: pass`. Stop the dependent preparation/installation until the service and network owners resolve the selected profile's LoadBalancer requirement and record an explicitly supported selection and acceptance contract. |
 
@@ -793,7 +795,7 @@ These are manual responsibilities, not Jobs to install from the reference charts
 
 Classify each inventory entry as `guide-created`, `adopted` or `temporary`. Record the exact UID for each Kubernetes object entry; for direct administrator actions, use the existing run identity or protected owner-evidence reference instead. Record any missing or failed active responsibility and stop its dependent work, including Phase 2 when that responsibility is a prerequisite; do not treat the ledger as an all-or-nothing completion certificate. Do not fabricate Job identities or UIDs for direct administrator actions.
 
-**End-of-preparation review** — review the selected-resource observations, owned-workload rollouts, original Manual-plan identities, trust/source observations, latest values/render/image/Secret reviews and responsibility entries separately. Recheck the live object needed by the next dependent operation; these checks do not establish a common snapshot or one combined final result. Require the recorded security-owner acknowledged exception for the pinned AAP CSV and its verified CSV-to-image mapping, and, for in-cluster Kafka, the recorded AMQ resolved-CSV/v1 compatibility decision plus all three served-v1 API checks. Missing or no-longer-applicable evidence stops the dependent operation, including for adopted installations.
+**End-of-preparation review** — review the selected-resource observations, owned-workload rollouts, original Manual-plan identities, trust/source observations, latest values/render/image/Secret reviews and responsibility entries separately. Recheck the live object needed by the next dependent operation; these checks do not establish a common snapshot or one combined final result. Require the recorded security-owner acknowledged exception for the pinned AAP CSV and its verified CSV-to-image mapping, and the recorded AMQ resolved-CSV/v1 compatibility decision and applicable served-v1 API checks for both Fulfillment modes. Recheck the metering User and Topic Operator path in all profiles and the additional local-broker APIs where selected. Missing or no-longer-applicable evidence stops the dependent operation, including for adopted installations.
 
 Do not infer readiness from file existence, namespace-wide counts or old replicas alone, and do not issue a whole-stage `final: pass`.
 
@@ -803,7 +805,7 @@ Record failed reads, missing inputs, unresolved placeholders and failed active c
 
 ### Worked flow and failure recovery
 
-A Core site selects external Kafka and existing storage. The administrator verifies entry/catalog, installs or adopts cert-manager and pinned Manual AAP, then verifies standalone trust-manager. AMQ, CNV, LVMS and MetalLB installation are skipped for this selection, not marked successful.
+A Core + VMaaS site selects external Fulfillment Kafka and existing storage and LoadBalancer providers. The administrator verifies entry/catalog, installs or adopts cert-manager and pinned Manual AAP, then verifies standalone trust-manager. The administrator installs or adopts the approved AMQ provider for metering and completes its checkpoint. They complete the OpenShift Virtualization checks and verify the existing providers. This selection skips LVMS, MetalLB and the local Fulfillment broker branch.
 
 If Bundle creation is rejected because trust-manager has no webhook endpoints, the administrator stops before credential consumers. In the private review context, they check the serving Certificate, Deployment rollout, endpoint addresses and injected CA using the gates above. The owner repairs only that failed dependency, rechecks it, then reapplies only the reviewed Bundle. They do not delete the CA, disable admission or replay credential creation.
 

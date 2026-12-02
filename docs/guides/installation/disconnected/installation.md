@@ -43,11 +43,11 @@
   - [12. Glossary](#12-glossary)
 
 > [!IMPORTANT]
-> This is the final document in the disconnected installation sequence for OSAC **0.4.0**: [prereqs.md](prereqs.md) → [aap-git-source.md](aap-git-source.md) → [operators.md](operators.md) → **installation.md**. Complete all three preparation guides before continuing.
+> This is the final document in the disconnected installation sequence for OSAC **0.4.0-rc.5**: [prereqs.md](prereqs.md) → [aap-git-source.md](aap-git-source.md) → [operators.md](operators.md) → **installation.md**. Complete all three preparation guides before continuing.
 
 ## 1. OSAC installation architecture
 
-This guide installs the **0.4.0** `osac` Helm release on a cluster prepared through [prerequisites](prereqs.md), [AAP Git source preparation](aap-git-source.md) and [Operator and infrastructure installation](operators.md). It does not install prerequisite Helm releases.
+This guide installs the **0.4.0-rc.5** `osac` Helm release for Core + VMaaS on a cluster prepared through [prerequisites](prereqs.md), [AAP Git source preparation](aap-git-source.md) and [Operator and infrastructure installation](operators.md). It does not install prerequisite Helm releases.
 
 ### 1.1 What is released
 
@@ -59,9 +59,9 @@ Complete the three preparation guides above for the same cluster, namespace and 
 
 - Required Operators, trust distribution, selected operands and external services are ready as described in [operators.md](operators.md); do not reinstall them here.
 
-- After that provider setup and before Section 4, complete the [mandatory metering provider checkpoint](prereqs.md#41-mandatory-metering-provider-checkpoint) for both Core and Core + VMaaS, including external Fulfillment Kafka. AMQ Streams is the accepted production provider; resolve the site's actual provider/API/watch-scope/RBAC/client contract and observe its exact User and Topic Operator containers with the bounded reads there. Missing or unresolved capability blocks Helm; do not infer a skip from `kafka.enabled=false`, a CSV alone or prepared values.
+- After that provider setup and before Section 4, complete the [mandatory metering provider checkpoint](prereqs.md#41-mandatory-metering-provider-checkpoint), including when Fulfillment uses external Kafka. AMQ Streams is the accepted production provider; resolve the site's actual provider/API/watch-scope/RBAC/client contract and observe its exact User and Topic Operator containers with the bounded reads there. Missing or unresolved capability blocks Helm; do not infer a skip from `kafka.enabled=false`, a CSV alone or prepared values.
 
-- Keep the approved `OSAC_NAMESPACE`, `OSAC_CHART_DIR` and `VALUES_FILE` available in the installation shell. `OSAC_CHART_DIR` is the exact downloaded/extracted **0.4.0** chart path; `VALUES_FILE` is the complete prepared values file.
+- Keep the approved `OSAC_NAMESPACE`, `OSAC_CHART_DIR` and `VALUES_FILE` available in the installation shell. `OSAC_CHART_DIR` is the exact downloaded/extracted **0.4.0-rc.5** chart path; `VALUES_FILE` is the complete prepared values file.
 
 - Mirror policies, pull credentials, required CLI images, EE and internal Git source are already prepared. Keep the selected service scope and credential/trust references unchanged; return missing preparation to its owning guide.
 
@@ -69,7 +69,7 @@ Complete the three preparation guides above for the same cluster, namespace and 
 
 | Item | Source for this installation |
 | --- | --- |
-| OSAC chart | Prepared **0.4.0** chart at `$OSAC_CHART_DIR` |
+| OSAC chart | Prepared **0.4.0-rc.5** chart at `$OSAC_CHART_DIR` |
 | Component images | Release identities and mirror coverage established in [prereqs.md](prereqs.md), not the connected guide's example version table |
 | AAP Git and EE | Internal source/full commit and effective EE from [aap-git-source.md](aap-git-source.md) and the prepared values |
 
@@ -90,6 +90,10 @@ export NS="$OSAC_NAMESPACE"
 Use the complete prepared `$VALUES_FILE`, including the service selections in [Section 6](#6-installation-workflows-by-service) and the disconnected values in [Section 5](#5-helm-chart-configuration-parameters). To inspect defaults, use `helm show values "$OSAC_CHART_DIR"`; do not redirect over the approved values file or retrieve the chart from a public registry here.
 
 ### 4.3 Installing OSAC
+
+Use the same protected `$VALUES_FILE` that passed the [prerequisite lint and
+render](prereqs.md#5-prepare-the-release-chart-and-values), including its OSAC
+network provisioning settings.
 
 For a new `osac` release, run one installation against the prepared namespace and
 local chart. Save Helm's JSON release record for Section 7; it includes the
@@ -115,7 +119,7 @@ Do not run competing installations for this target. If Helm fails, stop and use 
 
 ## 5. Helm chart configuration parameters
 
-Use the **0.4.0** umbrella and subchart defaults/schemas for the parameter reference; the [connected parameter tables](../customer-install-guide.md#5-helm-chart-configuration-parameters) explain common settings. Merge the following inputs into the complete values, preserving other keys. The CLI overrides do not replace `aap.bootstrap.image` or the EE.
+Use the **0.4.0-rc.5** umbrella and subchart defaults/schemas for the parameter reference; the [connected parameter tables](../customer-install-guide.md#5-helm-chart-configuration-parameters) explain common settings. Merge the following inputs into the complete values, preserving other keys. The CLI overrides do not replace `aap.bootstrap.image` or the EE.
 
 | Parameter | Disconnected requirement |
 | --- | --- |
@@ -134,7 +138,7 @@ Use only the service selected during preparation; retain the limits in [Section 
 
 ### 6.1 Installing OSAC for VMaaS
 
-Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-vmaas) with the prepared storage/LoadBalancer providers, network settings, mirrored disk images, internal AAP Git source and EE. Keep the required compute templates and storage-tier registration; do not enable an unselected provider. A complete Core + VMaaS sample for this chart version is [`osac-0.4.0-core-vmaas-values.yaml`](osac-0.4.0-core-vmaas-values.yaml); replace site values, credentials and mirror references before use.
+Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-vmaas) with the prepared storage/LoadBalancer providers, network settings, mirrored disk images, internal AAP Git source and EE. Keep the required compute templates and storage-tier registration; do not enable an unselected provider. Use [`osac-0.4.0-rc.5-core-vmaas-values.yaml`](osac-0.4.0-rc.5-core-vmaas-values.yaml) only as a starting point for the protected site-local `$VALUES_FILE`. Apply the [provisioning-off settings](prereqs.md#5-prepare-the-release-chart-and-values) and replace the remaining site values, credential references and mirror references before linting and rendering.
 
 **Execution order:** select the prepared Core + VMaaS values → install once through Section 4 → pass the platform checks in Section 7 steps 1–9 → prepare the selected mirror-backed DiskImage and resolved CDI consumer contract in Sections 6.1.1–6.1.2 → complete the one VMaaS acceptance procedure in Section 7.1 → record the selected-service result in Section 7 step 10 → record mandatory metering functional acceptance in step 11 using Section 7.2's approved contract. If that contract uses this service test as its stimulus, arrange its baseline before the test rather than requiring a metering pass first. Do not require all of Section 7 to be complete before the first test VM, and do not treat ready Pods alone as VM acceptance.
 
@@ -236,7 +240,7 @@ This candidate preserves unrelated list entries and binds UID/resourceVersion to
 
 ### 6.2 Installing OSAC for CaaS with the Netris network backend
 
-CaaS provisioning is outside the current disconnected procedure. The [CaaS/Netris workflow](../customer-install-guide.md#62-installing-osac-for-caas-with-the-netris-network-backend) remains a WIP reference for site backend/DNS settings and hosted-cluster release content, not authorization to enable CaaS in the prepared Core/Core + VMaaS profile.
+CaaS provisioning is outside the current disconnected procedure. The [CaaS/Netris workflow](../customer-install-guide.md#62-installing-osac-for-caas-with-the-netris-network-backend) remains a WIP reference for site backend/DNS settings and hosted-cluster release content. Keep CaaS disabled in the prepared Core + VMaaS profile.
 
 ### 6.3 Installing OSAC for BMaaS
 
@@ -260,7 +264,7 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
    ' "$OSAC_INSTALL_RECORD"
    ```
 
-   In 0.4.0, the pre-install validation Job has `hook-succeeded` cleanup: Helm
+   In 0.4.0-rc.5, the pre-install validation Job has `hook-succeeded` cleanup: Helm
    records `last_run.phase: Succeeded` before deleting it. Successful database-init
    and publishing Jobs are also deleted. Later `NotFound` or absence is never
    proof of success; a missing record, missing validation hook or any result other
@@ -271,23 +275,23 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
 
 4. Confirm prepared database, Kafka, secret-store and identity services remain ready. Use the configured issuer's discovery URL, not the connected example's Keycloak hostname or infrastructure namespace.
 
-5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.4.0** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
+5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.4.0-rc.5** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
 
 6. Require the release's Certificates to be `Ready` and database initialization to have succeeded; if it failed, inspect the retained `osac-db-init` Pod/container logs rather than creating its generated certificate Secret yourself.
 
 7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE.
 
-8. Confirm templates needed by the selected service are present. Do not require CaaS templates for a Core-only installation; inspect the retained publishing failure if required templates are missing.
+8. Confirm that the required VMaaS templates are present. Inspect the retained publishing failure if required templates are missing.
 
 9. Check the site Fulfillment API `/healthz`, then authenticate with the prepared matching CLI and CA trust and run `osac get tenants`. If UI is enabled, confirm its site URL redirects to the approved identity provider and returns to the OSAC console after login.
 
-10. For selected VMaaS, complete [Section 7.1](#71-vmaas-acceptance) after platform checks 1–9 and its catalog/CDI preparation. For Core-only scope, record the service checks applicable to that scope; do not create a VM or enable an unselected service. Record pass, failure or unresolved qualification explicitly; an unresolved selected VMaaS check is not a successful VMaaS acceptance result.
+10. Complete [VMaaS acceptance](#71-vmaas-acceptance) after platform checks 1–9 and catalog/CDI preparation. Record pass, failure or unresolved qualification explicitly.
 
-11. For every selected profile, complete [mandatory metering acceptance](#72-mandatory-metering-acceptance) using a release-qualified, owner-approved procedure that positively demonstrates collection/progress and the resulting report for the approved scope. **TBD — Q-0013:** until its commands, correlation, expected outcomes and observation bounds are approved, record unresolved qualification, not a pass, skip or disabled metering. Pod existence/readiness and Kafka connectivity alone do not satisfy this step.
+11. Complete [mandatory metering acceptance](#72-mandatory-metering-acceptance) using a release-qualified, owner-approved procedure that positively demonstrates collection/progress and the resulting report for the approved scope. Until its commands, correlation, expected outcomes and observation bounds are approved, record unresolved qualification, not a pass, skip or disabled metering. Pod existence/readiness and Kafka connectivity alone do not satisfy this step.
 
 ### 7.1 VMaaS acceptance
 
-This selected-service test runs once, after Section 7 platform checks 1–9 and Sections 6.1.1–6.1.2 preparation. It does not rerun Section 4, reinstall operators or create a second acceptance path in the mirroring guide. Core-only runs do not execute this VM workflow. An unresolved release/client/consumer contract is pending qualification, not a VMaaS pass.
+This selected-service test runs once, after Section 7 platform checks 1–9 and Sections 6.1.1–6.1.2 preparation. It does not rerun Section 4, reinstall operators or create a second acceptance path in the mirroring guide. An unresolved release/client/consumer contract is pending qualification, not a VMaaS pass.
 
 #### 7.1.1 Approve and identify the fresh request
 
@@ -406,14 +410,16 @@ Verify the intended test request's retirement and expected owned-resource cleanu
 - `KafkaTopic` CRs reconciled (`osac.metering.inference` and its dead-letter topic): the same `Ready=True` condition check per topic.
 - Metering workloads not crash-looping: `oc --request-timeout=30s get deploy,pods -n "$NS"` and review restarts/status for the metering Deployments.
 
+For every profile, including external Fulfillment Kafka, ask the Fulfillment and metering owners to verify the actual path from the Fulfillment publisher to metering’s configured consumer. The Phase 2 observation must correlate a real, authorized Fulfillment tenant event with metering progress or output for that same tenant; a ready but unrelated broker is not evidence.
+
 These observations establish only that the Strimzi operators reconcile the metering resources and the workloads run; they are not functional acceptance and not a passing result. A failed or unready observation blocks the acceptance work below — do not proceed on an unreconciled `KafkaUser`/`KafkaTopic` or a crash-looping metering Pod.
 
-> **TBD — Q-0013: production metering acceptance.** Metering is mandatory, but the release-qualified functional commands, observable/reporting contract, observation window and selected monitoring/alert criteria remain for the metering/service, Kafka, operations and QE owners to approve. This section is a non-executable acceptance shape, not an approved test or a default passing result. Until those choices and their evidence are supplied, record metering as **unresolved qualification**, not passed, skipped or disabled.
+> For production deployments using user-workload monitoring, enable `metering.serviceMonitor.enabled` and `metering.prometheusRule.enabled` after owner review. This does not qualify functional collection, alert delivery or reporting. The release-qualified stimulus, commands, observation window and thresholds remain for the service, Kafka, operations and QE owners to approve. Until evidence is supplied, record metering as **unresolved qualification**, not passed, skipped or disabled.
 
-After the Phase 2 platform is available, use only the approved contract to show both collection/progress and the resulting report for the intended deployment/tenant/test scope. Prepare its baseline and observation context before its approved stimulus. If Q-0013 chooses the already-authorized service test from step 10 as that stimulus, capture the needed baseline first and review the metering result in step 11 afterward; do not require a metering pass before the first VM. Core-only acceptance must not create a VM or enable an unselected service merely to produce a billing event.
+After the Phase 2 platform is available, use only the approved contract to show both collection/progress and the resulting report for the intended deployment/tenant/test scope. Prepare its baseline and observation context before its approved stimulus. If the approved acceptance procedure uses the already-authorized service test from step 10 as that stimulus, capture the needed baseline first and review the metering result in step 11 afterward; do not require a metering pass before the first VM.
 
 ```text
-TBD Q-0013 — NON-EXECUTABLE ACCEPTANCE SHAPE; NO DEFAULT PASS
+NON-EXECUTABLE ACCEPTANCE SHAPE — FUNCTIONAL QUALIFICATION REQUIRED
 Owner and release/schema-qualified procedure: <TBD, approved by named service/operations owners>
 Approved deployment/tenant/test scope and correlation method: <TBD; keep site/tenant identities private>
 Baseline and observation start: <TBD approved source and timestamp before the stimulus>
@@ -426,7 +432,7 @@ Private evidence and allowlisted result review: <TBD; do not export raw payloads
 Failure/inconclusive handling and test cleanup owner: <TBD; no blind stimulus replay or unrelated-resource deletion>
 ```
 
-The completed procedure must positively demonstrate the approved signal-to-metering-progress-to-report relationship, within the approved bounds; unrelated advancing counters, a Ready Pod, Kafka reachability or absence of an error is not that proof. Do not assume one input event maps to one report without the approved aggregation semantics. A denied/failed read, expired observation window or missing correlation is failure or unresolved qualification under that approved procedure, never success by inference. Do not select M360, another adapter, a monitoring stack, an endpoint, a test stimulus or a threshold as an interim answer.
+The completed procedure must positively demonstrate the approved signal-to-metering-progress-to-report relationship, within the approved bounds; unrelated advancing counters, a Ready Pod, Kafka reachability or absence of an error is not that proof. Do not assume one input event maps to one report without the approved aggregation semantics. A denied/failed read, expired observation window or missing correlation is failure or unresolved qualification under that approved procedure, never success by inference. Do not select M360, another adapter, an endpoint, a test stimulus or a threshold as an interim answer.
 
 Keep the metering result separate from the selected-service result. Do not combine the checks into a synthetic atomic installation-wide receipt, pre-create chart-owned outputs, bypass TLS or change the provider to make the test pass.
 
@@ -456,13 +462,15 @@ See the existing [network, DNS and AAP configuration references](../customer-ins
 
 ### 9.1 Supported for production
 
-Use the tagged **0.4.0** release with the external database, identity and secret-store contracts prepared through [operators.md](operators.md). The [connected production section](../customer-install-guide.md#91-supported-for-production) describes the common topology; follow this guide's release-specific resource ownership when examples differ. Mirrored content does not broaden service qualification.
+Use the tagged **0.4.0-rc.5** release with the external database, identity and secret-store contracts prepared through [operators.md](operators.md). The [connected production section](../customer-install-guide.md#91-supported-for-production) describes the common topology; follow this guide's release-specific resource ownership when examples differ. Mirrored content does not broaden service qualification.
 
 ### 9.2 Evaluation only
 
 Bundled database/secret-store deployments, development identity fixtures and development/CI values remain evaluation-only; see the [connected limitations](../customer-install-guide.md#92-evaluation-only). These are not settings to add to this Phase 2 values file.
 
 ### 9.3 Not covered by this guide
+
+**Core-only support is TBD for OSAC 0.4.0-rc.5.** The released chart rejects values with all service tiers disabled.
 
 Prerequisite setup belongs to the three earlier disconnected guides. Detailed external identity setup and multi-hub topologies remain outside this guide; see [the common scope limitations](../customer-install-guide.md#93-not-covered-by-this-guide).
 

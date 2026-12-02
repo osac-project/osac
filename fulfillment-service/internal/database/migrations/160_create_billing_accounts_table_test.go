@@ -23,7 +23,7 @@ import (
 
 var _ = DescribeMigration("Create billing accounts table", func() {
 	It("stores provider observations in data and owns standard creation defaults", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		for _, id := range []string{"new", "é/immutable-id"} {
 			_, err := conn.Exec(ctx, insertBillingAccount, id, billingAccountName(id), billingAccountData(id, nil))
 			Expect(err).ToNot(HaveOccurred())
@@ -65,7 +65,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("enforces provider account uniqueness using status JSON", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		_, err := conn.Exec(ctx, insertBillingAccount, "ba-1", billingAccountName("ba-1"), billingAccountData("ba-1", nil))
 		Expect(err).ToNot(HaveOccurred())
 		rejectStatement(ctx, "23505", "billing_accounts_unique_provider_account", insertBillingAccount,
@@ -73,7 +73,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("allows the same provider_account_reference under a different provider_key", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		_, err := conn.Exec(ctx, insertBillingAccount, "ba-1", billingAccountName("ba-1"), billingAccountData("ba-1", nil))
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, insertBillingAccount, "ba-2", billingAccountName("ba-2"),
@@ -83,7 +83,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("rejects invalid provider observation payloads", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		validStatus := `"state":"BILLING_ACCOUNT_STATE_ACTIVE","state_observation_timestamp":"2026-03-01T01:02:03.000004Z"`
 		rejectTriggerStatement(ctx, "23514", "invalid billing account payload", insertBillingAccount,
 			"unknown-field", billingAccountName("unknown-field"), `{"spec":{},"status":{`+validStatus+`},"extra":true}`)
@@ -102,7 +102,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("rejects invalid provider observation timestamps", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		for _, value := range invalidBillingTimestamps {
 			pgErr := rejectStatement(ctx, "23514", "", `insert into billing_accounts (id, name, tenant, creator, data)
 				values ($1, $2, 'system', 'system', jsonb_set($3::jsonb,
@@ -114,7 +114,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("allows repeated external billing account ids and permits absent ids", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		for i, token := range []string{"ext-1", " ext-1 ", "", " \t "} {
 			id := []string{"plain", "padded", "empty", "whitespace"}[i]
 			_, err := conn.Exec(ctx, insertBillingAccount, id, billingAccountName(id), billingAccountData(id, &token))
@@ -130,7 +130,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("rejects native identity changes and established token rotation without poisoning the transaction", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		token := " exact "
 		_, err := conn.Exec(ctx, insertBillingAccount, "immutable", billingAccountName("immutable"),
 			billingAccountData("immutable", &token))
@@ -151,7 +151,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("keys the active companion on deletion, not on observation", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		_, err := conn.Exec(ctx, insertBillingAccount, "ba-1", billingAccountName("ba-1"), billingAccountData("ba-1", nil))
 		Expect(err).ToNot(HaveOccurred())
 		var active bool
@@ -166,7 +166,7 @@ var _ = DescribeMigration("Create billing accounts table", func() {
 	})
 
 	It("publishes billing account writes", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 159)).To(Succeed())
+		Expect(tool.Migrate(ctx, 160)).To(Succeed())
 		var before, after int
 		Expect(conn.QueryRow(ctx, `select count(*) from changes`).Scan(&before)).To(Succeed())
 		_, err := conn.Exec(ctx, insertBillingAccount, "published", billingAccountName("published"),

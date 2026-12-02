@@ -49,7 +49,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	}
 
 	It("stores assignment fields in data and uses standard object columns", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "asg-1", "tenant-a", "ba-1", "")).To(Succeed())
 		var name, tenant, creator, accountID, state, message, effectiveFrom string
@@ -87,7 +87,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects a second active assignment for the same tenant", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "asg-1", "tenant-a", "ba-1", "")).To(Succeed())
 		rejectStatement(ctx, "23505", "tenant_billing_assignments_unique_active_tenant",
@@ -95,7 +95,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects a second active assignment for the same billing account", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "asg-1", "tenant-a", "ba-1", "")).To(Succeed())
 		rejectStatement(ctx, "23505", "tenant_billing_assignments_unique_active_account",
@@ -103,7 +103,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("keeps closed assignment history when a new active interval is inserted", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "asg-1", "tenant-a", "ba-1", "2026-04-01T00:00:00Z")).To(Succeed())
 		Expect(insert(ctx, "asg-2", "tenant-a", "ba-1", "")).To(Succeed())
@@ -115,7 +115,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects an empty name", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		rejectStatement(ctx, "23514", "", `insert into tenant_billing_assignments
 			(id, name, tenant, data) values ('asg-1', '', 'tenant-a', $1::jsonb)`,
@@ -123,7 +123,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects a billing account reference that does not exist", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		_, err := conn.Exec(ctx, insertBillingAssignment, "asg-1", "tenant-a",
 			billingAssignmentData("tenant-a", "no-such-account", ""))
@@ -134,14 +134,14 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects deleting an account referenced by closed assignment history", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "asg-1", "tenant-a", "ba-1", "2026-04-01T00:00:00Z")).To(Succeed())
 		rejectStatement(ctx, "Z0003", "", `delete from billing_accounts where id = 'ba-1'`)
 	})
 
 	It("keeps interval history for a tenant that no longer exists", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		createTenant(ctx, "tenant-gone")
 		rejectStatement(ctx, "Z0002", "", insertBillingAssignment, "missing", "missing-tenant",
@@ -175,7 +175,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("indexes JSON interval fields and enforces current-interval uniqueness", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		var indexes int
 		Expect(conn.QueryRow(ctx, `select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid
 			where i.indisvalid and c.relname in ('tenant_billing_assignments_unique_active_tenant',
@@ -200,7 +200,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("enforces canonical tenant ownership, valid intervals and immutable history", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "current", "tenant-a", "ba-1", "")).To(Succeed())
 		Expect(insert(ctx, "closed", "tenant-a", "ba-2", "2026-04-01T00:00:00Z")).To(Succeed())
@@ -225,7 +225,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("rejects deletion and invalid JSON interval or tenant values", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "current", "tenant-a", "ba-1", "")).To(Succeed())
 		rejectStatement(ctx, "23514", "", `delete from tenant_billing_assignments where id = 'current'`)
@@ -236,7 +236,7 @@ var _ = DescribeMigration("Create tenant billing assignments table", func() {
 	})
 
 	It("keys the active companion on deletion and publishes changes", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 160)).To(Succeed())
+		Expect(tool.Migrate(ctx, 161)).To(Succeed())
 		seed(ctx)
 		Expect(insert(ctx, "closed", "tenant-a", "ba-1", "2026-04-01T00:00:00Z")).To(Succeed())
 		Expect(insert(ctx, "open", "tenant-b", "ba-2", "")).To(Succeed())

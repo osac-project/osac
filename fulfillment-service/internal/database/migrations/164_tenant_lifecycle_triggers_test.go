@@ -39,7 +39,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 				    'TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED',
 				    'effective_from_timestamp','2026-01-01T00:00:00Z')));`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tool.Migrate(ctx, 163)).To(Succeed())
+		Expect(tool.Migrate(ctx, 164)).To(Succeed())
 
 		tx, err := conn.Begin(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -101,7 +101,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 				    'TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED',
 				    'effective_from_timestamp','2026-01-01T00:00:00Z')));`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tool.Migrate(ctx, 163)).To(Succeed())
+		Expect(tool.Migrate(ctx, 164)).To(Succeed())
 
 		_, err = conn.Exec(ctx, `delete from projects where tenant = 'direct-delete';
 			delete from tenants where id = 'direct-delete'`)
@@ -161,7 +161,7 @@ var _ = DescribeMigration("Tenant lifecycle triggers", func() {
 			-- Seed the pre-upgrade state: an interval open while its tenant is already deletion-marked.
 			update tenants set deletion_timestamp = '2026-01-02Z' where id in ('predeleted', 'empty-deleted');`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tool.Migrate(ctx, 163)).To(Succeed())
+		Expect(tool.Migrate(ctx, 164)).To(Succeed())
 
 		var deletion, effectiveTo, effectiveToTimestamp *string
 		Expect(conn.QueryRow(ctx, `select

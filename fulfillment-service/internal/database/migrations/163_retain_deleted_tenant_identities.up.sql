@@ -22,10 +22,10 @@ begin
 exception when lock_not_available then
   raise exception using
     errcode = '55P03',
-    message = 'Migration 162 timed out waiting for a SHARE ROW EXCLUSIVE lock. Drain tenant writers of'
+    message = 'Migration 163 timed out waiting for a SHARE ROW EXCLUSIVE lock. Drain tenant writers of'
       ' tenants and archived_tenants before retrying the upgrade.',
     detail = 'Roll back the failed transaction if the migration session is still open. After confirming rollback,'
-      ' reset the dirty migration version to 161 before retrying.';
+      ' reset the dirty migration version to 162 before retrying.';
 end;
 $$;
 

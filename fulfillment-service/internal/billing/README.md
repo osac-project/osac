@@ -92,11 +92,11 @@ this amendment; it used the flat scalar fields and does not parse against this A
 structured output use the nested snake-case field names.
 
 The billing schema is a forward-only set with no down migrations, numbered after main's last migration
-(158). Migration 159 creates `billing_accounts` with the standard envelope, provider-identity and name
-uniqueness indexes, and validation triggers. Migration 160 creates `tenant_billing_assignments` with JSON
+(159). Migration 160 creates `billing_accounts` with the standard envelope, provider-identity and name
+uniqueness indexes, and validation triggers. Migration 161 creates `tenant_billing_assignments` with JSON
 current-interval uniqueness, validation and reference triggers, and history protection. Neither table
-has a foreign key on the tenant, and the account reference is checked by trigger. Migration 161
-releases finalized tenant domains, 162 creates the deleted tenant identity store, and 163 holds the
+has a foreign key on the tenant, and the account reference is checked by trigger. Migration 162
+releases finalized tenant domains, 163 creates the deleted tenant identity store, and 164 holds the
 tenant-lifecycle triggers. Coordinate service/database cutover: old binaries require the old schema,
 and binaries expecting these tables require the new one. Stable correlation-related reason codes and
 provider-native `externalId` remain unchanged. This does not add an assignment-to-metering bridge.
@@ -211,12 +211,12 @@ flags. Its capability display describes provider information, not permission for
 
 ## Deleted tenant identity store
 
-Migration 162 creates `deleted_tenant_identities`, a credential-free store keyed by tenant name. It
+Migration 163 creates `deleted_tenant_identities`, a credential-free store keyed by tenant name. It
 reserves a deleted tenant name and records who deleted it. Its columns are `tenant_name` (primary
 key), `tenant_created_at`, `deletion_timestamp`, `deleted_by` (nullable), `finalized_at` (nullable)
 and `billing_retained`.
 
-Triggers in migration 163 on `tenants` write the store:
+Triggers in migration 164 on `tenants` write the store:
 
 - `validate_tenant_insert` (before insert) rejects a new tenant whose name is retained, with SQLSTATE
   `Z0002` and the message "tenant identity is retained after deletion".
@@ -236,7 +236,7 @@ duplicate-name rule applies.
 Delete sets `osac.tenant_deletion_actor` from the authenticated subject. The stored `deleted_by`
 keeps the first deleter, and a direct database delete records none.
 
-Migration 162 backfills from archived tenants and from tenants already marked deleted. It stops on
+Migration 163 backfills from archived tenants and from tenants already marked deleted. It stops on
 invalid chronology or ambiguous incarnations (SQLSTATE `23514`), and on a lock timeout (`55P03`) it
 asks the operator to drain tenant writers before retrying.
 

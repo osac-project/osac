@@ -41,7 +41,7 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 	BeforeEach(func(ctx context.Context) {
 		var version int
 		Expect(conn.QueryRow(ctx, `select version from schema_migrations`).Scan(&version)).To(Succeed())
-		Expect(version).To(Equal(161))
+		Expect(version).To(Equal(162))
 		_, err := conn.Exec(ctx, `
 			insert into tenants (id, name, tenant, creation_timestamp, deletion_timestamp, finalizers, data) values
 			 ('pending', 'pending', 'pending', '2026-01-01Z', 'epoch', '{cleanup}', '{}'),
@@ -102,7 +102,7 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 	}
 	It("backfills recorded archives and pending live deletions without changing history or raw tokens", func(ctx context.Context) {
 		before := snapshot(ctx)
-		Expect(tool.Migrate(ctx, 162)).To(Succeed())
+		Expect(tool.Migrate(ctx, 163)).To(Succeed())
 		Expect(snapshot(ctx)).To(Equal(before))
 		Expect(foreignKeys(ctx)).To(BeZero(), "retained history never carries a live tenant foreign key")
 		var result string
@@ -146,7 +146,7 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 		Expect(finalized).To(BeNil(), "empty finalizers do not prove physical removal")
 	})
 	It("allows closing retained history after physical removal and protects referenced billing accounts", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 162)).To(Succeed())
+		Expect(tool.Migrate(ctx, 163)).To(Succeed())
 		_, err := conn.Exec(ctx, `delete from projects where tenant = 'pending';
 		 delete from tenants where name = 'pending';
 		 update tenant_billing_assignments set data = jsonb_set(data, '{status,effective_to_timestamp}',
@@ -193,7 +193,7 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 		_, err = reader.Exec(ctx, `lock table tenants in row exclusive mode`)
 		Expect(err).NotTo(HaveOccurred())
 
-		err = boundedTool.Migrate(ctx, 162)
+		err = boundedTool.Migrate(ctx, 163)
 		var migrationErr migratedb.Error
 		Expect(errors.As(err, &migrationErr)).To(BeTrue(), "expected a PostgreSQL migration error, got %v", err)
 		var pgErr *pgconn.PgError
@@ -201,13 +201,13 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 		Expect(pgErr.Code).To(Equal("55P03"))
 		Expect(pgErr.Message).To(ContainSubstring("Drain tenant writers"))
 		Expect(pgErr.Detail).To(ContainSubstring("After confirming rollback"))
-		Expect(pgErr.Detail).To(ContainSubstring("reset the dirty migration version to 161 before retrying."))
+		Expect(pgErr.Detail).To(ContainSubstring("reset the dirty migration version to 162 before retrying."))
 		Expect(reader.Rollback(ctx)).To(Succeed())
 
 		var version int
 		var dirty, absent bool
 		Expect(conn.QueryRow(ctx, `select version, dirty from schema_migrations`).Scan(&version, &dirty)).To(Succeed())
-		Expect(version).To(Equal(162))
+		Expect(version).To(Equal(163))
 		Expect(dirty).To(BeTrue())
 		Expect(conn.QueryRow(ctx, `select to_regclass('deleted_tenant_identities') is null`).Scan(&absent)).To(Succeed())
 		Expect(absent).To(BeTrue())
@@ -219,7 +219,7 @@ var _ = DescribeMigration("Retain deleted tenant identities", func() {
 		Expect(err).NotTo(HaveOccurred())
 		before := snapshot(ctx)
 		fks := foreignKeys(ctx)
-		Expect(tool.Migrate(ctx, 162)).NotTo(Succeed())
+		Expect(tool.Migrate(ctx, 163)).NotTo(Succeed())
 		Expect(snapshot(ctx)).To(Equal(before))
 		Expect(foreignKeys(ctx)).To(Equal(fks))
 		var absent bool

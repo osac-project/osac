@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -174,11 +175,12 @@ var _ = Describe("CSIInstallReconciler", func() {
 		DeferCleanup(func() {
 			current := &osacv1alpha1.ClusterOrder{}
 			if err := k8sClient.Get(ctx, request.NamespacedName, current); err != nil {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "unexpected error reading the ClusterOrder: %v", err)
 				return
 			}
 			current.Finalizers = nil
-			_ = k8sClient.Update(ctx, current)
-			_ = k8sClient.Delete(ctx, current)
+			Expect(client.IgnoreNotFound(k8sClient.Update(ctx, current))).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, current))).To(Succeed())
 		})
 		order.Status.Phase = phase
 		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
@@ -307,7 +309,7 @@ var _ = Describe("CSIInstallReconciler", func() {
 		createOrder(osacv1alpha1.ClusterOrderPhaseReady)
 		aapClient.templateErr = errors.New("template osac-install-cluster-csi not found")
 
-		_, _ = reconciler.Reconcile(ctx, request)
+		reconcile()
 
 		Expect(aapClient.launchCount()).To(BeZero())
 		condition := findCSIDriverCondition(getOrder())
@@ -321,7 +323,7 @@ var _ = Describe("CSIInstallReconciler", func() {
 		createOrder(osacv1alpha1.ClusterOrderPhaseReady)
 		aapClient.templateErr = errors.New("template osac-install-cluster-csi not found")
 
-		_, _ = reconciler.Reconcile(ctx, request)
+		reconcile()
 		Expect(aapClient.templateLookups).To(Equal(1))
 		stored := getOrder()
 		Expect(stored.Status.CSIInstallJobs).To(HaveLen(1))
@@ -343,7 +345,7 @@ var _ = Describe("CSIInstallReconciler", func() {
 		stored = getOrder()
 		stored.Status.CSIInstallJobs[0].Timestamp = metav1.NewTime(time.Now().Add(-3 * time.Minute))
 		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
-		_, _ = reconciler.Reconcile(ctx, request)
+		reconcile()
 		Expect(aapClient.templateLookups).To(Equal(2))
 		result, err = reconciler.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
@@ -354,7 +356,7 @@ var _ = Describe("CSIInstallReconciler", func() {
 	It("launches a job once the launch-failure backoff expires", func() {
 		createOrder(osacv1alpha1.ClusterOrderPhaseReady)
 		aapClient.templateErr = errors.New("template osac-install-cluster-csi not found")
-		_, _ = reconciler.Reconcile(ctx, request)
+		reconcile()
 
 		aapClient.templateErr = nil
 		stored := getOrder()
@@ -369,6 +371,38 @@ var _ = Describe("CSIInstallReconciler", func() {
 		Expect(latest).NotTo(BeNil())
 		Expect(latest.JobID).To(Equal("1"))
 		Expect(findCSIDriverCondition(stored).Reason).To(Equal(osacv1alpha1.ClusterOrderReasonCSIDriverInstalling))
+	})
+
+	It("never launches without the kubeconfig when the backoff expires during a reconcile", func() {
+		createOrder(osacv1alpha1.ClusterOrderPhaseReady)
+		aapClient.templateErr = errors.New("template osac-install-cluster-csi not found")
+		_, err := reconciler.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+
+		aapClient.templateErr = nil
+		stored := getOrder()
+		Expect(stored.Status.CSIInstallJobs).To(HaveLen(1))
+		failedAt := time.Now().Add(-provisioning.BackoffBaseDelay - time.Second)
+		stored.Status.CSIInstallJobs[0].Timestamp = metav1.NewTime(failedAt)
+		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
+
+		// The first clock reading is inside the backoff, later ones after it,
+		// as when the backoff expires while the reconcile runs.
+		readings := 0
+		reconciler.now = func() time.Time {
+			readings++
+			if readings == 1 {
+				return failedAt.Add(time.Second)
+			}
+			return time.Now()
+		}
+		reconcile()
+
+		for _, launch := range aapClient.launches {
+			jobVars, ok := launch.ExtraVars["osac_job_vars"].(map[string]any)
+			Expect(ok).To(BeTrue())
+			Expect(jobVars).To(HaveKeyWithValue("admin_kubeconfig", "test-kubeconfig"))
+		}
 	})
 
 	It("does nothing and writes no condition when disabled", func() {
@@ -479,18 +513,23 @@ var _ = Describe("CSIInstallReconciler", func() {
 
 		startCtx, cancel := context.WithCancel(ctx)
 		DeferCleanup(cancel)
-		go func() { _ = localManager.Start(startCtx) }()
+		managerErr := make(chan error, 1)
+		go func() { managerErr <- localManager.Start(startCtx) }()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(managerErr, 10*time.Second).Should(Receive(Not(HaveOccurred())))
+		})
 		Expect(localManager.GetCache().WaitForCacheSync(startCtx)).To(BeTrue())
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: managerNamespace}}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
-		DeferCleanup(func() { _ = k8sClient.Delete(ctx, ns) })
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, ns))).To(Succeed()) })
 
 		order := &osacv1alpha1.ClusterOrder{
 			ObjectMeta: metav1.ObjectMeta{Name: "csi-watched-order", Namespace: managerNamespace},
 			Spec:       osacv1alpha1.ClusterOrderSpec{TemplateID: "test.template"},
 		}
 		Expect(k8sClient.Create(ctx, order)).To(Succeed())
-		DeferCleanup(func() { _ = k8sClient.Delete(ctx, order) })
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, order))).To(Succeed()) })
 		order.Status.Phase = osacv1alpha1.ClusterOrderPhaseReady
 		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
 

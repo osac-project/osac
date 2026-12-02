@@ -67,6 +67,8 @@ type CSIInstallReconciler struct {
 	Enabled            bool
 	Recorder           events.EventRecorder
 	getAdminKubeconfig func(context.Context, *v1alpha1.ClusterOrder) ([]byte, error)
+	// now reads the clock for backoff decisions.
+	now func() time.Time
 }
 
 // NewCSIInstallReconciler creates a reconciler for CSI install jobs.
@@ -92,6 +94,7 @@ func NewCSIInstallReconciler(
 		StatusPollInterval:    pollInterval,
 		MaxJobHistory:         provisioning.DefaultMaxJobHistory,
 		Enabled:               enabled,
+		now:                   time.Now,
 	}
 	reconciler.getAdminKubeconfig = func(ctx context.Context, clusterOrder *v1alpha1.ClusterOrder) ([]byte, error) {
 		return hostedClusterAdminKubeconfig(ctx, reconciler.apiReader, clusterOrder)
@@ -177,8 +180,21 @@ func (r *CSIInstallReconciler) reconcileInstall(ctx context.Context, instance *v
 	originalCondition := findCSIDriverReadyCondition(instance)
 	provState := &provisioning.State{Jobs: &instance.Status.CSIInstallJobs}
 
+	// Decide once whether a launch may happen in this reconcile. While the
+	// latest launch or job failed and its backoff has not expired, wait
+	// without calling AAP, however often other controllers write the
+	// ClusterOrder; the lifecycle reads the clock again and must not launch
+	// without the kubeconfig fetched below.
+	now := r.now()
+	launchDue := csiInstallLaunchDue(instance.Status.CSIInstallJobs, now)
+	if !launchDue && csiInstallFailed(provisioning.FindLatestJobByType(instance.Status.CSIInstallJobs, v1alpha1.JobTypeProvision)) {
+		updateCSIDriverReadyCondition(instance)
+		return r.finishInstall(ctx, key, instance, originalJobs, originalCondition,
+			ctrl.Result{RequeueAfter: csiInstallRetryAfter(instance.Status.CSIInstallJobs, now)})
+	}
+
 	jobCtx := ctx
-	if csiInstallLaunchDue(instance.Status.CSIInstallJobs) {
+	if launchDue {
 		kubeconfig, err := r.getAdminKubeconfig(ctx, instance)
 		if err != nil {
 			log.Error(err, "failed to get the hosted cluster kubeconfig for the CSI install job")
@@ -194,15 +210,6 @@ func (r *CSIInstallReconciler) reconcileInstall(ctx context.Context, instance *v
 			return r.finishInstall(ctx, key, instance, originalJobs, originalCondition, ctrl.Result{RequeueAfter: r.StatusPollInterval})
 		}
 		jobCtx = provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
-	}
-
-	// After a failed launch, wait out its backoff before calling AAP again,
-	// however often other controllers write the ClusterOrder.
-	if isCSIInstallLaunchFailure(provisioning.FindLatestJobByType(instance.Status.CSIInstallJobs, v1alpha1.JobTypeProvision)) &&
-		!csiInstallLaunchDue(instance.Status.CSIInstallJobs) {
-		updateCSIDriverReadyCondition(instance)
-		return r.finishInstall(ctx, key, instance, originalJobs, originalCondition,
-			ctrl.Result{RequeueAfter: csiInstallRetryAfter(instance.Status.CSIInstallJobs)})
 	}
 
 	result, err := provisioning.RunProvisioningLifecycle(
@@ -233,12 +240,12 @@ func (r *CSIInstallReconciler) reconcileInstall(ctx context.Context, instance *v
 		}, r.MaxJobHistory)
 		setCSIDriverReadyCondition(instance, metav1.ConditionFalse, v1alpha1.ClusterOrderReasonCSIDriverInstallFailed, message)
 		return r.finishInstall(ctx, key, instance, originalJobs, originalCondition,
-			ctrl.Result{RequeueAfter: csiInstallRetryAfter(instance.Status.CSIInstallJobs)})
+			ctrl.Result{RequeueAfter: csiInstallRetryAfter(instance.Status.CSIInstallJobs, r.now())})
 	}
 
 	updateCSIDriverReadyCondition(instance)
 	if result.IsZero() {
-		result.RequeueAfter = csiInstallRetryAfter(instance.Status.CSIInstallJobs)
+		result.RequeueAfter = csiInstallRetryAfter(instance.Status.CSIInstallJobs, r.now())
 	}
 	return r.finishInstall(ctx, key, instance, originalJobs, originalCondition, result)
 }
@@ -307,31 +314,31 @@ func csiInstallFailed(job *v1alpha1.JobStatus) bool {
 
 // csiInstallLaunchDue reports whether the next lifecycle step may launch a
 // job: there is none yet, or the latest launch or job failed and its backoff
-// elapsed.
-func csiInstallLaunchDue(jobs []v1alpha1.JobStatus) bool {
+// elapsed at now.
+func csiInstallLaunchDue(jobs []v1alpha1.JobStatus, now time.Time) bool {
 	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
 	if csiInstallFailed(latest) {
-		return csiInstallBackoffRemaining(jobs, latest) <= 0
+		return csiInstallBackoffRemaining(jobs, latest, now) <= 0
 	}
 	return !provisioning.HasJobID(latest)
 }
 
 // csiInstallRetryAfter returns when to retry after a failed launch or job, or
 // zero when the latest did not fail.
-func csiInstallRetryAfter(jobs []v1alpha1.JobStatus) time.Duration {
+func csiInstallRetryAfter(jobs []v1alpha1.JobStatus, now time.Time) time.Duration {
 	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
 	if !csiInstallFailed(latest) {
 		return 0
 	}
-	if remaining := csiInstallBackoffRemaining(jobs, latest); remaining > 0 {
+	if remaining := csiInstallBackoffRemaining(jobs, latest, now); remaining > 0 {
 		return remaining
 	}
 	return time.Second
 }
 
-func csiInstallBackoffRemaining(jobs []v1alpha1.JobStatus, latest *v1alpha1.JobStatus) time.Duration {
+func csiInstallBackoffRemaining(jobs []v1alpha1.JobStatus, latest *v1alpha1.JobStatus, now time.Time) time.Duration {
 	backoff := provisioning.ComputeBackoffFromJobs(jobs, latest.ConfigVersion)
-	return backoff - time.Since(latest.Timestamp.Time)
+	return backoff - now.Sub(latest.Timestamp.Time)
 }
 
 // updateCSIDriverReadyCondition derives CSIDriverReady from the latest install

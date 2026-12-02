@@ -34,6 +34,10 @@ message ModelsListRequest {
   // Maximum number of models to return. When omitted, all models are returned.
   // Set to zero to return no items while still receiving the total count.
   optional int32 limit = 2;
+
+  // CEL filter expression used to select models. If omitted or empty, all
+  // models visible to the caller are returned.
+  optional string filter = 3;
 }
 
 // Page of models matching a list request.
@@ -112,6 +116,19 @@ message ModelsListPlacementClustersResponse {
   repeated ModelPlacementCluster clusters = 1;
 }
 
+// Request to signal a model after an asynchronous operation changes its state.
+message ModelsSignalRequest {
+  option (cleanapi.message).private = true;
+
+  // Model ID to signal.
+  string id = 1;
+}
+
+// Empty response returned after a model is signaled.
+message ModelsSignalResponse {
+  option (cleanapi.message).private = true;
+}
+
 // Manages model catalog entries, their inference placements, and observed
 // deployment status.
 service Models {
@@ -155,5 +172,10 @@ service Models {
   // Lists inference clusters that currently meet model placement requirements.
   rpc ListPlacementClusters(ModelsListPlacementClustersRequest) returns (ModelsListPlacementClustersResponse) {
     option (google.api.http) = {get: "/api/private/v1/models:listPlacementClusters"};
+  }
+
+  // Signals the model after an asynchronous operation changes its state.
+  rpc Signal(ModelsSignalRequest) returns (ModelsSignalResponse) {
+    option (cleanapi.method).private = true;
   }
 }

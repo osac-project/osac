@@ -5,41 +5,49 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 type modelsListWithoutHubServer struct {
-	privatev1.UnimplementedHubsServer
+	privatev1.UnimplementedModelsServer
 }
 
-func (modelsListWithoutHubServer) List(context.Context, *privatev1.HubsListRequest) (*privatev1.HubsListResponse, error) {
-	return privatev1.HubsListResponse_builder{}.Build(), nil
+func (modelsListWithoutHubServer) List(context.Context, *privatev1.ModelsListRequest) (*privatev1.ModelsListResponse, error) {
+	model := privatev1.Model_builder{
+		Id:       "granite-3b",
+		Metadata: privatev1.Metadata_builder{Name: "granite-3b", Tenant: "shared"}.Build(),
+		Spec: privatev1.ModelSpec_builder{
+			SourceUri: "hf://granite-3b", ServingProfile: "default",
+			Placement: privatev1.ModelPlacement_builder{}.Build(),
+		}.Build(),
+		Status: privatev1.ModelStatus_builder{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "StatusUnavailable"}.Build(),
+	}.Build()
+	return privatev1.ModelsListResponse_builder{Size: 1, Total: 1, Items: []*privatev1.Model{model}}.Build(), nil
 }
 
-func TestModelsListReturnsCatalogWithoutRegisteredHub(t *testing.T) {
-	ctx := context.Background()
-	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), nil, slog.New(slog.DiscardHandler))
-	if _, err := backend.create(ctx, "", testBackendModel("granite-3b")); err != nil {
-		t.Fatalf("create model: %v", err)
+func TestModelsListReturnsDatabaseCatalogWithoutRegisteredHub(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	mapper, err := NewGenericMapper[*privatev1.Model, *publicv1.Model]().SetLogger(logger).SetStrict(false).Build()
+	if err != nil {
+		t.Fatalf("create model mapper: %v", err)
 	}
 	server := &ModelsServer{
-		logger:     slog.New(slog.DiscardHandler),
-		hubsServer: modelsListWithoutHubServer{},
-		backend:    backend,
+		logger:    logger,
+		delegate:  modelsListWithoutHubServer{},
+		outMapper: mapper,
 	}
 
-	response, err := server.List(ctx, publicv1.ModelsListRequest_builder{}.Build())
+	response, err := server.List(context.Background(), publicv1.ModelsListRequest_builder{}.Build())
 	if err != nil {
 		t.Fatalf("List returned error without a registered hub: %v", err)
 	}
 	if len(response.GetItems()) != 1 || response.GetItems()[0].GetId() != "granite-3b" {
-		t.Fatalf("List returned items %#v, want Git catalog model", response.GetItems())
+		t.Fatalf("List returned items %#v, want the stored model", response.GetItems())
 	}
-	if response.GetItems()[0].GetStatus().GetReason() != "HubUnavailable" {
-		t.Fatalf("status reason = %q, want HubUnavailable", response.GetItems()[0].GetStatus().GetReason())
+	if response.GetItems()[0].GetStatus().GetReason() != "StatusUnavailable" {
+		t.Fatalf("status reason = %q, want stored status", response.GetItems()[0].GetStatus().GetReason())
 	}
 }
 

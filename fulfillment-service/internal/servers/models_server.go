@@ -23,12 +23,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -39,23 +41,43 @@ var _ publicv1.ModelsServer = (*ModelsServer)(nil)
 
 type ModelsServerBuilder struct {
 	logger            *slog.Logger
+	attributionLogic  auth.AttributionLogic
+	tenancyLogic      auth.TenancyLogic
+	metricsRegisterer prometheus.Registerer
 	hubsServer        privatev1.HubsServer
 	hubClientProvider HubClientProvider
-	backend           modelsBackend
+	delegate          privatev1.ModelsServer
 }
 
 type ModelsServer struct {
 	publicv1.UnimplementedModelsServer
 	logger            *slog.Logger
+	delegate          privatev1.ModelsServer
+	inMapper          *GenericMapper[*publicv1.Model, *privatev1.Model]
+	outMapper         *GenericMapper[*privatev1.Model, *publicv1.Model]
 	hubsServer        privatev1.HubsServer
 	hubClientProvider HubClientProvider
-	backend           modelsBackend
 }
 
 func NewModelsServer() *ModelsServerBuilder { return &ModelsServerBuilder{} }
 
 func (b *ModelsServerBuilder) SetLogger(value *slog.Logger) *ModelsServerBuilder {
 	b.logger = value
+	return b
+}
+
+func (b *ModelsServerBuilder) SetAttributionLogic(value auth.AttributionLogic) *ModelsServerBuilder {
+	b.attributionLogic = value
+	return b
+}
+
+func (b *ModelsServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *ModelsServerBuilder {
+	b.tenancyLogic = value
+	return b
+}
+
+func (b *ModelsServerBuilder) SetMetricsRegisterer(value prometheus.Registerer) *ModelsServerBuilder {
+	b.metricsRegisterer = value
 	return b
 }
 
@@ -69,8 +91,8 @@ func (b *ModelsServerBuilder) SetHubClientProvider(value HubClientProvider) *Mod
 	return b
 }
 
-func (b *ModelsServerBuilder) SetBackend(value modelsBackend) *ModelsServerBuilder {
-	b.backend = value
+func (b *ModelsServerBuilder) SetDelegate(value privatev1.ModelsServer) *ModelsServerBuilder {
+	b.delegate = value
 	return b
 }
 
@@ -78,64 +100,87 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
+	if b.attributionLogic == nil {
+		return nil, errors.New("attribution logic is mandatory")
+	}
+	if b.tenancyLogic == nil {
+		return nil, errors.New("tenancy logic is mandatory")
+	}
 	if b.hubsServer == nil {
 		return nil, errors.New("hubs server is mandatory")
 	}
-	if b.backend == nil {
-		if b.hubClientProvider == nil {
-			return nil, errors.New("hub client provider is mandatory")
-		}
-		writer, err := newModelsGitWriterFromEnv()
+	if b.hubClientProvider == nil {
+		return nil, errors.New("hub client provider is mandatory")
+	}
+	inMapper, err := NewGenericMapper[*publicv1.Model, *privatev1.Model]().
+		SetLogger(b.logger).
+		SetStrict(true).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	outMapper, err := NewGenericMapper[*privatev1.Model, *publicv1.Model]().
+		SetLogger(b.logger).
+		SetStrict(false).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	delegate := b.delegate
+	if delegate == nil {
+		privateServer, err := NewPrivateModelsServer().
+			SetLogger(b.logger).
+			SetAttributionLogic(b.attributionLogic).
+			SetTenancyLogic(b.tenancyLogic).
+			SetMetricsRegisterer(b.metricsRegisterer).
+			SetFilterDesc((*publicv1.Model)(nil).ProtoReflect().Descriptor()).
+			Build()
 		if err != nil {
 			return nil, err
 		}
-		b.backend = newGitModelsBackend(writer, b.hubClientProvider, b.logger)
+		delegate = privateServer
 	}
 	return &ModelsServer{
-		logger: b.logger, hubsServer: b.hubsServer, hubClientProvider: b.hubClientProvider, backend: b.backend,
+		logger: b.logger, delegate: delegate, inMapper: inMapper, outMapper: outMapper,
+		hubsServer: b.hubsServer, hubClientProvider: b.hubClientProvider,
 	}, nil
 }
 
 func (s *ModelsServer) List(ctx context.Context, request *publicv1.ModelsListRequest) (*publicv1.ModelsListResponse, error) {
-	hubID, err := s.aiGridHubID(ctx)
-	if err != nil {
-		s.logger.WarnContext(ctx, "cannot resolve AI Grid Hub for model status; returning Git catalog", "error", err)
-		hubID = ""
-	}
-	var backendResponse backendModelsListResponse
-	backendRequest := backendModelsListRequest{}
+	privateRequest := &privatev1.ModelsListRequest{}
 	if request.HasOffset() {
-		backendRequest.Offset = proto.Int32(request.GetOffset())
+		privateRequest.SetOffset(request.GetOffset())
 	}
 	if request.HasLimit() {
-		backendRequest.Limit = proto.Int32(request.GetLimit())
+		privateRequest.SetLimit(request.GetLimit())
 	}
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/List", backendRequest, &backendResponse); err != nil {
+	privateRequest.SetFilter(request.GetFilter())
+	privateResponse, err := s.delegate.List(withPublicAPIView(ctx), privateRequest)
+	if err != nil {
 		return nil, err
 	}
-	items := make([]*publicv1.Model, 0, len(backendResponse.Items))
-	for i := range backendResponse.Items {
-		items = append(items, backendResponse.Items[i].toOSAC())
-	}
-	size, ok := int32FromInt64(int64(len(items)))
-	if !ok {
-		return nil, status.Error(codes.ResourceExhausted, "model page is too large for an int32 response")
+	items := make([]*publicv1.Model, len(privateResponse.GetItems()))
+	for i, item := range privateResponse.GetItems() {
+		items[i] = &publicv1.Model{}
+		if err := s.outMapper.Copy(ctx, item, items[i]); err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
+		}
 	}
 	return publicv1.ModelsListResponse_builder{
-		Size: size, Total: backendResponse.Total, Items: items,
+		Size: privateResponse.GetSize(), Total: privateResponse.GetTotal(), Items: items,
 	}.Build(), nil
 }
 
 func (s *ModelsServer) Get(ctx context.Context, request *publicv1.ModelsGetRequest) (*publicv1.ModelsGetResponse, error) {
-	hubID, err := s.aiGridHubID(ctx)
+	privateResponse, err := s.delegate.Get(withPublicAPIView(ctx), &privatev1.ModelsGetRequest{Id: request.GetId()})
 	if err != nil {
 		return nil, err
 	}
-	var response backendModelResponse
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Get", map[string]string{"id": request.GetId()}, &response); err != nil {
-		return nil, err
+	object := &publicv1.Model{}
+	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), object); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
-	return publicv1.ModelsGetResponse_builder{Object: response.Object.toOSAC()}.Build(), nil
+	return publicv1.ModelsGetResponse_builder{Object: object}.Build(), nil
 }
 
 func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreateRequest) (*publicv1.ModelsCreateResponse, error) {
@@ -143,21 +188,29 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 	if err := validateOSACModel(object); err != nil {
 		return nil, err
 	}
-	hubID, err := s.aiGridHubID(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if clusters := object.GetSpec().GetPlacement().GetClusters(); len(clusters) > 0 {
+		hubID, err := s.aiGridHubID(ctx)
+		if err != nil {
+			return nil, err
+		}
 		if err := s.validateEligibleClusters(ctx, hubID, clusters); err != nil {
 			return nil, err
 		}
 	}
-	backendRequest := backendModelRequest{Object: backendModelFromOSAC(object)}
-	var response backendModelResponse
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Create", backendRequest, &response); err != nil {
+	privateObject := &privatev1.Model{}
+	if err := s.inMapper.Copy(ctx, object, privateObject); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "failed to map Model request: %v", err)
+	}
+	privateObject.GetMetadata().SetTenant(auth.SharedTenant)
+	privateResponse, err := s.delegate.Create(withPublicAPIView(ctx), &privatev1.ModelsCreateRequest{Object: privateObject})
+	if err != nil {
 		return nil, err
 	}
-	return publicv1.ModelsCreateResponse_builder{Object: response.Object.toOSAC()}.Build(), nil
+	publicObject := &publicv1.Model{}
+	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
+	}
+	return publicv1.ModelsCreateResponse_builder{Object: publicObject}.Build(), nil
 }
 
 func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdateRequest) (*publicv1.ModelsUpdateResponse, error) {
@@ -168,24 +221,23 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err != nil {
 		return nil, err
 	}
-	hubID, err := s.aiGridHubID(ctx)
+	currentResponse, err := s.delegate.Get(withPublicAPIView(ctx), &privatev1.ModelsGetRequest{Id: request.GetObject().GetId()})
 	if err != nil {
 		return nil, err
 	}
-	var currentResponse backendModelResponse
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Get", map[string]string{"id": request.GetObject().GetId()}, &currentResponse); err != nil {
-		return nil, err
+	current := &publicv1.Model{}
+	if err := s.outMapper.Copy(ctx, currentResponse.GetObject(), current); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
-	current := currentResponse.Object
-	if request.GetLock() && request.GetObject().GetMetadata().GetVersion() != current.Metadata.Version {
+	if request.GetLock() && request.GetObject().GetMetadata().GetVersion() != current.GetMetadata().GetVersion() {
 		return nil, status.Error(codes.Aborted, "model has changed; fetch the latest version and retry")
 	}
-	merged := current.toOSAC()
+	merged := proto.Clone(current).(*publicv1.Model)
 	if err := applyModelUpdate(merged, request.GetObject(), paths); err != nil {
 		return nil, err
 	}
 	if containsModelPath(paths, "spec.placement") {
-		oldClusters := current.toOSAC().GetSpec().GetPlacement().GetClusters()
+		oldClusters := current.GetSpec().GetPlacement().GetClusters()
 		newClusters := merged.GetSpec().GetPlacement().GetClusters()
 		var addedClusters []string
 		for _, cluster := range newClusters {
@@ -194,6 +246,10 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 			}
 		}
 		if len(addedClusters) > 0 {
+			hubID, err := s.aiGridHubID(ctx)
+			if err != nil {
+				return nil, err
+			}
 			if err := s.validateEligibleClusters(ctx, hubID, addedClusters); err != nil {
 				return nil, err
 			}
@@ -202,29 +258,26 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 	if err := validateOSACModel(merged); err != nil {
 		return nil, err
 	}
-	backendRequest := backendModelsUpdateRequest{
-		Object:     backendModelForUpdate(merged, current),
-		UpdateMask: strings.Join(mapModelUpdateMask(paths), ","),
-		Lock:       request.GetLock(),
+	privateObject := &privatev1.Model{}
+	if err := s.inMapper.Copy(ctx, merged, privateObject); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "failed to map Model request: %v", err)
 	}
-	var response backendModelResponse
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Update", backendRequest, &response); err != nil {
-		return nil, err
-	}
-	return publicv1.ModelsUpdateResponse_builder{Object: response.Object.toOSAC()}.Build(), nil
-}
-
-func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDeleteRequest) (*publicv1.ModelsDeleteResponse, error) {
-	hubID, err := s.aiGridHubID(ctx)
+	privateResponse, err := s.delegate.Update(withPublicAPIView(ctx), &privatev1.ModelsUpdateRequest{
+		Object: privateObject, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths}, Lock: request.GetLock(),
+	})
 	if err != nil {
 		return nil, err
 	}
-	var current backendModelResponse
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Get", map[string]string{"id": request.GetId()}, &current); err != nil {
-		return nil, err
+	publicObject := &publicv1.Model{}
+	if err := s.outMapper.Copy(ctx, privateResponse.GetObject(), publicObject); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to map Model response: %v", err)
 	}
-	deleteRequest := backendModelsDeleteRequest{ID: request.GetId(), ResourceVersion: current.Object.Metadata.Version}
-	if err := s.backend.call(ctx, hubID, "ai_grid.v1.Models/Delete", deleteRequest, nil); err != nil {
+	return publicv1.ModelsUpdateResponse_builder{Object: publicObject}.Build(), nil
+}
+
+func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDeleteRequest) (*publicv1.ModelsDeleteResponse, error) {
+	_, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.ModelsDeleteRequest{Id: request.GetId()})
+	if err != nil {
 		return nil, err
 	}
 	return publicv1.ModelsDeleteResponse_builder{}.Build(), nil
@@ -378,19 +431,6 @@ func cloneStringMap(in map[string]string) map[string]string {
 }
 
 func containsModelPath(paths []string, expected string) bool { return slices.Contains(paths, expected) }
-
-func mapModelUpdateMask(paths []string) []string {
-	var result []string
-	for _, path := range paths {
-		switch path {
-		case "metadata.labels", "metadata.annotations", "spec.replicas", "spec.scaling", "spec.placement":
-			result = append(result, path)
-		case "spec.compute_resources":
-			result = append(result, "spec.main.requests", "spec.main.limits")
-		}
-	}
-	return result
-}
 
 // backend model DTOs mirror only the backend Connect fields OSAC consumes.
 type backendModelsListRequest struct {

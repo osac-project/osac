@@ -40,6 +40,7 @@ const (
 	Subscriptions_Create_FullMethodName = "/osac.private.v1.Subscriptions/Create"
 	Subscriptions_Update_FullMethodName = "/osac.private.v1.Subscriptions/Update"
 	Subscriptions_Delete_FullMethodName = "/osac.private.v1.Subscriptions/Delete"
+	Subscriptions_Signal_FullMethodName = "/osac.private.v1.Subscriptions/Signal"
 )
 
 // SubscriptionsClient is the client API for Subscriptions service.
@@ -60,6 +61,8 @@ type SubscriptionsClient interface {
 	// asynchronously; API access granted only by this subscription is revoked
 	// within the five-minute target.
 	Delete(ctx context.Context, in *SubscriptionsDeleteRequest, opts ...grpc.CallOption) (*SubscriptionsDeleteResponse, error)
+	// Signals the subscription after an asynchronous operation changes its state.
+	Signal(ctx context.Context, in *SubscriptionsSignalRequest, opts ...grpc.CallOption) (*SubscriptionsSignalResponse, error)
 }
 
 type subscriptionsClient struct {
@@ -120,6 +123,16 @@ func (c *subscriptionsClient) Delete(ctx context.Context, in *SubscriptionsDelet
 	return out, nil
 }
 
+func (c *subscriptionsClient) Signal(ctx context.Context, in *SubscriptionsSignalRequest, opts ...grpc.CallOption) (*SubscriptionsSignalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubscriptionsSignalResponse)
+	err := c.cc.Invoke(ctx, Subscriptions_Signal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SubscriptionsServer is the server API for Subscriptions service.
 // All implementations must embed UnimplementedSubscriptionsServer
 // for forward compatibility.
@@ -138,6 +151,8 @@ type SubscriptionsServer interface {
 	// asynchronously; API access granted only by this subscription is revoked
 	// within the five-minute target.
 	Delete(context.Context, *SubscriptionsDeleteRequest) (*SubscriptionsDeleteResponse, error)
+	// Signals the subscription after an asynchronous operation changes its state.
+	Signal(context.Context, *SubscriptionsSignalRequest) (*SubscriptionsSignalResponse, error)
 	mustEmbedUnimplementedSubscriptionsServer()
 }
 
@@ -162,6 +177,9 @@ func (UnimplementedSubscriptionsServer) Update(context.Context, *SubscriptionsUp
 }
 func (UnimplementedSubscriptionsServer) Delete(context.Context, *SubscriptionsDeleteRequest) (*SubscriptionsDeleteResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Delete not implemented")
+}
+func (UnimplementedSubscriptionsServer) Signal(context.Context, *SubscriptionsSignalRequest) (*SubscriptionsSignalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Signal not implemented")
 }
 func (UnimplementedSubscriptionsServer) mustEmbedUnimplementedSubscriptionsServer() {}
 func (UnimplementedSubscriptionsServer) testEmbeddedByValue()                       {}
@@ -274,6 +292,24 @@ func _Subscriptions_Delete_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Subscriptions_Signal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubscriptionsSignalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SubscriptionsServer).Signal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Subscriptions_Signal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SubscriptionsServer).Signal(ctx, req.(*SubscriptionsSignalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Subscriptions_ServiceDesc is the grpc.ServiceDesc for Subscriptions service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -300,6 +336,10 @@ var Subscriptions_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Delete",
 			Handler:    _Subscriptions_Delete_Handler,
+		},
+		{
+			MethodName: "Signal",
+			Handler:    _Subscriptions_Signal_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

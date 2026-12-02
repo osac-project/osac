@@ -108,6 +108,19 @@ message SubscriptionsDeleteRequest {
 // Empty response returned after the subscription is removed.
 message SubscriptionsDeleteResponse {}
 
+// Request to signal a subscription after an asynchronous operation changes its state.
+message SubscriptionsSignalRequest {
+  option (cleanapi.message).private = true;
+
+  // Subscription ID to signal.
+  string id = 1;
+}
+
+// Empty response returned after a subscription is signaled.
+message SubscriptionsSignalResponse {
+  option (cleanapi.message).private = true;
+}
+
 // Manages MaaS entitlements and their associated managed AuthPolicies.
 service Subscriptions {
   // Lists subscriptions, optionally filtering, ordering, and paging results.
@@ -142,5 +155,10 @@ service Subscriptions {
   // within the five-minute target.
   rpc Delete(SubscriptionsDeleteRequest) returns (SubscriptionsDeleteResponse) {
     option (google.api.http) = {delete: "/api/private/v1/subscriptions/{id}"};
+  }
+
+  // Signals the subscription after an asynchronous operation changes its state.
+  rpc Signal(SubscriptionsSignalRequest) returns (SubscriptionsSignalResponse) {
+    option (cleanapi.method).private = true;
   }
 }

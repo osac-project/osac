@@ -84,7 +84,7 @@ admin_groups := {
   "admins",
 }
 
-# Cloud provider admin roles - users that are allowed to act as administrators.
+# Cloud Provider Admin realm roles grant provider-wide model and subscription access.
 cloud_provider_admin_roles := {
   "cloud-provider-admin",
 }
@@ -206,6 +206,13 @@ is_admin if {
 }
 is_admin if {
   not is_managed_service_account_candidate
+  some role in subject_realm_roles
+  role in cloud_provider_admin_roles
+}
+
+# Check if an account has the Cloud Provider Admin role:
+default is_cloud_provider_admin = false
+is_cloud_provider_admin if {
   some role in subject_realm_roles
   role in cloud_provider_admin_roles
 }

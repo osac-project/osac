@@ -257,6 +257,7 @@ var resourcesExcludedFromDiscovery = map[string]bool{
 	"Document":                true,
 	"BillingAccount":          true,
 	"TenantBillingAssignment": true,
+	"PriceEstimate":           true,
 }
 
 var _ = Describe("Registered billing scaffolds", func() {
@@ -266,7 +267,7 @@ var _ = Describe("Registered billing scaffolds", func() {
 			interceptors = append([]grpc.UnaryServerInterceptor{txInterceptor.UnaryServer}, interceptors...)
 			server := itesting.NewServer(grpc.ChainUnaryInterceptor(interceptors...))
 			DeferCleanup(server.Stop)
-			Expect(registerBillingResourceServers(ctx, server.Registrar(), logger, fake.Provider())).To(Succeed())
+			Expect(registerBillingResourceServers(ctx, server.Registrar(), logger, fake.Provider(), tenancy, nil)).To(Succeed())
 			server.Start()
 			client, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 			Expect(err).ToNot(HaveOccurred())
@@ -335,6 +336,27 @@ var _ = Describe("Registered billing scaffolds", func() {
 			}
 			Expect(fake.Calls()).To(BeEmpty(), persona.username)
 		}
+	})
+
+	It("guards both estimate RPC surfaces when billing is disabled", func(ctx context.Context) {
+		fake := billingfake.New(billingfake.Scenario{})
+		provider := billing.NewProvider("", fake, nil)
+		availability := servers.NewBillingAvailabilityInterceptor(provider, billingAvailabilityMethods()...)
+		server := itesting.NewServer(grpc.ChainUnaryInterceptor(txInterceptor.UnaryServer, availability))
+		DeferCleanup(server.Stop)
+		Expect(registerBillingResourceServers(ctx, server.Registrar(), logger, provider, tenancy, nil)).To(Succeed())
+		server.Start()
+		client, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(client.Close)
+
+		_, privateErr := privatev1.NewPriceEstimatesClient(client).Create(ctx, &privatev1.PriceEstimatesCreateRequest{})
+		Expect(grpcstatus.Code(privateErr)).To(Equal(grpccodes.FailedPrecondition))
+		Expect(grpcstatus.Convert(privateErr).Message()).To(ContainSubstring("billing is not configured"))
+		_, publicErr := publicv1.NewPriceEstimatesClient(client).Create(ctx, &publicv1.PriceEstimatesCreateRequest{})
+		Expect(grpcstatus.Code(publicErr)).To(Equal(grpccodes.FailedPrecondition))
+		Expect(grpcstatus.Convert(publicErr).Message()).To(ContainSubstring("billing is not configured"))
+		Expect(fake.Calls()).To(BeEmpty())
 	})
 })
 
@@ -424,7 +446,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			refs, err := newReferenceValidator(logger, realTenancy, registry)
 			Expect(err).ToNot(HaveOccurred())
 			billingAvailability := servers.NewBillingAvailabilityInterceptor(provider,
-				billingAssignmentMethods()...)
+				billingAvailabilityMethods()...)
 			tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(manager).Build()
 			Expect(err).ToNot(HaveOccurred())
 			panicInterceptor, err := recovery.NewGrpcPanicInterceptor().SetLogger(logger).Build()
@@ -448,7 +470,8 @@ var _ = Describe("Production request transaction boundary", func() {
 				PrivateUsersServer: users, Services: &services.Flags{CaaS: true, VMaaS: true, BMaaS: true, MaaS: true},
 			})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(registerBillingResourceServers(ctx, server.Registrar(), logger, provider)).To(Succeed())
+			Expect(registerBillingResourceServers(ctx, server.Registrar(), logger, provider,
+				realTenancy, registry)).To(Succeed())
 			server.Start()
 			client, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 			Expect(err).ToNot(HaveOccurred())

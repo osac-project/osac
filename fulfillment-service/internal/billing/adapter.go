@@ -96,6 +96,8 @@ type Adapter interface {
 	// ListPriceableAttributes returns every priceable attribute of the service. Names must equal OSAC dimension
 	// names exactly; rate rows reference an attribute by ID.
 	ListPriceableAttributes(ctx context.Context, svc ServiceRef) ([]PriceableAttribute, error)
+	// ListServiceRateCardCurrencies returns the currencies with a current rate card for the service.
+	ListServiceRateCardCurrencies(ctx context.Context, svc ServiceRef) ([]string, error)
 	GetServiceRateCard(ctx context.Context, svc ServiceRef, currency string) (RateCard, error)
 	HealthCheck(ctx context.Context) error
 }

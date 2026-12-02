@@ -1,0 +1,11 @@
+{{- if and (hasKey (.Values.vendorControllers | default dict) "vast/nfs") (not .Values.vendorCSI.tls.caBundle.configMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-vendor-csi-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+{{- end }}

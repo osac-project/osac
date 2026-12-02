@@ -81,6 +81,13 @@ controllers:
 #   vendorControllers:
 #     lvms: none
 vendorControllers: {}
+vendorCSI:
+  tls:
+    caBundle:
+      # Empty creates an OpenShift service CA ConfigMap alongside the operator.
+      configMap: ""
+      # Key in a supplied ConfigMap. OpenShift injection uses service-ca.crt.
+      key: service-ca.crt
 
 configSecret:
   name: "osac-config"

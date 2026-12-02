@@ -233,6 +233,11 @@ operator:
   # for that cluster.
   csiInstall:
     enabled: false
+  vendorCSI:
+    tls:
+      caBundle:
+        configMap: ""
+        key: service-ca.crt
   configSecret:
     name: "osac-config"
     optional: true

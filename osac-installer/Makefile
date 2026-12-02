@@ -1901,6 +1901,7 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \
 		rg -Fq -- '"--vendor-sockets=vast/NFS=/var/lib/kubelet/custom/csi.sock"' <<< "$$nfs_sockets"; \
 		echo 'CSI render checks passed.'
+	uv run --frozen --project .. python scripts/test-vendor-csi-tls-render.py
 
 .PHONY: fulfillment-trust-render-test
 fulfillment-trust-render-test: helm-deps ## Check verified fulfillment transport renders

@@ -10,6 +10,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BACKENDS = ROOT / "osac-csi-driver/charts/csi-backends"
+OPERATOR = ROOT / "osac-operator/charts/operator"
 BLOCK = "vast-csi-controller"
 NFS = "vast-csi-controller-nfs"
 
@@ -85,5 +86,55 @@ def check_vendor() -> None:
     assert next(v["secret"]["secretName"] for v in volumes if v["name"] == "csi-serving-cert") == "external-csi-cert"
 
 
+def check_operator() -> None:
+    route = "vendorControllers.vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051"
+    block_route = "vendorControllers.vast=vast-csi-controller.osac-csi-backends.svc:50051"
+    deployment_name = "osac-vendor-test-osac-operator"
+    ca_name = deployment_name + "-vendor-csi-ca"
+    ca_annotation = "service.beta.openshift.io/inject-cabundle"
+    volume_name = "vendor-csi-ca"
+
+    def pod_spec(manifests: list[dict]) -> dict:
+        return resource(manifests, "Deployment", deployment_name)["spec"]["template"]["spec"]
+
+    block_only = render(OPERATOR, block_route)
+    assert not any(r["metadata"]["name"] == ca_name for r in block_only)
+    assert not any(v["name"] == volume_name for v in pod_spec(block_only)["volumes"])
+
+    default = render(OPERATOR, route, block_route)
+    ca = resource(default, "ConfigMap", ca_name)
+    assert ca["metadata"]["namespace"] == "osac-test"
+    assert ca["metadata"]["annotations"][ca_annotation] == "true"
+    pod = pod_spec(default)
+    manager = next(c for c in pod["containers"] if c["name"] == "manager")
+    assert {
+        "name": "OSAC_VENDOR_CSI_CA_FILE",
+        "value": "/etc/vendor-csi-ca/ca.crt",
+    } in manager["env"]
+    mount = next(m for m in manager["volumeMounts"] if m["name"] == volume_name)
+    assert mount == {"name": volume_name, "mountPath": "/etc/vendor-csi-ca", "readOnly": True}
+    config_map = next(v["configMap"] for v in pod["volumes"] if v["name"] == volume_name)
+    assert config_map == {
+        "name": ca_name,
+        "optional": True,
+        "items": [{"key": "service-ca.crt", "path": "ca.crt"}],
+    }
+
+    supplied = render(
+        OPERATOR,
+        route,
+        "vendorCSI.tls.caBundle.configMap=external-vendor-ca",
+        "vendorCSI.tls.caBundle.key=bundle.pem",
+    )
+    assert not any(r["metadata"]["name"] == ca_name for r in supplied)
+    config_map = next(v["configMap"] for v in pod_spec(supplied)["volumes"] if v["name"] == volume_name)
+    assert config_map == {
+        "name": "external-vendor-ca",
+        "optional": True,
+        "items": [{"key": "bundle.pem", "path": "ca.crt"}],
+    }
+
+
 if __name__ == "__main__":
     check_vendor()
+    check_operator()

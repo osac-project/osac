@@ -749,11 +749,6 @@
       ]
     },
     {
-      "username": "service-account-osac-tenant-project-provisioner",
-      "enabled": true,
-      "serviceAccountClientId": "osac-tenant-project-provisioner"
-    },
-    {
       "id": "b6c7d8e9-f0a1-2345-6789-abcdef012345",
       "username": "service-account-osac-controller",
       "enabled": true,
@@ -1152,31 +1147,6 @@
         "organization",
         "roles",
         "osac-api"
-      ],
-      "optionalClientScopes": []
-    },
-    {
-      "clientId": "osac-tenant-project-provisioner",
-      "name": "OSAC tenant project provisioner",
-      "enabled": true,
-      "protocol": "openid-connect",
-      "clientAuthenticatorType": "client-secret",
-      "secret": "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__",
-      "publicClient": false,
-      "standardFlowEnabled": false,
-      "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": true,
-      "fullScopeAllowed": false,
-      "attributes": {
-        "standard.token.exchange.enabled": "false",
-        "oauth2.device.authorization.grant.enabled": "false"
-      },
-      "defaultClientScopes": [
-        "basic",
-        "profile",
-        "osac-api",
-        "service_account"
       ],
       "optionalClientScopes": []
     },

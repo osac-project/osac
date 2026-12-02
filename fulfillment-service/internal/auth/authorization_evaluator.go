@@ -28,10 +28,9 @@ var authzPolicy string
 // EvaluatorBuilder contains the data and logic needed to build an evaluator that checks authorization
 // using an embedded Rego policy evaluated with the OPA library. Don't create instances of this type directly, use the
 type EvaluatorBuilder struct {
-	emergencyServiceAccounts       []string
-	serviceAccountResolver         ManagedServiceAccountResolver
-	aapSecretReaderIssuer          string
-	systemProjectProvisionerIssuer string
+	emergencyServiceAccounts []string
+	serviceAccountResolver   ManagedServiceAccountResolver
+	aapSecretReaderIssuer    string
 }
 
 // ManagedServiceAccountResolver loads current Fulfillment authorization state
@@ -44,13 +43,12 @@ type ManagedServiceAccountResolver func(
 
 // AuthzDecision contains the result of an authorization evaluation.
 type AuthzDecision struct {
-	Allowed                  bool
-	Reason                   string
-	SubjectUser              string   // The user extracted from OPA policy output (subject_user)
-	SubjectTenant            string   // The home tenant extracted from OPA policy output (subject_tenant)
-	SubjectTenants           []string // The tenants extracted from OPA policy output (subject_tenant_result)
-	ManagedServiceAccount    bool
-	SystemProjectProvisioner bool
+	Allowed               bool
+	Reason                string
+	SubjectUser           string   // The user extracted from OPA policy output (subject_user)
+	SubjectTenant         string   // The home tenant extracted from OPA policy output (subject_tenant)
+	SubjectTenants        []string // The tenants extracted from OPA policy output (subject_tenant_result)
+	ManagedServiceAccount bool
 }
 
 // AuthContext holds the complete identity claims extracted from a JWT token.
@@ -181,21 +179,6 @@ func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuil
 	return b
 }
 
-// SetSystemProjectProvisionerIssuer configures the issuer for the reserved Project create grant.
-func (b *EvaluatorBuilder) SetSystemProjectProvisionerIssuer(value string) *EvaluatorBuilder {
-	b.systemProjectProvisionerIssuer = value
-	return b
-}
-
-// ResolveSystemProjectProvisionerIssuer requires an unambiguous trusted issuer for the provisioner client.
-func ResolveSystemProjectProvisionerIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
-	issuer, err := resolveGrantIssuer(trustedIssuers, configuredIssuer, "system Project provisioner")
-	if err == nil && issuer == "" {
-		err = errors.New("system Project provisioning requires a trusted issuer")
-	}
-	return issuer, err
-}
-
 // ResolveAAPSecretReaderIssuer selects a configured OIDC issuer for the reader
 // grant. An empty result disables the grant when there is no unique default.
 func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
@@ -238,13 +221,10 @@ func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
 	}
 
 	policyData := inmem.NewFromObject(map[string]any{
-		"emergency_service_accounts":           emergencyServiceAccounts,
-		"aap_secret_reader_audience":           Audience,
-		"aap_secret_reader_client_id":          aapSecretReaderClientID,
-		"aap_secret_reader_issuer":             b.aapSecretReaderIssuer,
-		"system_project_provisioner_audience":  Audience,
-		"system_project_provisioner_client_id": SystemProjectProvisionerClientID,
-		"system_project_provisioner_issuer":    b.systemProjectProvisionerIssuer,
+		"emergency_service_accounts":  emergencyServiceAccounts,
+		"aap_secret_reader_audience":  Audience,
+		"aap_secret_reader_client_id": aapSecretReaderClientID,
+		"aap_secret_reader_issuer":    b.aapSecretReaderIssuer,
 	})
 
 	query, err := rego.New(
@@ -374,7 +354,6 @@ func (e *OPAAuthorizationEvaluator) Evaluate(
 	// Extract allow boolean
 	allow, _ := authzData["allow"].(bool)
 	managedServiceAccount, _ := authzData["subject_managed_service_account"].(bool)
-	systemProjectProvisioner, _ := authzData["system_project_provisioning_allowed"].(bool)
 
 	// Extract subject data from OPA output
 	subjectUser, _ := authzData["subject_user"].(string)
@@ -390,12 +369,11 @@ func (e *OPAAuthorizationEvaluator) Evaluate(
 	}
 
 	decision := &AuthzDecision{
-		Allowed:                  allow,
-		SubjectUser:              subjectUser,
-		SubjectTenant:            subjectTenant,
-		SubjectTenants:           subjectTenants,
-		ManagedServiceAccount:    managedServiceAccount,
-		SystemProjectProvisioner: systemProjectProvisioner,
+		Allowed:               allow,
+		SubjectUser:           subjectUser,
+		SubjectTenant:         subjectTenant,
+		SubjectTenants:        subjectTenants,
+		ManagedServiceAccount: managedServiceAccount,
 	}
 
 	// Note: Current OPA policy does not return a "reason" field.

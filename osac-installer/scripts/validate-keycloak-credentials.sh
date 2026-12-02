@@ -110,7 +110,7 @@ TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 cat >"${TMP_DIR}/realm-raw.json" <<'EOF'
-{"username": "__OSAC_REALM_ADMIN_USERNAME__", "credentials": [{"type": "password", "value": "__OSAC_REALM_ADMIN_PASSWORD__", "temporary": false}], "clientSecret": "__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__"}
+{"username": "__OSAC_REALM_ADMIN_USERNAME__", "credentials": [{"type": "password", "value": "__OSAC_REALM_ADMIN_PASSWORD__", "temporary": false}]}
 EOF
 
 # Stub `oc` so the hook script's client-secret bootstrap path is exercised
@@ -123,8 +123,6 @@ cat >"${TMP_DIR}/bin/oc" <<'EOF'
 args="$*"
 case "${args}" in
   *"-o jsonpath="*osac-controller*) printf '%s' "$(printf 'controller-secret' | base64)" ;;
-  *"-o jsonpath={.metadata.resourceVersion}"*osac-tenant-project-provisioner*) printf '1|%s' "$(printf 'system-project-provisioner-secret' | base64)" ;;
-  *"-o jsonpath="*osac-tenant-project-provisioner*) printf '%s' "$(printf 'system-project-provisioner-secret' | base64)" ;;
   *"-o jsonpath="*osac-admin*)      printf '%s' "$(printf 'admin-secret' | base64)" ;;
   *"-o jsonpath="*osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)" ;;
   *"-o jsonpath="*osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)" ;;
@@ -160,14 +158,14 @@ try:
     decoded = realm['credentials'][0]['value']
 except Exception:
     sys.exit(2)
-sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] and realm['clientSecret'] == 'system-project-provisioner-secret' else 1)
+sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] else 1)
 "
     case $? in
         2) fail "Resolved realm.json is not valid JSON after substituting a password with sed/JSON metacharacters" ;;
         1) fail "Resolved realm.json's decoded password does not match the original" ;;
     esac
     assert_not_contains "${RESOLVED}" '__OSAC_REALM_ADMIN_PASSWORD__' "Placeholder must be fully substituted"
-    assert_not_contains "${RESOLVED}" '__OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET__' "System project provisioner secret must be substituted"
+    assert_not_contains "${RESOLVED}" 'osac-tenant-project-provisioner' "No dedicated system project client should be imported"
 else
     fail "resolve-realm-secrets.sh did not produce ${TMP_DIR}/realm-resolved.json"
 fi

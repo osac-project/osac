@@ -748,11 +748,8 @@ includes the following clients:
 - `osac-admin` - A confidential service account client used by administrative tooling.
 - `osac-controller` - A confidential service account client used by the controller. This client
 needs the following roles from the `realm-management` client: `manage-realm`, `manage-users`,
-`view-realm`, and `view-users`.
-- `osac-tenant-project-provisioner` - A confidential service account client used by the tenant
-reconciler to create each tenant's reserved `system` Project. Keep this client restricted: disable
-standard flow, direct access grants, and full scope access, and assign the `osac-api` and
-`service_account` client scopes.
+`view-realm`, and `view-users`. The tenant reconciler also uses this existing controller identity
+to create each tenant's reserved `system` Project during onboarding.
 
 The realm must also be configured so that access tokens include the `username` and `groups` claims.
 The service uses these claims to identify the user and determine group membership for authorization
@@ -764,7 +761,6 @@ Generate random secrets for the `osac-admin` and `osac-controller` clients:
 ```shell
 OSAC_ADMIN_CLIENT_SECRET="$(openssl rand -base64 18)"
 OSAC_CONTROLLER_CLIENT_SECRET="$(openssl rand -base64 18)"
-OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET="$(openssl rand -base64 18)"
 ```
 
 Create the realm using a `KeycloakRealmImport` custom resource. The example below creates the realm
@@ -905,22 +901,6 @@ spec:
       - groups
       - osac-api
 
-    - clientId: osac-tenant-project-provisioner
-      name: OSAC tenant project provisioner
-      enabled: true
-      clientAuthenticatorType: client-secret
-      secret: ${OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET}
-      serviceAccountsEnabled: true
-      publicClient: false
-      standardFlowEnabled: false
-      implicitFlowEnabled: false
-      directAccessGrantsEnabled: false
-      protocol: openid-connect
-      fullScopeAllowed: false
-      defaultClientScopes:
-      - osac-api
-      - service_account
-
     users:
     - username: service-account-osac-admin
       enabled: true
@@ -936,9 +916,6 @@ spec:
         - view-realm
         - view-users
 
-    - username: service-account-osac-tenant-project-provisioner
-      enabled: true
-      serviceAccountClientId: osac-tenant-project-provisioner
 .
 ```
 
@@ -1018,14 +995,6 @@ the one you used for the `osac-controller` client in the Keycloak realm import a
 oc create secret generic -n osac fulfillment-controller-credentials \
 --from-literal=client-id=osac-controller \
 --from-literal=client-secret="${OSAC_CONTROLLER_CLIENT_SECRET}"
-```
-
-Create the restricted provisioner credential Secret used by the tenant reconciler. Its client secret
-must match the `osac-tenant-project-provisioner` client in the realm:
-
-```shell
-oc create secret generic -n osac osac-tenant-project-provisioner \
---from-literal=client-secret="${OSAC_SYSTEM_PROJECT_PROVISIONER_CLIENT_SECRET}"
 ```
 
 ## Install the service

@@ -103,8 +103,6 @@ type Tool struct {
 	jqTool          *jq.Tool
 	cliBinaryPath   string
 	userTokenSource auth.TokenSource
-
-	systemProjectConnection *grpc.ClientConn
 }
 
 // ToolView contains the gRPC connections and HTTP clients that can be used to connect to the cluster. This is a
@@ -218,12 +216,6 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
 func (t *Tool) Setup(ctx context.Context) (err error) {
-	defer func() {
-		if err != nil && t.systemProjectConnection != nil {
-			err = errors.Join(err, t.closeSystemProjectProvisioner())
-		}
-	}()
-
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
 	if err != nil {
@@ -322,10 +314,6 @@ func (t *Tool) Setup(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = t.setupSystemProjectProvisioner(ctx); err != nil {
-		return err
-	}
-
 	// Create the test tenants:
 	err = t.createTenants(ctx)
 	if err != nil {
@@ -358,46 +346,6 @@ func (t *Tool) Setup(ctx context.Context) (err error) {
 	}
 
 	return nil
-}
-
-func (t *Tool) setupSystemProjectProvisioner(ctx context.Context) error {
-	name := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_SECRET")
-	if name == "" {
-		return errors.New("IT_SYSTEM_PROJECT_PROVISIONER_SECRET is required")
-	}
-	namespace := os.Getenv("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE")
-	if namespace == "" {
-		return errors.New("IT_SYSTEM_PROJECT_PROVISIONER_NAMESPACE is required")
-	}
-	credential, err := t.kubeClientSet.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("read system project provisioner credential: %w", err)
-	}
-	secret := string(credential.Data["client-secret"])
-	if secret == "" {
-		return errors.New("system project provisioner credential is missing its client-secret key")
-	}
-	store, err := auth.NewMemoryTokenStore().SetLogger(t.logger).Build()
-	if err != nil {
-		return err
-	}
-	tokens, err := oauth.NewTokenSource().SetLogger(t.logger).SetStore(store).SetCaPool(t.caPool).
-		SetIssuer(fmt.Sprintf("https://%s/realms/osac", keycloakAddr)).SetFlow(oauth.CredentialsFlow).
-		SetClientId(auth.SystemProjectProvisionerClientID).SetClientSecret(secret).Build()
-	if err != nil {
-		return err
-	}
-	t.systemProjectConnection, err = t.makeGrpcConn(internalServiceAddr, tokens)
-	return err
-}
-
-func (t *Tool) closeSystemProjectProvisioner() error {
-	if t.systemProjectConnection == nil {
-		return nil
-	}
-	err := t.systemProjectConnection.Close()
-	t.systemProjectConnection = nil
-	return err
 }
 
 // Connect opens API clients using identities and credentials prepared by Setup.
@@ -1915,9 +1863,6 @@ func (t *Tool) Close(ctx context.Context) error {
 // cleanup closes clients, optionally exports logs, then removes temporary files.
 func (t *Tool) cleanup(ctx context.Context, exportLogs bool) error {
 	var errs []error
-	if err := t.closeSystemProjectProvisioner(); err != nil {
-		errs = append(errs, err)
-	}
 
 	// Close gRPC views:
 	if t.internalView != nil {

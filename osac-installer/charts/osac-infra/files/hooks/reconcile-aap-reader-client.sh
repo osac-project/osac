@@ -17,7 +17,6 @@ keycloak_curl() {
 }
 
 AAP_READER_SECRET=$(ensure_aap_reader_secret keycloak)
-SYSTEM_PROJECT_PROVISIONER_SECRET=$(ensure_system_project_provisioner_secret keycloak)
 admin_token=$(
     keycloak_curl "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
         --data 'grant_type=password' --data 'client_id=admin-cli' \
@@ -102,4 +101,3 @@ print("\n".join(removals + additions))
 }
 
 reconcile_client osac-aap-secret-reader "${AAP_READER_SECRET}"
-reconcile_client osac-tenant-project-provisioner "${SYSTEM_PROJECT_PROVISIONER_SECRET}"

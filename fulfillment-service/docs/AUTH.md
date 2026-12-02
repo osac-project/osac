@@ -321,7 +321,9 @@ auth:
 ```
 
 The controller's service account (`service-account-osac-controller`) is listed as an admin service
-account in the authorization policy, granting it full access to all API methods.
+account in the authorization policy, granting it full access to all API methods. The private Projects
+handler reserves the top-level `system` Project name for this controller identity during tenant
+onboarding; it rejects that reserved shape for other callers, including `osac-admin`.
 
 > **Note**: The fulfillment service no longer uses Kubernetes service accounts (`controller` or
 > `client`) for internal authentication. All service-to-service communication now uses OAuth client

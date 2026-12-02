@@ -29,7 +29,6 @@ specific language governing permissions and limitations under the License.
 {{- $vaultLifecycleRole := required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
-{{- $systemProjects := .Values.systemProjectProvisioning | default dict }}
 
 apiVersion: apps/v1
 kind: Deployment
@@ -101,9 +100,6 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
-      - name: system-project-provisioner
-        secret:
-          secretName: {{ required "systemProjectProvisioning.secretName is required" $systemProjects.secretName | quote }}
       - name: vault-credentials
         projected:
           sources:
@@ -155,9 +151,6 @@ spec:
         - name: vault-credentials
           mountPath: /etc/fulfillment-controller/vault
           readOnly: true
-        - name: system-project-provisioner
-          mountPath: /etc/fulfillment-controller/system-project-provisioner
-          readOnly: true
         command:
         {{ if .Values.debug }}
         - dlv
@@ -182,7 +175,6 @@ spec:
         - --auth-issuer-url={{ $authIssuerUrl }}
         - --auth-client-id-file=/etc/fulfillment-controller/credentials/client-id
         - --auth-client-secret-file=/etc/fulfillment-controller/credentials/client-secret
-        - --system-project-provisioner-secret-file=/etc/fulfillment-controller/system-project-provisioner/client-secret
         - --idp-provider={{ .Values.idp.provider }}
         - --idp-url={{ $idpUrl }}
         - --idp-client-id-file=/etc/fulfillment-controller/idp/client-id

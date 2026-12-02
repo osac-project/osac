@@ -66,7 +66,9 @@ var _ = Describe("System project visibility", func() {
 		tenants, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 		Expect(err).NotTo(HaveOccurred())
 		admin = auth.ContextWithSubject(ctx, &auth.Subject{User: "provider", Tenants: auth.AllTenants})
-		provisioner := auth.ContextWithSubject(ctx, &auth.Subject{User: "provisioner", SystemProjectProvisioner: true})
+		controller := auth.ContextWithSubject(ctx, &auth.Subject{
+			User: "service-account-osac-controller", Tenants: auth.AllTenants,
+		})
 		privateProjects, err := NewPrivateProjectsServer().SetLogger(logger).
 			SetAttributionLogic(attribution).SetTenancyLogic(tenants).Build()
 		Expect(err).NotTo(HaveOccurred())
@@ -78,7 +80,7 @@ var _ = Describe("System project visibility", func() {
 			return response.GetObject().GetId()
 		}
 		createProject(admin, "work")
-		hiddenProject = createProject(provisioner, "system")
+		hiddenProject = createProject(controller, "system")
 		projects, err = NewProjectsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenants).Build()
 		Expect(err).NotTo(HaveOccurred())
 		memberships, err = NewPrivateProjectMembershipsServer().SetLogger(logger).

@@ -553,6 +553,35 @@ var _ = Describe("Generic mapper", func() {
 		Expect(proto.Equal(privateObject, originalDestination)).To(BeTrue())
 	})
 
+	It("rejects metadata description on public input before copying", func() {
+		publicObject := publicv1.Cluster_builder{
+			Id: "description-input-cluster",
+			Metadata: publicv1.Metadata_builder{
+				Name:        "public-name",
+				Description: proto.String("document-id"),
+			}.Build(),
+		}.Build()
+		privateObject := privatev1.Cluster_builder{
+			Id: "unchanged-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "unchanged-name",
+			}.Build(),
+		}.Build()
+		originalSource := proto.Clone(publicObject)
+		originalDestination := proto.Clone(privateObject)
+
+		mapper, err := NewGenericMapper[*publicv1.Cluster, *privatev1.Cluster]().
+			SetLogger(logger).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		err = mapper.Copy(ctx, publicObject, privateObject)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal(metadataDescriptionReadOnlyError))
+		Expect(proto.Equal(publicObject, originalSource)).To(BeTrue())
+		Expect(proto.Equal(privateObject, originalDestination)).To(BeTrue())
+	})
+
 	It("omits reserved metadata from public SelfSubjectAccessReview projections", func() {
 		privateObject := privatev1.SelfSubjectAccessReview_builder{
 			Metadata: privatev1.Metadata_builder{

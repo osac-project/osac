@@ -161,6 +161,16 @@ func (m *GenericMapper[From, To]) Copy(ctx context.Context, from From, to To) er
 
 const reservedMetadataError = "Label or annotation is reserved for use by the system."
 
+const metadataDescriptionReadOnlyError = "field 'metadata.description' is read-only"
+
+func validatePublicMetadataDescription(message protoreflect.Message) error {
+	field := message.Descriptor().Fields().ByName("description")
+	if field != nil && message.Has(field) {
+		return grpcstatus.Error(grpccodes.InvalidArgument, metadataDescriptionReadOnlyError)
+	}
+	return nil
+}
+
 func restoreReservedMetadata(current, candidate proto.Message) {
 	if current == nil || candidate == nil {
 		return
@@ -277,6 +287,9 @@ func walkPublicMetadata(message protoreflect.Message, visit func(protoreflect.Me
 
 func validatePublicMetadata(message protoreflect.Message) error {
 	return walkPublicMetadata(message, func(metadata protoreflect.Message) error {
+		if err := validatePublicMetadataDescription(metadata); err != nil {
+			return err
+		}
 		for _, name := range []protoreflect.Name{"labels", "annotations"} {
 			field := metadata.Descriptor().Fields().ByName(name)
 			if field == nil || !metadata.Has(field) {

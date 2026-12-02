@@ -417,10 +417,24 @@ func finalizerTenantCases() []finalizerCase {
 					Title:    "Cluster test template",
 				}.Build()).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
+				typeID := templateID + "-worker"
+				_, err = fixtureDAO[*privatev1.BareMetalInstanceType]().Create().SetObject(privatev1.BareMetalInstanceType_builder{
+					Id:       typeID,
+					Metadata: privatev1.Metadata_builder{Name: typeID, Tenant: auth.SharedTenant}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				return privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("cluster")}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+						NodeSets: map[string]*privatev1.ClusterNodeSet{
+							"workers": privatev1.ClusterNodeSet_builder{
+								Size: new(int32(1)),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+									InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID, Name: typeID, Shared: true}.Build(),
+								}.Build(),
+							}.Build(),
+						},
 					}.Build(),
 				}.Build()
 			},

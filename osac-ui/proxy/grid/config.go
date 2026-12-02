@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 )
+
+// validGridID is the anchored allow-list for grid IDs (see Grid.validate).
+var validGridID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // Grid describes one AI Grid hub the proxy can exchange OSAC sessions for.
 type Grid struct {
@@ -43,8 +47,11 @@ func (g Grid) validate() error {
 	if g.ID == "" {
 		return fmt.Errorf("grid id is required")
 	}
-	if strings.ContainsAny(g.ID, "/ ") {
-		return fmt.Errorf("grid id %q must not contain spaces or slashes", g.ID)
+	// Allow-list, not deny-list: the ID becomes a path segment (/api/grids/<id>/...),
+	// so it is restricted to a URL-safe alphabet anchored at both ends. Requiring an
+	// alphanumeric first character also rejects "." and "..".
+	if !validGridID.MatchString(g.ID) {
+		return fmt.Errorf("grid id %q must be URL-safe: letters, digits, '.', '-', '_' after an initial letter or digit", g.ID)
 	}
 	for name, raw := range map[string]string{"hubURL": g.HubURL, "oauthURL": g.OAuthURL} {
 		u, err := url.Parse(raw)

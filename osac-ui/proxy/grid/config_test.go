@@ -57,6 +57,10 @@ func TestLoadConfig_RejectsInvalidEntries(t *testing.T) {
 	cases := map[string]string{
 		"missing id":       `{"grids":[{"hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
 		"bad id":           `{"grids":[{"id":"a b","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"id with slash":    `{"grids":[{"id":"a/b","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"id with query":    `{"grids":[{"id":"g?x","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"id dot-only":      `{"grids":[{"id":"..","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
+		"id leading dot":   `{"grids":[{"id":".hidden","hubURL":"https://h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
 		"relative URL":     `{"grids":[{"id":"g","hubURL":"h","oauthURL":"https://o","clientID":"c","idp":"osac"}]}`,
 		"missing clientID": `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","idp":"osac"}]}`,
 		"missing idp":      `{"grids":[{"id":"g","hubURL":"https://h","oauthURL":"https://o","clientID":"c"}]}`,

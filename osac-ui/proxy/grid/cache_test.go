@@ -55,3 +55,19 @@ func TestTokenCache_NonPositiveTTLIgnored(t *testing.T) {
 		t.Error("expected zero TTL to be ignored")
 	}
 }
+
+func TestTokenCache_SetSweepsExpiredEntries(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := &TokenCache{entries: map[cacheKey]tokenEntry{}, now: func() time.Time { return now }}
+
+	// An entry whose key is never requested again must still be reclaimed.
+	c.entries[cacheKey{"gone-session", "g1"}] = tokenEntry{token: "t", expiresAt: now}
+	c.Set("live-session", "g2", "t2", time.Hour)
+
+	if _, ok := c.Get("gone-session", "g1"); ok {
+		t.Error("expected expired entry to be gone after Set sweep")
+	}
+	if _, ok := c.Get("live-session", "g2"); !ok {
+		t.Error("expected live entry to survive the Set sweep")
+	}
+}

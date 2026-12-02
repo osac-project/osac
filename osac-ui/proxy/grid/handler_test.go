@@ -496,3 +496,110 @@ func TestProxy_ConsoleRootForwards(t *testing.T) {
 		t.Errorf("expected forwarded path /, got %q", gotPath)
 	}
 }
+
+func TestProxy_ForwardsHubBasePathWithoutGridPrefix(t *testing.T) {
+	env := newTestEnv(t)
+
+	// A hub whose BFF lives under a base path: the grid prefix must be
+	// stripped before the director joins the base path, so the upstream sees
+	// /bff/perses/..., not /bff/api/grids/grid1/perses/....
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	env.handler.Grids["grid1"] = Grid{
+		ID: "grid1", HubURL: srv.URL + "/bff", OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
+	}
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
+
+	rec := env.do(t, http.MethodGet,
+		"/api/grids/grid1/perses/api/api/v1/dashboards",
+		sessionCookie("provider-admin"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if gotPath != "/bff/perses/api/api/v1/dashboards" {
+		t.Errorf("expected base path joined after prefix strip, got %s", gotPath)
+	}
+}
+
+func TestProxy_SuppressesForwardedFor(t *testing.T) {
+	env := newTestEnv(t)
+
+	var gotForwarded string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotForwarded = r.Header.Get("X-Forwarded-For")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	env.handler.Grids["grid1"] = Grid{
+		ID: "grid1", HubURL: srv.URL, OAuthURL: env.tokenSrv.URL, ClientID: "c", IdP: "osac",
+	}
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/api/grids/grid1/perses/api/api/v1/dashboards", nil)
+	req.Header.Set("Cookie", sessionCookie("provider-admin"))
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if gotForwarded != "" {
+		t.Errorf("expected no X-Forwarded-For upstream (hub sees only the proxy), got %q", gotForwarded)
+	}
+}
+
+func TestProxy_Upstream401RedirectPreservesInboundURI(t *testing.T) {
+	env := newTestEnv(t)
+	env.cache.Set(sessionKeyForUser("provider-admin"), "grid1", "sha256~hubtoken", time.Hour)
+
+	// Cached token + upstream 401: the redirect target must be the inbound
+	// URI (with the grid prefix), not the rewritten URI the transport put on
+	// resp.Request.
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
+		"/api/grids/grid1/unauthorized?tab=2", nil)
+	req.Header.Set("Cookie", sessionCookie("provider-admin"))
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected 302 for navigation, got %d", rec.Code)
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse Location: %v", err)
+	}
+	if want := "/api/grids/grid1/unauthorized?tab=2"; loc.Query().Get("redirect") != want {
+		t.Errorf("expected inbound URI %q as redirect target, got %q", want, loc.Query().Get("redirect"))
+	}
+}
+
+func TestCallback_NeutralizesBackslashRedirect(t *testing.T) {
+	env := newTestEnv(t)
+	// ?redirect=%2F%5Cevil.example.com decodes to /\evil.example.com, which
+	// browsers treat as an authority. sanitizeRedirect must neutralize it.
+	rec := env.do(t, http.MethodGet,
+		"/api/grids/grid1/login?redirect="+url.QueryEscape(`/\evil.example.com`),
+		sessionCookie("provider-admin"))
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	state := loc.Query().Get("state")
+
+	var flowCookie string
+	for _, c := range rec.Result().Cookies() {
+		if strings.HasPrefix(c.Name, gridFlowCookiePrefix) {
+			flowCookie = c.Name + "=" + c.Value
+		}
+	}
+	rec = env.do(t, http.MethodGet,
+		"/api/grids/grid1/callback?code=abc&state="+url.QueryEscape(state),
+		sessionCookie("provider-admin")+"; "+flowCookie)
+	if got := rec.Header().Get("Location"); got != "/" {
+		t.Errorf("expected backslash redirect to be neutralized to /, got %s", got)
+	}
+}

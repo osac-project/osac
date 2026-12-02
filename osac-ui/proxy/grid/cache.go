@@ -58,13 +58,21 @@ func (c *TokenCache) Get(session, gridID string) (string, bool) {
 	return e.token, true
 }
 
-// Set stores a token for (session, gridID) with the given TTL.
+// Set stores a token for (session, gridID) with the given TTL. Expired
+// entries are swept here too: Get only reclaims an entry whose exact key is
+// requested again, which a rotated session cookie may never do.
 func (c *TokenCache) Set(session, gridID, token string, ttl time.Duration) {
 	if ttl <= 0 || session == "" {
 		return
 	}
 	c.mu.Lock()
-	c.entries[cacheKey{session, gridID}] = tokenEntry{token: token, expiresAt: c.now().Add(ttl)}
+	now := c.now()
+	for key, entry := range c.entries {
+		if !now.Before(entry.expiresAt) {
+			delete(c.entries, key)
+		}
+	}
+	c.entries[cacheKey{session, gridID}] = tokenEntry{token: token, expiresAt: now.Add(ttl)}
 	c.mu.Unlock()
 }
 

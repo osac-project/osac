@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	log "github.com/sirupsen/logrus"
@@ -51,6 +52,10 @@ type proxyRequestState struct {
 	gridID  string
 	token   string
 	prefix  string
+	// requestURI is the inbound request URI before the grid prefix is
+	// stripped; resp.Request sees the rewritten (stripped) URI, so 401
+	// recovery reads it from here instead.
+	requestURI string
 }
 
 type proxyStateKey struct{}
@@ -184,7 +189,7 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tr, err := h.exchangeCode(grid, code, flow.Verifier, h.callbackURI(r, gridID))
+	tr, err := h.exchangeCode(r.Context(), grid, code, flow.Verifier, h.callbackURI(r, gridID))
 	if err != nil {
 		log.WithError(err).Error("hub token exchange failed")
 		http.Error(w, "hub token exchange failed", http.StatusBadGateway)
@@ -266,10 +271,11 @@ func (h *Handler) Proxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state := &proxyRequestState{
-		session: session,
-		gridID:  gridID,
-		token:   token,
-		prefix:  "/api/grids/" + gridID,
+		session:    session,
+		gridID:     gridID,
+		token:      token,
+		prefix:     "/api/grids/" + gridID,
+		requestURI: r.URL.RequestURI(),
 	}
 	proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyStateKey{}, state)))
 }
@@ -312,11 +318,14 @@ func (h *Handler) reverseProxyFor(grid Grid) (*httputil.ReverseProxy, error) {
 // directGridRequest strips the /api/grids/<id> prefix, injects the hub Bearer
 // token, and drops cookies / forwarded-for so the hub sees only the proxy.
 // Path after the prefix is forwarded verbatim (including Perses
-// /perses/api/api/... double-api quirk).
+// /perses/api/api/... double-api quirk). The prefix is stripped BEFORE the
+// base director runs: NewSingleHostReverseProxy's director joins the hub
+// base path onto req.URL.Path, so stripping after would embed the grid
+// prefix under the hub base path.
 func (h *Handler) directGridRequest(baseDirector func(*http.Request), hubURL *url.URL, req *http.Request) {
-	baseDirector(req)
 	state, _ := req.Context().Value(proxyStateKey{}).(*proxyRequestState)
 	if state == nil {
+		baseDirector(req)
 		return
 	}
 	req.URL.Path = singleLeadingSlash(strings.TrimPrefix(req.URL.Path, state.prefix))
@@ -326,11 +335,14 @@ func (h *Handler) directGridRequest(baseDirector func(*http.Request), hubURL *ur
 	if req.URL.RawPath != "" {
 		req.URL.RawPath = singleLeadingSlash(strings.TrimPrefix(req.URL.RawPath, state.prefix))
 	}
+	baseDirector(req)
 	req.Host = hubURL.Host
 	req.Header.Del("Authorization")
 	req.Header.Set("Authorization", "Bearer "+state.token)
 	req.Header.Del("Cookie")
-	req.Header.Del("X-Forwarded-For")
+	// nil (not Del): ReverseProxy treats a nil value as "do not append the
+	// client IP", whereas a deleted header is repopulated with it.
+	req.Header["X-Forwarded-For"] = nil
 }
 
 // modifyUnauthorizedResponse recovers from upstream 401 by invalidating the
@@ -355,15 +367,17 @@ func (h *Handler) modifyUnauthorizedResponse(resp *http.Response) error {
 		resp.ContentLength = 0
 		resp.Header.Del("Content-Length")
 		resp.StatusCode = http.StatusFound
-		resp.Header.Set("Location", loginRedirectTarget(state.gridID, resp.Request))
+		resp.Header.Set("Location", loginRedirectTarget(state.gridID, state.requestURI))
 		return nil
 	}
 	resp.Header.Set(gridLoginHeader, gridLoginPath(state.gridID))
 	return nil
 }
 
-// exchangeCode trades the hub OAuth authorization code for a hub token.
-func (h *Handler) exchangeCode(grid Grid, code, verifier, redirectURI string) (*auth.TokenResponse, error) {
+// exchangeCode trades the hub OAuth authorization code for a hub token. The
+// timeout derives from the caller's context so a cancelled callback (client
+// gone away) also cancels the outbound token exchange.
+func (h *Handler) exchangeCode(ctx context.Context, grid Grid, code, verifier, redirectURI string) (*auth.TokenResponse, error) {
 	httpClient := h.HTTPClient
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -376,7 +390,7 @@ func (h *Handler) exchangeCode(grid Grid, code, verifier, redirectURI string) (*
 	params.Set("code_verifier", verifier)
 	params.Set("redirect_uri", redirectURI)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, grid.TokenEndpoint(),
@@ -447,7 +461,7 @@ func (h *Handler) callbackURI(r *http.Request, gridID string) string {
 // get a 401 with the X-Grid-Login-URL header so the embedder can navigate.
 func (h *Handler) writeGridUnauthorized(w http.ResponseWriter, r *http.Request, gridID string) {
 	if isBrowserNavigation(r) {
-		http.Redirect(w, r, loginRedirectTarget(gridID, r), http.StatusFound)
+		http.Redirect(w, r, loginRedirectTarget(gridID, r.URL.RequestURI()), http.StatusFound)
 		return
 	}
 	w.Header().Set(gridLoginHeader, gridLoginPath(gridID))
@@ -467,11 +481,11 @@ func isBrowserNavigation(r *http.Request) bool {
 }
 
 // loginRedirectTarget builds the silent-login URL for a grid, preserving the
-// current path and query as the post-login redirect target.
-func loginRedirectTarget(gridID string, r *http.Request) string {
+// given (inbound, pre-strip) request URI as the post-login redirect target.
+func loginRedirectTarget(gridID, requestURI string) string {
 	loginURL := &url.URL{Path: gridLoginPath(gridID)}
 	q := loginURL.Query()
-	q.Set("redirect", r.URL.RequestURI())
+	q.Set("redirect", requestURI)
 	loginURL.RawQuery = q.Encode()
 	return loginURL.String()
 }
@@ -482,9 +496,14 @@ func gridLoginPath(gridID string) string {
 }
 
 // sanitizeRedirect keeps the post-login redirect same-site: relative paths
-// only, no protocol-relative URLs. Defaults to "/".
+// only, no protocol-relative URLs, no backslashes or control characters
+// (browsers treat /\/ as an authority, so /\evil.example would navigate
+// off-site). Defaults to "/".
 func sanitizeRedirect(redirect string) string {
 	if redirect == "" || !strings.HasPrefix(redirect, "/") || strings.HasPrefix(redirect, "//") {
+		return "/"
+	}
+	if strings.ContainsRune(redirect, '\\') || strings.ContainsFunc(redirect, unicode.IsControl) {
 		return "/"
 	}
 	return redirect

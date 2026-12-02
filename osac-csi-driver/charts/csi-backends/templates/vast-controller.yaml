@@ -1,4 +1,7 @@
 {{- if .Values.vast.enabled }}
+{{- if hasKey .Values.vast.config "plugin" }}
+{{- fail "vast.config.plugin is no longer supported: set vast.protocols.block.enabled and vast.protocols.nfs.enabled instead (for an NFS-only controller, disable block and enable nfs)" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -32,6 +35,8 @@ spec:
         app.kubernetes.io/name: {{ $name }}
     spec:
       serviceAccountName: vast-vendor-sa
+      # The VAST controller never calls the Kubernetes API.
+      automountServiceAccountToken: false
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

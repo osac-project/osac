@@ -15,22 +15,20 @@ package mcpserver
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"golang.org/x/sync/singleflight"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 )
@@ -49,11 +47,6 @@ func (f TokenExchangerFunc) Exchange(ctx context.Context, subjectToken string, s
 }
 
 var errOAuthTokenExchangeUnavailable = errors.New("OAuth token exchange is unavailable")
-
-const (
-	apiTokenCacheTTL   = 30 * time.Second
-	maxCachedAPITokens = 1024
-)
 
 type oauthTokenExchanger struct {
 	endpoint     string
@@ -77,10 +70,6 @@ func newOAuthTokenExchanger(endpoint, clientID, clientSecret string, client *htt
 		safeClient.Timeout = 10 * time.Second
 	}
 	return &oauthTokenExchanger{endpoint: endpoint, clientID: clientID, clientSecret: clientSecret, client: &safeClient, validator: validator}, nil
-}
-
-type expiringTokenExchanger interface {
-	ExchangeWithExpiration(ctx context.Context, subjectToken string, subject *jwt.Token) (string, time.Time, error)
 }
 
 func (e *oauthTokenExchanger) Exchange(
@@ -149,113 +138,6 @@ func (e *oauthTokenExchanger) ExchangeWithExpiration(
 	return result.AccessToken, expiration.Time, nil
 }
 
-type cachedAPIToken struct {
-	token     string
-	expiresAt time.Time
-}
-
-type cachingTokenExchanger struct {
-	delegate   expiringTokenExchanger
-	ttl        time.Duration
-	maxEntries int
-	now        func() time.Time
-	mutex      sync.Mutex
-	entries    map[string]cachedAPIToken
-	inflight   singleflight.Group
-}
-
-func newCachingTokenExchanger(delegate expiringTokenExchanger) TokenExchanger {
-	return &cachingTokenExchanger{
-		delegate:   delegate,
-		ttl:        apiTokenCacheTTL,
-		maxEntries: maxCachedAPITokens,
-		now:        time.Now,
-		entries:    make(map[string]cachedAPIToken),
-	}
-}
-
-func (e *cachingTokenExchanger) Exchange(
-	ctx context.Context, subjectToken string, subject *jwt.Token,
-) (string, error) {
-	digest := sha256.Sum256([]byte(subjectToken))
-	key := hex.EncodeToString(digest[:])
-	now := e.now()
-	if token, ok := e.cachedToken(key, now); ok {
-		return token, nil
-	}
-	resultCh := e.inflight.DoChan(key, func() (any, error) {
-		token, expiry, err := e.delegate.ExchangeWithExpiration(context.WithoutCancel(ctx), subjectToken, subject)
-		if err != nil {
-			return "", err
-		}
-		now := e.now()
-		subjectExpiration, err := subject.Claims.GetExpirationTime()
-		if err != nil || subjectExpiration == nil || !subjectExpiration.After(now) {
-			return "", errors.New("MCP caller token has no valid expiration")
-		}
-		expiresAt := subjectExpiration.Time
-		if !expiry.IsZero() && expiry.Before(expiresAt) {
-			expiresAt = expiry
-		}
-		if ttlExpiry := now.Add(e.ttl); ttlExpiry.Before(expiresAt) {
-			expiresAt = ttlExpiry
-		}
-		e.store(key, token, expiresAt, now)
-		return token, nil
-	})
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case result := <-resultCh:
-		if result.Err != nil {
-			return "", result.Err
-		}
-		token, _ := result.Val.(string)
-		return token, nil
-	}
-}
-
-func (e *cachingTokenExchanger) cachedToken(key string, now time.Time) (string, bool) {
-	e.mutex.Lock()
-	defer e.mutex.Unlock()
-	entry, ok := e.entries[key]
-	if !ok {
-		return "", false
-	}
-	if !now.Before(entry.expiresAt) {
-		delete(e.entries, key)
-		return "", false
-	}
-	return entry.token, true
-}
-
-func (e *cachingTokenExchanger) store(key, token string, expiresAt, now time.Time) {
-	e.mutex.Lock()
-	defer e.mutex.Unlock()
-	if len(e.entries) >= e.maxEntries {
-		for entryKey, entry := range e.entries {
-			if !now.Before(entry.expiresAt) {
-				delete(e.entries, entryKey)
-			}
-		}
-	}
-	if len(e.entries) >= e.maxEntries {
-		evictionKey := ""
-		evictionExpiry := time.Time{}
-		for entryKey, entry := range e.entries {
-			if evictionKey == "" || entry.expiresAt.Before(evictionExpiry) ||
-				(entry.expiresAt.Equal(evictionExpiry) && entryKey < evictionKey) {
-				evictionKey = entryKey
-				evictionExpiry = entry.expiresAt
-			}
-		}
-		if evictionKey != "" {
-			delete(e.entries, evictionKey)
-		}
-	}
-	e.entries[key] = cachedAPIToken{token: token, expiresAt: expiresAt}
-}
-
 func sameCaller(source, target *jwt.Token) error {
 	sourceSubject, sourceErr := source.Claims.GetSubject()
 	targetSubject, targetErr := target.Claims.GetSubject()
@@ -267,7 +149,17 @@ func sameCaller(source, target *jwt.Token) error {
 	}
 	sourceContext, sourceErr := auth.ExtractAuthContext(source)
 	targetContext, targetErr := auth.ExtractAuthContext(target)
-	if sourceErr != nil || targetErr != nil || !reflect.DeepEqual(sourceContext, targetContext) {
+	if sourceErr != nil || targetErr != nil {
+		return errors.New("OAuth token exchange changed the caller permissions")
+	}
+	// Each token's audience is validated separately. The exchange can change the
+	// OAuth client and audience while preserving the caller's permissions.
+	sourceContext.AuthorizedParty, targetContext.AuthorizedParty = "", ""
+	sourceContext.ClientID, targetContext.ClientID = "", ""
+	sourceContext.Audiences, targetContext.Audiences = nil, nil
+	sourceContext.RealmAccess = normalizeRealmRoleOrder(sourceContext.RealmAccess)
+	targetContext.RealmAccess = normalizeRealmRoleOrder(targetContext.RealmAccess)
+	if !reflect.DeepEqual(sourceContext, targetContext) {
 		return errors.New("OAuth token exchange changed the caller permissions")
 	}
 	targetExpiry, err := target.Claims.GetExpirationTime()
@@ -275,4 +167,25 @@ func sameCaller(source, target *jwt.Token) error {
 		return errors.New("OAuth token exchange returned an expired API token")
 	}
 	return nil
+}
+
+// Realm role order does not affect authorization. Sort copies so the original
+// token claims and all other authorization fields remain unchanged.
+func normalizeRealmRoleOrder(realmAccess map[string]any) map[string]any {
+	roles, ok := realmAccess["roles"].([]any)
+	if !ok || len(roles) < 2 {
+		return realmAccess
+	}
+	for _, role := range roles {
+		if _, ok := role.(string); !ok {
+			return realmAccess
+		}
+	}
+	sorted := slices.Clone(roles)
+	slices.SortFunc(sorted, func(a, b any) int {
+		return strings.Compare(a.(string), b.(string))
+	})
+	result := maps.Clone(realmAccess)
+	result["roles"] = sorted
+	return result
 }

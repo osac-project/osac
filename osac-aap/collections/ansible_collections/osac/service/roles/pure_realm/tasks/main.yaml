@@ -8,11 +8,16 @@
 # PURE_REALM_POOL; osac.templates.pure_storage then checks a Realm out of that
 # pool and reads the Secret written here.
 #
-# Credential handling splits two ways. The purestorage.flashblade modules
+# Credential handling splits two ways. The flashblade collection's modules
 # declare api_token as a no_log parameter, so Ansible censors it for them and
 # the tasks stay readable when a call fails. The direct REST calls pass the
 # session token as a plain header, which nothing would censor, so each of
 # those is no_log and reports its own failure from a separate task instead.
+#
+# Array-side objects are mostly written with direct REST calls: the modules
+# negotiate the array's newest supported API version, while this role pins the
+# version in defaults/main.yaml, and several requests need bodies the modules
+# do not emit. Each such task notes the shape it needs.
 #
 # Receives:
 #   realm — one entry from the Realm config (see meta/argument_specs.yaml)
@@ -70,10 +75,9 @@
       PUREFB_URL names the management endpoint.
   when: _pure_realm_login.x_auth_token is not defined
 
-# purestorage.flashblade 1.26.0's purefb_realm calls post_realms() without
-# without_default_access_list, which the REST API requires; omitting it would
-# also leave the Realm holding the array's default resource accesses, which
-# is the isolation this role exists to establish. Called directly instead.
+# The request always carries without_default_access_list=true: a Realm that
+# keeps the array's default resource accesses would not be isolated, which is
+# the whole point of giving each tenant its own Realm.
 - name: "Create the Realm"
   ansible.builtin.uri:
     url: >-
@@ -148,7 +152,7 @@
     - (_pure_realm_dns_access.json['items'] | default([])) | length > 0
 
 - name: "Create the Realm's data-plane subnet"
-  purestorage.flashblade.purefb_subnet:
+  everpure.flashblade.purefb_subnet:
     name: "{{ realm.name }}-subnet"
     prefix: "{{ realm.subnet_prefix }}"
     vlan: "{{ realm.subnet_vlan }}"
@@ -194,9 +198,8 @@
 
 # Created against the global DNS because the Realm-scoped DNS below needs a
 # VIP, and the VIP needs a server. The server is switched over once both exist.
-# purefb_server module in purestorage.flashblade 1.26.0 is broken (list indices
-# error), so servers are created via direct REST call instead.
-# API 2.26 doesn't accept dns in POST body - server created without DNS first.
+# API 2.26 does not accept dns in the POST body, so the server is created
+# without DNS first.
 - name: "Create the Realm's NFS server (without DNS initially)"
   ansible.builtin.uri:
     url: >-
@@ -285,9 +288,8 @@
     - _pure_realm_vip.status | default(0) != 200
     - "'already exists' not in (_pure_realm_vip.content | default(''))"
 
-# purefb_dns module in purestorage.flashblade 1.26.0 is broken (missing DnsPost
-# class), so the DNS is created via direct REST call instead. The everpure fork
-# may have this fixed, but OSAC uses the official upstream version.
+# Written directly so the Realm-scoped DNS, its services and the VIP it is
+# served from go out in one request against the pinned API version.
 - name: "Create the Realm-scoped DNS served from the VIP"
   ansible.builtin.uri:
     url: >-
@@ -447,7 +449,7 @@
 # for the core NFS functionality that osac.templates.pure_storage consumes.
 #
 # - name: "Create the Realm's object store account"
-#   purestorage.flashblade.purefb_s3acc:
+#   everpure.flashblade.purefb_s3acc:
 #     name: "{{ realm.name }}::{{ pure_realm_s3_account_name }}"
 #     state: present
 #     fb_url: "{{ pure_realm_fb_url }}"
@@ -522,7 +524,7 @@
     - "'already exists' not in (_pure_realm_admin.content | default(''))"
 
 - name: "Generate a self-signed certificate for the Realm"
-  purestorage.flashblade.purefb_certs:
+  everpure.flashblade.purefb_certs:
     name: "{{ realm.name }}::{{ pure_realm_cert_name }}"
     common_name: "{{ realm.interface_address }}"
     generate: true
@@ -530,9 +532,8 @@
     fb_url: "{{ pure_realm_fb_url }}"
     api_token: "{{ pure_realm_api_token }}"
 
-# purefb_tls_policy does not ship in the vendored
-# purestorage.flashblade 1.26.0, so the policy and its interface binding are
-# issued directly. Do not hand-edit vendor/ to add the module.
+# The policy and its interface binding are issued directly like the other
+# array-side writes in this role, at the pinned API version.
 - name: "Create the Realm's TLS policy"
   ansible.builtin.uri:
     url: >-

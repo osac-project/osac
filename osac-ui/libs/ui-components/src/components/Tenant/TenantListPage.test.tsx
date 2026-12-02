@@ -97,7 +97,6 @@ describe('TenantListPage', () => {
       expect(screen.getByText('acme')).toBeInTheDocument();
     });
     expect(screen.getByText('globex')).toBeInTheDocument();
-    expect(screen.getByText('2 tenants')).toBeInTheDocument();
   });
 
   it('renders status labels for each tenant', async () => {

@@ -1072,7 +1072,7 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
 			Id:   "existing-bg-secret",
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Metadata: privatev1.Metadata_builder{
 				Name:   "existing-bg",
 				Tenant: testTenant,
@@ -1096,7 +1096,6 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		ref := response.GetObject().GetSpec().GetBreakGlassCredentialsSecret()
 		Expect(ref.GetId()).To(Equal("existing-bg-secret"))
 		Expect(ref.GetName()).To(Equal("existing-bg"))
-		Expect(response.GetObject().GetStatus().GetBreakGlassCredentials()).To(BeNil())
 	})
 
 	It("Deletes the break-glass secret on soft-delete even when projects remain", func() {
@@ -1120,7 +1119,7 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
 			Id:   "tenant-bg-secret",
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Metadata: privatev1.Metadata_builder{
 				Name:   breakGlassCredentialsSecretName,
 				Tenant: "secret-blocked-tenant",
@@ -1177,7 +1176,7 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
 			Id:   "predeleted-bg-secret",
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Metadata: privatev1.Metadata_builder{
 				Name:   breakGlassCredentialsSecretName,
 				Tenant: "predeleted-secret-tenant",
@@ -1231,7 +1230,7 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
 			Id:   "stale-bg-secret",
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Metadata: privatev1.Metadata_builder{
 				Name:   breakGlassCredentialsSecretName,
 				Tenant: "stale-ref-tenant",

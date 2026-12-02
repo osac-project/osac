@@ -101,13 +101,18 @@
       vars:
         result: >-
           {% if item.resources | length > 0 -%}
-          Secret 'pure-realm-{{ item.item.name }}' exists with {{ item.resources[0].data.keys() | list | length }} data fields
-          {%- else -%}
-          Secret 'pure-realm-{{ item.item.name }}' NOT found
-          {%- endif %}
+          Secret 'pure-realm-{{ item.item.name }}' exists with {{ item.resources[0].data.keys() | list | length }} data fields{%- else -%}
+          Secret 'pure-realm-{{ item.item.name }}' NOT found{%- endif %}
       loop: "{{ _realm_secrets_check.results }}"
       loop_control:
         label: "{{ item.item.name }}"
+
+    - name: Count verified Realm Secrets
+      ansible.builtin.set_fact:
+        _realm_secrets_verified: >-
+          {{ _realm_secrets_check.results
+             | selectattr('resources', 'defined')
+             | selectattr('resources', '!=', []) | list | length }}
 
     - name: Test Summary
       ansible.builtin.debug:
@@ -116,6 +121,6 @@
           - "ROLE TEST COMPLETE"
           - "════════════════════════════════════════"
           - "Realms tested: {{ realms | map(attribute='name') | list }}"
-          - "Secrets verified: {{ _realm_secrets_check.results | selectattr('resources', 'defined') | selectattr('resources', '!=', []) | list | length }}/{{ realms | length }}"
+          - "Secrets verified: {{ _realm_secrets_verified }}/{{ realms | length }}"
           - "Next step: Test playbook_osac_provision_pure_realms.yml"
           - "════════════════════════════════════════"

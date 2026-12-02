@@ -302,3 +302,23 @@ def test_skip_release_check_is_recorded_in_the_report(
     data = yaml.safe_load((results / "conformance-report.yaml").read_text())
     assert data["releaseCheckSkipped"] is True
     assert "release check skipped" in capsys.readouterr().err
+
+
+def test_a_stale_results_directory_does_not_mask_a_release_mismatch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, tree, results = _runtime(tmp_path)
+    results.mkdir(parents=True, exist_ok=True)
+    (results / "conformance-report.yaml").write_text("stale")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
+
+    monkeypatch.setattr(cli, "verify_releases", fail)
+
+    assert main(["list"], runtime=runtime) == 2
+
+    err = capsys.readouterr().err
+    assert "does not match the suite image release" in err
+    assert "is not empty" not in err
+    assert not tree.collected

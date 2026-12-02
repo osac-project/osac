@@ -24,6 +24,10 @@ def _inspect(monkeypatch: pytest.MonkeyPatch, payload: Mapping[str, object]) -> 
     monkeypatch.setattr(image, "container_inspect", lambda *_args, **_kwargs: payload)
 
 
+def _no_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(image, "container_inspect", lambda *_args, **_kwargs: None)
+
+
 def _no_image_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(image, "_get", lambda *_args, **_kwargs: None)
 
@@ -111,7 +115,7 @@ def test_image_id_reference_is_not_a_release(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_unreachable_container_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    _inspect(monkeypatch, None)  # type: ignore[arg-type]
+    _no_container(monkeypatch)
 
     assert image.suite_image_release(Path("/nonexistent.sock"), container_id="id") == ""
 

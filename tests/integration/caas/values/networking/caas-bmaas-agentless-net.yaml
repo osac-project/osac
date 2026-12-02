@@ -1,0 +1,17 @@
+global:
+  services:
+    caas: {enabled: true}
+    bmaas: {enabled: true}
+    vmaas: {enabled: false}
+    maas: {enabled: false}
+  networking:
+    provisioningEnabled: true
+    fabricManager: agentless_net
+    k8sManager: ""
+
+operator:
+  controllers:
+    computeInstance: false
+
+bmf:
+  replicaCount: 1

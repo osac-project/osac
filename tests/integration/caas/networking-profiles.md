@@ -5,11 +5,11 @@ profile list used by the local runner. Each immutable manager configuration
 uses a fresh Kind cluster. A candidate or runnable-after-dependency row is not
 evidence that its integrated profile has passed.
 
-Run an individual runnable profile with
+Run a profile with
 `make -C tests/integration/caas profile PROFILE=<profile-name>`. The runner
 creates a unique cluster, refuses to reuse an existing one, and removes only
-the cluster it created. Network-enabled profiles start the OSAC-6194 Netris
-fixture around AWX bootstrap and preparation.
+the cluster it created. Contract-rejected profiles run the same command and
+must observe the documented installer or NetworkClass rejection.
 
 The runner's current suite verifies profile registration, tenant defaults,
 production AWX jobs and fixture state. Workload lifecycle scenarios listed
@@ -25,29 +25,31 @@ The disabled profile creates no pool.
 
 | Profile | Services | Fabric Manager | Kubernetes Manager | Expected result | Required scenario | Current profile evidence |
 |---|---|---|---|---|---|---|
-| `networking-disabled` | CaaS, BMaaS | Configured Netris registration; provisioning off | Configured CUDN EVPN registration; provisioning off | Pass; no manager jobs | Tenant defaults become ready without provider jobs | ComputeInstance stays off (no KubeVirt APIs in this Kind env); fixture-free runner path. |
+| `networking-disabled` | CaaS, BMaaS | Configured Netris registration; provisioning off | Configured CUDN EVPN registration; provisioning off | Pass; no manager jobs | Tenant defaults become ready without provider jobs | ComputeInstance stays off; no KubeVirt APIs are needed. |
 | `caas-bmaas-netris-no-vmaas` | CaaS, BMaaS | `netris` | None | Pass | Production Fabric tasks run; CaaS worker path remains available | Profile values added; integrated run awaits OSAC-6194. |
 | `bmaas-netris` | BMaaS | `netris` | None | Pass | Production Fabric tasks and physical/DHCP path | Profile values added; integrated run awaits OSAC-6194. |
 | `vmaas-netris-cudn-evpn` | VMaaS | `netris` | `cudn_evpn` | Pass | Production Fabric and Kubernetes Manager jobs; ComputeInstance controller enabled | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
 | `all-services-netris-cudn-evpn` | CaaS, BMaaS, VMaaS | `netris` | `cudn_evpn` | Pass | All service prerequisites enabled; real AWX dispatch for both managers | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
-| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Profile values and runner wiring exist; integrated run awaits OSAC-6195. |
-| `caas-agentless-net` | CaaS, BMaaS | `agentless_net` | None | Needs contract evidence | Verify worker attachment requirements against AgentlessNet behavior | Unqualified; do not count as supported or rejected. |
-| `vmaas-agentless-cudn-evpn` | VMaaS | `agentless_net` | `cudn_evpn` | Reject | Manager resolution rejects the missing EVPN network type | Contract rejection; no profile run required. |
-| `vmaas-no-kubernetes-manager` | VMaaS | `netris` | None | Reject | Installer rejects VMaaS without a Kubernetes Manager | Contract rejection; no profile run required. |
+| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Fixture and runner wiring exist; integrated run remains to be recorded. |
+| `caas-agentless-net` | CaaS, BMaaS | `agentless_net` | None | Pass | CaaS and BMaaS controllers are enabled; production AgentlessNet tasks run through AWX | Fixture and runner wiring exist; CaaS worker lifecycle remains consumer coverage in OSAC-7926. |
+| `vmaas-agentless-cudn-evpn` | VMaaS | `agentless_net` | `cudn_evpn` | Reject | NetworkClass rejects the manager pair because AgentlessNet does not advertise EVPN | Runner deploys the profile and checks the NetworkClass rejection. |
+| `vmaas-no-kubernetes-manager` | VMaaS | `netris` | None | Reject | Installer rejects VMaaS without a Kubernetes Manager | Runner renders the profile and checks the installer error. |
 
 The base Kind installation enables CaaS and BMaaS controllers. VMaaS networking
-profiles explicitly enable `operator.controllers.computeInstance`; the
-networking-disabled profile keeps that controller off because this Kind
-environment does not install KubeVirt APIs. CaaS requires BMaaS because its
-workers are bare-metal instances.
+profiles explicitly enable `operator.controllers.computeInstance` and install
+the existing fake VirtualMachine and VirtualMachineInstance API schemas before
+the OSAC operator starts. They do not install a KubeVirt control plane or claim
+to provision VMs. The networking-disabled profile keeps the ComputeInstance
+controller off. CaaS requires BMaaS because its workers are bare-metal
+instances.
 
 ## Capability and configuration rules
 
 | Configuration | Expected result | Evidence |
 |---|---|---|
 | `cudn_evpn` paired with Netris | Valid | Both registrations advertise EVPN. |
-| `cudn_evpn` paired with AgentlessNet | Reject | AgentlessNet advertises no network type. |
-| VMaaS enabled without a Kubernetes Manager | Reject | Installer requires one for VM networking. |
+| `cudn_evpn` paired with AgentlessNet | Reject | Profile runner checks the NetworkClass failure; AgentlessNet advertises no network type. |
+| VMaaS enabled without a Kubernetes Manager | Reject | Profile runner checks the installer's render error. |
 | Default ICMP SecurityGroup rules with Netris or AgentlessNet | Valid | Both Fabric registrations declare `security_group_icmp`. |
 | Default ICMP SecurityGroup rules with `cudn_evpn` | Reject | The Kubernetes Manager does not declare ICMP support; use `PROTOCOL_ALL`. |
 | East-west Ethernet with Netris | Valid candidate | Netris declares `eastWestEthernet`; integrated proof is not yet recorded. |
@@ -87,13 +89,12 @@ and fixture state; a Ready resource or successful job alone is insufficient.
   simulator only supplies external status conditions and deterministic CUDN
   hold/retry behavior; it does not simulate traffic or replace the production
   `cudn_evpn` role.
-- OSAC-6194 owns the AWX-reachable Netris fake and per-run controls. PR #2612 is
-  open with changes requested, so Netris profiles remain blocked until that
-  fixture is merged and wired into the runner.
-- OSAC-6195 owns the AgentlessNet AWX state and switch fixture. PR #2611 is open;
-  when that fixture is present the profile runner prepares it, mounts it into
-  Kind/AWX networking workers, injects `network-fulfillment-ig` settings, and
-  asserts recorded switch state after production jobs.
+- OSAC-6194 owns the AWX-reachable Netris fake and per-run controls. Netris
+  profiles require its fixture to be present before they run.
+- OSAC-6195 owns the AgentlessNet AWX state and switch fixture. Its fixture is
+  merged. The profile runner prepares it, mounts it into Kind/AWX workers, injects
+  `network-fulfillment-ig` settings, and asserts recorded switch state after
+  production jobs.
 - Physical dataplane and vendor certification are outside this test boundary.
 
 ## Design references

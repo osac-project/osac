@@ -5,6 +5,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -293,6 +295,13 @@ const maxUnroutedUnmounts = 4
 // target that is still mounted after a successful unpublish, so the mount
 // would otherwise outlive the pod.
 func (n *NodeServer) unmountUnroutedTarget(volumeID, targetPath string) error {
+	// The mount check and the unmount must act on the same path, so refuse a
+	// relative path or one with ".." parts rather than resolve it.
+	if !filepath.IsAbs(targetPath) || slices.Contains(strings.Split(targetPath, "/"), "..") {
+		return status.Errorf(codes.InvalidArgument,
+			"target path %q for volume %q must be absolute and contain no \"..\"", targetPath, volumeID)
+	}
+	targetPath = filepath.Clean(targetPath)
 	for i := 0; ; i++ {
 		mounted, err := n.mounter.IsMountPoint(targetPath)
 		if err != nil {

@@ -1458,6 +1458,17 @@ func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
 		ns, _ := newServer(t, &fakeMounter{mountErr: errors.New("mountinfo unreadable")})
 		assertGRPCCode(t, unpublish(ns, "vol-x", "/target/vol-x"), codes.Internal)
 	})
+
+	for _, target := range []string{"/target/a/../b", "target/vol-x"} {
+		t.Run("an unsafe target path is rejected: "+target, func(t *testing.T) {
+			m := &fakeMounter{layers: 1}
+			ns, _ := newServer(t, m)
+			assertGRPCCode(t, unpublish(ns, "vol-x", target), codes.InvalidArgument)
+			if len(m.unmounted) != 0 {
+				t.Errorf("unmounted %v, want none", m.unmounted)
+			}
+		})
+	}
 }
 
 func TestNodePublishChecksVIPReachability(t *testing.T) {

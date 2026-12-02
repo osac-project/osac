@@ -2856,14 +2856,33 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     ```
 
     `READY` means the managers accepted the configuration, not that traffic
-    flows, and the install preflight checks no networking. With provider
-    networking enabled, prove the data path with test VMs: traffic between two
-    VMs, a VM reaching its gateway, NAT egress through a NATGateway, and
-    ingress through an attached ExternalIP.
+    flows, and the install preflight checks no networking. See
+    [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
+    for what step 15's report proves. With provider networking and VMaaS
+    enabled, prove the data path with test VMs: traffic between two VMs, a VM
+    reaching its gateway, NAT egress through a NATGateway, ingress through an
+    attached ExternalIP, and recovery of a create that stayed PENDING while
+    the backend was unreachable. If your fabric enforces SecurityGroups, also
+    verify that a rule allows traffic, its absence denies it, and a rule
+    update takes effect. When standard CaaS is enabled, also create a cluster
+    and confirm its ingress reservation is stable across retries and is
+    released when the cluster is deleted, including a repeated release. When
+    VMaaS is disabled, the VM checks do not apply: for a CaaS-only
+    installation, verify the cluster checks above and confirm the cluster's
+    API and `*.apps` endpoints answer and pod egress uses the NATGateway.
 
 14. Run a service smoke test, as described in the Verification section of the
     workflow in [Section 6](#6-installation-workflows-by-service) for your
     service.
+
+15. When the release ships tests for your service, run the conformance suite
+    against this installation and read its report and named checks, as
+    described in
+    [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
+    If the selected profiles have no tests, the suite exits `2` and writes no
+    report; that is not a pass. A `conformant` report does not replace the
+    data-path verification in step 13. For every other service, step 14
+    remains the smoke test.
 
 ---
 
@@ -3135,7 +3154,7 @@ reconciles the `ConfigMap` from those values.
 
 ### 8.5 Additional resources
 
-- Fabric Manager build, handover, and lab verification:
+- Fabric Manager build, handover, and conformance run:
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md)
 - EVPN host networking: "EVPN host networking (VMaaS)" in the
   [Helm Deployment Guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/helm-deployment-guide.md#evpn-host-networking-vmaas)
@@ -3169,12 +3188,16 @@ reconciles the `ConfigMap` from those values.
 - Networking in a connected deployment, with one `NetworkClass`, IPv4 only.
   Provider networking supports VMaaS and the standard CaaS endpoint lifecycle
   only with a Fabric Manager that passes the networking conformance suite
-  profiles for each enabled service against this OSAC release. For CaaS, the
-  verification must include `reserve_cluster_ingress_ip` and
-  `release_cluster_ingress_ip`. Until the conformance suite covers those tasks,
-  the provider's lab verification stands in for it (see part 6 of the
-  [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)).
-  OSAC does not enforce this.
+  profiles for each enabled service in a `conformant` report for this OSAC
+  release. See
+  [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
+  for the suite's current coverage. This release does not ship those profile
+  tests, so that report is not available yet and the production support
+  condition for provider networking is not met. The lab checks in step 13 of
+  [Section 7](#7-verifying-the-installation) are readiness checks, not support
+  evidence. For a CaaS-only installation, step 13 covers the cluster checks
+  instead of the VM checks. The report is self-reported, and OSAC does not
+  enforce this.
 
 ### 9.2 Evaluation only
 

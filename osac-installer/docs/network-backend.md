@@ -14,6 +14,8 @@ global:
     excludedIpv4Cidrs: []          # provider infrastructure ranges
     fabricManager: acme_fabric     # required: the Fabric Manager registration name
     k8sManager: cudn_evpn          # "" or cudn_evpn; required with VMaaS
+    agentlessNet:
+      transitPoolCidr: 100.64.0.0/16  # AgentlessNet only; required with provisioning
     networkClass:
       defaults:
         virtualNetworkIPv4CIDR: 10.200.0.0/16
@@ -50,6 +52,18 @@ aap:
   `cudn_evpn` declares no capability, so with provider networking enabled
   SecurityGroups reject `PROTOCOL_ICMP`; use `PROTOCOL_ALL`, which includes
   ICMP.
+- `agentlessNet.transitPoolCidr`: AgentlessNet only, and required when
+  `fabricManager` is `agentless_net` and `provisioningEnabled` is `true`. Each
+  VirtualNetwork's `/31` transit link is allocated from this provider-owned
+  pool instead of the tenant CIDR, so tenant Subnets cannot collide with it.
+  It must be `/19` or shorter, because the provider VLAN range is 1-4094 and
+  every VLAN can hold one Subnet owned by a VirtualNetwork with its own
+  transit link. It may not overlap `networkClass.defaults.virtualNetworkIPv4CIDR`
+  or `excludedIpv4Cidrs`, and it is added to the exclusions Fulfillment
+  enforces. The installer rejects the value for any other Fabric Manager and
+  rejects a raw `AGENTLESS_NET_TRANSIT_POOL` entry in
+  `aap.instanceGroups.networkFulfillment`. It cannot change while
+  VirtualNetworks exist.
 - `networkClass.defaults` and `networkClass.eastWestCapabilities` become the
   NetworkClass and cannot change after installation. Rules use SecurityGroup
   rule fields: TCP and UDP rules need `portFrom` and `portTo`; ICMP and ALL

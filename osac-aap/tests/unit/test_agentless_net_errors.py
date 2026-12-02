@@ -79,6 +79,7 @@ def test_module_only_exports_explicit_public_errors(monkeypatch, kind, code, ret
         params={
             "action": "ensure_virtual_network", "state_file": "unused",
             "uid": UID_ONE, "tenant_id": "test", "virtual_network_cidr": "10.0.0.0/24",
+            "transit_pool_cidr": "100.64.0.0/16",
         },
         check_mode=False,
         fail_json=Mock(),

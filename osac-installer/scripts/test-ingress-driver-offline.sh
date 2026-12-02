@@ -682,6 +682,17 @@ if ! ok "$rc" && log_has "$WORK/s14m" "cannot be combined with INGRESS_DRIVER=ga
   pass "14m tagged flow values-file gatewayAddress rejected"
 else fail "14m tagged flow values-file gatewayAddress rejected (rc=$rc)"; fi
 
+# A globbed overlay expands the same way for the check as it does for
+# the Helm recipe that word-splits the list unquoted.
+mkdir -p "$WORK/gwaddr-glob"
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-glob/a-empty.yaml"
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-glob/b-set.yaml"
+rc=$(run_make "$WORK/s14n" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-glob/*.yaml")
+if ! ok "$rc" && log_has "$WORK/s14n" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14n" "b-set.yaml" && ! log_has "$WORK/s14n" "a-empty.yaml"; then
+  pass "14n globbed overlay gatewayAddress rejected with the offending file"
+else fail "14n globbed overlay gatewayAddress rejected with the offending file (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

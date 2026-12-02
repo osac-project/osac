@@ -13,7 +13,10 @@ fails the install when this script prints anything.
 The values lists arrive through the environment (INSTANCE_VALUES,
 INSTANCE_VALUES_EXTRA), never as command-line arguments and never
 interpolated into a shell command: caller-supplied lists are data, and
-shell metacharacters in a file name must not execute.
+shell metacharacters in a file name must not execute. The install
+recipes word-split and glob-expand these lists unquoted before Helm
+sees them, so the checker expands the same patterns the same way - a
+globbed overlay is checked like the files Helm receives.
 
 The files are parsed with a real YAML parser, so every valid spelling
 of the setting counts - block and flow style, quoted keys, anchors and
@@ -28,6 +31,7 @@ Run: uv run --script scripts/check-gateway-address.py   (no arguments)
 """
 from __future__ import annotations
 
+import glob
 import os
 import sys
 
@@ -36,13 +40,28 @@ import yaml
 PATH_KEYS = ("service", "ingress", "gatewayapi", "gatewayAddress")
 
 
-def main() -> int:
-    files = os.environ.get("INSTANCE_VALUES", "").split()
-    files += os.environ.get("INSTANCE_VALUES_EXTRA", "").split()
-    hits = []
-    for name in files:
-        if name in ("-f", "--values") or not os.path.isfile(name):
+def candidate_files() -> list[str]:
+    """Yield the values files Helm receives, from the exported lists.
+
+    The recipes pass the lists to Helm unquoted, so the shell word-splits
+    and glob-expands them; expand the same patterns here (sorted, like the
+    shell) so a globbed overlay cannot slip past the check. A pattern that
+    matches nothing stays unmatched here and fails in Helm on its own.
+    """
+    words = os.environ.get("INSTANCE_VALUES", "").split()
+    words += os.environ.get("INSTANCE_VALUES_EXTRA", "").split()
+    for name in words:
+        if name in ("-f", "--values"):
             continue
+        if any(char in name for char in "*?["):
+            yield from sorted(glob.glob(name))
+        elif os.path.isfile(name):
+            yield name
+
+
+def main() -> int:
+    hits = []
+    for name in candidate_files():
         try:
             with open(name, encoding="utf-8") as handle:
                 doc = yaml.safe_load(handle)

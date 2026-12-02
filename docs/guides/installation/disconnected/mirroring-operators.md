@@ -342,11 +342,37 @@ is nonempty is not content validation. Retain the reviewed artifact and its
 namespace/name with the selected digests for the handoff. If the work is
 regenerated, repeat this review; do not overlap regeneration and application.
 
-Before applying, record each pool's current rendered configuration so Step 2e
-can prove that the new mirror configuration was consumed:
+Before applying, record the first baseline so Step 2e can prove that the new
+mirror configuration was rendered and consumed. Do not overwrite these files on
+a retry; delete them only when starting a new mirror update.
 
 ```bash
-oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-before.txt
+registries_conf() {
+  oc get machineconfig "$1" -o json |
+    jq -r '[.spec.config.storage.files[]? |
+      select(.path == "/etc/containers/registries.conf") |
+      (.contents.inline // .contents.source // empty)] | first // empty'
+}
+registries_hash() {
+  local content
+  content=$(registries_conf "$1") || return 1
+  [ -n "$content" ] || return 1
+  printf '%s' "$content" | cksum | awk '{print $1 ":" $2}'
+}
+registries_mc_baseline() {
+  oc get mcp -l machineconfiguration.openshift.io/mco-built-in \
+    -o jsonpath='{.items[*].metadata.name}' |
+    tr ' ' '\n' |
+    while read -r pool; do
+      [ -n "$pool" ] || continue
+      mc="99-${pool}-generated-registries"
+      hash=$(registries_hash "$mc" 2>/dev/null || true)
+      printf '%s %s\n' "$mc" "${hash:-missing}"
+    done
+}
+test -s mcp-before.txt || oc get mcp \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-before.txt
+test -s registries-mc-before.txt || registries_mc_baseline > registries-mc-before.txt
 ```
 
 Run the following as a standalone **Bash** script with **Mike Farah yq v4**
@@ -464,7 +490,7 @@ mirror_rules() {
       | sort_by([.kind, .source, (.mirrors | join(",")), .policy])
     ' > "$1"
 }
-mirror_rules mirror-rules-before.json
+test -s mirror-rules-before.json || mirror_rules mirror-rules-before.json
 oc apply --server-side -f "$policy_work/mirrors.json"
 oc apply --server-side -f "$policy_work/CatalogSource.json"
 oc apply --server-side -f "$policy_work/ClusterCatalog.json"
@@ -512,13 +538,24 @@ a configuration that needs a rollout:
   configuration does not change. This covers an idempotent re-apply and an
   addition that only duplicates an existing source, mirrors and policy. Record
   the unchanged rendered configuration and keep the standard wait.
-- If any effective rule changed, including a digest-only addition, require
-  every pool to advance to a new rendered configuration and then report
-  `Updated=True`.
+- If any effective rule changed, including a digest-only addition, require the
+  MCO-generated `99-<pool>-generated-registries` MachineConfig to change, every
+  pool to advance to a new rendered configuration, and that rendered
+  configuration's `registries.conf` content to match the generated
+  MachineConfig before accepting `Updated=True`.
+
+The generated registry MachineConfig is the MCO's rendering of the applied
+mirror rules. Comparing its `registries.conf` content with the pool's rendered
+configuration proves those rules reached the pool, not just that an unrelated
+MachineConfig rollout finished.
 
 ```bash
 test -s mcp-before.txt || {
   echo "ERROR: mcp-before.txt is missing; run the Step 2d snapshot first" >&2
+  exit 1
+}
+test -s registries-mc-before.txt || {
+  echo "ERROR: registries-mc-before.txt is missing; run Step 2d first" >&2
   exit 1
 }
 test -s mirror-rules-before.json || {
@@ -530,6 +567,19 @@ test -s mirror-rules-after.json || {
   exit 1
 }
 
+registries_conf() {
+  oc get machineconfig "$1" -o json |
+    jq -r '[.spec.config.storage.files[]? |
+      select(.path == "/etc/containers/registries.conf") |
+      (.contents.inline // .contents.source // empty)] | first // empty'
+}
+registries_hash() {
+  local content
+  content=$(registries_conf "$1") || return 1
+  [ -n "$content" ] || return 1
+  printf '%s' "$content" | cksum | awk '{print $1 ":" $2}'
+}
+
 if cmp -s mirror-rules-before.json mirror-rules-after.json; then
   echo "Effective mirror configuration unchanged; recording the unchanged rendered configuration."
   oc wait mcp --all --for=condition=Updated --timeout=30m
@@ -537,6 +587,12 @@ else
   deadline=$((SECONDS + 1800))
   while :; do
     pending=0
+    while read -r mc before_hash; do
+      current_hash=$(registries_hash "$mc" 2>/dev/null || true)
+      if [ -z "$current_hash" ] || [ "$current_hash" = "$before_hash" ]; then
+        pending=1
+      fi
+    done < registries-mc-before.txt
     while read -r pool before; do
       if ! current=$(oc get mcp "$pool" -o jsonpath='{.status.configuration.name}') ||
          [ -z "$current" ]; then
@@ -545,6 +601,19 @@ else
       fi
       if [ "$current" = "$before" ] ||
          ! oc wait mcp/"$pool" --for=condition=Updated --timeout=1s >/dev/null 2>&1; then
+        pending=1
+        continue
+      fi
+      registry_mc=$(oc get mcp "$pool" -o json |
+        jq -r '[.status.configuration.source[]? |
+          select(.name | endswith("-generated-registries")) | .name] | first // empty')
+      if [ -z "$registry_mc" ]; then
+        pending=1
+        continue
+      fi
+      expected=$(registries_conf "$registry_mc")
+      actual=$(registries_conf "$current")
+      if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
         pending=1
       fi
     done < mcp-before.txt

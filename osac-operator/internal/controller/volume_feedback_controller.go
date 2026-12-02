@@ -236,7 +236,7 @@ func syncVolumeStatusMessage(obj *v1alpha1.Volume, remote *privatev1.Volume) {
 			switch condition.Reason {
 			case vastNFSReasonCreateOutcomeUnknown, vastNFSReasonCleanupBlocked, "DeletionRetrying",
 				vastNFSReasonVendorControllerNotConfigured, vastNFSReasonVendorControllerUnreachable,
-				vastNFSReasonDeletionConfigInvalid:
+				vastNFSReasonDeletionConfigInvalid, vendorCSITrustUnavailableReason:
 				remote.GetStatus().SetMessage(condition.Message)
 				return
 			}

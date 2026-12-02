@@ -108,7 +108,7 @@ func newProvisionerWithEndpoints(t *testing.T, csiCli *fakeCSIClient, secret *co
 		reader:          builder.Build(),
 		configNamespace: "osac-system",
 		endpoints:       endpoints,
-		dial: func(_ context.Context, endpoint string) (vendorCSIClient, func() error, error) {
+		dial: func(_ context.Context, endpoint string, _ v1alpha1.VolumeProtocol) (vendorCSIClient, func() error, error) {
 			dialed.dialedEndpoint = endpoint
 			dialed.dials++
 			return dialed, func() error { return nil }, nil
@@ -613,7 +613,7 @@ func closedLocalEndpoint(t *testing.T) string {
 func TestUnreachableVendorControllerIsAKnownFailure(t *testing.T) {
 	p, _ := newProvisionerWithEndpoints(t, &fakeCSIClient{}, fullSecret(),
 		map[string]string{"vast": closedLocalEndpoint(t)})
-	p.dial = dialVendorController
+	p.dial = p.dialVendorController
 	_, createErr := p.CreateVolume(t.Context(), blockCreateReq())
 	calls := map[string]error{
 		"CreateVolume": createErr,
@@ -645,16 +645,16 @@ func TestCheckReachableReportsMissingRoute(t *testing.T) {
 
 func TestNewVastVendorProvisionerFailFast(t *testing.T) {
 	reader := fake.NewClientBuilder().Build()
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", nil, ""); err == nil {
 		t.Errorf("expected error for empty endpoints")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(reader, "", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for empty config namespace")
 	}
-	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}); err == nil {
+	if _, err := NewVastVendorProvisioner(nil, "osac-system", map[string]string{"vast": "x:50051"}, ""); err == nil {
 		t.Errorf("expected error for nil reader")
 	}
-	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}); err != nil {
+	if _, err := NewVastVendorProvisioner(reader, "osac-system", map[string]string{"vast": "x:50051"}, ""); err != nil {
 		t.Errorf("unexpected error for valid config: %v", err)
 	}
 }

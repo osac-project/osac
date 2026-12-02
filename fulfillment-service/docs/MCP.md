@@ -59,6 +59,29 @@ and, where applicable, a typed reference kind. It never returns free-text
 titles or descriptions, annotations, status messages, credentials, provider
 data, or raw protobuf JSON.
 
+## Write diagnostics
+
+Every supported write exchanges the signed-in caller's MCP token once for an
+osac-api token and forwards only that token to the public Fulfillment API.
+The MCP edge generates a fresh random `request_id` before dispatch and returns
+it in every success and error envelope. A successful result also includes the
+public resource ID when the API supplies one; a rejected or early-failed write
+does not invent a resource or provider outcome.
+
+Each write emits one sanitized structured diagnostic containing only the
+request ID, tool, action, timestamp, duration, and immediate gRPC code. MCP
+logs, traces, and metrics do not contain bearer tokens, raw or derived caller
+identities, tenant or resource IDs, Secret bytes, prompts, or unrestricted
+request and response bodies.
+
+Given the caller-facing request ID and resource ID, an authorized operator can
+inspect the matching MCP diagnostic and then follow the resource through
+existing Fulfillment status, reconciler, Kubernetes CR, and provider
+diagnostics. The immediate gRPC result records API acceptance or rejection,
+not provisioning readiness. MCP adds no durable write-history record, core
+Fulfillment audit API, or tenant-admin history view; `metadata.creator`
+remains create-only.
+
 ## Supported network writes
 
 `create_network_resource` creates exactly one `virtual_network`, `subnet`, or

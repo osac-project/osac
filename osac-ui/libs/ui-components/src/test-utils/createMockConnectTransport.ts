@@ -621,7 +621,9 @@ export type MockTransportOverrides = {
     | Promise<MessageInitShape<typeof StorageBackendsDeleteResponseSchema>>;
   onExternalIPPoolList?: (
     req: ExternalIPPoolsListRequest,
-  ) => MessageInitShape<typeof ExternalIPPoolsListResponseSchema>;
+  ) =>
+    | MessageInitShape<typeof ExternalIPPoolsListResponseSchema>
+    | Promise<MessageInitShape<typeof ExternalIPPoolsListResponseSchema>>;
   onExternalIPPoolCreate?: (
     req: ExternalIPPoolsCreateRequest,
   ) => ExternalIPPoolsCreateResponse | Promise<ExternalIPPoolsCreateResponse>;

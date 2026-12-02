@@ -24,7 +24,7 @@ import (
 func testClusterNodeSets(instanceTypeID string, size int32) map[string]*publicv1.ClusterNodeSet {
 	return map[string]*publicv1.ClusterNodeSet{
 		"my-node-set": publicv1.ClusterNodeSet_builder{
-			Size: new(size), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID, Shared: true}.Build(),
+			Size: new(size), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID, Shared: true}.Build()}.Build(),
 		}.Build(),
 	}
 }
@@ -35,7 +35,7 @@ func TestClusterNodeSetsSharedHardware(t *testing.T) {
 		t.Fatalf("unexpected node sets: %v", nodeSets)
 	}
 	nodeSet := nodeSets["my-node-set"]
-	ref := nodeSet.GetBaremetalInstanceType()
+	ref := nodeSet.GetBareMetal().GetInstanceType()
 	if !ref.GetShared() {
 		t.Fatal("bare metal instance type fixture must set shared=true")
 	}

@@ -83,6 +83,43 @@ var _ = Describe("REST gateway", func() {
 		Expect(body).NotTo(HaveKey("node_sets"))
 	})
 
+	It("Should return the deleted object directly from the public REST gateway", func() {
+		// Create a cluster template with no finalizers, so the delete is accepted immediately:
+		templateID := newTemplateID("rest-delete")
+		_, err := templatesClient.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
+			Object: privatev1.ClusterTemplate_builder{
+				Id:          templateID,
+				Title:       "REST delete template",
+				Description: "REST delete template.",
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		request, err := http.NewRequestWithContext(
+			ctx,
+			http.MethodDelete,
+			fmt.Sprintf("/api/fulfillment/v1/cluster_templates/%s", templateID),
+			nil,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		response, err := tool.ExternalView().AdminClient().Do(request)
+		Expect(err).ToNot(HaveOccurred())
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusOK), string(data))
+
+		var body map[string]any
+		Expect(json.Unmarshal(data, &body)).To(Succeed())
+		Expect(body).To(HaveKeyWithValue("id", templateID))
+		metadata, ok := body["metadata"].(map[string]any)
+		Expect(ok).To(BeTrue(), string(data))
+		deletionTimestamp, ok := metadata["deletion_timestamp"].(string)
+		Expect(ok).To(BeTrue(), string(data))
+		Expect(deletionTimestamp).ToNot(BeEmpty())
+		Expect(body).NotTo(HaveKey("object"))
+	})
+
 	It("Should be possible to fetch cluster templates via private REST API", func() {
 		// Create a cluster template:
 		templateID := newTemplateID("my")

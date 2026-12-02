@@ -294,6 +294,9 @@ def exchange(message: dns.message.Message, request: EndpointRequest) -> dns.mess
         raise DriverError("authentication") from None
     except (OSError, EOFError, dns.exception.Timeout):
         raise DriverError("transport") from None
+    except dns.exception.FormError as error:
+        # dnspython 2.9+ rejects an unsigned reply to a signed request here.
+        raise DriverError("authentication" if "TSIG" in str(error) else "invalid_response") from None
     except (dns.exception.DNSException, ValueError):
         raise DriverError("invalid_response") from None
     if not response.had_tsig or response.keyname != request.key.name or response.keyalgorithm != request.key.algorithm:

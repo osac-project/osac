@@ -135,7 +135,7 @@ var _ = Describe("create baremetalinstancetype command", func() {
 			cmd := Cmd()
 			flag := cmd.Flags().Lookup("uefi-secure-boot-supported")
 			Expect(flag).NotTo(BeNil())
-			Expect(flag.Usage).To(ContainSubstring("SECURE BOOT"))
+			Expect(flag.Usage).To(ContainSubstring("BOOLEAN"))
 		})
 	})
 

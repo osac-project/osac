@@ -1,6 +1,7 @@
+import { toJsonString } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 
-import { type AddOnOperator, AddOnOperators } from '@osac/types';
+import { type AddOnOperator, AddOnOperatorSchema, AddOnOperators } from '@osac/types';
 
 import { useApiFetch } from '../api-context';
 import { cel } from '../cel';
@@ -14,10 +15,11 @@ export const useOperatorSelectionMetadata = (
 ) => {
   const client = useApiFetch(AddOnOperators);
   const seedIds = [...new Set([...page.map((operator) => operator.id), ...selectedIds])].sort();
+  const pageSnapshot = page.map((operator) => toJsonString(AddOnOperatorSchema, operator));
 
   return useResourceQuery(
     AddOnOperators,
-    ['selection-metadata', seedIds, page],
+    ['selection-metadata', seedIds, pageSnapshot],
     async (signal) => {
       const operators = new Map(page.map((operator) => [operator.id, operator]));
       const missing = new Set<string>();

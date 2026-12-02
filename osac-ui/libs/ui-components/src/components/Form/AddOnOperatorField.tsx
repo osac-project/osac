@@ -27,6 +27,7 @@ import {
   operatorDisabledReason,
   operatorDisplayName,
   requiredDependencyIds,
+  resolveOperatorReference,
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
 
@@ -100,6 +101,10 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
   };
 
   const removeReference = (reference: OperatorReferenceValue) => {
+    const operator = resolveOperatorReference(operators, reference);
+    if (operator && requiredIds.has(operator.id)) {
+      return;
+    }
     if (reference.id) {
       toggle(reference.id);
       return;
@@ -129,12 +134,14 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           {selected.length ? (
             <LabelGroup aria-label={t('Selected operators')} numLabels={selected.length}>
               {selected.map((reference, index) => {
-                const operator = operators.find((candidate) => candidate.id === reference.id);
+                const operator = resolveOperatorReference(operators, reference);
                 const displayName = operator
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
                 const required =
-                  metadataPending || Boolean(metadataQuery.error) || requiredIds.has(reference.id);
+                  metadataPending ||
+                  Boolean(metadataQuery.error) ||
+                  requiredIds.has(operator?.id || reference.id);
                 return (
                   <Label
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}

@@ -1,11 +1,7 @@
 import type { TFunction } from 'i18next';
 import { coerce, gt, lt } from 'semver';
 
-import type {
-  AddOnOperator,
-  AddOnOperatorLocalReference,
-  AddOnOperatorReference,
-} from '@osac/types';
+import type { AddOnOperator, AddOnOperatorLocalReference } from '@osac/types';
 
 export interface OperatorReferenceValue {
   id: string;
@@ -30,7 +26,7 @@ const sameScope = (left: AddOnOperator, right: AddOnOperator): boolean =>
 
 export const resolveOperatorReference = (
   operators: AddOnOperator[],
-  reference: AddOnOperatorReference,
+  reference: OperatorReferenceValue,
 ): AddOnOperator | undefined => {
   if (reference.id) {
     return operators.find((operator) => operator.id === reference.id);

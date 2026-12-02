@@ -372,6 +372,36 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByText('second')).toBeInTheDocument();
   });
 
+  it('keeps a resolved name-only dependency chip until its dependent is removed', async () => {
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'catalog-item-1',
+      metadata: { name: 'existing-item', tenant: 'test-tenant' },
+      template: { id: 'template-1' },
+      fields: {
+        addOnOperators: {
+          behavior: {
+            case: 'locked',
+            value: {
+              items: [
+                { id: 'metrics', name: 'metrics', tenant: 'shared', project: 'platform' },
+                { name: 'core', tenant: 'shared', project: 'platform' },
+              ],
+            },
+          },
+        },
+      },
+    });
+    const { user } = renderWizard(item, {}, [CORE, METRICS]);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await screen.findByRole('button', { name: 'Remove Metrics' });
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove Core' }));
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+  });
+
   it('searches and pages choices, including keyboard selection', async () => {
     const operators = Array.from({ length: 11 }, (_, index) =>
       create(AddOnOperatorSchema, {
@@ -444,6 +474,26 @@ describe('ClusterCatalogItemWizard', () => {
     expect(await screen.findByRole('button', { name: 'Remove Core' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Trace' })).toBeDisabled());
     expect(screen.getByText('Required operator Missing is unavailable')).toBeInTheDocument();
+  });
+
+  it('loads operators with protobuf timestamps in the page query key', async () => {
+    const stamped = create(AddOnOperatorSchema, {
+      id: 'stamped',
+      title: 'Timestamped',
+      metadata: {
+        name: 'stamped',
+        creationTimestamp: { seconds: 1764547200n },
+      },
+    });
+    const { user } = renderWizard(undefined, {}, [stamped]);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Timestamped' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    await user.click(checkbox);
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 
   it('resolves name-only dependencies within an empty project scope', async () => {

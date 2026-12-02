@@ -81,7 +81,7 @@ func groupByTier(scList []storagev1.StorageClass) map[string][]storagev1.Storage
 
 func resolveLabeledStorageClasses(
 	ctx context.Context,
-	targetClient client.Client,
+	targetClient client.Reader,
 	tenantLabelValue, resolvedScope, duplicateScope string,
 	expectedTiers map[string]struct{},
 ) (tierResolutionResult, error) {
@@ -129,7 +129,7 @@ func resolveLabeledStorageClasses(
 	return result, nil
 }
 
-func getTenantStorageClasses(ctx context.Context, targetClient client.Client, tenantName string) (tierResolutionResult, error) {
+func getTenantStorageClasses(ctx context.Context, targetClient client.Reader, tenantName string) (tierResolutionResult, error) {
 	result, err := resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", nil)
 	if err != nil {
 		return tierResolutionResult{}, err

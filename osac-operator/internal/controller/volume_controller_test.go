@@ -19,19 +19,37 @@ package controller
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+type diskImageCatalog struct {
+	privatev1.DiskImagesClient
+	get func(string) (*privatev1.DiskImagesGetResponse, error)
+}
+
+func (c diskImageCatalog) Get(_ context.Context, req *privatev1.DiskImagesGetRequest, _ ...grpc.CallOption) (*privatev1.DiskImagesGetResponse, error) {
+	return c.get(req.GetId())
+}
 
 var _ = Describe("VolumeReconciler", func() {
 	var (
@@ -97,6 +115,302 @@ var _ = Describe("VolumeReconciler", func() {
 		Entry("LVMS registered", VendorProvisionerRegistry{lvmsProvider: NewLvmsVendorProvisioner(nil, nil)}, true),
 		Entry("LVMS entry without an implementation", VendorProvisionerRegistry{lvmsProvider: nil}, false),
 	)
+
+	Context("VM disk provisioning", func() {
+		var tenant *osacv1alpha1.Tenant
+		diskKey := client.ObjectKey{Namespace: "default", Name: "ci-123-boot"}
+		reconcileDisk := func() error {
+			_, err := reconciler.Reconcile(testCtx, storageReconcileRequest(client.ObjectKeyFromObject(vol)))
+			return err
+		}
+		expectNoDisk := func() {
+			err := k8sClient.Get(testCtx, diskKey, &cdiv1.DataVolume{})
+			ExpectWithOffset(1, errors.IsNotFound(err)).To(BeTrue(), "target GET returned %v", err)
+		}
+		createFinalizedVolume := func() {
+			vol.Finalizers = []string{"osac.openshift.io/volume-datavolume"}
+			ExpectWithOffset(1, k8sClient.Create(testCtx, vol)).To(Succeed())
+		}
+		BeforeEach(func() {
+			vol.Labels = map[string]string{osacVolumeIDLabel: "vol-a"}
+			vol.Annotations = map[string]string{osacTenantKey: "vm-tenant"}
+			vol.Spec.ComputeInstance = &osacv1alpha1.ComputeInstanceLocalReference{ID: "123"}
+			vol.Spec.DiskKey = "boot"
+			reconciler.targetCluster = mcmanager.LocalCluster
+			reconciler.tenantNamespace = "default"
+			tenant = &osacv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "vm-tenant", Namespace: "default"}}
+			Expect(k8sClient.Create(testCtx, tenant)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, testCtx, tenant)
+			tenant.Status.Phase = osacv1alpha1.TenantPhaseReady
+			tenant.Status.Namespace = diskKey.Namespace
+			tenant.Status.StorageClasses = []osacv1alpha1.ResolvedStorageClass{{Name: "tenant-fast", Tier: "gold"}}
+			Expect(k8sClient.Status().Update(testCtx, tenant)).To(Succeed())
+
+		})
+
+		It("leaves cluster-owned volumes untouched", func() {
+			vol.Spec.ComputeInstance = nil
+			vol.Spec.Cluster = &osacv1alpha1.ClusterLocalReference{ID: "cluster-id"}
+			vol.Finalizers = []string{"example.com/hold"}
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			stampProviderProtocol(vol)
+
+			checkUnchanged := func() {
+				ExpectWithOffset(1, k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+				version := vol.ResourceVersion
+				ExpectWithOffset(1, reconcileDisk()).To(Succeed())
+				ExpectWithOffset(1, k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+				ExpectWithOffset(1, vol.ResourceVersion).To(Equal(version))
+				expectNoDisk()
+			}
+			checkUnchanged()
+			Expect(k8sClient.Delete(testCtx, vol)).To(Succeed())
+			checkUnchanged()
+		})
+
+		It("persists the disk finalizer on the hub before creating storage", func() {
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			_, err := reconciler.Reconcile(testCtx, storageReconcileRequest(client.ObjectKeyFromObject(vol)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Finalizers).To(ConsistOf("osac.openshift.io/volume-datavolume"))
+			Expect(vol.Status.VMNamespace).To(BeEmpty())
+			expectNoDisk()
+		})
+		AfterEach(func() {
+			Expect(mockProv.CreateCallCount()).To(BeZero())
+			Expect(mockProv.DeleteCallCount()).To(BeZero())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(testCtx, &cdiv1.DataVolume{ObjectMeta: metav1.ObjectMeta{
+				Namespace: diskKey.Namespace, Name: diskKey.Name,
+			}}))).To(Succeed())
+		})
+
+		DescribeTable("creates the requested disk using the tenant's tier", func(imageBacked bool) {
+			const source = "docker://registry.example.test/images/rhel@sha256:1234"
+			if imageBacked {
+				vol.Spec.DiskImage = &osacv1alpha1.DiskImageReference{ID: "catalog-123"}
+				reconciler.DiskImagesClient = diskImageCatalog{get: func(id string) (*privatev1.DiskImagesGetResponse, error) {
+					Expect(id).To(Equal("catalog-123"))
+					spec := privatev1.DiskImageSpec_builder{SourceRef: source}.Build()
+					return privatev1.DiskImagesGetResponse_builder{Object: privatev1.DiskImage_builder{Spec: spec}.Build()}.Build(), nil
+				}}
+			}
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			expectNoDisk()
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Status.VMNamespace).To(Equal(diskKey.Namespace))
+			expectNoDisk()
+			Expect(reconcileDisk()).To(Succeed())
+			disk := &cdiv1.DataVolume{}
+			Expect(k8sClient.Get(testCtx, diskKey, disk)).To(Succeed())
+			Expect(disk.Annotations).To(HaveKeyWithValue("osac.openshift.io/storage-volume-id", "vol-a"))
+			Expect(disk.Spec.Storage.StorageClassName).To(HaveValue(Equal("tenant-fast")))
+			if imageBacked {
+				Expect(disk.Spec.Source.Registry.URL).To(HaveValue(Equal(source)))
+			} else {
+				Expect(disk.Spec.Source.Blank).NotTo(BeNil())
+			}
+		}, Entry("blank data disk without a catalog client", false), Entry("registry boot disk", true))
+
+		It("creates the disk on the configured remote API server despite a same-name disk on the hub", func() {
+			remoteEnv := &envtest.Environment{
+				BinaryAssetsDirectory: testEnv.BinaryAssetsDirectory,
+				CRDDirectoryPaths:     []string{filepath.Join("..", "..", "test", "integration", "testdata", "datavolumes.yaml")},
+				ErrorIfCRDPathMissing: true,
+			}
+			remoteCfg, err := remoteEnv.Start()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(remoteEnv.Stop)
+			remote, err := client.New(remoteCfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.mgr = newRemoteTestMcManager(remote)
+			reconciler.targetCluster = "remote"
+
+			decoy := &cdiv1.DataVolume{ObjectMeta: metav1.ObjectMeta{Namespace: diskKey.Namespace, Name: diskKey.Name,
+				Annotations: map[string]string{"osac.openshift.io/storage-volume-id": "another-volume"},
+			}}
+			Expect(k8sClient.Create(testCtx, decoy)).To(Succeed())
+			hubVersion := decoy.ResourceVersion
+			tenant.Status.StorageClasses = nil
+			Expect(k8sClient.Status().Update(testCtx, tenant)).To(Succeed())
+			sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "remote-gold",
+				Labels: map[string]string{osacTenantKey: tenant.Name, osacStorageTierLabel: "gold"},
+			}, Provisioner: "kubernetes.io/no-provisioner"}
+			Expect(remote.Create(testCtx, sc)).To(Succeed())
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+
+			disk := &cdiv1.DataVolume{}
+			Expect(remote.Get(testCtx, diskKey, disk)).To(Succeed())
+			Expect(disk.Annotations).To(HaveKeyWithValue("osac.openshift.io/storage-volume-id", "vol-a"))
+			Expect(disk.Spec.Storage.StorageClassName).To(HaveValue(Equal(sc.Name)))
+			Expect(k8sClient.Get(testCtx, diskKey, decoy)).To(Succeed())
+			Expect(decoy.ResourceVersion).To(Equal(hubVersion))
+
+			By("resuming an existing disk without re-applying the original spec")
+			disk.Spec.Source = &cdiv1.DataVolumeSource{PVC: &cdiv1.DataVolumeSourcePVC{
+				Namespace: disk.Namespace, Name: "cdi-import",
+			}}
+			Expect(remote.Update(testCtx, disk)).To(Succeed())
+			importing := disk.DeepCopy()
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(remote.Get(testCtx, diskKey, disk)).To(Succeed())
+			Expect(disk.UID).To(Equal(importing.UID))
+			Expect(disk.ResourceVersion).To(Equal(importing.ResourceVersion))
+			Expect(disk.Spec).To(Equal(importing.Spec))
+		})
+
+		It("leaves the target untouched if the hub finalizer write fails", func() {
+			hub, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.Client = interceptor.NewClient(hub, interceptor.Funcs{
+				Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+					return fmt.Errorf("hub update unavailable")
+				},
+			})
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			Expect(reconcileDisk()).To(MatchError(ContainSubstring("hub update unavailable")))
+			expectNoDisk()
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Finalizers).To(BeEmpty())
+		})
+
+		It("leaves storage absent when the namespace status write fails", func() {
+			hub, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.Client = interceptor.NewClient(hub, interceptor.Funcs{
+				SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+					return fmt.Errorf("hub status update unavailable")
+				},
+			})
+			createFinalizedVolume()
+			Expect(reconcileDisk()).To(MatchError(ContainSubstring("hub status update unavailable")))
+			expectNoDisk()
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Status.VMNamespace).To(BeEmpty())
+		})
+
+		It("pins the namespace from the owning ComputeInstance's accepted NetworkAttachment", func() {
+			const namespace = "volume-network-namespace"
+			Expect(k8sClient.Create(testCtx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+			reconciler.networkingEnabled = true
+			reconciler.networkingNamespace = "default"
+			createFinalizedVolume()
+
+			waitAndCheckStatus := func() {
+				GinkgoHelper()
+				result, err := reconciler.Reconcile(testCtx, storageReconcileRequest(client.ObjectKeyFromObject(vol)))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+				Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+				Expect(vol.Status.VMNamespace).To(BeEmpty())
+				expectNoDisk()
+			}
+			waitAndCheckStatus()
+
+			ownerID := vol.Spec.ComputeInstance.ID
+			target := osacv1alpha1.NetworkAttachmentTarget{Kind: osacv1alpha1.NetworkAttachmentTargetComputeInstance, ID: ownerID}
+			attachment := &osacv1alpha1.NetworkAttachment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        osacv1alpha1.NetworkAttachmentName(target.Kind, target.ID, ""),
+					Namespace:   reconciler.networkingNamespace,
+					Annotations: map[string]string{osacTenantKey: "other-tenant"},
+				},
+				Spec: osacv1alpha1.NetworkAttachmentSpec{
+					Target: target, Subnet: "vm-subnet", SecurityGroups: []string{"vm-security-group"},
+					Interface: osacv1alpha1.NetworkAttachmentInterface{Type: osacv1alpha1.NetworkInterfaceOverlay},
+				},
+			}
+			Expect(k8sClient.Create(testCtx, attachment)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, testCtx, attachment)
+			Expect(reconcileDisk()).To(MatchError(ContainSubstring("does not match the owner and tenant")))
+			attachment.Annotations[osacTenantKey] = tenant.Name
+			Expect(k8sClient.Update(testCtx, attachment)).To(Succeed())
+			waitAndCheckStatus()
+
+			attachment.Status.VMAttachment = &osacv1alpha1.NetworkAttachmentVMAttachment{Namespace: namespace}
+			Expect(k8sClient.Status().Update(testCtx, attachment)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Status.VMNamespace).To(Equal(namespace))
+			disk := &cdiv1.DataVolume{}
+			key := client.ObjectKey{Namespace: namespace, Name: diskKey.Name}
+			Expect(errors.IsNotFound(k8sClient.Get(testCtx, key, disk))).To(BeTrue())
+
+			attachment.Status.VMAttachment.Namespace = diskKey.Namespace
+			Expect(k8sClient.Status().Update(testCtx, attachment)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(k8sClient.Get(testCtx, key, disk)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, testCtx, disk)
+			expectNoDisk()
+		})
+
+		It("skips a deleting VM disk even with a persisted finalizer", func() {
+			createFinalizedVolume()
+			Expect(k8sClient.Delete(testCtx, vol)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			expectNoDisk()
+		})
+
+		It("leaves an unmanaged VM volume untouched", func() {
+			vol.Annotations[osacManagementStateAnnotation] = ManagementStateUnmanaged
+			Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+			Expect(vol.Finalizers).To(BeEmpty())
+			expectNoDisk()
+		})
+
+		DescribeTable("rejects missing provisioning identity", func(change func()) {
+			change()
+			createFinalizedVolume()
+			Expect(reconcileDisk()).To(HaveOccurred())
+			expectNoDisk()
+		}, Entry("missing fulfillment ID", func() { delete(vol.Labels, osacVolumeIDLabel) }),
+			Entry("missing tenant", func() { delete(vol.Annotations, osacTenantKey) }),
+			Entry("missing disk key", func() { vol.Spec.DiskKey = "" }))
+
+		It("requires the requested tier in authoritative tenant status", func() {
+			tenant.Status.StorageClasses = []osacv1alpha1.ResolvedStorageClass{{Name: "silver-class", Tier: "silver"}}
+			Expect(k8sClient.Status().Update(testCtx, tenant)).To(Succeed())
+			createFinalizedVolume()
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(reconcileDisk()).To(MatchError(ContainSubstring("no unique StorageClass")))
+			expectNoDisk()
+		})
+
+		It("rejects ambiguous tenant-labeled StorageClasses on the target", func() {
+			tenant.Status.StorageClasses = nil
+			Expect(k8sClient.Status().Update(testCtx, tenant)).To(Succeed())
+			for range 2 {
+				sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{
+					GenerateName: "vm-gold-", Labels: map[string]string{osacTenantKey: tenant.Name, osacStorageTierLabel: "gold"},
+				}, Provisioner: "kubernetes.io/no-provisioner"}
+				Expect(k8sClient.Create(testCtx, sc)).To(Succeed())
+				DeferCleanup(k8sClient.Delete, testCtx, sc)
+			}
+			createFinalizedVolume()
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(reconcileDisk()).To(MatchError(ContainSubstring("no unique StorageClass")))
+			expectNoDisk()
+		})
+
+		DescribeTable("leaves an image-backed disk absent when the catalog cannot resolve it", func(catalog privatev1.DiskImagesClient) {
+			vol.Spec.DiskImage = &osacv1alpha1.DiskImageReference{ID: "image-a"}
+			reconciler.DiskImagesClient = catalog
+			createFinalizedVolume()
+			Expect(reconcileDisk()).To(Succeed())
+			Expect(reconcileDisk()).To(HaveOccurred())
+			expectNoDisk()
+		}, Entry("no catalog connection", nil),
+			Entry("catalog lookup fails", diskImageCatalog{get: func(string) (*privatev1.DiskImagesGetResponse, error) { return nil, fmt.Errorf("catalog unavailable") }}),
+			Entry("empty catalog response", diskImageCatalog{get: func(string) (*privatev1.DiskImagesGetResponse, error) { return &privatev1.DiskImagesGetResponse{}, nil }}))
+
+	})
 
 	It("should add finalizer on first reconcile", func() {
 		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())

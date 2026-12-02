@@ -50,6 +50,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
@@ -200,7 +201,7 @@ func registerControllerFlags() *controllerFlags {
 //
 // The Volume controller is included now that it has real vendor provisioners.
 // When no vendor controllers are configured (OSAC_VENDOR_CONTROLLERS unset), the
-// controller still starts but runs with provisioning disabled: it never fails
+// controller still starts and only vendor provisioning is disabled: it never fails
 // the operator startup, so an unconfigured vendor backend cannot take down the
 // operator or the other controllers.
 func (f *controllerFlags) enableAllIfNoneSet() {
@@ -247,18 +248,21 @@ func (f *controllerFlags) validateRemoteCluster(remoteClusterKubeconfig string) 
 // Must be called before creating the manager.
 func addSchemesForLocalControllers(
 	localScheme *runtime.Scheme,
-	enableCluster, enableComputeInstance, enableTenant, enableStorage, enableNetworking, enableBareMetalInstance bool,
+	flags *controllerFlags,
 ) {
 	utilruntime.Must(clientgoscheme.AddToScheme(localScheme))
 	utilruntime.Must(v1alpha1.AddToScheme(localScheme))
-	if enableCluster || enableStorage {
+	if flags.Cluster || flags.Storage {
 		utilruntime.Must(hypershiftv1beta1.AddToScheme(localScheme))
 	}
-	if enableComputeInstance {
+	if flags.ComputeInstance {
 		utilruntime.Must(kubevirtv1.AddToScheme(localScheme))
 	}
+	if flags.Volume {
+		utilruntime.Must(cdiv1.AddToScheme(localScheme))
+	}
 	// The ClusterOrder controller reads the worker BareMetalInstance CRs.
-	if enableBareMetalInstance || enableNetworking || enableCluster {
+	if flags.BareMetalInstance || flags.Networking || flags.Cluster {
 		utilruntime.Must(bmfov1alpha1.AddToScheme(localScheme))
 	}
 	// +kubebuilder:scaffold:scheme
@@ -269,19 +273,22 @@ func addSchemesForLocalControllers(
 func addSchemesForRemoteControllers(
 	localScheme *runtime.Scheme,
 	remoteScheme *runtime.Scheme,
-	enableComputeInstance, enableTenant, enableStorage, enableNetworking bool,
+	flags *controllerFlags,
 ) {
 	utilruntime.Must(clientgoscheme.AddToScheme(localScheme))
 	utilruntime.Must(v1alpha1.AddToScheme(localScheme))
-	if enableStorage {
+	if flags.Storage {
 		utilruntime.Must(hypershiftv1beta1.AddToScheme(localScheme))
 	}
-	if enableNetworking {
+	if flags.Networking {
 		utilruntime.Must(bmfov1alpha1.AddToScheme(localScheme))
 	}
 
 	utilruntime.Must(clientgoscheme.AddToScheme(remoteScheme))
-	if enableComputeInstance {
+	if flags.Volume {
+		utilruntime.Must(cdiv1.AddToScheme(remoteScheme))
+	}
+	if flags.ComputeInstance {
 		utilruntime.Must(kubevirtv1.AddToScheme(remoteScheme))
 	}
 	// +kubebuilder:scaffold:scheme
@@ -872,10 +879,10 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	endpoints, err := parseVendorControllers(os.Getenv(envVendorControllers))
 	switch {
 	case err != nil:
-		setupLog.Error(err, "invalid vendor controller config; volume provisioning disabled",
+		setupLog.Error(err, "invalid vendor controller config; vendor volume provisioning disabled",
 			"env", envVendorControllers)
 	case len(endpoints) == 0:
-		setupLog.Info("no vendor controllers configured; volume provisioning disabled",
+		setupLog.Info("no vendor controllers configured; vendor volume provisioning disabled",
 			"env", envVendorControllers)
 	default:
 		configNamespace := os.Getenv(envStorageConfigNamespace)
@@ -891,11 +898,14 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		}
 	}
 
-	if err := controller.NewVolumeReconciler(
-		mgr,
-		volumeNamespace,
-		provisioners,
-	).SetupWithManager(mgr); err != nil {
+	reconciler := controller.NewVolumeReconciler(
+		mgr, volumeNamespace, os.Getenv(envTenantNamespace), os.Getenv(envNetworkingNamespace),
+		targetClusterFromManager(mgr), networkingProvisioningEnabled(), provisioners,
+	)
+	if grpcConn != nil {
+		reconciler.DiskImagesClient = privatev1.NewDiskImagesClient(grpcConn)
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("volume controller: %w", err)
 	}
 	return nil
@@ -951,7 +961,7 @@ func newVendorProvisionerRegistry(
 // pairs (e.g. "vast=vast-csi-controller.osac-csi-backends.svc:50051") into a
 // map from provider name to vendor CSI controller gRPC endpoint. The in-cluster
 // LVMS provider uses "lvms=none" as an enablement marker. An empty input yields
-// an empty map, which leaves volume provisioning disabled.
+// an empty map, which leaves vendor volume provisioning disabled.
 func parseVendorControllers(s string) (map[string]string, error) {
 	result := make(map[string]string)
 	if s == "" {
@@ -1234,14 +1244,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	var remoteKubeconfigDigest string
 	if remoteClusterKubeconfig == "" {
 		localScheme = runtime.NewScheme()
-		addSchemesForLocalControllers(localScheme,
-			ctrlFlags.Cluster,
-			ctrlFlags.ComputeInstance,
-			ctrlFlags.Tenant,
-			ctrlFlags.Storage,
-			ctrlFlags.Networking,
-			ctrlFlags.BareMetalInstance,
-		)
+		addSchemesForLocalControllers(localScheme, ctrlFlags)
 	} else {
 		remoteKubeconfigDigest, err = readRemoteKubeconfigDigest(remoteClusterKubeconfig)
 		if err != nil {
@@ -1249,12 +1252,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 			os.Exit(1)
 		}
 		remoteScheme = runtime.NewScheme()
-		addSchemesForRemoteControllers(localScheme, remoteScheme,
-			ctrlFlags.ComputeInstance,
-			ctrlFlags.Tenant,
-			ctrlFlags.Storage,
-			ctrlFlags.Networking,
-		)
+		addSchemesForRemoteControllers(localScheme, remoteScheme, ctrlFlags)
 		remoteCluster, err = newClusterFromKubeconfig(remoteClusterKubeconfig, remoteScheme)
 		if err != nil {
 			setupLog.Error(err, "unable to create remote cluster from kubeconfig")

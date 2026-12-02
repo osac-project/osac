@@ -416,7 +416,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assignmentSnapshot(
 		}
 		snapshot.previous = previous.GetObject()
 	}
-	active, err := s.activeTenantAssignments(ctx, in.TenantID)
+	active, err := activeTenantAssignments(ctx, s.bindings, in.TenantID)
 	if err != nil {
 		return snapshot, err
 	}
@@ -572,11 +572,12 @@ func (s *PrivateTenantBillingAssignmentsServer) Signal(ctx context.Context,
 	return &privatev1.TenantBillingAssignmentsSignalResponse{}, nil
 }
 
-// activeTenantAssignments reads the tenant's zero or one active assignment across all scopes.
-func (s *PrivateTenantBillingAssignmentsServer) activeTenantAssignments(ctx context.Context,
+// activeTenantAssignments reads the tenant's zero or one active assignment across all scopes. bindings must be
+// the inventory-visibility assignment DAO, so a foreign current assignment is still detected.
+func activeTenantAssignments(ctx context.Context, bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment],
 	tenantID string,
 ) ([]*privatev1.TenantBillingAssignment, error) {
-	page, err := s.bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
+	page, err := bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
 		"this.metadata.tenant == %q && !has(this.status.effective_to_timestamp)", tenantID)).Do(ctx)
 	if err != nil {
 		return nil, err

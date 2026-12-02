@@ -66,6 +66,9 @@ type PrivateProviderRateCardItemsServer struct {
 	provider               *billing.Provider
 	computeCatalogItemsDao *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
 	clusterCatalogItemsDao *dao.GenericDAO[*privatev1.ClusterCatalogItem]
+	// tenantAssignments and billingAccounts are the OSAC-6871 store, read to admit a tenant_id before any rate.
+	tenantAssignments      *dao.GenericDAO[*privatev1.TenantBillingAssignment]
+	billingAccounts        *dao.GenericDAO[*privatev1.BillingAccount]
 	unsupportedRowsCounter *prometheus.CounterVec
 	// rateCardCache keeps one successful provider read of a (service, currency) rate card for a short TTL, so an
 	// admin List does not repeat the provider's service, priceable-attribute and rate-card reads on every request.
@@ -170,6 +173,16 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 	if err != nil {
 		return
 	}
+	tenantAssignments, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().SetLogger(b.logger).
+		SetTableName("tenant_billing_assignments").SetTenancyLogic(billingAssignmentTenancy{inventory: true}).Build()
+	if err != nil {
+		return
+	}
+	billingAccounts, err := dao.NewGenericDAO[*privatev1.BillingAccount]().SetLogger(b.logger).
+		SetTableName("billing_accounts").SetTenancyLogic(billingAccountsTenancy{}).Build()
+	if err != nil {
+		return
+	}
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: unsupportedRateCardItemsMetricName,
 		Help: "Provider rate-card rows omitted from ProviderRateCardItems.List because their shape is unsupported.",
@@ -190,6 +203,8 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 		provider:               b.provider,
 		computeCatalogItemsDao: computeCatalogItemsDao,
 		clusterCatalogItemsDao: clusterCatalogItemsDao,
+		tenantAssignments:      tenantAssignments,
+		billingAccounts:        billingAccounts,
 		unsupportedRowsCounter: counter,
 		rateCardCache:          newRateCardCache(cacheTTL),
 		inventoryCache:         newCatalogPricingInventoryCache(inventoryCacheTTL),
@@ -200,12 +215,14 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 // List implements privatev1.ProviderRateCardItemsServer.
 func (s *PrivateProviderRateCardItemsServer) List(ctx context.Context,
 	request *privatev1.ProviderRateCardItemsListRequest) (*privatev1.ProviderRateCardItemsListResponse, error) {
-	if request.GetTenantId() != "" {
-		return nil, status.Error(codes.Unimplemented, "tenant_id is not supported until tenant-to-account assignments are available")
-	}
 	adapter, err := requireAdapter(s.provider)
 	if err != nil {
 		return nil, err
+	}
+	if tenantID := request.GetTenantId(); tenantID != "" {
+		if err := s.requireConnectedTenantAccount(ctx, tenantID); err != nil {
+			return nil, err
+		}
 	}
 
 	currency := request.GetCurrencyCode()
@@ -294,6 +311,47 @@ func (s *PrivateProviderRateCardItemsServer) List(ctx context.Context,
 		Total: total,
 		Items: objects,
 	}.Build(), nil
+}
+
+// requireConnectedTenantAccount admits a tenant_id only when the tenant has exactly one current assignment, CONNECTED
+// to a live ACTIVE billing account. Every other context fails before the provider is called, so an invalid tenant never
+// falls back to the global rows. The tenant id is compared only with OSAC rows and is never sent to the provider.
+func (s *PrivateProviderRateCardItemsServer) requireConnectedTenantAccount(ctx context.Context, tenantID string) error {
+	unavailable := failedPreconditionWithReason(billingAccountUnavailableReason,
+		"tenant has no connected billing account")
+	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
+		return unavailable
+	}
+	active, err := activeTenantAssignments(ctx, s.tenantAssignments, tenantID)
+	if err != nil {
+		return s.mapRateCardTenantError(ctx, err)
+	}
+	if len(active) != 1 || active[0].GetStatus().GetConnectionState() !=
+		privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED {
+		return unavailable
+	}
+	accountID := active[0].GetSpec().GetBillingAccount().GetId()
+	account, err := s.billingAccounts.Get().SetId(accountID).Do(ctx)
+	if err != nil {
+		var missing *dao.ErrNotFound
+		if errors.As(err, &missing) {
+			return unavailable
+		}
+		return s.mapRateCardTenantError(ctx, err)
+	}
+	if !billingResourceLive(account.GetObject().GetMetadata()) {
+		return unavailable
+	}
+	return requireActiveBillingAccountState(assignmentAccountState(account.GetObject()), accountID)
+}
+
+// mapRateCardTenantError reports a failed tenant-account read without exposing the storage error.
+func (s *PrivateProviderRateCardItemsServer) mapRateCardTenantError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	s.logger.ErrorContext(ctx, "Failed to resolve tenant billing account", slog.Any("error", err))
+	return status.Error(codes.Internal, "failed to resolve tenant billing account")
 }
 
 // sweepProviderRateCardCatalogInventory keeps all catalog item identities as well as the emitted pricing inputs:

@@ -48,8 +48,10 @@ type ProviderRateCardItemsListRequest struct {
 	Filter *string `protobuf:"bytes,3,opt,name=filter,proto3,oneof" json:"filter,omitempty"`
 	// Sort order. Accepted but not yet implemented, as with other list requests.
 	Order *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
-	// Reserved for tenant-to-account assignment support in OSAC-6871. Any nonempty value currently returns
-	// UNIMPLEMENTED; OSAC tenant identifiers are never treated as provider account correlation values.
+	// OSAC tenant whose billing account gates the rows. The tenant needs one current CONNECTED assignment to an ACTIVE
+	// billing account, or the call fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE before any provider call.
+	// The rows are the provider's globally configured rates for each service; OSAC applies no tenant override tier.
+	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string `protobuf:"bytes,5,opt,name=tenant_id,json=tenantId,proto3,oneof" json:"tenant_id,omitempty"`
 	// OSAC service name; matched to the provider service of the same name. Omit to list compute_instance and
 	// cluster. An unknown service returns no rows.
@@ -251,8 +253,10 @@ type ProviderRateCardItemsListRequest_builder struct {
 	Filter *string
 	// Sort order. Accepted but not yet implemented, as with other list requests.
 	Order *string
-	// Reserved for tenant-to-account assignment support in OSAC-6871. Any nonempty value currently returns
-	// UNIMPLEMENTED; OSAC tenant identifiers are never treated as provider account correlation values.
+	// OSAC tenant whose billing account gates the rows. The tenant needs one current CONNECTED assignment to an ACTIVE
+	// billing account, or the call fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE before any provider call.
+	// The rows are the provider's globally configured rates for each service; OSAC applies no tenant override tier.
+	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string
 	// OSAC service name; matched to the provider service of the same name. Omit to list compute_instance and
 	// cluster. An unknown service returns no rows.

@@ -26,6 +26,7 @@ const (
 	protocolContextKey       = "osac.protocol"
 	vendorVolumeIDContextKey = "osac.volume-id"
 	nfsProtocol              = "nfs"
+	vastBackend              = "vast"
 
 	// Volume context keys the VAST NFS controller sets for a mount through a
 	// VIP pool FQDN.
@@ -43,6 +44,7 @@ type reachabilityChecker func(ctx context.Context, hostPort string) error
 
 // mounter inspects and removes mounts on the node.
 type mounter interface {
+	IsMountPoint(path string) (bool, error)
 	IsTmpfsMount(path string) (bool, error)
 	Unmount(path string) error
 }
@@ -74,7 +76,8 @@ func withReachabilityChecker(c reachabilityChecker) NodeOption {
 	return func(n *NodeServer) { n.checkReachable = c }
 }
 
-// withMounter replaces the mounter used to clean up after a failed publish.
+// withMounter replaces the mounter used to detect an existing publish and to
+// clean up after a failed one.
 func withMounter(m mounter) NodeOption {
 	return func(n *NodeServer) { n.mounter = m }
 }
@@ -120,6 +123,14 @@ func (n *NodeServer) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolu
 	if err != nil {
 		return nil, err
 	}
+
+	// Record the route before the vendor stages anything, so that unstage can
+	// reach the vendor even when stage fails part way. A failed vendor stage
+	// keeps the route for that reason.
+	if err := n.ensureRoute(req.GetVolumeId(), route); err != nil {
+		return nil, err
+	}
+
 	vendorReq := proto.Clone(req).(*csi.NodeStageVolumeRequest)
 	vendorReq.VolumeId = route.VendorVolumeID
 	resp, err := vendorClient.NodeStageVolume(ctx, vendorReq)
@@ -133,9 +144,6 @@ func (n *NodeServer) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolu
 		resp = &csi.NodeStageVolumeResponse{}
 	}
 
-	if err := n.saveRoute(req.GetVolumeId(), route); err != nil {
-		return nil, err
-	}
 	klog.Infof("NodeStageVolume succeeded: volumeId=%s", req.GetVolumeId())
 	return resp, nil
 }
@@ -205,7 +213,8 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	if err != nil {
 		return nil, err
 	}
-	if err := n.checkVIPReachable(ctx, req.GetVolumeId(), route.Protocol, req.GetVolumeContext()); err != nil {
+	if err := n.checkVIPReachable(ctx, req.GetVolumeId(), req.GetTargetPath(), route.Protocol,
+		req.GetVolumeContext()); err != nil {
 		return nil, err
 	}
 
@@ -218,11 +227,13 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	resp, err := vendorClient.NodePublishVolume(ctx, vendorReq)
 	if err != nil {
 		klog.Errorf("Vendor NodePublishVolume failed: %v", err)
-		n.removePlaceholderMount(req.GetTargetPath())
+		if route.Backend == vastBackend && route.Protocol == nfsProtocol {
+			n.removePlaceholderMount(req.GetTargetPath())
+		}
 		return nil, err
 	}
 
-	if err := n.saveRoute(req.GetVolumeId(), route); err != nil {
+	if err := n.ensureRoute(req.GetVolumeId(), route); err != nil {
 		return nil, err
 	}
 	klog.Infof("NodePublishVolume succeeded: volumeId=%s", req.GetVolumeId())
@@ -388,10 +399,13 @@ func (n *NodeServer) recordedRoute(volumeID string) (socketPath string, route no
 	return socketPath, route, true, nil
 }
 
-// saveRoute records a route after a successful vendor call. A failure is
-// returned as Internal so that kubelet retries; vendor stage and publish are
-// idempotent.
-func (n *NodeServer) saveRoute(volumeID string, route nodeRoute) error {
+// ensureRoute records a route unless the store already holds the same one. A
+// route that cannot be loaded is replaced. A save failure is returned as
+// Internal so that kubelet retries; vendor stage and publish are idempotent.
+func (n *NodeServer) ensureRoute(volumeID string, route nodeRoute) error {
+	if stored, found, err := n.routes.Load(volumeID); err == nil && found && stored == route {
+		return nil
+	}
 	if err := n.routes.Save(volumeID, route); err != nil {
 		return status.Errorf(codes.Internal, "recording route for volume %q: %v", volumeID, err)
 	}
@@ -414,9 +428,21 @@ func resolveVendorVolumeID(volumeID string, volumeContext map[string]string) str
 // before the vendor mounts it. An unreachable VIP otherwise surfaces only as
 // a vendor mount timeout. The log line carries no host name or dial error;
 // the error returned to the caller names the pool.
-func (n *NodeServer) checkVIPReachable(ctx context.Context, volumeID, protocol string, volumeContext map[string]string) error {
+//
+// The check is skipped when targetPath is already a mount point, so that an
+// identical retry of a completed publish does not fail on a VIP that went
+// down after the mount.
+func (n *NodeServer) checkVIPReachable(ctx context.Context, volumeID, targetPath, protocol string, volumeContext map[string]string) error {
 	fqdn := strings.TrimSpace(volumeContext[vipPoolFQDNContextKey])
 	if protocol != nfsProtocol || fqdn == "" {
+		return nil
+	}
+
+	mounted, err := n.mounter.IsMountPoint(targetPath)
+	if err != nil {
+		klog.Warningf("Checking whether %s is mounted: %v", targetPath, err)
+	} else if mounted {
+		klog.Infof("Target %s is already mounted, skipping the NFS VIP reachability check", targetPath)
 		return nil
 	}
 

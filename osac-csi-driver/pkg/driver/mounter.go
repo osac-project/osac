@@ -13,11 +13,24 @@ import (
 // namespace.
 type systemMounter struct{}
 
+// mountinfoHasMount reports whether any mount in r, a /proc/<pid>/mountinfo
+// stream, is mounted at path.
+func mountinfoHasMount(r io.Reader, path string) (bool, error) {
+	mounted, _, err := mountinfoTopmost(r, path)
+	return mounted, err
+}
+
 // mountinfoHasTmpfs reports whether the topmost mount at path in r, a
 // /proc/<pid>/mountinfo stream, is a tmpfs.
 func mountinfoHasTmpfs(r io.Reader, path string) (bool, error) {
+	_, tmpfs, err := mountinfoTopmost(r, path)
+	return tmpfs, err
+}
+
+// mountinfoTopmost reports whether r has a mount at path and whether the
+// topmost one is a tmpfs.
+func mountinfoTopmost(r io.Reader, path string) (mounted, tmpfs bool, err error) {
 	path = filepath.Clean(path)
-	tmpfs := false
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -30,10 +43,11 @@ func mountinfoHasTmpfs(r io.Reader, path string) (bool, error) {
 		if unescapeMountinfo(fields[4]) != path {
 			continue
 		}
+		mounted = true
 		// Later lines are mounted on top of earlier ones.
 		tmpfs = fields[sep+1] == "tmpfs"
 	}
-	return tmpfs, scanner.Err()
+	return mounted, tmpfs, scanner.Err()
 }
 
 // unescapeMountinfo decodes the octal escapes (\040 for a space, for

@@ -4,6 +4,11 @@ package driver
 
 import "errors"
 
+// IsMountPoint reports false: mount inspection is only supported on Linux.
+func (systemMounter) IsMountPoint(string) (bool, error) {
+	return false, nil
+}
+
 // IsTmpfsMount reports false: mount inspection is only supported on Linux.
 func (systemMounter) IsTmpfsMount(string) (bool, error) {
 	return false, nil

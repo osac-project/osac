@@ -457,6 +457,9 @@ func TestNodeUnstageVolume(t *testing.T) {
 		if resp == nil {
 			t.Fatal("expected non-nil response")
 		}
+		if !plugin.unstageCalled {
+			t.Error("vendor NodeUnstageVolume was not called")
+		}
 		plugin.unstageErr = nil
 		plugin.unstageCalled = false
 		if err := unstage(ns, "vol-u"); err != nil || plugin.unstageCalled {
@@ -1090,12 +1093,246 @@ func (f *fakeChecker) check(_ context.Context, hostPort string) error {
 type fakeMounter struct {
 	mu         sync.Mutex
 	tmpfs      bool
+	mounted    bool
+	mountErr   error
 	unmountErr error
 	unmounted  []string
 }
 
 func (f *fakeMounter) IsTmpfsMount(string) (bool, error) {
 	return f.tmpfs, nil
+}
+
+func (f *fakeMounter) IsMountPoint(string) (bool, error) {
+	return f.mounted, f.mountErr
+}
+
+// fakeRouteStore wraps a memory store and can fail Save.
+type fakeRouteStore struct {
+	nodeRouteStore
+	mu      sync.Mutex
+	saveErr error
+	saves   int
+}
+
+func newFakeRouteStore() *fakeRouteStore {
+	return &fakeRouteStore{nodeRouteStore: newMemoryRouteStore()}
+}
+
+func (f *fakeRouteStore) Save(volumeID string, r nodeRoute) error {
+	f.mu.Lock()
+	f.saves++
+	err := f.saveErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.nodeRouteStore.Save(volumeID, r)
+}
+
+func TestNodeStageSavesRouteBeforeVendorCall(t *testing.T) {
+	volumeContext := map[string]string{"osac.backend": "vendor-a", "osac.volume-id": "vendor-vol"}
+	stage := func(ns *NodeServer) error {
+		_, err := ns.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{
+			VolumeId: "vol-s", StagingTargetPath: "/staging/vol-s",
+			VolumeCapability: blockCap(), VolumeContext: volumeContext,
+		})
+		return err
+	}
+
+	t.Run("a failed save does not reach the vendor", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		store.saveErr = errors.New("disk full")
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		assertGRPCCode(t, stage(ns), codes.Internal)
+		if plugin.stageCalled {
+			t.Error("vendor NodeStageVolume was called although the route could not be saved")
+		}
+	})
+
+	t.Run("a failed vendor stage keeps the route", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		plugin.stageErr = status.Error(codes.Internal, "disk error")
+		store := newFakeRouteStore()
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		assertGRPCCode(t, stage(ns), codes.Internal)
+		route, ok, err := store.Load("vol-s")
+		if err != nil || !ok {
+			t.Fatalf("route after a failed vendor stage: ok=%v err=%v, want saved", ok, err)
+		}
+		if route.VendorVolumeID != "vendor-vol" {
+			t.Errorf("saved vendor volume ID = %q, want vendor-vol", route.VendorVolumeID)
+		}
+
+		plugin.stageErr = nil
+		if err := unstage(ns, "vol-s"); err != nil || !plugin.unstageCalled {
+			t.Errorf("unstage after a failed stage: err=%v unstageCalled=%v", err, plugin.unstageCalled)
+		}
+	})
+}
+
+func TestNodePublishSavesRouteOnlyWhenChanged(t *testing.T) {
+	volumeContext := map[string]string{"osac.backend": "vendor-a", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
+	same := nodeRoute{Version: nodeRouteVersion, Backend: "vendor-a", Protocol: "nfs", VendorVolumeID: "pvc-n"}
+	publish := func(ns *NodeServer) error {
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-p", TargetPath: "/target/vol-p",
+			VolumeCapability: blockCap(), VolumeContext: volumeContext,
+		})
+		return err
+	}
+
+	t.Run("identical stored route is not rewritten", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		if err := store.nodeRouteStore.Save("vol-p", same); err != nil {
+			t.Fatal(err)
+		}
+		store.saveErr = errors.New("disk full")
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		if err := publish(ns); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+		if store.saves != 0 {
+			t.Errorf("Save called %d time(s), want 0", store.saves)
+		}
+	})
+
+	t.Run("absent route is saved", func(t *testing.T) {
+		sock, _, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		if err := publish(ns); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if got, ok, _ := store.Load("vol-p"); !ok || got != same {
+			t.Errorf("stored route = %+v ok=%v, want %+v", got, ok, same)
+		}
+	})
+
+	t.Run("different stored route is replaced", func(t *testing.T) {
+		sock, _, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		stale := same
+		stale.VendorVolumeID = "old"
+		if err := store.nodeRouteStore.Save("vol-p", stale); err != nil {
+			t.Fatal(err)
+		}
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		if err := publish(ns); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if got, _, _ := store.Load("vol-p"); got != same {
+			t.Errorf("stored route = %+v, want %+v", got, same)
+		}
+	})
+
+	t.Run("a failed save of a new route is returned", func(t *testing.T) {
+		sock, _, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		store.saveErr = errors.New("disk full")
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		assertGRPCCode(t, publish(ns), codes.Internal)
+	})
+}
+
+func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
+	nfsContext := map[string]string{
+		"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n",
+		"vip_pool_fqdn": "pool.example",
+	}
+	publish := func(ns *NodeServer) error {
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(), VolumeContext: nfsContext,
+		})
+		return err
+	}
+
+	t.Run("mounted target with an unreachable VIP still reaches the vendor", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check), withMounter(&fakeMounter{mounted: true}))
+
+		if err := publish(ns); err != nil {
+			t.Fatalf("publish of a mounted target: %v", err)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+		if len(checker.checked) != 0 {
+			t.Errorf("probed %v, want no probe for a mounted target", checker.checked)
+		}
+	})
+
+	t.Run("unmounted target is probed", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check), withMounter(&fakeMounter{}))
+
+		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if plugin.publishCalled {
+			t.Error("vendor was called although the VIP is unreachable")
+		}
+	})
+
+	t.Run("a mount check error still probes", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check),
+			withMounter(&fakeMounter{mounted: true, mountErr: errors.New("mountinfo unreadable")}))
+
+		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if plugin.publishCalled {
+			t.Error("vendor was called although the VIP is unreachable")
+		}
+	})
+}
+
+func TestNodePublishKeepsMountsOfOtherBackends(t *testing.T) {
+	for name, volumeContext := range map[string]map[string]string{
+		"non-VAST backend": {"osac.backend": "netapp", "osac.protocol": "nfs", "osac.volume-id": "v"},
+		"VAST block":       {"osac.backend": "vast", "osac.protocol": "block", "osac.volume-id": "v"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sock, plugin, cleanup := startFakeNodePlugin(t)
+			defer cleanup()
+			plugin.publishErr = status.Error(codes.Internal, "mount failed")
+			mounter := &fakeMounter{tmpfs: true}
+			ns := newTestNodeServer(t, volumeContext["osac.backend"], sock, withMounter(mounter))
+
+			_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+				VolumeId: "vol-o", TargetPath: "/target/vol-o",
+				VolumeCapability: blockCap(), VolumeContext: volumeContext,
+			})
+			assertGRPCCode(t, err, codes.Internal)
+			if len(mounter.unmounted) != 0 {
+				t.Errorf("unmounted %v, want no unmount outside VAST NFS", mounter.unmounted)
+			}
+		})
+	}
 }
 
 func (f *fakeMounter) Unmount(path string) error {

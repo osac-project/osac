@@ -183,10 +183,10 @@ message VolumeSpec {
   ];
 
   // Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
-  // of the owner's disks this volume is; the volume reconciler resolves the
-  // provisioning placement from the owner's published placement map using it.
-  // Absent for volumes without a ComputeInstance owner. Visible only through
-  // the private API.
+  // of the owner's disks this volume is; the owner's provisioning flow sets it
+  // when creating the volume. Carries no placement data: the operator resolves
+  // where the storage is created at the point of use. Absent for volumes
+  // without a ComputeInstance owner. Visible only through the private API.
   optional string disk_key = 9 [(buf.validate.field).string.min_len = 1, (cleanapi.field).private = true];
 
   // Hub supplied by the writer for owner kinds whose hub cannot be calculated

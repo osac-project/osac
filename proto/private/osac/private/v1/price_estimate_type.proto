@@ -1,0 +1,112 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.private.v1;
+
+import "buf/validate/validate.proto";
+import "cleanapi/cleanapi.proto";
+import "google/protobuf/empty.proto";
+import "osac/private/v1/cluster_catalog_item_type.proto";
+import "osac/private/v1/cluster_type.proto";
+import "osac/private/v1/compute_instance_catalog_item_type.proto";
+import "osac/private/v1/compute_instance_common_type.proto";
+import "osac/private/v1/instance_type_type.proto";
+
+option (cleanapi.file).package = "osac.public.v1";
+
+// The selected service configuration to price. Exactly one service field is set.
+message PriceEstimateConfiguration {
+  // Project where the selected configuration would be provisioned. Empty selects the default project.
+  string project = 1;
+
+  oneof service {
+    option (buf.validate.oneof).required = true;
+
+    // A selected VMaaS catalog item and its explicit billable values.
+    ComputeInstancePriceEstimate compute_instance = 2;
+
+    // A selected CaaS catalog item and its explicit node-set values.
+    ClusterPriceEstimate cluster = 3;
+
+    // BMaaS is not priced in this increment.
+    google.protobuf.Empty bare_metal_instance = 4;
+  }
+}
+
+// VMaaS selection. Non-billable configuration fields are intentionally omitted.
+message ComputeInstancePriceEstimate {
+  // Visible VMaaS catalog item used for the estimate.
+  ComputeInstanceCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
+
+  // Explicit selected instance type when the catalog policy allows a choice.
+  InstanceTypeReference instance_type = 2;
+
+  // Explicit additional disks. Each entry carries the values used to resolve the item's billable dimensions.
+  repeated ComputeInstanceDisk additional_disks = 3;
+}
+
+// CaaS selection.
+message ClusterPriceEstimate {
+  // Visible CaaS catalog item used for the estimate.
+  ClusterCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
+
+  // Explicit selected node sets, keyed by the same names used in the cluster configuration.
+  map<string, ClusterNodeSet> node_sets = 2 [(buf.validate.field).map.min_pairs = 1];
+}
+
+// One metered component's prospective recurring rate.
+message PriceEstimateComponent {
+  // OSAC service name, either compute_instance or cluster.
+  string service = 1 [(buf.validate.field).string.min_len = 1];
+
+  // Short label for the selected billable component.
+  string description = 2 [(buf.validate.field).string.min_len = 1];
+
+  // Provider-supplied rate amount, preserved as a decimal string.
+  string rate_amount = 3 [(buf.validate.field).string.min_len = 1];
+
+  // OSAC treats provider rates as per-second rates; this value is always second.
+  string rate_unit = 4 [(buf.validate.field).string.const = "second"];
+
+  // OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
+  string hourly_amount = 5 [(buf.validate.field).string.min_len = 1];
+
+  // OSAC-derived monthly equivalent: hourly_amount multiplied by 730.
+  string monthly_amount = 6 [(buf.validate.field).string.min_len = 1];
+}
+
+enum PriceEstimateStatus {
+  PRICE_ESTIMATE_STATUS_UNSPECIFIED = 0;
+  PRICE_ESTIMATE_STATUS_CURRENT = 1;
+  PRICE_ESTIMATE_STATUS_STALE = 2;
+}
+
+// A prospective recurring estimate. It is not a provider quote or charge.
+message PriceEstimate {
+  // ISO-4217 currency used to resolve every component.
+  string currency_code = 1 [(buf.validate.field).string.len = 3];
+
+  // One complete entry for every required metered component.
+  repeated PriceEstimateComponent components = 2 [(buf.validate.field).repeated.min_items = 1];
+
+  // Sum of component hourly amounts, as an exact decimal string.
+  string hourly_amount = 3 [(buf.validate.field).string.min_len = 1];
+
+  // Sum of component monthly amounts, using OSAC's fixed 730-hour month.
+  string monthly_amount = 4 [(buf.validate.field).string.min_len = 1];
+
+  // CURRENT is the only status returned by a successful estimate.
+  PriceEstimateStatus status = 5 [(buf.validate.field).enum.defined_only = true];
+}

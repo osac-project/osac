@@ -11,6 +11,8 @@ export const getIdpIssuerUrl = (idp: IdentityProvider): string | undefined =>
 
 export const ENABLED_FILTER_PARAM = 'enabled';
 
+export type phaseFilterValues = 'ready' | 'error' | 'unknown';
+
 export const PHASE_FILTER_VALUES = ['ready', 'error', 'unknown'] as const;
 
 export type IdentityProviderPhaseFilterValue = (typeof PHASE_FILTER_VALUES)[number];
@@ -39,15 +41,6 @@ export const resolveIdpType = (t: TFunction, configCase: string | undefined): st
       return configCase ?? '-';
   }
 };
-
-export const getIdentityProviderPhaseLabels = (
-  t: TFunction,
-): Record<IdentityProviderPhase, string> => ({
-  [IdentityProviderPhase.UNSPECIFIED]: t('Unspecified'),
-  [IdentityProviderPhase.READY]: t('Ready'),
-  [IdentityProviderPhase.ERROR]: t('Error'),
-  [IdentityProviderPhase.UNKNOWN]: t('Unknown'),
-});
 
 export const buildIdentityProviderListFilter = (
   phaseFilters: IdentityProviderPhase[],

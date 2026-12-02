@@ -8,6 +8,7 @@ import { isDefaultNetworkingResource } from '@osac/ui-components/api/v1/networki
 import { defaultResourceDeleteReason } from '../../utils/networking';
 
 export const STATE_FILTER_VALUES = ['pending', 'allocated', 'inuse', 'failed', 'deleting'] as const;
+export type stateFilterValues = 'pending' | 'allocated' | 'inuse' | 'failed' | 'deleting';
 
 export type ExternalIpStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
 

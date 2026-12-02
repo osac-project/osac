@@ -9,6 +9,7 @@ export const getVirtualNetworkName = (virtualNetwork: VirtualNetwork) =>
 export const STATE_FILTER_PARAM = 'state';
 
 export const STATE_FILTER_VALUES = ['ready', 'provisioning', 'failed', 'unknown'] as const;
+export type stateFilterValues = 'ready' | 'provisioning' | 'failed' | 'unknown';
 
 export type VirtualNetworkStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
 

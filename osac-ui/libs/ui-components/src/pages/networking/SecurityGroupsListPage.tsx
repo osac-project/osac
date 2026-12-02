@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,6 +9,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -95,12 +95,7 @@ export const SecurityGroupsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No security groups match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -121,13 +116,18 @@ export const SecurityGroupsListPage = () => {
       >
         <Stack hasGutter>
           <StackItem>
-            <Toolbar>
+            <Toolbar
+              clearAllFilters={clearAllFilters}
+              clearFiltersButtonText={t('Clear all filters')}
+            >
               <ToolbarContent>
                 <ToolbarGroup>
-                  <ToolbarItem>
-                    <ProjectFilter />
-                  </ToolbarItem>
-                  <ToolbarItem>
+                  <ProjectFilter />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
                     <DebounceSearchInput
                       placeholder={t('Search security groups')}
                       value={search}
@@ -135,7 +135,7 @@ export const SecurityGroupsListPage = () => {
                       resetKey={searchResetKey}
                       aria-label={t('Search security groups')}
                     />
-                  </ToolbarItem>
+                  </ToolbarFilter>
                 </ToolbarGroup>
                 <ToolbarGroup align={{ default: 'alignEnd' }}>
                   <ToolbarItem>

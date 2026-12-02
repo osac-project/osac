@@ -1,29 +1,30 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Badge,
-  Button,
   Checkbox,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  MenuToggle,
-  SearchInput,
-  Select,
-  SelectList,
-  SelectOption,
   Stack,
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
+  ToolbarToggleGroup,
 } from '@patternfly/react-core';
+import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
 import { Architecture, DiskImageLifecycle, DiskImages, GuestOSFamily } from '@osac/types';
 import { Tenants } from '@osac/types/private';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
+import MultiSelectFilter, {
+  FilterOption,
+} from '@osac/ui-components/components/Primitives/MultiSelectFilter';
+import SingleSelectFilter from '@osac/ui-components/components/Primitives/SingleSelectFilter';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -36,119 +37,6 @@ import { diskImageListRequestFilter } from '../../api/v1/disk-image';
 import { SEARCH_PARAM, useArrayPageFilter, usePageFilter } from '../../hooks/use-page-filter';
 import ListPage from '../Page/ListPage';
 import ListPageBody from '../Page/ListPageBody';
-
-const ALL_OPTION_VALUE = '__all__';
-
-interface FilterOption<T extends string> {
-  value: T;
-  label: string;
-}
-
-interface SingleSelectFilterProps<T extends string> {
-  label: string;
-  allLabel: string;
-  options: FilterOption<T>[];
-  selected: T | undefined;
-  onChange: (value: T | undefined) => void;
-}
-
-const SingleSelectFilter = <T extends string>({
-  label,
-  allLabel,
-  options,
-  selected,
-  onChange,
-}: SingleSelectFilterProps<T>) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const selectedLabel = options.find((option) => option.value === selected)?.label ?? allLabel;
-
-  return (
-    <Select
-      isOpen={isOpen}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value) => {
-        onChange(value === ALL_OPTION_VALUE ? undefined : (value as T));
-        setIsOpen(false);
-      }}
-      toggle={(toggleRef) => (
-        <MenuToggle ref={toggleRef} onClick={() => setIsOpen((open) => !open)} isExpanded={isOpen}>
-          {`${label}: ${selectedLabel}`}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        <SelectOption value={ALL_OPTION_VALUE} isSelected={selected === undefined}>
-          {allLabel}
-        </SelectOption>
-        {options.map((option) => (
-          <SelectOption
-            key={option.value}
-            value={option.value}
-            isSelected={selected === option.value}
-          >
-            {option.label}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
-  );
-};
-
-interface MultiSelectFilterProps<T extends string> {
-  label: string;
-  options: FilterOption<T>[];
-  selected: T[];
-  onToggle: (value: T) => void;
-}
-
-const MultiSelectFilter = <T extends string>({
-  label,
-  options,
-  selected,
-  onToggle,
-}: MultiSelectFilterProps<T>) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const toggleLabel = selected.length ? (
-    <span>
-      {`${label} `}
-      <Badge isRead>{selected.length}</Badge>{' '}
-    </span>
-  ) : (
-    label
-  );
-
-  return (
-    <Select
-      role="menu"
-      isOpen={isOpen}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value) => {
-        if (value === undefined) {
-          return;
-        }
-        onToggle(value as T);
-      }}
-      toggle={(toggleRef) => (
-        <MenuToggle ref={toggleRef} onClick={() => setIsOpen((open) => !open)} isExpanded={isOpen}>
-          {toggleLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        {options.map((option) => (
-          <SelectOption
-            key={option.value}
-            value={option.value}
-            hasCheckbox
-            isSelected={selected.includes(option.value)}
-          >
-            {option.label}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
-  );
-};
 
 type GuestOsFamilyFilterValue = 'linux' | 'windows';
 const GUEST_OS_FAMILY_PARAM = 'guestOsFamily';
@@ -185,17 +73,16 @@ const isScopeFilterValue = (value: string): value is ScopeFilterValue =>
 
 const SHOW_OBSOLETE_PARAM = 'showObsolete';
 const DISK_IMAGES_VIEW_KEY = 'disk-images-view';
+
 const DiskImageListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [guestOsFamilyParam, setGuestOsFamilyParam] = usePageFilter(GUEST_OS_FAMILY_PARAM);
-  const [architectureFilter, toggleArchitectureFilter] = useArrayPageFilter(
-    ARCHITECTURE_PARAM,
-    isArchitectureFilterValue,
-  );
-  const [lifecycleFilter, toggleLifecycleFilter] = useArrayPageFilter(
+  const [architectureFilter, toggleArchitectureFilter, clearArchitectureFilter] =
+    useArrayPageFilter(ARCHITECTURE_PARAM, isArchitectureFilterValue);
+  const [lifecycleFilter, toggleLifecycleFilter, clearLifecycleFilter] = useArrayPageFilter(
     LIFECYCLE_PARAM,
     isLifecycleFilterValue,
   );
@@ -210,6 +97,7 @@ const DiskImageListPage = () => {
   const scope = isScopeFilterValue(scopeParam) ? scopeParam : undefined;
   const showObsolete = showObsoleteParam === 'true';
   const [viewType] = useViewType(DISK_IMAGES_VIEW_KEY);
+  const [searchResetKey, setSearchResetKey] = useState(0);
 
   const filter = diskImageListRequestFilter({
     search,
@@ -222,13 +110,12 @@ const DiskImageListPage = () => {
 
   const {
     data,
-    isPending: diskImagePending,
     isLoading: diskImageLoading,
     isPlaceholderData,
     error,
   } = useListResource(DiskImages, { filter });
   const diskImages = data?.items ?? [];
-  const isLoading = diskImagePending || diskImageLoading || isPlaceholderData;
+  const isLoading = diskImageLoading || isPlaceholderData;
 
   const { data: tenantsResponse } = useListResource(Tenants);
   const tenants = tenantsResponse?.items ?? [];
@@ -250,16 +137,8 @@ const DiskImageListPage = () => {
     { value: 'tenant', label: t('Tenant') },
   ];
 
-  const isFiltered =
-    Boolean(search) ||
-    Boolean(guestOsFamily) ||
-    architectureFilter.length > 0 ||
-    lifecycleFilter.length > 0 ||
-    Boolean(scope);
-
-  const showEmptyState = !isLoading && !error && diskImages.length === 0;
-
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -274,6 +153,15 @@ const DiskImageListPage = () => {
     );
   };
 
+  const isFiltered = Boolean(
+    search ||
+    guestOsFamilyParam ||
+    architectureFilter.length ||
+    lifecycleFilter.length ||
+    scopeParam,
+  );
+  const showEmptyState = !isLoading && !error && diskImages.length === 0;
+
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No disk images found')} headingLevel="h2">
       <EmptyStateBody>{t('No disk images are available yet.')}</EmptyStateBody>
@@ -281,10 +169,7 @@ const DiskImageListPage = () => {
   ) : (
     <EmptyState titleText={t('No disk images match your filters')} headingLevel="h2">
       <EmptyStateBody>
-        {t('Try a different guest OS family, architecture, lifecycle, scope, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
+        {t('Try a different guest OS family, architecture, lifecycle, scope, or search term.')}
       </EmptyStateBody>
     </EmptyState>
   );
@@ -302,56 +187,63 @@ const DiskImageListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <Toolbar>
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
+            collapseListedFiltersBreakpoint="md"
+            numberOfFiltersText={(count) => t('{{count}} applied filter', { count })}
+          >
             <ToolbarContent>
-              <ToolbarGroup>
-                <ToolbarItem>
-                  <SearchInput
-                    placeholder={t('Search disk images by name…')}
-                    value={search}
-                    onChange={(_event, value) => setSearch(value)}
-                    onClear={() => setSearch('')}
-                    aria-label={t('Search disk images')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
+              <ToolbarToggleGroup toggleIcon={<RhUiFilterFillIcon />} breakpoint="xl">
+                <ToolbarGroup variant="filter-group">
                   <SingleSelectFilter
                     label={t('Guest OS family')}
-                    allLabel={t('All guest OS families')}
                     options={guestOsFamilyOptions}
                     selected={
                       isGuestOsFamilyFilterValue(guestOsFamilyParam)
                         ? guestOsFamilyParam
                         : undefined
                     }
-                    onChange={(value) => setGuestOsFamilyParam(value ?? '')}
+                    onSelect={(value) => setGuestOsFamilyParam(value)}
+                    onClear={() => setGuestOsFamilyParam('')}
                   />
-                </ToolbarItem>
-                <ToolbarItem>
                   <MultiSelectFilter
                     label={t('Architecture')}
                     options={architectureOptions}
                     selected={architectureFilter}
                     onToggle={toggleArchitectureFilter}
+                    onClear={clearArchitectureFilter}
                   />
-                </ToolbarItem>
-                <ToolbarItem>
                   <MultiSelectFilter
                     label={t('Lifecycle')}
                     options={lifecycleOptions}
                     selected={lifecycleFilter}
                     onToggle={toggleLifecycleFilter}
+                    onClear={clearLifecycleFilter}
                   />
-                </ToolbarItem>
-                <ToolbarItem>
                   <SingleSelectFilter
                     label={t('Scope')}
-                    allLabel={t('All scopes')}
                     options={scopeOptions}
                     selected={scope}
-                    onChange={(value) => setScopeParam(value ?? '')}
+                    onSelect={(value) => setScopeParam(value)}
+                    onClear={() => setScopeParam('')}
                   />
-                </ToolbarItem>
+                </ToolbarGroup>
+              </ToolbarToggleGroup>
+              <ToolbarGroup>
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search disk images by name…')}
+                    value={search}
+                    onChange={(value) => setSearch(value)}
+                    aria-label={t('Search disk images')}
+                    resetKey={searchResetKey}
+                  />
+                </ToolbarFilter>
                 <ToolbarItem>
                   <Checkbox
                     id={diskImageFieldIds.showObsolete}

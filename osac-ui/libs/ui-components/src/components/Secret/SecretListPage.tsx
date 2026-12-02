@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  SearchInput,
   Stack,
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,7 +17,8 @@ import {
 import { Secret, Secrets } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
+import TypeFilter from '@osac/ui-components/components/Secret/TypeFilter';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
@@ -32,11 +32,10 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import SecretCard from './SecretCard.tsx';
 import SecretDeleteModal from './SecretDeleteModal.tsx';
 import SecretTable from './SecretTable.tsx';
-import TypeFilter from './TypeFilter.tsx';
 import {
+  SecretTypeFilterValue,
   TYPE_FILTER_TO_ENUM,
   TYPE_PARAM,
-  type TypeFilterValue,
   isTypeFilterValue,
 } from './utils.ts';
 import ListPage from '../Page/ListPage';
@@ -54,14 +53,13 @@ const SecretListPage = () => {
   const [deleteTarget, setDeleteTarget] = useState<Secret>();
   const { projects, setProjects, role } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [type, setType, clearTypeFilter] = useArrayPageFilter<TypeFilterValue>(
+  const [typeFilter, toggleTypeFilter, clearTypeFilter] = useArrayPageFilter<SecretTypeFilterValue>(
     TYPE_PARAM,
     isTypeFilterValue,
   );
   const projectFilter = useProjectFilterQuery<Secret>();
   const [viewType] = useViewType(SECRETS_VIEW_KEY);
-
-  const typeFilter = type.map((t) => TYPE_FILTER_TO_ENUM[t]);
+  const [searchResetKey, setSearchResetKey] = useState(0);
 
   // show only shared and system secrets for cloud provider admin
   const projectAndTenantFilter =
@@ -75,12 +73,12 @@ const SecretListPage = () => {
         filter.and(
           projectAndTenantFilter,
           search ? filter.field('metadata.name').contains(search) : undefined,
-          type.length
-            ? filter.or(...typeFilter.map((f) => filter.field('type').equals(f)))
+          typeFilter.length
+            ? filter.field('type').isIn(typeFilter.map((t) => TYPE_FILTER_TO_ENUM[t]))
             : undefined,
         ),
       ),
-    [projectAndTenantFilter, search, type.length, typeFilter],
+    [projectAndTenantFilter, search, typeFilter],
   );
 
   const {
@@ -101,6 +99,7 @@ const SecretListPage = () => {
   const showEmptyState = !isLoading && !error && items.length === 0;
 
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setProjects([]);
     requestAnimationFrame(() => {
       setSearchParams(
@@ -122,12 +121,7 @@ const SecretListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No secrets match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project, type, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project, type, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -154,37 +148,39 @@ const SecretListPage = () => {
       >
         <Stack hasGutter>
           <StackItem>
-            <ListPageToolbar
-              isFiltered={isFiltered}
-              onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+            <Toolbar
+              clearAllFilters={clearAllFilters}
+              clearFiltersButtonText={t('Clear all filters')}
             >
-              <Toolbar>
-                <ToolbarContent>
-                  <ToolbarGroup>
-                    {role !== 'admin' && (
-                      <ToolbarItem>
-                        <ProjectFilter />
-                      </ToolbarItem>
-                    )}
-                    <TypeFilter type={type} onClear={clearTypeFilter} onToggle={setType} />
-                    <ToolbarItem>
-                      <SearchInput
-                        placeholder={t('Search secrets')}
-                        value={search}
-                        onChange={(_e, v) => setSearch(v)}
-                        onClear={() => setSearch('')}
-                        aria-label={t('Search secrets')}
-                      />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                  <ToolbarGroup align={{ default: 'alignEnd' }}>
-                    <ToolbarItem>
-                      <ViewSwitcher pageKey={SECRETS_VIEW_KEY} />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                </ToolbarContent>
-              </Toolbar>
-            </ListPageToolbar>
+              <ToolbarContent>
+                <ToolbarGroup>
+                  {role !== 'admin' && <ProjectFilter />}
+                  <TypeFilter
+                    typeFilter={typeFilter}
+                    onToggle={toggleTypeFilter}
+                    onClear={clearTypeFilter}
+                  />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
+                    <DebounceSearchInput
+                      placeholder={t('Search secrets')}
+                      value={search}
+                      onChange={setSearch}
+                      aria-label={t('Search secrets')}
+                      resetKey={searchResetKey}
+                    />
+                  </ToolbarFilter>
+                </ToolbarGroup>
+                <ToolbarGroup align={{ default: 'alignEnd' }}>
+                  <ToolbarItem>
+                    <ViewSwitcher pageKey={SECRETS_VIEW_KEY} />
+                  </ToolbarItem>
+                </ToolbarGroup>
+              </ToolbarContent>
+            </Toolbar>
           </StackItem>
           <StackItem>
             <ListPageBody isLoading={isLoading} error={error}>

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -11,6 +10,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -20,7 +20,6 @@ import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
@@ -69,7 +68,7 @@ export const StorageTiersListPage = () => {
     [backends?.items],
   );
 
-  const isFiltered = Boolean(search);
+  const isFiltered = Boolean(search.trim());
   const showEmptyState = !isLoading && !error && items.length === 0;
 
   const clearAllFilters = () => {
@@ -90,12 +89,7 @@ export const StorageTiersListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No storage tiers match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -112,31 +106,33 @@ export const StorageTiersListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search storage tiers')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search storage tiers')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={STORAGE_TIERS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search storage tiers')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search storage tiers')}
+                  />
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={STORAGE_TIERS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

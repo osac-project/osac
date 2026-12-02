@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,6 +9,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -29,7 +29,6 @@ import VirtualNetworkStateFilter from '@osac/ui-components/components/networking
 import VirtualNetworkTable from '@osac/ui-components/components/networking/VirtualNetworkTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
@@ -50,10 +49,11 @@ export const VirtualNetworksListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<VirtualNetworkStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isVirtualNetworkStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<VirtualNetworkStateFilterValue>(
+      STATE_FILTER_PARAM,
+      isVirtualNetworkStateFilterValue,
+    );
   const [viewType] = useViewType(VIRTUAL_NETWORKS_VIEW_KEY);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
@@ -158,12 +158,7 @@ export const VirtualNetworksListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No virtual networks match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different state or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different state or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -181,35 +176,38 @@ export const VirtualNetworksListPage = () => {
       >
         <Stack hasGutter>
           <StackItem>
-            <ListPageToolbar
-              isFiltered={isFiltered}
-              onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+            <Toolbar
+              clearAllFilters={clearAllFilters}
+              clearFiltersButtonText={t('Clear all filters')}
             >
-              <Toolbar>
-                <ToolbarContent>
-                  <ToolbarGroup>
-                    <VirtualNetworkStateFilter
-                      stateFilters={stateFilters}
-                      onToggle={toggleStateFilter}
+              <ToolbarContent>
+                <ToolbarGroup>
+                  <VirtualNetworkStateFilter
+                    stateFilters={stateFilters}
+                    onToggle={toggleStateFilter}
+                    onClear={clearStateFilter}
+                  />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
+                    <DebounceSearchInput
+                      placeholder={t('Search virtual networks')}
+                      value={search}
+                      resetKey={searchResetKey}
+                      onChange={setSearch}
+                      aria-label={t('Search virtual networks')}
                     />
-                    <ToolbarItem>
-                      <DebounceSearchInput
-                        placeholder={t('Search virtual networks')}
-                        value={search}
-                        resetKey={searchResetKey}
-                        onChange={setSearch}
-                        aria-label={t('Search virtual networks')}
-                      />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                  <ToolbarGroup align={{ default: 'alignEnd' }}>
-                    <ToolbarItem>
-                      <ViewSwitcher pageKey={VIRTUAL_NETWORKS_VIEW_KEY} />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                </ToolbarContent>
-              </Toolbar>
-            </ListPageToolbar>
+                  </ToolbarFilter>
+                </ToolbarGroup>
+                <ToolbarGroup align={{ default: 'alignEnd' }}>
+                  <ToolbarItem>
+                    <ViewSwitcher pageKey={VIRTUAL_NETWORKS_VIEW_KEY} />
+                  </ToolbarItem>
+                </ToolbarGroup>
+              </ToolbarContent>
+            </Toolbar>
           </StackItem>
           <StackItem>
             <ListPageBody isLoading={isLoading} error={error}>

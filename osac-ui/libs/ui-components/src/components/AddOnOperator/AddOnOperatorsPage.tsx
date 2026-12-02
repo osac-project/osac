@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -11,6 +10,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -19,7 +19,6 @@ import { AddOnOperators as PrivateAddOnOperators } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import QueryErrorState from '@osac/ui-components/components/Resource/QueryErrorState';
@@ -45,6 +44,8 @@ const AddOnOperatorsPage = () => {
   const pageValue = Number(searchParams.get(PAGE_PARAM));
   const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1;
   const filter = search ? 'this.title.contains(' + JSON.stringify(search) + ')' : undefined;
+  const [searchResetKey, setSearchResetKey] = useState(0);
+
   const { data, isLoading, isPlaceholderData, error, refetch } = useListResource(
     PrivateAddOnOperators,
     { filter, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
@@ -109,6 +110,7 @@ const AddOnOperatorsPage = () => {
   }
 
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setSearch('');
   };
 
@@ -120,25 +122,31 @@ const AddOnOperatorsPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar isFiltered={Boolean(search)} onClearAllFilters={clearAllFilters}>
-            <Toolbar>
-              <ToolbarContent>
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
+          >
+            <ToolbarContent>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder={t('Search add-on operators')}
+                  aria-label={t('Search add-on operators')}
+                  resetKey={searchResetKey}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <DebounceSearchInput
-                    value={search}
-                    onChange={setSearch}
-                    placeholder={t('Search add-on operators')}
-                    aria-label={t('Search add-on operators')}
-                  />
+                  <ViewSwitcher pageKey={VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           {error ? (
@@ -160,16 +168,9 @@ const AddOnOperatorsPage = () => {
                   headingLevel="h2"
                 >
                   <EmptyStateBody>
-                    {search ? (
-                      <>
-                        {t('Try a different search term.')}{' '}
-                        <Button variant="link" isInline onClick={clearAllFilters}>
-                          {t('Clear all filters')}
-                        </Button>
-                      </>
-                    ) : (
-                      t('No add-on operators are available yet.')
-                    )}
+                    {search
+                      ? t('Try a different search term.')
+                      : t('No add-on operators are available yet.')}
                   </EmptyStateBody>
                 </EmptyState>
               ) : viewType === 'cards' ? (

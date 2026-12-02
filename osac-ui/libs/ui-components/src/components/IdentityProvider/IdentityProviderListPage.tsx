@@ -1,16 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  SearchInput,
   Stack,
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -20,8 +19,8 @@ import { useListResource } from '@osac/ui-components/api/use-resource';
 import IdentityProviderEnabledFilter from '@osac/ui-components/components/IdentityProvider/IdentityProviderEnabledFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import {
   SEARCH_PARAM,
@@ -50,11 +49,13 @@ const IdentityProviderListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [enabledFilterParam, setEnabledFilter] = usePageFilter(ENABLED_FILTER_PARAM);
-  const [phaseFilters, togglePhaseFilter] = useArrayPageFilter<IdentityProviderPhaseFilterValue>(
-    PHASE_FILTER_PARAM,
-    isIdentityProviderPhaseFilterValue,
-  );
+  const [phaseFilters, togglePhaseFilter, clearPhaseFilters] =
+    useArrayPageFilter<IdentityProviderPhaseFilterValue>(
+      PHASE_FILTER_PARAM,
+      isIdentityProviderPhaseFilterValue,
+    );
   const [viewType] = useViewType(IDENTITY_PROVIDERS_VIEW_KEY);
+  const [searchResetKey, setSearchResetKey] = useState(0);
   const enabledFilter =
     enabledFilterParam === 'true' ? true : enabledFilterParam === 'false' ? false : undefined;
 
@@ -83,18 +84,17 @@ const IdentityProviderListPage = () => {
   const showEmptyState = !isLoading && !error && items.length === 0;
 
   const clearAllFilters = () => {
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PHASE_FILTER_PARAM);
-          next.delete(ENABLED_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
+    setSearchResetKey((key) => key + 1);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(SEARCH_PARAM);
+        next.delete(PHASE_FILTER_PARAM);
+        next.delete(ENABLED_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   };
 
   const emptyState = !isFiltered ? (
@@ -103,12 +103,7 @@ const IdentityProviderListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No identity providers match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different state, enablement, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different state, enablement, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -125,39 +120,42 @@ const IdentityProviderListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <IdentityProviderPhaseFilter
-                    phaseFilters={phaseFilters}
-                    onToggle={togglePhaseFilter}
+            <ToolbarContent>
+              <ToolbarGroup>
+                <IdentityProviderPhaseFilter
+                  phaseFilters={phaseFilters}
+                  onToggle={togglePhaseFilter}
+                  clearPhaseFilters={clearPhaseFilters}
+                />
+                <IdentityProviderEnabledFilter
+                  enabled={enabledFilter}
+                  onChange={(value) => setEnabledFilter(value !== null ? String(value) : '')}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search identity providers')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    aria-label={t('Search identity providers')}
+                    resetKey={searchResetKey}
                   />
-                  <IdentityProviderEnabledFilter
-                    enabled={enabledFilter}
-                    onChange={(value) => setEnabledFilter(value !== null ? String(value) : '')}
-                  />
-                  <ToolbarItem>
-                    <SearchInput
-                      placeholder={t('Search identity providers')}
-                      value={search}
-                      onChange={(_e, v) => setSearch(v)}
-                      onClear={() => setSearch('')}
-                      aria-label={t('Search identity providers')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={IDENTITY_PROVIDERS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={IDENTITY_PROVIDERS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

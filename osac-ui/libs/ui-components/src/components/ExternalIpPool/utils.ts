@@ -5,6 +5,8 @@ import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
 export const STATE_FILTER_VALUES = ['pending', 'ready', 'failed', 'deleting'] as const;
 
+export type stateFilterValues = 'pending' | 'ready' | 'failed' | 'deleting';
+
 export type ExternalIpPoolStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
 
 export const STATE_FILTER_PARAM = 'state';

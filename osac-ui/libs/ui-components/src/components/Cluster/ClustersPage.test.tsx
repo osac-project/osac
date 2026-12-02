@@ -136,10 +136,10 @@ describe('ClustersPage', () => {
 
     await screen.findByText('OpenShift 4.17.0');
 
-    await user.click(screen.getByRole('button', { name: 'Filter clusters by status' }));
-    await user.click(screen.getByRole('option', { name: 'Ready' }));
+    await user.click(screen.getByRole('button', { name: 'Status' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ready' }));
 
-    const expected = buildClusterListFilter(undefined, { status: 'ready' });
+    const expected = buildClusterListFilter(undefined, { status: ['ready'] });
 
     await waitFor(() => {
       expect(getClusterListFilter()).toBe(expected);
@@ -212,7 +212,7 @@ describe('ClustersPage', () => {
 
     await screen.findByText('OpenShift 4.17.0');
 
-    await user.click(screen.getByRole('button', { name: 'Filter by cluster version' }));
+    await user.click(screen.getByRole('button', { name: 'Cluster version' }));
     await user.click(screen.getByRole('checkbox', { name: 'OpenShift 4.17.0' }));
 
     const expected = buildClusterListFilter(undefined, { observedVersions: ['4.17.0'] });
@@ -272,7 +272,7 @@ describe('ClustersPage', () => {
     const { transport, getClusterListFilter } = createTransport([makeCluster('c-active', 'v4.17')]);
     const criteriaFilter = buildClusterListFilter(undefined, {
       search: 'nomatch',
-      status: 'ready',
+      status: ['ready'],
       observedVersions: ['4.17.0'],
     });
     const expected = cel<Cluster>((builder) =>
@@ -290,14 +290,10 @@ describe('ClustersPage', () => {
       expect(getClusterListFilter()).toBe(expected);
     });
 
-    expect(screen.getByRole('button', { name: /Project:\s*Default/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Filter clusters by status' })).toHaveTextContent(
-      'Ready',
-    );
+    expect(screen.getByRole('button', { name: /^Project/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Status/ })).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Filter by cluster version' })).toHaveTextContent(
-        'OpenShift 4.17.0',
-      );
+      expect(screen.getByRole('button', { name: /^Cluster version/ })).toBeInTheDocument();
     });
     expect(screen.getByRole('textbox', { name: 'Filter clusters by name' })).toHaveValue('nomatch');
 
@@ -307,13 +303,9 @@ describe('ClustersPage', () => {
       expect(getClusterListFilter()).toBeUndefined();
     });
 
-    expect(screen.getByRole('button', { name: /Project:\s*All projects/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Filter clusters by status' })).toHaveTextContent(
-      'All statuses',
-    );
-    expect(screen.getByRole('button', { name: 'Filter by cluster version' })).toHaveTextContent(
-      'All cluster versions',
-    );
+    expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Status' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cluster version' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter clusters by name' })).toHaveValue('');
   });
 });

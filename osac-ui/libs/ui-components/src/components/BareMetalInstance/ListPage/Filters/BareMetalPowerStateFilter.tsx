@@ -1,59 +1,42 @@
-import { useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
+import MultiSelectFilter, {
+  FilterOption,
+} from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
 import {
-  BARE_METAL_POWER_STATE_FILTERS,
   type BareMetalPowerStateFilter,
   bareMetalPowerStateFilterLabel,
 } from '../../bareMetalInstanceDisplay';
 
-const ALL_OPTION_VALUE = '__all__';
-
 interface BareMetalPowerStateFilterProps {
-  selected: BareMetalPowerStateFilter | undefined;
-  onChange: (value: BareMetalPowerStateFilter | undefined) => void;
+  selected: BareMetalPowerStateFilter[];
+  onTogglePowerState: (powerState: BareMetalPowerStateFilter) => void;
+  onClearPowerStates: () => void;
 }
 
-const BareMetalPowerStateFilter = ({ selected, onChange }: BareMetalPowerStateFilterProps) => {
+const BareMetalPowerStateFilter = ({
+  selected,
+  onTogglePowerState,
+  onClearPowerStates,
+}: BareMetalPowerStateFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
 
-  const allLabel = t('All power states');
-  const selectedLabel = selected ? bareMetalPowerStateFilterLabel(selected, t) : allLabel;
+  const powerStateOptions: FilterOption<BareMetalPowerStateFilter>[] = [
+    { value: 'running', label: bareMetalPowerStateFilterLabel('running', t) },
+    { value: 'stopped', label: bareMetalPowerStateFilterLabel('stopped', t) },
+    { value: 'provisioning', label: bareMetalPowerStateFilterLabel('provisioning', t) },
+    { value: 'starting', label: bareMetalPowerStateFilterLabel('starting', t) },
+    { value: 'failing', label: bareMetalPowerStateFilterLabel('failing', t) },
+  ];
 
   return (
-    <Select
-      isOpen={isOpen}
-      selected={selected ?? ALL_OPTION_VALUE}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value) => {
-        onChange(value === ALL_OPTION_VALUE ? undefined : (value as BareMetalPowerStateFilter));
-        setIsOpen(false);
-      }}
-      shouldFocusToggleOnSelect
-      toggle={(toggleRef) => (
-        <MenuToggle
-          ref={toggleRef}
-          onClick={() => setIsOpen((open) => !open)}
-          isExpanded={isOpen}
-          aria-label={t('Filter bare metal by power state')}
-        >
-          {selectedLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        <SelectOption value={ALL_OPTION_VALUE} isSelected={selected === undefined}>
-          {allLabel}
-        </SelectOption>
-        {BARE_METAL_POWER_STATE_FILTERS.map((option) => (
-          <SelectOption key={option} value={option} isSelected={selected === option}>
-            {bareMetalPowerStateFilterLabel(option, t)}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('Power state')}
+      options={powerStateOptions}
+      selected={selected}
+      onToggle={onTogglePowerState}
+      onClear={onClearPowerStates}
+    />
   );
 };
 

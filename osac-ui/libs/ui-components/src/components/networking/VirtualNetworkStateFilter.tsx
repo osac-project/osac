@@ -1,67 +1,41 @@
-import { useMemo, useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption, ToolbarItem } from '@patternfly/react-core';
+import MultiSelectFilter, {
+  FilterOption,
+} from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 
 import {
-  STATE_FILTER_VALUES,
   type VirtualNetworkStateFilterValue,
-  getVirtualNetworkStateFilterLabels,
-  isVirtualNetworkStateFilterValue,
+  stateFilterValues,
 } from './virtual-network-list-utils';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface VirtualNetworkStateFilterProps {
   stateFilters: VirtualNetworkStateFilterValue[];
   onToggle: (value: VirtualNetworkStateFilterValue) => void;
+  onClear: () => void;
 }
 
-const VirtualNetworkStateFilter = ({ stateFilters, onToggle }: VirtualNetworkStateFilterProps) => {
+const VirtualNetworkStateFilter = ({
+  stateFilters,
+  onToggle,
+  onClear,
+}: VirtualNetworkStateFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
-  const stateLabels = useMemo(() => getVirtualNetworkStateFilterLabels(t), [t]);
 
-  const stateToggleLabel =
-    stateFilters.length === 0
-      ? t('All states')
-      : stateFilters
-          .map((value) => stateLabels[value])
-          .filter(Boolean)
-          .join(', ');
+  const stateOptions: FilterOption<stateFilterValues>[] = [
+    { value: 'ready', label: t('Ready') },
+    { value: 'provisioning', label: t('Provisioning') },
+    { value: 'failed', label: t('Failed') },
+    { value: 'unknown', label: t('Unknown') },
+  ];
 
   return (
-    <ToolbarItem>
-      <Select
-        isOpen={isOpen}
-        onOpenChange={setIsOpen}
-        onSelect={(_event, value) => {
-          if (typeof value === 'string' && isVirtualNetworkStateFilterValue(value)) {
-            onToggle(value);
-          }
-        }}
-        toggle={(toggleRef) => (
-          <MenuToggle
-            ref={toggleRef}
-            onClick={() => setIsOpen((open) => !open)}
-            isExpanded={isOpen}
-          >
-            {stateToggleLabel}
-          </MenuToggle>
-        )}
-        shouldFocusToggleOnSelect
-      >
-        <SelectList>
-          {STATE_FILTER_VALUES.map((value) => (
-            <SelectOption
-              key={value}
-              value={value}
-              hasCheckbox
-              isSelected={stateFilters.includes(value)}
-            >
-              {stateLabels[value]}
-            </SelectOption>
-          ))}
-        </SelectList>
-      </Select>
-    </ToolbarItem>
+    <MultiSelectFilter
+      label={t('State')}
+      options={stateOptions}
+      selected={stateFilters}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

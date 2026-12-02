@@ -1,68 +1,38 @@
-import { useMemo, useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption, ToolbarItem } from '@patternfly/react-core';
+import MultiSelectFilter, {
+  FilterOption,
+} from '@osac/ui-components/components/Primitives/MultiSelectFilter';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import {
-  EXTERNAL_IP_POOL_STATE_FILTER_TO_ENUM,
-  type ExternalIpPoolStateFilterValue,
-  STATE_FILTER_VALUES,
-  getExternalIpPoolStateLabels,
-  isExternalIpPoolStateFilterValue,
-} from './utils';
-import { useTranslation } from '../../hooks/useTranslation';
+import { type ExternalIpPoolStateFilterValue, stateFilterValues } from './utils';
 
 interface ExternalIpPoolStateFilterProps {
   stateFilters: ExternalIpPoolStateFilterValue[];
   onToggle: (value: ExternalIpPoolStateFilterValue) => void;
+  onClear: () => void;
 }
 
-const ExternalIpPoolStateFilter = ({ stateFilters, onToggle }: ExternalIpPoolStateFilterProps) => {
+const ExternalIpPoolStateFilter = ({
+  stateFilters,
+  onToggle,
+  onClear,
+}: ExternalIpPoolStateFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
-  const stateLabels = useMemo(() => getExternalIpPoolStateLabels(t), [t]);
 
-  const stateToggleLabel =
-    stateFilters.length === 0
-      ? t('All states')
-      : stateFilters
-          .map((value) => stateLabels[EXTERNAL_IP_POOL_STATE_FILTER_TO_ENUM[value]])
-          .filter(Boolean)
-          .join(', ');
+  const stateOptions: FilterOption<stateFilterValues>[] = [
+    { value: 'pending', label: t('Provisioning') },
+    { value: 'ready', label: t('Ready') },
+    { value: 'failed', label: t('Failed') },
+    { value: 'deleting', label: t('Deleting') },
+  ];
 
   return (
-    <ToolbarItem>
-      <Select
-        isOpen={isOpen}
-        onOpenChange={(nextOpen) => setIsOpen(nextOpen)}
-        onSelect={(_event, value) => {
-          if (typeof value === 'string' && isExternalIpPoolStateFilterValue(value)) {
-            onToggle(value);
-          }
-        }}
-        toggle={(toggleRef) => (
-          <MenuToggle
-            ref={toggleRef}
-            onClick={() => setIsOpen((open) => !open)}
-            isExpanded={isOpen}
-          >
-            {stateToggleLabel}
-          </MenuToggle>
-        )}
-        shouldFocusToggleOnSelect
-      >
-        <SelectList>
-          {STATE_FILTER_VALUES.map((value) => (
-            <SelectOption
-              key={value}
-              value={value}
-              hasCheckbox
-              isSelected={stateFilters.includes(value)}
-            >
-              {stateLabels[EXTERNAL_IP_POOL_STATE_FILTER_TO_ENUM[value]]}
-            </SelectOption>
-          ))}
-        </SelectList>
-      </Select>
-    </ToolbarItem>
+    <MultiSelectFilter
+      label={t('State')}
+      options={stateOptions}
+      selected={stateFilters}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

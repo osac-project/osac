@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,6 +9,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,7 +18,6 @@ import { InstanceTypes, type InstanceType as PrivateInstanceType } from '@osac/t
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
@@ -48,7 +47,7 @@ const AdminInstanceTypeListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [lifecycleFilters, toggleLifecycleFilter] = useArrayPageFilter(
+  const [lifecycleFilters, toggleLifecycleFilter, clearLifecycleFilter] = useArrayPageFilter(
     LIFECYCLE_FILTER_PARAM,
     isAdminInstanceTypeLifecycleFilter,
   );
@@ -97,12 +96,7 @@ const AdminInstanceTypeListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No instance types match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different lifecycle state or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different lifecycle state or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -119,35 +113,36 @@ const AdminInstanceTypeListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
+            <ToolbarContent>
+              <AdminInstanceTypeLifecycleFilter
+                lifecycleFilters={lifecycleFilters}
+                onToggle={toggleLifecycleFilter}
+                onClear={clearLifecycleFilter}
+              />
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={setSearch}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter instance types by name')}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <AdminInstanceTypeLifecycleFilter
-                    lifecycleFilters={lifecycleFilters}
-                    onToggle={toggleLifecycleFilter}
-                  />
+                  <ViewSwitcher pageKey={ADMIN_INSTANCE_TYPES_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <DebounceSearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={setSearch}
-                    resetKey={searchResetKey}
-                    aria-label={t('Filter instance types by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={ADMIN_INSTANCE_TYPES_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

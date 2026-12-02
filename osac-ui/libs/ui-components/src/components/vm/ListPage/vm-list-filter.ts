@@ -57,21 +57,25 @@ export const vmPowerStateFilterLabel = (filter: VmPowerStateFilter, t: TFunction
 
 export type VmListFilterCriteria = {
   search?: string;
-  powerState?: VmPowerStateFilter;
-  instanceType?: string;
-  diskImage?: string;
+  powerStates?: VmPowerStateFilter[];
+  instanceTypes?: string[];
+  diskImages: string[];
 };
 
 export const buildVmListFilter = (
+  projectFilter: CelFilter<ComputeInstance> | undefined,
   criteria: VmListFilterCriteria,
 ): CelFilter<ComputeInstance> | undefined => {
   const search = criteria.search?.trim();
-  const instanceType = criteria.instanceType?.trim();
-  const diskImage = criteria.diskImage?.trim();
-  const hasCriteria = Boolean(search || criteria.powerState || instanceType || diskImage);
+  const hasCriteria = Boolean(
+    search ||
+    criteria.powerStates?.length ||
+    criteria.instanceTypes?.length ||
+    criteria.diskImages.length,
+  );
 
   if (!hasCriteria) {
-    return undefined;
+    return projectFilter;
   }
 
   return cel<ComputeInstance>((filter) => {
@@ -86,20 +90,24 @@ export const buildVmListFilter = (
       );
     }
 
-    if (criteria.powerState) {
+    if (criteria.powerStates?.length) {
       clauses.push(
-        filter.field('status.state').equals(POWER_STATE_TO_INSTANCE_STATE[criteria.powerState]),
+        filter
+          .field('status.state')
+          .isIn(
+            criteria.powerStates.map((powerState) => POWER_STATE_TO_INSTANCE_STATE[powerState]),
+          ),
       );
     }
 
-    if (instanceType) {
-      clauses.push(filter.field('spec.instanceType.name').equals(instanceType));
+    if (criteria.instanceTypes?.length) {
+      clauses.push(filter.field('spec.instanceType.name').isIn(criteria.instanceTypes));
     }
 
-    if (diskImage) {
-      clauses.push(filter.field('spec.diskImage.name').equals(diskImage));
+    if (criteria.diskImages?.length) {
+      clauses.push(filter.field('spec.diskImage.name').isIn(criteria.diskImages));
     }
 
-    return filter.and(...clauses);
+    return filter.and(projectFilter, ...clauses);
   });
 };

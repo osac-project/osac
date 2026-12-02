@@ -25,7 +25,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -312,6 +314,31 @@ func TestVASTNFSCreateOutcomeUncertainOnlyForAmbiguousGRPCErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := vastNFSCreateOutcomeUncertain(tc.err); got != tc.want {
 				t.Fatalf("vastNFSCreateOutcomeUncertain(%v) = %t, want %t", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestVASTNFSCreateStateClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		reason                string
+		mayHaveReachedVendor  bool
+		outcomeRemainsUnknown bool
+	}{
+		{name: "create started checkpoint", reason: "CreateStarted", mayHaveReachedVendor: true},
+		{name: "uncertain response", reason: vastNFSReasonCreateOutcomeUnknown, mayHaveReachedVendor: true, outcomeRemainsUnknown: true},
+		{name: "cleanup blocked", reason: vastNFSReasonCleanupBlocked, mayHaveReachedVendor: true, outcomeRemainsUnknown: true},
+		{name: "definitive failure", reason: "ProvisioningFailed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vol := &v1alpha1.Volume{}
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, tc.reason, "test")
+			if got := vastNFSCreateMayHaveReachedVendor(vol); got != tc.mayHaveReachedVendor {
+				t.Fatalf("vastNFSCreateMayHaveReachedVendor() = %t, want %t", got, tc.mayHaveReachedVendor)
+			}
+			if got := vastNFSCreateOutcomeIsUnresolved(vol); got != tc.outcomeRemainsUnknown {
+				t.Fatalf("vastNFSCreateOutcomeIsUnresolved() = %t, want %t", got, tc.outcomeRemainsUnknown)
 			}
 		})
 	}

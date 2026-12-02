@@ -468,6 +468,13 @@ func (p *VastVendorProvisioner) endpointFor(provider string, protocol v1alpha1.V
 	return "", fmt.Errorf("%w for %q", ErrVendorControllerEndpointNotConfigured, key)
 }
 
+// ValidateRoute checks that a provider/protocol route is configured without
+// opening a connection to the vendor controller.
+func (p *VastVendorProvisioner) ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error {
+	_, err := p.endpointFor(provider, protocol)
+	return err
+}
+
 // readTenantCreds reads and validates the per-tenant hub Secret. The tenant
 // UID hash and VIP pool are required for block volumes only: NFS volumes take
 // their VIP pool from the request.

@@ -247,13 +247,14 @@ const readTenantRecord = async (
 export const submitTenantAndReadIdentity = async (
   page: Page,
   tenantName: string,
+  domainName = '',
 ): Promise<TenantIdentity> => {
   const createUrl = new URL(`${tenantApiPath}/Create`, page.url()).href;
   const [response] = await Promise.all([
     page.waitForResponse(
       (result) => result.url() === createUrl && result.request().method() === 'POST',
     ),
-    submitTenantForm(page, tenantName),
+    submitTenantForm(page, tenantName, domainName),
   ]);
   const { id, creationTimestamp } = await readTenantRecord(response, tenantName);
   return { id, creationTimestamp };
@@ -304,13 +305,22 @@ export const saveTenantCredentials = async (
 export const createTenant = async (
   page: Page,
   tenantName: string,
+  onCreated: (tenant: TenantIdentity) => Promise<void>,
   domainName = '',
 ): Promise<void> => {
-  await submitTenantForm(page, tenantName, domainName);
+  const tenant = await submitTenantAndReadIdentity(page, tenantName, domainName);
+  await onCreated(tenant);
 
   // Verify that the break-glass credentials dialog is displayed.
   const credentialsDialog = page.getByRole(...TenantsCredentialsPage.breakGlassDialog);
   await expect(credentialsDialog).toBeVisible();
+  if (
+    await credentialsDialog.getByText('Failed to retrieve break-glass credentials.').isVisible()
+  ) {
+    throw new Error(
+      'The tenant was created, but the UI failed to retrieve break-glass credentials.',
+    );
+  }
   await expect(
     credentialsDialog.getByText(...TenantsCredentialsPage.breakGlassWarning),
   ).toBeVisible();

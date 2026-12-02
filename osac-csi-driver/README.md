@@ -29,16 +29,16 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
   without calling the vendor, and its unstage is a no-op, so drain volumes whose
   vendor implements node staging before upgrading.
 
-Node routing through `--vendor-sockets` uses `<backend>/<protocol>` keys (for
-example `vast/nfs`), with a bare `<backend>` key serving every protocol that has
-no protocol-specific entry. The controller plugin routes `--vendor-controllers`
-by `osac.backend` alone, so that map takes bare `<backend>` keys only.
+Vendor socket and controller maps are keyed `<backend>/<protocol>` (for example
+`vast/nfs`), with a bare `<backend>` key serving every protocol that has no
+protocol-specific entry.
 
 A vendor socket or controller mapping must stay unchanged and available while
 volumes routed to it are active, until they drain. Do not add a
 protocol-specific key, such as `vast/nfs`, for a backend whose active volumes
-use its bare key: unstage and unpublish resolve the recorded backend and
-protocol against the current map, so the new key redirects those volumes.
+use its bare key, in either map: node unstage and unpublish, and controller
+unpublish, resolve the volume's backend and protocol against the current map,
+so the new key redirects those volumes.
 
 ## Build
 
@@ -64,7 +64,7 @@ make image-push   # Push container image
 | `--fulfillment-ca-file` | (empty) | PEM CA bundle for verified fulfillment-service and OAuth TLS connections |
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
 | `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs for node routing; keys may be `backend/protocol` |
-| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach, keyed by backend only; `none` makes attach a no-op |
+| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach; keys may be `backend/protocol`, and `none` makes attach a no-op |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 

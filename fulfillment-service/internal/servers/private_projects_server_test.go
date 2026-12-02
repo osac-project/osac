@@ -149,19 +149,17 @@ var _ = Describe("Private projects server", func() {
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 		})
 
-		It("preserves a preexisting system Project and rejects adoption", func() {
+		It("reuses an existing system Project by name", func() {
 			projects, err := dao.NewGenericDAO[*privatev1.Project]().
 				SetLogger(logger).SetTableName("projects").SetTenancyLogic(tenancy).Build()
 			Expect(err).NotTo(HaveOccurred())
-			legacy, err := projects.Create().SetObject(privatev1.Project_builder{
+			existing, err := projects.Create().SetObject(privatev1.Project_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: "my-tenant", Name: "system"}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = create(provisioner, "my-tenant", "system")
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			row, err := projects.Get().SetId(legacy.GetObject().GetId()).Do(ctx)
+			reused, err := create(provisioner, "my-tenant", "system")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(row.GetObject().GetMetadata().GetName()).To(Equal("system"))
+			Expect(reused.GetObject().GetId()).To(Equal(existing.GetObject().GetId()))
 		})
 
 		It("does not recreate a project while its owner is deleting", func() {

@@ -239,18 +239,17 @@ func (s *PrivateProjectsServer) createSystemProject(ctx context.Context,
 	}
 
 	var id string
-	var provisioned bool
-	err = tx.QueryRow(ctx, `select id, system_provisioned, deletion_timestamp = 'epoch'
+	err = tx.QueryRow(ctx, `select id, deletion_timestamp = 'epoch'
 		from projects where tenant = $1 and name = $2::ltree and project = ''::ltree for no key update`,
-		tenant, auth.SystemProjectName).Scan(&id, &provisioned, &active)
+		tenant, auth.SystemProjectName).Scan(&id, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, createErr
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read existing system project: %w", err)
 	}
-	if !provisioned || !active {
-		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "an existing project occupies the reserved system name")
+	if !active {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the existing system project is pending deletion")
 	}
 	existing, err := s.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
 	if err != nil {

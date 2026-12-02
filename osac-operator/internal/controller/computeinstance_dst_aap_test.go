@@ -153,16 +153,20 @@ func (a *dstAAP) ListJobsByLabel(ctx context.Context, label string) ([]aap.Job, 
 }
 
 func (a *dstAAP) CancelJob(ctx context.Context, id string) error {
-	if !a.lateProvision {
-		return a.wlFakeAAP.CancelJob(ctx, id)
-	}
 	job, err := a.GetJob(ctx, id)
 	if err != nil {
 		return err
 	}
 	op := a.operations[job.ID]
-	if op.launch.template != dstProvision {
-		return a.wlFakeAAP.CancelJob(ctx, id)
+	if !a.lateProvision || op.launch.template != dstProvision {
+		if err := a.wlFakeAAP.CancelJob(ctx, id); err != nil {
+			return err
+		}
+		if op.launch.template == dstProvision {
+			op.canCreate = false
+			a.sim.evidence.settled[job.ID] = true
+		}
+		return nil
 	}
 	a.cancelRequests = append(a.cancelRequests, id)
 	a.sim.record("cancel accepted job=%s provider-status=%s can-create=%t", id, job.Status, op.canCreate)
@@ -187,9 +191,16 @@ func (a *dstAAP) scheduleProvision(op *dstOperation) {
 		createAfter = 35 * time.Second
 		s.schedule(0, "provision job starts", func() { a.setJobStatus(id, "running") })
 	} else {
-		s.schedule(time.Second, "provision job completes", func() { a.setJobStatus(id, "successful") })
+		s.schedule(time.Second, "provision job completes", func() {
+			if op.canCreate {
+				a.setJobStatus(id, "successful")
+			}
+		})
 	}
 	s.schedule(createAfter, "provider creates resources", func() {
+		if !op.canCreate {
+			return
+		}
 		if len(s.resources) == 0 {
 			s.createResources(op.owner)
 		}

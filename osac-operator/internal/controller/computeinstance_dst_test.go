@@ -21,11 +21,14 @@ import (
 	"flag"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 )
 
 const computeInstanceDSTLabel = "computeinstance-dst"
@@ -116,4 +119,38 @@ var _ = Describe("ComputeInstance DST scheduler", Label(computeInstanceDSTLabel)
 			Expect(slices.Index(ran, "parent")).To(BeNumerically("<", slices.Index(ran, "child")))
 		})
 	})
+})
+
+var _ = Describe("ComputeInstance DST provider cancellation", Label(computeInstanceDSTLabel), func() {
+	DescribeTable("keeps immediate cancellation terminal",
+		func(ctx SpecContext, cancelAfter time.Duration) {
+			replayDSTScenario(ctx, "immediate-provider-cancellation-"+cancelAfter.String(), func(sim *dstSimulation) {
+				// Launch through the real reconciler without scheduling its poll.
+				// Only provider callbacks advance in this provider-contract check.
+				_, err := sim.reconciler.Reconcile(ctx, mcreconcile.Request{
+					Request: reconcile.Request{NamespacedName: sim.key}, ClusterName: mcmanager.LocalCluster,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(sim.aap.launches).To(HaveLen(1))
+				id := strconv.Itoa(sim.aap.launches[0].id)
+				sim.schedule(cancelAfter, "cancel provider job", func() {
+					Expect(sim.aap.CancelJob(ctx, id)).To(Succeed())
+					job, err := sim.aap.GetJob(ctx, id)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(job.Status).To(Equal("canceled"))
+					sim.record("immediate cancellation job=%s", id)
+				})
+				sim.drain(func() {})
+				job, err := sim.aap.GetJob(ctx, id)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(job.Status).To(Equal("canceled"))
+				Expect(sim.aap.canStillCreate()).To(BeFalse())
+				Expect(sim.resources).To(BeEmpty())
+				Expect(sim.evidence.created).To(BeEmpty())
+				Expect(sim.evidence.settled[job.ID]).To(BeTrue())
+			})
+		},
+		Entry("before the completion callback", time.Duration(0)),
+		Entry("after completion but before resource creation", 2*time.Second),
+	)
 })

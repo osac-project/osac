@@ -92,7 +92,10 @@ The production reconciler and task engine are reconstructed from fresh
 in-memory state at restart. The simulated Kubernetes store, accepted AAP
 operations, and provider resources survive. The provider model separates
 accepted launches from visible jobs and accepted cancellations from
-terminal completion. Its operation ledger tracks whether any accepted
+terminal completion. In the immediate-cancellation model, cancellation stops
+queued success transitions and resource creation. The late-provision model
+keeps cancellation acknowledgement separate from eventual completion.
+Its operation ledger tracks whether any accepted
 launch can still create resources, including jobs temporarily hidden
 from the controller. The tests also verify that a failed deprovision
 job retries without changing resource ownership.
@@ -138,9 +141,9 @@ Run from `osac-operator/` with the Go toolchain and Git. Add
 
 The corpus replays each schedule and seed twice and compares the
 normalized outcome and virtual-time trace. The trial run selected
-42 specs, including 40 seeded scenarios (8,000 executions) and two
-fixed persistence-model checks. It took 27.0 seconds in Ginkgo and
-29.0 seconds wall time including Go invocation on the development host.
+44 specs, including 42 seeded scenarios (8,400 executions) and two
+fixed persistence-model checks. It took 28.6 seconds in Ginkgo and
+36.9 seconds wall time including Go invocation on the development host.
 Wall time is reported outside the compared traces.
 
 To reproduce a saved failure, restore its source revision and any local

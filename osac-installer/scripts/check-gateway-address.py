@@ -47,21 +47,6 @@ import yaml
 PATH_KEYS = ("service", "ingress", "gatewayapi", "gatewayAddress")
 
 
-def make_version() -> tuple[int, int]:
-    """Return GNU Make's major.minor version as a comparable pair.
-
-    GNU Make only started passing exported variables to $(shell ...) calls
-    in 4.4; on older makes this checker would see empty values lists and
-    wrongly report success. Reported through the "make-version:" marker.
-    """
-    parts = os.environ.get("MAKE_VERSION", "").split(".")[:2]
-    try:
-        major, minor = (int(part) for part in parts)
-    except ValueError:
-        return (0, 0)
-    return (major, minor)
-
-
 def split_csv(value: str) -> list[str]:
     """Split a values-file argument the way Helm's string-slice flag does.
 
@@ -119,9 +104,6 @@ def values_pieces() -> Iterator[str]:
 
 
 def main() -> int:
-    if make_version() < (4, 4):
-        print(f"make-version:{os.environ.get('MAKE_VERSION') or 'unknown'}")
-        return 0
     pieces = list(values_pieces())
     urls = [piece for piece in pieces if piece.startswith(("http://", "https://"))]
     for url in urls:

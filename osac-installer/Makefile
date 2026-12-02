@@ -455,14 +455,18 @@ export INSTANCE_VALUES_EXTRA
 # uninstall.
 ifeq ($(INGRESS_DRIVER),gatewayapi)
 ifeq ($(filter uninstall%,$(MAKECMDGOALS)),)
+# GNU Make only passes exported variables to $(shell ...) calls from 4.4
+# on, and the .FEATURES list carries shell-export exactly then. Testing
+# the feature here, inside Make, cannot be spoofed through the launching
+# environment the way an exported MAKE_VERSION could - on 4.3 the shell
+# would inherit that environment's stale MAKE_VERSION instead.
+ifeq ($(filter shell-export,$(.FEATURES)),)
+$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (this make is $(MAKE_VERSION) and does not pass exported variables to $$(shell) calls, so the values check would see no files))
+endif
 export INSTANCE_VALUES
-export MAKE_VERSION
 GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
 ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
 $(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
-endif
-ifneq (,$(findstring make-version:,$(GATEWAYADDR_VALUES_RAW)))
-$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (older makes do not pass exported variables to $$(shell) calls, so the values check would see no files); found $(filter make-version:%,$(GATEWAYADDR_VALUES_RAW)))
 endif
 ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
 $(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)

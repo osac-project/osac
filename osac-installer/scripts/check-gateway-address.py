@@ -51,12 +51,13 @@ def values_pieces() -> Iterator[str]:
     The recipes pass the lists to Helm unquoted, so the shell word-splits
     and glob-expands them; expand the same patterns here (sorted, like the
     shell) so a globbed overlay cannot slip past the check. Helm's flag
-    parser also accepts the attached spellings (-f=x, --values=x) and,
-    being a string-slice flag, splits every value on commas - mirror both.
-    An attached value is not shell-globbed (the pattern would have to
-    match the whole word including the flag), so it is not globbed here
-    either. A glob pattern that matches nothing stays unmatched here and
-    fails in Helm on its own.
+    parser also accepts every attached spelling of the values flag
+    (-f=x, -fx, --values=x) and, being a string-slice flag, splits every
+    value on commas - mirror all of them. An attached value is not
+    shell-globbed (the pattern would have to match the whole word
+    including the flag), so it is not globbed here either. A glob pattern
+    that matches nothing stays unmatched here and fails in Helm on its
+    own.
     """
     words = os.environ.get("INSTANCE_VALUES", "").split()
     words += os.environ.get("INSTANCE_VALUES_EXTRA", "").split()
@@ -64,7 +65,7 @@ def values_pieces() -> Iterator[str]:
         if word in ("-f", "--values"):
             continue
         attached = None
-        for prefix in ("-f=", "--values="):
+        for prefix in ("-f=", "--values=", "-f"):
             if word.startswith(prefix):
                 attached = word[len(prefix) :]
                 break

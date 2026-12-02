@@ -720,6 +720,21 @@ if ! ok "$rc" && log_has "$WORK/s14q" "cannot be combined with INGRESS_DRIVER=ga
   pass "14q comma-separated values files checked individually"
 else fail "14q comma-separated values files checked individually (rc=$rc)"; fi
 
+# pflag also accepts the shorthand with the value glued on (-fx, no =).
+printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/gwaddr-glued-overlay.yaml"
+rc=$(run_make "$WORK/s14r" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f$WORK/gwaddr-glued-overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14r" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
+   && log_has "$WORK/s14r" "gwaddr-glued-overlay.yaml"; then
+  pass "14r glued -f<file> overlay checked"
+else fail "14r glued -f<file> overlay checked (rc=$rc)"; fi
+
+rc=$(run_make "$WORK/s14s" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-fhttps://example.com/overlay.yaml")
+if ! ok "$rc" && log_has "$WORK/s14s" "values URLs cannot be checked" \
+   && log_has "$WORK/s14s" "https://example.com/overlay.yaml" \
+   && ! log_has "$WORK/s14s" "helm upgrade" ; then
+  pass "14s glued -f<url> rejected"
+else fail "14s glued -f<url> rejected (rc=$rc)"; fi
+
 # An explicitly empty gatewayAddress stays allowed.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: ""\n' > "$WORK/gwaddr-empty-overlay.yaml"
 rc=$(run_make "$WORK/s14b" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f $WORK/gwaddr-empty-overlay.yaml")

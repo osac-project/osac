@@ -167,7 +167,7 @@ class FailureReporter:
             "snapshot": None,
         }
         if report.failed and call.excinfo is not None:
-            self._on_failure(item, call.excinfo.value, entry, started)
+            self._on_failure(call.excinfo.value, entry, started, report.stop)
         self._counts[report.outcome] = self._counts.get(report.outcome, 0) + 1
         self._append(entry)
 
@@ -175,7 +175,7 @@ class FailureReporter:
     def _short_name(item: pytest.Item) -> str:
         return str(getattr(item, "originalname", None) or item.name)
 
-    def _on_failure(self, item: pytest.Item | None, exc: BaseException, entry: dict[str, Any], started: float) -> None:
+    def _on_failure(self, exc: BaseException, entry: dict[str, Any], started: float, stopped: float) -> None:
         test = entry["test"]
         try:
             classified = classify(exc)
@@ -197,7 +197,7 @@ class FailureReporter:
             f"{sanitize_text(classified.summary)[:_LOG_SUMMARY_LIMIT]}"
         )
         logger.error("%s", sanitize_text(line))
-        entry["snapshot"] = self._snapshot(sanitize_text(test), classified.kind, started, entry)
+        entry["snapshot"] = self._snapshot(sanitize_text(test), classified.kind, started, stopped, entry)
 
     def _remembered(self, exc: BaseException) -> str | None:
         """The test that already reported `exc`, or an exception in its chain (a cleanup error replaces it)."""
@@ -222,14 +222,15 @@ class FailureReporter:
         """Report before in-body cleanup; the later pytest hook recognizes the remembered exception."""
         if not self.enabled:
             return
-        began = started if started is not None else self._started.get(name, time.time())
+        stopped = time.time()
+        began = started if started is not None else self._started.get(name, stopped)
         entry: dict[str, Any] = {
-            "ts": _utc(time.time()),
+            "ts": _utc(stopped),
             "nodeid": name,
             "test": name,
             "phase": phase,
             "outcome": "failed",
-            "duration_s": round(time.time() - began, 3),
+            "duration_s": round(stopped - began, 3),
             "started_at": _utc(began),
             "kind": None,
             "summary": None,
@@ -237,7 +238,7 @@ class FailureReporter:
             "repeat_of": None,
             "snapshot": None,
         }
-        self._on_failure(None, exc, entry, began)
+        self._on_failure(exc, entry, began, stopped)
         self._append(entry)
 
     @_guarded
@@ -252,11 +253,18 @@ class FailureReporter:
             )
             logger.info("E2E snapshot before delete: %s", sanitize_text(path))
 
-    def _snapshot(self, test: str, kind: Kind, started: float, entry: dict[str, Any]) -> str | None:
+    def _snapshot(self, test: str, kind: Kind, started: float, stopped: float, entry: dict[str, Any]) -> str | None:
         try:
             module_started = self._module_started.get(_module_of(str(entry.get("nodeid", ""))))
             logs_since = datetime.fromtimestamp(module_started, UTC) if module_started is not None else None
-            return self.snapshotter.take(test, kind, datetime.fromtimestamp(started, UTC), entry, logs_since=logs_since)
+            return self.snapshotter.take(
+                test,
+                kind,
+                datetime.fromtimestamp(started, UTC),
+                entry,
+                logs_since=logs_since,
+                failure_at=datetime.fromtimestamp(stopped, UTC),
+            )
         except Exception:
             _log_internal_error("E2E failure snapshot hit an internal error")
             return None

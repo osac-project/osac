@@ -92,18 +92,23 @@ Change the ID and secret together, in this order:
    If it is `false`, enable it for the cutover, restart, and restore the value
    afterwards.
 5. Confirm the binding for every tenant by enumerating the parent's child
-   namespaces, which includes `system` and `shared`:
+   namespaces, which includes `system` and `shared`. Set the parent namespace
+   and the new client ID, then fail the check on any mismatch:
 
    ```sh
-   for tenant in $(vault namespace list -namespace="$VAULT_PARENT"); do
+   set -euo pipefail
+   VAULT_PARENT=osac
+   NEW_CLIENT_ID=osac-vault-new
+   namespaces=$(vault namespace list -format=json -namespace="$VAULT_PARENT")
+   for tenant in $(jq -r '.[]' <<<"$namespaces"); do
      vault read -format=json -namespace="$VAULT_PARENT/${tenant%/}" auth/jwt/role/service-access |
-       jq -e --arg id "$NEW_CLIENT_ID" '.data.bound_claims.azp[0] == $id' >/dev/null ||
-       echo "not rebound: $tenant"
+       jq -e --arg id "$NEW_CLIENT_ID" '.data.bound_claims.azp[0] == $id' >/dev/null
    done
    ```
 
-   The loop must print nothing. Logins with the new ID fail until a tenant's
-   role names it.
+   The command must succeed without output. A tenant without a Vault namespace
+   has no role bound to the old ID and gets one at its next reconcile. Logins
+   with the new ID fail until a tenant's role names it.
 6. Once both workloads use the new ID and tenant logins succeed, remove the old
    client ID from the parent `lifecycle` role's `bound_claims.azp`.
 

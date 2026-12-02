@@ -108,7 +108,7 @@ const (
 	// The attempt is underway and has not completed.
 	ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING ClusterUpgradeState = 2
 	// The current phase exceeded its expected duration. Observation continues;
-	// progress or success can replace this warning.
+	// progress or a terminal result can replace this warning.
 	ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT ClusterUpgradeState = 3
 	// The control plane and all participating node sets reached the requested version.
 	ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED ClusterUpgradeState = 4

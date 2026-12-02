@@ -110,7 +110,6 @@ rules:
   - osac.openshift.io
   resources:
   - baremetalinstances
-  - workloadclusters
   verbs:
   - get
   - list
@@ -134,7 +133,6 @@ rules:
   - tenants/finalizers
   - virtualnetworks/finalizers
   - volumes/finalizers
-  - workloadclusters/finalizers
   verbs:
   - update
 - apiGroups:
@@ -192,12 +190,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - osac.openshift.io
-  resources:
-  - workloadclusters/status
-  verbs:
-  - patch
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:

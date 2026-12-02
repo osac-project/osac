@@ -43,7 +43,6 @@ class Runtime:
     output: OutputSink
     suite_image_digest: str = ""
     suite_image_release: str = ""
-    release_check_skipped: bool = False
 
 
 class _Parser(argparse.ArgumentParser):
@@ -254,7 +253,7 @@ def _run_list(runtime: Runtime) -> int:
     return 0
 
 
-def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
+def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool, release_check_skipped: bool = False) -> int:
     plan = _selected_plan(runtime, plan_path)
     if not plan.tests:
         raise ConfigError(["the execution plan holds no tests"])
@@ -304,7 +303,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
                 leftovers,
                 osac_release=runtime.config.osac_release,
                 suite_image_digest=runtime.suite_image_digest,
-                release_check_skipped=runtime.release_check_skipped,
+                release_check_skipped=release_check_skipped,
             )
             write_report(report, runtime.results, runtime.redactor)
             write_junit(report, runtime.results, runtime.redactor)
@@ -330,7 +329,6 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
     active: Runtime | None = None
     try:
         active = runtime or _build_runtime(args)
-        active.release_check_skipped = args.skip_release_check
         if args.skip_release_check:
             print(
                 "osac-conformance: warning: release check skipped; osacRelease, the installed "
@@ -343,7 +341,12 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
         _check_results(active.results)
         if args.command == "list":
             return _run_list(active)
-        return _run_plan(active, plan_path=Path(args.plan) if args.plan else None, keep=args.keep)
+        return _run_plan(
+            active,
+            plan_path=Path(args.plan) if args.plan else None,
+            keep=args.keep,
+            release_check_skipped=args.skip_release_check,
+        )
     except ConfigError as exc:
         redactor = active.redactor if active is not None else redactor_for_config_path(Path(args.config))
         for check in exc.checks:

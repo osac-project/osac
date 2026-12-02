@@ -126,6 +126,52 @@ accepted job that can still create them. These are controlled simulation
 checks. Live AAP ownership, tenant authorization, and guest isolation
 require separate evidence.
 
+### Run the seed corpus and replay a failure
+
+Run from `osac-operator/` with the Go toolchain and Git. Add
+`-dst-corpus` to run the fixed schedules with all 100 checked-in seeds
+(1 through 100). This option uses the whole seed list. The normal
+`make test` run uses a single seed.
+
+```bash
+/usr/bin/time -p go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -dst-corpus -dst-revision="$(git rev-parse HEAD)"
+```
+
+The corpus replays each schedule and seed twice and compares the
+normalized outcome and virtual-time trace. The trial run selected
+42 specs, including 40 seeded scenarios (8,000 executions) and two
+fixed persistence-model checks. It took 27.0 seconds in Ginkgo and
+29.0 seconds wall time including Go invocation on the development host.
+Wall time is reported outside the compared traces.
+
+To reproduce a saved failure, restore its source revision and any local
+edits. Copy the seed from the trace and select the scenario by its Ginkgo
+spec description. For example:
+
+```bash
+go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -ginkgo.focus='recovers a hidden accepted job' \
+  -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
+```
+
+The trace records the scenario, seed, revision, simulator settings,
+resource and job identities, and event order. Fault schedules are defined
+by the selected spec at that revision. After the scenario stops injecting
+faults, the same scheduler delivers pending work in virtual-time order.
+The seed selects among equal-time events. Each simulation allows 2,000
+events and one hour of virtual time across all drain calls. A run with
+work remaining after reaching a bound fails. The diagnostic includes
+outstanding events, faults, resources, and create-capable jobs.
+
+Keep a failing seed and trace with any candidate bug report. The separate
+[discovery-timeout reproducer](dst-discovery-timeout/README.md) records an
+expected failure with a longer provider visibility delay. The passing
+corpus does not establish safety for that delay or provide live AAP,
+KubeVirt, or Fulfillment evidence.
+
 ## Coverage boundaries
 
 The Kind operator leg disables provider networking and Fulfillment: it proves

@@ -77,6 +77,8 @@ func (s *dstSimulation) replayOldWork() {
 	Expect(replacement.Labels[osacComputeInstanceIDLabel]).NotTo(Equal(oldTerminating.Labels[osacComputeInstanceIDLabel]))
 	replacementResources := slices.Clone(s.resources)
 	accepted := len(s.aap.launches)
+	done := s.trackFault("delayed old-incarnation deliveries")
+	delivered := 0
 	s.schedule(0, "deliver stale terminating ComputeInstance snapshot", func() {
 		s.persistence.cachedInstance = oldTerminating
 		s.reconcile()
@@ -91,6 +93,10 @@ func (s *dstSimulation) replayOldWork() {
 	})
 	s.schedule(0, "deliver delayed old reconcile key", s.reconcile)
 	s.drain(func() {
+		delivered++
+		if delivered == 3 {
+			done()
+		}
 		current := s.instance()
 		Expect(current).NotTo(BeNil(), s.traceText())
 		Expect(current.UID).To(Equal(replacement.UID))

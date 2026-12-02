@@ -107,9 +107,11 @@ var _ = Describe("ComputeInstance DST uncertain jobs and restarts", Label(comput
 			replayDSTScenario(ctx, "restart-at-"+string(point), func(s *dstSimulation) {
 				s.enableDurableCheckpoints()
 				startingEngine := s.reconciler.Engine
+				restarted := s.trackFault("controller restart at " + string(point))
 				s.checkpoint = func(current dstCheckpoint) {
 					if current == point && s.controllerEpoch == 1 {
 						s.record("restart checkpoint=%s", point)
+						restarted()
 						panic(dstControllerCrash)
 					}
 				}
@@ -135,6 +137,7 @@ var _ = Describe("ComputeInstance DST uncertain jobs and restarts", Label(comput
 			s.aap.loseProvisionResponse = true
 			s.aap.hideProvisionFor = 15 * time.Second
 			s.aap.failDiscovery = 1
+			faultsEnded := s.trackFault("lost launch response, restart and delayed discovery")
 			acceptedID := 0
 			s.checkpoint = func(point dstCheckpoint) {
 				if point != dstProvisionAccepted || acceptedID != 0 {
@@ -160,6 +163,9 @@ var _ = Describe("ComputeInstance DST uncertain jobs and restarts", Label(comput
 					Expect(controllerutil.ContainsFinalizer(s.instance(), osacComputeInstanceFinalizer)).To(BeTrue(), s.traceText())
 					Expect(s.aap.operations[acceptedID].canCreate).To(BeTrue(), s.traceText())
 				}
+				if acceptedID != 0 && s.evidence.settled[acceptedID] {
+					faultsEnded()
+				}
 			})
 			Expect(s.controllerEpoch).To(Equal(2), s.traceText())
 			Expect(s.aap.failedDiscoveries).To(Equal(1), s.traceText())
@@ -173,6 +179,7 @@ var _ = Describe("ComputeInstance DST uncertain jobs and restarts", Label(comput
 	It("retries a failed deprovision operation with the same resource owner", func(ctx SpecContext) {
 		replayDSTScenario(ctx, "deprovision-transient-failure", func(s *dstSimulation) {
 			s.aap.failDeprovision = 1
+			cleanupRecovered := s.trackFault("one failed deprovision")
 			s.schedule(0, "observe create", s.reconcile)
 			sawReady, sawRetry := false, false
 			s.drain(func() {
@@ -187,6 +194,7 @@ var _ = Describe("ComputeInstance DST uncertain jobs and restarts", Label(comput
 				job := dstJob(ci, computeInstanceDeprovisionTask)
 				if job != nil && job.State == v1alpha1.NetworkJobStateRetrying {
 					sawRetry = true
+					cleanupRecovered()
 					Expect(controllerutil.ContainsFinalizer(ci, osacComputeInstanceFinalizer)).To(BeTrue(), s.traceText())
 					Expect(s.resources).NotTo(BeEmpty(), s.traceText())
 				}

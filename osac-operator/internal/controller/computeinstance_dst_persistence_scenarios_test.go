@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
@@ -44,18 +43,6 @@ func (s *dstSimulation) instance() *v1alpha1.ComputeInstance {
 
 func dstJob(ci *v1alpha1.ComputeInstance, task string) *v1alpha1.NetworkJobStatus {
 	return networktask.FindJob(ci.Status.Jobs, task, v1alpha1.NetworkJobManagerNone)
-}
-
-func replayDSTScenario(ctx SpecContext, name string, run func(*dstSimulation)) {
-	GinkgoHelper()
-	replay := func() []string {
-		sim := newDSTSimulation(ctx, name, *dstSeed, dstSourceRevision())
-		run(sim)
-		return sim.trace
-	}
-	first, second := replay(), replay()
-	Expect(second).To(Equal(first), "schedule did not replay")
-	GinkgoWriter.Printf("trace:\n%s\n", strings.Join(first, "\n"))
 }
 
 func (s *dstSimulation) finishLifecycle(afterEvent func()) {
@@ -97,11 +84,21 @@ func (r *dstCleanupReader) Get(ctx context.Context, key client.ObjectKey, obj cl
 	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
+func (s *dstSimulation) armWriteFault(fault dstWriteFault) {
+	done := s.trackFault(fault.name)
+	check := fault.check
+	fault.check = func(before, after *v1alpha1.ComputeInstance, err error) {
+		check(before, after, err)
+		done()
+	}
+	s.persistence.fault = &fault
+}
+
 var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabel), func() {
 	DescribeTable("recovers from a failed provisioning job ID write",
 		func(ctx SpecContext, mode dstWriteMode) {
 			replayDSTScenario(ctx, "provision-job-id-"+string(mode), func(s *dstSimulation) {
-				s.persistence.fault = &dstWriteFault{
+				s.armWriteFault(dstWriteFault{
 					name: "provision-job-id", mode: mode, status: true,
 					matches: func(ci *v1alpha1.ComputeInstance) bool {
 						job := dstJob(ci, computeInstanceProvisionTask)
@@ -127,7 +124,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 							Expect(jobID).To(Equal(strconv.Itoa(s.aap.launches[0].id)))
 						}
 					},
-				}
+				})
 				s.finishLifecycle(func() {})
 				Expect(s.persistence.fault).To(BeNil(), "write fault never fired")
 			})
@@ -139,7 +136,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 
 	It("retries recording successful cleanup after a conflict", func(ctx SpecContext) {
 		replayDSTScenario(ctx, "cleanup-status-conflict", func(s *dstSimulation) {
-			s.persistence.fault = &dstWriteFault{
+			s.armWriteFault(dstWriteFault{
 				name: "deprovision-succeeded", mode: dstConflict, status: true,
 				matches: func(ci *v1alpha1.ComputeInstance) bool {
 					job := dstJob(ci, computeInstanceDeprovisionTask)
@@ -152,7 +149,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 					Expect(dstJob(after, computeInstanceDeprovisionTask)).To(Equal(dstJob(before, computeInstanceDeprovisionTask)))
 					Expect(dstJob(after, computeInstanceDeprovisionTask).State).To(Equal(v1alpha1.NetworkJobStateRunning))
 				},
-			}
+			})
 			s.finishLifecycle(func() {})
 			Expect(s.persistence.fault).To(BeNil(), "cleanup status conflict never fired")
 		})
@@ -160,7 +157,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 
 	It("observes deletion after losing the finalizer update response", func(ctx SpecContext) {
 		replayDSTScenario(ctx, "finalizer-response-lost", func(s *dstSimulation) {
-			s.persistence.fault = &dstWriteFault{
+			s.armWriteFault(dstWriteFault{
 				name: "remove-finalizer", mode: dstLoseResponse,
 				matches: func(ci *v1alpha1.ComputeInstance) bool {
 					return !ci.DeletionTimestamp.IsZero() && !controllerutil.ContainsFinalizer(ci, osacComputeInstanceFinalizer)
@@ -171,7 +168,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 					Expect(after).To(BeNil())
 					Expect(s.resources).To(BeEmpty())
 				},
-			}
+			})
 			s.finishLifecycle(func() {})
 			Expect(s.persistence.fault).To(BeNil(), "finalizer write fault never fired")
 		})
@@ -180,6 +177,7 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 	It("uses authoritative cleanup reads despite a lagging cache and an API error", func(ctx SpecContext) {
 		replayDSTScenario(ctx, "lagged-cleanup-observations", func(s *dstSimulation) {
 			s.removeResourcesAfter = 5 * time.Second
+			cacheRecovered := s.trackFault("cleanup read and cache lag")
 			var frozenResources []client.Object
 			sawAbsentWhileLive, sawPresentAfterRemoval, readFailed := false, false, false
 			s.target.authoritative = &dstCleanupReader{Reader: s.store, beforeGet: func() {
@@ -211,6 +209,10 @@ var _ = Describe("ComputeInstance DST persistence", Label(computeInstanceDSTLabe
 						&kubevirtv1.VirtualMachine{})).To(Succeed())
 					sawPresentAfterRemoval = true
 					s.record("target cache still reports removed VM present")
+				}
+				if s.deleted {
+					s.target.cached = s.store
+					cacheRecovered()
 				}
 			})
 			Expect(readFailed && sawAbsentWhileLive && sawPresentAfterRemoval).To(BeTrue(), s.traceText())

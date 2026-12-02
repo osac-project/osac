@@ -21,7 +21,6 @@ import (
 	"flag"
 	"runtime/debug"
 	"slices"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
@@ -54,8 +53,7 @@ func dstSourceRevision() string {
 var _ = Describe("ComputeInstance DST", Label(computeInstanceDSTLabel), func() {
 	for _, scenario := range []string{"create-delete", "delete-before-launch"} {
 		It(scenario, func(ctx SpecContext) {
-			replay := func() []string {
-				sim := newDSTSimulation(ctx, scenario, *dstSeed, dstSourceRevision())
+			replayDSTScenario(ctx, scenario, func(sim *dstSimulation) {
 				var sawReady bool
 				if scenario == "delete-before-launch" {
 					sim.schedule(0, "request delete", sim.delete)
@@ -79,38 +77,34 @@ var _ = Describe("ComputeInstance DST", Label(computeInstanceDSTLabel), func() {
 				} else {
 					Expect(sim.aap.launches).To(BeEmpty(), "provider job accepted after early delete\n%s", sim.traceText())
 				}
-				return sim.trace
-			}
-			first, second := replay(), replay()
-			Expect(second).To(Equal(first), "replay diverged")
-			GinkgoWriter.Printf("trace:\n%s\n", strings.Join(first, "\n"))
+			})
 		})
 	}
 })
 
 var _ = Describe("ComputeInstance DST scheduler", Label(computeInstanceDSTLabel), func() {
 	It("honors retry and requeue timing", func(ctx SpecContext) {
-		sim := newDSTSimulation(ctx, "scheduler", 1, "test")
-		var times []time.Duration
-		var run func()
-		run = func() {
-			times = append(times, sim.clock.Since(sim.start))
-			switch len(times) {
-			case 1, 2, 4:
-				sim.scheduleRequeue(reconcile.Result{RequeueAfter: time.Hour}, errors.New("test error"), run)
-			case 3:
-				sim.scheduleRequeue(reconcile.Result{RequeueAfter: 4 * time.Second}, nil, run)
+		replayDSTScenario(ctx, "scheduler-retry-timing", func(sim *dstSimulation) {
+			var times []time.Duration
+			var run func()
+			run = func() {
+				times = append(times, sim.clock.Since(sim.start))
+				switch len(times) {
+				case 1, 2, 4:
+					sim.scheduleRequeue(reconcile.Result{RequeueAfter: time.Hour}, errors.New("test error"), run)
+				case 3:
+					sim.scheduleRequeue(reconcile.Result{RequeueAfter: 4 * time.Second}, nil, run)
+				}
 			}
-		}
-		sim.schedule(0, "initial", run)
-		sim.drain(func() {})
-		want := []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 8 * time.Second}
-		Expect(times).To(Equal(want))
+			sim.schedule(0, "initial", run)
+			sim.drain(func() {})
+			want := []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 8 * time.Second}
+			Expect(times).To(Equal(want))
+		})
 	})
 
 	It("runs same-time events and descendants in replayable order", func(ctx SpecContext) {
-		replay := func() []string {
-			sim := newDSTSimulation(ctx, "scheduler", 7, "test")
+		replayDSTScenario(ctx, "scheduler-tied-events", func(sim *dstSimulation) {
 			var ran []string
 			sim.schedule(0, "parent", func() {
 				ran = append(ran, "parent")
@@ -118,11 +112,8 @@ var _ = Describe("ComputeInstance DST scheduler", Label(computeInstanceDSTLabel)
 			})
 			sim.schedule(0, "peer", func() { ran = append(ran, "peer") })
 			sim.drain(func() {})
-			return ran
-		}
-		first, second := replay(), replay()
-		Expect(second).To(Equal(first))
-		Expect(first).To(ConsistOf("parent", "child", "peer"))
-		Expect(slices.Index(first, "parent")).To(BeNumerically("<", slices.Index(first, "child")))
+			Expect(ran).To(ConsistOf("parent", "child", "peer"))
+			Expect(slices.Index(ran, "parent")).To(BeNumerically("<", slices.Index(ran, "child")))
+		})
 	})
 })

@@ -93,6 +93,10 @@ type dstSimulation struct {
 	clock                *clocktesting.FakeClock
 	rng                  *rand.Rand
 	events               []dstEvent
+	eventsRun            int
+	budget               dstBudget
+	phase                string
+	pendingFaults        map[string]bool
 	trace                []string
 	store                client.Client
 	persistence          *dstPersistence
@@ -150,12 +154,13 @@ func newDSTSimulation(ctx context.Context, scenario string, seed uint64, revisio
 	persistence := &dstPersistence{Client: store}
 	target := &dstCluster{cached: store, authoritative: store}
 	sim := &dstSimulation{
-		ctx: ctx, start: start, removeResourcesAfter: 3 * time.Second, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
+		ctx: ctx, start: start, budget: dstDefaultBudget, pendingFaults: make(map[string]bool), removeResourcesAfter: 3 * time.Second, clock: clock, rng: rand.New(rand.NewPCG(seed, 0)),
 		store: store, persistence: persistence, target: target, aap: provider, key: client.ObjectKeyFromObject(ci),
 		owner:    dstOwner{apiID: dstAPIID, uid: ci.UID, tenant: dstTenant},
 		evidence: dstOwnershipEvidence{settled: make(map[int]bool), removed: make(map[types.UID]bool)},
 	}
-	sim.record("scenario=%s seed=%d revision=%s providerNetworking=false poll=%s instance=%s uid=%s apiID=%s", scenario, seed, revision, dstPoll, sim.key, ci.UID, dstAPIID)
+	sim.record("scenario=%s seed=%d revision=%s providerNetworking=false poll=%s maxEvents=%d maxVirtualTime=%s instance=%s uid=%s apiID=%s",
+		scenario, seed, revision, dstPoll, sim.budget.maxEvents, sim.budget.maxVirtualTime, sim.key, ci.UID, dstAPIID)
 	persistence.record = sim.record
 	provider.sim = sim
 	for _, sentinel := range sentinels {
@@ -197,10 +202,20 @@ func (s *dstSimulation) schedule(delay time.Duration, name string, run func()) {
 
 func (s *dstSimulation) drain(afterEvent func()) {
 	GinkgoHelper()
-	for step := 0; len(s.events) > 0; step++ {
+	if err := s.runEvents(afterEvent); err != nil {
+		s.fail("%s", err)
+	}
+}
+
+func (s *dstSimulation) runEvents(afterEvent func()) error {
+	s.recordPhase()
+	for len(s.events) > 0 {
 		slices.SortStableFunc(s.events, func(a, b dstEvent) int { return a.at.Compare(b.at) })
-		if step >= 100 || s.events[0].at.Sub(s.start) > 5*time.Minute {
-			s.fail("drain budget exhausted; next event %q", s.events[0].name)
+		if s.eventsRun >= s.budget.maxEvents {
+			return s.budgetFailure("event limit")
+		}
+		if s.events[0].at.Sub(s.start) > s.budget.maxVirtualTime {
+			return s.budgetFailure("virtual time limit")
 		}
 		tied := 1
 		for tied < len(s.events) && s.events[tied].at.Equal(s.events[0].at) {
@@ -210,11 +225,17 @@ func (s *dstSimulation) drain(afterEvent func()) {
 		e := s.events[i]
 		s.events = slices.Delete(s.events, i, i+1)
 		s.clock.SetTime(e.at)
+		s.eventsRun++
 		s.record("event=%s", e.name)
 		e.run()
 		s.observe()
 		afterEvent()
+		s.recordPhase()
 	}
+	if len(s.pendingFaults) != 0 {
+		return fmt.Errorf("event queue drained before faults ended: %v", s.outstandingFaults())
+	}
+	return nil
 }
 
 func (s *dstSimulation) reconcile() {

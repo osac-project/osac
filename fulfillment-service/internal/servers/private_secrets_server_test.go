@@ -338,6 +338,44 @@ var _ = Describe("Private secrets server", func() {
 				HaveKeyWithValue("new-key", []byte("new-value")))
 		})
 
+		countSecretChanges := func() int {
+			tx, txErr := database.TxFromContext(ctx)
+			Expect(txErr).ToNot(HaveOccurred())
+			var count int
+			err := tx.QueryRow(ctx, `select count(*) from changes where "table" = 'secrets'`).Scan(&count)
+			Expect(err).ToNot(HaveOccurred())
+			return count
+		}
+
+		It("Rejects dry-run updates without writing to the database or Vault", func() {
+			created := createVaultSecret()
+			storesBefore := secretStore.storeCount()
+			changesBefore := countSecretChanges()
+
+			updated := proto.Clone(created).(*privatev1.Secret)
+			updated.GetMetadata().SetLabels(map[string]string{"env": "simulated"})
+			_, err := server.Update(dryRunCtx(), privatev1.SecretsUpdateRequest_builder{
+				Object:     updated,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := status.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(codes.Unimplemented))
+
+			getResponse, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			stored := getResponse.GetObject()
+			Expect(stored.GetMetadata().GetLabels()).To(BeEmpty())
+			Expect(stored.GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+			Expect(stored.GetData()).To(Equal(map[string][]byte{"key": []byte("value")}))
+			Expect(secretStore.storeCount()).To(Equal(storesBefore))
+			Expect(countSecretChanges()).To(Equal(changesBefore),
+				"a rejected dry-run must not emit change events")
+		})
+
 		DescribeTable("Persists Vault data only when the update mask selects data",
 			func(
 				secretType privatev1.SecretType,
@@ -811,31 +849,32 @@ var _ = Describe("Private secrets server", func() {
 			It("Update with stale version and lock=true fails", func() {
 				created := createVaultSecret()
 
+				first := proto.Clone(created).(*privatev1.Secret)
+				first.GetMetadata().SetLabels(map[string]string{"env": "first"})
 				_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
-					Object: privatev1.Secret_builder{
-						Id: created.GetId(),
-						Data: map[string][]byte{
-							"key": []byte("first-update"),
-						},
-					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+					Object:     first,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
 					Lock:       true,
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				getResponse, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+					Id: created.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(getResponse.GetObject().GetMetadata().GetVersion()).To(
+					Equal(created.GetMetadata().GetVersion() + 1))
 
+				stale := proto.Clone(created).(*privatev1.Secret)
+				stale.GetMetadata().SetLabels(map[string]string{"env": "stale"})
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
-					Object: privatev1.Secret_builder{
-						Id: created.GetId(),
-						Data: map[string][]byte{
-							"key": []byte("second-update"),
-						},
-						Metadata: privatev1.Metadata_builder{
-							Version: created.GetMetadata().GetVersion(),
-						}.Build(),
-					}.Build(),
-					Lock: true,
+					Object:     stale,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+					Lock:       true,
 				}.Build())
 				Expect(err).To(HaveOccurred())
+				st, ok := status.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(codes.Aborted))
 			})
 		})
 

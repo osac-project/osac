@@ -1,0 +1,294 @@
+{{- $fullname := include "osac.fullname" . -}}
+{{- $observability := .Values.global.observability | default dict -}}
+{{- $collection := $observability.collection | default dict -}}
+{{- $image := ($observability.services | default dict).metricsAuth | default dict -}}
+{{- $name := printf "%s-observability-remote-write" $fullname -}}
+{{- $enabled := $observability.enabled | default false -}}
+{{- /* The Job runs when observability is enabled, and also when observability
+       is disabled but the cluster still carries OSAC's settings: those have to
+       be removed on the disable path. A fresh disabled install must not touch
+       the monitoring namespaces, so fall back to an in-cluster lookup. lookup
+       returns nothing during `helm template`, which is exactly the fresh-render
+       semantics we want. */ -}}
+{{- $job := $enabled -}}
+{{- if not $enabled -}}
+  {{- $cm := lookup "v1" "ConfigMap" "openshift-monitoring" "cluster-monitoring-config" -}}
+  {{- if $cm -}}
+    {{- $raw := index ($cm.data | default dict) "config.yaml" | default "" -}}
+    {{- if $raw -}}
+      {{- $parsed := fromYaml $raw -}}
+      {{- if and (kindIs "map" $parsed) (hasKey $parsed "prometheusK8s") -}}
+        {{- $prom := index $parsed "prometheusK8s" -}}
+        {{- if kindIs "map" $prom -}}
+          {{- $entries := index $prom "remoteWrite" | default list -}}
+          {{- if kindIs "slice" $entries -}}
+            {{- range $entry := $entries -}}
+              {{- if and (kindIs "map" $entry) (eq (index $entry "name" | default "") "osac") -}}
+                {{- $job = true -}}
+              {{- end -}}
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $uwm := lookup "v1" "ConfigMap" "openshift-user-workload-monitoring" "user-workload-monitoring-config" -}}
+  {{- if $uwm -}}
+    {{- $raw := index ($uwm.data | default dict) "config.yaml" | default "" -}}
+    {{- if $raw -}}
+      {{- $parsed := fromYaml $raw -}}
+      {{- if and (kindIs "map" $parsed) (hasKey $parsed "prometheus") -}}
+        {{- $prom := index $parsed "prometheus" -}}
+        {{- if kindIs "map" $prom -}}
+          {{- $entries := index $prom "remoteWrite" | default list -}}
+          {{- if kindIs "slice" $entries -}}
+            {{- range $entry := $entries -}}
+              {{- if and (kindIs "map" $entry) (eq (index $entry "name" | default "") "osac") -}}
+                {{- $job = true -}}
+              {{- end -}}
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if lookup "v1" "Secret" "openshift-user-workload-monitoring" "osac-observability-uwm-ca" -}}
+    {{- $job = true -}}
+  {{- end -}}
+{{- end -}}
+{{- if $job -}}
+{{- if not ($image.tag | default "") -}}
+{{- fail "global.observability.services.metricsAuth.tag must be set when the remote-write Job renders" -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - cluster-monitoring-config
+    verbs:
+      - get
+      - update
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - serving-certs-ca-bundle
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: openshift-monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: openshift-user-workload-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - user-workload-monitoring-config
+    verbs:
+      - get
+      - update
+  # create cannot be restricted by resourceNames, so this grant can create any
+  # ConfigMap in the UWM namespace. The hook is short-lived and removes it on
+  # success; the alternative is failing when CMO has not created the documented
+  # config map yet.
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - create
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    resourceNames:
+      - osac-observability-uwm-ca
+    verbs:
+      - get
+      - update
+      - delete
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: openshift-user-workload-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: openshift-monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - osac-observability-uwm-ca
+    verbs:
+      - get
+      - update
+      - delete
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: openshift-monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: openshift-monitoring
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    # After the observability workloads and the namespace exists.
+    "helm.sh/hook-weight": "20"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    "helm.sh/hook-output-log-policy": hook-failed
+spec:
+  # The namespace is part of the OpenShift release payload, but CMO creates
+  # the user-workload-monitoring-config ConfigMap and the operator
+  # asynchronously after enableUserWorkload is set; a retry covers that window.
+  backoffLimit: 3
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        {{- include "osac.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: remote-write-config
+          image: "{{ $image.repository }}:{{ $image.tag }}"
+          imagePullPolicy: IfNotPresent
+          command:
+            - /remote-write-config
+          env:
+            - name: OBSERVABILITY_ENABLED
+              value: {{ $observability.enabled | default false | quote }}
+            - name: OBS_PLATFORM_NAMESPACES
+              value: {{ $collection.platformNamespaces | default (list "osac" "osac-csi" "osac-observability") | toJson | quote }}
+            # Stamped onto every stored series as the visibility label; the
+            # admin query gate restricts the infrastructure admin to platform.
+            - name: OBS_PROVIDER_METRICS
+              value: {{ $collection.providerOnlyMetrics | default (list "osac_metering_.*") | toJson | quote }}
+            - name: OBS_RECEIVE_URL
+              value: https://thanos-receive.osac-observability.svc.cluster.local:19291/api/v1/receive
+            - name: OBS_UWM_NAMESPACE
+              value: openshift-user-workload-monitoring
+            - name: OBS_UWM_CONFIGMAP
+              value: user-workload-monitoring-config
+            - name: OBS_UWM_CA_SECRET
+              value: osac-observability-uwm-ca
+            - name: OBS_UWM_CA_KEY
+              value: ca.crt
+            - name: OBS_SM_CA_NAMESPACE
+              value: {{ .Release.Namespace }}
+            - name: OBS_SM_CA_CONFIGMAP
+              value: osac-observability-uwm-ca
+            - name: OBS_SM_CA_KEY
+              value: service-ca.crt
+            - name: OBS_CA_CONFIGMAP_NAMESPACE
+              value: openshift-monitoring
+            - name: OBS_CA_CONFIGMAP_NAME
+              value: serving-certs-ca-bundle
+            - name: OBS_CA_CONFIGMAP_KEY
+              value: service-ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+{{- end }}

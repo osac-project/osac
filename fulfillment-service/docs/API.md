@@ -647,6 +647,24 @@ The REST gateway normally builds the update mask from fields present in the JSON
 Unmasked-update behavior otherwise remains object-type-specific; an explicit metadata map path
 makes the intended replacement or clear explicit where that object type supports the path.
 
+#### Dry-run updates
+
+Send the HTTP header `X-Dry-Run: true` or gRPC metadata `x-dry-run: true` with an Update
+request to preview its result. The server applies the update mask, resolves references and
+validates the proposed object, including authorization, optimistic locking and applicable quota
+checks. A successful response contains the proposed object with the stored `metadata.version`,
+creator and creation/deletion timestamps. Secret update responses continue to redact data.
+
+A dry-run update does not persist object changes, write Secret data to Vault or enqueue mutation
+events or quota warnings. It does not reserve quota or guarantee that a later real update will
+succeed: concurrent changes, database constraints and external write-time checks can still cause
+the real update to fail. Re-read the object before applying a preview that may have become stale.
+
+Add-on operator updates and quota configuration/review updates continue to reject dry-run
+requests. Service account `RegenerateSecret` also rejects dry-run; it is an action rather than
+an Update preview. A dry-run header does not add support to methods that are unavailable in the
+public API, and this Update behavior does not apply to Delete or other actions.
+
 ### Delete
 
 The request contains only the `id`. The response is empty.

@@ -636,6 +636,53 @@ var _ = Describe("Quota enforcement", func() {
 			}.Build())
 		}
 
+		DescribeTable("checks quota during a dry-run update without writing usage or warnings", func(limit int64, allowed bool) {
+			insertQuotaLimit(testTenant, "", "compute.vcpus", limit)
+			insertQuotaLimit(testTenant, "", "compute.memory_gib", 100)
+			insertInstanceType("small", 2, 4)
+			insertInstanceType("large", 6, 8)
+			Expect(createInstance("vm-1", "", "small")).To(Succeed())
+			insertThreshold("", "compute.vcpus", 50)
+			id := firstInstanceId()
+			read := func() *privatev1.ComputeInstance {
+				var response *privatev1.ComputeInstancesGetResponse
+				Expect(instances.Get(ctx, &privatev1.ComputeInstancesGetRequest{Id: id}, &response)).To(Succeed())
+				return response.GetObject()
+			}
+			before := read()
+			changes := countRows("changes")
+			request := privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Id:   id,
+					Spec: privatev1.ComputeInstanceSpec_builder{InstanceType: &privatev1.InstanceTypeReference{Name: "large"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type"}},
+			}.Build()
+			var response *privatev1.ComputeInstancesUpdateResponse
+			err := instances.Update(dryRunCtx(), request, &response)
+			if allowed {
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetInstanceType().GetName()).To(Equal("large"))
+				Expect(response.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetMetadata().GetVersion()))
+			} else {
+				reason, failure := quotaFailure(err)
+				Expect(reason).To(Equal("QUOTA_EXCEEDED"))
+				Expect(failure.GetDimension()).To(Equal("compute.vcpus"))
+				Expect(failure.GetLimit()).To(Equal(limit))
+				Expect(failure.GetUsage()).To(Equal(int64(2)))
+				Expect(failure.GetAdded()).To(Equal(int64(4)))
+				Expect(response).To(BeNil())
+			}
+			Expect(proto.Equal(read(), before)).To(BeTrue())
+			Expect(countRows("changes")).To(Equal(changes))
+			Expect(outboxRows()).To(BeEmpty())
+			if allowed {
+				Expect(instances.Update(ctx, request, &response)).To(Succeed())
+				Expect(read().GetSpec().GetInstanceType().GetName()).To(Equal("large"))
+				Expect(outboxRows()).To(HaveLen(1), "the real update crosses the warning threshold")
+			}
+		}, Entry("accepted threshold crossing", int64(8), true), Entry("over-limit rejection", int64(4), false))
+
 		It("refuses an update that adds over the limit and writes nothing", func() {
 			insertQuotaLimit(testTenant, "", "compute.vcpus", 4)
 			insertQuotaLimit(testTenant, "", "compute.memory_gib", 100)

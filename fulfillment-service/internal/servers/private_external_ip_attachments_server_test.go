@@ -681,6 +681,138 @@ var _ = Describe("Private external IP attachments server", func() {
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 		})
 
+		Describe("parent settlement request boundaries", func() {
+			var parent *privatev1.ExternalIP
+			var before, after *privatev1.ExternalIPAttachment
+			update := func(callCtx context.Context, object *privatev1.ExternalIPAttachment) (*privatev1.ExternalIPAttachmentsUpdateResponse, error) {
+				return server.Update(callCtx, privatev1.ExternalIPAttachmentsUpdateRequest_builder{
+					Object: object,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.state", "status.state_transition_time",
+					}},
+				}.Build())
+			}
+
+			BeforeEach(func() {
+				parent = createExternalIPInState(ctx, externalIPDao, sharedPool.GetId(),
+					privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED, false)
+				ci := createComputeInstanceInState(ctx, computeInstanceDao,
+					privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING)
+				response, err := server.Create(ctx, privatev1.ExternalIPAttachmentsCreateRequest_builder{
+					Object: privatev1.ExternalIPAttachment_builder{
+						Metadata: privatev1.Metadata_builder{Name: "settlement-boundary"}.Build(),
+						Spec: privatev1.ExternalIPAttachmentSpec_builder{
+							ExternalIp:      privatev1.ExternalIPLocalReference_builder{Id: parent.GetId()}.Build(),
+							ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: ci.GetId()}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				before = response.GetObject()
+				after = proto.Clone(before).(*privatev1.ExternalIPAttachment)
+				after.GetStatus().SetState(privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_READY)
+				after.GetStatus().SetStateTransitionTime(timestamppb.Now())
+			})
+
+			DescribeTable("does not persist the child or parent on dry-run Update", func(detach bool) {
+				if detach {
+					ready, err := update(ctx, after)
+					Expect(err).ToNot(HaveOccurred())
+					before = ready.GetObject()
+					after = proto.Clone(before).(*privatev1.ExternalIPAttachment)
+					response, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+					parent = response.GetObject()
+					Expect(parent.GetStatus().GetAttached()).To(BeTrue())
+					after.GetStatus().SetState(privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_DELETING)
+					after.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Minute)))
+				}
+				stored := proto.Clone(parent).(*privatev1.ExternalIP)
+				candidate, err := update(dryRunCtx(), after)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(candidate.GetObject().GetStatus().GetState()).To(Equal(after.GetStatus().GetState()))
+				Expect(candidate.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetMetadata().GetVersion()))
+
+				response, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(response.GetObject(), stored)).To(BeTrue(),
+					"dry-run settlement must preserve the stored parent, including its version and attribution")
+				child, err := server.Get(ctx, privatev1.ExternalIPAttachmentsGetRequest_builder{Id: before.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(child.GetObject(), before)).To(BeTrue())
+			}, Entry("entering READY", false), Entry("leaving READY", true))
+
+			DescribeTable("preserves dry-run Update validation", func(invalid string, code grpccodes.Code) {
+				switch invalid {
+				case "missing attach timestamp":
+					after.GetStatus().ClearStateTransitionTime()
+				case "missing detach timestamp":
+					ready, err := update(ctx, after)
+					Expect(err).ToNot(HaveOccurred())
+					before = ready.GetObject()
+					after = proto.Clone(before).(*privatev1.ExternalIPAttachment)
+					after.GetStatus().SetState(privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_DELETING)
+					after.GetStatus().ClearStateTransitionTime()
+				case "invalid state transition":
+					after.GetStatus().SetState(privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_UNSPECIFIED)
+				case "invalid target endpoint":
+					// Imported data can predate the attribution validation. Keep the target reference
+					// resolvable so Update reaches candidate validation and settlement preparation.
+					before.GetSpec().SetTargetEndpoint(privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_API)
+					imported, err := server.externalIPAttachmentDao.Update().SetObject(before).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+					before = imported.GetObject()
+				}
+				stored, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				_, err = update(dryRunCtx(), after)
+				Expect(grpcstatus.Code(err)).To(Equal(code))
+				response, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(response.GetObject(), stored.GetObject())).To(BeTrue())
+				child, err := server.Get(ctx, privatev1.ExternalIPAttachmentsGetRequest_builder{Id: before.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(child.GetObject(), before)).To(BeTrue())
+			}, Entry("missing attach timestamp", "missing attach timestamp", grpccodes.InvalidArgument),
+				Entry("missing detach timestamp", "missing detach timestamp", grpccodes.InvalidArgument),
+				Entry("invalid state transition", "invalid state transition", grpccodes.FailedPrecondition),
+				Entry("invalid target endpoint", "invalid target endpoint", grpccodes.InvalidArgument))
+
+			DescribeTable("settles ordinary Delete consistently even with a dry-run header", func(paired, dryRun bool) {
+				ready, err := update(ctx, after)
+				Expect(err).ToNot(HaveOccurred())
+				child := ready.GetObject()
+				child.GetMetadata().SetFinalizers([]string{"test-detach"})
+				_, err = server.externalIPAttachmentDao.Update().SetObject(child).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				attached, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(attached.GetObject().GetStatus().GetAttached()).To(BeTrue())
+				Expect(attached.GetObject().GetStatus().GetAttribution()).ToNot(BeNil())
+
+				deleteCtx := ctx
+				if dryRun {
+					deleteCtx = dryRunCtx()
+				}
+				if paired {
+					err = server.lifecycle.deleteAttachmentAndExternalIP(deleteCtx, child.GetId(), parent.GetId())
+				} else {
+					_, err = server.Delete(deleteCtx, privatev1.ExternalIPAttachmentsDeleteRequest_builder{Id: child.GetId()}.Build())
+				}
+				Expect(err).ToNot(HaveOccurred())
+				deleted, err := server.Get(ctx, privatev1.ExternalIPAttachmentsGetRequest_builder{Id: child.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+				Expect(deleted.GetObject().GetStatus().GetState()).To(Equal(
+					privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_DELETING))
+				detached, err := externalIPDao.Get().SetId(parent.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(detached.GetObject().GetStatus().GetAttached()).To(BeFalse())
+				Expect(detached.GetObject().GetStatus().GetAttribution()).To(BeNil())
+			}, Entry("attachment Delete", false, false), Entry("attachment Delete with header", false, true),
+				Entry("paired Delete", true, false), Entry("paired Delete with header", true, true))
+		})
+
 		It("settles and clears the ExternalIP parent from child transitions", func() {
 			eip := createExternalIPInState(ctx, externalIPDao, sharedPool.GetId(),
 				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED, false)

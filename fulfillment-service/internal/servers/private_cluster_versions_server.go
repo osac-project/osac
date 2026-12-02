@@ -247,7 +247,9 @@ func (s *PrivateClusterVersionsServer) Update(ctx context.Context,
 				if err := validateIsDefaultEligibility(candidate); err != nil {
 					return err
 				}
-				return s.unsetPreviousDefaultClusterVersion(ctx, id)
+				if !isDryRun(ctx) {
+					return s.unsetPreviousDefaultClusterVersion(ctx, id)
+				}
 			}
 			return nil
 		})

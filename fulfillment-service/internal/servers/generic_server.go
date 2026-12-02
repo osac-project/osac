@@ -813,7 +813,9 @@ func (s *GenericServer[O]) Update(ctx context.Context, request any, response any
 // UpdateWithCandidatePreparation builds a proposed object by applying masked fields to a copy
 // of the stored object, or copying the full request when there is no mask. If provided, the
 // callback sees a separate copy of the stored object and may modify the proposal. The result
-// is validated, then saved only if it differs from the stored object.
+// is validated, then saved only if it differs from the stored object. Dry-run requests return
+// the validated proposal with stored server-owned metadata, without saving it. Callbacks must
+// suppress their own persistence and external side effects during dry-run.
 func (s *GenericServer[O]) UpdateWithCandidatePreparation(
 	ctx context.Context,
 	request any,
@@ -1038,9 +1040,13 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 		return err
 	}
 
-	// Save the object only if there is any actual difference:
+	// Preview the validated candidate, or save it only if there is any actual difference:
 	var responseObject O
-	if !s.equivalentObjects(tmpObject, currentObject) {
+	if isDryRun(ctx) {
+		s.restoreStoredUpdateMetadata(currentObject, tmpObject)
+		dao.CanonicalizeSharedTenantSelectors(tmpObject.ProtoReflect())
+		responseObject = tmpObject
+	} else if !s.equivalentObjects(tmpObject, currentObject) {
 		updateResponse, err := s.dao.Update().
 			SetObject(tmpObject).
 			Do(ctx)
@@ -1062,6 +1068,21 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 	s.setPointer(response, responseMsg)
 
 	return nil
+}
+
+// restoreStoredUpdateMetadata preserves the fields that a DAO update normally supplies from
+// storage. A preview must not return submitted timestamps, creator or a speculative version.
+func (s *GenericServer[O]) restoreStoredUpdateMetadata(current, candidate O) {
+	stored := proto.Clone(s.getMetadata(current)).ProtoReflect()
+	proposed := s.getMetadata(candidate).ProtoReflect()
+	for _, name := range []protoreflect.Name{"creation_timestamp", "deletion_timestamp", "creator", "version"} {
+		field := stored.Descriptor().Fields().ByName(name)
+		if stored.Has(field) {
+			proposed.Set(field, stored.Get(field))
+		} else {
+			proposed.Clear(field)
+		}
+	}
 }
 
 // prepareUpdateCandidate runs the candidate preparation callback on the merged object, restores the

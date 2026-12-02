@@ -155,7 +155,7 @@ var _ = Describe("Reference selector normalization", func() {
 			}.Build(),
 		}.Build()
 
-		canonicalizeSharedTenantSelectors(cluster.ProtoReflect())
+		CanonicalizeSharedTenantSelectors(cluster.ProtoReflect())
 
 		Expect(cluster.GetSpec().GetSshKey().GetTenant()).To(Equal(auth.SharedTenant))
 		Expect(cluster.GetSpec().GetSshKey().GetShared()).To(BeTrue())

@@ -1213,62 +1213,83 @@ var _ = Describe("Break-glass credentials secret reference", func() {
 		Expect(getResponse.GetObject().GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
 	})
 
-	It("Allows Update to clear a stale break-glass secret reference after the secret was deleted", func() {
-		createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
-			Object: privatev1.Tenant_builder{
-				Metadata: privatev1.Metadata_builder{
-					Name: "stale-ref-tenant",
-				}.Build(),
-			}.Build(),
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-
-		secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-		_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
-			Id:   "stale-bg-secret",
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
-			Metadata: privatev1.Metadata_builder{
-				Name:   breakGlassCredentialsSecretName,
-				Tenant: "stale-ref-tenant",
-			}.Build(),
-		}.Build()).Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-
-		_, err = tenantsServer.Update(ctx, privatev1.TenantsUpdateRequest_builder{
-			Object: privatev1.Tenant_builder{
-				Id: createResponse.GetObject().GetId(),
-				Spec: privatev1.TenantSpec_builder{
-					BreakGlassCredentialsSecret: privatev1.SecretLocalReference_builder{
-						Id: "stale-bg-secret",
+	DescribeTable("clears a stale break-glass reference only in the dry-run preview or actual update",
+		func(dryRun bool) {
+			createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: "stale-ref-tenant",
 					}.Build(),
 				}.Build(),
-			}.Build(),
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.break_glass_credentials_secret"}},
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
 
-		_, err = secretsDao.Delete().SetId("stale-bg-secret").Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-
-		_, err = tenantsServer.Update(ctx, privatev1.TenantsUpdateRequest_builder{
-			Object: privatev1.Tenant_builder{
-				Id: createResponse.GetObject().GetId(),
+			secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Id:   "stale-bg-secret",
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
 				Metadata: privatev1.Metadata_builder{
-					Finalizers: []string{},
+					Name:   breakGlassCredentialsSecretName,
+					Tenant: "stale-ref-tenant",
 				}.Build(),
-			}.Build(),
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
 
-		getResponse, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
-			Id: createResponse.GetObject().GetId(),
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(getResponse.GetObject().GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
-	})
+			_, err = tenantsServer.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Id: createResponse.GetObject().GetId(),
+					Spec: privatev1.TenantSpec_builder{
+						BreakGlassCredentialsSecret: privatev1.SecretLocalReference_builder{
+							Id: "stale-bg-secret",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.break_glass_credentials_secret"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = secretsDao.Delete().SetId("stale-bg-secret").Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			before, err := tenantsServer.Get(ctx, &privatev1.TenantsGetRequest{Id: createResponse.GetObject().GetId()})
+			Expect(err).ToNot(HaveOccurred())
+			var changes int
+			Expect(suiteTx.QueryRow(ctx, `select count(*) from changes`).Scan(&changes)).To(Succeed())
+			updateCtx := ctx
+			if dryRun {
+				updateCtx = dryRunCtx()
+			}
+			preview, err := tenantsServer.Update(updateCtx, privatev1.TenantsUpdateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Id: createResponse.GetObject().GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Finalizers: []string{},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(preview.GetObject().GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
+
+			getResponse, err := tenantsServer.Get(ctx, privatev1.TenantsGetRequest_builder{
+				Id: createResponse.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			if dryRun {
+				Expect(proto.Equal(getResponse.GetObject(), before.GetObject())).To(BeTrue())
+				Expect(preview.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetObject().GetMetadata().GetVersion()))
+				var after int
+				Expect(suiteTx.QueryRow(ctx, `select count(*) from changes`).Scan(&after)).To(Succeed())
+				Expect(after).To(Equal(changes))
+			} else {
+				Expect(getResponse.GetObject().GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
+			}
+		},
+		Entry("dry run", true),
+		Entry("real update", false),
+	)
 })

@@ -1,4 +1,4 @@
-{{- if and .Values.vast.enabled .Values.vast.protocols.nfs.enabled }}
+{{- if and .Values.vast.enabled (dig "enabled" false ((.Values.vast.protocols | default dict).nfs | default dict)) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

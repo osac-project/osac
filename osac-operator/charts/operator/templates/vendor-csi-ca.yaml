@@ -1,4 +1,6 @@
-{{- if and (hasKey (.Values.vendorControllers | default dict) "vast/nfs") (not .Values.vendorCSI.tls.caBundle.configMap) }}
+{{- $vendorTLS := (.Values.vendorCSI | default dict).tls | default dict }}
+{{- $vendorCA := $vendorTLS.caBundle | default dict }}
+{{- if and (hasKey (.Values.vendorControllers | default dict) "vast/nfs") (not $vendorCA.configMap) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -1,0 +1,8 @@
+/* PF Override to put the "Clear all filters" button on the same row as the filter chips */
+.list-page-toolbar .pf-v6-c-toolbar__content:not(:first-of-type):not(.pf-m-hidden) {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--pf-t--global--spacer--md);
+}

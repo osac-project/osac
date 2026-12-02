@@ -4,12 +4,13 @@ import type {
   ComputeInstanceCatalogItem,
 } from '@osac/types';
 
+import { type CatalogPublishedFilter } from '../../components/catalog/catalogItemDisplay';
 import { type CelFilter, cel } from '../cel';
 
 export type CatalogListFilterCriteria = {
   search?: string;
-  published?: 'published' | 'unpublished';
-  tenant?: string;
+  published?: CatalogPublishedFilter;
+  tenants?: string[];
 };
 
 export type CatalogListResource =
@@ -24,9 +25,7 @@ export const buildCatalogListFilter = (
 ): CelFilter<CatalogListResource> | undefined => {
   const search = criteria.search?.trim();
   const published = criteria.published ? criteria.published === 'published' : undefined;
-  const tenant = criteria.tenant?.trim();
-  const tenants = tenant ? [GLOBAL_TENANT, tenant] : undefined;
-  const hasCriteria = Boolean(search || published !== undefined || tenants);
+  const hasCriteria = Boolean(search || published !== undefined || criteria.tenants?.length);
 
   if (!hasCriteria) {
     return undefined;
@@ -48,10 +47,9 @@ export const buildCatalogListFilter = (
       clauses.push(filter.field('published').equals(published));
     }
 
-    if (tenants) {
-      clauses.push(
-        filter.or(...tenants.map((tenant) => filter.field('metadata.tenant').equals(tenant))),
-      );
+    if (criteria.tenants?.length) {
+      const tenants = [GLOBAL_TENANT, ...criteria.tenants];
+      clauses.push(filter.field('metadata.tenant').isIn(tenants));
     }
 
     return filter.and(...clauses);

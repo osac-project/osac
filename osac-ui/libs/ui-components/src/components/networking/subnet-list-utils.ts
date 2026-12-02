@@ -23,14 +23,14 @@ export const subnetReturnPath = (virtualNetworkId?: string): string =>
 export const buildSubnetListFilter = (
   projectFilter: CelFilter<Subnet> | undefined,
   search: string,
-  virtualNetworkId?: string,
+  virtualNetworks: string[],
 ): CelFilter<Subnet> | undefined =>
   cel<Subnet>((builder) =>
     builder.and(
       projectFilter,
       search ? builder.field('metadata.name').contains(search) : undefined,
-      virtualNetworkId
-        ? builder.field('spec.virtualNetwork.id').equals(virtualNetworkId)
+      virtualNetworks.length
+        ? builder.field('spec.virtualNetwork.id').isIn(virtualNetworks)
         : undefined,
     ),
   );

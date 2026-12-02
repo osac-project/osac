@@ -73,7 +73,7 @@ jobs:
         if: inputs.kind == 'e2e-workflow-policy'
         with:
           repository: osac-project/osac-ci
-          ref: c5ad0858e6a30ea99c7a2a4b0d4869580b3b655e
+          ref: 3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
           path: osac-ci
           persist-credentials: false
       - uses: ./.github/actions/setup-python
@@ -657,11 +657,16 @@ jobs:
         with:
           version: v3.22.0
 
+      - name: Prepare AAP integration manifests
+        if: inputs.kind == 'it-osac-aap'
+        uses: ./.github/actions/prepare-aap-manifests
+
       - name: Run integration tests
         if: inputs.kind == 'it-osac-aap'
         working-directory: osac-aap
         run: uv run make test
         env:
+          OSAC_AAP_MANIFEST_DIR: ${{ runner.temp }}/osac-aap-manifests
           STORAGE_TESTS_ENABLED: "true"
 
   # osac-installer's own smoke test: deploy the umbrella chart (which

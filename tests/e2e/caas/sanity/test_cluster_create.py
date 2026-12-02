@@ -229,7 +229,7 @@ def _assert_worker_node_request(
     assert len(node_requests) == 1, "Expected one node request for the CaaS sanity scenario"
     assert all("resourceClass" not in request for request in node_requests)
     worker_instance_type = node_requests[0]["bareMetal"]["instanceType"]
-    assert worker_instance_type == node_sets[worker_node_set]["baremetalInstanceType"]["name"] == "ci-worker-bm"
+    assert worker_instance_type == node_sets[worker_node_set]["bareMetal"]["instanceType"]["name"] == "ci-worker-bm"
     assert int(node_requests[0]["numberOfNodes"]) == original_size
     return worker_node_set, original_size, worker_instance_type
 
@@ -722,7 +722,9 @@ def test_cluster_create(
                 },
                 "node_sets": {
                     "locked": {
-                        "items": {"workers": {"size": 1, "baremetal_instance_type": {"id": worker_instance_type_id}}}
+                        "items": {
+                            "workers": {"size": 1, "bare_metal": {"instance_type": {"id": worker_instance_type_id}}}
+                        }
                     }
                 },
             },
@@ -797,7 +799,7 @@ def _assert_two_node_set_requests(
     assert all("resourceClass" not in request for request in node_requests)
     assert {request["nodeSet"]: request["bareMetal"]["instanceType"] for request in node_requests} == instance_types
     assert {
-        name: node_set["baremetalInstanceType"]["name"] for name, node_set in cluster_node_sets.items()
+        name: node_set["bareMetal"]["instanceType"]["name"] for name, node_set in cluster_node_sets.items()
     } == instance_types
     expected_replicas = {request["nodeSet"]: int(request["numberOfNodes"]) for request in node_requests}
     assert expected_replicas == dict.fromkeys(instance_types, 1)

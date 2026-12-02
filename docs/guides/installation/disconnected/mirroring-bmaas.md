@@ -93,10 +93,17 @@ and require its live-rule coverage and `NeverContactSource` using the
 
 Also confirm that the hub release payload's Metal3 and Ironic image references
 are present in the mirror. List them from the running hub release and verify
-each reference resolves in the approved mirror-read client context:
+each reference resolves in the approved mirror-read client context. Read the
+newest completed history entry, not `status.desired.image`: during an upgrade,
+`desired.image` names the target release while Metal3 and Ironic still run the
+previous release.
 
 ```bash
-hub_release=$(oc get clusterversion version -o jsonpath='{.status.desired.image}')
+hub_release=$(oc get clusterversion version -o json |
+  jq -er '[.status.history[] | select(.state == "Completed")][0].image') || {
+  echo "ERROR: no completed hub release found" >&2
+  exit 1
+}
 oc adm release info "$hub_release" --pullspecs |
   grep -Ei 'ironic|metal3|baremetal'
 ```

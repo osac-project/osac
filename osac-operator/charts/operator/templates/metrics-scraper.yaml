@@ -1,0 +1,58 @@
+{{- if include "osac-operator.serviceMonitorEnabled" . }}
+{{- if .Values.metrics.tls.enabled }}
+{{- if .Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor" }}
+{{- /*
+The identity Prometheus presents when it scrapes the controller-manager
+metrics endpoint, and the only thing it is allowed to do.
+
+UWM runs with arbitraryFSAccessThroughSMs.deny, so a ServiceMonitor cannot
+read a token from the Prometheus container's filesystem: the field is rejected
+and the monitor is dropped. The token therefore comes from a Secret that the
+endpoint's authorization.credentials names.
+
+The Secret is the kubernetes.io/service-account-token kind, whose token the
+control plane populates and does not expire, because a Helm chart has no way to
+mint a projected token at install time and no controller here to refresh one.
+The blast radius is this ServiceAccount: it has nothing but GET on the /metrics
+nonResourceURL and no pod ever runs as it.
+*/ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-metrics-scraper
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-metrics-scraper
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "osac-operator.fullname" . }}-metrics-reader
+subjects:
+- kind: ServiceAccount
+  name: {{ include "osac-operator.fullname" . }}-metrics-scraper
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-metrics-scraper-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+  annotations:
+    kubernetes.io/service-account.name: {{ include "osac-operator.fullname" . }}-metrics-scraper
+type: kubernetes.io/service-account-token
+{{- end }}
+{{- end }}
+{{- end }}

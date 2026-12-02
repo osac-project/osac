@@ -47,7 +47,10 @@ def installed_release(kubeconfig: Path, namespace: str, *, run_command: Callable
             timeout=60,
         )
     except Exception as exc:
-        raise ConfigError([f"cannot read the OSAC release installed in namespace {namespace!r}: {exc}"]) from None
+        message = f"cannot read the OSAC release installed in namespace {namespace!r}: {exc}"
+        if "forbidden" in str(exc).lower():
+            message += "; the release check needs get and list on secrets in that namespace"
+        raise ConfigError([message]) from None
     releases, undecodable = _umbrella_releases(output, namespace)
     releases = sorted(releases)
     if not releases:

@@ -234,6 +234,12 @@ def _observe_api_retry(grpc: GRPCClient, instance: Instance, reason: str) -> tup
             ids={"compute_instance": instance.id},
         ) from exc
     assert condition.get("status") == "CONDITION_STATUS_FALSE", "Retry must keep Provisioned=False"
+    expected_message = {
+        "RetryScheduled": "A provisioning attempt failed; another attempt is scheduled.",
+        "RetryRunning": "A provisioning retry is running.",
+    }[reason]
+    assert condition.get("message") == expected_message, f"Unexpected {reason} condition message"
+    LOG.info("%s API condition message: %s", instance.id, condition["message"])
     if not failure:
         pytest.fail(f"Public API reported {reason}, but lastProvisioningFailure is absent")
     assert failure.get("reason") == PROVIDER_REASON, "Expected the ProviderReported failure reason"

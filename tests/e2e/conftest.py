@@ -241,11 +241,12 @@ def _private_grpc_for_hooks() -> GRPCClient:
     """A private-API client for the session hooks, which run outside the fixture graph."""
     namespace = env("OSAC_NAMESPACE", "osac-devel")
     service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-    cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
-    )
+    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", "")
+    if not address:
+        cluster_domain = run(
+            "kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}"
+        )
+        address = _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443"
     token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
     return GRPCClient(address=address, token=token)
 
@@ -364,19 +365,21 @@ def _in_cluster_gatewayapi(namespace: str) -> str | None:
 
 
 @pytest.fixture(scope="session")
-def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
-    )
+def fulfillment_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    address = env("OSAC_FULFILLMENT_ADDRESS", "")
+    if address:
+        return address
+    cluster_domain = request.getfixturevalue("cluster_domain")
+    return _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443"
 
 
 @pytest.fixture(scope="session")
-def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env(
-        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
-        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
-    )
+def fulfillment_private_address(namespace: str, request: pytest.FixtureRequest) -> str:
+    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", "")
+    if address:
+        return address
+    cluster_domain = request.getfixturevalue("cluster_domain")
+    return _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443"
 
 
 @pytest.fixture(scope="session")
@@ -729,8 +732,12 @@ def private_cli(namespace: str, fulfillment_private_address: str, service_accoun
 
 
 @pytest.fixture(scope="session")
-def keycloak_url(cluster_domain: str) -> str:
-    return env("OSAC_KEYCLOAK_URL", f"https://keycloak-keycloak.{cluster_domain}")
+def keycloak_url(request: pytest.FixtureRequest) -> str:
+    override = env("OSAC_KEYCLOAK_URL", "")
+    if override:
+        return override
+    cluster_domain = request.getfixturevalue("cluster_domain")
+    return f"https://keycloak-keycloak.{cluster_domain}"
 
 
 @pytest.fixture(scope="session")

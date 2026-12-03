@@ -19,10 +19,14 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
@@ -32,9 +36,10 @@ import (
 
 // FunctionBuilder contains the data needed to build instances of the reconciler function.
 type FunctionBuilder struct {
-	logger     *slog.Logger
-	connection *grpc.ClientConn
-	idpClient  idp.ClientInterface
+	logger              *slog.Logger
+	connection          *grpc.ClientConn
+	idpClient           idp.ClientInterface
+	roleBindingsEnabled bool
 }
 
 // NewFunction creates a builder that can be used to configure and create reconciler functions.
@@ -60,6 +65,11 @@ func (b *FunctionBuilder) SetIdpClient(value idp.ClientInterface) *FunctionBuild
 	return b
 }
 
+func (b *FunctionBuilder) SetRoleBindingAuthorizationEnabled(value bool) *FunctionBuilder {
+	b.roleBindingsEnabled = value
+	return b
+}
+
 // Build uses the data stored in the builder to create and configure a new reconciler function.
 func (b *FunctionBuilder) Build() (result *function, err error) {
 	if b.logger == nil {
@@ -76,11 +86,12 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 	}
 
 	result = &function{
-		logger:             b.logger,
-		roleBindingsClient: privatev1.NewRoleBindingsClient(b.connection),
-		rolesClient:        privatev1.NewRolesClient(b.connection),
-		usersClient:        privatev1.NewUsersClient(b.connection),
-		idpClient:          b.idpClient,
+		logger:              b.logger,
+		roleBindingsClient:  privatev1.NewRoleBindingsClient(b.connection),
+		rolesClient:         privatev1.NewRolesClient(b.connection),
+		usersClient:         privatev1.NewUsersClient(b.connection),
+		idpClient:           b.idpClient,
+		roleBindingsEnabled: b.roleBindingsEnabled,
 		maskCalculator: masks.NewCalculator().
 			Build(),
 	}
@@ -89,12 +100,13 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 
 // function is the implementation of the reconciler function.
 type function struct {
-	logger             *slog.Logger
-	roleBindingsClient privatev1.RoleBindingsClient
-	rolesClient        privatev1.RolesClient
-	usersClient        privatev1.UsersClient
-	idpClient          idp.ClientInterface
-	maskCalculator     *masks.Calculator
+	logger              *slog.Logger
+	roleBindingsClient  privatev1.RoleBindingsClient
+	rolesClient         privatev1.RolesClient
+	usersClient         privatev1.UsersClient
+	idpClient           idp.ClientInterface
+	maskCalculator      *masks.Calculator
+	roleBindingsEnabled bool
 }
 
 // Run executes the reconciliation logic for the given role binding.
@@ -122,6 +134,7 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 		_, err = r.roleBindingsClient.Update(ctx, privatev1.RoleBindingsUpdateRequest_builder{
 			Object:     binding,
 			UpdateMask: updateMask,
+			Lock:       r.roleBindingsEnabled,
 		}.Build())
 	}
 
@@ -132,6 +145,25 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 type task struct {
 	r       *function
 	binding *privatev1.RoleBinding
+}
+
+// personaRoleIDs lists the seeded Roles that have a Keycloak realm-role persona.
+// In RoleBinding authorization mode these are the only Roles synchronized to
+// Keycloak; every other Role authorizes API calls without a Keycloak persona.
+var personaRoleIDs = []string{
+	authz.ProviderAdminRoleID,
+	authz.ProviderReaderRoleID,
+	authz.TenantAdminRoleID,
+	authz.TenantReaderRoleID,
+	authz.TenantIDPManagerRoleID,
+}
+
+// databaseOnlyRole reports whether the binding's Role has no Keycloak persona
+// to synchronize. RoleBinding authorization evaluates grants from the database,
+// so only the seeded persona Roles need Keycloak realm-role assignments.
+func (t *task) databaseOnlyRole() bool {
+	return t.r.roleBindingsEnabled &&
+		!slices.Contains(personaRoleIDs, t.binding.GetSpec().GetRole().GetId())
 }
 
 func (t *task) update(ctx context.Context) error {
@@ -145,6 +177,16 @@ func (t *task) update(ctx context.Context) error {
 
 	// Skip reconciliation for terminal error state
 	if state == privatev1.RoleBindingState_ROLE_BINDING_STATE_FAILED {
+		return nil
+	}
+
+	// Database-only Roles authorize API calls and have no Keycloak persona.
+	if t.databaseOnlyRole() {
+		t.binding.GetStatus().SetUsers(t.binding.GetSpec().GetUsers())
+		t.binding.GetStatus().SetState(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY)
+		t.binding.GetStatus().SetMessage(fmt.Sprintf(
+			"Role %s is database-only, no Keycloak synchronization required",
+			controllers.RefKeyStr(t.binding.GetSpec().GetRole())))
 		return nil
 	}
 
@@ -269,11 +311,7 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 
 		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
 		if idpUserID == "" {
-			removalErrors = append(removalErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
+			// The user never synchronized with Keycloak, so no role was assigned.
 			continue
 		}
 
@@ -302,50 +340,9 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 	}
 
-	// Assign roles to users that were added to the binding
-	var assignmentErrors []string
-	for _, userRef := range usersToAdd {
-		userID := userRef.GetId()
-		// Fetch the user to get their Keycloak ID
-		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
-			Id: userID,
-		}.Build())
-		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
-			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.Any("error", err),
-			)
-			continue
-		}
-
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
-		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
-			continue
-		}
-
-		if clientID != "" {
-			err = t.r.idpClient.AssignClientRolesToUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
-		} else {
-			err = t.r.idpClient.AssignTenantRolesToUser(ctx, tenantName, idpUserID, keycloakRoles)
-		}
-
-		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
-			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.String("idp_user_id", idpUserID),
-				slog.String("role", roleName),
-				slog.Any("error", err),
-			)
-		}
+	assignmentErrors, err := t.assignRoles(ctx, usersToAdd, keycloakRoles, clientID)
+	if err != nil {
+		return err
 	}
 
 	// Update status based on results
@@ -388,7 +385,6 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	}
 
 	roleName := role.GetMetadata().GetName()
-	tenantName := t.binding.GetMetadata().GetTenant()
 
 	// Map OSAC role to Keycloak roles
 	keycloakRoles, clientID := t.mapRoleToKeycloak(roleName)
@@ -398,52 +394,9 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		return nil
 	}
 
-	// Assign the roles to each user in the binding
-	var assignmentErrors []string
-	for _, userRef := range t.binding.GetSpec().GetUsers() {
-		userID := userRef.GetId()
-		// Fetch the user to get their Keycloak ID
-		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
-			Id: userID,
-		}.Build())
-		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
-			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.Any("error", err),
-			)
-			continue
-		}
-
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
-		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
-			continue
-		}
-
-		if clientID != "" {
-			// Client-level role (e.g., realm-management)
-			err = t.r.idpClient.AssignClientRolesToUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
-		} else {
-			// Tenant-level role
-			err = t.r.idpClient.AssignTenantRolesToUser(ctx, tenantName, idpUserID, keycloakRoles)
-		}
-
-		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", userID, err))
-			t.r.logger.ErrorContext(ctx, "Failed to assign role to user",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.String("idp_user_id", idpUserID),
-				slog.String("role", roleName),
-				slog.Any("error", err),
-			)
-		}
+	assignmentErrors, err := t.assignRoles(ctx, t.binding.GetSpec().GetUsers(), keycloakRoles, clientID)
+	if err != nil {
+		return err
 	}
 
 	// Update status based on assignment results
@@ -467,6 +420,43 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 	return nil
 }
 
+// assignRoles resolves every user before projecting any persona.
+func (t *task) assignRoles(ctx context.Context, users []*privatev1.UserReference, roles []*idp.Role, clientID string) ([]string, error) {
+	type identity struct {
+		userID, keycloakID string
+	}
+	var identities []identity
+	var assignmentErrors []string
+	for _, ref := range users {
+		user, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{Id: ref.GetId()}.Build())
+		if err != nil {
+			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", ref.GetId(), err))
+			continue
+		}
+		keycloakID := user.GetObject().GetStatus().GetKeycloakUserId()
+		if keycloakID == "" {
+			return nil, controllers.RequeueAfter(
+				fmt.Errorf("waiting for user %s to synchronize with Keycloak", ref.GetId()),
+				5*time.Second,
+			)
+		}
+		identities = append(identities, identity{userID: ref.GetId(), keycloakID: keycloakID})
+	}
+	tenant := t.binding.GetMetadata().GetTenant()
+	for _, user := range identities {
+		var err error
+		if clientID != "" {
+			err = t.r.idpClient.AssignClientRolesToUser(ctx, tenant, user.keycloakID, clientID, roles)
+		} else {
+			err = t.r.idpClient.AssignTenantRolesToUser(ctx, tenant, user.keycloakID, roles)
+		}
+		if err != nil {
+			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: %v", user.userID, err))
+		}
+	}
+	return assignmentErrors, nil
+}
+
 // mapRoleToKeycloak maps OSAC role names to Keycloak realm-level roles.
 // All OSAC roles map 1:1 to Keycloak realm roles with the same name.
 // Returns the list of Keycloak roles and an empty client ID (realm-level roles are not client-scoped).
@@ -477,8 +467,15 @@ func (t *task) mapRoleToKeycloak(roleName string) ([]*idp.Role, string) {
 }
 
 func (t *task) delete(ctx context.Context) error {
-	// Skip if not in ready state (roles not assigned yet)
-	if t.binding.GetStatus().GetState() != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY {
+	// Database-only Roles have no Keycloak persona to remove.
+	if t.databaseOnlyRole() {
+		t.removeFinalizer()
+		return nil
+	}
+
+	// A failed or interrupted projection may already have written a role.
+	if (!t.r.roleBindingsEnabled && t.binding.GetStatus().GetState() != privatev1.RoleBindingState_ROLE_BINDING_STATE_READY) ||
+		(t.r.roleBindingsEnabled && !slices.Contains(t.binding.GetMetadata().GetFinalizers(), finalizers.Controller)) {
 		t.removeFinalizer()
 		return nil
 	}
@@ -486,6 +483,9 @@ func (t *task) delete(ctx context.Context) error {
 	// Fetch the Role by name or ID
 	role, err := t.getRoleByNameOrID(ctx, controllers.RefKeyStr(t.binding.GetSpec().GetRole()))
 	if err != nil {
+		if t.r.roleBindingsEnabled {
+			return err
+		}
 		t.r.logger.ErrorContext(ctx, "Failed to fetch role for deletion",
 			slog.String("role_binding_id", t.binding.GetId()),
 			slog.Any("error", err),
@@ -509,8 +509,17 @@ func (t *task) delete(ctx context.Context) error {
 		return nil
 	}
 
-	// Remove the roles from each user in the binding
-	for _, userRef := range t.binding.GetSpec().GetUsers() {
+	users := t.binding.GetSpec().GetUsers()
+	if t.r.roleBindingsEnabled {
+		users = slices.Concat(users, t.binding.GetStatus().GetUsers())
+	}
+	seen := make(map[string]bool)
+	var removalErrors []error
+	for _, userRef := range users {
+		if seen[userRef.GetId()] {
+			continue
+		}
+		seen[userRef.GetId()] = true
 		userID := userRef.GetId()
 		// Fetch the user to get their Keycloak ID
 		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
@@ -522,6 +531,9 @@ func (t *task) delete(ctx context.Context) error {
 				slog.String("user_id", userID),
 				slog.Any("error", err),
 			)
+			if t.r.roleBindingsEnabled && status.Code(err) != codes.NotFound {
+				removalErrors = append(removalErrors, err)
+			}
 			continue
 		}
 
@@ -550,7 +562,9 @@ func (t *task) delete(ctx context.Context) error {
 				slog.String("role", roleName),
 				slog.Any("error", err),
 			)
-			// Continue removing from other users even if one fails
+			if t.r.roleBindingsEnabled {
+				removalErrors = append(removalErrors, err)
+			}
 		} else {
 			t.r.logger.InfoContext(ctx, "Role removed from user",
 				slog.String("role_binding_id", t.binding.GetId()),
@@ -561,6 +575,9 @@ func (t *task) delete(ctx context.Context) error {
 		}
 	}
 
+	if err := errors.Join(removalErrors...); err != nil {
+		return err
+	}
 	t.removeFinalizer()
 	return nil
 }

@@ -38,6 +38,7 @@ type ComputeInstanceLocalReference struct {
 
 	// Name is the ComputeInstance name, carried for observability.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
 }
 
@@ -51,12 +52,15 @@ type ClusterLocalReference struct {
 
 	// Name is the Cluster name, carried for observability.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
 }
 
 // DiskImageReference identifies a DiskImage catalog object that a volume is
-// provisioned from. It follows the OSAC fullResourceReference standard and
-// is copied verbatim from the ComputeInstance spec.
+// provisioned from. It follows the OSAC fullResourceReference standard,
+// minus the legacy `shared` selector: that field is stripped before the
+// record is persisted and is not projected onto the CR. The reference
+// resolves by ID.
 type DiskImageReference struct {
 	// ID is the fulfillment record identifier of the DiskImage.
 	// +kubebuilder:validation:Required
@@ -65,17 +69,13 @@ type DiskImageReference struct {
 
 	// Name is the DiskImage name, carried for observability.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name,omitempty"`
 
 	// Project is the DiskImage project, carried for observability.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
 	Project string `json:"project,omitempty"`
-
-	// Shared marks a shared-tenant DiskImage reference, carried verbatim
-	// from the ComputeInstance spec; it is not interpreted here — the
-	// reference resolves by ID.
-	// +kubebuilder:validation:Optional
-	Shared bool `json:"shared,omitempty"`
 }
 
 // VolumeSpec defines the desired state of Volume. The type-level rules keep

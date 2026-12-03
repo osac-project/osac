@@ -556,7 +556,8 @@ func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1
 }
 
 // protoDiskImageToCRD converts the proto DiskImageReference to the CRD
-// DiskImageReference, carrying the reference verbatim.
+// DiskImageReference. The legacy `shared` selector is not projected: it is
+// stripped before the record is persisted, so it is always false here.
 func protoDiskImageToCRD(source *privatev1.DiskImageReference) *osacv1alpha1.DiskImageReference {
 	if source == nil {
 		return nil
@@ -565,7 +566,6 @@ func protoDiskImageToCRD(source *privatev1.DiskImageReference) *osacv1alpha1.Dis
 		ID:      source.GetId(),
 		Name:    source.GetName(),
 		Project: source.GetProject(),
-		Shared:  source.GetShared(),
 	}
 }
 

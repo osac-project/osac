@@ -99,6 +99,7 @@ spec:
                     type: string
                   name:
                     description: Name is the Cluster name, carried for observability.
+                    minLength: 1
                     type: string
                 required:
                 - id
@@ -117,6 +118,7 @@ spec:
                     type: string
                   name:
                     description: Name is the ComputeInstance name, carried for observability.
+                    minLength: 1
                     type: string
                 required:
                 - id
@@ -132,16 +134,12 @@ spec:
                     type: string
                   name:
                     description: Name is the DiskImage name, carried for observability.
+                    minLength: 1
                     type: string
                   project:
                     description: Project is the DiskImage project, carried for observability.
+                    minLength: 1
                     type: string
-                  shared:
-                    description: |-
-                      Shared marks a shared-tenant DiskImage reference, carried verbatim
-                      from the ComputeInstance spec; it is not interpreted here — the
-                      reference resolves by ID.
-                    type: boolean
                 required:
                 - id
                 type: object

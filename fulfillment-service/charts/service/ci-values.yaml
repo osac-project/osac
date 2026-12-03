@@ -77,6 +77,30 @@ kafka:
       - key: password
         param: password
 
+audit:
+  consumer:
+    enabled: true
+    database:
+      connection:
+      - secret:
+          name: ci-db-credentials
+          items:
+          - key: uri
+            param: url
+      clientCertSecret: ci-db-audit-client-cert
+    kafka:
+      connection:
+      - secret:
+          name: ci-kafka
+          items:
+          - key: brokers
+            param: brokers
+          - key: user
+            param: user
+          - key: password
+            param: password
+
+
 vault:
   endpoint: https://vault.ci.example.com
   lifecycleRole: ci-lifecycle

@@ -239,6 +239,28 @@ service:
   eventPublisher:
     enabled: true
     topicRetention: "-1s"
+  audit:
+    consumer:
+      enabled: true
+      database:
+        connection:
+        - secret:
+            name: osac-db-audit-config
+            items:
+            - key: url
+              param: url
+        clientCertSecret: osac-db-audit-client-cert
+      kafka:
+        connection:
+        - secret:
+            name: fulfillment-audit-consumer-kafka
+            items:
+            - key: brokers
+              param: brokers
+            - key: user
+              param: user
+            - key: password
+              param: password
   certs:
     issuerRef:
       kind: ClusterIssuer

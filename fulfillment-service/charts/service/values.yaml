@@ -43,6 +43,15 @@ eventPublisher:
   enabled: true
   topicRetention: "-1s"
 
+audit:
+  consumer:
+    enabled: true
+    database:
+      connection: []
+      clientCertSecret: osac-db-audit-client-cert
+    kafka:
+      connection: []
+
 # Certificate configuration:
 certs:
 

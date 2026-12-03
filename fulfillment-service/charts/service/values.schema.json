@@ -95,6 +95,38 @@
           "additionalProperties": false
         }
       }
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "consumer": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "database": {
+              "type": "object",
+              "properties": {
+                "connection": {"type": "array"},
+                "clientCertSecret": {"type": "string", "minLength": 1}
+              },
+              "required": ["connection", "clientCertSecret"],
+              "additionalProperties": false
+            },
+            "kafka": {
+              "type": "object",
+              "properties": {
+                "connection": {"type": "array"}
+              },
+              "required": ["connection"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["enabled", "database", "kafka"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["consumer"],
+      "additionalProperties": false
     }
   }
 }

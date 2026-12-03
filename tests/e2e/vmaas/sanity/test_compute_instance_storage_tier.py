@@ -1025,7 +1025,7 @@ def test_compute_instance_volume_owner_visible_in_public_api(
                             "sizeGib": 1,
                             "accessMode": "VOLUME_ACCESS_MODE_READ_WRITE_ONCE",
                             "topology": {"segments": {NODE_TOPOLOGY_SEGMENT: node}},
-                            "owner": {"computeInstance": {"id": uuid}},
+                            "computeInstance": {"id": uuid},
                         },
                     }
                 },
@@ -1050,27 +1050,36 @@ def test_compute_instance_volume_owner_visible_in_public_api(
             csi_id = csi_volume["object"]["id"]
 
             # The owned (VMaaS) volume renders its owner on both public paths.
-            owner = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": owned_id})["object"]["spec"].get("owner")
-            assert owner, f"owned volume {owned_id} shows no owner through public Get"
-            owned_ci = owner.get("computeInstance")
-            assert owned_ci, f"owned volume {owned_id} owner is not a ComputeInstance reference: {owner!r}"
+            # The owner is a oneof: the set arm (computeInstance) is a direct
+            # spec field, both in the request JSON and in the rendered object.
+            owned_ci = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": owned_id})["object"]["spec"].get(
+                "computeInstance"
+            )
+            assert owned_ci, f"owned volume {owned_id} shows no computeInstance owner through public Get"
             assert owned_ci["id"] == uuid, f"owner {owned_ci!r} does not reference ComputeInstance {uuid}"
 
             owned_listed = _public_volumes_by_name(grpc, owned_name)
             assert len(owned_listed) == 1, f"expected one public list match for {owned_name}, got {len(owned_listed)}"
-            list_owner = owned_listed[0]["spec"].get("owner")
-            assert list_owner, f"owned volume {owned_name} shows no owner through public List"
-            listed_ci = list_owner.get("computeInstance")
-            assert listed_ci, f"owned volume {owned_name} owner is not a ComputeInstance reference: {list_owner!r}"
+            listed_ci = owned_listed[0]["spec"].get("computeInstance")
+            assert listed_ci, f"owned volume {owned_name} shows no computeInstance owner through public List"
             assert listed_ci["id"] == uuid
 
-            # The CaaS/CSI volume renders no owner on either public path.
+            # The CaaS/CSI volume renders no owner arm on either public path.
             csi_spec = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": csi_id})["object"]["spec"]
-            assert not csi_spec.get("owner"), f"CSI volume {csi_id} shows an owner through public Get"
+            assert not csi_spec.get("computeInstance"), (
+                f"CSI volume {csi_id} shows a computeInstance owner through public Get"
+            )
+            assert not csi_spec.get("cluster"), f"CSI volume {csi_id} shows a cluster owner through public Get"
 
             csi_listed = _public_volumes_by_name(grpc, csi_name)
             assert len(csi_listed) == 1, f"expected one public list match for {csi_name}, got {len(csi_listed)}"
-            assert not csi_listed[0]["spec"].get("owner"), f"CSI volume {csi_name} shows an owner through public List"
+            csi_listed_spec = csi_listed[0]["spec"]
+            assert not csi_listed_spec.get("computeInstance"), (
+                f"CSI volume {csi_name} shows a computeInstance owner through public List"
+            )
+            assert not csi_listed_spec.get("cluster"), (
+                f"CSI volume {csi_name} shows a cluster owner through public List"
+            )
         finally:
             # Both volumes are cleaned even when the first cleanup fails; the
             # first failure is re-raised after both attempts so a stalled

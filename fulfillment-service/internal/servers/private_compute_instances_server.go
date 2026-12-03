@@ -852,7 +852,7 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 		return nil, nil, nil
 	}
 
-	diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
+	diskImage, err := resolveShareLockedDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
 	if err != nil {
 		return nil, nil, err
 	}

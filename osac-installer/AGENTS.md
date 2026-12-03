@@ -34,6 +34,8 @@ Read the applicable references before changing behavior:
 
 <a id="integration-testing"></a>
 
+See the [touched-area validation map](../docs/testing/osac-installer.md#touched-area-validation-map).
+
 ## Validation
 
 ### Tools and working directory

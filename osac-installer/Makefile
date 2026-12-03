@@ -57,6 +57,8 @@ OIDC_IDP_CA_FILE ?=
 override OIDC_IDP_CA_FILE := $(value OIDC_IDP_CA_FILE)
 export OIDC_IDP_CA_FILE
 OIDC_IDP_CA_HELM_ARGS = $(if $(strip $(OIDC_IDP_CA_FILE)),--set-file keycloak.oidcIdpTrust.caPem="$${OIDC_IDP_CA_FILE}")
+# Extra arguments for osac-infra only (for example, --set-file Keycloak inputs).
+KEYCLOAK_HELM_ARGS ?=
 FULFILLMENT_GINKGO_ARGS ?=
 FULFILLMENT_IT_REPORT_DIR ?=
 fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-report="$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(1).json)")
@@ -608,6 +610,7 @@ endif
 		--set osacNamespace=$(NS) \
 		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
+		$(KEYCLOAK_HELM_ARGS) \
 		$(INSTALL_HELM_TARGET) --wait-for-jobs --timeout 30m \
 	|| { echo "=== osac-infra hook jobs ==="; \
 		kubectl $(KIND_KUBECTL_TARGET) get jobs,pods,cm -n osac-infra || true; \
@@ -651,6 +654,7 @@ else
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
+		$(KEYCLOAK_HELM_ARGS) \
 		2>/dev/null \
 		| awk \
 			-e '/^kind: Job$$/ { job=1 }' \
@@ -672,6 +676,7 @@ else
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
+		$(KEYCLOAK_HELM_ARGS) \
 		--timeout "$${helm_timeout_seconds}s" --wait-for-jobs \
 	|| { \
 		echo "=== osac-infra release status ==="; \
@@ -843,13 +848,14 @@ ifeq ($(PLATFORM),kind)
 		--set osacNamespace=$(NS) \
 		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
+		$(KEYCLOAK_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
 		--set osacNamespace=$(NS) \
-		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) $(OIDC_IDP_CA_HELM_ARGS) && \
+		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) $(OIDC_IDP_CA_HELM_ARGS) $(KEYCLOAK_HELM_ARGS) && \
 	render_osac_chart_offline "$(NETBOX_OFFLINE_PLACEHOLDER)" \
 		osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
@@ -881,9 +887,9 @@ else
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-deps; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 # Helm applies repeated --set-file values in argument order, so the last one
-# wins. install-infra's OpenShift upgrade passes OIDC_IDP_CA_HELM_ARGS first
-# and INFRA_HELM_ARGS last; these gate renders keep that order so validation
-# checks the CA bundle the upgrade installs.
+# wins. Keep OIDC_IDP_CA_HELM_ARGS, INFRA_HELM_ARGS and KEYCLOAK_HELM_ARGS in
+# the same order as install-infra's OpenShift upgrade so the gate validates the
+# exact CA bundle and admin password that the upgrade installs.
 	@source scripts/lib.sh && render_chart_offline osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -895,6 +901,7 @@ else
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
+		$(KEYCLOAK_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 	@export NETBOX_SEED_WILL_RUN=$(NETBOX_SEED_WILL_RUN); source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
 	netbox_seed_check osac-infra $(INFRA_CHART) \
@@ -906,7 +913,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
-		$(OIDC_IDP_CA_HELM_ARGS) $(INFRA_HELM_ARGS) && \
+		$(OIDC_IDP_CA_HELM_ARGS) $(INFRA_HELM_ARGS) $(KEYCLOAK_HELM_ARGS) && \
 	render_osac_chart_offline "$(NETBOX_OFFLINE_PLACEHOLDER)" \
 		osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
@@ -1098,30 +1105,64 @@ install-osac: install-infra
 endif
 
 .PHONY: install-dry-run
-install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
+install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release to a protected temporary file without cluster access
 ifeq ($(PLATFORM),kind)
-	helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \
-		--version v1.20.0 --namespace cert-manager \
-		--set crds.enabled=true
-	helm template trust-manager oci://quay.io/jetstack/charts/trust-manager \
-		--version v0.22.0 --namespace cert-manager \
-		--set defaultPackage.enabled=false
-	helm template envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
-		--version v1.6.5 --namespace envoy-gateway
-	helm template strimzi-cluster-operator oci://quay.io/strimzi-helm/strimzi-kafka-operator \
-		--version 1.1.0 --namespace osac-kafka
-	helm template osac-infra $(INFRA_CHART) \
-		--namespace osac-infra \
-		-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
-		--set osacNamespace=$(NS) \
-		$(INFRA_HELM_ARGS) --set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
-		$(OIDC_IDP_CA_HELM_ARGS)
+	@set -euo pipefail; \
+		render_file="$$(mktemp "$${TMPDIR:-/tmp}/osac-install-kind-render.XXXXXX")"; \
+		chmod 600 "$$render_file"; \
+		if { \
+			helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \
+				--version v1.20.0 --namespace cert-manager \
+				--set crds.enabled=true && \
+			helm template trust-manager oci://quay.io/jetstack/charts/trust-manager \
+				--version v0.22.0 --namespace cert-manager \
+				--set defaultPackage.enabled=false && \
+			helm template envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
+				--version v1.6.5 --namespace envoy-gateway && \
+			helm template strimzi-cluster-operator oci://quay.io/strimzi-helm/strimzi-kafka-operator \
+				--version 1.1.0 --namespace osac-kafka && \
+			helm template osac-infra $(INFRA_CHART) \
+				--namespace osac-infra \
+				-f $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
+				--set osacNamespace=$(NS) \
+				$(INFRA_HELM_ARGS) \
+				--set fakeCrds.enabled=$(KIND_FAKE_CRDS) \
+				$(OIDC_IDP_CA_HELM_ARGS) \
+				$(KEYCLOAK_HELM_ARGS) && \
+			source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+			helm template osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
+				-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
+				--namespace $(NS) \
+				--set-string global.osacDeploymentId=$(NS)/osac \
+				$(INSTANCE_HELM_ARGS) \
+				$${ARGV[@]+"$${ARGV[@]}"} \
+				$(REMOTE_CLUSTER_HELM_ARGS) && \
+			{ [ "$(PROFILE)" != "dev-full" ] || { \
+				helm dependency build charts/osac-devstack >/dev/null && \
+				helm template osac-devstack charts/osac-devstack \
+					--namespace $(NS) \
+					-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
+					--set osacNamespace=$(NS) \
+					--set kindClusterName=$(KIND_CLUSTER_NAME) \
+					--set ui.enabled=true \
+					$(DEVSTACK_HELM_ARGS); \
+			}; }; \
+		} > "$$render_file" 2>&1; then \
+			printf 'Rendered manifests (including Secrets) to %s\n' "$$render_file"; \
+		else \
+			printf 'Dry-run rendering failed; protected diagnostics are at %s\n' "$$render_file" >&2; \
+			exit 1; \
+		fi
 else
-	helm template osac-deps $(DEPS_CHART) \
-		--namespace osac-deps \
-		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
-		--set lvms.channel=stable-$(DRY_RUN_OCP_VERSION) \
-		$(INFRA_HELM_ARGS)
+	@set -euo pipefail; \
+		render_file="$$(mktemp "$${TMPDIR:-/tmp}/osac-install-openshift-render.XXXXXX")"; \
+		chmod 600 "$$render_file"; \
+		if { \
+			helm template osac-deps $(DEPS_CHART) \
+				--namespace osac-deps \
+				--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
+				--set lvms.channel=stable-$(DRY_RUN_OCP_VERSION) \
+				$(INFRA_HELM_ARGS) && \
 	helm template osac-infra $(INFRA_CHART) \
 		--namespace osac-infra \
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
@@ -1131,27 +1172,28 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set keycloak.uiUrl=https://osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac" \
+		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
-		$(OIDC_IDP_CA_HELM_ARGS)
-endif
-	source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
-	helm template osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
-		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
-		--namespace $(NS) \
-		--set-string global.osacDeploymentId=$(NS)/osac \
-		$(if $(filter openshift,$(PLATFORM)),--set service.externalHostname=fulfillment-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set service.internalHostname=fulfillment-internal-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set global.clusterDomain=$(DRY_RUN_CLUSTER_DOMAIN) --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac --set ui.externalHostname=osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN)) \
-		$(INSTANCE_HELM_ARGS) \
-		$${ARGV[@]+"$${ARGV[@]}"} \
-		$(REMOTE_CLUSTER_HELM_ARGS)
-ifeq ($(PROFILE),dev-full)
-	helm dependency build charts/osac-devstack
-	helm template osac-devstack charts/osac-devstack \
-		--namespace $(NS) \
-		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
-		--set osacNamespace=$(NS) \
-		--set kindClusterName=$(KIND_CLUSTER_NAME) \
-		--set ui.enabled=true \
-		$(DEVSTACK_HELM_ARGS)
+		$(KEYCLOAK_HELM_ARGS) && \
+		source scripts/lib.sh && split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}" && \
+		helm template osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
+			-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
+			--namespace $(NS) \
+			--set-string global.osacDeploymentId=$(NS)/osac \
+			--set service.externalHostname=fulfillment-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
+			--set service.internalHostname=fulfillment-internal-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
+			--set global.clusterDomain=$(DRY_RUN_CLUSTER_DOMAIN) \
+			--set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac \
+			--set ui.externalHostname=osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
+			$(INSTANCE_HELM_ARGS) \
+			$${ARGV[@]+"$${ARGV[@]}"} \
+			$(REMOTE_CLUSTER_HELM_ARGS); \
+		} > "$$render_file" 2>&1; then \
+			printf 'Rendered manifests (including Secrets) to %s\n' "$$render_file"; \
+		else \
+			printf 'Dry-run rendering failed; protected diagnostics are at %s\n' "$$render_file" >&2; \
+			exit 1; \
+		fi
 endif
 
 # The parse-time guard above pins PLATFORM=openshift PROFILE=vmaas-ci for
@@ -1199,7 +1241,8 @@ install-multicluster: validate-inputs validate-remote-cluster-render ## Prepare 
 		EVPN_VALUES="$(INFRA_VALUES)"
 	$(MAKE) $(VALIDATED_SKIP_GATE) install-infra PLATFORM=openshift PROFILE=vmaas-ci NS=$(NS) \
 		KUBECONFIG="$${KUBECONFIG}" \
-		INFRA_VALUES_EXTRA="$${INFRA_VALUES_EXTRA}"
+		INFRA_VALUES_EXTRA="$${INFRA_VALUES_EXTRA}" \
+		KEYCLOAK_HELM_ARGS="$(KEYCLOAK_HELM_ARGS)"
 	$(MAKE) $(VALIDATED_SKIP_GATE) install-osac PLATFORM=openshift PROFILE=vmaas-ci NS=$(NS) \
 		KUBECONFIG="$${KUBECONFIG}" \
 		REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" \
@@ -1392,14 +1435,26 @@ helm-devstack-deps: ## Build osac-devstack Helm dependencies
 .PHONY: helm-lint
 helm-lint: helm-deps helm-infra-deps ## Lint all charts
 	helm lint $(DEPS_CHART)
-	helm lint $(INFRA_CHART)
+	helm lint $(INFRA_CHART) --set keycloak.devFixtures.enabled=true
 	helm lint $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
 
 .PHONY: helm-template
-helm-template: helm-infra-deps ## Dry-run render all templates
-	helm template osac-deps $(DEPS_CHART)
-	helm template osac-infra $(INFRA_CHART)
-	helm template osac $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
+helm-template: helm-infra-deps ## Render all templates to a protected temporary file
+	@set -euo pipefail; \
+		render_file="$$(mktemp "$${TMPDIR:-/tmp}/osac-helm-template-render.XXXXXX")"; \
+		chmod 600 "$$render_file"; \
+		if { \
+			helm template osac-deps $(DEPS_CHART) && \
+			helm template osac-infra $(INFRA_CHART) \
+				--set keycloak.devFixtures.enabled=true \
+				$(KEYCLOAK_HELM_ARGS) && \
+			helm template osac $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES); \
+		} > "$$render_file" 2>&1; then \
+			printf 'Rendered manifests (including Secrets) to %s\n' "$$render_file"; \
+		else \
+			printf 'Helm template failed; protected diagnostics are at %s\n' "$$render_file" >&2; \
+			exit 1; \
+		fi
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
@@ -1538,6 +1593,14 @@ ensure-inotify: ## Opt in to native Linux host inotify preparation (floor 512)
 infra-ready-wait-test: ## Check install-infra waits for the issuer, PostgreSQL and Kafka when the profile creates them (stub kubectl)
 	bash scripts/test-infra-ready-wait.sh
 
+.PHONY: keycloak-security-context-test
+keycloak-security-context-test: helm-infra-deps ## Check Keycloak read-only filesystems and database UID preservation
+	uv run --project .. python scripts/test-keycloak-security-context.py
+
+.PHONY: keycloak-admin-rotation-test
+keycloak-admin-rotation-test: helm-infra-deps ## Check Keycloak admin password upgrades
+	uv run --project .. python scripts/test-keycloak-admin-rotation.py
+
 .PHONY: kind-runtime-test
 kind-runtime-test: ## Check Kind runtime, sudo, image loading, and cluster cleanup with command stubs
 	python3 scripts/test-kind-runtime.py
@@ -1545,6 +1608,10 @@ kind-runtime-test: ## Check Kind runtime, sudo, image loading, and cluster clean
 .PHONY: dev-full-fedora-test
 dev-full-fedora-test: ## Check Mac Fedora image build/load and catalog create/upgrade contracts
 	python3 scripts/test-dev-full-fedora.py
+
+.PHONY: osac-deps-hook-security-render-test
+osac-deps-hook-security-render-test: helm-deps ## Check rootless security context on osac-deps CLI hook Jobs
+	uv run --project .. python scripts/test-osac-deps-hook-security.py
 
 .PHONY: bmf-netbox-render-test
 bmf-netbox-render-test: helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
@@ -1559,21 +1626,33 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 	uv run --project .. python scripts/test-chart-name-independence-render.py
 
 .PHONY: helm-validate
-helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-netbox-render-test chart-name-independence-render-test ## Validate all charts (lint + template)
+helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test keycloak-security-context-test keycloak-admin-rotation-test bmf-netbox-render-test chart-name-independence-render-test osac-deps-hook-security-render-test ## Validate all charts (lint + template)
 	@# bmaas-netbox-ci layers bmaas-ci as its base (see the profile-selection
 	@# block); validate the same combination the installer deploys.
-	@for d in values/*/; do \
+	@set -euo pipefail; \
+	validation_dir="$$(mktemp -d)"; \
+	trap 'rm -rf "$$validation_dir"' EXIT; \
+	python3 -c 'import secrets; print(secrets.token_hex(32), end="")' > "$$validation_dir/keycloak-admin-password"; \
+	chmod 600 "$$validation_dir/keycloak-admin-password"; \
+	for d in values/*/; do \
 		infra="$${d}infra.yaml"; \
 		extra=""; \
 		case "$${d%/}" in \
 			values/bmaas-netbox-ci) extra="--values values/bmaas-ci/infra.yaml";; \
 		esac; \
-		[ -f "$$infra" ] && echo "Validating $$infra..." && \
-			helm template osac-deps $(DEPS_CHART) $$extra --values "$$infra" && \
-			helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra"; \
-	done
-	@echo "Validating values/dev/kind-infra.yaml..."
-	helm template osac-infra $(INFRA_CHART) --values values/dev/kind-infra.yaml
+		if [ -f "$$infra" ]; then \
+			echo "Validating $$infra..."; \
+			helm template osac-deps $(DEPS_CHART) $$extra --values "$$infra"; \
+			if [ "$$infra" = values/dev/infra.yaml ]; then \
+				helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra" \
+					--set-file "keycloak.adminPassword=$$validation_dir/keycloak-admin-password" >/dev/null; \
+			else \
+				helm template osac-infra $(INFRA_CHART) $$extra --values "$$infra" >/dev/null; \
+			fi; \
+		fi; \
+	done; \
+	echo "Validating values/dev/kind-infra.yaml..."; \
+	helm template osac-infra $(INFRA_CHART) --values values/dev/kind-infra.yaml >/dev/null
 	./scripts/validate-keycloak-credentials.sh
 	./scripts/validate-hub-access-rbac.sh
 	./scripts/validate-keycloak-ui-redirect-uris.py

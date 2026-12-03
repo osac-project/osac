@@ -66,6 +66,8 @@ type NetworkSecurityRuleInput struct {
 }
 
 type CreateNetworkResourceOutput struct {
+	writeResult
+
 	ResourceType NetworkResourceType `json:"resource_type"`
 	ID           string              `json:"id"`
 	Version      int32               `json:"version"`
@@ -78,6 +80,8 @@ type DeleteNetworkResourceInput struct {
 }
 
 type DeleteNetworkResourceOutput struct {
+	writeResult
+
 	ResourceType NetworkResourceType `json:"resource_type"`
 	ID           string              `json:"id"`
 }
@@ -98,6 +102,8 @@ type ExposeNetworkResourceInput struct {
 }
 
 type ExposeNetworkResourceOutput struct {
+	writeResult
+
 	ResourceType NetworkResourceType `json:"resource_type"`
 	ID           string              `json:"id"`
 	Version      int32               `json:"version"`
@@ -344,7 +350,9 @@ func handleDeleteNetworkResource(
 		if err != nil {
 			return nil, DeleteNetworkResourceOutput{}, safeNetworkDeleteError(err)
 		}
-		return nil, DeleteNetworkResourceOutput(input), nil
+		return nil, DeleteNetworkResourceOutput{
+			ResourceType: input.ResourceType, ID: input.ID,
+		}, nil
 	}
 }
 

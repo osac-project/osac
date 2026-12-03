@@ -51,6 +51,17 @@ const buildClusterCatalogItemFieldsPayload = (
 ): CatalogItemFieldsInit => {
   const fields: CatalogItemFieldsInit = {};
 
+  const addOnOperators = catalogFieldPolicyFromValue(
+    values.addOnOperators,
+    (value) => value.length === 0,
+    (value) => ({ items: value }),
+  );
+  if (addOnOperators) {
+    fields.addOnOperators = addOnOperators;
+  } else if (item?.fields?.addOnOperators) {
+    fields.addOnOperators = undefined;
+  }
+
   const version = catalogFieldPolicyFromValue(values.version, isEmptyResource, toVersionReference);
   if (version) {
     fields.version = version;

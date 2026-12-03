@@ -108,6 +108,8 @@ type runnerContext struct {
 
 // ServerDeps contains the downstream clients used by MCP tool handlers.
 type ServerDeps struct {
+	Logger *slog.Logger
+
 	ComputeInstanceCatalogItemsClient   publicv1.ComputeInstanceCatalogItemsClient
 	ClusterCatalogItemsClient           publicv1.ClusterCatalogItemsClient
 	BareMetalInstanceCatalogItemsClient publicv1.BareMetalInstanceCatalogItemsClient
@@ -280,8 +282,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	defer grpcClient.Close()
 
 	// Build the MCP server and wrap it with bearer-token authentication:
+	serverDeps := NewServerDeps(grpcClient)
+	serverDeps.Logger = c.logger
 	handler, err := NewHandler(
-		NewServerDeps(grpcClient), jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
+		serverDeps, jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create MCP handler: %w", err)
@@ -389,6 +393,11 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Instructions: serverInstructions,
 	})
 	registry := newTypedToolRegistry(server)
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	registry.logger = deps.Logger
+	server.AddReceivingMiddleware(registry.writeDiagnosticsMiddleware())
 	registerReadTool(registry, &mcp.Tool{
 		Name:        "check_connection",
 		Description: "Use this tool to report the signed-in caller's identity and ComputeInstances List, Create, and Update permissions. It does not verify Get or Delete permissions.",
@@ -607,7 +616,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Name: "create_catalog_offering",
 		Description: "Use this tool only after the user confirms the requested unpublished catalog offering. " +
 			"Supported kinds are compute_instance, cluster, and bare_metal_instance; the template ID must be " +
-			"caller-visible. Publication is a separate tool.",
+			"caller-visible. Set template_tenant to shared for a shared template; omit it for a template " +
+			"in the caller's tenant. " +
+			"Publication is a separate tool.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC catalog offering",
 			ReadOnlyHint:    false,
@@ -665,7 +676,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 
 type typedToolRegistry struct {
 	server     *mcp.Server
+	logger     *slog.Logger
 	registered map[string]struct{}
+	writeTools map[string]struct{}
 }
 
 type toolAnnotationContract struct {
@@ -680,7 +693,11 @@ type writeToolContract struct {
 }
 
 func newTypedToolRegistry(server *mcp.Server) typedToolRegistry {
-	return typedToolRegistry{server: server, registered: make(map[string]struct{})}
+	return typedToolRegistry{
+		server:     server,
+		registered: make(map[string]struct{}),
+		writeTools: make(map[string]struct{}),
+	}
 }
 
 func (r typedToolRegistry) toolNames() []string {
@@ -710,10 +727,12 @@ func registerGetResourceTool(registry typedToolRegistry, tool *mcp.Tool, resourc
 func registerWriteTool[In any, Out any](
 	registry typedToolRegistry, tool *mcp.Tool, contract writeToolContract, handler mcp.ToolHandlerFor[In, Out],
 ) {
+	handler = withWriteDiagnostics(registry.logger, tool.Name, handler)
 	registerTypedTool(registry, tool, toolAnnotationContract{
 		destructive: contract.Destructive,
 		idempotent:  contract.Idempotent,
 	}, handler)
+	registry.writeTools[tool.Name] = struct{}{}
 }
 
 func registerTypedTool[In any, Out any](
@@ -955,9 +974,6 @@ func NewHandler(
 ) (http.Handler, error) {
 	if exchanger == nil {
 		return nil, errors.New("MCP token exchanger is required")
-	}
-	if expiringExchanger, ok := exchanger.(expiringTokenExchanger); ok {
-		exchanger = newCachingTokenExchanger(expiringExchanger)
 	}
 	if (oauthAuthorizationServer == "") != (oauthResourceURL == "") {
 		return nil, errors.New(

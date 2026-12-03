@@ -545,6 +545,19 @@ class ManifestsTest(unittest.TestCase):
             for resource in (name, f"{name}/status")
         ]
         self.assertEqual(resources, expected_resources)
+        validations = policy["spec"]["validations"]
+        self.assertEqual(
+            validations[1]["message"],
+            "osac.openshift.io/vm-cluster is immutable after creation",
+        )
+        self.assertEqual(validations[1]["reason"], "Forbidden")
+        self.assertIn("vmTargetUnchanged", validations[1]["expression"])
+        variables = {v["name"]: v["expression"] for v in policy["spec"]["variables"]}
+        for kind in ("virtualnetworks", "subnets", "securitygroups", "networkattachments"):
+            self.assertIn(kind, variables["vmTargetKind"])
+        for expression in ("vmTargetBeforeSet", "vmTargetAfterSet"):
+            self.assertIn("osac.openshift.io/vm-cluster", variables[expression])
+        self.assertIn("request.operation == 'UPDATE'", variables["vmTargetBeforeSet"])
         self.assertEqual(binding["spec"]["policyName"], policy["metadata"]["name"])
         self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
         self.assertEqual(

@@ -9,9 +9,9 @@
 # throwaway copy of the installer so chart-dependency recipes cannot touch
 # this checkout's build artifacts.
 #
-# Section B proves the schema rejections with a real Helm render, asserting
-# the offending field and the violated constraint so an unrelated rendering
-# failure cannot satisfy a negative test.
+# Section B checks valid and invalid values with a real Helm render. Negative
+# cases assert the offending field and the violated constraint so an unrelated
+# rendering failure cannot satisfy a test.
 
 set -euo pipefail
 
@@ -1359,7 +1359,7 @@ assert_no_mutation_on_failure multicluster install-multicluster \
 echo "input-validation gate wiring passed"
 
 # ---------------------------------------------------------------------------
-# Section B: schema rejections with a real Helm render
+# Section B: values validation with a real Helm render
 # ---------------------------------------------------------------------------
 
 # The library helpers exercised below (render_chart_offline,
@@ -1441,6 +1441,18 @@ render_infra_failure_matching() {
 # configurations are unaffected by the gate).
 render_success valid-defaults
 render_infra_success infra-valid-defaults
+
+render_success maas-only \
+  --set global.services.caas.enabled=false \
+  --set global.services.vmaas.enabled=false \
+  --set global.services.bmaas.enabled=false \
+  --set global.services.maas.enabled=true
+
+render_success maas-with-vmaas-without-caas \
+  --set global.services.caas.enabled=false \
+  --set global.services.vmaas.enabled=true \
+  --set global.services.bmaas.enabled=false \
+  --set global.services.maas.enabled=true
 
 # Retry counts and POSIX IDs accept zero (no retries, root) but never
 # negative values. Minimum-constraint wording differs across Helm

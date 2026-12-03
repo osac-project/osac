@@ -161,20 +161,14 @@ The realm includes the **osac-cli** (Public) client:
 
 ### Pre-configured Realm Roles
 
-The realm includes the following roles used by the authorization policy:
+The realm includes `cloud-provider-admin`, `cloud-provider-reader`, `tenant-admin`,
+`tenant-reader`, and `tenant-idp-manager`. Assign a realm role to a user through the existing
+RoleBinding workflow. The RoleBinding controller synchronizes the assignment to Keycloak, which
+includes it in newly issued access tokens. Users without one of these assignments receive
+`tenant-user` permissions automatically.
 
-| Role | Description |
-|------|-------------|
-| `tenant-admin` | Tenant administrator with full user and IdP management permissions |
-| `tenant-idp-manager` | Tenant IdP manager with IdP configuration permissions only (no user management) |
-
-The tenant-visible shared Role catalog offers `cloud-provider-reader`, `tenant-idp-manager`,
-`tenant-admin`, `tenant-reader`, and `tenant-automation` for explicit RoleBindings. The
-`osac-csi-driver` Role is stored in the system tenant and is visible only to cloud administrators.
-Regular authenticated users receive tenant user permissions by default; no RoleBinding is needed
-for those permissions.
-
-Assign these roles to users by creating a RoleBinding for them.
+The shared Role catalog also contains `tenant-automation` for managed service accounts. The
+`osac-csi-driver` Role is stored in the system tenant.
 
 ### Token Audience (`aud` Claim)
 
@@ -449,11 +443,11 @@ JWT users without an `organization` claim will have an empty tenant list and **c
 For non-admin Kubernetes service accounts, the namespace is used as the tenant and the short
 service account name as the user.
 
-For admin users (those matching `emergency_service_accounts`, `admin_service_accounts`, or
-`admin_groups`), the home tenant is `system` and `tenants` is set to `["*"]` (universal), granting
-visibility to all tenants. The legacy platform CSI client is also attributed to `system`.
+For cloud provider administrators, members of the Keycloak `admins` group, and privileged workload
+or emergency accounts, the home tenant is `system` and the tenant scope is universal. The legacy
+platform CSI client is also attributed to `system`.
 
-The authorization rules are implemented via the built-in Rego policy in the gRPC authorization
+The service resolves the subject through the built-in Rego policy in the gRPC authorization
 interceptor.
 
 ### Configuring Keycloak Organizations
@@ -620,390 +614,67 @@ Future enhancements may include:
 
 ## Authorization Configuration
 
-The fulfillment service uses Open Policy Agent (OPA) Rego policies for authorization. The
-authorization rules are built into the service's gRPC authorization interceptor. The defined rules are a very simple
-set intended for development and testing purposes. Further rules and policies can be configured
-according to the different needs.
-
-### Authorization Rules Overview
-
-The authorization policy distinguishes between the following subject categories:
-
-1. **Admin Subjects**: Users with full access to all API methods. An account is considered admin if
-   it matches any of:
-   - **Emergency service accounts**: Kubernetes service accounts for emergency access when the
-     identity provider is unavailable (e.g., `system:serviceaccount:<namespace>:admin`)
-   - **Admin service accounts**: OAuth service accounts registered as admins
-     (e.g., `service-account-osac-admin`, `service-account-osac-controller`)
-   - **Admin groups**: Users belonging to admin groups (e.g., the `admins` group)
-
-2. **Tenant Admin Subjects**: Users with the `tenant-admin` realm role.
-   They inherit all client permissions **plus** access to user management methods
-   (`Users/Create`, `Users/Get`, `Users/List`, `Users/Update`, `Users/Delete`) and IdP management
-   methods (`IdentityProviders/Create`, `Get`, `List`, `Update`, `Delete`) and service-account
-   management methods (`ServiceAccounts/Create`, `Get`, `List`, `Update`, `Delete`,
-   `RegenerateSecret`).
-
-3. **Tenant IdP Manager Subjects**: Users with the `tenant-idp-manager` realm role.
-   They inherit all client permissions **plus** access to IdP management methods
-   (`IdentityProviders/Create`, `Get`, `List`, `Update`, `Delete`). They cannot manage users.
-
-4. **Client Subjects**: All other authenticated users (JWT tokens from Keycloak that are not admin, tenant-admin, or tenant-idp-manager).
-
-### Authorization Logic
-
-The authorization policy allows:
-
-1. **Anonymous users**:
-   - Metadata endpoints (`/metadata.*`)
-   - Health check endpoints (`/grpc.health.*`)
-
-2. **All authenticated users** (JWT tokens and service accounts):
-   - gRPC reflection endpoints (`/grpc.reflection.*`)
-
-3. **Client Users** (and tenant admins / IdP managers who inherit client permissions):
-   - Specific gRPC methods for:
-     - Clusters: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Cluster Templates: `Get`, `List`
-     - Cluster Catalog Items: `Get`, `List`
-     - Compute Instances: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Compute Instance Templates: `Get`, `List`
-     - Disk Images: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Console Sessions: `Create`
-     - Events: `Watch`
-     - Host Types: `Get`, `List`
-     - Network Classes: `Create`, `Delete`, `Get`, `List`, `Update`
-     - External IP Attachments: `Create`, `Delete`, `Get`, `List`, `Update`
-     - External IPs: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Role Bindings: `Get`, `List`
-     - Roles: `Get`, `List`
-     - Security Groups: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Storage Tiers: `Get`, `List`
-     - Tenants: `List`
-     - Subnets: `Create`, `Delete`, `Get`, `List`, `Update`
-     - Virtual Networks: `Create`, `Delete`, `Get`, `List`, `Update`
-
-4. **Tenant Admins** (in addition to client permissions):
-   - Users: `Create`, `Get`, `List`, `Update`, `Delete`
-   - Service accounts: `Create`, `Get`, `List`, `Update`, `Delete`, `RegenerateSecret`
-
-5. **Admin Users**:
-   - All methods (full access)
-
-### Authorization Levels
-
-The fulfillment service implements a comprehensive authorization model that combines OPA policy (method-level authorization), application-layer logic (resource-level filtering via tenancy), and Keycloak group membership (project-level RBAC). The following authorization levels are defined:
-
-#### 1. Admin (`is_admin`)
-
-**Who qualifies:**
-- Emergency service accounts (configured externally via `--grpc-authz-opa-emergency-service-accounts`)
-- Admin service accounts: `service-account-osac-admin`, `service-account-osac-controller`
-- Members of the `admins` group
-
-**Tenancy:** Universal tenant access (`*` - all tenants)
-
-**Permissions:** Full access to all methods (see `is_admin` rule in `authz.rego`)
-
-#### 2. Tenant Admin (`is_tenant_admin`)
-
-**Who qualifies:** Users with realm role: `tenant-admin`
-
-**Tenancy:** Scoped to their assigned tenant(s)
-
-**Permissions:**
-- All client-level permissions (inherits from `has_client_permissions`)
-- User management (Create/Get/List/Update/Delete users within their tenant)
-- IdP management (Full CRUD on IdentityProviders within their tenant)
-- Service-account management within their tenant:
-  `Create`, `Get`, `List`, `Update`, `Delete`, `RegenerateSecret`
-- Bare-metal catalog item management (Create/Update/Delete tenant-scoped catalog items)
-- Project creation
-
-**Note:** Tenant admins can manage both users AND IdP configuration.
-
-#### 3. Tenant IdP Manager (`is_tenant_idp_manager`)
-
-**Who qualifies:** Users with realm role: `tenant-idp-manager`
-
-**Tenancy:** Scoped to their assigned tenant(s)
-
-**Permissions:**
-- All client-level permissions (inherits from `has_client_permissions`)
-- IdP management (Full CRUD on IdentityProviders within their tenant)
-
-**Note:** Tenant IdP managers can ONLY manage IdP configuration, NOT users (unlike tenant admins).
-
-#### 4. Project Manager
-
-**Who qualifies:** JWT users with organization group matching `/<project-name>/system:managers`
-
-**Authorization:** Enforced via OPA policy (see project Update/Delete authorization rule in `authz.rego`)
-
-**Permissions:**
-- Project Update and Delete for their specific project
-- All Project Viewer permissions
-
-**Implementation:** Project groups are created in Keycloak when a project is created. The `ProjectGroupManager` in `internal/idp/project_group_manager.go` handles group lifecycle (create, delete, user membership).
-
-#### 5. Project Viewer
-
-**Who qualifies:** JWT users with organization group matching `/<project-name>/system:viewers`
-
-**Authorization:** Enforced via OPA policy (see project Get authorization rule in `authz.rego`)
-
-**Permissions:**
-- Project Get for their specific project
-
-#### 6. Client (`is_client`)
-
-**Who qualifies:** Regular authenticated users (not admin, tenant admin, or tenant IdP manager)
-
-**Tenancy:** Scoped to their assigned tenant(s) + shared tenant
-
-**Permissions:** Read/write access to infrastructure resources:
-- Bare-metal instances, clusters, compute instances, disk images
-- Networking (virtual networks, subnets, security groups)
-- IPs (external IPs and their attachments/pools)
-- Templates and catalog items (read-only)
-- Console sessions, events, host types, instance types
-- Roles and role bindings (read-only)
-- Projects (List only, with results filtered by membership)
-
-#### 7. Guest
-
-**Who qualifies:** Unauthenticated users (when using `--tenancy-logic=guest`)
-
-**Tenancy:** `guest` + `shared` tenants only
-
-**Permissions:** Limited to shared resources visible to the guest tenant
-
-### Authorization Constraints
-
-The authorization system enforces several additional constraints beyond role-based access control:
-
-#### Tenancy Constraints
-
-- **System Tenant:** Reserved for system-only objects (not visible to regular users)
-- **Shared Tenant:** Always visible to all authenticated users (used for read-only catalog items, templates)
-- **Default Tenancy Logic:** Users inherit tenants from JWT `organization` claim or service account groups
-- **Assignable Tenants:** Users can only assign objects to tenants they belong to
-- **Visible Tenants:** Users see objects from their tenants + shared tenant
-- **Admin Default Tenant:** When admins have universal tenant access (`*`), the default tenant is `shared` (cannot store universal set in database)
-
-#### Attribution Constraints
-
-- **Default Attribution:** Creator = User ID (resolved from username via `UserIDResolver`)
-- **Fallback:** If user doesn't exist in database, creator = username (for service accounts)
-- **System Attribution:** Private API uses `"system"` as creator for all objects
-- **JIT Provisioning:** Regular users are automatically provisioned on first
-  access in their home tenant. Provisioning is skipped for managed service accounts
-  and for subjects whose home tenant is unknown, `system`, or `shared`.
-
-The JIT provisioning interceptor (`grpc_jit_provisioning_interceptor.go`) runs after authentication and authorization, creating user records in the database for users who have been granted access.
-
-#### Project-Level Authorization
-
-- **Group Hierarchy:** Projects create Keycloak groups `/<project-name>/system:viewers` and `/<project-name>/system:managers`
-- **Group Management:** Tenant admins can create projects, which triggers group creation in Keycloak via the `ProjectGroupManager`
-- **Group Membership:** Users added to project groups get viewer or manager permissions
-- **OPA Enforcement:** Project Get/Update/Delete methods check organization groups in JWT claims
-- **Application-Layer Filtering:** Project List filters results based on actual group memberships
-
-#### Special Cases
-
-- **Service Accounts:** Use groups as tenants, username format `system:serviceaccount:namespace:name`
-- **Emergency Accounts:** Configured externally, bypass normal auth (for disaster recovery)
-- **Multi-tenant Users:** Only Cloud Provider Admins may belong to multiple
-  tenant organizations; regular users are limited to one organization.
-- **Zero-tenant Users:** Cannot create objects (enforced in `DetermineAssignableTenants`)
-
-### Customizing Authorization Rules
-
-To modify authorization rules, edit the Rego policy embedded in the authorization interceptor at
-`internal/auth/policies/authz.rego`. Example: To add a new allowed method for client users, add it to the
-`has_client_permissions` rule:
-
-```rego
-allow {
-  has_client_permissions
-  grpc_method in {
-    # ... existing methods ...
-    "/osac.public.v1.NewService/NewMethod",
-  }
-}
-```
-
-Example: To add a new emergency service account:
-
-```rego
-emergency_service_accounts := {
-  "system:serviceaccount:osac:admin",
-  "system:serviceaccount:osac:new-admin",
-}
-```
-
-Example: To add a new admin OAuth service account:
-
-```rego
-admin_service_accounts := {
-  "service-account-osac-admin",
-  "service-account-osac-controller",
-  "service-account-new-admin",
-}
-```
-
-After modifying the authorization rules, rebuild and redeploy the service.
-
-## Authorization Flow
-
-The fulfillment service uses built-in gRPC interceptors for authentication and authorization:
-
-1. **Authentication interceptor**: Validates JWT tokens using JWKS endpoints discovered from
-   the trusted token issuers.
-2. **Authorization interceptor**: Evaluates Rego policies to check whether the operation is
-   allowed for the authenticated user.
-3. **Tenancy logic**: Filters resource access based on the user's tenant membership.
-
-### Step-by-Step Authorization Process
-
-1. **User Authentication**:
-   - User logs in through Keycloak using `osac login`
-   - Receives a JWT access token containing:
-     - Username (`preferred_username` claim, falling back to `username`)
-     - Tenant membership from the `organization` claim (from Keycloak Organizations)
-     - Realm roles (`realm_access.roles`) — used for tenant-admin / IdP-manager authorization
-     - Audience (`aud: "osac-api"`) — API audience claim
-
-2. **Request Initiation**:
-   - User makes a request to the fulfillment service API
-   - Includes the JWT token in the
-     `Authorization: Bearer <token>` header
-3. **Authentication**:
-   - The authentication interceptor validates the JWT token signature and expiration
-   - Extracts user identity and tenants from token claims
-
-4. **Authorization**:
-   - The authorization interceptor evaluates the Rego policy
-   - Checks if the **operation type** is allowed for this user
-   - **If authorized**: Request proceeds to the server handler
-   - **If denied**: Returns `PERMISSION_DENIED` to the user
-
-5. **Tenancy Validation**:
-   - The service applies tenancy logic to determine:
-       - **Assignable tenants**: Which tenants can be assigned to resources
-       - **Default tenant**: Which tenant to assign if not explicitly specified
-       - **Visible tenants**: Which tenants the user can query
-         resources from
-     - Validates access to specific resources
-     - Performs the operation or returns an error
-
-### Example Authorization Scenarios
-
-#### Scenario 1: Client User Creating a Cluster
-
-1. User `alice` (belongs to groups: `["team-a"]`) authenticates with Keycloak
-2. `alice` sends: `POST /api/fulfillment/v1/clusters` with JWT token
-3. **Authorization checks**:
-   - Is `alice` authenticated? ✅ Yes
-   - Is `Create` operation allowed for client users? ✅ Yes
-   - **Result**: Authorized ✅
-4. **Tenancy**:
-   - User: `alice`, tenants: `["team-a"]`
-   - Determines assignable tenants: `["team-a"]`, default tenant:
-     `"team-a"`, visible tenants: `["team-a", "shared"]`
-   - No tenant specified, so assigns the default tenant: `"team-a"`
-   - **Result**: Cluster created ✅
-
-#### Scenario 2: Client User Accessing Admin-Only Method
-
-1. User `alice` sends: `POST /api/fulfillment/v1/admin-only-method` with JWT token
-2. **Authorization checks**:
-   - Is `alice` authenticated? ✅ Yes
-   - Is `admin-only-method` allowed for client users? ❌ No
-   - Is `alice` an admin? ❌ No
-   - **Result**: Denied ❌
-3. **User receives**: `PERMISSION_DENIED`
-
-#### Scenario 3: Admin User Accessing Any Method
-
-1. Service account `service-account-osac-admin` sends request with OAuth client credentials token
-2. **Authorization checks**:
-   - Is service account authenticated? ✅ Yes
-   - Is the subject in `admin_service_accounts`? ✅ Yes
-   - **Result**: Authorized ✅ (admins can access everything)
-3. **Tenancy**:
-   - Tenants: `["*"]` (universal)
-   - Processes the request with full access to all tenants
-   - **Result**: Operation succeeds ✅
-
-#### Scenario 3b: Tenant Admin Managing Users
-
-1. User `bob` (realm roles: `["tenant-admin"]`, organization: `["team-a"]`) sends:
-   `POST /osac.public.v1.Users/Create` with JWT token
-2. **Authorization checks**:
-   - Is `bob` authenticated? ✅ Yes
-   - Does `bob` have `tenant-admin` role? ✅ Yes
-   - Is `Users/Create` allowed for tenant admins? ✅ Yes
-   - **Result**: Authorized ✅
-3. **Tenancy**:
-   - User: `bob`, tenants: `["team-a"]`
-   - Validates that `bob` can only manage users within tenant `team-a`
-   - **Result**: User created in tenant `team-a` ✅
-
-#### Scenario 4: User Viewing Resources (Tenancy Filtering)
-
-1. User `alice` (tenants: `["team-a"]`) sends: `GET /api/fulfillment/v1/clusters`
-2. **Authorization checks**:
-   - Is `List` operation allowed? ✅ Yes
-   - **Result**: Authorized ✅
-3. **Tenancy**:
-   - Determines visible tenants: `["team-a", "shared"]`
-   - Queries database filtering to only return clusters from these
-     tenants
-   - **Result**: Returns only clusters from `team-a` and `shared`
-     tenants ✅
+For human API calls, Keycloak identifies the user's assigned roles and PostgreSQL supplies the
+current permissions. Fulfillment reads the built-in Roles by their seeded IDs and matches each
+Role's `spec.permissions` against the catalog of API services and methods. A missing or deleted Role
+contributes no permissions. A lookup failure or an invalid stored permission rule fails the check.
 
 ### Roles and Permissions
 
-The fulfillment service uses Keycloak realm roles for role-based authorization. The Rego policy
-reads roles from the `realm_access.roles` claim in JWT tokens.
+| Keycloak assignment | Built-in Role | Seeded access |
+|---------------------|---------------|---------------|
+| `cloud-provider-admin` or the `admins` group | `cloud-provider-admin` | All cataloged public and private methods across tenants |
+| `cloud-provider-reader` | `cloud-provider-reader` | Public Get and List methods, event watch, and access reviews within the subject's tenant visibility |
+| `tenant-admin` | `tenant-admin` | Tenant workloads, users, identity providers, projects, roles, bindings, service accounts, and tenant quota management |
+| `tenant-idp-manager` | `tenant-idp-manager` | Tenant workloads, identity providers, role bindings, and user reads |
+| `tenant-reader` | `tenant-reader` | Selected public reads, quota usage, event watch, and access reviews |
+| No mapped realm role | `tenant-user` | Standard tenant workloads, quota usage, event watch, and access reviews |
 
-1. **Admin Users**:
-   - Emergency K8s service accounts (e.g., `system:serviceaccount:<namespace>:admin`)
-   - OAuth admin service accounts (e.g., `service-account-osac-admin`, `service-account-osac-controller`)
-   - Users in admin groups (e.g., the `admins` group)
-   - Have full access to all operations
+Reader assignments alone select the applicable reader Roles. An identity with more than one
+tenant-level or reader assignment receives the union of those permissions within its organization
+scope. A platform administrator's cross-tenant API permissions come from the
+`cloud-provider-admin` Role.
 
-2. **Tenant Admin Users**:
-   - Users with the `tenant-admin` realm role
-   - Have all client permissions plus user management (`Users/Create`, `Get`, `List`, `Update`, `Delete`)
-     and IdP management (`IdentityProviders/Create`, `Get`, `List`, `Update`, `Delete`)
-   - Access is restricted by tenancy (can only manage users and IdP within their tenants)
+### Authorization Constraints
 
-3. **Tenant IdP Manager Users**:
-   - Users with the `tenant-idp-manager` realm role
-   - Have all client permissions plus IdP management (`IdentityProviders/Create`, `Get`, `List`, `Update`, `Delete`)
-   - Cannot manage users (unlike tenant admins)
-   - Access is restricted by tenancy (can only manage IdP within their tenants)
+The API applies tenant, project, and attribution checks when it looks up and mutates resources.
+Keycloak organizations determine which tenants a human user can access. Keycloak project viewer
+and manager groups continue to grant access to individual projects and their memberships. For
+project methods that require membership, only the `tenant-admin` and `cloud-provider-admin` Roles
+can provide a method grant independent of project-group membership. A project manager creating a
+membership for an identity with multiple organizations must specify the target tenant.
 
-4. **Client Users**:
-   - All other authenticated users
-   - Have access to a specific list of operations (defined in the Rego policy)
-   - Access is further restricted by tenancy (can only see resources from their tenants)
+Tenant administrators can manage Role definitions in their own tenants and delegate only
+permissions covered by their current grants. Platform administrators manage shared Role
+definitions and delegate the `cloud-provider-admin` assignment. Tenant-defined Roles can be
+stored now. Synchronizing a tenant-defined Role assignment to Keycloak requires a platform
+administrator. The permissions in tenant-defined Roles take effect as grants in the later
+RoleBinding cutover.
 
-### Applying Roles in Keycloak
+### Customizing Authorization Rules
 
-The pre-configured realm includes the roles needed by the authorization policy. To assign roles:
+A platform administrator can update a shared built-in Role's permission rules through the Roles
+API. Use the catalog's service names, such as `osac.public.computeinstances`, and lower-case
+method names, such as `get` and `list`. A committed edit takes effect on the next API request
+and the next `SelfSubjectAccessReview`, including when the caller reuses the same JWT.
 
-1. **Assign Roles to Users**:
-   - Go to **Users** → Select user → **Role mapping** tab
-   - Click **Assign role**
-   - Select one of: `tenant-admin`, `tenant-idp-manager`
+Managed service accounts, built-in workload identities, emergency Kubernetes service accounts,
+and infrastructure endpoints use the embedded [Rego policy](../internal/auth/policies/authz.rego).
+Configure emergency accounts with `--grpc-authz-opa-emergency-service-accounts`.
+Managed service accounts use their current Fulfillment service-account and RoleBinding records to
+select the existing Rego grants.
 
-2. **Roles are included in tokens automatically**: The `roles` client scope (included in
-   `osac-cli` default scopes) maps realm roles into the `realm_access.roles` claim in access
-   tokens. No additional mapper configuration is needed.
+## Authorization Flow
+
+1. The authentication interceptor verifies the JWT and extracts its identity claims.
+2. The authorization interceptor resolves the subject and checks the requested method. A
+   `SelfSubjectAccessReview` calls the same evaluator for its requested method.
+3. Unary authorization uses the request's database transaction. Stream authorization ends its
+   database transaction before the handler starts. `Events/Watch` checks permissions when each
+   stream opens.
+4. The handler enforces tenancy and resource visibility. For example, a tenant administrator with
+   `Roles/Update` can update a Role in their tenant if its resulting rules fit within their own
+   delegation grants.
 
 ## Verification
 
@@ -1137,7 +808,8 @@ Test that authorization rules are working:
 
 - Verify the user has the correct authentication method
 - Check the authorization interceptor logs
-- Verify the subject name mapping in the authorization policy
+- Verify the subject's realm roles, organization, and project groups in Keycloak
+- Check the relevant built-in Role's current `spec.permissions` for the requested service and method
 
 ### Certificate Issues
 

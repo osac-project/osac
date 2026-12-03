@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"time"
 
+	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -28,17 +30,23 @@ type bmiGetResult struct {
 // mutation: a create/delete/bind ends the invocation and a fresh observation
 // supplies the next one.
 type workerObservation struct {
-	byID   map[string]*privatev1.BareMetalInstance
-	byName map[string][]*privatev1.BareMetalInstance
-	gets   map[string]bmiGetResult
-	agents *unstructured.UnstructuredList
+	byID                   map[string]*privatev1.BareMetalInstance
+	byName                 map[string][]*privatev1.BareMetalInstance
+	gets                   map[string]bmiGetResult
+	agents                 *unstructured.UnstructuredList
+	capAgentReady          map[string]string
+	networkAttachments     map[string]*v1alpha1.NetworkAttachment
+	networkAttachmentsByID map[string][]*v1alpha1.NetworkAttachment
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
 	o := &workerObservation{
-		byID:   make(map[string]*privatev1.BareMetalInstance),
-		byName: make(map[string][]*privatev1.BareMetalInstance),
-		gets:   make(map[string]bmiGetResult),
+		byID:                   make(map[string]*privatev1.BareMetalInstance),
+		byName:                 make(map[string][]*privatev1.BareMetalInstance),
+		gets:                   make(map[string]bmiGetResult),
+		capAgentReady:          make(map[string]string),
+		networkAttachments:     make(map[string]*v1alpha1.NetworkAttachment),
+		networkAttachmentsByID: make(map[string][]*v1alpha1.NetworkAttachment),
 	}
 	for _, bmi := range bmis {
 		id, name := bmi.GetId(), bmi.GetMetadata().GetName()
@@ -58,6 +66,34 @@ func (o *workerObservation) getBMI(ctx context.Context, f FulfillmentClient, id 
 	bmi, err := f.GetBareMetalInstance(ctx, id)
 	o.gets[id] = bmiGetResult{bmi: bmi, err: err}
 	return bmi, err
+}
+
+// observeWorkerNetworkAttachments indexes the OSAC NetworkAttachments that
+// target bare metal instances. The attachment CR is ours; the BMI it points at
+// is read through the fulfillment API.
+func (r *Reconciler) observeWorkerNetworkAttachments(ctx context.Context, o *workerObservation) error {
+	reader := r.apiReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if reader == nil {
+		return fmt.Errorf("worker observation reader is not configured")
+	}
+	attachments := &v1alpha1.NetworkAttachmentList{}
+	if err := reader.List(ctx, attachments, client.InNamespace(r.networkingNamespace)); err != nil {
+		return fmt.Errorf("observing worker NetworkAttachments: %w", err)
+	}
+	for i := range attachments.Items {
+		attachment := &attachments.Items[i]
+		if attachment.Spec.Target.Kind != v1alpha1.NetworkAttachmentTargetBareMetalInstance ||
+			attachment.Spec.Target.ID == "" {
+			continue
+		}
+		o.networkAttachments[attachment.Spec.Target.ID] = attachment
+		o.networkAttachmentsByID[attachment.Spec.Target.ID] = append(
+			o.networkAttachmentsByID[attachment.Spec.Target.ID], attachment)
+	}
+	return nil
 }
 
 func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, name string) (*privatev1.BareMetalInstance, error) {
@@ -82,8 +118,86 @@ func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.Cl
 		return nil, ctrl.Result{}, fmt.Errorf("observing worker BMIs: %w", err)
 	}
 	o := indexWorkerBMIs(bmis)
+	deleting := !co.DeletionTimestamp.IsZero()
+	if co.Spec.SupportsAutomaticCaaSEndpoints && !deleting && r.NetworkingProvisioningEnabled {
+		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
+			return nil, ctrl.Result{}, err
+		}
+	}
 	o.agents, err = r.listAgents(ctx, co)
-	return o, ctrl.Result{}, err
+	if err != nil {
+		return o, ctrl.Result{}, err
+	}
+	// Once CAP-Agent has taken ownership, AgentMachine readiness is the durable
+	// worker signal. Assisted's Agent may retain an installation error after the
+	// CAPI handoff has completed, so do not hold the ClusterOrder on that stale
+	// condition. The list is scoped to the HostedControlPlane namespace recorded
+	// on this ClusterOrder.
+	if ref := co.Status.ClusterReference; !deleting && ref != nil && ref.Namespace != "" && ref.HostedClusterName != "" {
+		machines := &unstructured.UnstructuredList{}
+		machines.SetGroupVersionKind(agentMachineListGVK)
+		// AgentMachine and the Hive ClusterDeployment are created in the
+		// HostedControlPlane namespace (<order namespace>-<HostedCluster name>),
+		// not in the parent namespace recorded by ClusterReference.Namespace.
+		hcpNamespace := ref.Namespace + "-" + ref.HostedClusterName
+		if err := r.List(ctx, machines, client.InNamespace(hcpNamespace)); err != nil {
+			// CAP-Agent is optional for legacy Assisted-only installations. The
+			// manager setup already gates the AgentMachine watch on CRD presence;
+			// observation must apply the same compatibility rule.
+			if !apiMeta.IsNoMatchError(err) {
+				return o, ctrl.Result{}, fmt.Errorf("observing AgentMachines for %s: %w", co.Name, err)
+			}
+		} else {
+			r.recordReadyCAPAgents(o, co, machines)
+		}
+	}
+	return o, ctrl.Result{}, nil
+}
+
+func (r *Reconciler) recordReadyCAPAgents(
+	o *workerObservation, co *v1alpha1.ClusterOrder, machines *unstructured.UnstructuredList,
+) {
+	for i := range machines.Items {
+		machine := &machines.Items[i]
+		if !machine.GetDeletionTimestamp().IsZero() {
+			continue
+		}
+		ready, found, err := unstructured.NestedBool(machine.Object, "status", "ready")
+		if err != nil || !found || !ready {
+			continue
+		}
+		name, found, err := unstructured.NestedString(machine.Object, "status", "agentRef", "name")
+		if err != nil || !found || name == "" {
+			continue
+		}
+		agentUID, agentUIDFound, err := unstructured.NestedString(machine.Object, "status", "agentRef", "uid")
+		if err != nil {
+			continue
+		}
+		agentNamespace, found, err := unstructured.NestedString(machine.Object, "status", "agentRef", "namespace")
+		if err != nil || !found || agentNamespace == "" {
+			agentNamespace = co.Namespace
+		}
+		for j := range o.agents.Items {
+			agent := &o.agents.Items[j]
+			if agent.GetNamespace() != agentNamespace || agent.GetName() != name || agent.GetUID() == "" {
+				continue
+			}
+			// Older CAP-Agent versions expose only name/namespace in status.agentRef.
+			// In that case, the AgentMachine ownership label is the instance identity.
+			if !agentUIDFound || agentUID == "" {
+				if agent.GetLabels()["agentMachineRef"] != machine.GetName() {
+					continue
+				}
+			} else if string(agent.GetUID()) != agentUID {
+				continue
+			}
+			if agent.GetUID() != "" {
+				o.capAgentReady[agentNamespace+"/"+name] = string(agent.GetUID())
+				break
+			}
+		}
+	}
 }
 
 func (r *Reconciler) workerMACResolver(o *workerObservation) MACResolver {
@@ -94,6 +208,20 @@ func (r *Reconciler) workerMACResolver(o *workerObservation) MACResolver {
 		return r.resolveHostMACs
 	}
 	return func(ctx context.Context, id string) []string {
+		if r.NetworkingProvisioningEnabled {
+			// Initial discovery must not depend on which attachment the List
+			// returned last: a multi-interface worker is identified by any of its
+			// fabric-attached MACs. The lease proof still selects one interface.
+			var macs []string
+			for _, attachment := range o.networkAttachmentsByID[id] {
+				if mac := attachment.Spec.Interface.MACAddress; mac != "" {
+					macs = append(macs, mac)
+				}
+			}
+			if len(macs) > 0 {
+				return macs
+			}
+		}
 		bmi, err := o.getBMI(ctx, r.fulfillment, id)
 		if err != nil {
 			return nil
@@ -149,7 +277,7 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	// supplies the snapshot and never re-derives phases elsewhere.
 	if o.agents != nil {
 		var err error
-		workers, err = projectAgentWorkerPhases(co, workers, o.agents)
+		workers, err = projectAgentWorkerPhasesWithCAP(co, workers, o.agents, o.capAgentReady)
 		if err != nil {
 			return nil, err
 		}

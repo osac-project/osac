@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -30,7 +32,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -51,14 +55,21 @@ const (
 // creates BMIs, correlates registered Agents by MAC, and converges NodePool replicas.
 type Reconciler struct {
 	client.Client
-	apiReader             client.Reader
-	scheme                *runtime.Scheme
-	fulfillment           FulfillmentClient
-	ignition              IgnitionFetcher
-	recorder              events.EventRecorder
-	clusterOrderNamespace string
-	macResolver           MACResolver
-	secrets               SecretsClient
+	apiReader                  client.Reader
+	scheme                     *runtime.Scheme
+	fulfillment                FulfillmentClient
+	ignition                   IgnitionFetcher
+	recorder                   events.EventRecorder
+	clusterOrderNamespace      string
+	networkingNamespace        string
+	macResolver                MACResolver
+	secrets                    SecretsClient
+	registryProbeGuestResolver registryProbeGuestResolver
+	// NetworkingProvisioningEnabled reflects global.networking.provisioningEnabled.
+	NetworkingProvisioningEnabled bool
+	// WorkerNetworkConfigGate prevents Assisted from approving a CaaS Agent until
+	// its MAC-driven NMStateConfig exists.
+	WorkerNetworkConfigGate bool
 }
 
 // SecretsClient is the Secrets.Get subset used to materialize a registered
@@ -78,20 +89,32 @@ func NewReconciler(
 	clusterOrderNamespace string,
 ) *Reconciler {
 	r := &Reconciler{
-		Client:                c,
-		apiReader:             apiReader,
-		scheme:                scheme,
-		fulfillment:           fulfillment,
-		ignition:              ignition,
-		recorder:              recorder,
-		clusterOrderNamespace: clusterOrderNamespace,
+		Client:                        c,
+		apiReader:                     apiReader,
+		scheme:                        scheme,
+		fulfillment:                   fulfillment,
+		ignition:                      ignition,
+		recorder:                      recorder,
+		clusterOrderNamespace:         clusterOrderNamespace,
+		networkingNamespace:           clusterOrderNamespace,
+		NetworkingProvisioningEnabled: true,
 	}
 	return r
 }
 
-// SetMACResolver overrides the function used to resolve a BMI's host NIC MACs for agent
-// correlation. The default reads status.hardware.nics (OSAC-4203) from the
-// reconcile-local BMI observation; tests can inject a stub resolver before use.
+// SetNetworkingNamespace sets the namespace that holds the OSAC NetworkAttachment CRs
+// the worker reconciler observes. It defaults to the ClusterOrder namespace for older
+// deployments.
+func (r *Reconciler) SetNetworkingNamespace(namespace string) {
+	if namespace != "" {
+		r.networkingNamespace = namespace
+	}
+}
+
+// SetMACResolver overrides the function used to resolve a BMI's host NIC MACs for Agent
+// correlation. CaaS uses the selected NetworkAttachment MAC when observed; the fallback
+// reads status.hardware.nics from the reconcile-local BMI observation. Tests can inject a
+// stub resolver before use.
 func (r *Reconciler) SetMACResolver(resolver MACResolver) {
 	r.macResolver = resolver
 }
@@ -105,11 +128,20 @@ func (r *Reconciler) SetSecretsClient(client SecretsClient) {
 	r.secrets = client
 }
 
+// SetWorkerNetworkConfigGate enables the CaaS Agent approval gate that waits for
+// the MAC-driven NMStateConfig created by the provisioning workflow.
+func (r *Reconciler) SetWorkerNetworkConfigGate(enabled bool) {
+	r.WorkerNetworkConfigGate = enabled
+}
+
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=clusterorders,verbs=get;list;watch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=clusterorders/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create
 // +kubebuilder:rbac:groups=agent-install.openshift.io,resources=infraenvs,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=agent-install.openshift.io,resources=agents,verbs=get;list;watch;patch;delete
+// +kubebuilder:rbac:groups=agent-install.openshift.io,resources=nmstateconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=capi-provider.agent-install.openshift.io,resources=agentmachines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=osac.openshift.io,resources=networkattachments,verbs=get;list;watch
 // +kubebuilder:rbac:groups=hypershift.openshift.io,resources=nodepools,verbs=get;list;watch;patch;update
 
 // Reconcile ensures the InfraEnv for a bare-metal ClusterOrder exists, creates BMIs, correlates
@@ -172,20 +204,63 @@ func workerClusterOrderChangedPredicate() predicate.Predicate {
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			old := e.ObjectOld.(*v1alpha1.ClusterOrder)
 			current := e.ObjectNew.(*v1alpha1.ClusterOrder)
-			if !old.DeletionTimestamp.Equal(current.DeletionTimestamp) ||
-				!reflect.DeepEqual(old.Finalizers, current.Finalizers) ||
-				old.Labels[clusterOrderIDLabel] != current.Labels[clusterOrderIDLabel] {
-				return true
-			}
-			for _, key := range []string{tenantAnnotationKey, managementStateAnnotation, infraEnvUIDAnnotation} {
-				if old.Annotations[key] != current.Annotations[key] {
-					return true
-				}
-			}
-			return !reflect.DeepEqual(old.Status.ClusterReference, current.Status.ClusterReference) ||
-				!workerSlicesEqual(old.Status.Workers, current.Status.Workers)
+			return clusterOrderLifecycleChanged(old, current) ||
+				clusterOrderPrerequisitesChanged(old, current) ||
+				clusterOrderInputsChanged(old, current) ||
+				clusterOrderPublicationChanged(old, current) ||
+				clusterOrderWorkersChanged(old, current)
 		},
 	})
+}
+
+// clusterOrderLifecycleChanged reports teardown transitions: entering or leaving
+// deletion, finalizer changes, and the late-bound Cluster ID label.
+func clusterOrderLifecycleChanged(old, current *v1alpha1.ClusterOrder) bool {
+	return !old.DeletionTimestamp.Equal(current.DeletionTimestamp) ||
+		!reflect.DeepEqual(old.Finalizers, current.Finalizers) ||
+		old.Labels[clusterOrderIDLabel] != current.Labels[clusterOrderIDLabel]
+}
+
+// clusterOrderPrerequisitesChanged reports the publication facts the worker gate
+// reads: API DNS record publication and its fabric jobs.
+func clusterOrderPrerequisitesChanged(old, current *v1alpha1.ClusterOrder) bool {
+	return !reflect.DeepEqual(old.Status.APIDNSRecordsPublishedTime, current.Status.APIDNSRecordsPublishedTime) ||
+		!reflect.DeepEqual(old.Status.Jobs, current.Status.Jobs)
+}
+
+// clusterOrderInputsChanged reports the annotations the worker flow consumes.
+func clusterOrderInputsChanged(old, current *v1alpha1.ClusterOrder) bool {
+	for _, key := range []string{tenantAnnotationKey, managementStateAnnotation, infraEnvUIDAnnotation} {
+		if old.Annotations[key] != current.Annotations[key] {
+			return true
+		}
+	}
+	return false
+}
+
+// clusterOrderPublicationChanged reports the conditions published outside this
+// controller that gate worker progress. Other condition updates stay filtered, so
+// the worker flow converges on explicit requeues.
+func clusterOrderPublicationChanged(old, current *v1alpha1.ClusterOrder) bool {
+	for _, conditionType := range []string{
+		string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
+	} {
+		if !reflect.DeepEqual(
+			apimeta.FindStatusCondition(old.Status.Conditions, conditionType),
+			apimeta.FindStatusCondition(current.Status.Conditions, conditionType),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// clusterOrderWorkersChanged reports the external cluster reference and the worker
+// journal this controller owns.
+func clusterOrderWorkersChanged(old, current *v1alpha1.ClusterOrder) bool {
+	return !reflect.DeepEqual(old.Status.ClusterReference, current.Status.ClusterReference) ||
+		!workerSlicesEqual(old.Status.Workers, current.Status.Workers)
 }
 
 // SetupWithManager registers the reconciler, watching ClusterOrder in the configured namespace.
@@ -212,17 +287,96 @@ func (r *Reconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		log.Info("Agent CRD not found, skipping Agent watch")
 	}
 
-	npGVK := schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: "v1beta1", Kind: "NodePool"}
+	if crdExists(mgr, agentMachineGVK) {
+		agentMachineObj := &unstructured.Unstructured{}
+		agentMachineObj.SetGroupVersionKind(agentMachineGVK)
+		bld = bld.Watches(agentMachineObj, handler.EnqueueRequestsFromMapFunc(
+			r.agentMachineToClusterOrderMapper()))
+		log.Info("watching AgentMachine CRs for CAP-Agent readiness")
+	} else {
+		log.Info("AgentMachine CRD not found, skipping AgentMachine watch")
+	}
+
+	networkAttachmentGVK := v1alpha1.GroupVersion.WithKind("NetworkAttachment")
+	if crdExists(mgr, networkAttachmentGVK) {
+		bld = bld.Watches(&v1alpha1.NetworkAttachment{}, handler.EnqueueRequestsFromMapFunc(
+			r.networkAttachmentToClusterOrderMapper()))
+		log.Info("watching NetworkAttachment CRs for worker network readiness")
+	}
+
+	npGVK := schema.GroupVersionKind{Group: "hypershift.openshift.io", Version: v1beta1APIVersion, Kind: "NodePool"}
 	if crdExists(mgr, npGVK) {
 		npObj := &unstructured.Unstructured{}
 		npObj.SetGroupVersionKind(npGVK)
-		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper("osac.openshift.io/clusterorder")))
+		bld = bld.Watches(npObj, handler.EnqueueRequestsFromMapFunc(r.labelToClusterOrderMapper(legacyClusterOrderLabel)))
 		log.Info("watching NodePool CRs for replica convergence")
 	} else {
 		log.Info("NodePool CRD not found, skipping NodePool watch")
 	}
 
 	return bld.Complete(r)
+}
+
+// agentMachineToClusterOrderMapper resolves the CAPI cluster-name label as a
+// HostedCluster name. AgentMachine does not carry the ClusterOrder name in
+// that label, so map through the persisted ClusterReference instead of
+// assuming the two names are equal.
+func (r *Reconciler) agentMachineToClusterOrderMapper() handler.MapFunc {
+	return func(ctx context.Context, obj client.Object) []ctrl.Request {
+		hostedClusterName := obj.GetLabels()["cluster.x-k8s.io/cluster-name"]
+		if hostedClusterName == "" {
+			return nil
+		}
+		reader := client.Reader(r.Client)
+		orders := &v1alpha1.ClusterOrderList{}
+		if err := reader.List(ctx, orders, client.InNamespace(r.clusterOrderNamespace)); err != nil {
+			ctrllog.FromContext(ctx).Error(err, "failed to map AgentMachine to ClusterOrder",
+				"clusterOrderNamespace", r.clusterOrderNamespace, "hostedClusterName", hostedClusterName)
+			return nil
+		}
+		requests := make([]ctrl.Request, 0, len(orders.Items))
+		for i := range orders.Items {
+			order := &orders.Items[i]
+			if order.Status.ClusterReference == nil ||
+				order.Status.ClusterReference.HostedClusterName != hostedClusterName {
+				continue
+			}
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)})
+		}
+		return requests
+	}
+}
+
+func (r *Reconciler) networkAttachmentToClusterOrderMapper() handler.MapFunc {
+	return func(ctx context.Context, obj client.Object) []ctrl.Request {
+		attachment, ok := obj.(*v1alpha1.NetworkAttachment)
+		if !ok || attachment.GetNamespace() != r.networkingNamespace ||
+			attachment.Spec.Target.Kind != v1alpha1.NetworkAttachmentTargetBareMetalInstance {
+			return nil
+		}
+		return r.mapBMIIDToClusterOrder(ctx, attachment.Spec.Target.ID)
+	}
+}
+
+func (r *Reconciler) mapBMIIDToClusterOrder(ctx context.Context, bmiID string) []ctrl.Request {
+	if bmiID == "" || r.fulfillment == nil {
+		return nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	bmi, err := r.fulfillment.GetBareMetalInstance(lookupCtx, bmiID)
+	if err != nil {
+		ctrllog.FromContext(ctx).Error(err, "failed to map BareMetalInstance event to ClusterOrder", "bareMetalInstanceID", bmiID)
+		return nil
+	}
+	if bmi == nil {
+		return nil
+	}
+	name := bmi.GetMetadata().GetLabels()[clusterOrderLabel]
+	if name == "" {
+		return nil
+	}
+	return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: name, Namespace: r.clusterOrderNamespace}}}
 }
 
 // crdExists checks whether a CRD for the given GVK is registered in the API server.

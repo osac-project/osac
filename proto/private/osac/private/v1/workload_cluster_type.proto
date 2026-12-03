@@ -132,6 +132,11 @@ message MaasSpokeConfig {
 
   // Set by the MaaS Hub observer when it discovers this spoke from ACM.
   bool auto_discovered = 4 [(google.api.field_behavior) = IMMUTABLE];
+
+  // Desired labels to reconcile onto the existing ACM ManagedCluster. The
+  // MaaS Hub observer seeds these when it auto-discovers a spoke; afterward,
+  // the OSAC database is authoritative.
+  map<string, string> managed_cluster_labels = 5;
 }
 
 // Configuration for a WorkloadCluster registered as a MaaS Hub.

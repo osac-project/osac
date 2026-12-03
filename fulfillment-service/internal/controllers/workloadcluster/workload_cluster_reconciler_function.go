@@ -16,8 +16,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"reflect"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -34,6 +36,8 @@ import (
 )
 
 const workloadClusterIDLabel = "osac.openshift.io/workload-cluster-id"
+
+const projectionRetryDelay = time.Second
 
 var (
 	errNoLogger     = errors.New("logger is mandatory")
@@ -100,9 +104,25 @@ func (r *function) run(ctx context.Context, registration *privatev1.WorkloadClus
 	hubID := registration.GetSpec().GetSourceHub().GetId()
 	hub, err := r.hubCache.Get(ctx, hubID)
 	if err != nil {
-		return fmt.Errorf("get source Hub %q: %w", hubID, err)
+		return controllers.RequeueAfter(fmt.Errorf("get source Hub %q: %w", hubID, err), projectionRetryDelay)
 	}
-	return r.ensureCR(ctx, hub.Client, hub.Namespace, registration)
+	if err := r.ensureCR(ctx, hub.Client, hub.Namespace, registration); err != nil {
+		wrapped := fmt.Errorf("project WorkloadCluster %q: %w", registration.GetId(), err)
+		if isTransientProjectionError(err) {
+			return controllers.RequeueAfter(wrapped, projectionRetryDelay)
+		}
+		return wrapped
+	}
+	return nil
+}
+
+func isTransientProjectionError(err error) bool {
+	if apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) {
+		return true
+	}
+	var networkError net.Error
+	return errors.As(err, &networkError)
 }
 
 func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace string, registration *privatev1.WorkloadCluster) error {
@@ -122,53 +142,27 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 		if err := client.Create(ctx, cr); err != nil {
 			return fmt.Errorf("create WorkloadCluster CR: %w", err)
 		}
-		return nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return fmt.Errorf("get WorkloadCluster CR: %w", err)
-	}
-
-	updated := cr.DeepCopy()
-	updated.Labels = workloadClusterLabels(registration)
-	updated.Annotations = workloadClusterAnnotations(registration)
-	updated.Spec = workloadClusterSpec(registration.GetSpec())
-	objectChanged := !maps.Equal(cr.Labels, updated.Labels) || !maps.Equal(cr.Annotations, updated.Annotations) ||
-		!reflect.DeepEqual(cr.Spec, updated.Spec)
-	if objectChanged {
-		if err := client.Patch(ctx, updated, clnt.MergeFrom(cr)); err != nil {
-			return fmt.Errorf("update WorkloadCluster CR: %w", err)
-		}
-		if err := client.Get(ctx, key, cr); err != nil {
-			return fmt.Errorf("refresh WorkloadCluster CR: %w", err)
-		}
-	}
-	desiredStatus := workloadClusterStatus(registration.GetStatus())
-	if !reflect.DeepEqual(cr.Status, desiredStatus) {
-		statusUpdate := cr.DeepCopy()
-		statusUpdate.Status = desiredStatus
-		if err := client.Status().Patch(ctx, statusUpdate, clnt.MergeFrom(cr)); err != nil {
-			return fmt.Errorf("update WorkloadCluster CR status: %w", err)
+	} else {
+		updated := cr.DeepCopy()
+		updated.Labels = workloadClusterLabels(registration)
+		updated.Annotations = workloadClusterAnnotations(registration)
+		updated.Spec = workloadClusterSpec(registration.GetSpec())
+		objectChanged := !maps.Equal(cr.Labels, updated.Labels) || !maps.Equal(cr.Annotations, updated.Annotations) ||
+			!reflect.DeepEqual(cr.Spec, updated.Spec)
+		if objectChanged {
+			if err := client.Patch(ctx, updated, clnt.MergeFrom(cr)); err != nil {
+				return fmt.Errorf("update WorkloadCluster CR: %w", err)
+			}
+			if err := client.Get(ctx, key, cr); err != nil {
+				return fmt.Errorf("refresh WorkloadCluster CR: %w", err)
+			}
 		}
 	}
+	// Status is observed and written by the Hub operator, then fed back to
+	// Fulfillment. Projecting the stored status here would race that writer.
 	return nil
-}
-
-func workloadClusterStatus(status *privatev1.WorkloadClusterStatus) osacv1alpha1.WorkloadClusterStatus {
-	result := osacv1alpha1.WorkloadClusterStatus{}
-	for _, condition := range status.GetConditions() {
-		converted := osacv1alpha1.WorkloadClusterCondition{
-			Type: condition.GetType(), Status: metav1.ConditionStatus(condition.GetStatus()),
-			Reason: condition.GetReason(), Message: condition.GetMessage(),
-		}
-		if condition.GetLastTransitionTime() != nil {
-			converted.LastTransitionTime = metav1.NewTime(condition.GetLastTransitionTime().AsTime())
-		}
-		if condition.GetLastObservedTime() != nil {
-			converted.LastObservedTime = metav1.NewTime(condition.GetLastObservedTime().AsTime())
-		}
-		result.Conditions = append(result.Conditions, converted)
-	}
-	return result
 }
 
 func workloadClusterLabels(registration *privatev1.WorkloadCluster) map[string]string {
@@ -221,6 +215,7 @@ func workloadClusterSpec(spec *privatev1.WorkloadClusterSpec) osacv1alpha1.Workl
 		}
 		result.MaasSpokeConfig = &osacv1alpha1.MaasSpokeConfig{
 			Role: role, ManagedClusterName: config.GetManagedClusterName(), AutoDiscovered: config.GetAutoDiscovered(),
+			ManagedClusterLabels: maps.Clone(config.GetManagedClusterLabels()),
 		}
 		if config.GetMaasHub() != nil {
 			result.MaasSpokeConfig.MaasHub = config.GetMaasHub().GetId()

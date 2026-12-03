@@ -959,7 +959,7 @@ Example:
 `
 
 const addOnOperatorFlagHelp = `
-_NAME_ - Published shared add-on operator name to install on the cluster.
+_NAME_ - Add-on operator name published for shared use on the cluster.
 Can be specified multiple times for multiple operators. Operator dependencies
 are added automatically by the service.
 Example:

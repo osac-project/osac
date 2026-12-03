@@ -303,7 +303,15 @@ func (t *Tool) EnsureKCTrustsClusterCA(ctx context.Context) error {
 		Data:       map[string]string{caFilename: caPEM.String()},
 	}
 	if err := t.kubeClient.Create(ctx, cm); err != nil {
-		return fmt.Errorf("create cluster-ca configmap in keycloak namespace: %w", err)
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create cluster-ca configmap in keycloak namespace: %w", err)
+		}
+		// A parallel suite process created the marker and is patching Keycloak:
+		// wait for that rollout instead of patching a second time.
+		if err := t.waitForKCRollout(ctx, kcNamespace, kcDeployment); err != nil {
+			return err
+		}
+		return t.waitForKeycloakDiscovery(ctx)
 	}
 
 	// Strategic merge patch: add volume, volumeMount, and KC_TRUSTSTORE_PATHS.

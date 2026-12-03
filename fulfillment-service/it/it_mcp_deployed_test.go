@@ -27,6 +27,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -322,7 +323,9 @@ var _ = Describe("deployed MCP server", func() {
 		expectMCPToolError(err, "authentication", "Unauthenticated", false)
 	})
 
-	It("returns a retryable unavailable error while Keycloak is down", func() {
+	// This spec scales the shared Keycloak deployment down to zero, so it must not
+	// overlap other specs: with parallel Ginkgo processes it runs alone, at the end.
+	It("returns a retryable unavailable error while Keycloak is down", Serial, func() {
 		endpoint := deployedMCPURL()
 		if endpoint == "" {
 			Skip("IT_MCP_DEPLOYED_URL is not set")

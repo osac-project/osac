@@ -548,6 +548,7 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 		if !create {
 			return fmt.Errorf("shared integration credentials have not been prepared")
 		}
+		provided := t.secret
 		if t.secret == "" {
 			t.secret = uuid.New()
 		}
@@ -561,13 +562,26 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 			},
 		}
 		err = t.kubeClient.Create(ctx, secretObject)
-		if err != nil {
+		if err == nil {
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf(
 				"failed to create random secret '%s/%s': %w",
 				randomSecretNamespace, randomSecretName, err,
 			)
 		}
-		return nil
+		// A parallel suite process created the secret first: load its value below so
+		// every process shares the same credentials, dropping the locally generated
+		// one when the caller did not provide a secret.
+		t.secret = provided
+		err = t.kubeClient.Get(ctx, secretKey, secretObject)
+		if err != nil {
+			return fmt.Errorf(
+				"failed to get random secret '%s/%s': %w",
+				randomSecretNamespace, randomSecretName, err,
+			)
+		}
 	}
 
 	// Make sure that the secret loaded from the cluster does contain the expected key and that it matches the one

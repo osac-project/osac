@@ -40,16 +40,17 @@ type label struct {
 }
 
 type job struct {
-	ID       int                        `json:"id"`
-	Template string                     `json:"template"`
-	Status   string                     `json:"status"`
-	Payload  map[string]json.RawMessage `json:"payload"`
+	ID        int                        `json:"id"`
+	Template  string                     `json:"template"`
+	Status    string                     `json:"status"`
+	Payload   map[string]json.RawMessage `json:"payload"`
+	Artifacts map[string]json.RawMessage `json:"artifacts,omitempty"`
 }
 
 func (j *job) response() map[string]any {
 	return map[string]any{
 		"id": j.ID, "status": j.Status,
-		"extra_vars": string(j.Payload["extra_vars"]), "artifacts": map[string]any{},
+		"extra_vars": string(j.Payload["extra_vars"]), "artifacts": j.Artifacts,
 	}
 }
 
@@ -160,11 +161,18 @@ func (s *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			j := s.findJob(parts[1])
 			var state string
 			_ = json.Unmarshal(payload["status"], &state)
+			artifacts := map[string]json.RawMessage{}
+			if rawArtifacts, ok := payload["artifacts"]; ok &&
+				(json.Unmarshal(rawArtifacts, &artifacts) != nil || artifacts == nil) {
+				reply(w, http.StatusBadRequest, map[string]string{"detail": "invalid completion"})
+				return
+			}
 			if j == nil || (state != "successful" && state != "failed" && state != "canceled") {
 				reply(w, http.StatusBadRequest, map[string]string{"detail": "invalid completion"})
 				return
 			}
 			j.Status = state
+			j.Artifacts = artifacts
 			reply(w, http.StatusOK, map[string]any{})
 			return
 		}
@@ -179,7 +187,10 @@ func (s *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.nextID++
-				s.jobs = append(s.jobs, &job{ID: s.nextID, Template: template.Name, Status: "running", Payload: payload})
+				s.jobs = append(s.jobs, &job{
+					ID: s.nextID, Template: template.Name, Status: "running",
+					Payload: payload, Artifacts: map[string]json.RawMessage{},
+				})
 				reply(w, http.StatusCreated, map[string]int{"id": s.nextID})
 				return
 			}

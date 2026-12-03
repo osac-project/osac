@@ -17,7 +17,7 @@ isolated browser with simulated responses.
 apps/e2e-tests/
 ├── src/
 │   ├── generic/                tenant, infrastructure, and catalog administration tests
-│   ├── networking/             External IP flows and networking test data
+│   ├── networking/             External IP and Security group flows with their test data
 │   ├── shared/                 resource configuration and run state used by both suites
 │   └── vmaas/                  VM creation, deletion, resize, and power actions
 ├── helper-tests/               isolated helper regression tests
@@ -274,6 +274,52 @@ pnpm --filter @osac/playwright exec playwright test --project=external-ip
 
 Both pool projects then skip, and the teardown leaves the pool in place.
 
+## Security group (networking) suite
+
+`src/networking/` also covers the tenant Security group create and edit-rules
+flows. The create spec opens the page from the list and from a virtual network,
+creates a group with one inbound and one outbound rule, and checks the list
+counts. The edit spec verifies the Rules tab is read-only, adds an inbound rule
+and removes the outbound rule in one save, and checks that Cancel discards
+changes. The teardown deletes only the ids this run recorded.
+
+The suite never provisions a virtual network: a user-created network only
+reaches READY through operator feedback. It uses a READY network the deployment
+already has (`OSAC_SECURITY_GROUP_VIRTUAL_NETWORK`, otherwise the first one the
+API lists).
+
+| Variable                              | Required | Description                                                    |
+| ------------------------------------- | -------- | -------------------------------------------------------------- |
+| `OSAC_SECURITY_GROUP_VIRTUAL_NETWORK` | no       | READY virtual network the flows use; first READY one otherwise |
+
+The rest of the inputs are shared with the External IP suite:
+`OSAC_UI_BASE_URL`, the tenant-admin credentials, and `OSAC_E2E_INSTANCE`.
+
+```bash
+cd osac-ui
+export OSAC_UI_BASE_URL=https://osac-ui-<namespace>.<cluster-domain>
+export OSAC_TENANT_ADMIN_USERNAME=<tenant-admin>
+export OSAC_TENANT_ADMIN_PASSWORD=<password>
+
+# Create, edit and cancel flows; the teardown removes this run's groups.
+pnpm --filter @osac/playwright exec playwright test --project=security-group
+
+# Discovery without a browser run.
+pnpm --filter @osac/playwright exec playwright test --project=security-group --list
+```
+
+Cleanup never deletes by name alone. The create and edit specs record the ids
+they created in `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json`, and
+`security-group-delete` deletes only records whose id still matches. Without a
+record it leaves a same-named group in place. UI E2E is not executed in CI
+(OSAC-4847): treat an unexecuted suite as planning evidence, not coverage, until
+the run log is attached to the owning task or pull request.
+
+The deployed ICMP-rejection path is not exercised: new rules never offer ICMP,
+and the UI cannot create a stored ICMP rule to trigger the API rejection. The
+component tests cover only the unit-tier option list and rejection-message
+helpers. This is a known gap; no follow-up ticket exists yet.
+
 ## Prepare and run
 
 To run the isolated helper tests without a cluster, install Playwright's
@@ -325,23 +371,7 @@ pnpm lint
 pnpm test
 ```
 
-## Temporary VMaaS tenant setup workaround
-
-On deployments affected by [OSAC-7988](https://redhat.atlassian.net/browse/OSAC-7988)
-and [OSAC-7989](https://redhat.atlassian.net/browse/OSAC-7989), set
-`OSAC_E2E_TENANT_BOOTSTRAP_CONFIG` to the directory of an authenticated private
-OSAC CLI session for the same deployment. The private session must be allowed
-to read the new test tenant's break-glass Secret. The other steps continue to
-use the ordinary browser and CLI test identities.
-
-```bash
-OSAC_E2E_TENANT_BOOTSTRAP_CONFIG="$private_osac_cli_config" OSAC_VM_FLOW_MODE=full \
-  pnpm --filter @osac/playwright exec playwright test \
-  --project=vmaas-all-full-flows --workers=1 --reporter=line
-```
-
-This skips the `shared` tenant status check and the credentials dialog
-assertions. The flow creates a fresh tenant, verifies that both `system` and
-the new tenant are `Synced`, and uses the exact break-glass Secret ID returned
-by the browser's deployment. Teardown uses the recorded tenant identity to
-clean up a tenant created by this run if credential setup fails.
+The full flow verifies that the default tenants are `Synced`, then creates a
+tenant and reads its break-glass credentials from the tenant details page.
+Teardown uses the recorded tenant identity to clean up a tenant created by this
+run if credential setup fails.

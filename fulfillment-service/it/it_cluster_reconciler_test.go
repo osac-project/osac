@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -50,14 +51,16 @@ func verifyNotFound(g Gomega, err error) {
 
 var _ = Describe("Cluster reconciler", func() {
 	var (
-		ctx                   context.Context
-		clustersClient        publicv1.ClustersClient
-		privateClustersClient privatev1.ClustersClient
-		instanceTypesClient   privatev1.BareMetalInstanceTypesClient
-		bmitName              string
-		templatesClient       privatev1.ClusterTemplatesClient
-		templateId            string
-		network               resourceNetworkFixture
+		ctx                          context.Context
+		clustersClient               publicv1.ClustersClient
+		privateClustersClient        privatev1.ClustersClient
+		bareMetalInstanceTypesClient privatev1.BareMetalInstanceTypesClient
+		vmInstanceTypesClient        privatev1.InstanceTypesClient
+		bareMetalInstanceTypeName    string
+		vmInstanceTypeName           string
+		templatesClient              privatev1.ClusterTemplatesClient
+		templateId                   string
+		network                      resourceNetworkFixture
 	)
 
 	makeAny := func(value proto.Message) *anypb.Any {
@@ -73,16 +76,17 @@ var _ = Describe("Cluster reconciler", func() {
 		// Create the clients:
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		privateClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
-		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
+		bareMetalInstanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
+		vmInstanceTypesClient = privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
 		network = createNetworkFixture(ctx, usersGroup, "")
 
 		// Create a bare metal instance type for testing:
-		bmitName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
-		_, err := instanceTypesClient.Create(ctx, privatev1.BareMetalInstanceTypesCreateRequest_builder{
+		bareMetalInstanceTypeName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
+		_, err := bareMetalInstanceTypesClient.Create(ctx, privatev1.BareMetalInstanceTypesCreateRequest_builder{
 			Object: privatev1.BareMetalInstanceType_builder{
 				Metadata: privatev1.Metadata_builder{
-					Name: bmitName,
+					Name: bareMetalInstanceTypeName, Tenant: "shared",
 				}.Build(),
 				Spec: privatev1.BareMetalInstanceTypeSpec_builder{
 					Hardware: privatev1.BareMetalHardwareSpec_builder{
@@ -104,6 +108,31 @@ var _ = Describe("Cluster reconciler", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+
+		DeferCleanup(func(cleanupCtx context.Context) {
+			_, err := bareMetalInstanceTypesClient.Delete(cleanupCtx, privatev1.BareMetalInstanceTypesDeleteRequest_builder{
+				Id: bareMetalInstanceTypeName,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		// Create a virtual machine instance type for testing:
+		vmInstanceTypeName = fmt.Sprintf("test-vmit-%s", uuid.New()[24:32])
+		_, err = vmInstanceTypesClient.Create(ctx, privatev1.InstanceTypesCreateRequest_builder{
+			Object: privatev1.InstanceType_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: vmInstanceTypeName, Tenant: "shared",
+				}.Build(),
+				Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 2, MemoryGib: 4}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			_, err := vmInstanceTypesClient.Delete(cleanupCtx, privatev1.InstanceTypesDeleteRequest_builder{
+				Id: vmInstanceTypeName,
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
 
 		// Create a template for testing:
 		templateId = newTemplateID("my_template")
@@ -143,7 +172,25 @@ var _ = Describe("Cluster reconciler", func() {
 		})
 	})
 
-	It("Creates the Kubernetes object when a cluster is created", func() {
+	prepareWorkers := func(workers *publicv1.ClusterNodeSet) *publicv1.ClusterNodeSet {
+		GinkgoHelper()
+		workers = proto.Clone(workers).(*publicv1.ClusterNodeSet)
+		switch {
+		case workers.HasVirtualMachine():
+			workers.GetVirtualMachine().SetInstanceType(publicv1.InstanceTypeReference_builder{
+				Id: vmInstanceTypeName, Shared: true,
+			}.Build())
+		case workers.HasBareMetal():
+			workers.GetBareMetal().SetInstanceType(publicv1.BareMetalInstanceTypeReference_builder{
+				Id: bareMetalInstanceTypeName, Shared: true,
+			}.Build())
+		}
+		return workers
+	}
+
+	DescribeTable("Creates the Kubernetes object when a cluster is created", func(workers *publicv1.ClusterNodeSet) {
+		workers = prepareWorkers(workers)
+		nodeSets := map[string]*publicv1.ClusterNodeSet{"my-node-set": workers}
 		operatorsClient := privatev1.NewAddOnOperatorsClient(tool.InternalView().AdminConn())
 		operatorID := fmt.Sprintf("test-operator-%s", uuid.New())
 		operatorName := fmt.Sprintf("test-operator-%s", uuid.New()[24:32])
@@ -175,7 +222,7 @@ var _ = Describe("Cluster reconciler", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
-					NodeSets:          testClusterNodeSets(bmitName, 3),
+					NodeSets:          nodeSets,
 					AddOnOperators: []*publicv1.AddOnOperatorReference{
 						publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
 					},
@@ -191,31 +238,45 @@ var _ = Describe("Cluster reconciler", func() {
 			Expect(cleanupClusterFixture(cleanupCtx, clustersClient, privateClustersClient, object.GetId())).To(Succeed())
 		})
 
+		version, err := privatev1.NewClusterVersionsClient(tool.InternalView().AdminConn()).Get(ctx,
+			privatev1.ClusterVersionsGetRequest_builder{Id: object.GetSpec().GetVersion().GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		releaseImage := version.GetObject().GetSpec().GetImage()
+		Expect(releaseImage).NotTo(BeEmpty())
+
 		// Check that the Kubernetes object is eventually created:
 		kubeClient := tool.KubeClient()
 		clusterOrderList := &osacv1alpha1.ClusterOrderList{}
-		var kubeObject *osacv1alpha1.ClusterOrder
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, clusterOrderList, crclient.MatchingLabels{
-					labels.ClusterOrderUuid: object.GetId(),
-				})
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(clusterOrderList.Items).To(HaveLen(1))
-				kubeObject = &clusterOrderList.Items[0]
-			},
-			time.Minute,
-			time.Second,
-		).Should(Succeed())
+		Eventually(func(g Gomega) {
+			err := kubeClient.List(ctx, clusterOrderList, crclient.MatchingLabels{
+				labels.ClusterOrderUuid: object.GetId(),
+			})
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(clusterOrderList.Items).To(HaveLen(1))
+		}, time.Minute, time.Second).Should(Succeed())
+		kubeObject := &clusterOrderList.Items[0]
 
 		// Check that namespace is correct:
 		Expect(kubeObject.GetNamespace()).To(Equal(hubNamespace))
 
 		// Verify that the request NodeSets are reflected in the Kubernetes object:
 		Expect(kubeObject.Spec.NodeRequests).To(HaveLen(1))
-		Expect(kubeObject.Spec.NodeRequests[0].BareMetal).ToNot(BeNil())
-		Expect(kubeObject.Spec.NodeRequests[0].BareMetal.InstanceType).To(Equal(bmitName))
-		Expect(kubeObject.Spec.NodeRequests[0].NumberOfNodes).To(BeNumerically("==", 3))
+		request := kubeObject.Spec.NodeRequests[0]
+		Expect(request.NodeSet).To(Equal("my-node-set"))
+		Expect(request.NumberOfNodes).To(Equal(3))
+		Expect(request.ReleaseImage).To(Equal(releaseImage))
+		switch {
+		case workers.HasVirtualMachine():
+			Expect(request.BareMetal).To(BeNil())
+			Expect(request.VirtualMachine).To(Equal(&osacv1alpha1.VirtualMachineNodeSpec{
+				InstanceType: vmInstanceTypeName,
+			}))
+		case workers.HasBareMetal():
+			Expect(request.VirtualMachine).To(BeNil())
+			Expect(request.BareMetal).To(Equal(&osacv1alpha1.BareMetalNodeSpec{
+				InstanceType: bareMetalInstanceTypeName, FabricInterface: "eth0",
+			}))
+		}
 		Expect(kubeObject.Spec.AddOnOperators).To(Equal([]string{operatorName}))
 
 		// Verify that the template parameters are reflected in the Kubernetes object:
@@ -223,7 +284,14 @@ var _ = Describe("Cluster reconciler", func() {
 			"my": "my_value",
 			"your": "your_default"
 		}`))
-	})
+	},
+		Entry("bare metal", publicv1.ClusterNodeSet_builder{
+			Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{}.Build(),
+		}.Build()),
+		Entry("virtual machine", publicv1.ClusterNodeSet_builder{
+			Size: proto.Int32(3), VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{}.Build(),
+		}.Build()),
+	)
 
 	It("Rejects unpublished add-on operators through the public cluster API", func() {
 		operatorsClient := privatev1.NewAddOnOperatorsClient(tool.InternalView().AdminConn())
@@ -280,7 +348,7 @@ var _ = Describe("Cluster reconciler", func() {
 				Spec: publicv1.ClusterSpec_builder{
 					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
-					NodeSets:          testClusterNodeSets(bmitName, 3),
+					NodeSets:          testClusterNodeSets(bareMetalInstanceTypeName, 3),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
@@ -332,7 +400,9 @@ var _ = Describe("Cluster reconciler", func() {
 		).Should(Succeed())
 	})
 
-	It("Updates the Kubernetes object when a cluster node set size is changed", func() {
+	DescribeTable("Updates the Kubernetes object when a cluster node set size is changed", func(workers *publicv1.ClusterNodeSet) {
+		workers = prepareWorkers(workers)
+		nodeSets := map[string]*publicv1.ClusterNodeSet{"my-node-set": workers}
 		// Create the cluster with initial node set size:
 		createResponse, err := clustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
 			Object: publicv1.Cluster_builder{
@@ -345,12 +415,7 @@ var _ = Describe("Cluster reconciler", func() {
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
 					},
-					NodeSets: map[string]*publicv1.ClusterNodeSet{
-						"my-node-set": publicv1.ClusterNodeSet_builder{
-							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Shared: true}.Build()}.Build(),
-							Size:      proto.Int32(3),
-						}.Build(),
-					},
+					NodeSets: nodeSets,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -363,44 +428,28 @@ var _ = Describe("Cluster reconciler", func() {
 		// Wait for the corresponding Kubernetes object to be created:
 		kubeClient := tool.KubeClient()
 		clusterOrderList := &osacv1alpha1.ClusterOrderList{}
-		var clusterOrderObj *osacv1alpha1.ClusterOrder
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.List(ctx, clusterOrderList, crclient.MatchingLabels{
-					labels.ClusterOrderUuid: object.GetId(),
-				})
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(clusterOrderList.Items).To(HaveLen(1))
-				clusterOrderObj = &clusterOrderList.Items[0]
-			},
-			time.Minute,
-			time.Second,
-		).Should(Succeed())
+		Eventually(func(g Gomega) {
+			err := kubeClient.List(ctx, clusterOrderList, crclient.MatchingLabels{
+				labels.ClusterOrderUuid: object.GetId(),
+			})
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(clusterOrderList.Items).To(HaveLen(1))
+		}, time.Minute, time.Second).Should(Succeed())
+		clusterOrderObj := &clusterOrderList.Items[0]
 
 		// Verify the initial node set size in the Kubernetes object:
 		Expect(clusterOrderObj.Spec.NodeRequests).To(HaveLen(1))
-		Expect(clusterOrderObj.Spec.NodeRequests[0].BareMetal.InstanceType).To(Equal(bmitName))
-		Expect(clusterOrderObj.Spec.NodeRequests[0].NumberOfNodes).To(BeNumerically("==", 3))
+		Expect(clusterOrderObj.Spec.NodeRequests[0].NumberOfNodes).To(Equal(3))
+		orderUID := clusterOrderObj.UID
+		expectedRequest := clusterOrderObj.Spec.NodeRequests[0].DeepCopy()
+		expectedRequest.NumberOfNodes = 5
 
 		// Update the cluster to change the node set size
+		workers.SetSize(5)
 		_, err = clustersClient.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 			Object: publicv1.Cluster_builder{
-				Id: object.GetId(),
-				Metadata: publicv1.Metadata_builder{
-					Name: object.GetMetadata().GetName(),
-				}.Build(),
-				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
-					TemplateParameters: map[string]*anypb.Any{
-						"my": makeAny(wrapperspb.String("my_value")),
-					},
-					NodeSets: map[string]*publicv1.ClusterNodeSet{
-						"my-node-set": publicv1.ClusterNodeSet_builder{
-							BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmitName, Shared: true}.Build()}.Build(),
-							Size:      proto.Int32(5),
-						}.Build(),
-					},
-				}.Build(),
+				Id:   object.GetId(),
+				Spec: publicv1.ClusterSpec_builder{NodeSets: nodeSets}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 				"spec.node_sets",
@@ -413,18 +462,21 @@ var _ = Describe("Cluster reconciler", func() {
 			Namespace: clusterOrderObj.GetNamespace(),
 			Name:      clusterOrderObj.GetName(),
 		}
-		Eventually(
-			func(g Gomega) {
-				err := kubeClient.Get(ctx, clusterOrderKey, clusterOrderObj)
-				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(clusterOrderObj.Spec.NodeRequests).To(HaveLen(1))
-				g.Expect(clusterOrderObj.Spec.NodeRequests[0].BareMetal.InstanceType).To(Equal(bmitName))
-				g.Expect(clusterOrderObj.Spec.NodeRequests[0].NumberOfNodes).To(BeNumerically("==", 5))
-			},
-			time.Minute,
-			time.Second,
-		).Should(Succeed())
-	})
+		Eventually(func(g Gomega) {
+			g.Expect(kubeClient.Get(ctx, clusterOrderKey, clusterOrderObj)).To(Succeed())
+			g.Expect(clusterOrderObj.Spec.NodeRequests).To(HaveLen(1))
+			g.Expect(clusterOrderObj.Spec.NodeRequests[0].NumberOfNodes).To(Equal(5))
+		}, time.Minute, time.Second).Should(Succeed())
+		Expect(clusterOrderObj.UID).To(Equal(orderUID))
+		Expect(clusterOrderObj.Spec.NodeRequests[0]).To(Equal(*expectedRequest))
+	},
+		Entry("bare metal", publicv1.ClusterNodeSet_builder{
+			Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{}.Build(),
+		}.Build()),
+		Entry("virtual machine", publicv1.ClusterNodeSet_builder{
+			Size: proto.Int32(3), VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{}.Build(),
+		}.Build()),
+	)
 	Describe("Manages secrets as part of the cluster lifecycle", func() {
 		var (
 			secretsClient publicv1.SecretsClient
@@ -443,7 +495,7 @@ var _ = Describe("Cluster reconciler", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
-						NodeSets:          testClusterNodeSets(bmitName, 3),
+						NodeSets:          testClusterNodeSets(bareMetalInstanceTypeName, 3),
 						TemplateParameters: map[string]*anypb.Any{
 							"my": makeAny(wrapperspb.String("my_value")),
 						}}.Build(),

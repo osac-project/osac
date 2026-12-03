@@ -1020,20 +1020,25 @@ func syncClusterOrderNodeRequests(ctx context.Context, clusterOrder *ckv1alpha1.
 	log := ctrllog.FromContext(ctx)
 	for i := range len(clusterOrder.Status.NodeRequests) {
 		nodeRequest := &clusterOrder.Status.NodeRequests[i]
-		if nodeRequest.BareMetal == nil || nodeRequest.BareMetal.InstanceType == "" {
-			log.Error(nil, "Node request missing bareMetal.instanceType")
-			continue
-		}
-		instanceTypeName := nodeRequest.BareMetal.InstanceType
-
 		nodeSetID := nodeRequest.NodeSet
 		requestedNodeSet, found := remote.GetSpec().GetNodeSets()[nodeSetID]
 		if !found || requestedNodeSet == nil {
 			log.Error(nil, "Failed to find the requested node set", "node_set", nodeSetID)
 			continue
 		}
-		instanceType := requestedNodeSet.GetBareMetal().GetInstanceType()
-		if instanceType.GetName() != instanceTypeName {
+		var instanceTypeName, requestedInstanceTypeName string
+		switch {
+		case nodeRequest.BareMetal != nil && requestedNodeSet.HasBareMetal():
+			instanceTypeName = nodeRequest.BareMetal.InstanceType
+			requestedInstanceTypeName = requestedNodeSet.GetBareMetal().GetInstanceType().GetName()
+		case nodeRequest.VirtualMachine != nil && requestedNodeSet.HasVirtualMachine():
+			instanceTypeName = nodeRequest.VirtualMachine.InstanceType
+			requestedInstanceTypeName = requestedNodeSet.GetVirtualMachine().GetInstanceType().GetName()
+		default:
+			log.Error(nil, "Node set worker kind does not match", "node_set", nodeSetID)
+			continue
+		}
+		if instanceTypeName == "" || requestedInstanceTypeName != instanceTypeName {
 			log.Error(nil, "Node set instance type does not match", "node_set", nodeSetID, "instance_type", instanceTypeName)
 			continue
 		}
@@ -1048,9 +1053,12 @@ func syncClusterOrderNodeRequests(ctx context.Context, clusterOrder *ckv1alpha1.
 			nodeSet = privatev1.ClusterNodeSetStatus_builder{}.Build()
 			nodeSets[nodeSetID] = nodeSet
 		}
-		nodeSet.SetBareMetal(privatev1.ClusterBareMetalWorkers_builder{
-			InstanceType: proto.Clone(instanceType).(*privatev1.BareMetalInstanceTypeReference),
-		}.Build())
+		switch {
+		case requestedNodeSet.HasBareMetal():
+			nodeSet.SetBareMetal(proto.Clone(requestedNodeSet.GetBareMetal()).(*privatev1.ClusterBareMetalWorkers))
+		case requestedNodeSet.HasVirtualMachine():
+			nodeSet.SetVirtualMachine(proto.Clone(requestedNodeSet.GetVirtualMachine()).(*privatev1.ClusterVirtualMachineWorkers))
+		}
 
 		oldValue := nodeSet.GetSize()
 		newValue := int32(nodeRequest.NumberOfNodes)

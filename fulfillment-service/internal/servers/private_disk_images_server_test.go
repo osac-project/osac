@@ -22,11 +22,14 @@ import (
 	"buf.build/go/protovalidate"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -1127,6 +1130,264 @@ var _ = Describe("Private disk images server", func() {
 				stored, err := service.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject(), image)).To(BeTrue(), "the image, metadata, lifecycle timestamps, and version must be unchanged")
+			})
+		})
+	})
+
+	Describe("Secure Boot declaration", func() {
+		var server *PrivateDiskImagesServer
+
+		BeforeEach(func() {
+			var err error
+			server, err = NewPrivateDiskImagesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		create := func(name string, declaration *bool) *privatev1.DiskImage {
+			response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+						SourceRef:                "quay.io/test:" + name,
+						Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+						UefiSecureBootCompatible: declaration,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetObject()
+		}
+
+		get := func(id string) *privatev1.DiskImage {
+			response, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetObject()
+		}
+
+		updateDeclaration := func(id string, declaration *bool) (*privatev1.DiskImagesUpdateResponse, error) {
+			return server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: id,
+					Spec: privatev1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: declaration,
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.uefi_secure_boot_compatible"}},
+			}.Build())
+		}
+
+		It("creates no declaration when omitted", func() {
+			object := create("secure-boot-absent", nil)
+			Expect(object.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+		})
+
+		DescribeTable("stores an explicit declaration on create",
+			func(declaration bool) {
+				object := create(fmt.Sprintf("secure-boot-%t", declaration), new(declaration))
+				Expect(object.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(object.GetSpec().GetUefiSecureBootCompatible()).To(Equal(declaration))
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(declaration))
+			},
+			Entry("compatible", true),
+			Entry("incompatible", false),
+		)
+
+		DescribeTable("sets or changes the declaration on masked updates",
+			func(initial, updated *bool) {
+				object := create("secure-boot-update", initial)
+				response, err := updateDeclaration(object.GetId(), updated)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(Equal(*updated))
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(*updated))
+			},
+			Entry("adds a compatible declaration", nil, new(true)),
+			Entry("adds an incompatible declaration", nil, new(false)),
+			Entry("changes compatible to incompatible", new(true), new(false)),
+			Entry("changes incompatible to compatible", new(false), new(true)),
+		)
+
+		It("sets an explicit incompatible declaration when the mask path carries no value", func() {
+			object := create("secure-boot-clear", new(true))
+			response, err := updateDeclaration(object.GetId(), nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeFalse())
+		})
+
+		It("preserves the stored declaration when the mask path is omitted", func() {
+			object := create("secure-boot-preserve", new(true))
+			response, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+				Object: privatev1.DiskImage_builder{
+					Id: object.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Labels: map[string]string{"purpose": "declaration-preserve"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			stored := get(object.GetId())
+			Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+			Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+		})
+
+		DescribeTable("merges the declaration on updates without a mask",
+			func(updated *bool, expected bool) {
+				object := create("secure-boot-merge", new(true))
+				_, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Id: object.GetId(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:               privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:                "quay.io/test:secure-boot-merge",
+							Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+							UefiSecureBootCompatible: updated,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(Equal(expected))
+			},
+			Entry("overwrites with an explicit value", new(false), false),
+			Entry("preserves when the update omits the field", nil, true),
+		)
+
+		Describe("updates with existing bare metal references", func() {
+			var tx database.Tx
+
+			exec := func(query string, args ...any) {
+				GinkgoHelper()
+				_, err := tx.Exec(ctx, query, args...)
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			BeforeEach(func() {
+				var err error
+				tx, err = database.TxFromContext(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				exec(`insert into bare_metal_instance_types (id, name, tenant, data)
+					values ('secure-boot-type-amd64', 'secure-boot-type-amd64', 'shared',
+						jsonb_build_object('spec', jsonb_build_object('hardware',
+							jsonb_build_object('cpu', jsonb_build_object('architecture', 'amd64')))))`)
+				exec(`insert into bare_metal_instance_templates (id, name, tenant, data)
+					values ('secure-boot-template', 'secure-boot-template', $1,
+						'{"instance_type":{"id":"secure-boot-type-amd64"}}')`, testTenant)
+			})
+
+			insertInstance := func(imageID string) {
+				GinkgoHelper()
+				exec(`insert into bare_metal_instances (id, name, tenant, data)
+					values ('secure-boot-dependent', 'secure-boot-dependent', $1,
+						jsonb_build_object('spec', jsonb_build_object(
+							'instance_type', jsonb_build_object('id', 'secure-boot-type-amd64'),
+							'disk_image', jsonb_build_object('id', $2::text))))`, testTenant, imageID)
+			}
+
+			It("succeeds while instances and catalog items reference the image", func() {
+				object := create("secure-boot-referenced", nil)
+				insertInstance(object.GetId())
+				exec(`insert into bare_metal_instance_catalog_items (id, name, tenant, data)
+					values ('secure-boot-catalog', 'secure-boot-catalog', $1, jsonb_build_object(
+						'template', jsonb_build_object('id', 'secure-boot-template'),
+						'fields', jsonb_build_object(
+							'instance_type', jsonb_build_object('locked', jsonb_build_object('id', 'secure-boot-type-amd64')),
+							'disk_image', jsonb_build_object('locked', jsonb_build_object('id', $2::text))),
+						'published', true))`, testTenant, object.GetId())
+
+				response, err := updateDeclaration(object.GetId(), new(true))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+				stored := get(object.GetId())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+			})
+		})
+
+		Describe("shared image authorization", func() {
+			createShared := func(name string) *privatev1.DiskImage {
+				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:   name,
+							Tenant: auth.SharedTenant,
+						}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:   privatev1.SourceType_SOURCE_TYPE_REGISTRY,
+							SourceRef:    "quay.io/test:" + name,
+							Architecture: []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
+			// The merged update request carries the stored tenant, so updating a
+			// shared image goes through tenant assignment validation: shared is
+			// visible to every subject but assignable only to admins.
+			It("denies declaration updates on shared images for ordinary tenants", func() {
+				shared := createShared("secure-boot-shared-denied")
+
+				visibility, err := auth.NewVisibility().AddVisibleTenants(testTenant, auth.SharedTenant).Build()
+				Expect(err).ToNot(HaveOccurred())
+				restricted := auth.NewMockTenancyLogic(ctrl)
+				restricted.EXPECT().DetermineDefaultTenant(gomock.Any()).
+					Return(testTenant, nil).
+					AnyTimes()
+				restricted.EXPECT().DetermineVisibility(gomock.Any()).
+					Return(visibility, nil).
+					AnyTimes()
+				restricted.EXPECT().DetermineAssignableTenants(gomock.Any()).
+					Return(collections.NewSet(testTenant), nil).
+					AnyTimes()
+				restrictedServer, err := NewPrivateDiskImagesServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(restricted).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				_, err = restrictedServer.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Id: shared.GetId(),
+						Spec: privatev1.DiskImageSpec_builder{
+							UefiSecureBootCompatible: new(true),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.uefi_secure_boot_compatible"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal("you are not authorized to use the specified tenant"))
+
+				stored := get(shared.GetId())
+				Expect(stored.GetSpec().HasUefiSecureBootCompatible()).To(BeFalse())
+			})
+
+			It("allows declaration updates on shared images for cloud provider admins", func() {
+				shared := createShared("secure-boot-shared-admin")
+
+				response, err := updateDeclaration(shared.GetId(), new(true))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
+				stored := get(shared.GetId())
+				Expect(stored.GetSpec().GetUefiSecureBootCompatible()).To(BeTrue())
 			})
 		})
 	})

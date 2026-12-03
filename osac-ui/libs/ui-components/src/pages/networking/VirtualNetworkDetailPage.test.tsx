@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useSearchParams } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -99,6 +99,11 @@ const attachedIp = {
   },
 } as ExternalIP;
 
+const CreateSecurityGroupProbe = () => {
+  const [searchParams] = useSearchParams();
+  return <div>{`create-security-group-page:${searchParams.get('virtualNetwork')}`}</div>;
+};
+
 const renderPage = (
   fixtures: MockApiFixtures = {},
   transportOverrides: MockTransportOverrides = {},
@@ -111,6 +116,7 @@ const renderPage = (
       />
       <Route path="/networking/virtual-networks" element={<div>virtual networks list</div>} />
       <Route path="/networking/subnets/:id" element={<div>subnet details</div>} />
+      <Route path="/networking/security-groups/create" element={<CreateSecurityGroupProbe />} />
       <Route path="/networking/virtual-networks/:id" element={<VirtualNetworkDetailPage />} />
     </Routes>,
     {
@@ -150,15 +156,12 @@ describe('VirtualNetworkDetailPage', () => {
     expect(screen.queryByRole('menuitem', { name: /^(Edit|Update)/ })).not.toBeInTheDocument();
   });
 
-  it('opens the create modal with the current virtual network pre-selected and locked', async () => {
+  it('opens the create page with the current virtual network pre-selected', async () => {
     const { user } = renderPage();
 
     await user.click(await screen.findByRole('button', { name: /Create security group/i }));
 
-    expect(screen.getByRole('heading', { name: 'Create security group' })).toBeInTheDocument();
-    const vnField = screen.getByLabelText(/Virtual Network/i);
-    expect(vnField).toHaveTextContent(/vn-prod/i);
-    expect(vnField.closest('button')).toBeDisabled();
+    expect(screen.getByText('create-security-group-page:vn-1')).toBeInTheDocument();
   });
 
   it('shows an empty NAT gateway section with Create', async () => {

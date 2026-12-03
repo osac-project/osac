@@ -175,6 +175,53 @@ func TestLabelsCancellationAndReset(t *testing.T) {
 	}
 }
 
+func TestFailureArtifactsSurvivePollingAndRecovery(t *testing.T) {
+	server := httptest.NewServer(newRecorder())
+	t.Cleanup(server.Close)
+	label := request(t, server, http.MethodPost, "/api/v2/labels/", `{"name":"retry-attempt"}`, http.StatusCreated)
+	if label["id"] != float64(1) {
+		t.Fatalf("unexpected fixture label: %v", label)
+	}
+	launch := request(t, server, http.MethodPost, "/api/v2/job_templates/1/launch/",
+		`{"extra_vars":{},"labels":[1]}`, http.StatusCreated)
+	firstID := launch["id"].(float64)
+	firstPath := fmt.Sprintf("/api/v2/jobs/%.0f/", firstID)
+	artifacts := map[string]any{"osac_error": map[string]any{"message": "fixture failure", "retryable": true}}
+	request(t, server, http.MethodPost, fmt.Sprintf("/complete/%.0f", firstID),
+		`{"status":"failed","artifacts":{"osac_error":{"message":"fixture failure","retryable":true}}}`, http.StatusOK)
+
+	failedJob := request(t, server, http.MethodGet, firstPath, "", http.StatusOK)
+	if failedJob["status"] != "failed" || !reflect.DeepEqual(failedJob["artifacts"], artifacts) {
+		t.Fatalf("failed job lost status or artifacts: %v", failedJob)
+	}
+	recovered := request(t, server, http.MethodGet, "/api/v2/jobs/?labels__name=retry-attempt", "", http.StatusOK)["results"].([]any)
+	if len(recovered) != 1 || !reflect.DeepEqual(recovered[0].(map[string]any)["artifacts"], artifacts) {
+		t.Fatalf("recovered job lost artifacts: %v", recovered)
+	}
+
+	second := request(t, server, http.MethodPost, "/api/v2/job_templates/1/launch/",
+		`{"extra_vars":{},"labels":[1]}`, http.StatusCreated)
+	secondID := second["id"].(float64)
+	secondPath := fmt.Sprintf("/api/v2/jobs/%.0f/", secondID)
+	if secondID <= firstID {
+		t.Fatalf("retry reused job ID: first %v, second %v", firstID, secondID)
+	}
+	secondJob := request(t, server, http.MethodGet, secondPath, "", http.StatusOK)
+	if secondJob["status"] != "running" || !reflect.DeepEqual(secondJob["artifacts"], map[string]any{}) {
+		t.Fatalf("new retry inherited prior state: %v", secondJob)
+	}
+	request(t, server, http.MethodPost, fmt.Sprintf("/complete/%.0f", secondID),
+		`{"status":"successful"}`, http.StatusOK)
+	completed := request(t, server, http.MethodGet, secondPath, "", http.StatusOK)
+	if !reflect.DeepEqual(completed["artifacts"], map[string]any{}) {
+		t.Fatalf("successful retry retained failure artifacts: %v", completed)
+	}
+	failedJob = request(t, server, http.MethodGet, firstPath, "", http.StatusOK)
+	if !reflect.DeepEqual(failedJob["artifacts"], artifacts) {
+		t.Fatalf("successful retry changed previous failure: %v", failedJob)
+	}
+}
+
 func TestInvalidRequests(t *testing.T) {
 	server := httptest.NewServer(newRecorder())
 	t.Cleanup(server.Close)
@@ -198,7 +245,19 @@ func TestInvalidRequests(t *testing.T) {
 		}
 	}
 	launch := request(t, server, http.MethodPost, "/api/v2/job_templates/1/launch/", `{"extra_vars":{}}`, http.StatusCreated)
-	request(t, server, http.MethodPost, fmt.Sprintf("/complete/%.0f", launch["id"]), `{"status":"running"}`, http.StatusBadRequest)
+	jobPath := fmt.Sprintf("/api/v2/jobs/%.0f/", launch["id"])
+	before := request(t, server, http.MethodGet, jobPath, "", http.StatusOK)
+	for _, body := range []string{
+		`{"status":"running"}`,
+		`{"status":"failed","artifacts":"invalid"}`,
+		`{"status":"failed","artifacts":[]}`,
+		`{"status":"failed","artifacts":null}`,
+	} {
+		request(t, server, http.MethodPost, fmt.Sprintf("/complete/%.0f", launch["id"]), body, http.StatusBadRequest)
+		if after := request(t, server, http.MethodGet, jobPath, "", http.StatusOK); !reflect.DeepEqual(after, before) {
+			t.Fatalf("invalid completion mutated job state: got %v, want %v", after, before)
+		}
+	}
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v2/job_templates/99/launch/"},
 		{http.MethodGet, "/api/v2/jobs/999/"},

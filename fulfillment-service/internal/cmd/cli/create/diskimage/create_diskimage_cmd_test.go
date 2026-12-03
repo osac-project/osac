@@ -14,12 +14,35 @@ language governing permissions and limitations under the License.
 package diskimage
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+type diskImagesCreateServer struct {
+	publicv1.UnimplementedDiskImagesServer
+	createRequests chan *publicv1.DiskImagesCreateRequest
+}
+
+func (s *diskImagesCreateServer) Create(
+	_ context.Context, request *publicv1.DiskImagesCreateRequest,
+) (*publicv1.DiskImagesCreateResponse, error) {
+	s.createRequests <- request
+	return publicv1.DiskImagesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
 
 var _ = Describe("Create diskimage flag registration", func() {
 	It("should create command without error", func() {
@@ -74,6 +97,57 @@ var _ = Describe("Create diskimage flag registration", func() {
 		Expect(flag.Usage).To(ContainSubstring("omitted"))
 		Expect(flag.Usage).To(ContainSubstring("incompatible"))
 	})
+})
+
+var _ = Describe("Create diskimage declaration request", func() {
+	DescribeTable("sends the secure boot declaration only when the flag is given",
+		func(extraArgs []string, wantSet bool, wantValue bool) {
+			server := testing.NewServer()
+			DeferCleanup(server.Stop)
+			createRequests := make(chan *publicv1.DiskImagesCreateRequest, 1)
+			publicv1.RegisterDiskImagesServer(server.Registrar(), &diskImagesCreateServer{
+				createRequests: createRequests,
+			})
+			server.Start()
+
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+			Expect(err).NotTo(HaveOccurred())
+			settings.SetAddress(server.Address())
+			settings.SetPlaintext(true)
+
+			var stdout, stderr bytes.Buffer
+			console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&stderr).Build()
+			Expect(err).NotTo(HaveOccurred())
+			ctx := logging.LoggerIntoContext(context.Background(), logger)
+			ctx = config.SettingsIntoContext(ctx, settings)
+			ctx = terminal.ConsoleIntoContext(ctx, console)
+
+			cmd := Cmd()
+			cmd.SetContext(ctx)
+			cmd.SetArgs(append([]string{
+				"--name", "example",
+				"--source-ref", "quay.io/test:v1",
+				"--architecture", "amd64",
+			}, extraArgs...))
+			Expect(cmd.Execute()).To(Succeed())
+
+			var request *publicv1.DiskImagesCreateRequest
+			Eventually(createRequests).Should(Receive(&request))
+			spec := request.GetObject().GetSpec()
+			if wantSet {
+				Expect(spec.HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(spec.GetUefiSecureBootCompatible()).To(Equal(wantValue))
+			} else {
+				Expect(spec.HasUefiSecureBootCompatible()).To(BeFalse())
+			}
+		},
+		Entry("omits the declaration when the flag is not given", nil, false, false),
+		Entry("declares compatibility with --uefi-secure-boot-compatible",
+			[]string{"--uefi-secure-boot-compatible"}, true, true),
+		Entry("declares incompatibility with --uefi-secure-boot-compatible=false",
+			[]string{"--uefi-secure-boot-compatible=false"}, true, false),
+	)
 })
 
 var _ = Describe("Enum parsing", func() {

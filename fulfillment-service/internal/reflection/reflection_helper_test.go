@@ -731,7 +731,10 @@ var _ = Describe("Reflection helper", func() {
 				nil, nil, nil),
 			Entry("declared compatible to declared incompatible",
 				proto.Bool(true), proto.Bool(false), []string{"spec.uefi_secure_boot_compatible"}),
-			Entry("removed declaration is masked",
+			// Removing the declaration in the editor masks the path, and the
+			// server records a masked path without a value as an explicit
+			// false: a declared image never returns to "not declared".
+			Entry("declaration removed in the editor is masked",
 				proto.Bool(true), nil, []string{"spec.uefi_secure_boot_compatible"}),
 		)
 

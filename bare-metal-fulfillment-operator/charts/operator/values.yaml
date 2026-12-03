@@ -4,8 +4,8 @@ global:
     provisioningEnabled: true
 fullnameOverride: "bmf-operator"
 image:
-  repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-  tag: sha-a48f36e # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+  repository: registry.stage.redhat.io/cloud-extensions/bare-metal-fulfillment-operator-rhel10
+  tag: 0.5.0-rc.1 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   pullPolicy: Always
 replicaCount: 1
 resources:

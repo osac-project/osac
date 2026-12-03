@@ -27,7 +27,9 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), func() {
+// The specs create cluster versions with fixed version strings in the shared tenant, like
+// the Cluster Catalog Items specs, so they must not overlap them.
+var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), Serial, func() {
 	DescribeTable("creates a VM with the CLI from a catalog item or a Template", func(ctx context.Context, createFromCatalogItem bool) {
 		home, err := tool.NewCLIHomeDir()
 		Expect(err).NotTo(HaveOccurred())

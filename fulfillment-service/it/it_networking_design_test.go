@@ -856,7 +856,10 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), func() {
+// Every spec records the deployment NetworkClass singleton's security_group_icmp
+// capability and clears it on cleanup. The icmp Networking CLI specs flip the same
+// capability to a different value, so these specs must never overlap them.
+var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), Serial, func() {
 	var (
 		c  ndClients
 		vn *privatev1.VirtualNetwork

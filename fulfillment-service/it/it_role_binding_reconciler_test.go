@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -38,7 +39,9 @@ import (
 const keycloakFixtureTimeout = 30 * time.Second
 const userCleanupRPCTimeout = 10 * time.Second
 
-var _ = Describe("Role binding reconciler", func() {
+// The specs share the fixed Keycloak user 'my-user' and its role mappings, so they must
+// not overlap each other.
+var _ = Describe("Role binding reconciler", Serial, func() {
 	var (
 		ctx            context.Context
 		client         privatev1.RoleBindingsClient

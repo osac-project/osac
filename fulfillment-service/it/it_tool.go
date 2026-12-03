@@ -876,6 +876,29 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 	return nil
 }
 
+// keycloakAdminPut sends a Keycloak admin PUT, retrying server errors: parallel suite
+// processes can update the same shared user simultaneously, and Keycloak answers 500 to
+// those concurrent writes.
+func (t *Tool) keycloakAdminPut(ctx context.Context, path string, payload any) error {
+	const attempts = 5
+	for attempt := 1; ; attempt++ {
+		code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPut, path, payload)
+		if err != nil {
+			return err
+		}
+		if code == http.StatusOK || code == http.StatusNoContent {
+			return nil
+		}
+		if code < 500 || attempt == attempts {
+			return fmt.Errorf("status=%d body=%s", code, string(body))
+		}
+		t.logger.WarnContext(ctx, "Retrying Keycloak admin PUT after a server error",
+			"path", path, "status", code, "attempt", attempt,
+		)
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // keycloakEnsureUserReady updates a Keycloak user to have email, emailVerified, and resets
 // their password. Needed because POST /users with 409 Conflict doesn't update attributes.
 func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (string, error) {
@@ -889,13 +912,8 @@ func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (st
 		"emailVerified": true,
 		"enabled":       true,
 	}
-	code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s", userId), updatePayload)
-	if err != nil {
+	if err := t.keycloakAdminPut(ctx, fmt.Sprintf("/users/%s", userId), updatePayload); err != nil {
 		return "", fmt.Errorf("failed to update user '%s': %w", username, err)
-	}
-	if code != http.StatusOK && code != http.StatusNoContent {
-		return "", fmt.Errorf("failed to update user '%s': status=%d body=%s", username, code, string(body))
 	}
 
 	credPayload := map[string]any{
@@ -903,13 +921,8 @@ func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (st
 		"value":     usersPassword,
 		"temporary": false,
 	}
-	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s/reset-password", userId), credPayload)
-	if err != nil {
+	if err := t.keycloakAdminPut(ctx, fmt.Sprintf("/users/%s/reset-password", userId), credPayload); err != nil {
 		return "", fmt.Errorf("failed to reset password for '%s': %w", username, err)
-	}
-	if code != http.StatusOK && code != http.StatusNoContent {
-		return "", fmt.Errorf("failed to reset password for '%s': status=%d body=%s", username, code, string(body))
 	}
 
 	return userId, nil

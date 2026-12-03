@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,7 @@ import (
 
 // Source is where metering reads rule revisions at startup.
 type Source interface {
-	// List returns every revision the source holds, sorted by revision number.
+	// List decodes revisions in number order. CheckStartup validates them before billing.
 	List(ctx context.Context) ([]Revision, error)
 }
 
@@ -66,7 +67,7 @@ func (s *ConfigMapSource) List(ctx context.Context) ([]Revision, error) {
 		if !strings.HasPrefix(configMap.Name, NamePrefix) {
 			continue
 		}
-		revision, err := Parse(
+		revision, err := decodeRevision(
 			configMap.Name, configMap.Data["effective_at"], configMap.Data["meters.yaml"],
 		)
 		if err != nil {
@@ -116,7 +117,7 @@ func (s *DirectorySource) List(ctx context.Context) ([]Revision, error) {
 		if err := yaml.Unmarshal(content, &manifest); err != nil {
 			return nil, fmt.Errorf("%w: parsing %s: %v", ErrInvalid, entry.Name(), err)
 		}
-		revision, err := Parse(
+		revision, err := decodeRevision(
 			manifest.Metadata.Name, manifest.Data["effective_at"], manifest.Data["meters.yaml"],
 		)
 		if err != nil {
@@ -140,6 +141,25 @@ func sortRevisions(revisions []Revision) {
 		}
 		return left < right
 	})
+}
+
+// Before VMs had an owner, a compute meter without a Cluster meter used its
+// own confirmation states. No new revision can inherit an undefined gate, so
+// an already recorded revision with that shape necessarily predates VM ownership.
+func (r Revision) withRecordedComputeGate() Revision {
+	if !billsInherited("ComputeInstance", r.Meters) || slices.ContainsFunc(r.Meters, func(m Meter) bool {
+		return m.Resource == "Cluster"
+	}) {
+		return r
+	}
+	r.Meters = slices.Clone(r.Meters)
+	for i, m := range r.Meters {
+		if m.Resource == "ComputeInstance" &&
+			(m.Billable.TurnsBillableOnceFrom == "" || m.Billable.TurnsBillableOnceFrom == "root") {
+			r.Meters[i].Billable.TurnsBillableOnceFrom = "self"
+		}
+	}
+	return r
 }
 
 // CheckStartup validates the revisions the source holds against the revisions metering
@@ -213,6 +233,18 @@ func CheckStartup(
 		if !revision.EffectiveAt.Equal(row.EffectiveAt) || revision.MetersYAML != row.MetersYAML {
 			return nil, fmt.Errorf("revision %s changed after metering used it", number)
 		}
+	}
+	// Only exact matches to the recorded bytes and timestamp above qualify for
+	// the historical compute gate. Keep the source revisions and raw YAML intact.
+	present = slices.Clone(present)
+	for i, revision := range present {
+		if _, recorded := usedSet[revision.Number]; recorded {
+			revision = revision.withRecordedComputeGate()
+		}
+		if err := revision.validate(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		present[i] = revision
 	}
 	// A revision metering has not used must not reach behind the billing position:
 	// recording it would reprice spans the database already billed. A fresh

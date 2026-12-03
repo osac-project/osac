@@ -119,6 +119,30 @@ func registerTenantNamespaceSpecs(env func() (string, map[string]string)) {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(strings.TrimSpace(string(namespaceNameOutput))).NotTo(BeEmpty())
 
+			Consistently(func(g Gomega) {
+				tenantJSON, err := runMgmtKubectl("get", "tenant", name, "-n", operatorNamespace, "-o", "json")
+				g.Expect(err).NotTo(HaveOccurred())
+				var tenant struct {
+					Metadata struct {
+						UID        string   `json:"uid"`
+						Finalizers []string `json:"finalizers"`
+					} `json:"metadata"`
+				}
+				g.Expect(json.Unmarshal(tenantJSON, &tenant)).To(Succeed())
+				g.Expect(tenant.Metadata.UID).To(Equal(tenantUID))
+				g.Expect(tenant.Metadata.Finalizers).To(ContainElement(tenantFinalizer))
+				g.Expect(tenant.Metadata.Finalizers).To(ContainElement(holdFinalizer))
+
+				remoteNamespaceJSON, err := runKubectlWithKubeconfig(
+					remoteKubeconfigPath, "get", "namespace", name, "-o", "json",
+				)
+				g.Expect(err).NotTo(HaveOccurred())
+				var remoteNamespace corev1.Namespace
+				g.Expect(json.Unmarshal(remoteNamespaceJSON, &remoteNamespace)).To(Succeed())
+				g.Expect(remoteNamespace.DeletionTimestamp).To(BeNil())
+				g.Expect(remoteNamespace.Spec.Finalizers).To(ContainElement(corev1.FinalizerName(namespaceHoldFinalizer)))
+			}, 12*time.Second, 2*time.Second).Should(Succeed())
+
 			By("releasing the test finalizer and waiting for namespace and Tenant deletion")
 			tenantJSON, err := runMgmtKubectl("get", "tenant", name, "-n", operatorNamespace, "-o", "json")
 			Expect(err).NotTo(HaveOccurred())
@@ -151,6 +175,29 @@ func registerTenantNamespaceSpecs(env func() (string, map[string]string)) {
 				g.Expect(remoteNamespace.Spec.Finalizers).To(ContainElement(namespaceHoldFinalizer))
 				g.Expect(fetchTenantStatus(g, name).Finalizers).To(ContainElement(tenantFinalizer))
 			}, 60*time.Second, 2*time.Second).Should(Succeed())
+
+			Consistently(func(g Gomega) {
+				tenantJSON, err := runMgmtKubectl("get", "tenant", name, "-n", operatorNamespace, "-o", "json")
+				g.Expect(err).NotTo(HaveOccurred())
+				var tenant struct {
+					Metadata struct {
+						UID        string   `json:"uid"`
+						Finalizers []string `json:"finalizers"`
+					} `json:"metadata"`
+				}
+				g.Expect(json.Unmarshal(tenantJSON, &tenant)).To(Succeed())
+				g.Expect(tenant.Metadata.UID).To(Equal(tenantUID))
+				g.Expect(tenant.Metadata.Finalizers).To(ContainElement(tenantFinalizer))
+
+				remoteNamespaceJSON, err := runKubectlWithKubeconfig(
+					remoteKubeconfigPath, "get", "namespace", name, "-o", "json",
+				)
+				g.Expect(err).NotTo(HaveOccurred())
+				var remoteNamespace corev1.Namespace
+				g.Expect(json.Unmarshal(remoteNamespaceJSON, &remoteNamespace)).To(Succeed())
+				g.Expect(remoteNamespace.DeletionTimestamp).NotTo(BeNil())
+				g.Expect(remoteNamespace.Spec.Finalizers).To(ContainElement(corev1.FinalizerName(namespaceHoldFinalizer)))
+			}, 12*time.Second, 2*time.Second).Should(Succeed())
 
 			By("releasing the remote namespace finalizer")
 			Expect(updateRemoteNamespaceFinalizer(
@@ -185,8 +232,12 @@ func registerTenantNamespaceSpecs(env func() (string, map[string]string)) {
 			}
 			manifest, err := json.Marshal(namespace)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = runKubectlWithStdin(remoteKubeconfigPath, string(manifest), "create", "-f", "-")
+			createdNamespaceJSON, err := runKubectlWithStdin(
+				remoteKubeconfigPath, string(manifest), "create", "-f", "-", "-o", "json",
+			)
 			Expect(err).NotTo(HaveOccurred())
+			var createdNamespace corev1.Namespace
+			Expect(json.Unmarshal(createdNamespaceJSON, &createdNamespace)).To(Succeed())
 			tenantUID, err := createMgmtFixtureFromYAML(tenantCRYAML(name, operatorNamespace))
 			Expect(err).NotTo(HaveOccurred())
 			tenantUIDs[name] = tenantUID
@@ -196,10 +247,10 @@ func registerTenantNamespaceSpecs(env func() (string, map[string]string)) {
 				g.Expect(err).NotTo(HaveOccurred())
 				var remoteNamespace corev1.Namespace
 				g.Expect(json.Unmarshal(out, &remoteNamespace)).To(Succeed())
-				g.Expect(remoteNamespace.DeletionTimestamp.IsZero()).To(BeTrue())
-				for key, value := range labels {
-					g.Expect(remoteNamespace.Labels).To(HaveKeyWithValue(key, value))
-				}
+				g.Expect(remoteNamespace.DeletionTimestamp).To(BeNil())
+				g.Expect(remoteNamespace.UID).To(Equal(createdNamespace.UID))
+				g.Expect(remoteNamespace.Labels).To(Equal(createdNamespace.Labels))
+				g.Expect(remoteNamespace.Annotations).To(Equal(createdNamespace.Annotations))
 			}
 			Eventually(func(g Gomega) {
 				status := fetchTenantStatus(g, name)

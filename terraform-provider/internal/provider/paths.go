@@ -23,4 +23,5 @@ const (
 	bareMetalInstanceCatalogsPath  = "/api/fulfillment/v1/baremetal_instance_catalog_items"
 	diskImagesPath                 = "/api/fulfillment/v1/disk_images"
 	secretsPath                    = "/api/fulfillment/v1/secrets"
+	securityGroupsPath             = "/api/fulfillment/v1/security_groups"
 )

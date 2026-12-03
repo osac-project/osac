@@ -36,7 +36,11 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-const accessToken = "bmf-integration-access-token"
+const (
+	accessToken = "bmf-integration-access-token"
+	issuerPath  = "/realms/osac"
+	tokenPath   = issuerPath + "/protocol/openid-connect/token"
+)
 
 type response struct {
 	DeviceID int    `json:"deviceID"`
@@ -107,6 +111,15 @@ func (f *fixture) Get(_ context.Context, req *privatev1.SecretsGetRequest) (*pri
 	return privatev1.SecretsGetResponse_builder{Object: item.Build()}.Build(), nil
 }
 
+type installationSettings struct {
+	privatev1.UnimplementedInstallationSettingsServer
+}
+
+func (installationSettings) Get(context.Context, *privatev1.InstallationSettingsGetRequest) (*privatev1.InstallationSettingsGetResponse, error) {
+	// Match the NetBox Kind profile's networking.provisioningEnabled value.
+	return privatev1.InstallationSettingsGetResponse_builder{NetworkingProvisioningEnabled: false}.Build(), nil
+}
+
 func (f *fixture) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -141,9 +154,17 @@ func requireBearer(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handle
 	return handler(ctx, req)
 }
 
-func tokenHandler() http.Handler {
+func oidcHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /realms/osac/protocol/openid-connect/token", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+issuerPath+"/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		origin := "https://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":         origin + issuerPath,
+			"token_endpoint": origin + tokenPath,
+		})
+	})
+	mux.HandleFunc("POST "+tokenPath, func(w http.ResponseWriter, r *http.Request) {
 		id, password, ok := r.BasicAuth()
 		if !ok || id == "" || password == "" || r.FormValue("grant_type") != "client_credentials" {
 			http.Error(w, "client credentials are required", http.StatusUnauthorized)
@@ -169,11 +190,12 @@ func main() {
 	f := &fixture{}
 	grpcServer := grpc.NewServer(grpc.Creds(tls), grpc.UnaryInterceptor(requireBearer))
 	privatev1.RegisterSecretsServer(grpcServer, f)
+	privatev1.RegisterInstallationSettingsServer(grpcServer, installationSettings{})
 	go func() {
 		log.Fatal(grpcServer.Serve(listener))
 	}()
 
-	oauth := &http.Server{Addr: ":8444", Handler: tokenHandler(), ReadHeaderTimeout: 5 * time.Second}
+	oauth := &http.Server{Addr: ":8444", Handler: oidcHandler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Fatal(oauth.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key"))
 	}()

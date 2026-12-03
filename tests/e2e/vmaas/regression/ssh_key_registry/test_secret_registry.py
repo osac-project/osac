@@ -31,7 +31,8 @@ pytestmark = pytest.mark.regression
 
 
 def test_ssh_key_secret_lifecycle(jwt_cli_user: OsacCLI, ssh_key_dir: Path) -> None:
-    """TC-01: register, inspect, reject a duplicate, delete and reuse a key name."""
+    # TC-01 (TC-01-SSH in the Ansible suite).
+    """Register, inspect, reject a duplicate, delete and reuse a key name."""
     cli = jwt_cli_user
     _assert_tenant_user(cli)
     key_path = ssh_key_dir / "id_ed25519"
@@ -83,7 +84,8 @@ def test_ssh_key_secret_lifecycle(jwt_cli_user: OsacCLI, ssh_key_dir: Path) -> N
 
 @pytest.mark.parametrize("case", ["malformed", "private-key-like", "empty", "two-keys", "trailing", "wrong-field"])
 def test_invalid_ssh_key_secret_is_rejected(jwt_cli_user: OsacCLI, ssh_key_dir: Path, case: str) -> None:
-    """TC-09a: invalid key payloads leave no Secret, with a valid-key control."""
+    # TC-09a.
+    """Invalid key payloads leave no Secret, with a valid-key control."""
     cli = jwt_cli_user
     key_path = ssh_key_dir / "id_ed25519"
     other_key_path = ssh_key_dir / "id_ed25519_other"
@@ -140,7 +142,8 @@ def test_invalid_ssh_key_secret_is_rejected(jwt_cli_user: OsacCLI, ssh_key_dir: 
 
 
 def test_shared_tenant_rejects_ssh_key(private_grpc: GRPCClient, ssh_key_dir: Path) -> None:
-    """TC-07c (partial): reject an SSH-key Secret in the shared tenant."""
+    # TC-07c (partial).
+    """Reject an SSH-key Secret in the shared tenant."""
     path = ssh_key_dir / "id_ed25519"
     run("ssh-keygen", "-t", "ed25519", "-f", str(path), "-N", "", "-C", "osac-e2e")
     public_key = path.with_suffix(".pub").read_bytes()
@@ -196,7 +199,8 @@ def test_shared_tenant_rejects_ssh_key(private_grpc: GRPCClient, ssh_key_dir: Pa
 
 
 def test_cli_output_hides_private_key_and_invalid_payload(jwt_cli_user: OsacCLI, ssh_key_dir: Path) -> None:
-    """NFR-SSH-01 (partial): CLI responses do not expose private keys or invalid payloads."""
+    # NFR-SSH-01 (partial).
+    """CLI responses do not expose private keys or invalid payloads."""
     __tracebackhide__ = True
     _assert_tenant_user(jwt_cli_user)
     key_path = ssh_key_dir / "id_ed25519"

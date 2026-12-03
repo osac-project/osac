@@ -74,7 +74,8 @@ def test_compute_instance_resolves_registered_ssh_key(
     default_network_attachment: dict[str, object],
     vm_template: str,
 ) -> None:
-    """TC-02 / TC-11 (partial): verify the selected key reference and VM CR projection."""
+    # TC-02 / TC-11 (partial).
+    """Verify the selected key reference and VM CR projection."""
     with tempfile.TemporaryDirectory() as tmpdir:
         private_key = Path(tmpdir) / "compute-instance-key"
         subprocess.run(

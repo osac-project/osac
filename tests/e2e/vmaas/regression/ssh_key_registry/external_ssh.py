@@ -20,9 +20,11 @@ from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _definite_create_rejection,
-    _rpc_status,
     _verified_kubernetes_environment,
 )
+
+# grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
+_GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 
 
 def _labeled_crs(k8s: K8sClient, resource: str, kind: str, resource_id: str) -> list[dict[str, object]]:
@@ -312,8 +314,7 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
         try:
             grpc.call(service=f"{PUBLIC_API}.{kind}/Get", data={"id": resource_id})
         except subprocess.CalledProcessError as exc:
-            detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-            if _rpc_status(detail) == "notfound":
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
                 return True
             raise
         return False
@@ -402,7 +403,7 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
                 try:
                     grpc.delete_external_ip_attachment(attachment_id=attachment_id)
                 except subprocess.CalledProcessError as exc:
-                    if _rpc_status(f"{exc.stdout or ''} {exc.stderr or ''}") != "notfound":
+                    if exc.returncode != _GRPCURL_NOT_FOUND_EXIT_CODE:
                         raise
                 poll_until(
                     fn=lambda: absent("ExternalIPAttachments", attachment_id),
@@ -443,7 +444,7 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
                 try:
                     grpc.delete_external_ip(external_ip_id=ip_id)
                 except subprocess.CalledProcessError as exc:
-                    if _rpc_status(f"{exc.stdout or ''} {exc.stderr or ''}") != "notfound":
+                    if exc.returncode != _GRPCURL_NOT_FOUND_EXIT_CODE:
                         raise
                 poll_until(
                     fn=lambda: absent("ExternalIPs", ip_id),

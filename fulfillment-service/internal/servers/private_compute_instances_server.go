@@ -800,8 +800,10 @@ func (s *PrivateComputeInstancesServer) validateInstanceType(
 	}
 	identifier := refKey(instanceTypeRef)
 
-	resolved, err := resolveAndCanonicalizeReference(
+	// OSAC-8315: keep the type until this VM reference commits or rolls back.
+	resolved, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, ci.GetMetadata(), instanceTypeRef, "instance type", grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.InstanceType],
 	)
 	if err != nil {
 		return nil, err
@@ -825,8 +827,9 @@ func (s *PrivateComputeInstancesServer) validateInstanceTypeResize(
 	if err != nil {
 		return nil, false, err
 	}
-	targetType, err := resolveAndCanonicalizeReference(
+	targetType, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, current.GetMetadata(), targetRef, "instance type", grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.InstanceType],
 	)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {

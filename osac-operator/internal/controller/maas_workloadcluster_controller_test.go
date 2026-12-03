@@ -31,6 +31,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -210,27 +211,48 @@ func TestUpdateRegistrationObservationWithoutIdentityDoesNotBindOrApplyLabels(t 
 	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
 }
 
-func TestUpdateRegistrationObservationBindsIdentityBeforeLabelPatch(t *testing.T) {
+func TestUpdateRegistrationObservationReportsLabelPatchFailureAndRecovers(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "")
 	managedCluster := testIdentityManagedCluster("cluster-identity-1", map[string]any{"owner": "acm"})
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	}, managedCluster)
+	patchAttempts := 0
 	remote.PrependReactor("patch", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("simulated label patch failure")
+		patchAttempts++
+		if patchAttempts == 1 {
+			return true, nil, apierrors.NewForbidden(managedClusterGVR.GroupResource(), managedCluster.GetName(), errors.New("patch denied"))
+		}
+		return false, nil, nil
 	})
 	kubeClient := projectedSpokeTestClient(t, registration.GetId())
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
 
-	require.ErrorContains(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster),
-		"simulated label patch failure")
+	err := reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster)
+	require.ErrorContains(t, err, "patch denied")
 	stored := &v1alpha1.WorkloadCluster{}
 	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Equal(t, "cluster-identity-1", stored.Status.ManagedClusterIdentity,
 		"bind the first observed identity before attempting label mutation")
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status)
+	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Unreachable").Status)
+	labelsCondition := projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "LabelsReconciled")
+	require.Equal(t, metav1.ConditionFalse, labelsCondition.Status)
+	require.Equal(t, "LabelPatchForbidden", labelsCondition.Reason)
 	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
+
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status)
+	labelsCondition = projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "LabelsReconciled")
+	require.Equal(t, metav1.ConditionTrue, labelsCondition.Status)
+	require.Equal(t, "LabelsApplied", labelsCondition.Reason)
+	updated, err = remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
+	}, updated.GetLabels())
 }
 
 func testMaaSSpokeRegistration(id, identity string) *privatev1.WorkloadCluster {

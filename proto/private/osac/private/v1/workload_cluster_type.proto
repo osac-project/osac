@@ -196,7 +196,8 @@ enum ClusterType {
 
 // Controller-owned registration and installation status.
 message WorkloadClusterStatus {
-  // Create initializes Available, Unreachable, and CapabilityMissing to Unknown.
+  // Create initializes Available, Unreachable, and CapabilityMissing to Unknown. MaaS spokes also initialize
+  // LabelsReconciled to Unknown until their first observation.
   repeated WorkloadClusterCondition conditions = 1;
 
   // First observed id.k8s.io cluster claim for an imported MaaS spoke. The observer keeps this identity stable across
@@ -215,19 +216,21 @@ message WorkloadClusterCondition {
 
   // Available reports verified registration. Unreachable reports a failed access check required by any declared
   // type. CapabilityMissing reports a confirmed gap in the cluster's installation independently of registration
-  // availability and reachability.
+  // availability and reachability. LabelsReconciled reports whether the desired MaaS spoke labels were applied.
   string type = 1 [(buf.validate.field).string = {
     in: [
       "Available",
       "Unreachable",
-      "CapabilityMissing"
+      "CapabilityMissing",
+      "LabelsReconciled"
     ]
   }];
 
   // Unreachable is True when a required access check fails, False when all required checks pass, or Unknown
   // while a required check is pending and no failure has occurred. CapabilityMissing is True when a required
   // capability is missing, False when all applicable capabilities are confirmed present, or Unknown when the
-  // assessment is pending or inconclusive.
+  // assessment is pending or inconclusive. LabelsReconciled is True when the desired labels were applied, False
+  // when label reconciliation failed, or Unknown when their current state cannot be checked.
   string status = 2 [(buf.validate.field).string = {
     in: [
       "True",
@@ -237,7 +240,8 @@ message WorkloadClusterCondition {
   }];
 
   // Stable machine-readable reason. An access failure uses Unreachable as the reason on Available=False.
-  // For CapabilityMissing=True, the reason identifies the missing capability.
+  // For CapabilityMissing=True, the reason identifies the missing capability. LabelsReconciled reasons identify
+  // why desired labels were not applied.
   string reason = 3;
 
   // Optional human-readable details.

@@ -287,7 +287,9 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             private_grpc,
             manual_spoke_name,
             lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True",
+            and _condition(item, "Available")["status"] == "True"
+            and _condition(item, "LabelsReconciled") is not None
+            and _condition(item, "LabelsReconciled")["status"] == "True",
             "manually registered MaaS spoke",
         )
         created_ids["manual_spoke"] = manual_spoke["id"]
@@ -298,6 +300,10 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "ai-grid/enabled": "true",
             "location": "west",
         }
+        workloadcluster_table = private_cli._run("get", "workloadclusters")
+        table_rows = workloadcluster_table.splitlines()
+        assert "LABELS-RECONCILED" in table_rows[0]
+        assert any(manual_spoke_name in row and "True" in row for row in table_rows[1:])
         manual_observed = poll_until(
             fn=lambda: _get_managedcluster(maas_host_kubeconfig, manual_managedcluster_name),
             until=lambda item: item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference"
@@ -347,7 +353,9 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             fn=lambda: _find_discovered_spoke(private_grpc, hub["id"], discovered_managedcluster_name),
             until=lambda item: item is not None
             and _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True",
+            and _condition(item, "Available")["status"] == "True"
+            and _condition(item, "LabelsReconciled") is not None
+            and _condition(item, "LabelsReconciled")["status"] == "True",
             retries=60,
             delay=3,
             description="label-discovered MaaS spoke",

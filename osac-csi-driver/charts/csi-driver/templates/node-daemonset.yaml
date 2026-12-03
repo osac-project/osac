@@ -8,6 +8,18 @@
 {{- $caBundle := $fulfillment.tls.caBundle -}}
 {{- $caBundleConfigMap := $caBundle.configMap | default "" -}}
 {{- $caBundleKey := $caBundle.key | default "" -}}
+{{- $lvmsSocketDir := .Values.node.lvmsNodeSocketDir -}}
+{{- $vendorSocketDirs := dict -}}
+{{- range $entry := splitList "," .Values.node.vendorSockets -}}
+{{- $parts := splitList "=" ($entry | trim) -}}
+{{- if ge (len $parts) 2 -}}
+{{- $socketPath := trimPrefix "unix://" (index $parts 1 | trim) -}}
+{{- $socketDir := dir $socketPath -}}
+{{- if and (ne $socketDir ".") (ne $socketDir $lvmsSocketDir) (not (hasKey $vendorSocketDirs $socketDir)) -}}
+{{- $_ := set $vendorSocketDirs $socketDir (printf "vendor-socket-dir-%d" (len $vendorSocketDirs)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and $trustEnabled (not $configured) -}}
 {{- fail "fulfillment configuration is required when global.fulfillmentTrust.enabled is true" -}}
 {{- end -}}
@@ -40,6 +52,34 @@ spec:
         app.kubernetes.io/component: node
     spec:
       serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
+      initContainers:
+        - name: prepare-osac-socket-dir
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -ec
+            - chown 1001:0 /csi/osac && chmod 0750 /csi/osac
+          volumeMounts:
+            - name: osac-socket-dir
+              mountPath: /csi/osac
+          resources:
+            {{- toYaml .Values.node.resources | nindent 12 }}
+          securityContext:
+            # The node plugin directory is a hostPath created root-owned by
+            # kubelet. This one-shot non-root init container uses only the
+            # ownership capabilities needed to prepare that directory.
+            privileged: false
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+            seccompProfile:
+              type: RuntimeDefault
       containers:
         - name: osac-csi-driver
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -110,12 +150,14 @@ spec:
           volumeMounts:
             - name: osac-socket-dir
               mountPath: /csi/osac
-            - name: kubelet-dir
-              mountPath: /var/lib/kubelet
-              mountPropagation: Bidirectional
             - name: lvms-socket-dir
               mountPath: {{ .Values.node.lvmsNodeSocketDir }}
               readOnly: true
+            {{- range $socketDir, $volumeName := $vendorSocketDirs }}
+            - name: {{ $volumeName }}
+              mountPath: {{ $socketDir }}
+              readOnly: true
+            {{- end }}
             {{- if $configured }}
             - name: fulfillment-credentials
               mountPath: /etc/osac-csi/credentials
@@ -129,8 +171,16 @@ spec:
           resources:
             {{- toYaml .Values.node.resources | nindent 12 }}
           securityContext:
-            privileged: {{ .Values.node.privileged }}
-            runAsUser: 0
+            # This container only proxies CSI calls to vendor sockets; the
+            # vendor node plugins own mount operations and privilege needs.
+            privileged: false
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
 
         - name: csi-node-driver-registrar
           image: "{{ .Values.sidecars.registrar.image.repository }}:{{ .Values.sidecars.registrar.image.tag }}"
@@ -154,10 +204,6 @@ spec:
           hostPath:
             path: /var/lib/kubelet/plugins/{{ .Values.driverName }}
             type: DirectoryOrCreate
-        - name: kubelet-dir
-          hostPath:
-            path: /var/lib/kubelet
-            type: Directory
         - name: registration-dir
           hostPath:
             path: /var/lib/kubelet/plugins_registry
@@ -166,6 +212,12 @@ spec:
           hostPath:
             path: {{ .Values.node.lvmsNodeSocketHostPath }}
             type: DirectoryOrCreate
+        {{- range $socketDir, $volumeName := $vendorSocketDirs }}
+        - name: {{ $volumeName }}
+          hostPath:
+            path: {{ $socketDir }}
+            type: DirectoryOrCreate
+        {{- end }}
         {{- if $configured }}
         - name: fulfillment-credentials
           secret:

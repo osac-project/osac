@@ -25,6 +25,7 @@ Run `make help` for the current test targets.
 - **Fulfillment's private Volume API contract:** a fake generated client does not prove compatibility with the deployed service.
 - **Vendor attach, detach, mount, or storage lifecycle:** the fake vendor cannot satisfy a real storage-backend requirement.
 - **Helm/deployment changes:** build an image when container/deployment inputs change.
+- **CSI node chart contract:** `helm unittest -f 'tests/node_security_test.yaml' charts/csi-driver` checks node security settings and narrow, read-only mounts for configured vendor sockets; LVMS routes reuse the existing LVMS mount. `helm unittest -f 'tests/node_scc_test.yaml' charts/csi-driver` checks the matching CHOWN/FOWNER allowance in the node SCC. `make -C ../osac-installer csi-render-test` verifies the controller's non-root identity. These render contracts do not exercise OpenShift SCC admission or a deployed CSI controller/vendor.
 
 ## Coverage gaps
 

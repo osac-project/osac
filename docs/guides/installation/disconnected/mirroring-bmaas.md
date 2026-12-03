@@ -4,17 +4,18 @@
 
 ## Aim
 
-Mirror the BMaaS-specific `bare-metal-fulfillment-operator` image and verify
-that the Metal3 and Ironic images required by BMaaS are present from the hub
-OCP release payload. BMaaS does not use the assisted installer or its MCE
-images; those belong to CaaS cluster installation.
+Mirror the BMaaS-specific `bare-metal-fulfillment-operator` image. When the
+selected BMaaS backend uses the Bare Metal Operator (`bmf.metal3.enabled` or
+`bmf.netbox.enabled`), also verify that the Metal3 and Ironic images from the
+hub OCP release payload are present. BMaaS does not use the assisted installer
+or its MCE images; those belong to CaaS cluster installation.
 
 > **Relationship to the main guide**: this document covers the BMaaS-specific
 > image inventory that extends the base `ImageSetConfiguration` from
 > [README.md](README.md). The `bare-metal-fulfillment-operator` core image is
 > covered in [mirroring-core-components.md](mirroring-core-components.md).
-> The Bare Metal Operator and Ironic ship with the hub OCP cluster; OSAC does
-> not install them.
+> The Bare Metal Operator and Ironic ship with the hub OCP cluster when the
+> selected backend uses them; OSAC does not install them.
 
 ## Prerequisites
 
@@ -22,7 +23,9 @@ images; those belong to CaaS cluster installation.
 | ----- | ------------------ |
 | Conditional Category B inventory included for BMaaS | Shared ISC `mirror.additionalImages` includes the selected `ghcr.io/osac-project/bare-metal-fulfillment-operator` image |
 | BMaaS enabled in OSAC Helm values | `global.services.bmaas.enabled: true` in values file |
-| Hub OCP release payload mirrored | The platform release mirror includes the Metal3 and Ironic images used by the Bare Metal Operator |
+| BMaaS backend selected | `bmf.metal3.enabled`, `bmf.netbox.enabled`, or `bmf.bcm.enabled` is set in the values file; the Metal3/Ironic checks apply only to the Metal3 or NetBox backends |
+| Hub OCP release payload mirrored | Required when `bmf.metal3.enabled` or `bmf.netbox.enabled` is true; the platform release mirror includes the Metal3 and Ironic images |
+| `yq` v4 and `jq` on the administration host | `yq --version` (Mike Farah yq v4) and `jq --version` |
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS network diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
 
@@ -59,15 +62,17 @@ provisioning.
 
 ### Step 1 — Confirm the hub release payload is mirrored
 
-When the shared ISC selects platform release mirroring through
-`mirror.platform.channels`, the Metal3 and Ironic images are mirrored with the
-hub OCP release payload only when the selected channel range includes the
-running hub release version and the selected architecture matches the hub.
+When the selected backend uses the Bare Metal Operator (`bmf.metal3.enabled`
+or `bmf.netbox.enabled`) and the shared ISC selects platform release mirroring
+through `mirror.platform.channels`, the Metal3 and Ironic images are mirrored
+with the hub OCP release payload only when the selected channel range includes
+the running hub release version and the selected architecture matches the hub.
 Select the hub's release channel and architecture; a range for another
 release or architecture mirrors a different payload and leaves the required
 images absent. No separate BMaaS mirror run is required for a matching
 selection. If the hub release is mirrored by another mechanism, confirm that
-its payload includes those images before handoff.
+its payload includes those images before handoff. A BCM-only backend does not
+require the Metal3 or Ironic images.
 
 ### Step 2 — Apply IDMS/ITMS (disconnected cluster)
 
@@ -91,41 +96,88 @@ reference using the approved administration-host mirror-read client context,
 and require its live-rule coverage and `NeverContactSource` using the
 [live-rule acceptance check](README.md#live-core-image-mirror-rules).
 
-Also confirm that the hub release payload's Metal3 and Ironic image references
-are present in the mirror. Run this check only when no cluster update is in
-progress: during an update, the CVO can move Metal3 and Ironic to target-release
-images by runlevel before the rollout completes. If an update is in progress,
-finish it or verify both the running and target release payload references
-before handoff.
+When the selected backend uses the Bare Metal Operator (`bmf.metal3.enabled`
+or `bmf.netbox.enabled`), also confirm that the hub release payload's Metal3
+and Ironic images are present in the mirror. Run this check only when no
+cluster update is in progress: during an update, the CVO can move Metal3 and
+Ironic to target-release images by runlevel before the rollout completes. If
+an update is in progress, finish it or verify both the running and target
+release payload references before handoff.
+
+If the hub release was mirrored by another mechanism, set `RELEASE_IDMS_FILE`
+to the applicable release IDMS. If the release image itself is not present in
+the running cluster history, also set `HUB_RELEASE_MIRROR_PULLSPEC` to its
+direct mirror pullspec. The check uses Mike Farah `yq` v4 and `jq`.
 
 ```bash
+set -euo pipefail
+
 progressing=$(oc get clusterversion version \
   -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}')
 [ "$progressing" = "False" ] || {
   echo "ERROR: a cluster update is in progress; finish it before this check" >&2
   exit 1
 }
-hub_release=$(oc get clusterversion version -o json |
-  jq -er '[.status.history[] | select(.state == "Completed")][0].image') || {
-  echo "ERROR: no completed hub release found" >&2
+
+if [ -n "${HUB_RELEASE_MIRROR_PULLSPEC:-}" ]; then
+  hub_release=$HUB_RELEASE_MIRROR_PULLSPEC
+else
+  hub_release=$(oc get clusterversion version -o json |
+    jq -er '[.status.history[] | select(.state == "Completed")][0].image') || {
+    echo "ERROR: no completed hub release found" >&2
+    exit 1
+  }
+fi
+
+release_idms_file=${RELEASE_IDMS_FILE:-}
+if [ -n "$release_idms_file" ]; then
+  idms_file=$release_idms_file
+else
+  idms_file=$(find oc-mirror-workspace/working-dir/cluster-resources \
+    -name 'idms-*.yaml' -print -quit)
+fi
+test -s "$idms_file" || {
+  echo "ERROR: release IDMS file not found; set RELEASE_IDMS_FILE" >&2
   exit 1
 }
-idms_file=$(find oc-mirror-workspace/working-dir/cluster-resources \
-  -name 'idms-*.yaml' -print -quit)
-test -n "$idms_file" || {
-  echo "ERROR: generated IDMS file not found" >&2
+
+icsp_file=$(mktemp)
+trap 'rm -f "$icsp_file"' EXIT
+yq -o=yaml '
+  {
+    "apiVersion": "operator.openshift.io/v1alpha1",
+    "kind": "ImageContentSourcePolicy",
+    "metadata": {"name": "release-mirror"},
+    "spec": {
+      "repositoryDigestMirrors": [
+        .spec.imageDigestMirrors[] | {"source": .source, "mirrors": .mirrors}
+      ]
+    }
+  }
+' "$idms_file" > "$icsp_file"
+
+release_images=$(oc adm release info --idms-file "$idms_file" "$hub_release" --pullspecs |
+  grep -Ei 'ironic|metal3|baremetal') || {
+  echo "ERROR: no Metal3/Ironic references found in the hub release" >&2
   exit 1
 }
-oc adm release info --idms-file "$idms_file" "$hub_release" --pullspecs |
-  grep -Ei 'ironic|metal3|baremetal'
+while read -r name pullspec; do
+  [ -n "$pullspec" ] || continue
+  oc image info --show-multiarch --icsp-file "$icsp_file" "$pullspec" >/dev/null || {
+    echo "ERROR: missing mirrored image $name ($pullspec)" >&2
+    exit 1
+  }
+done <<< "$release_images"
 ```
 
-A missing reference means the platform channel or architecture selection did
-not cover the hub release; correct the selection and re-mirror before handoff.
+A missing image means the platform channel or architecture selection did not
+cover the hub release, or the external release mapping is incomplete; correct
+the selection or mapping and re-mirror before handoff.
 
-The BMaaS install preflight requires the `baremetalhosts.metal3.io` CRD and a
-`Provisioning` resource with `spec.watchAllNamespaces: true`. OSAC does not
-install the Bare Metal Operator.
+When `bmf.metal3.enabled` or `bmf.netbox.enabled` is true, the BMaaS install
+preflight requires the `baremetalhosts.metal3.io` CRD and a `Provisioning`
+resource with `spec.watchAllNamespaces: true`. OSAC does not install the Bare
+Metal Operator.
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target prereqs.md §BMaaS mirrored-agent diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
 
@@ -136,7 +188,8 @@ install the Bare Metal Operator.
 > any Doc 2 installation coverage awaits separate qualification.
 > The `bare-metal-fulfillment-operator` image pin is conditional on BMaaS
 > selection (`global.services.bmaas.enabled: true`). Metal3 and Ironic images
-> are owned by the hub OCP release, not by OSAC.
+> are owned by the hub OCP release when the selected backend uses them, not by
+> OSAC.
 
 <!-- HOLD — awaiting BMaaS Doc 2 qualification; proposed target operators.md §BMaaS AgentServiceConfig. See docs/guides/installation/disconnected/operators.md -->
 
@@ -163,9 +216,11 @@ This operator is a Category B `additionalImages` entry, not an OLM package.
 
 ## Known Gaps / Limitations
 
-1. **Metal3/Ironic images come from the hub release** — They are not part of
-   the OSAC `additionalImages` inventory. Ensure the hub OCP release payload
-   was mirrored; otherwise BMaaS provisioning cannot pull the Ironic images.
+1. **Metal3/Ironic images come from the hub release when selected** — They are
+   required only for the Metal3 or NetBox backends, not for a BCM-only
+   deployment. Ensure the hub OCP release payload was mirrored when one of
+   those backends is selected; otherwise BMaaS provisioning cannot pull the
+   Ironic images.
 
 2. **BMaaS WIP** — Runtime qualification and full installation procedures
    remain deferred to Doc 2.

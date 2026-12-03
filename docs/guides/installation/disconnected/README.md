@@ -83,14 +83,15 @@ and incremental updates.
 
 - Category A contributes three always-required core operator packages and
   three VMaaS packages when VMaaS is selected. BMaaS adds no operator
-  package; Metal3 and Ironic are part of the hub OCP release payload.
+  package; Metal3 and Ironic are part of the hub OCP release payload for the
+  Metal3 or NetBox backends.
 - Category B owns the single consolidated `additionalImages` list,
   including Envoy references and both required AAP
   references. BMF is included only for BMaaS.
 - Categories C and E identify VMaaS containerdisks and custom AAP
   execution-environment images to append before the dry run. Category D
   verifies that the hub OCP release payload provides the Metal3 and Ironic
-  images.
+  images when the selected backend uses them.
 
 Do not create a separate ISC or workspace for a category. Run the
 canonical mirror commands once after the selected inventory is complete.
@@ -99,7 +100,8 @@ canonical mirror commands once after the selected inventory is complete.
 
 Mirror OLM-managed operators for the selected OSAC profile
 (3 core always; add 3 VMaaS when selected. BMaaS adds no operator package;
-Metal3 and Ironic ship in the hub OCP release payload.):
+Metal3 and Ironic ship in the hub OCP release payload for the Metal3 or
+NetBox backends.):
 
 1. `openshift-cert-manager-operator` — TLS certificate lifecycle
 2. `ansible-automation-platform-operator` — AAP controller/hub
@@ -137,9 +139,10 @@ Mirror VM disk images (containerdisks) for VMaaS:
 ### [Category D: Mirroring BMaaS Images](mirroring-bmaas.md)
 
 BMaaS uses the Bare Metal Operator and Ironic that ship in the hub OCP
-release payload. Mirror the hub release; no separate Metal3 or
-assisted-installer inventory is required. The only BMaaS-specific image is
-`bare-metal-fulfillment-operator` (Category B).
+release payload when the selected backend is Metal3 or NetBox. BCM-only
+deployments do not need those images. Mirror the hub release when enabled;
+no separate Metal3 or assisted-installer inventory is required. The only
+BMaaS-specific image is `bare-metal-fulfillment-operator` (Category B).
 
 ### [Category E: Mirroring AAP Images](mirroring-aap.md)
 
@@ -201,7 +204,8 @@ flowchart TD
 5. **Core and VMaaS operator tiers** — Three core operators are always
    required. Add three VMaaS operators when
    `global.services.vmaas.enabled: true`. BMaaS adds no operator
-   package; Metal3 and Ironic are part of the hub OCP release payload.
+   package; Metal3 and Ironic are part of the hub OCP release payload for
+   the Metal3 or NetBox backends.
 
 ## Quick Reference
 
@@ -213,7 +217,7 @@ flowchart TD
 | Metering service (mandatory) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
 | Metering adapter (M360, optional) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
 | VM containerdisks | `additionalImages` in ISC | [Category C](mirroring-vmaas.md) |
-| Metal3/Ironic images | Included in the hub OCP release payload; BMF image in Category B | [Category D](mirroring-bmaas.md) |
+| Metal3/Ironic images | Included in the hub OCP release payload when the Metal3 or NetBox backend is selected; BMF image in Category B | [Category D](mirroring-bmaas.md) |
 | AAP controller/hub images | AAP operator catalog (via RELATED_IMAGE) | [Category E](mirroring-aap.md) |
 | Helm charts | Bastion laptop (NOT oc-mirror) | [Category B](mirroring-core-components.md) |
 

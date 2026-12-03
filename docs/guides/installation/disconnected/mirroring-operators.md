@@ -33,8 +33,9 @@ Mirror the three always-required core operator packages into a
 disconnected mirror registry using `oc-mirror` v2. Add the VMaaS package
 fragment only when `global.services.vmaas.enabled: true`. BMaaS adds no
 operator package; its Metal3 and Ironic images are part of the hub OCP
-release payload. All selected packages are merged into one catalog entry in
-the authoritative ISC and mirrored with one workspace lineage.
+release payload for the Metal3 or NetBox backends. All selected packages are
+merged into one catalog entry in the authoritative ISC and mirrored with one
+workspace lineage.
 
 After mirroring, a `CatalogSource` CR is applied so that operator `Subscription`
 resources resolve against the local catalog instead of the
@@ -69,9 +70,10 @@ Include when `global.services.vmaas.enabled: true`:
 ### BMaaS tier - no operator packages
 
 BMaaS uses the Bare Metal Operator and Ironic that ship with the hub OCP
-release. Do not add an OLM operator package for BMaaS; mirroring the hub OCP
-release payload covers those images. MCE and the assisted installer belong to
-CaaS, which is out of scope for this guide.
+release when the selected backend is Metal3 or NetBox; BCM-only backends do
+not need them. Do not add an OLM operator package for BMaaS; mirroring the hub
+OCP release payload covers those images. MCE and the assisted installer belong
+to CaaS, which is out of scope for this guide.
 
 ### Profile package counts
 
@@ -134,8 +136,9 @@ bastion and the cluster:
 The following YAML is the `operators` portion of the unified
 `ImageSetConfiguration`. It always includes the three core packages and adds
 the three VMaaS packages when VMaaS is selected. BMaaS adds no operator
-packages; Metal3 and Ironic are part of the hub OCP release payload. All
-selected packages use one catalog entry and one workspace lineage.
+packages; Metal3 and Ironic are part of the hub OCP release payload for the
+Metal3 or NetBox backends. All selected packages use one catalog entry and one
+workspace lineage.
 
 ### Operator Package Reference
 

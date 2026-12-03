@@ -113,6 +113,28 @@ var _ = Describe("RoleBinding UserReference authorization", func() {
 		})
 	})
 
+	It("rejects cloud-provider roles for tenant-scoped users", func(ctx context.Context) {
+		for _, roleName := range []string{"cloud-provider-admin", "cloud-provider-reader"} {
+			bindingName := "user-ref-cloud-role-" + uuid.New()[24:]
+			_, err := publicBindings.Create(ctx, publicv1.RoleBindingsCreateRequest_builder{
+				Object: publicv1.RoleBinding_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   bindingName,
+						Tenant: usersGroup,
+					}.Build(),
+					Spec: publicv1.RoleBindingSpec_builder{
+						Role: publicv1.RoleReference_builder{Name: roleName}.Build(),
+						Users: []*publicv1.UserReference{
+							publicv1.UserReference_builder{Id: actorID}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			expectRoleBindingAbsent(ctx, bindingsAdmin, bindingName)
+		}
+	})
+
 	It("rejects a UserReference to a user in another tenant", func(ctx context.Context) {
 		foreignName := "user-ref-foreign-" + uuid.New()[24:]
 		foreignMetadata := privatev1.Metadata_builder{Name: foreignName, Tenant: "development"}.Build()

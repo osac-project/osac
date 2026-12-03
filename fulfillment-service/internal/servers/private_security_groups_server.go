@@ -20,6 +20,7 @@ import (
 	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -331,10 +332,14 @@ func (s *PrivateSecurityGroupsServer) Signal(ctx context.Context,
 	return
 }
 
+// securityGroupICMPUnsupportedReason is the stable reason of an icmp rule rejection. Clients read it from the
+// ErrorInfo detail of the status; the message is for humans.
+const securityGroupICMPUnsupportedReason = "SECURITY_GROUP_ICMP_UNSUPPORTED"
+
 // securityGroupICMPMessage is the error of an icmp rule on a deployment whose network managers cannot apply it. The
 // docs and the provider guide quote it.
 const securityGroupICMPMessage = "%s rule at index %d: protocol icmp is not supported by this " +
-	"deployment's network managers; use protocol all, which includes ICMP"
+	"deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 // firstICMPRule returns the direction and index of the first icmp rule, or an index of -1 when there is none.
 func firstICMPRule(spec *privatev1.SecurityGroupSpec) (string, int) {
@@ -357,6 +362,19 @@ func acceptsICMPRules(status *privatev1.NetworkClassStatus, provisioningEnabled 
 	return !provisioningEnabled
 }
 
+// securityGroupICMPFailure builds the rejection with its stable reason, falling back to the plain status error when
+// the detail cannot be attached.
+func securityGroupICMPFailure(direction string, index int) error {
+	result := grpcstatus.Newf(grpccodes.InvalidArgument, securityGroupICMPMessage, direction, index)
+	if detailed, err := result.WithDetails(&errdetails.ErrorInfo{
+		Reason: securityGroupICMPUnsupportedReason,
+		Domain: "osac",
+	}); err == nil {
+		result = detailed
+	}
+	return result.Err()
+}
+
 // rejectUnsupportedICMP rejects icmp rules on a NetworkClass whose managers cannot apply them. The cudn_evpn manager
 // keeps its own final error as a safety net.
 func (s *PrivateSecurityGroupsServer) rejectUnsupportedICMP(ctx context.Context,
@@ -375,7 +393,7 @@ func (s *PrivateSecurityGroupsServer) rejectUnsupportedICMP(ctx context.Context,
 	if acceptsICMPRules(nc.GetStatus(), s.settings.ProvisioningEnabled) {
 		return nil
 	}
-	return grpcstatus.Errorf(grpccodes.InvalidArgument, securityGroupICMPMessage, direction, index)
+	return securityGroupICMPFailure(direction, index)
 }
 
 // validateSecurityRules validates the ingress and egress security rules.

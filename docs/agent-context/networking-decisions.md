@@ -226,7 +226,9 @@ as follows:
   NetworkClass, true only when every resolved manager declares it, and
   fulfillment copies it to `status.security_group_icmp`. SecurityGroup create
   and rule update reject `PROTOCOL_ICMP` with InvalidArgument when the value is
-  false, or unset with provider networking enabled. `cudn_evpn` does not declare
+  false, or unset with provider networking enabled. The rejection carries an
+  `ErrorInfo` reason `SECURITY_GROUP_ICMP_UNSUPPORTED`; its message says to
+  remove the rule or use `all`, which also allows TCP and UDP. `cudn_evpn` does not declare
   it because NetworkPolicy cannot match ICMP; `all` includes ICMP. Netris
   declares it although its SecurityGroup tasks are no-ops. The value is derived,
   so it has no Helm value. A class whose default rules use `icmp` without the

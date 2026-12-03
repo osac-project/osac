@@ -100,6 +100,18 @@ type Revision struct {
 // valid: rules are data, so a bad revision must stop metering rather than bill wrong. Every
 // failure wraps ErrInvalid, so callers can tell a malformed revision from a failed read.
 func Parse(name, effectiveAtText, metersYAML string) (Revision, error) {
+	revision, err := decodeRevision(name, effectiveAtText, metersYAML)
+	if err != nil {
+		return Revision{}, err
+	}
+	if err := revision.validate(); err != nil {
+		return Revision{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return revision, nil
+}
+
+// Startup needs the recorded revision before choosing the applicable compute gate.
+func decodeRevision(name, effectiveAtText, metersYAML string) (Revision, error) {
 	number := strings.TrimPrefix(name, NamePrefix)
 	if number == name || len(number) != 4 {
 		return Revision{}, fmt.Errorf(
@@ -134,14 +146,10 @@ func Parse(name, effectiveAtText, metersYAML string) (Revision, error) {
 			ErrInvalid, number,
 		)
 	}
-	revision := Revision{
+	return Revision{
 		Name: name, Number: number, EffectiveAt: effectiveAt.UTC(),
 		Meters: meters, MetersYAML: metersYAML,
-	}
-	if err := revision.validate(); err != nil {
-		return Revision{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	return revision, nil
+	}, nil
 }
 
 // validate checks the meters against the tracked-field registry and the dimension table, so a

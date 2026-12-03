@@ -37,7 +37,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = Describe("deployed MCP server", func() {
+// These specs authenticate through the deployed MCP server's Keycloak token exchange,
+// which transiently fails under full parallel load, and one of them scales the shared
+// Keycloak deployment down to zero: they run alone, at the end, when one worker remains.
+var _ = Describe("deployed MCP server", Serial, func() {
 	It("serves MCP tools through TLS with a user-scoped OAuth token", func() {
 		endpoint := strings.TrimSuffix(os.Getenv("IT_MCP_DEPLOYED_URL"), "/")
 		if endpoint == "" {
@@ -323,9 +326,7 @@ var _ = Describe("deployed MCP server", func() {
 		expectMCPToolError(err, "authentication", "Unauthenticated", false)
 	})
 
-	// This spec scales the shared Keycloak deployment down to zero, so it must not
-	// overlap other specs: with parallel Ginkgo processes it runs alone, at the end.
-	It("returns a retryable unavailable error while Keycloak is down", Serial, func() {
+	It("returns a retryable unavailable error while Keycloak is down", func() {
 		endpoint := deployedMCPURL()
 		if endpoint == "" {
 			Skip("IT_MCP_DEPLOYED_URL is not set")

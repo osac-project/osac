@@ -7,12 +7,15 @@
       apiVersion: v1
       kind: Secret
       metadata:
-        name: "{{ compute_instance_name }}-user-data"
+        name: "{{ vm_user_data_workload_secret_name }}"
         namespace: "{{ compute_instance_target_namespace }}"
         labels: "{{ default_vm_labels }}"
+        annotations: "{{ vm_user_data_workload_annotations }}"
       type: Opaque
       data: "{{ vm_user_data }}"
-  when: vm_has_user_data
+  when:
+    - vm_has_user_data
+    - not vm_reuse_user_data_secret
   no_log: true
 
 - name: Create Secret resource containing ssh public key

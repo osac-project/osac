@@ -29,7 +29,10 @@
     - name: Fetch the selected Fulfillment Secret
       ansible.builtin.set_fact:
         fulfillment_user_data_result: >-
-          {{ query('osac.service.fulfillment_secret_data', vm_user_data_fulfillment_secret_id, data_key='userdata') | first }}
+          {{
+            query('osac.service.fulfillment_secret_data', vm_user_data_fulfillment_secret_id,
+                  data_key='userdata', expected_tenant=vm_user_data_tenant) | first
+          }}
       no_log: true
 
     - name: Report Fulfillment read failure

@@ -304,10 +304,9 @@ spec:
                 && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)
             - message: user data Secret references are mutually exclusive
               rule: '!(has(self.userDataSecretRef) && has(self.userDataFulfillmentSecretRef))'
-            - message: userDataFulfillmentSecretRef is immutable
-              rule: has(self.userDataFulfillmentSecretRef) == has(oldSelf.userDataFulfillmentSecretRef)
-                && (!has(self.userDataFulfillmentSecretRef) || self.userDataFulfillmentSecretRef
-                == oldSelf.userDataFulfillmentSecretRef)
+            - message: userDataFulfillmentSecretRef is immutable once set
+              rule: '!has(oldSelf.userDataFulfillmentSecretRef) || (has(self.userDataFulfillmentSecretRef)
+                && self.userDataFulfillmentSecretRef == oldSelf.userDataFulfillmentSecretRef)'
           status:
             description: status defines the observed state of ComputeInstance
             properties:

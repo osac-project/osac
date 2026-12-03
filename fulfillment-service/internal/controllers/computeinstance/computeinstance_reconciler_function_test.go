@@ -2526,8 +2526,18 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(ownerRefs[0].Kind).To(Equal("ComputeInstance"))
 	})
 
-	It("projects the canonical reference without retrieving or staging its payload", func() {
+	It("migrates the projected inline reference to Fulfillment without retrieving or staging its payload", func() {
+		const hubID = "user-data-hub"
 		ctrl := gomock.NewController(GinkgoT())
+		owner.Labels = map[string]string{labels.ComputeInstanceUuid: ciID}
+		owner.Spec.UserDataSecretRef = &corev1.LocalObjectReference{Name: ciID + userDataSecretSuffix}
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner).Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil).Times(2)
 		instanceTypes := NewMockInstanceTypesClient(ctrl)
 		instanceTypes.EXPECT().Get(gomock.Any(), gomock.Any()).
 			Return(privatev1.InstanceTypesGetResponse_builder{
@@ -2536,22 +2546,32 @@ var _ = Describe("ensureUserDataSecret", func() {
 				}.Build(),
 			}.Build(), nil).Times(2)
 		t := &task{
-			r: &function{logger: logger, instanceTypesClient: instanceTypes, secretsClient: NewMockSecretsClient(ctrl)},
-			computeInstance: privatev1.ComputeInstance_builder{Id: ciID, Spec: privatev1.ComputeInstanceSpec_builder{
-				InstanceType: &privatev1.InstanceTypeReference{Name: "standard-2-4"},
-				UserDataSource: privatev1.UserDataSource_builder{
-					Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build(),
+			r: &function{logger: logger, hubCache: hubCache, instanceTypesClient: instanceTypes, secretsClient: NewMockSecretsClient(ctrl)},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Id: ciID,
+				Metadata: privatev1.Metadata_builder{
+					Tenant:     "tenant-a",
+					Finalizers: []string{finalizers.Controller},
 				}.Build(),
-			}.Build()}.Build(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: "osac.templates.ocp_virt_vm"}.Build(),
+					InstanceType: &privatev1.InstanceTypeReference{Name: "standard-2-4"},
+					UserDataSource: privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build(),
+					}.Build(),
+				}.Build(),
+				Status: privatev1.ComputeInstanceStatus_builder{Hub: hubID}.Build(),
+			}.Build(),
 		}
 		for range 2 {
-			spec, err := t.buildSpec(ctx)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "source-secret-id"}))
-			Expect(spec.UserDataSecretRef).To(BeNil())
-			// The nil hub client also catches an attempted read or write.
-			Expect(t.ensureUserDataSecret(ctx, owner)).To(Succeed())
+			Expect(t.update(ctx)).To(Succeed())
+			stored := &osacv1alpha1.ComputeInstance{}
+			Expect(hubClient.Get(ctx, clnt.ObjectKeyFromObject(owner), stored)).To(Succeed())
+			Expect(stored.Spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "source-secret-id"}))
+			Expect(stored.Spec.UserDataSecretRef).To(BeNil())
 		}
+		stagedSecret := clnt.ObjectKey{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix}
+		Expect(apierrors.IsNotFound(hubClient.Get(ctx, stagedSecret, &corev1.Secret{}))).To(BeTrue())
 	})
 
 	It("should preserve user data when Secret already exists", func() {

@@ -1,5 +1,6 @@
 ---
 - name: Fail if userdata key is missing or empty
+  when: not vm_reuse_user_data_secret
   ansible.builtin.assert:
     that:
       - vm_user_data.userdata | default('', true) | length > 0
@@ -13,14 +14,14 @@
       apiVersion: v1
       kind: Secret
       metadata:
-        name: "{{ compute_instance_name }}-sysprep"
+        name: "{{ vm_user_data_workload_secret_name }}"
         namespace: "{{ compute_instance_target_namespace }}"
         labels: "{{ default_vm_labels }}"
-        annotations:
-          osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
+        annotations: "{{ vm_user_data_workload_annotations }}"
       type: Opaque
       data:
         Unattend.xml: "{{ vm_user_data.userdata }}"
+  when: not vm_reuse_user_data_secret
   no_log: true
 
 - name: Add sysprep disk to template spec
@@ -38,4 +39,4 @@
         - name: sysprep-disk
           sysprep:
             secret:
-              name: "{{ compute_instance_name }}-sysprep"
+              name: "{{ vm_user_data_workload_secret_name }}"

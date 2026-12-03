@@ -20,13 +20,14 @@
     api_ref: >-
       {{
         {'userDataFulfillmentSecretRef': {'id': '' if scenario == 'empty-id' else 'canonical-fixture-id'}}
-        if scenario in ['direct', 'ambiguous', 'empty-id'] else {}
+        if scenario in ['direct', 'migrate-inline', 'source-deleted', 'wrong-tenant',
+                        'missing-secret-tenant', 'missing-instance-tenant', 'ambiguous', 'empty-id'] else {}
       }}
     compute_instance:
       metadata:
         namespace: "{{ source_namespace }}"
-        annotations:
-          osac.openshift.io/tenant: integration-tenant
+        uid: "user-data-test-instance"
+        annotations: "{{ {} if scenario == 'missing-instance-tenant' else {'osac.openshift.io/tenant': 'integration-tenant'} }}"
       spec: >-
         {{
           {'vcpus': 2, 'memoryGiB': 4, 'bootDisk': {'sizeGiB': 20}, 'image': {'sourceRef': 'example.invalid/fixture'}}
@@ -63,6 +64,20 @@
                 namespace: "{{ source_namespace }}"
               data:
                 userdata: "{{ source_userdata | b64encode }}"
+          no_log: true
+
+        - name: Seed the workload Secret with the previous inline data
+          when: scenario == 'migrate-inline'
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: "{{ destination_name }}"
+                namespace: "{{ compute_instance_target_namespace }}"
+              data:
+                userdata: "{{ 'old inline user data' | b64encode }}"
           no_log: true
 
         - name: Create the workload Secret using the VM role
@@ -102,6 +117,7 @@
               - vm_template_spec.volumes | default([]) | length == 0
       always:
         - name: Delete the test workload Secret
+          when: not (keep_workload_secret | default(false))
           kubernetes.core.k8s:
             state: absent
             api_version: v1

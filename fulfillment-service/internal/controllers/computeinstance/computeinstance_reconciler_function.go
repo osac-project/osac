@@ -356,11 +356,6 @@ func (t *task) update(ctx context.Context) error {
 				slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
 		}
 		spec.NetworkAttachments = object.Spec.NetworkAttachments
-		// Preserve the local reference on existing CRs projected before direct reads.
-		if spec.UserDataFulfillmentSecretRef != nil && object.Spec.UserDataSecretRef != nil {
-			spec.UserDataFulfillmentSecretRef = nil
-			spec.UserDataSecretRef = object.Spec.UserDataSecretRef
-		}
 		update := object.DeepCopy()
 		update.Spec = spec
 		// Keep the instance-type-name label in sync with the spec being patched so it

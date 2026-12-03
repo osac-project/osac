@@ -47,7 +47,10 @@ class AuthAndSecretAPI(BaseHTTPRequestHandler):
             self.headers.get("Authorization", "").encode("latin-1"),
             f"Bearer {ACCESS_TOKEN}".encode("ascii"),
         ):
-            self.reply(200, {"data": {"userdata": self.server.payload}})
+            if self.server.source_deleted:
+                self.reply(404, {"error": "not found"})
+            else:
+                self.reply(200, {"metadata": self.server.secret_metadata, "data": {"userdata": self.server.payload}})
         else:
             self.reply(404, {"error": "unknown test request"})
 
@@ -80,12 +83,17 @@ def exercise(server, directory):
         ("windows", "inline", SYSPREP),
         ("linux", "direct", CLOUD_CONFIG),
         ("windows", "direct", SYSPREP),
+        ("linux", "migrate-inline", CLOUD_CONFIG),
+        ("linux", "source-deleted", CLOUD_CONFIG),
+        ("linux", "wrong-tenant", CLOUD_CONFIG),
+        ("linux", "missing-secret-tenant", CLOUD_CONFIG),
+        ("linux", "missing-instance-tenant", CLOUD_CONFIG),
         ("linux", "ambiguous", CLOUD_CONFIG),
         ("linux", "empty-id", CLOUD_CONFIG),
         ("linux", "empty-name", CLOUD_CONFIG),
     ]
-    for guest, scenario, payload in scenarios:
-        server.payload = base64.b64encode(payload.encode()).decode()
+    def run_playbook(guest, scenario, payload, *, rerun=False):
+        server.source_deleted = rerun or scenario == "source-deleted"
         server.calls.clear()
         result = subprocess.run(
             [
@@ -93,7 +101,12 @@ def exercise(server, directory):
                 "-v",
                 str(PLAYBOOK),
                 "-e",
-                json.dumps({"scenario": scenario, "guest_os_family": guest, "ansible_python_interpreter": sys.executable}),
+                json.dumps({
+                    "scenario": scenario,
+                    "guest_os_family": guest,
+                    "ansible_python_interpreter": sys.executable,
+                    "keep_workload_secret": scenario == "direct" and not rerun,
+                }),
             ],
             env={**env, "OSAC_TEST_USERDATA": payload},
             stdout=subprocess.PIPE,
@@ -104,12 +117,32 @@ def exercise(server, directory):
         forbidden = (CLIENT_SECRET, ACCESS_TOKEN, USERDATA, server.payload)
         if any(value in result.stdout for value in forbidden):
             raise AssertionError(f"{guest} {scenario} exposed sensitive test data in Ansible output")
-        if scenario in {"none", "inline", "direct"}:
+        if scenario in {"none", "inline", "direct", "migrate-inline"}:
             assert result.returncode == 0, result.stdout
         else:
-            assert result.returncode != 0 and "a single Secret reference" in result.stdout, result.stdout
-        assert server.calls == ([DISCOVERY, TOKEN, SECRET] if scenario == "direct" else []), server.calls
-        print(f"Verified {guest} {scenario}")
+            expected_error = {
+                "wrong-tenant": "The Fulfillment Secret does not belong to the expected tenant.",
+                "missing-secret-tenant": "The Fulfillment Secret does not belong to the expected tenant.",
+                "missing-instance-tenant": "An expected tenant is required for this Fulfillment Secret read.",
+                "source-deleted": "The Fulfillment Secret is unavailable.",
+            }.get(scenario, "a single Secret reference")
+            assert result.returncode != 0 and expected_error in result.stdout, result.stdout
+        reads_secret = not rerun and scenario in {
+            "direct", "migrate-inline", "source-deleted", "wrong-tenant", "missing-secret-tenant",
+        }
+        assert server.calls == ([DISCOVERY, TOKEN, SECRET] if reads_secret else []), server.calls
+        print(f"Verified {guest} {scenario}{' after source deletion' if rerun else ''}")
+
+    for guest, scenario, payload in scenarios:
+        server.payload = base64.b64encode(payload.encode()).decode()
+        server.secret_metadata = {"tenant": "integration-tenant"}
+        if scenario == "wrong-tenant":
+            server.secret_metadata = {"tenant": "other-tenant"}
+        elif scenario == "missing-secret-tenant":
+            server.secret_metadata = {}
+        run_playbook(guest, scenario, payload)
+        if scenario == "direct":
+            run_playbook(guest, scenario, payload, rerun=True)
 
 
 def main():

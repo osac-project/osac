@@ -34,6 +34,7 @@ import (
 	"github.com/osac-project/osac-metering/internal/rules"
 	"github.com/osac-project/osac-metering/internal/testenv"
 	"github.com/osac-project/osac-metering/internal/topics"
+	"github.com/osac-project/osac-metering/internal/usage"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -155,6 +156,54 @@ func indentBlock(text, prefix string) string {
 		out = append(out, prefix+line)
 	}
 	return strings.Join(out, "\n")
+}
+
+// A compute-only revision approved before VMs had owners read the VM's own
+// confirmation state. Reloading the same bytes must neither reject nor reprice it.
+func TestApproveRecordedComputeOnlyRevision(t *testing.T) {
+	ctx := t.Context()
+	store := testenv.Database(t)
+	dir := t.TempDir()
+	source := rules.NewDirectorySource(dir)
+	start := time.Unix(0, 0).UTC()
+	const meters = `- resource: ComputeInstance
+  meter: compute
+  unit: second
+  billable_when:
+    states: [STARTING, RUNNING]
+    turns_billable_once: [RUNNING]`
+	writeRevisionManifest(t, dir, "0001", start.Format(time.RFC3339), meters)
+	owners, err := usage.RegistryOwners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := approveRules(ctx, source, store, "test", owners); !errors.Is(err, errRulesDisagree) {
+		t.Fatalf("unrecorded revision with an undefined Cluster gate: got %v, want rejection", err)
+	}
+	row := database.RuleRevisionRow{Revision: "0001", EffectiveAt: start, MetersYAML: meters}
+	if err := store.RecordRuleRevision(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	_, calc, err := approveRules(ctx, source, store, "test", owners)
+	if err != nil {
+		t.Fatalf("reopening the exact previously recorded revision: %v", err)
+	}
+	root := &usage.Root{Type: "Cluster", ID: "c"} // No READY state.
+	facts := []database.Fact{{Field: "created", Since: start}, {Field: "status.state", Value: "STARTING", Since: start}}
+	end := start.Add(time.Minute)
+	pieces, err := calc.Expected("t", "ComputeInstance", "vm", facts, root, end)
+	if err != nil || len(pieces) != 0 {
+		t.Fatalf("unconfirmed VM: got %v, %v; want no charge", pieces, err)
+	}
+	facts = append(facts, database.Fact{Field: "status.state", Value: "RUNNING", Since: end.Add(-time.Second)})
+	pieces, err = calc.Expected("t", "ComputeInstance", "vm", facts, root, end)
+	if err != nil || len(pieces) != 1 || !pieces[0].StartTime.Equal(start) || !pieces[0].EndTime.Equal(end) {
+		t.Fatalf("confirmed VM: got %v, %v; want the full minute under its original gate", pieces, err)
+	}
+	writeRevisionManifest(t, dir, "0001", start.Format(time.RFC3339), meters+"\n# changed")
+	if _, _, err := approveRules(ctx, source, store, "test", owners); !errors.Is(err, errRulesDisagree) {
+		t.Fatalf("changed bytes in a retained revision: got %v, want rejection", err)
+	}
 }
 
 // TestNewStartsAfterRestoreBeforeFutureRevisionWasLoaded runs the restore scenario

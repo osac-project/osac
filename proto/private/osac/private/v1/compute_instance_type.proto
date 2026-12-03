@@ -20,6 +20,7 @@ import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
 import "osac/private/v1/compute_instance_catalog_item_type.proto";
 import "osac/private/v1/compute_instance_common_type.proto";
 import "osac/private/v1/compute_instance_template_type.proto";
@@ -331,6 +332,21 @@ message ComputeInstanceStatus {
   // Without a running VMI, only MACs configured in the VM template are reported.
   // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
+
+  // The cluster this worker belongs to. Absent for standalone compute instances.
+  ClusterLocalReference cluster = 15 [
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET, owner_resource: "Cluster"},
+    (osac.private.v1.quota) = {created_for: {parent: "Cluster"}}
+  ];
+
+  // Key of the worker's node set in the cluster spec. Absent for standalone instances.
+  optional string node_set = 16 [
+    (buf.validate.field).string = {
+      max_len: 63,
+      pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
+  ];
 }
 
 // Addresses for one guest-facing VM interface.

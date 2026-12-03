@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -27,17 +28,19 @@ import (
 
 // GrantStore reads authorization grants using the transaction in the context. These internal
 // queries use an explicit verified tenant, independent of API object/project visibility.
-type GrantStore struct{}
+type GrantStore struct {
+	RequireLinkedUsers bool
+}
 
 var _ authz.Store = GrantStore{}
 
 // Base query for users or service accounts
 const grantColumns = `
- select b.id, r.id, r.name, r.tenant, r.data
+ select b.id, b.tenant, r.id, r.name, r.tenant, r.data, b.name
  from role_bindings b
  join roles r on r.id = b.data->'spec'->'role'->>'id'
-  and r.tenant in ($1, 'shared') and r.deletion_timestamp = 'epoch'
- where b.tenant = $1 and b.deletion_timestamp = 'epoch'
+  and r.tenant in (b.tenant, 'shared') and r.deletion_timestamp = 'epoch'
+ where b.tenant = any($1::text[]) and b.deletion_timestamp = 'epoch'
 `
 
 // Match canonical User IDs through the subject GIN index. The live User lookup preserves
@@ -48,12 +51,17 @@ const userGrantsQuery = grantColumns + `
   from users u
   join role_bindings candidate
    on candidate.data->'spec'->'users' @> jsonb_build_array(jsonb_build_object('id', u.id))
-  where u.id <> '' and u.tenant = $1 and u.data->'spec'->>'username' = $2
+  where u.id <> '' and u.tenant = any($1::text[]) and u.data->'spec'->>'username' = $2
    and u.deletion_timestamp = 'epoch'
-   and candidate.tenant = $1 and candidate.deletion_timestamp = 'epoch'
- )
- order by b.id
+   and candidate.tenant = u.tenant and candidate.deletion_timestamp = 'epoch'
 `
+
+const enabledUserGrant = `
+ and $3::text <> '' and u.data #>> '{status,keycloak_user_id}' = $3
+ and u.data #> '{spec,enabled}' = 'true'::jsonb
+ and exists (select 1 from tenants t where t.id = u.tenant and t.deletion_timestamp = 'epoch')
+`
+const finishUserGrant = ") order by b.id"
 
 const serviceAccountGrantsQuery = grantColumns + `
  and b.data->'spec'->'service_accounts' @> jsonb_build_array(jsonb_build_object('id', $2::text))
@@ -61,16 +69,19 @@ const serviceAccountGrantsQuery = grantColumns + `
 `
 
 // ListUserGrants streams grants matching live User IDs in tenant with the supplied username.
-func (s GrantStore) ListUserGrants(ctx context.Context, tenant, username string) iter.Seq2[authz.BindingGrant, error] {
-	return s.listGrants(ctx, userGrantsQuery, tenant, username)
+func (s GrantStore) ListUserGrants(ctx context.Context, tenants []string, username, identityID string) iter.Seq2[authz.BindingGrant, error] {
+	if s.RequireLinkedUsers {
+		return s.listGrants(ctx, userGrantsQuery+enabledUserGrant+finishUserGrant, tenants, username, identityID)
+	}
+	return s.listGrants(ctx, userGrantsQuery+finishUserGrant, tenants, username)
 }
 
 // ListServiceAccountGrants streams grants matching the authenticated service-account ID in tenant.
 func (s GrantStore) ListServiceAccountGrants(ctx context.Context, tenant, accountID string) iter.Seq2[authz.BindingGrant, error] {
-	return s.listGrants(ctx, serviceAccountGrantsQuery, tenant, accountID)
+	return s.listGrants(ctx, serviceAccountGrantsQuery, []string{tenant}, accountID)
 }
 
-func (s GrantStore) listGrants(ctx context.Context, query, tenant, subject string) iter.Seq2[authz.BindingGrant, error] {
+func (s GrantStore) listGrants(ctx context.Context, query string, args ...any) iter.Seq2[authz.BindingGrant, error] {
 	return func(yield func(authz.BindingGrant, error) bool) {
 		tx, err := database.TxFromContext(ctx)
 		if err != nil {
@@ -78,7 +89,7 @@ func (s GrantStore) listGrants(ctx context.Context, query, tenant, subject strin
 			return
 		}
 		defer tx.ReportError(&err)
-		rows, err := tx.Query(ctx, query, tenant, subject)
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			yield(authz.BindingGrant{}, err)
 			return
@@ -87,8 +98,9 @@ func (s GrantStore) listGrants(ctx context.Context, query, tenant, subject strin
 		for rows.Next() {
 			var grant authz.BindingGrant
 			var data []byte
-			err = rows.Scan(&grant.BindingID, &grant.RoleID,
-				&grant.RoleName, &grant.RoleTenant, &data)
+			var bindingName string
+			err = rows.Scan(&grant.BindingID, &grant.BindingTenant, &grant.RoleID,
+				&grant.RoleName, &grant.RoleTenant, &data, &bindingName)
 			if err != nil {
 				yield(authz.BindingGrant{}, err)
 				return
@@ -101,6 +113,7 @@ func (s GrantStore) listGrants(ctx context.Context, query, tenant, subject strin
 				return
 			}
 			grant.Rules = role.GetSpec().GetPermissions()
+			grant.DefaultBinding = strings.HasPrefix(bindingName, authz.DefaultBindingPrefix)
 			if !yield(grant, nil) {
 				return
 			}

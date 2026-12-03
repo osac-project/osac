@@ -43,10 +43,10 @@ func (r *grantRows) Scan(dest ...any) error {
 	if r.scanErr != nil {
 		return r.scanErr
 	}
-	for _, field := range dest[:4] {
+	for _, field := range dest[:5] {
 		*field.(*string) = "test"
 	}
-	*dest[4].(*[]byte) = []byte(r.data)
+	*dest[5].(*[]byte) = []byte(r.data)
 	return nil
 }
 
@@ -70,7 +70,7 @@ var _ = Describe("GrantStore streaming errors", func() {
 		case "rows":
 			rows.rowErr = errors.New("stream failed")
 		}
-		tx.EXPECT().Query(ctx, serviceAccountGrantsQuery, "tenant", "account").Return(rows, nil)
+		tx.EXPECT().Query(ctx, serviceAccountGrantsQuery, []string{"tenant"}, "account").Return(rows, nil)
 		tx.EXPECT().ReportError(gomock.Any())
 		var gotErr error
 		for _, err := range (GrantStore{}).ListServiceAccountGrants(ctx, "tenant", "account") {
@@ -90,10 +90,10 @@ var _ = Describe("GrantStore streaming errors", func() {
 
 	It("returns query errors once without yielding grants", func() {
 		failure := errors.New("query failed")
-		tx.EXPECT().Query(ctx, userGrantsQuery, "tenant", "alice").Return(nil, failure)
+		tx.EXPECT().Query(ctx, userGrantsQuery+finishUserGrant, []string{"tenant"}, "alice").Return(nil, failure)
 		tx.EXPECT().ReportError(gomock.Any())
 		calls := 0
-		for grant, err := range (GrantStore{}).ListUserGrants(ctx, "tenant", "alice") {
+		for grant, err := range (GrantStore{}).ListUserGrants(ctx, []string{"tenant"}, "alice", "") {
 			calls++
 			Expect(err).To(MatchError(failure))
 			Expect(grant).To(BeZero())
@@ -103,7 +103,7 @@ var _ = Describe("GrantStore streaming errors", func() {
 
 	It("returns a missing transaction error once", func() {
 		calls := 0
-		for _, err := range (GrantStore{}).ListUserGrants(context.Background(), "tenant", "alice") {
+		for _, err := range (GrantStore{}).ListUserGrants(context.Background(), []string{"tenant"}, "alice", "") {
 			calls++
 			Expect(err).To(HaveOccurred())
 		}

@@ -666,7 +666,7 @@ var _ = Describe("RoleBinding grant resolution with PostgreSQL", func() {
 			createBinding(bindingSeed{name: "foreign-held-binding", tenant: auth.SharedTenant})
 
 			var grants []authz.BindingGrant
-			for grant, err := range store.ListUserGrants(ctx, testTenant, "held-alice") {
+			for grant, err := range store.ListUserGrants(ctx, []string{testTenant}, "held-alice", "") {
 				Expect(err).ToNot(HaveOccurred())
 				grants = append(grants, grant)
 			}

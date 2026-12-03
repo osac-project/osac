@@ -65,6 +65,9 @@ func TestRegoGrantsWithHumanRolePermissionsEnabled(t *testing.T) {
 	emergency := AuthContext{AuthMethod: "serviceaccount", Username: emergencyAccounts[0].(string)}
 	uiBackend := AuthContext{AuthMethod: "jwt", Username: "service-account-osac-ui-backend", AuthorizedParty: "osac-ui-backend"}
 	human := AuthContext{AuthMethod: "jwt", Username: "human"}
+	admin := AuthContext{
+		AuthMethod: "jwt", Username: "admin", RealmAccess: map[string]any{"roles": []any{CloudProviderAdminRole}},
+	}
 
 	for _, test := range []struct {
 		name    string
@@ -83,6 +86,8 @@ func TestRegoGrantsWithHumanRolePermissionsEnabled(t *testing.T) {
 		{"emergency account reaches private Roles", emergency, privatev1.Roles_List_FullMethodName, true},
 		{"UI backend uses its existing client grant", uiBackend, publicv1.Roles_List_FullMethodName, true},
 		{"human can use reflection through Rego", human, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo", true},
+		{"platform admin reaches private Capabilities through Rego", admin, privatev1.Capabilities_Get_FullMethodName, true},
+		{"regular user cannot reach private Capabilities", human, privatev1.Capabilities_Get_FullMethodName, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			decision, err := evaluator.Evaluate(t.Context(), &test.caller, test.method)

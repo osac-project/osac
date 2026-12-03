@@ -50,7 +50,8 @@ type HumanRoleLoader func(ctx context.Context, ids []string) (map[string][]*priv
 func isRoleAuthorizedMethod(method string) bool {
 	service, _, _ := strings.Cut(strings.TrimPrefix(method, "/"), "/")
 	switch service {
-	case "osac.public.v1.Capabilities", "osac.public.v1.JsonWebKeySet":
+	// The permission catalog excludes both Capabilities services.
+	case "osac.public.v1.Capabilities", "osac.private.v1.Capabilities", "osac.public.v1.JsonWebKeySet":
 		return false
 	}
 	return strings.HasPrefix(service, "osac.public.v1.") || strings.HasPrefix(service, "osac.private.v1.")

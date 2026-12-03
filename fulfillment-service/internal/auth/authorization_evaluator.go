@@ -53,8 +53,9 @@ type AuthzDecision struct {
 	SubjectTenant         string   // The home tenant extracted from OPA policy output (subject_tenant)
 	SubjectTenants        []string // The tenants extracted from OPA policy output (subject_tenant_result)
 	ManagedServiceAccount bool
-	// TenantGrants holds the caller's permission delegation grants for a scoped Role
-	// or RoleBinding mutation. Platform and Rego-authorized mutations leave it nil.
+	// TenantGrants is the named-role evaluator's snapshot of grants by binding tenant.
+	// Named-role evaluations use a non-nil map and set SubjectTenants to the tenants
+	// authorized for this RPC. The legacy Rego evaluator leaves TenantGrants nil.
 	TenantGrants map[string]*authz.Grants
 }
 
@@ -157,7 +158,7 @@ type AuthorizationEvaluator interface {
 }
 
 // OPAAuthorizationEvaluator resolves identities and Rego grants, and can load
-// the current permission rules of built-in human Roles.
+// the current permission rules of built-in Roles.
 type OPAAuthorizationEvaluator struct {
 	query                  rego.PreparedEvalQuery
 	serviceAccountResolver ManagedServiceAccountResolver

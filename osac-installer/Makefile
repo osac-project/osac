@@ -1851,6 +1851,9 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			printf 'Unexpected fulfillment reference or rg error (rc=%s) in node-daemonset render\n' "$$rc" >&2; \
 			exit 1; \
 		fi; \
+		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
+			--show-only templates/controller-deployment.yaml > "$$controller_render"; \
+		python3 -c 'import sys,yaml; docs=[d for d in yaml.safe_load_all(open(sys.argv[1])) if d]; dep=next(d for d in docs if d.get("kind")=="Deployment"); container=next(c for c in dep["spec"]["template"]["spec"]["containers"] if c.get("name")=="osac-csi-driver"); assert container.get("securityContext",{}).get("runAsNonRoot") is True, "CSI controller must enforce its image non-root user"' "$$controller_render"; \
 		helm template osac-infra $(INFRA_CHART) \
 			--values values/caas-ci/infra.yaml > "$$infra_render"; \
 		! rg -q 'osac-infra-create-csi-creds|osac-csi-driver-credentials' "$$infra_render"; \

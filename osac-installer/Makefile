@@ -1417,8 +1417,8 @@ ifneq ($(filter bmf-netbox,$(BMF_TEST_PHASES)),)
 		EXTRA_HELM_ARGS="--set bmf.netbox.bmhNamespace=$(NS) \
 			--set bmf.netbox.url=http://bmf-netbox-fixture.$(NS).svc.cluster.local:8080 \
 			--set bmf.secretAPI.url=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443 \
-			--set service.auth.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8444/realms/osac \
-			--set bmf.secretAPI.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8444/realms/osac \
+			--set service.auth.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443/realms/osac \
+			--set bmf.secretAPI.issuerUrl=https://bmf-secret-api-fixture.$(NS).svc.cluster.local:8443/realms/osac \
 			$(METERING_IT_IMAGE_ARGS)"
 	cd ../bare-metal-fulfillment-operator && BMF_NETBOX_IT_NAMESPACE="$(NS)" ginkgo run $(call junit-report,bmf-netbox) --timeout 30m -v --label-filter bmf-netbox test/integration
 endif

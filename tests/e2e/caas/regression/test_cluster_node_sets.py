@@ -15,9 +15,10 @@ from tests.e2e.caas.sanity.test_cluster_create import (
     RHCOS_IMAGE,
     TEST_RELEASE_IMAGE,
     _assert_cluster_deleted,
+    _capture_worker_failure,
     assert_cluster_with_two_node_sets_available,
 )
-from tests.e2e.core.failure_report import capture_failure, capture_snapshot
+from tests.e2e.core.failure_report import capture_snapshot
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import unique_name
@@ -102,7 +103,7 @@ def test_cluster_create_with_two_node_sets(
         cli.delete_cluster(uuid=uuid)
         _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
     except (Exception, pytest.fail.Exception) as exc:
-        capture_failure(request.config, exc, request.node.nodeid)
+        _capture_worker_failure(request, exc, k8s_hub_client, private_grpc)
         raise
     finally:
         with contextlib.suppress(subprocess.SubprocessError):

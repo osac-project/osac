@@ -4,6 +4,7 @@ import contextlib
 import itertools
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -23,7 +24,9 @@ from tests.e2e.caas.add_on_operators import (
     _restore_operator_publication,
 )
 from tests.e2e.caas.deletion_diagnostics import snapshot_cluster_deletion
+from tests.e2e.core import failure_snapshot
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
+from tests.e2e.core.failures import Kind, tagged
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import (
@@ -49,7 +52,8 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import env, poll_until, run
+from tests.e2e.core.runner import StuckState, env, poll_until, run
+from tests.e2e.core.sanitize import sanitize_text
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
@@ -64,6 +68,7 @@ _WORKER_METRICS = ("osac_caas_worker_desired", "osac_caas_worker_ready", "osac_c
 _WORKER_LEVEL_METRICS = _WORKER_METRICS[:2]
 _WORKER_FAILURE_METRIC = _WORKER_METRICS[2]
 _WORKER_METRIC_LABELS = {"tenant", "worker_type", "instance_type"}
+_AGENT_COUNT = re.compile(r"<list of ([0-9]+)>")
 logger = logging.getLogger(__name__)
 
 
@@ -180,8 +185,49 @@ class _AvailableCluster(_ClusterResources):
 
 def _assert_worker_agents_and_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected: int) -> None:
     """Report registration and installation as separate, named bring-up phases."""
-    wait_for_worker_agents(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+    scope = sanitize_text(
+        f"order={co_name} namespace={namespace} selector=infraenvs.agent-install.openshift.io={co_name}-infraenv"
+    )
+    logger.info("CaaS worker Agent registration start %s expected=%d", scope, expected)
+    try:
+        wait_for_worker_agents(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+    except StuckState as exc:
+        with contextlib.suppress(Exception):
+            # poll_until clears its last value on a failed read and summarizes a successful list by count.
+            count = _AGENT_COUNT.fullmatch(exc.last_value)
+            observed = count[1] if count else "unknown"
+            logger.warning(
+                "CaaS worker Agent registration timeout %s expected=%d observed=%s read=%s",
+                scope,
+                expected,
+                observed,
+                "ok" if count else "failed",
+            )
+            if observed == "0":
+                tagged(exc, Kind.STUCK_STATE, {"order": co_name, "allocation_wait": "worker-agent-registration"})
+        raise
     wait_for_worker_installation(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+
+
+def _capture_worker_failure(
+    request: pytest.FixtureRequest, exc: BaseException, k8s: K8sClient, private_grpc: GRPCClient
+) -> None:
+    ids = getattr(exc, "ids", {})
+    if isinstance(exc, StuckState) and ids.get("allocation_wait") in {"child-bmi", "worker-agent-registration"}:
+        # Register only for this failure, after the ordinary snapshot sources.
+        with contextlib.suppress(Exception):
+            failure_snapshot.SOURCES.register(
+                "caas-host-allocation",
+                failure_snapshot.caas_host_allocation_source(k8s, private_grpc, ids),
+                kinds=(Kind.STUCK_STATE,),
+            )
+        try:
+            capture_failure(request.config, exc, request.node.nodeid)
+        finally:
+            with contextlib.suppress(Exception):
+                failure_snapshot.SOURCES.unregister("caas-host-allocation")
+    else:
+        capture_failure(request.config, exc, request.node.nodeid)
 
 
 def _assert_operator_worker_metrics(*, k8s: K8sClient, co_name: str) -> None:
@@ -370,6 +416,44 @@ def _wait_for_cluster_infra_env_name(*, k8s: K8sClient, co_name: str) -> str:
     )
 
 
+def _wait_for_child_bmis(
+    *, grpc: GRPCClient, co_name: str, namespace: str, tenant: str, expected: int | None = None
+) -> dict[str, dict[str, Any]]:
+    scope = sanitize_text(f"order={co_name} namespace={namespace} selector=osac.openshift.io/cluster-order={co_name}")
+    threshold = expected if expected is not None else "at least 1"
+    logger.info("CaaS child BMI wait start %s expected=%s", scope, threshold)
+    observed: int | None = None
+
+    def read() -> dict[str, dict[str, Any]]:
+        nonlocal observed
+        workers = _list_owned_worker_bmis(grpc=grpc, co_name=co_name, tenant=tenant)
+        observed = len(workers)
+        return workers
+
+    try:
+        return poll_until(
+            fn=read,
+            until=(lambda workers: len(workers) == expected) if expected is not None else bool,
+            retries=60,
+            delay=5,
+            description=f"{co_name} tenant-visible child BareMetalInstances",
+            resource_kind=WaitResourceKind.CLUSTER_ORDER,
+            resource_id=co_name,
+        )
+    except StuckState as exc:
+        with contextlib.suppress(Exception):
+            logger.warning("CaaS child BMI wait timeout %s expected=%s observed=%s read=ok", scope, threshold, observed)
+            if observed == 0 or (observed is not None and expected is not None and observed < expected):
+                tagged(
+                    exc, Kind.STUCK_STATE, {"order": co_name, "allocation_wait": "child-bmi", "observed": str(observed)}
+                )
+        raise
+    except (subprocess.SubprocessError, ValueError):
+        with contextlib.suppress(Exception):
+            logger.warning("CaaS child BMI wait read failed %s expected=%s last_success=%s", scope, threshold, observed)
+        raise
+
+
 def _assert_worker_provisioning(
     *, grpc: GRPCClient, k8s: K8sClient, uuid: str, co_name: str
 ) -> tuple[str, dict[str, dict[str, Any]]]:
@@ -378,16 +462,7 @@ def _assert_worker_provisioning(
     wait_for_cluster_progressing(k8s=k8s, name=co_name)
     cluster_tenant = grpc.get_cluster(cluster_id=uuid)["object"]["metadata"]["tenant"]
     logger.info("CaaS phase: BareMetalInstances binding")
-    logger.info("CaaS: waiting for tenant-visible child BareMetalInstance")
-    candidate_bmis = poll_until(
-        fn=lambda: _list_owned_worker_bmis(grpc=grpc, co_name=co_name, tenant=cluster_tenant),
-        until=bool,
-        retries=60,
-        delay=5,
-        description=f"{co_name} tenant-visible child BareMetalInstances",
-        resource_kind=WaitResourceKind.CLUSTER_ORDER,
-        resource_id=co_name,
-    )
+    candidate_bmis = _wait_for_child_bmis(grpc=grpc, co_name=co_name, namespace=k8s.namespace, tenant=cluster_tenant)
     logger.info("CaaS: child BareMetalInstance found")
 
     co = k8s.get_json(resource="clusterorder", name=co_name)
@@ -873,7 +948,7 @@ def test_cluster_create(
             resource_id=cluster.co_name,
         )
     except (Exception, pytest.fail.Exception) as exc:
-        capture_failure(request.config, exc, request.node.nodeid)
+        _capture_worker_failure(request, exc, k8s_hub_client, private_grpc)
         raise
     finally:
         if uuid:
@@ -1013,14 +1088,8 @@ def _assert_owned_workers_for_node_sets(
     instance_types: set[str],
     cluster: dict[str, Any],
 ) -> set[str]:
-    candidate_bmis = poll_until(
-        fn=lambda: _list_owned_worker_bmis(grpc=grpc, co_name=co_name, tenant=tenant),
-        until=lambda workers: len(workers) == sum(expected_replicas.values()),
-        retries=60,
-        delay=5,
-        description=f"{co_name} tenant-visible child BareMetalInstances",
-        resource_kind=WaitResourceKind.CLUSTER_ORDER,
-        resource_id=co_name,
+    candidate_bmis = _wait_for_child_bmis(
+        grpc=grpc, co_name=co_name, namespace=k8s.namespace, tenant=tenant, expected=sum(expected_replicas.values())
     )
     ssh_key_id = cluster.get("spec", {}).get("sshKey", {}).get("id", "")
     return _assert_worker_bmi_resources(

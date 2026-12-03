@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -498,6 +498,270 @@ def _hosted_references(orders: dict[str, Any]) -> list[tuple[str, str]]:
             and ref.get("hostedClusterName")
         }
     )
+
+
+_HOST_TYPE_LABEL = "osac.openshift.io/host-type"
+_BMI_ID_LABEL = "osac.openshift.io/baremetalinstance-uuid"
+_CLEANUP_JOB_LABEL = "ansible-awx-job-id"
+_LABEL_VALUE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?")
+_OCI_IMAGE = re.compile(
+    r"(?:[A-Za-z0-9.-]+(?::[0-9]+)?/)?(?:[a-z0-9][a-z0-9_.-]*/)*[a-z0-9][a-z0-9_.-]*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-fA-F0-9]{64})?"
+)
+
+
+def _allocation_token(value: object) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value) else None
+
+
+def _allocation_condition(status: dict[str, Any], condition_type: str) -> dict[str, Any] | None:
+    for condition in status.get("conditions") or []:
+        if condition.get("type") == condition_type:
+            return {key: _allocation_token(condition.get(key)) for key in ("status", "reason")}
+    return None
+
+
+def _allocation_read_error(exc: Exception) -> str:
+    if (
+        isinstance(exc, CommandFailed)
+        and isinstance(exc.stderr, str)
+        and re.search(
+            r"(?m)^(?:Error from server \((?:Forbidden|Unauthorized)\)|"
+            r"\s*Code: (?:PermissionDenied|Unauthenticated)\s*$)",
+            exc.stderr,
+        )
+    ):
+        return "not_accessible"
+    return "failed"
+
+
+def _allocation_cleanup(bmi: dict[str, Any], namespace: str, get: Callable[..., dict[str, Any]]) -> dict[str, Any]:
+    # BMF keeps the deprovision job on the holding BMI; the CaaS deployment
+    # reaches its AAP controller by a same-namespace Service name.
+    jobs = (bmi.get("status") or {}).get("provisioningJobs") or []
+    job = next((item for item in reversed(jobs) if item.get("type") == "deprovision" and not item.get("target")), {})
+    job_id = job.get("jobID", "")
+    if not job_id:
+        return {"read": "absent"}
+    if not re.fullmatch(r"[0-9]{1,20}", job_id):
+        return {"read": "unsupported_job_id"}
+    result = {"jobID": job_id, "state": _allocation_token(job.get("state"))}
+    try:
+        pods = get("pods", "-n", namespace, "-l", f"{_CLEANUP_JOB_LABEL}={job_id}")["items"]
+    except Exception as exc:
+        result["podRead"] = _allocation_read_error(exc)
+        return result
+    matches = [
+        (pod, worker)
+        for pod in pods
+        if pod["metadata"].get("namespace") == namespace
+        and pod["metadata"].get("labels", {}).get(_CLEANUP_JOB_LABEL) == job_id
+        for worker in pod.get("spec", {}).get("containers", [])
+        if worker.get("name") == "worker"
+    ]
+    result["podRead"] = "ambiguous" if matches else "no_match_in_snapshot_namespace"
+    if len(matches) == 1:
+        pod, worker = matches[0]
+        status = pod.get("status") or {}
+        current = next((c for c in status.get("containerStatuses", []) if c.get("name") == "worker"), {})
+        state, details = next(iter((current.get("state") or {}).items()), (None, {}))
+        image = worker.get("image", "")
+        result.update(
+            podRead="ok",
+            pod={
+                "name": pod["metadata"]["name"],
+                "image": image if len(image) <= 512 and _OCI_IMAGE.fullmatch(image) else None,
+                "phase": _allocation_token(status.get("phase")),
+                "reason": _allocation_token(status.get("reason")),
+                "workerState": state if state in {"waiting", "running", "terminated"} else None,
+                "workerReason": _allocation_token(details.get("reason")),
+            },
+        )
+    return result
+
+
+def caas_host_allocation_source(k8s: K8sClient, private_grpc: GRPCClient, ids: dict[str, str]) -> SourceFn:
+    """Best-effort scoped reads for a tagged CaaS worker timeout."""
+
+    def source(directory: Path, window: Window) -> None:
+        namespace = k8s.namespace
+        name = ids.get("order", "")
+        report: dict[str, Any] = {"order": name, "namespace": namespace, "wait": ids["allocation_wait"]}
+
+        def get(*args: str) -> dict[str, Any]:
+            return json.loads(run(*k8s.base_args(), "get", *args, "-o", "json", timeout=window.timeout(2)) or "{}")
+
+        try:
+            window = replace(window, deadline=time.monotonic() + window.timeout(10))
+            if not _LABEL_VALUE.fullmatch(name):
+                report["orderRead"] = "unsupported_identity"
+            else:
+                order = get("clusterorders.osac.openshift.io", name, "-n", namespace, "--ignore-not-found")
+                metadata = order.get("metadata", {})
+                if (metadata.get("name"), metadata.get("namespace")) == (name, namespace):
+                    report.update(
+                        orderRead="ok", infraEnvReady=_allocation_condition(order.get("status") or {}, "InfraEnvReady")
+                    )
+                    _caas_allocation_pools(
+                        window, get, namespace, private_grpc, order, ids.get("observed", "0"), report
+                    )
+                else:
+                    report["orderRead"] = "unverified" if order else "absent"
+        except Exception as exc:
+            report.setdefault("orderRead", _allocation_read_error(exc))
+            record_error(directory, "host-allocation", type(exc).__name__)
+        write_json(directory, "host-allocation.json", report)
+
+    return source
+
+
+def _caas_allocation_pools(
+    window: Window,
+    get: Callable[..., dict[str, Any]],
+    namespace: str,
+    private_grpc: GRPCClient,
+    order: dict[str, Any],
+    observed: str,
+    report: dict[str, Any],
+) -> None:
+    # Use the same Metal3 inventory settings as the E2E inventory helper.
+    if os.environ.get("OSAC_INVENTORY_BACKEND", "metal3") != "metal3":
+        report["poolRead"] = "unsupported_inventory_backend"
+        return
+    bmh_namespace = os.environ.get("OSAC_BMH_NAMESPACE", "host-inventory")
+    requests = order.get("spec", {}).get("nodeRequests") or []
+    if not bmh_namespace or not 1 <= len(requests) <= 2 or (len(requests) > 1 and observed != "0"):
+        report["poolRead"] = "unknown_affected_pool"
+        return
+
+    metadata = order["metadata"]
+    tenant = metadata.get("annotations", {}).get("osac.openshift.io/tenant")
+    workers = (order.get("status") or {}).get("workers") or []
+    pools: list[dict[str, Any]] = []
+    by_selector: dict[str, dict[str, Any]] = {}
+    report.update(bmhNamespace=bmh_namespace, pools=pools)
+    profiles_by_name: dict[str, list[str]] = {}
+    for request in requests:
+        profile = (request.get("bareMetal") or {}).get("instanceType", "")
+        node_set = request.get("nodeSet")
+        if not _allocation_token(node_set) or not _LABEL_VALUE.fullmatch(profile):
+            report["poolRead"] = "unknown_affected_pool"
+            return
+        profiles_by_name.setdefault(profile, []).append(node_set)
+
+    for profile, node_sets in profiles_by_name.items():
+        request_info = {"instanceType": profile, "nodeSets": node_sets}
+        try:
+            result = private_grpc.call(
+                service=f"{PRIVATE_API}.BareMetalInstanceTypes/List",
+                data={"limit": 2, "filter": f"this.metadata.name == {json.dumps(profile)}"},
+                timeout=window.timeout(2),
+            )
+        except Exception as exc:
+            pools.append({"requests": [request_info], "selectorRead": _allocation_read_error(exc)})
+            continue
+        profiles = result.get("items") or []
+        if result.get("total") != 1 or len(profiles) != 1 or profiles[0].get("metadata", {}).get("name") != profile:
+            pools.append({"requests": [request_info], "selectorRead": "absent" if not profiles else "ambiguous"})
+            continue
+        selector = profiles[0].get("spec", {}).get("hostLabelSelector") or {}
+        labels = selector.get("matchLabels") or {}
+        host_type = labels.get(_HOST_TYPE_LABEL, "")
+        if selector.keys() != {"matchLabels"} or len(labels) != 1 or not _LABEL_VALUE.fullmatch(host_type):
+            pools.append({"requests": [request_info], "selectorRead": "unsupported_selector"})
+            continue
+        host_selector = f"{_HOST_TYPE_LABEL}={host_type}"
+        if host_selector not in by_selector:
+            pool = {"requests": [], "selector": host_selector}
+            by_selector[host_selector] = pool
+            pools.append(pool)
+        by_selector[host_selector]["requests"].append(request_info)
+
+    for host_selector, pool in by_selector.items():
+        try:
+            candidates = get("baremetalhosts.metal3.io", "-n", bmh_namespace, "-l", host_selector)["items"]
+        except Exception as exc:
+            pool["hostsRead"] = _allocation_read_error(exc)
+            continue
+        hosts = [
+            host
+            for host in candidates
+            if host["metadata"].get("namespace") == bmh_namespace
+            and host["metadata"].get("labels", {}).get(_HOST_TYPE_LABEL) == host_selector.partition("=")[2]
+            and (host["metadata"].get("labels", {}).get("osac.openshift.io/managed-by") or "baremetal") == "baremetal"
+        ]
+        pool.update(hostsRead="ok" if hosts else "absent", matchingHosts=len(hosts), hosts=[])
+        # Keep claimed hosts first when the pool has more rows than the export cap.
+        hosts.sort(key=lambda host: (host.get("spec", {}).get("consumerRef") is None, host["metadata"]["name"]))
+        hosts = hosts[:8]
+        if not hosts:
+            continue
+        node_sets = {node_set for req in pool["requests"] for node_set in req["nodeSets"]}
+        worker_ids = {
+            (worker.get("bareMetalInstance") or {}).get("id", "")
+            for worker in workers
+            if worker.get("nodeSet") in node_sets and worker.get("kind") == "BareMetalInstance"
+        } - {""}
+        bmis: dict[str, dict[str, Any]] = {}
+        bmi_read = "no_bounded_same_order_worker_ids"
+        if (
+            tenant
+            and 0 < len(worker_ids) <= 8
+            and all(_LABEL_VALUE.fullmatch(value) for value in worker_ids)
+            and any(
+                host.get("spec", {}).get("consumerRef", {}).get("kind") == "BareMetalInstance"
+                for host in hosts
+                if host.get("spec", {}).get("consumerRef")
+            )
+        ):
+            try:
+                selector = f"{_BMI_ID_LABEL} in ({','.join(sorted(worker_ids))})"
+                instances = get("baremetalinstances.osac.openshift.io", "-n", namespace, "-l", selector)["items"]
+                bmis = {
+                    b["metadata"]["uid"]: b
+                    for b in instances
+                    if b["metadata"].get("namespace") == namespace
+                    and b["metadata"].get("annotations", {}).get("osac.openshift.io/tenant") == tenant
+                    and b["metadata"].get("labels", {}).get(_BMI_ID_LABEL) in worker_ids
+                }
+                bmi_read = "no_verified_same_order_holder"
+            except Exception as exc:
+                bmi_read = _allocation_read_error(exc)
+        for host in hosts:
+            name = host["metadata"]["name"]
+            status = host.get("status") or {}
+            claim = host.get("spec", {}).get("consumerRef")
+            row: dict[str, Any] = {
+                "name": name,
+                "provisioningState": _allocation_token((status.get("provisioning") or {}).get("state")),
+                "operationalStatus": _allocation_token(status.get("operationalStatus")),
+                "claimed": claim is not None,
+            }
+            pool["hosts"].append(row)
+            if claim is None:
+                continue
+            # Metal3 stores the Kubernetes BMI UID, not its name or Fulfillment ID.
+            if (claim.get("kind"), claim.get("apiVersion")) != ("BareMetalInstance", "osac.openshift.io/v1alpha1") or (
+                claim.get("namespace") not in (None, "", namespace)
+            ):
+                row["holdingBMI"] = {"read": "unsupported_claim"}
+                continue
+            uid = claim.get("name")
+            bmi = bmis.get(uid, {})
+            if not bmi or bmi.get("spec", {}).get("externalHostID") != f"{bmh_namespace}/{name}":
+                row["holdingBMI"] = {"read": bmi_read}
+                continue
+            meta, state = bmi["metadata"], bmi.get("status") or {}
+            row["holdingBMI"] = {
+                "read": "ok",
+                "name": meta["name"],
+                "uid": uid,
+                "deletionTimestamp": meta.get("deletionTimestamp"),
+                "finalizers": meta.get("finalizers", [])[:16],
+                "phase": _allocation_token(state.get("phase")),
+                "deprovision": _allocation_condition(state, "DeprovisionTemplateComplete"),
+                "cleanup": _allocation_cleanup(bmi, namespace, get),
+            }
 
 
 def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:

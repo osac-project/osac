@@ -152,6 +152,7 @@ func (p *osacProvider) Resources(ctx context.Context) []func() resource.Resource
 	return []func() resource.Resource{
 		NewBareMetalInstanceResource,
 		NewSecretResource,
+		NewSecurityGroupResource,
 	}
 }
 

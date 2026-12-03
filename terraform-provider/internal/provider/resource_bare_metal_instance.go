@@ -44,6 +44,7 @@ const sharedTenant = "shared"
 // instanceObject is the minimal shape of a bare metal instance response needed by this resource.
 type instanceObject struct {
 	Id     string          `json:"id"`
+	Spec   json.RawMessage `json:"spec"`
 	Status json.RawMessage `json:"status"`
 }
 
@@ -64,6 +65,35 @@ func (o *instanceObject) restartTrigger() string {
 	}
 	_ = json.Unmarshal(o.Status, &status)
 	return status.RestartTrigger
+}
+
+// readyForUse reports whether an instance in its desired state can be used already: when it runs with network
+// attachments, the operator must also have discovered a DHCP lease. Consumers of the address — like worker nodes
+// whose user data is rendered with the head node's IP — need it in the response of the operation, so the waiters
+// hold until then.
+func (o *instanceObject) readyForUse(desired string) bool {
+	if desired != "BARE_METAL_INSTANCE_STATE_RUNNING" {
+		return true
+	}
+	var spec struct {
+		NetworkAttachments []json.RawMessage `json:"network_attachments"`
+	}
+	_ = json.Unmarshal(o.Spec, &spec)
+	if len(spec.NetworkAttachments) == 0 {
+		return true
+	}
+	var status struct {
+		NetworkAttachmentStatuses []struct {
+			IPAddress string `json:"ip_address"`
+		} `json:"network_attachment_statuses"`
+	}
+	_ = json.Unmarshal(o.Status, &status)
+	for _, attachment := range status.NetworkAttachmentStatuses {
+		if attachment.IPAddress != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // bareMetalInstanceResource manages BareMetalInstance resources. The schema and the models are generated from the
@@ -402,16 +432,22 @@ func (r *bareMetalInstanceResource) waitForReady(ctx context.Context,
 		_ = json.Unmarshal(data, &object)
 		switch object.state() {
 		case desired:
-			return &object, nil
+			// Reaching the power state isn't enough when the instance has network attachments: keep polling
+			// until a DHCP lease is discovered, so the address is part of the reported status.
+			if object.readyForUse(desired) {
+				return &object, nil
+			}
 		case "BARE_METAL_INSTANCE_STATE_FAILED":
 			return nil, fmt.Errorf("provisioning failed, instance state is 'FAILED'")
 		case "BARE_METAL_INSTANCE_STATE_DELETING":
 			return nil, fmt.Errorf("the instance is being deleted, instance state is 'DELETING'")
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf(
-				"timed out after %s, instance state is '%s'", createWaitTimeout, object.state(),
-			)
+			reason := fmt.Sprintf("instance state is '%s'", object.state())
+			if object.state() == desired {
+				reason = "no network address has been discovered on its attachments"
+			}
+			return nil, fmt.Errorf("timed out after %s, %s", createWaitTimeout, reason)
 		}
 		select {
 		case <-ctx.Done():

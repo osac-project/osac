@@ -525,7 +525,9 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 		})
 	})
 
-	Describe("Reader permissions", func() {
+	// Like the Reader API access specs, this asserts a reader-only authorization denial
+	// while other specs concurrently churn the same Keycloak realm, so it runs alone.
+	Describe("Reader permissions", Serial, func() {
 		It("allows a reader to check permissions without performing the checked operation", func() {
 			_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 			readerConn, _ := createReaderRoleBindingAndConnection(ctx, "ben", "tenant-reader")

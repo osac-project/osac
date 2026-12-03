@@ -28,6 +28,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
@@ -130,19 +131,19 @@ func (f *computeImageRaceFixture) createVM(requestCtx context.Context, name stri
 	return response.GetObject().GetId(), nil
 }
 
-type imageRaceResult struct {
+type concurrentResult struct {
 	id  string
 	err error
 }
 
-type imageRaceRequest struct {
+type concurrentRequest struct {
 	pid    <-chan int
-	result <-chan imageRaceResult
+	result <-chan concurrentResult
 }
 
-func startImageRaceRequest(ctx context.Context, request func(context.Context) (string, error)) imageRaceRequest {
+func startConcurrentRequest(ctx context.Context, request func(context.Context) (string, error)) concurrentRequest {
 	pid := make(chan int, 1)
-	result := make(chan imageRaceResult, 1)
+	result := make(chan concurrentResult, 1)
 	done := make(chan struct{})
 	DeferCleanup(func() { Eventually(done).WithTimeout(5 * time.Second).Should(BeClosed()) })
 	go func() {
@@ -161,19 +162,19 @@ func startImageRaceRequest(ctx context.Context, request func(context.Context) (s
 			id, err = request(requestCtx)
 			return err
 		})
-		result <- imageRaceResult{id: id, err: err}
+		result <- concurrentResult{id: id, err: err}
 	}()
-	return imageRaceRequest{pid: pid, result: result}
+	return concurrentRequest{pid: pid, result: result}
 }
 
-func receiveImageRacePID(ctx context.Context, request imageRaceRequest) int {
+func receiveConcurrentPID(ctx context.Context, request concurrentRequest) int {
 	var pid int
 	Eventually(request.pid).WithContext(ctx).WithTimeout(10 * time.Second).Should(Receive(&pid))
 	return pid
 }
 
-func receiveImageRaceResult(ctx context.Context, request imageRaceRequest) imageRaceResult {
-	var result imageRaceResult
+func receiveConcurrentResult(ctx context.Context, request concurrentRequest) concurrentResult {
+	var result concurrentResult
 	Eventually(request.result).WithContext(ctx).WithTimeout(15 * time.Second).Should(Receive(&result))
 	return result
 }
@@ -231,8 +232,8 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 		defer cancel()
 		txCtx := database.TxManagerIntoContext(raceCtx, tm)
 		const vmName = imageRaceVMName
-		var createRequest, deleteRequest imageRaceRequest
-		var vmResult, deleteResult imageRaceResult
+		var createRequest, deleteRequest concurrentRequest
+		var vmResult, deleteResult concurrentResult
 
 		if !deleteFirst {
 			_, err := database.WithNewTx(txCtx, func(gateCtx context.Context) (struct{}, error) {
@@ -248,24 +249,24 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 					return struct{}{}, err
 				}
 
-				createRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+				createRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 					return fixture.createVM(requestCtx, vmName, byName)
 				})
-				createPID := receiveImageRacePID(raceCtx, createRequest)
+				createPID := receiveConcurrentPID(raceCtx, createRequest)
 				waitForPostgresBlocker(raceCtx, createPID, gatePID, `%compute_instances%`)
 				expectDiskImageSharedLock(raceCtx)
 
-				deleteRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+				deleteRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 					_, err := fixture.images.Delete(requestCtx, privatev1.DiskImagesDeleteRequest_builder{Id: imageRaceID}.Build())
 					return "", err
 				})
-				deletePID := receiveImageRacePID(raceCtx, deleteRequest)
+				deletePID := receiveConcurrentPID(raceCtx, deleteRequest)
 				waitForPostgresBlocker(raceCtx, deletePID, createPID, `%update disk_images%`)
 				return struct{}{}, nil
 			})
 			Expect(err).NotTo(HaveOccurred())
-			vmResult = receiveImageRaceResult(raceCtx, createRequest)
-			deleteResult = receiveImageRaceResult(raceCtx, deleteRequest)
+			vmResult = receiveConcurrentResult(raceCtx, createRequest)
+			deleteResult = receiveConcurrentResult(raceCtx, deleteRequest)
 			Expect(vmResult.err).NotTo(HaveOccurred())
 			Expect(status.Code(deleteResult.err)).To(Equal(codes.FailedPrecondition), "%v", deleteResult.err)
 		} else {
@@ -283,23 +284,23 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 					return struct{}{}, err
 				}
 
-				deleteRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+				deleteRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 					_, err := fixture.images.Delete(requestCtx, privatev1.DiskImagesDeleteRequest_builder{Id: imageRaceID}.Build())
 					return "", err
 				})
-				deletePID := receiveImageRacePID(raceCtx, deleteRequest)
+				deletePID := receiveConcurrentPID(raceCtx, deleteRequest)
 				waitForPostgresBlocker(raceCtx, deletePID, gatePID, `%update disk_images%`)
 
-				createRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+				createRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 					return fixture.createVM(requestCtx, vmName, byName)
 				})
-				createPID := receiveImageRacePID(raceCtx, createRequest)
+				createPID := receiveConcurrentPID(raceCtx, createRequest)
 				waitForPostgresBlocker(raceCtx, createPID, deletePID, "")
 				return struct{}{}, nil
 			})
 			Expect(err).NotTo(HaveOccurred())
-			deleteResult = receiveImageRaceResult(raceCtx, deleteRequest)
-			vmResult = receiveImageRaceResult(raceCtx, createRequest)
+			deleteResult = receiveConcurrentResult(raceCtx, deleteRequest)
+			vmResult = receiveConcurrentResult(raceCtx, createRequest)
 			Expect(deleteResult.err).NotTo(HaveOccurred())
 			wantCreateCode := codes.NotFound
 			if retainImage {
@@ -344,7 +345,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 		raceCtx, cancel := context.WithTimeout(specCtx, 30*time.Second)
 		defer cancel()
 		txCtx := database.TxManagerIntoContext(raceCtx, tm)
-		var catalogRequest imageRaceRequest
+		var catalogRequest concurrentRequest
 		var vmID string
 		_, err = database.WithNewTx(txCtx, func(gateCtx context.Context) (struct{}, error) {
 			gateTx, err := database.TxFromContext(gateCtx)
@@ -360,7 +361,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 				return struct{}{}, err
 			}
 
-			catalogRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+			catalogRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 				response, err := catalog.Create(requestCtx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
 					Object: privatev1.ComputeInstanceCatalogItem_builder{
 						Metadata: privatev1.Metadata_builder{Name: "compute-image-race-catalog", Tenant: testTenant}.Build(),
@@ -387,7 +388,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 				}
 				return response.GetObject().GetId(), nil
 			})
-			catalogPID := receiveImageRacePID(raceCtx, catalogRequest)
+			catalogPID := receiveConcurrentPID(raceCtx, catalogRequest)
 			waitForPostgresBlocker(raceCtx, catalogPID, gatePID, `%subnets%for update%`)
 			expectDiskImageSharedLock(raceCtx)
 
@@ -395,7 +396,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 			return struct{}{}, err
 		})
 		Expect(err).NotTo(HaveOccurred())
-		catalogResult := receiveImageRaceResult(raceCtx, catalogRequest)
+		catalogResult := receiveConcurrentResult(raceCtx, catalogRequest)
 		Expect(catalogResult.err).NotTo(HaveOccurred())
 		Expect(vmID).NotTo(BeEmpty())
 
@@ -442,7 +443,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 		raceCtx, cancel := context.WithTimeout(specCtx, 30*time.Second)
 		defer cancel()
 		txCtx := database.TxManagerIntoContext(raceCtx, tm)
-		var catalogRequest, versionRequest imageRaceRequest
+		var catalogRequest, versionRequest concurrentRequest
 		var vmID string
 		_, err = database.WithNewTx(txCtx, func(gateCtx context.Context) (struct{}, error) {
 			gateTx, err := database.TxFromContext(gateCtx)
@@ -458,7 +459,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 				return struct{}{}, err
 			}
 
-			catalogRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+			catalogRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 				response, err := catalog.Create(requestCtx, privatev1.ClusterCatalogItemsCreateRequest_builder{
 					Object: privatev1.ClusterCatalogItem_builder{
 						Metadata: privatev1.Metadata_builder{Name: "compute-image-race-cluster-catalog", Tenant: testTenant}.Build(),
@@ -481,14 +482,14 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 				}
 				return response.GetObject().GetId(), nil
 			})
-			catalogPID := receiveImageRacePID(raceCtx, catalogRequest)
+			catalogPID := receiveConcurrentPID(raceCtx, catalogRequest)
 			waitForPostgresBlocker(raceCtx, catalogPID, gatePID, `%subnets%for update%`)
 			var lockedID string
 			lockErr := testPool.QueryRow(raceCtx,
 				`select id from cluster_versions where id = $1 for update skip locked`, oldVersion.GetObject().GetId()).Scan(&lockedID)
 			Expect(errors.Is(lockErr, pgx.ErrNoRows)).To(BeTrue(), "Cluster Catalog should hold old ClusterVersion row lock")
 
-			versionRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+			versionRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 				response, err := versions.Create(requestCtx, privatev1.ClusterVersionsCreateRequest_builder{
 					Object: privatev1.ClusterVersion_builder{
 						Metadata: privatev1.Metadata_builder{Name: "compute-image-race-new-version"}.Build(),
@@ -504,7 +505,7 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 				}
 				return response.GetObject().GetId(), nil
 			})
-			versionPID := receiveImageRacePID(raceCtx, versionRequest)
+			versionPID := receiveConcurrentPID(raceCtx, versionRequest)
 			waitForPostgresBlocker(raceCtx, versionPID, catalogPID, `%cluster_versions%`)
 			expectDiskImageSharedLock(raceCtx)
 
@@ -512,8 +513,8 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 			return struct{}{}, err
 		})
 		Expect(err).NotTo(HaveOccurred())
-		catalogResult := receiveImageRaceResult(raceCtx, catalogRequest)
-		versionResult := receiveImageRaceResult(raceCtx, versionRequest)
+		catalogResult := receiveConcurrentResult(raceCtx, catalogRequest)
+		versionResult := receiveConcurrentResult(raceCtx, versionRequest)
 		Expect(catalogResult.err).NotTo(HaveOccurred())
 		Expect(versionResult.err).NotTo(HaveOccurred())
 		Expect(vmID).NotTo(BeEmpty())
@@ -534,4 +535,120 @@ var _ = Describe("ComputeInstance DiskImage concurrency", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	DescribeTable("serializes ClusterVersion image updates with image deletion", func(specCtx SpecContext, deleteFirst bool) {
+		fixture := newComputeImageRaceFixture()
+		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
+		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
+		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
+		sharedTenancy.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
+		versions, err := NewPrivateClusterVersionsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(sharedTenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		created, err := versions.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
+			Object: privatev1.ClusterVersion_builder{
+				Metadata: privatev1.Metadata_builder{Name: "image-update-race-version"}.Build(),
+				Spec: privatev1.ClusterVersionSpec_builder{
+					Version: "4.18.0", Image: "quay.io/ocp:4.18.0",
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		versionID := created.GetObject().GetId()
+		commitImageRaceFixture()
+
+		raceCtx, cancel := context.WithTimeout(specCtx, 30*time.Second)
+		defer cancel()
+		txCtx := database.TxManagerIntoContext(raceCtx, tm)
+		var updateRequest, deleteRequest concurrentRequest
+		_, err = database.WithNewTx(txCtx, func(gateCtx context.Context) (struct{}, error) {
+			gateTx, err := database.TxFromContext(gateCtx)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if deleteFirst {
+				err = gateTx.QueryRow(gateCtx, `select id from disk_images where id = $1 for update`, imageRaceID).Scan(new(string))
+			} else {
+				_, err = gateTx.Exec(gateCtx, `lock table cluster_versions in share mode`)
+			}
+			if err != nil {
+				return struct{}{}, err
+			}
+			var gatePID int
+			if err := gateTx.QueryRow(gateCtx, `select pg_backend_pid()`).Scan(&gatePID); err != nil {
+				return struct{}{}, err
+			}
+
+			startUpdate := func() concurrentRequest {
+				return startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+					_, err := versions.Update(requestCtx, privatev1.ClusterVersionsUpdateRequest_builder{
+						Object: privatev1.ClusterVersion_builder{
+							Id: versionID, Spec: privatev1.ClusterVersionSpec_builder{
+								DiskImage: privatev1.DiskImageReference_builder{Id: imageRaceID, Name: imageRaceName}.Build(),
+							}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.disk_image"}},
+					}.Build())
+					return "", err
+				})
+			}
+			startDelete := func() concurrentRequest {
+				return startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+					_, err := fixture.images.Delete(requestCtx, privatev1.DiskImagesDeleteRequest_builder{Id: imageRaceID}.Build())
+					return "", err
+				})
+			}
+			if deleteFirst {
+				deleteRequest = startDelete()
+				deletePID := receiveConcurrentPID(raceCtx, deleteRequest)
+				waitForPostgresBlocker(raceCtx, deletePID, gatePID, "%update disk_images%")
+				updateRequest = startUpdate()
+				updatePID := receiveConcurrentPID(raceCtx, updateRequest)
+				waitForPostgresBlocker(raceCtx, updatePID, deletePID, "%disk_images%")
+			} else {
+				updateRequest = startUpdate()
+				updatePID := receiveConcurrentPID(raceCtx, updateRequest)
+				waitForPostgresBlocker(raceCtx, updatePID, gatePID, "%cluster_versions%")
+				expectDiskImageSharedLock(raceCtx)
+				deleteRequest = startDelete()
+				deletePID := receiveConcurrentPID(raceCtx, deleteRequest)
+				waitForPostgresBlocker(raceCtx, deletePID, updatePID, "%update disk_images%")
+			}
+			return struct{}{}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		updateResult := receiveConcurrentResult(raceCtx, updateRequest)
+		deleteResult := receiveConcurrentResult(raceCtx, deleteRequest)
+		if deleteFirst {
+			Expect(deleteResult.err).NotTo(HaveOccurred())
+			Expect(status.Code(updateResult.err)).To(Equal(codes.NotFound), "%v", updateResult.err)
+		} else {
+			Expect(updateResult.err).NotTo(HaveOccurred())
+			Expect(status.Code(deleteResult.err)).To(Equal(codes.FailedPrecondition), "%v", deleteResult.err)
+		}
+		_, err = database.WithNewTx(txCtx, func(readCtx context.Context) (struct{}, error) {
+			version, err := versions.Get(readCtx, privatev1.ClusterVersionsGetRequest_builder{Id: versionID}.Build())
+			if err != nil {
+				return struct{}{}, err
+			}
+			if deleteFirst {
+				Expect(version.GetObject().GetSpec().GetDiskImage()).To(BeNil())
+			} else {
+				Expect(version.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageRaceID))
+			}
+			return struct{}{}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		var imageCount, activeCount int
+		Expect(testPool.QueryRow(raceCtx, `select count(*), count(*) filter (where deletion_timestamp = 'epoch') from disk_images where id = $1`, imageRaceID).
+			Scan(&imageCount, &activeCount)).To(Succeed())
+		if deleteFirst {
+			Expect(imageCount).To(BeZero())
+		} else {
+			Expect(activeCount).To(Equal(1))
+		}
+	},
+		Entry("update commits first", false),
+		Entry("delete commits first", true),
+	)
 })

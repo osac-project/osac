@@ -76,7 +76,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 		commitImageRaceFixture()
 
 		managerCtx := database.TxManagerIntoContext(raceCtx, tm)
-		var catalogRequest, templateRequest imageRaceRequest
+		var catalogRequest, templateRequest concurrentRequest
 		vmID, err := database.WithNewTx(managerCtx, func(gateCtx context.Context) (string, error) {
 			gateTx, err := database.TxFromContext(gateCtx)
 			if err != nil {
@@ -89,7 +89,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 			if _, err := gateTx.Exec(gateCtx, "select id from subnets where id=$1 for update", fixture.network.subnetID); err != nil {
 				return "", err
 			}
-			catalogRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+			catalogRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 				_, err := computeCatalog.Create(requestCtx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
 					Object: privatev1.ComputeInstanceCatalogItem_builder{
 						Metadata: privatev1.Metadata_builder{Name: "image-cycle-catalog", Tenant: testTenant}.Build(), Title: "Image cycle catalog",
@@ -104,11 +104,11 @@ var _ = Describe("Bare metal image request ordering", func() {
 				}.Build())
 				return "", err
 			})
-			catalogPID := receiveImageRacePID(raceCtx, catalogRequest)
+			catalogPID := receiveConcurrentPID(raceCtx, catalogRequest)
 			waitForPostgresBlocker(raceCtx, catalogPID, gatePID, "%subnets%for update%")
 			ready, release := make(chan struct{}), make(chan struct{})
 			defer close(release)
-			templateRequest = startImageRaceRequest(raceCtx, func(requestCtx context.Context) (string, error) {
+			templateRequest = startConcurrentRequest(raceCtx, func(requestCtx context.Context) (string, error) {
 				_, err := baremetalTemplates.Update(requestCtx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
 					Object:     privatev1.BareMetalInstanceTemplate_builder{Id: baremetalTemplate, InstanceType: bareMetalInstanceTypeReference("race-baremetal-new")}.Build(),
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"instance_type"}},
@@ -124,7 +124,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 					return "", requestCtx.Err()
 				}
 			})
-			templatePID := receiveImageRacePID(raceCtx, templateRequest)
+			templatePID := receiveConcurrentPID(raceCtx, templateRequest)
 			Eventually(func() (bool, error) {
 				select {
 				case <-ready:
@@ -140,12 +140,12 @@ var _ = Describe("Bare metal image request ordering", func() {
 			expectDiskImageSharedLock(raceCtx)
 			vmCtx, cancelVM := context.WithCancel(gateCtx)
 			defer cancelVM()
-			vmResult := make(chan imageRaceResult, 1)
+			vmResult := make(chan concurrentResult, 1)
 			vmDone := make(chan struct{})
 			go func() {
 				defer close(vmDone)
 				id, err := fixture.createVM(vmCtx, "image-cycle-vm", false)
-				vmResult <- imageRaceResult{id: id, err: err}
+				vmResult <- concurrentResult{id: id, err: err}
 			}()
 			stopVM := func() {
 				cancelVM()
@@ -174,7 +174,7 @@ var _ = Describe("Bare metal image request ordering", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(vmID).NotTo(BeEmpty())
-		Expect(receiveImageRaceResult(raceCtx, templateRequest).err).NotTo(HaveOccurred())
-		Expect(receiveImageRaceResult(raceCtx, catalogRequest).err).NotTo(HaveOccurred())
+		Expect(receiveConcurrentResult(raceCtx, templateRequest).err).NotTo(HaveOccurred())
+		Expect(receiveConcurrentResult(raceCtx, catalogRequest).err).NotTo(HaveOccurred())
 	})
 })

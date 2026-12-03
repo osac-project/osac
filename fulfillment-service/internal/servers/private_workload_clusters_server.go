@@ -146,7 +146,7 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 		return nil, err
 	}
 	object.GetMetadata().SetTenant(auth.SharedTenant)
-	object.SetStatus(initialWorkloadClusterStatus())
+	object.SetStatus(initialWorkloadClusterStatus(object.GetSpec().GetMaasSpokeConfig() != nil))
 	var response *privatev1.WorkloadClustersCreateResponse
 	err := s.generic.Create(ctx, request, &response)
 	return response, err
@@ -274,13 +274,20 @@ func (s *PrivateWorkloadClustersServer) resolveMaaSHubReference(ctx context.Cont
 	return nil
 }
 
-func initialWorkloadClusterStatus() *privatev1.WorkloadClusterStatus {
+func initialWorkloadClusterStatus(hasMaaSSpoke bool) *privatev1.WorkloadClusterStatus {
 	transition := func() *timestamppb.Timestamp { return timestamppb.New(time.Now().UTC()) }
-	return privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
+	conditions := []*privatev1.WorkloadClusterCondition{
 		{Type: "Available", Status: "Unknown", Reason: "ObservationPending", Message: "No observation has completed.", LastTransitionTime: transition()},
 		{Type: "Unreachable", Status: "Unknown", Reason: "ObservationPending", Message: "No observation has completed.", LastTransitionTime: transition()},
 		{Type: "CapabilityMissing", Status: "Unknown", Reason: "NotEvaluated", Message: "Capability checks are not implemented.", LastTransitionTime: transition()},
-	}}.Build()
+	}
+	if hasMaaSSpoke {
+		conditions = append(conditions, &privatev1.WorkloadClusterCondition{
+			Type: "LabelsReconciled", Status: "Unknown", Reason: "ObservationPending",
+			Message: "ManagedCluster label reconciliation has not completed.", LastTransitionTime: transition(),
+		})
+	}
+	return privatev1.WorkloadClusterStatus_builder{Conditions: conditions}.Build()
 }
 
 func isWorkloadClusterType(object *privatev1.WorkloadClusterSpec, wanted privatev1.ClusterType) bool {

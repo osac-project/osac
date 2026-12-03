@@ -407,10 +407,9 @@ func selectedReferenceScope(scope referenceScope, tenant string, project string)
 	return result
 }
 
-// inheritReferenceScope updates ref when a default was copied from the object described by
-// owner. Name-based defaults need the owner's tenant/project to disambiguate the target. An
-// explicitly tenant-scoped ref is left alone; an omitted tenant resolves only within the owner.
-// This function does not look up or validate the target.
+// inheritReferenceScope fills the tenant, and for name-based references the project, when a
+// default is copied from owner. An explicitly tenant-scoped ref is left alone. This function
+// does not look up or validate the target.
 func inheritReferenceScope(ref interface {
 	GetId() string
 	GetTenant() string
@@ -418,10 +417,13 @@ func inheritReferenceScope(ref interface {
 	GetProject() string
 	SetProject(string)
 }, owner *privatev1.Metadata) {
-	if ref.GetId() != "" || ref.GetTenant() != "" {
+	if ref.GetTenant() != "" {
 		return
 	}
 	ref.SetTenant(owner.GetTenant())
+	if ref.GetId() != "" {
+		return
+	}
 	if ref.GetProject() == "" {
 		ref.SetProject(owner.GetProject())
 	}

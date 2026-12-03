@@ -390,7 +390,7 @@ func (c *runnerContext) applyOptionalSpecFields(
 				return fmt.Errorf("empty --add-on-operator value")
 			}
 			specBuilder.AddOnOperators = append(specBuilder.AddOnOperators,
-				publicv1.AddOnOperatorReference_builder{Name: operatorName}.Build())
+				publicv1.AddOnOperatorReference_builder{Name: operatorName, Tenant: auth.SharedTenant}.Build())
 		}
 	}
 	return nil
@@ -959,7 +959,7 @@ Example:
 `
 
 const addOnOperatorFlagHelp = `
-_NAME_ - Add-on operator name. The operator must be published to install it on the cluster.
+_NAME_ - Published shared add-on operator name to install on the cluster.
 Can be specified multiple times for multiple operators. Operator dependencies
 are added automatically by the service.
 Example:

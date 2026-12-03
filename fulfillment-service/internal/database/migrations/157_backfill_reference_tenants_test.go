@@ -32,33 +32,33 @@ var _ = DescribeMigration("Backfill full-reference tenant selectors", func() {
 	It("rewrites resource, archive, generic-object, and change data", func(ctx context.Context) {
 		insertCluster(ctx, `{
 			"spec": {
-				"version": {"id":"version-id","tenant":"shared"},
-				"template": {"name":"template","tenant":"shared","tenant":"shared"},
+				"version": {"id":"version-id","shared":true},
+				"template": {"name":"template","tenant":"shared","shared":true},
 				"template_parameters": {
-					"raw": {"id":"parameter-id","tenant":"shared"},
-					"nested": {"template":{"id":"parameter-template-id","tenant":"shared"}}
+					"raw": {"id":"parameter-id","shared":true},
+					"nested": {"template":{"id":"parameter-template-id","shared":true}}
 				},
 				"add_on_operators": [
-					{"name":"legacy-shared","tenant":"shared"},
+					{"name":"legacy-shared","shared":true},
 					{"name":"owner-default","shared":false}
 				],
 				"node_sets": {
 					"worker": {"baremetal_instance_type":{"id":"worker-type","tenant":"system","shared":false}},
-					"default": {"baremetal_instance_type":{"id":"default-type","tenant":"shared"}}
+					"default": {"baremetal_instance_type":{"id":"default-type","shared":true}}
 				}
 			},
-			"custom": {"tenant":"shared"},
-			"custom_reference_shaped": {"id":"business-id","tenant":"shared"},
-			"custom_default": {"default":{"id":"business-default-id","tenant":"shared"}}
+			"custom": {"shared":true},
+			"custom_reference_shaped": {"id":"business-id","shared":true},
+			"custom_default": {"default":{"id":"business-default-id","shared":true}}
 		}`)
 		_, err := conn.Exec(ctx, `insert into archived_clusters (id, creation_timestamp, deletion_timestamp, tenant, data)
-			values ('selector-archived-cluster', now(), now(), 'system', '{"spec":{"version":{"id":"archived-version","tenant":"shared"}}}')`)
+			values ('selector-archived-cluster', now(), now(), 'system', '{"spec":{"version":{"id":"archived-version","shared":true}}}')`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `insert into objects (id, tenant, data)
-			values ('selector-object', 'system', '{"reference":{"id":"object-reference","tenant":"shared"}}')`)
+			values ('selector-object', 'system', '{"reference":{"id":"object-reference","shared":true}}')`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `insert into archived_objects (id, creation_timestamp, deletion_timestamp, tenant, data)
-			values ('selector-archived-object', now(), now(), 'system', '{"reference":{"id":"archived-object-reference","tenant":"shared"}}')`)
+			values ('selector-archived-object', now(), now(), 'system', '{"reference":{"id":"archived-object-reference","shared":true}}')`)
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(tool.Migrate(ctx, 157)).To(Succeed())
@@ -68,8 +68,8 @@ var _ = DescribeMigration("Backfill full-reference tenant selectors", func() {
 				"version": {"id":"version-id","tenant":"shared"},
 				"template": {"name":"template","tenant":"shared"},
 				"template_parameters": {
-					"raw": {"id":"parameter-id","tenant":"shared"},
-					"nested": {"template":{"id":"parameter-template-id","tenant":"shared"}}
+					"raw": {"id":"parameter-id","shared":true},
+					"nested": {"template":{"id":"parameter-template-id","shared":true}}
 				},
 				"add_on_operators": [
 					{"name":"legacy-shared","tenant":"shared"},
@@ -80,9 +80,9 @@ var _ = DescribeMigration("Backfill full-reference tenant selectors", func() {
 					"default": {"baremetal_instance_type":{"id":"default-type","tenant":"shared"}}
 				}
 			},
-			"custom": {"tenant":"shared"},
-			"custom_reference_shaped": {"id":"business-id","tenant":"shared"},
-			"custom_default": {"default":{"id":"business-default-id","tenant":"shared"}}
+			"custom": {"shared":true},
+			"custom_reference_shaped": {"id":"business-id","shared":true},
+			"custom_default": {"default":{"id":"business-default-id","shared":true}}
 		}`
 		var resourceData string
 		Expect(conn.QueryRow(ctx, `select data::text from clusters where id = 'selector-cluster'`).Scan(&resourceData)).To(Succeed())
@@ -122,8 +122,8 @@ var _ = DescribeMigration("Backfill full-reference tenant selectors", func() {
 	It("rewrites catalog node sets and default role references", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, `insert into cluster_catalog_items (id, name, tenant, data)
 			values ('selector-catalog', 'selector-catalog', 'shared', '{"fields":{"node_sets":{"locked":{"items":{
-				"shared":{"baremetal_instance_type":{"name":"catalog-type","tenant":"shared"}},
-				"default":{"baremetal_instance_type":{"name":"default-type","tenant":"shared"}}
+				"shared":{"baremetal_instance_type":{"name":"catalog-type","shared":true}},
+				"default":{"baremetal_instance_type":{"name":"default-type","shared":true}}
 			}}}}}')`)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -200,7 +200,7 @@ var _ = DescribeMigration("Backfill full-reference tenant selectors", func() {
 			Expect(err.Error()).NotTo(ContainSubstring(`tenant-a`))
 		},
 		Entry("shared=true with another explicit tenant",
-			`{"spec":{"version":{"id":"version-id","tenant":"tenant-a","tenant":"shared"}}}`,
+			`{"spec":{"version":{"id":"version-id","tenant":"tenant-a","shared":true}}}`,
 			`shared=true conflicts with tenant`,
 		),
 		Entry("shared=false with a non-owner tenant",

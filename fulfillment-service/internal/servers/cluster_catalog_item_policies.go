@@ -410,7 +410,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 		if node.HasVirtualMachine() {
 			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
 			ref := node.GetVirtualMachine().GetInstanceType()
-			resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
+			resolved, err := resolveLockedCatalogItemReference(ctx, instanceTypes, catalogItemScope(item), ref,
 				"instance type", " in "+field, grpccodes.InvalidArgument)
 			if err != nil {
 				return err
@@ -423,7 +423,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 		}
 		field := "fields.node_sets." + name + ".bare_metal.instance_type"
 		ref := node.GetBareMetal().GetInstanceType()
-		resolved, err := resolveLockedFullResourceReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
+		resolved, err := resolveLockedCatalogItemReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
 			"bare metal instance type", " in "+field, grpccodes.InvalidArgument)
 		if err != nil {
 			return err

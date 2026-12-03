@@ -236,6 +236,76 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(ref.GetTenant()).To(Equal("shared"))
 		})
 
+		It("rejects publishing a shared catalog item with a VM type from another tenant", func() {
+			const otherTenant = testTenant
+			instanceTypeID := "tenant-vm-type-" + uuid.New()[24:32]
+			_, err := server.instanceTypesDao.Create().SetObject(privatev1.InstanceType_builder{
+				Id:       instanceTypeID,
+				Metadata: privatev1.Metadata_builder{Name: instanceTypeID, Tenant: otherTenant}.Build(),
+				Spec: privatev1.InstanceTypeSpec_builder{
+					Vcpus: 4, MemoryGib: 16,
+					State: privatev1.InstanceTypeState_INSTANCE_TYPE_STATE_ACTIVE,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata:  privatev1.Metadata_builder{Name: "shared-vm-type-" + uuid.New()[24:32], Tenant: auth.SharedTenant}.Build(),
+					Title:     "Shared offering with tenant VM type",
+					Template:  privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id", Tenant: auth.SharedTenant}.Build(),
+					Published: true,
+					Fields: privatev1.ClusterCatalogItemFields_builder{
+						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+							Locked: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
+								"workers": privatev1.ClusterCatalogNodeSet_builder{
+									Size: 2,
+									VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
+										InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceTypeID, Tenant: otherTenant}.Build(),
+									}.Build(),
+								}.Build(),
+							}}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must belong to the Catalog Item's tenant or the shared tenant"))
+		})
+
+		It("rejects publishing a shared catalog item with a bare-metal type from another tenant", func() {
+			const otherTenant = testTenant
+			instanceTypeID := "tenant-bare-metal-type-" + uuid.New()[24:32]
+			_, err := server.bareMetalInstanceTypesDao.Create().SetObject(privatev1.BareMetalInstanceType_builder{
+				Id:       instanceTypeID,
+				Metadata: privatev1.Metadata_builder{Name: instanceTypeID, Tenant: otherTenant}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = server.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata:  privatev1.Metadata_builder{Name: "shared-bare-metal-type-" + uuid.New()[24:32], Tenant: auth.SharedTenant}.Build(),
+					Title:     "Shared offering with tenant bare-metal type",
+					Template:  privatev1.ClusterTemplateReference_builder{Id: "my-shared-template-id", Tenant: auth.SharedTenant}.Build(),
+					Published: true,
+					Fields: privatev1.ClusterCatalogItemFields_builder{
+						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+							Locked: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
+								"workers": privatev1.ClusterCatalogNodeSet_builder{
+									Size: 2,
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+										InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID, Tenant: otherTenant}.Build(),
+									}.Build(),
+								}.Build(),
+							}}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must belong to the Catalog Item's tenant or the shared tenant"))
+		})
+
 		It("does not take node sets from the referenced template", func() {
 			item := privatev1.ClusterCatalogItem_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),

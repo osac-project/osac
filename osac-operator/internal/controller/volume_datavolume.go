@@ -53,7 +53,8 @@ func (r *VolumeReconciler) ensureDataVolume(ctx context.Context, vol *v1alpha1.V
 	}
 
 	if vol.Status.VMNamespace == "" {
-		namespace, err := r.resolveVMVolumeNamespace(ctx, vol, ownerID)
+		tenantKey := client.ObjectKey{Namespace: r.tenantNamespace, Name: vol.Annotations[osacTenantKey]}
+		namespace, err := resolveVMNamespace(ctx, r.volumeReader(), ownerID, tenantKey, r.networkingNamespace, r.networkingEnabled)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -95,35 +96,6 @@ func (r *VolumeReconciler) ensureDataVolume(ctx context.Context, vol *v1alpha1.V
 	return ctrl.Result{}, err
 }
 
-func (r *VolumeReconciler) resolveVMVolumeNamespace(ctx context.Context, vol *v1alpha1.Volume, ownerID string) (string, error) {
-	if !r.networkingEnabled {
-		tenant, err := r.getVolumeTenant(ctx, vol)
-		if err != nil {
-			return "", err
-		}
-		if tenant.Status.Phase != v1alpha1.TenantPhaseReady {
-			return "", nil
-		}
-		return tenantVMNamespace(tenant), nil
-	}
-
-	attachment, err := getComputeInstanceNetworkAttachment(ctx, r.volumeReader(), r.networkingNamespace, ownerID)
-	if apierrors.IsNotFound(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("get NetworkAttachment for ComputeInstance %s: %w", ownerID, err)
-	}
-	if attachment.Annotations[osacTenantKey] != vol.Annotations[osacTenantKey] ||
-		attachment.Spec.Target.Kind != v1alpha1.NetworkAttachmentTargetComputeInstance || attachment.Spec.Target.ID != ownerID {
-		return "", fmt.Errorf("NetworkAttachment %s does not match the owner and tenant of volume %s", attachment.Name, vol.Name)
-	}
-	if !attachment.DeletionTimestamp.IsZero() {
-		return "", nil
-	}
-	return vmAttachmentNamespace(attachment), nil
-}
-
 // A matching disk may already be importing. Its spec belongs to CDI after creation.
 func checkDataVolumeOwner(ctx context.Context, reader client.Reader, key client.ObjectKey, volumeID string) error {
 	disk := &cdiv1.DataVolume{}
@@ -137,20 +109,9 @@ func checkDataVolumeOwner(ctx context.Context, reader client.Reader, key client.
 	return nil
 }
 
-func (r *VolumeReconciler) getVolumeTenant(ctx context.Context, vol *v1alpha1.Volume) (*v1alpha1.Tenant, error) {
-	tenant := &v1alpha1.Tenant{}
-	key := client.ObjectKey{Namespace: r.tenantNamespace, Name: vol.Annotations[osacTenantKey]}
-	if err := r.volumeReader().Get(ctx, key, tenant); err != nil {
-		return nil, fmt.Errorf("get tenant %s: %w", key, err)
-	}
-	if !tenant.DeletionTimestamp.IsZero() {
-		return nil, fmt.Errorf("%w: %s", ErrTenantBeingDeleted, key)
-	}
-	return tenant, nil
-}
-
 func (r *VolumeReconciler) diskStorageClass(ctx context.Context, vol *v1alpha1.Volume, target client.Reader) (string, error) {
-	tenant, err := r.getVolumeTenant(ctx, vol)
+	tenantKey := client.ObjectKey{Namespace: r.tenantNamespace, Name: vol.Annotations[osacTenantKey]}
+	tenant, err := getNonDeletingTenant(ctx, r.volumeReader(), tenantKey)
 	if err != nil {
 		return "", err
 	}

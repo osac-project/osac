@@ -113,3 +113,15 @@ jobs:
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
     filters_any: [networking, shared, vmaas, netris, cudn-evpn]
+  # The Gateway API ingress-driver suite (OSAC-8548): installs with INGRESS_DRIVER=gatewayapi
+  # instead of the bundled Envoy and runs the ingress-facing sanity selection (JWT auth chain,
+  # API contract, self-subject access review) through the gateway. Runs for ingress changes,
+  # the `gatewayapi-ingress` filter of ci-filters.yml, the same way the Netris lab suites run
+  # for networking changes: it counts in the E2E check and runs in the merge queue; any other
+  # change does not run it (`/test gatewayapi` still does).
+  e2e-gatewayapi:
+    kind: e2e
+    check: "E2E / Gateway API Full Install"
+    suite: gatewayapi
+    workflow: e2e-pr-gatewayapi.yml
+    filters: [gatewayapi-ingress]

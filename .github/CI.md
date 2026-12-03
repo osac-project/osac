@@ -44,7 +44,7 @@ suites and the other required checks of the commit (`CI`, `jira-reference`; the 
 component are jobs of the `CI` run). On the first failure it writes the required `E2E` check at once, `Failed: bmaas`
 for a suite or `Cancelled: stopped, CI / <job> failed` when another workflow caused it, and cancels every run of the
 commit that has not ended. GitHub then removes the entry. The jobs that were cancelled shut their clusters down after
-that, which can take a few minutes, without holding the queue. Only the first failure is shown: the tests that were still
+that, which can take a few minutes, without holding the queue. Only the first failure is shown: the legs that were still
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
@@ -68,7 +68,7 @@ summary can be read.
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.
@@ -126,7 +126,7 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
   token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
   for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
   check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
-  no tests.)
+  no leg.)
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
 - The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
   everything while it is on.
@@ -168,11 +168,12 @@ The CaaS and MaaS Kind integration tests run in `CI`; the MaaS suite uses a
 test ManagedCluster API rather than deployed ACM controllers. They are separate
 from full-install `E2E`.
 
-## A test suite that repeats on a pull request
+## A leg that repeats on a pull request
 
-A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
+A leg in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
 only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite. The `plan` jobs in
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other leg, and the run
+shows the five as separate rows. The `plan` jobs in
 `ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
 Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
 quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
@@ -180,13 +181,14 @@ and two per integration flake repetition. Other test kinds have no Fulfillment d
 weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
 counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
 test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled
-and manual runs of `integration-tests.yml` and the flake-detection campaigns keep one execution per suite.
+and manual runs of `integration-tests.yml` and the flake-detection campaigns keep one execution per leg.
 
 Fulfillment CI limits infrastructure installation and test preparation to 15 minutes each. Service-only tests have a
 60-minute Ginkgo deadline and a 65-minute step limit; networking and BMaaS-disabled phases have 5-minute Ginkgo deadlines
 and 10-minute step limits. Compute-storage has a 10-minute Ginkgo deadline and a 15-minute step limit. Each runner keeps
 the 120-minute job limit. CI sets `FULFILLMENT_GINKGO_TIMEOUT` for the Make invocation; an unset value preserves each
 phase's local default. Ginkgo deadlines include compilation and suite setup/cleanup; step limits also include deployment.
+
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
 
@@ -332,7 +334,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -351,3 +353,17 @@ comes within about a quarter of an hour). Anything else gets a person.
   (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.
+
+## Gateway API
+
+The Gateway API suite installs with `INGRESS_DRIVER=gatewayapi` (the
+CIO-managed Gateway API) instead of the bundled Envoy, and runs the
+ingress-facing sanity selection through it: the JWT auth chain (including
+the invalid-token rejection), the API contract, and the self-subject
+access review -- the tests whose traffic crosses the gateway, about three
+minutes on top of the cluster install. It runs for ingress changes (the
+`gatewayapi-ingress` filter of `ci-filters.yml`) like the Netris suites
+run for networking changes: it counts in the `E2E` check and runs in the
+merge queue; any other change does not run it. `/test gatewayapi` starts
+it by hand. It reuses the VMaaS full-install machinery (osac-test-infra)
+with its `ingress-driver` and `test-paths` inputs.

@@ -55,7 +55,7 @@
           - missing_output.global_custom_stats | default({}) == expected_stats
           - namespace_failure.failed | default(false) | bool
           - namespace_failure.msg | default('') == expected_stats.osac_error.message
-          - "'Step - Create secrets' not in missing_job.stdout"
+          - "'Step - Prepare guest first boot' not in missing_job.stdout"
         fail_msg: >-
           VM create did not report the expected retryable missing namespace failure:
           rc={{ missing_job.rc }}, JSON parsed={{ missing_output | length > 0 }}.
@@ -71,7 +71,7 @@
           - existing_job.rc == 0
           - existing_output | length > 0
           - existing_output.global_custom_stats | default({}) == {}
-          - "'Step - Create secrets' in existing_job.stdout"
+          - "'Step - Prepare guest first boot' in existing_job.stdout"
         fail_msg: >-
           VM create did not accept the existing namespace without an error:
           rc={{ existing_job.rc }}, JSON parsed={{ existing_output | length > 0 }}.

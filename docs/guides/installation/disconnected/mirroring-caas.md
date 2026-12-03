@@ -20,8 +20,8 @@ The CaaS inventory will be defined with the CaaS installation guide. It is
 expected to include:
 
 - the selected MCE or RHACM (ACM) operator package;
-- `assisted-installer-agent`, `assisted-installer`, and
-  `assisted-image-service` images from the MCE catalog;
+- the assisted-installer images used by the selected MCE/ACM version, to be
+  confirmed with the CaaS working group;
 - any CaaS-specific cluster installation artifacts.
 
 Do not add these images to the BMaaS inventory or to the Core and VMaaS lists.

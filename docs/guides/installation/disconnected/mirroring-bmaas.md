@@ -158,18 +158,23 @@ mirror_pullspec() {
   digest=${pullspec##*@}
   yq -o=json '.' "$idms_file" | jq -ers --arg source "$source" --arg digest "$digest" '
     [ .[] | .spec.imageDigestMirrors[] ] as $entries
-    | [ $entries[].mirrors[] ] as $all_mirrors
-    | if any($all_mirrors[]; . as $m | ($source == $m or ($source | startswith($m + "/"))))
-      then $source + "@" + $digest
+    | [ $entries[]
+        | . as $entry
+        | select($source == $entry.source or ($source | startswith($entry.source + "/")))
+        | {len: ($entry.source | length), entry: $entry} ]
+    | sort_by(-.len) as $matches
+    | if ($matches | length) == 0 then
+        [ $entries[].mirrors[] ] as $all_mirrors
+        | if any($all_mirrors[]; . as $m | ($source == $m or ($source | startswith($m + "/"))))
+          then $source + "@" + $digest
+          else empty
+          end
       else
-        $entries
-        | map(. as $entry
-            | select($source == $entry.source or ($source | startswith($entry.source + "/")))
-            | {len: ($entry.source | length), mirror: $entry.mirrors[0]})
-        | sort_by(-.len)
-        | .[0]
-        | select(. != null)
-        | .mirror + ($source[.len:]) + "@" + $digest
+        $matches[0].entry as $best
+        | if any($best.mirrors[]; . as $m | ($source == $m or ($source | startswith($m + "/"))))
+          then $source + "@" + $digest
+          else $best.mirrors[0] + ($source[($best.source | length):]) + "@" + $digest
+          end
       end
   '
 }
@@ -187,13 +192,14 @@ while read -r name pullspec; do
 done <<< "$release_images"
 ```
 
-The check accepts component references that are already under a mirror
-destination and probes them directly; upstream references are resolved through
-the release IDMS first. Either way it probes the direct mirror pullspec, so an
-upstream-reachable administration host cannot mask a missing mirror image. A
-missing image means the platform channel or architecture selection did not
-cover the hub release, or the external release mapping is incomplete; correct
-the selection or mapping and re-mirror before handoff.
+The check selects the most-specific matching IDMS source rule first. If the
+component is already under that rule's mirror destination it probes it
+directly; otherwise it maps the upstream reference through that rule. Either
+way it probes the direct mirror pullspec, so an upstream-reachable
+administration host cannot mask a missing mirror image. A missing image means
+the platform channel or architecture selection did not cover the hub release,
+or the external release mapping is incomplete; correct the selection or
+mapping and re-mirror before handoff.
 
 When `bmf.metal3.enabled` or `bmf.netbox.enabled` is true, the BMaaS install
 preflight requires the `baremetalhosts.metal3.io` CRD and a `Provisioning`

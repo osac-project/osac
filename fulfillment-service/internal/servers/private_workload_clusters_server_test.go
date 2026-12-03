@@ -163,6 +163,19 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		identityUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
+		identityUpdate.GetStatus().SetManagedClusterIdentity("acm-cluster-identity")
+		identityUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: identityUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.managed_cluster_identity"}},
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(identityUpdated.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
+		identityFetched, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{
+			Id: spokeResponse.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(identityFetched.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
+		spokeResponse = privatev1.WorkloadClustersCreateResponse_builder{Object: identityFetched.GetObject()}.Build()
 		Expect(spokeResponse.GetObject().GetSpec().GetSecret()).To(BeNil(), "spokes use their selected MaaS Hub's credentials")
 		Expect(spokeResponse.GetObject().GetSpec().GetSourceHub().GetId()).To(Equal(hubResponse.GetObject().GetId()))
 		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId()).To(Equal(hubWorkloadCluster.GetObject().GetId()))

@@ -60,7 +60,7 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 		Status: v1alpha1.WorkloadClusterStatus{Conditions: []v1alpha1.WorkloadClusterCondition{{
 			Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
 			Message: "ManagedCluster is available.", LastTransitionTime: transition,
-		}}},
+		}}, ManagedClusterIdentity: "cluster-identity-1"},
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -79,8 +79,9 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.NotNil(t, fulfillmentClient.update)
-	require.Equal(t, []string{"status.conditions"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
+	require.Equal(t, []string{"status.conditions", "status.managed_cluster_identity"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
 	require.Equal(t, "ManagedClusterAvailable", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
+	require.Equal(t, "cluster-identity-1", fulfillmentClient.update.GetObject().GetStatus().GetManagedClusterIdentity())
 	require.True(t, timestamppb.New(transition.Time).AsTime().Equal(
 		fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(),
 	))

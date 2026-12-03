@@ -64,7 +64,8 @@ type MaasSpokeConfig struct {
 }
 
 type WorkloadClusterStatus struct {
-	Conditions []WorkloadClusterCondition `json:"conditions,omitempty"`
+	Conditions             []WorkloadClusterCondition `json:"conditions,omitempty"`
+	ManagedClusterIdentity string                     `json:"managedClusterIdentity,omitempty"`
 }
 
 type WorkloadClusterCondition struct {

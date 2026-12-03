@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -51,6 +52,59 @@ func (r *ComputeInstanceReconciler) getTenant(ctx context.Context, instance *v1a
 	instance.SetTenantReferenceName(tenant.GetName())
 	instance.SetTenantReferenceNamespace(tenant.GetNamespace())
 
+	return tenant, nil
+}
+
+// resolveVMNamespace returns an empty namespace and no error while placement is pending.
+func resolveVMNamespace(
+	ctx context.Context,
+	reader client.Reader,
+	instanceID string,
+	tenantKey client.ObjectKey,
+	networkingNamespace string,
+	providerNetworkingEnabled bool,
+) (string, error) {
+	if instanceID == "" {
+		return "", errors.New("ComputeInstance ID is required to resolve the VM namespace")
+	}
+
+	if !providerNetworkingEnabled {
+		tenant, err := getNonDeletingTenant(ctx, reader, tenantKey)
+		if err != nil {
+			return "", err
+		}
+		if tenant.Status.Phase != v1alpha1.TenantPhaseReady {
+			return "", nil
+		}
+		return tenantVMNamespace(tenant), nil
+	}
+
+	attachment, err := getComputeInstanceNetworkAttachment(ctx, reader, networkingNamespace, instanceID)
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get NetworkAttachment for ComputeInstance %s: %w", instanceID, err)
+	}
+	target := attachment.Spec.Target
+	if attachment.Annotations[osacTenantKey] != tenantKey.Name ||
+		target.Kind != v1alpha1.NetworkAttachmentTargetComputeInstance || target.ID != instanceID {
+		return "", fmt.Errorf("NetworkAttachment %s does not match the owner and tenant for ComputeInstance %s", attachment.Name, instanceID)
+	}
+	if !attachment.DeletionTimestamp.IsZero() {
+		return "", nil
+	}
+	return vmAttachmentNamespace(attachment), nil
+}
+
+func getNonDeletingTenant(ctx context.Context, reader client.Reader, key client.ObjectKey) (*v1alpha1.Tenant, error) {
+	tenant := &v1alpha1.Tenant{}
+	if err := reader.Get(ctx, key, tenant); err != nil {
+		return nil, fmt.Errorf("get tenant %s: %w", key, err)
+	}
+	if !tenant.DeletionTimestamp.IsZero() {
+		return nil, fmt.Errorf("%w: %s", ErrTenantBeingDeleted, key)
+	}
 	return tenant, nil
 }
 

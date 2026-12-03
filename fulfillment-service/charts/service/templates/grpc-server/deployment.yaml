@@ -66,14 +66,6 @@ spec:
           items:
           - key: tls.crt
             path: tls.crt
-      {{- if .Values.aiGrid.git.token.secretName }}
-      - name: ai-grid-git-token
-        secret:
-          secretName: {{ .Values.aiGrid.git.token.secretName }}
-          items:
-          - key: {{ .Values.aiGrid.git.token.secretKey }}
-            path: token
-      {{- end }}
       - name: vault-credentials
         projected:
           sources:
@@ -187,10 +179,6 @@ spec:
           value: {{ .Values.aiGrid.git.branch | quote }}
         - name: AI_GRID_GIT_READ_MAX_AGE
           value: {{ .Values.aiGrid.git.readMaxAge | quote }}
-        {{- if .Values.aiGrid.git.token.secretName }}
-        - name: AI_GRID_GIT_TOKEN_FILE
-          value: /etc/fulfillment-grpc-server/ai-grid-git/token
-        {{- end }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -232,11 +220,6 @@ spec:
         - name: token-encryption-cert
           mountPath: /etc/fulfillment-token-encryption
           readOnly: true
-        {{- if .Values.aiGrid.git.token.secretName }}
-        - name: ai-grid-git-token
-          mountPath: /etc/fulfillment-grpc-server/ai-grid-git
-          readOnly: true
-        {{- end }}
         command:
         {{ if .Values.debug }}
         - dlv

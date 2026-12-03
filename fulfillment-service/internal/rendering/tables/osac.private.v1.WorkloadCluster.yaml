@@ -35,6 +35,9 @@ columns:
 - header: CAPABILITY-MISSING
   value: "this.status.conditions.filter(c, c.type == 'CapabilityMissing').map(c, c.status).join(', ')"
 
+- header: LABELS-RECONCILED
+  value: "this.status.conditions.filter(c, c.type == 'LabelsReconciled').map(c, c.status).join(', ')"
+
 - header: SOURCE-HUB
   value: this.spec.source_hub.name
 

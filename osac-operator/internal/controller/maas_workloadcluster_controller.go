@@ -676,12 +676,27 @@ func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservation(
 		}
 	}
 	if err := patchManagedClusterLabels(ctx, remote, managedCluster, registration); err != nil {
-		return err
+		reason, message := managedClusterLabelsFailure(err)
+		statusErr := r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
+			statusObject.SetManagedClusterIdentity(identity)
+			setObservationConditions(statusObject, managedCluster)
+			setCondition(statusObject, "LabelsReconciled", workloadClusterStatusFalse, reason, message)
+		})
+		return errors.Join(statusErr, err)
 	}
 	return r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
 		statusObject.SetManagedClusterIdentity(identity)
 		setObservationConditions(statusObject, managedCluster)
+		setCondition(statusObject, "LabelsReconciled", workloadClusterStatusTrue, "LabelsApplied",
+			"Desired labels are applied to the ACM ManagedCluster.")
 	})
+}
+
+func managedClusterLabelsFailure(err error) (string, string) {
+	if apierrors.IsForbidden(err) {
+		return "LabelPatchForbidden", "MaaS credentials are not authorized to patch ManagedCluster labels."
+	}
+	return "LabelReconciliationFailed", "Could not apply desired labels to the ACM ManagedCluster."
 }
 
 func managedClusterIdentity(managedCluster *unstructured.Unstructured) (string, bool) {
@@ -709,6 +724,8 @@ func setManagedClusterIdentityFailure(
 		statusObject.SetManagedClusterIdentity(identity)
 	}
 	setFailureConditions(statusObject, reason, message, false, "Capability checks are not implemented.")
+	setCondition(statusObject, "LabelsReconciled", workloadClusterStatusFalse, reason,
+		"Desired labels were not applied because the ManagedCluster identity could not be verified.")
 }
 
 func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
@@ -716,6 +733,13 @@ func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
 ) error {
 	return r.updateWorkloadClusterStatus(ctx, id, func(statusObject *privatev1.WorkloadClusterStatus) {
 		setFailureConditions(statusObject, reason, message, unreachable, "Capability checks are not implemented.")
+		if reason == "ManagedClusterNotFound" {
+			setCondition(statusObject, "LabelsReconciled", workloadClusterStatusFalse, reason,
+				"The ACM ManagedCluster was not found, so its desired labels could not be applied.")
+		} else if unreachable {
+			setCondition(statusObject, "LabelsReconciled", string(metav1.ConditionUnknown), reason,
+				"Cannot verify desired labels while the MaaS Hub is unreachable.")
+		}
 	})
 }
 

@@ -163,10 +163,24 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(4))
+		for _, condition := range spokeResponse.GetObject().GetStatus().GetConditions() {
+			Expect(condition.GetStatus()).To(Equal("Unknown"))
+		}
 		identityUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
 		identityUpdate.GetStatus().SetManagedClusterIdentity("acm-cluster-identity")
+		for index, condition := range identityUpdate.GetStatus().GetConditions() {
+			if condition.GetType() == "LabelsReconciled" {
+				identityUpdate.GetStatus().Conditions[index] = privatev1.WorkloadClusterCondition_builder{
+					Type: "LabelsReconciled", Status: "False", Reason: "LabelPatchForbidden",
+					Message: "MaaS credentials are not authorized to patch ManagedCluster labels.",
+				}.Build()
+			}
+		}
 		identityUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
-			Object: identityUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.managed_cluster_identity"}},
+			Object: identityUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+				"status.managed_cluster_identity", "status.conditions",
+			}},
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityUpdated.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
@@ -175,6 +189,15 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityFetched.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
+		Expect(identityFetched.GetObject().GetStatus().GetConditions()).To(HaveLen(4))
+		for _, condition := range identityFetched.GetObject().GetStatus().GetConditions() {
+			if condition.GetType() == "LabelsReconciled" {
+				Expect(condition.GetStatus()).To(Equal("False"))
+				Expect(condition.GetReason()).To(Equal("LabelPatchForbidden"))
+			} else {
+				Expect(condition.GetStatus()).To(Equal("Unknown"))
+			}
+		}
 		spokeResponse = privatev1.WorkloadClustersCreateResponse_builder{Object: identityFetched.GetObject()}.Build()
 		Expect(spokeResponse.GetObject().GetSpec().GetSecret()).To(BeNil(), "spokes use their selected MaaS Hub's credentials")
 		Expect(spokeResponse.GetObject().GetSpec().GetSourceHub().GetId()).To(Equal(hubResponse.GetObject().GetId()))
@@ -182,10 +205,6 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
 			"ai-grid/enabled": "true", "location": "west",
 		}))
-		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(3))
-		for _, condition := range spokeResponse.GetObject().GetStatus().GetConditions() {
-			Expect(condition.GetStatus()).To(Equal("Unknown"))
-		}
 		roleUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
 		roleUpdate.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: hubResponse.GetObject().GetId()}.Build())
 		roleUpdate.GetSpec().GetMaasSpokeConfig().SetMaasHub(

@@ -76,6 +76,34 @@
   when: >-
     (item.metadata.labels | default({})).get('osac.openshift.io/storage-protocol', '') == 'block'
 
+# A DataVolume's volumeMode cannot be changed in place: CDI's validating webhook
+# rejects any spec update on an existing DataVolume ("Cannot update DataVolume
+# Spec"), and both disk tasks reconcile an existing object (the additional-disk
+# task applies; the root-disk task updates it). A disk created before a tier
+# became a block tier would therefore fail the whole provisioning if this role
+# rendered volumeMode: Block for it. Keep the mode an existing disk already has,
+# and choose the tier's mode only for disks this run creates.
+- name: Read the DataVolumes this VM may already have
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: DataVolume
+    namespace: "{{ compute_instance_target_namespace }}"
+  register: _vm_existing_datavolumes
+
+- name: Initialize the existing DataVolume volume mode map
+  ansible.builtin.set_fact:
+    _vm_existing_volume_modes: {}
+
+- name: Record the volume mode of each existing DataVolume
+  ansible.builtin.set_fact:
+    _vm_existing_volume_modes: >-
+      {{ _vm_existing_volume_modes
+         | combine({item.metadata.name: item.spec.pvc.volumeMode | default('Filesystem')}) }}
+  loop: "{{ _vm_existing_datavolumes.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
 # Phase 2: Create resources using resolved StorageClasses.
 
 # Root disk DV is created without `apply` because CDI mutates registry-source DVs
@@ -105,7 +133,10 @@
         pvc:
           accessModes:
             - ReadWriteOnce
-          volumeMode: "{{ 'Block' if boot_disk_storage_class in _vm_block_storage_classes | default([]) else 'Filesystem' }}"
+          volumeMode: >-
+            {{ _vm_existing_volume_modes.get(
+                 compute_instance_name ~ '-root-disk',
+                 'Block' if boot_disk_storage_class in _vm_block_storage_classes | default([]) else 'Filesystem') }}
           resources:
             requests:
               storage: "{{ vm_boot_disk_size }}"
@@ -132,7 +163,10 @@
         pvc:
           accessModes:
             - ReadWriteOnce
-          volumeMode: "{{ 'Block' if additional_disk_storage_classes[idx] in _vm_block_storage_classes | default([]) else 'Filesystem' }}"
+          volumeMode: >-
+            {{ _vm_existing_volume_modes.get(
+                 compute_instance_name ~ '-disk-' ~ (idx + 1),
+                 'Block' if additional_disk_storage_classes[idx] in _vm_block_storage_classes | default([]) else 'Filesystem') }}
           resources:
             requests:
               storage: "{{ item.sizeGiB }}Gi"

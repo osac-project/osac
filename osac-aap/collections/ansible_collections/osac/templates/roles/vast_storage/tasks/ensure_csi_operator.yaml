@@ -201,8 +201,11 @@
 # Only existing VastCSIDriver CRs are patched: a driver that was installed some
 # other way (or a cluster without the operator's CRD) has nothing to patch, and
 # k8s_info reports that as an empty result rather than an error.
+#
+# The alignment runs in both directions: a driver left at verifySsl=false by an
+# earlier run with validation disabled must go back to true when the backend is
+# reconfigured to validate certificates.
 - name: Read the VastCSIDriver CRs to align with the backend TLS setting
-  when: not (vast_storage_validate_certs | bool)
   kubernetes.core.k8s_info:
     api_version: storage.vastdata.com/v1
     kind: VastCSIDriver
@@ -213,8 +216,10 @@
 
 - name: Match VAST CSI TLS verification to the backend setting
   when:
-    - not (vast_storage_validate_certs | bool)
     - item.resources | default([]) | length > 0
+    - >-
+      not (item.resources[0].spec.verifySsl is defined
+           and (item.resources[0].spec.verifySsl | bool) == (vast_storage_validate_certs | bool))
   kubernetes.core.k8s:
     state: patched
     api_version: storage.vastdata.com/v1
@@ -223,7 +228,7 @@
     namespace: "{{ vast_storage_csi_operator_namespace }}"
     definition:
       spec:
-        verifySsl: false
+        verifySsl: "{{ vast_storage_validate_certs | bool }}"
   loop: "{{ _vast_csi_driver_crs.results | default([]) }}"
   loop_control:
     label: "{{ item.item | default('') }}"

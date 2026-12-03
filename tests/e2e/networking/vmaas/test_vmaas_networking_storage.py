@@ -22,23 +22,31 @@ disk image.
 
 from __future__ import annotations
 
+import contextlib
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
 
+from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     registered_ssh_key_secret,
     wait_for_cr,
     wait_for_deletion,
+    wait_for_external_ip_allocated,
+    wait_for_external_ip_cr,
+    wait_for_external_ip_deletion,
+    wait_for_nat_gateway_deletion,
+    wait_for_nat_gateway_ready,
     wait_for_provision,
     wait_for_running,
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run
-from tests.e2e.networking.vmaas import guest_ssh
+from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.vmaas import guest_ssh, stack
 
 # Registers the default-network fixture for this module. It is fetched by name
 # below rather than named as a parameter: the parameter would shadow the import.
@@ -80,8 +88,70 @@ def storage_endpoint() -> StorageEndpoint:
 
 
 @pytest.fixture(scope="module")
-def storage_vm(
+def storage_nat(
     request: pytest.FixtureRequest,
+    grpc: GRPCClient,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    external_ip_pool_cidr: str,
+    net_test_run_id: str,
+) -> Iterator[dict[str, str]]:
+    """A NATGateway on the test VirtualNetwork, i.e. the tenant's SNAT path to the VIP.
+
+    The suite network is created by ``default_networking`` and has no NATGateway of
+    its own; tenant default networking's gateway is bound to its own VirtualNetwork.
+    Without this the guest has no route to the storage server, so mount and write
+    would fail for a networking reason, not a storage one.
+    """
+    network: dict[str, str] = request.getfixturevalue("default_networking")
+    pool = stack.resolve_external_ip_pool(
+        private_grpc=private_grpc,
+        k8s_hub_client=k8s_hub_client,
+        name=f"storage-nat-pool-{net_test_run_id}",
+        cidr=external_ip_pool_cidr,
+    )
+    eip_id = grpc.create_external_ip(name=f"storage-nat-eip-{net_test_run_id}", pool=pool["id"])
+    eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
+    nat_id = ""
+    nat_cr = ""
+    try:
+        wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr)
+        # The server accepts a NATGateway only once the API, not only the CR, says ALLOCATED.
+        stack.wait_for_grpc_external_ip_allocated(grpc, eip_id)
+        nat_id = grpc.create_nat_gateway(
+            name=f"storage-nat-{net_test_run_id}",
+            virtual_network_id=network["virtual_network_id"],
+            external_ip_id=eip_id,
+        )
+        nat_cr = poll_until(
+            fn=lambda: k8s_hub_client.get_nat_gateway_name(uuid=nat_id, checked=False),
+            until=lambda name: name != "",
+            retries=30,
+            delay=5,
+            description=f"NATGateway CR for storage-nat-{net_test_run_id}",
+            resource_kind=WaitResourceKind.NAT_GATEWAY,
+            resource_id=nat_id,
+        )
+        wait_for_nat_gateway_ready(k8s=k8s_hub_client, name=nat_cr)
+        yield network
+    finally:
+        if nat_id:
+            with contextlib.suppress(Exception):
+                grpc.delete_nat_gateway(nat_gateway_id=nat_id)
+                if nat_cr:
+                    wait_for_nat_gateway_deletion(k8s=k8s_hub_client, name=nat_cr)
+        with contextlib.suppress(Exception):
+            grpc.delete_external_ip(external_ip_id=eip_id)
+            wait_for_external_ip_deletion(k8s=k8s_hub_client, name=eip_cr)
+        if pool.get("owned"):
+            with contextlib.suppress(Exception):
+                private_grpc.delete_external_ip_pool(pool_id=pool["id"])
+
+
+@pytest.fixture(scope="module")
+def storage_vm(
+    storage_endpoint: StorageEndpoint,
+    storage_nat: dict[str, str],
     cli: OsacCLI,
     k8s_hub_client: K8sClient,
     default_instance_type: str,
@@ -91,22 +161,26 @@ def storage_vm(
     net_ssh_public_key: str,
     net_test_run_id: str,
 ) -> Iterator[dict[str, str]]:
-    """One ComputeInstance on the default network, booted from the storage tier."""
-    network: dict[str, str] = request.getfixturevalue("default_networking")
+    """One ComputeInstance on the SNAT-capable default network, booted from the storage tier."""
     secret_name = f"e2e-storage-key-{net_test_run_id}"
     with registered_ssh_key_secret(cli, net_ssh_public_key, secret_name):
         ci_id = cli.create_compute_instance(
             template=vm_template,
             name=f"storage-vm-{net_test_run_id}",
-            network_attachments=[{"subnet": network["subnet_id"], "security_groups": [network["security_group_id"]]}],
+            network_attachments=[
+                {"subnet": storage_nat["subnet_id"], "security_groups": [storage_nat["security_group_id"]]}
+            ],
             ssh_key=secret_name,
             instance_type=default_instance_type,
             disk_image=default_disk_image,
             boot_disk_storage_tier=default_storage_tier,
         )
-        cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
-        vm = {"id": ci_id, "cr": cr_name, "namespace": ""}
+        # Clean up from the ID as soon as it exists: a failed CR discovery must not
+        # leak the instance, and the outer context removes its SSH-key Secret.
+        cr_name = ""
         try:
+            cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
+            vm = {"id": ci_id, "cr": cr_name, "namespace": ""}
             wait_for_provision(k8s=k8s_hub_client, name=cr_name)
             wait_for_running(k8s=k8s_hub_client, name=cr_name)
             vm["namespace"] = poll_until(
@@ -115,11 +189,14 @@ def storage_vm(
                 retries=60,
                 delay=5,
                 description=f"VMI namespace for {cr_name}",
+                resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+                resource_id=cr_name,
             )
             yield vm
         finally:
-            cli.delete_compute_instance(ci_id=ci_id)
-            wait_for_deletion(k8s=k8s_hub_client, name=cr_name)
+            cli.delete_compute_instance(uuid=ci_id)
+            if cr_name:
+                wait_for_deletion(k8s=k8s_hub_client, name=cr_name)
 
 
 def _guest(vm: dict[str, str], command: str, *, timeout: int = 60) -> tuple[str, int]:
@@ -154,16 +231,28 @@ def _server_has_file(endpoint: StorageEndpoint, name: str) -> bool:
 
 
 @pytest.mark.requires_vmaas
-def test_vm_disk_is_bound_on_the_tier(storage_vm: dict[str, str], k8s_hub_client: K8sClient) -> None:
-    """The root DataVolume is bound on a tenant StorageClass, not on an empty local disk."""
+def test_vm_disk_is_bound_on_the_tier(
+    storage_vm: dict[str, str], k8s_hub_client: K8sClient, default_storage_tier: str
+) -> None:
+    """The root DataVolume is bound on the StorageClass of the requested tier."""
     pvc = k8s_hub_client.get_json(
         resource="pvc", name=f"{storage_vm['cr']}-root-disk", namespace=storage_vm["namespace"]
     )
     phase = pvc.get("status", {}).get("phase")
     storage_class = pvc.get("spec", {}).get("storageClassName", "")
     volume_mode = pvc.get("spec", {}).get("volumeMode", "Filesystem")
+    # A Bound PVC on any local class would pass a mere presence check, so resolve the
+    # class the requested tier maps to for this tenant and compare names.
+    ci = k8s_hub_client.get_json(resource="computeinstance", name=storage_vm["cr"])
+    tenant = ci.get("status", {}).get("tenantReference", {}).get("name", "") or ci.get("metadata", {}).get(
+        "annotations", {}
+    ).get("osac.openshift.io/tenant", "")
+    assert tenant, f"ComputeInstance {storage_vm['cr']} has no tenant reference"
+    expected_class = k8s_hub_client.get_storage_class_for_tier(tier_name=default_storage_tier, tenant_name=tenant)
     assert phase == "Bound", f"root disk {storage_vm['cr']}-root-disk is {phase!r}"
-    assert storage_class, "the root disk has no StorageClass, so the tier did not resolve"
+    assert storage_class == expected_class, (
+        f"root disk is on StorageClass {storage_class!r}, expected {expected_class!r} for tier {default_storage_tier!r}"
+    )
     assert volume_mode in {"Filesystem", "Block"}, f"unexpected volume mode {volume_mode!r}"
 
 
@@ -204,6 +293,8 @@ def test_guest_mounts_the_export_through_the_nat(
             retries=12,
             delay=5,
             description=f"{marker} to appear on {storage_endpoint.export}",
+            resource_kind=WaitResourceKind.VOLUME,
+            resource_id=server_path,
         )
     finally:
         _guest(storage_vm, f"sudo umount {MOUNTPOINT} || true", timeout=60)

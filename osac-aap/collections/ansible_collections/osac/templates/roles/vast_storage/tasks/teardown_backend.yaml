@@ -229,8 +229,8 @@
       no_log: true
 
     # setup.yaml also publishes an unsuffixed alias (vast-tenant-config-<tenant>)
-    # for the operator's vendor Volume provisioner. It is per tenant, so delete
-    # it only when it belongs to this backend; another backend may own it.
+    # for the operator's vendor Volume provisioner. It is per tenant, so delete it
+    # only when it belongs to this backend; another backend may own it.
     - name: Read the operator alias tenant config Secret
       when: _vast_teardown_clean | bool
       kubernetes.core.k8s_info:
@@ -241,20 +241,85 @@
       register: _vast_teardown_alias
       no_log: true
 
-    - name: Delete the operator alias Secret when it belongs to this backend
+    # This backend owns the alias. Removing it is only safe when nobody else uses
+    # the tenant; with a shared tenant the vendor provisioner has no fallback, so
+    # hand the alias over to a surviving backend instead.
+    - name: Delete or hand over the operator alias Secret
       when:
         - _vast_teardown_clean | bool
         - _vast_teardown_alias.resources | default([]) | length > 0
         - >-
           (_vast_teardown_alias.resources[0].metadata.labels | default({}))
           .get('osac.openshift.io/storage-backend-id', '') == _vast_backend_id
-      kubernetes.core.k8s:
-        state: absent
-        api_version: v1
-        kind: Secret
-        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
-        namespace: "{{ vast_storage_config_namespace }}"
-      no_log: true
+      block:
+        - name: Initialize the surviving backend identity and payload
+          ansible.builtin.set_fact:
+            _vast_teardown_alias_survivor_id: ""
+            _vast_teardown_alias_survivor_data: {}
+
+        - name: Read a surviving backend's tenant config Secret
+          when:
+            - _vast_skip_tenant_delete | default(false) | bool
+            - _vast_same_endpoint_backends | default([]) | length > 0
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "{{ _vast_same_endpoint_backends[0] }}"
+            namespace: "{{ vast_storage_config_namespace }}"
+          register: _vast_teardown_alias_survivor
+          no_log: true
+
+        - name: Take the surviving backend's identity and payload
+          when:
+            - _vast_teardown_alias_survivor is defined
+            - _vast_teardown_alias_survivor.resources | default([]) | length > 0
+          ansible.builtin.set_fact:
+            _vast_teardown_alias_survivor_id: >-
+              {{ _vast_teardown_alias_survivor.resources[0].metadata.labels
+                 ['osac.openshift.io/storage-backend-id'] | default('') }}
+            _vast_teardown_alias_survivor_data: >-
+              {{ _vast_teardown_alias_survivor.resources[0].data | default({}) }}
+          no_log: true
+
+        - name: Hand the operator alias over to the surviving backend
+          when: _vast_teardown_alias_survivor_id | length > 0
+          kubernetes.core.k8s:
+            state: present
+            force: true
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+                namespace: "{{ vast_storage_config_namespace }}"
+                labels:
+                  app.kubernetes.io/managed-by: osac-aap
+                  osac.openshift.io/storage-backend-id: "{{ _vast_teardown_alias_survivor_id }}"
+                  osac.openshift.io/storage-config-alias: "true"
+              type: Opaque
+              data: "{{ _vast_teardown_alias_survivor_data }}"
+          no_log: true
+
+        - name: Delete the operator alias Secret when no other backend uses the tenant
+          when:
+            - not (_vast_skip_tenant_delete | default(false) | bool)
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Secret
+            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+            namespace: "{{ vast_storage_config_namespace }}"
+          no_log: true
+
+        - name: Warn when a shared tenant alias could not be handed over
+          when:
+            - _vast_skip_tenant_delete | default(false) | bool
+            - _vast_teardown_alias_survivor_id | length == 0
+          ansible.builtin.debug:
+            msg: >-
+              Operator alias {{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }} is left in place:
+              the tenant is still used by {{ _vast_same_endpoint_backends | default([]) | join(', ') | default('another backend', true) }},
+              but no surviving tenant config Secret could be read to take it over.
 
     - name: Warn if tenant config Secret preserved due to cleanup failures
       when: >-

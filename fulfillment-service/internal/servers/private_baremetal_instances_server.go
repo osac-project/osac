@@ -468,6 +468,12 @@ func (s *PrivateBareMetalInstancesServer) Update(ctx context.Context,
 		if err := validateBareMetalImmutability(current, candidate, request.GetUpdateMask()); err != nil {
 			return err
 		}
+		if err := enqueueBareMetalInstanceLifecycleNotification(ctx, current, candidate); err != nil {
+			s.logger.ErrorContext(ctx, "Failed to enqueue bare metal instance lifecycle notification",
+				slog.String("id", candidate.GetId()),
+				slog.Any("error", err),
+			)
+		}
 		return nil
 	})
 	return

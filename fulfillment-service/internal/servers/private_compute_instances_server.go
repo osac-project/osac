@@ -541,7 +541,16 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 				return err
 			}
 		}
-		return rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata())
+		if err := rejectStateChangeWhileDeleting(current, candidate, current.GetMetadata()); err != nil {
+			return err
+		}
+		if err := enqueueComputeInstanceLifecycleNotification(ctx, current, candidate); err != nil {
+			s.logger.ErrorContext(ctx, "Failed to enqueue compute instance lifecycle notification",
+				slog.String("id", candidate.GetId()),
+				slog.Any("error", err),
+			)
+		}
+		return nil
 	})
 	if err != nil {
 		return

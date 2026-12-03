@@ -508,6 +508,7 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 				'changes',
 				'installation_settings',
 				'notification_intent',
+				'notification_outbox',
 				'project_membership_subjects',
 				'quota_outbox',
 				'schema_migrations',

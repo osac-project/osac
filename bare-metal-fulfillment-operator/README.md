@@ -200,23 +200,6 @@ make uninstall
 make undeploy
 ```
 
-### Upgrading from BareMetalPool
-
-BareMetalPool was removed in OSAC-7259. Helm does not delete CRDs that are
-removed from a chart, so clusters provisioned before the removal must drain
-existing resources once, while the previous operator version is still running:
-
-``` sh
-# Let the running operator finish pool teardown (AAP cleanup, label removal):
-kubectl delete baremetalpools --all -n <bmf-namespace>
-# Then remove the now-orphaned CRD:
-kubectl delete crd baremetalpools.osac.openshift.io
-```
-
-Deleting the CRD removes any remaining BareMetalPool objects regardless of
-finalizers. BareMetalInstance host claiming is unaffected: it selects hosts
-through profile hostSelector labels against the inventory.
-
 ## Project Distribution
 
 Following are the steps to build the installer and distribute this project to

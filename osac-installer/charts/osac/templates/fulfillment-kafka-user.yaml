@@ -47,3 +47,32 @@ spec:
           - IdempotentWrite
         host: "*"
 {{- end }}
+{{- if and .Values.kafka.enabled .Values.service.enabled .Values.service.audit.consumer.enabled }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ include "osac.auditKafkaUserName" . }}
+  namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- include "osac.labels" . | nindent 4 }}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+    - resource:
+        type: topic
+        name: osac.audit.
+        patternType: prefix
+      operations: [Read, Describe]
+      host: "*"
+    - resource:
+        type: group
+        name: osac.audit.fulfillment
+        patternType: literal
+      operations: [Read, Describe]
+      host: "*"
+{{- end }}

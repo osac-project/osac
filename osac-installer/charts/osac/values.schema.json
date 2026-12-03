@@ -958,6 +958,39 @@
             }
           }
         },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection", "clientCertSecret"],
+                  "properties": {
+                    "connection": {"type": "array"},
+                    "clientCertSecret": {"type": "string", "minLength": 1}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
+        },
         "certs": {
           "type": "object",
           "description": "TLS certificate configuration",

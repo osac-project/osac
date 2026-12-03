@@ -16,6 +16,7 @@ package start
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/auditconsumer"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/consoleproxy"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/controller"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/eventpublisher"
@@ -34,6 +35,7 @@ func Cmd() *cobra.Command {
 		Args:                  cobra.NoArgs,
 	}
 	result.AddCommand(consoleproxy.Cmd())
+	result.AddCommand(auditconsumer.Cmd())
 	result.AddCommand(controller.Cmd())
 	result.AddCommand(eventpublisher.Cmd())
 	result.AddCommand(grpcserver.Cmd())

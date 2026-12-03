@@ -6342,6 +6342,7 @@ var _ = Describe("Private clusters server", func() {
 				removed := updateCandidate(candidate)
 				Expect(removed.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).
 					To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(removed.GetStatus())).To(BeFalse())
 
 				candidate = proto.Clone(removed).(*privatev1.Cluster)
 				candidate.GetSpec().GetNodeSets()["gpu"] = readded

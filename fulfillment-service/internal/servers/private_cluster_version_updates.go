@@ -486,9 +486,7 @@ func removeDeletedClusterUpgradeParticipants(active *privatev1.ClusterUpgradeAtt
 	}
 	merged := proto.Clone(active).(*privatev1.ClusterUpgradeAttemptState)
 	nodeSets := slices.DeleteFunc(merged.GetNodeSets(), func(nodeSet *privatev1.ClusterUpgradeNodeSetState) bool {
-		name := nodeSet.GetNodeSetId()
-		return candidate.GetSpec().GetNodeSets()[name] == nil &&
-			candidate.GetStatus().GetNodeSets()[name] == nil
+		return candidate.GetSpec().GetNodeSets()[nodeSet.GetNodeSetId()] == nil
 	})
 	merged.SetNodeSets(nodeSets)
 	return merged

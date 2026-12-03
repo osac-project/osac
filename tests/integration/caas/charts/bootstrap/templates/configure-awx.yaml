@@ -9,7 +9,7 @@ metadata:
     helm.sh/hook-weight: "10"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
-  backoffLimit: 0
+  backoffLimit: 2
   activeDeadlineSeconds: 900
   template:
     spec:

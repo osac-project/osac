@@ -7,12 +7,24 @@
 set -euo pipefail
 
 # Keep Kind's automatic export and failure cleanup separate from the caller's config.
+# Cluster creation is retried because CI hits transient runtime flakes. A failed
+# create leaves partial node containers behind and kind then refuses to recreate
+# the cluster ("node(s) already exist"), so every attempt clears leftovers first.
+# Callers reach this only after confirming the cluster does not exist.
+# OSAC_KIND_CREATE_RETRY_TIMEOUT overrides the retry budget; stub tests pin it
+# to 0 for a single attempt.
 create_kind_cluster() (
     local cli="$1" name="$2" config="$3" directory
     directory=$(mktemp -d "${TMPDIR:-/tmp}/osac-kind-create-XXXXXX") || return 1
     trap 'rm -rf -- "${directory}"' EXIT
-    "${cli}" create cluster --name "${name}" --config "${config}" --wait 60s \
-        --kubeconfig "${directory}/config"
+    # Invoked indirectly through retry_command, which shellcheck cannot see.
+    # shellcheck disable=SC2329
+    delete_then_create() {
+        "${cli}" delete cluster --name "${name}" || true
+        "${cli}" create cluster --name "${name}" --config "${config}" \
+            --wait 60s --kubeconfig "${directory}/config"
+    }
+    retry_command "${OSAC_KIND_CREATE_RETRY_TIMEOUT:-240}" 10 delete_then_create
 )
 
 # Prepare only a verified local Linux engine host; never persist sysctl changes.

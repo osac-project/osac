@@ -786,6 +786,9 @@ if [[ "${1:-}" == version ]]; then echo v3.0.0; else printf 'helm %s\\n' "$*" >>
         output = self.directory / "cluster.kubeconfig"
         output.write_text("existing context\n")
         self.env["MOCK_KIND_NODES"] = ""
+        # Pin the kind create retry budget to a single attempt so the failure
+        # cases fail fast instead of spending the CI retry budget.
+        self.env["OSAC_KIND_CREATE_RETRY_TIMEOUT"] = "0"
         cases = (("MOCK_KIND_CREATE_FAILURE", "1", "Kind create failed"),
                  ("MOCK_KIND_NODES_FAILURE", "1", "Could not list Podman Kind nodes"),
                  ("MOCK_PID_INSPECT_FAILURE", "1", "inspect"),

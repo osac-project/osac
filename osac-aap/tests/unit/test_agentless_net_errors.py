@@ -17,6 +17,7 @@ from test_agentless_network_state import (
     UID_ONE,
     UID_THREE,
     UID_TWO,
+    ensure_virtual_network,
     register_external_ip_pool,
     reserve_external_address,
     store_for,
@@ -228,6 +229,44 @@ def test_real_state_module_to_role_exhaustion_artifact(tmp_path, check_mode):
         }],
         "rescue": [capture_reporter()],
     }], {"message": "ExternalIPPool has no available addresses", "retryable": False})
+
+
+def test_real_subnet_vlan_exhaustion_is_public_and_final(tmp_path):
+    """A Subnet with no free VLAN publishes the actionable message and stops."""
+    store = store_for(tmp_path)
+    ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    run_play(tmp_path, [{
+        "name": "Exhaust the real Subnet VLAN range",
+        "block": [{
+            "name": "Reserve a Subnet with no free VLAN",
+            "osac.templates.agentless_net_state": {
+                "action": "reserve_subnet", "state_file": str(store.path),
+                "uid": UID_TWO, "tenant_id": TENANT_ONE,
+                "virtual_network_uid": UID_ONE,
+                "subnet_cidr": "10.0.1.0/24",
+                "trunk_interface": "eth1",
+                "ipam": {
+                    "gateway_ipv4": "10.0.1.1",
+                    "overlay_ipv4_cidrs": [],
+                    "physical_ipv4_cidrs": ["10.0.1.0/24"],
+                    "lb_vip_ipv4_cidrs": [],
+                },
+                "observed_switch_vlan_state": [{
+                    "interfaces": [{
+                        "name": TEST_REDACTION_SENTINEL,
+                        "vlan_ids": [],
+                    }],
+                    "used_vlan_ids": [],
+                    "reserved_vlan_ids": list(range(1, 4095)),
+                }],
+            },
+            "no_log": True,
+        }],
+        "rescue": [capture_reporter()],
+    }], {
+        "message": "No VLAN is available for this Subnet. Contact your cloud administrator.",
+        "retryable": False,
+    })
 
 
 @pytest.mark.parametrize("check_mode", [False, True])

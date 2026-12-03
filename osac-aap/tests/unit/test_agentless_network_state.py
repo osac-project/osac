@@ -2278,7 +2278,10 @@ def test_subnet_reservation_validates_pool_exhaustion_and_small_prefix(tmp_path)
     reserve_subnet(
         store, uid=UID_TWO, cidr=cidr, observed_vlan_ids=range(1, 4094)
     )
-    with pytest.raises(StateError, match="VLAN range is exhausted"):
+    with pytest.raises(
+        agentless_net_state.PublicStateError,
+        match="No VLAN is available for this Subnet",
+    ):
         reserve_subnet(
             store,
             uid=UID_THREE,

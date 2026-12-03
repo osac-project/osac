@@ -1,29 +1,40 @@
-# Copy to terraform.tfvars and adjust. The key file variables are mandatory.
+# Slurm cluster on OSAC bare metal instances, configured from the OSAC API.
+#
+# The nodes are completely isolated in their tenant network; each one gets
+# an external IP for the connectivity its setup and render units need. SSH
+# into the nodes works through the management interfaces of the lab hosts.
+#
+# Every node downloads the pinned osac CLI from quay.io, logs in against the
+# OSAC API with the service account credentials, and renders its Slurm
+# configuration from the API: the instances of the cluster are selected by
+# their labels, so nodes joining or leaving are picked up without
+# re-applying. The cloud-init — the service account credentials and the
+# munge key included — is stored in OSAC secrets and referenced from the
+# instances.
 
-# Tenant where the cluster is created:
-tenant = "tenant1"
+workers_count      = 2
 
-# Catalog item used by all the nodes (created with
-# `osac create -f ../../fulfillment-service/examples/catalog-items/slurm-node.yaml`):
-catalog_item = "slurm-node"
+tenant                 = "tenant1"
+cluster_name           = "slurm"
+subnet_name            = "default-ipv4"
+virtual_network_name   = "default"
+head_catalog_item      = "ci-bm-default"
+worker_catalog_item    = "ci-bm-default"
+head_instance_type     = "default"
+worker_instance_type   = "default"
+disk_image             = "test-infra-fedora-bmi-44"
 
-# Bare metal instance type used by all the nodes:
-instance_type = "e2e-bmi-type-4eceda2c"
+# An OSAC secret of type SERVICE_ACCOUNT_CREDENTIAL with client_id and
+# client_secret data entries. The nodes use it to query the API; it needs
+# list permissions on bare metal instances (the tenant-automation role on
+# the service account):
+service_account_secret = "osac-service-account-..."
 
-# Disk image, by name. Empty uses the catalog item default:
-# disk_image = ""
+# An OSAC secret of type SSH_PUBLIC_KEY with a public_key data entry:
+ssh_public_key_secret  = "tenant1"
 
-# Subnet and security group the nodes are attached to. The security group must
-# allow TCP 6817-6819 and TCP 22 from the subnet:
-subnet_name         = "slurm-subnet"
-security_group_name = "slurm-sg"
+api_url = "https://fulfillment-internal-api-osac-<cluster>.example.com"
 
-# SSH public key injected into the nodes' default user:
-ssh_public_key_file = "~/.ssh/slurm-cluster.pub"
-
-# Work key pair used by the workers to SSH to the head node:
-ssh_work_public_key_file  = "~/.ssh/slurm-work.pub"
-ssh_work_private_key_file = "~/.ssh/slurm-work"
-
-# Default user of the nodes' OS image:
-# ssh_user = "fedora"
+# PEM file with the API certificate authority, copied to the nodes. Empty
+# for a publicly signed API:
+api_ca_pem_file = "~/.config/osac/bundle.pem"

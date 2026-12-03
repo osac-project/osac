@@ -120,8 +120,14 @@ Step 2d gate validates and applies both kinds.
 
 A release uses the same version for the umbrella `osac` chart and every OSAC
 subchart. For a 0.6.0 release, every OSAC component image uses the `0.6.0`
-tag; third-party images (for example, Envoy) keep their own tags. Confirm the
-rendered image references against the released chart:
+tag; third-party images (for example, Envoy) keep their own tags.
+
+The examples use the final 0.6.0 release. If the final artifacts are not yet
+published, use the approved 0.6.0 pre-release version consistently for the
+chart and every OSAC component image, and record the exact version. Keep
+third-party image tags unchanged.
+
+Confirm the rendered image references against the released chart:
 
 ```bash
 helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values-upstream.yaml

@@ -187,6 +187,25 @@ func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuil
 // ResolveAAPSecretReaderIssuer selects a configured OIDC issuer for the reader
 // grant. An empty result disables the grant when there is no unique default.
 func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	return resolveGrantIssuer(trustedIssuers, configuredIssuer, "AAP Secret reader")
+}
+
+// ResolveControllerOAuthIssuer selects the trusted issuer used by the
+// osac-controller OAuth client. When more than one trusted issuer is configured,
+// an explicit selection is required so another issuer cannot impersonate that
+// client by reusing its client ID.
+func ResolveControllerOAuthIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	issuer, err := resolveGrantIssuer(trustedIssuers, configuredIssuer, "controller OAuth")
+	if err != nil {
+		return "", err
+	}
+	if issuer == "" {
+		return "", fmt.Errorf("controller OAuth issuer must be configured when there is not exactly one trusted token issuer")
+	}
+	return issuer, nil
+}
+
+func resolveGrantIssuer(trustedIssuers []string, configuredIssuer, grant string) (string, error) {
 	issuers := make(map[string]struct{}, len(trustedIssuers))
 	for _, issuer := range trustedIssuers {
 		normalized, err := normalizeIssuerURL(issuer)
@@ -209,7 +228,7 @@ func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer stri
 		return "", err
 	}
 	if _, ok := issuers[issuer]; !ok {
-		return "", errors.New("AAP Secret reader issuer must be one of the trusted token issuers")
+		return "", fmt.Errorf("%s issuer must be one of the trusted token issuers", grant)
 	}
 	return issuer, nil
 }

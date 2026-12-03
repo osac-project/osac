@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=ensure-aap-reader-secret.sh
-source "$(dirname "${BASH_SOURCE[0]}")/ensure-aap-reader-secret.sh"
+# shellcheck source=ensure-keycloak-client-secret.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ensure-keycloak-client-secret.sh"
 
 NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 SECRET_NAME="keycloak-client-secrets"

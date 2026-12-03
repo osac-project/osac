@@ -20,23 +20,26 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // PrivateProjectsServerBuilder contains the data and logic needed to create a private projects server.
 type PrivateProjectsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
+	logger                *slog.Logger
+	attributionLogic      auth.AttributionLogic
+	tenancyLogic          auth.TenancyLogic
+	controllerOAuthIssuer string
+	metricsRegisterer     prometheus.Registerer
+	filterDesc            protoreflect.MessageDescriptor
 }
 
 var _ privatev1.ProjectsServer = (*PrivateProjectsServer)(nil)
@@ -44,9 +47,10 @@ var _ privatev1.ProjectsServer = (*PrivateProjectsServer)(nil)
 // PrivateProjectsServer is the implementation of the private projects gRPC service.
 type PrivateProjectsServer struct {
 	privatev1.UnimplementedProjectsServer
-	logger  *slog.Logger
-	generic *GenericServer[*privatev1.Project]
-	dao     *dao.GenericDAO[*privatev1.Project]
+	logger                *slog.Logger
+	controllerOAuthIssuer string
+	generic               *GenericServer[*privatev1.Project]
+	dao                   *dao.GenericDAO[*privatev1.Project]
 }
 
 // NewPrivateProjectsServer creates a new builder for the private projects server.
@@ -69,6 +73,13 @@ func (b *PrivateProjectsServerBuilder) SetAttributionLogic(value auth.Attributio
 // SetTenancyLogic sets the tenancy logic. This is mandatory.
 func (b *PrivateProjectsServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *PrivateProjectsServerBuilder {
 	b.tenancyLogic = value
+	return b
+}
+
+// SetControllerOAuthIssuer sets the trusted issuer for the osac-controller
+// OAuth client. Without it, reserved system Project creation is denied.
+func (b *PrivateProjectsServerBuilder) SetControllerOAuthIssuer(value string) *PrivateProjectsServerBuilder {
+	b.controllerOAuthIssuer = value
 	return b
 }
 
@@ -100,7 +111,8 @@ func (b *PrivateProjectsServerBuilder) Build() (result *PrivateProjectsServer, e
 
 	// Create the server early, so that we can use its methods:
 	s := &PrivateProjectsServer{
-		logger: b.logger,
+		logger:                b.logger,
+		controllerOAuthIssuer: b.controllerOAuthIssuer,
 	}
 
 	// Create the DAO used to read the project this server is asked to delete:
@@ -187,9 +199,71 @@ func (s *PrivateProjectsServer) Create(ctx context.Context,
 	}
 	metadata.SetProject(project)
 
-	// Call the generic server to create the project:
-	err = s.generic.Create(ctx, request, &response)
+	if auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
+		if !auth.IsControllerOAuthClient(ctx, s.controllerOAuthIssuer) {
+			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
+		}
+		return s.createSystemProject(ctx, request)
+	}
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
+		func(_ context.Context, _, candidate *privatev1.Project) error {
+			meta := candidate.GetMetadata()
+			if auth.IsReservedSystemProject(meta.GetTenant(), meta.GetName(), meta.GetProject()) ||
+				auth.IsInReservedSystemProjectScope(meta.GetTenant(), meta.GetProject()) {
+				return grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
+			}
+			return nil
+		})
 	return
+}
+
+func (s *PrivateProjectsServer) createSystemProject(ctx context.Context,
+	request *privatev1.ProjectsCreateRequest) (response *privatev1.ProjectsCreateResponse, err error) {
+	tenant := request.GetObject().GetMetadata().GetTenant()
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.ReportError(&err)
+
+	// Serialize with tenant deletion before touching the project row.
+	var active bool
+	err = tx.QueryRow(ctx, `select deletion_timestamp = 'epoch' from tenants where name = $1 for no key update`, tenant).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !active) {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the system project requires an active tenant")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock tenant for system project creation: %w", err)
+	}
+
+	subject := *auth.SubjectFromContext(ctx)
+	subject.Tenant = tenant
+	ctx = auth.ContextWithSubject(ctx, &subject)
+	createErr := tx.Savepoint(ctx, func(ctx context.Context) error {
+		return s.generic.Create(ctx, request, &response)
+	})
+	if grpcstatus.Code(createErr) != grpccodes.AlreadyExists {
+		return response, createErr
+	}
+
+	var id string
+	err = tx.QueryRow(ctx, `select id, deletion_timestamp = 'epoch'
+		from projects where tenant = $1 and name = $2::ltree and project = ''::ltree for no key update`,
+		tenant, auth.SystemProjectName).Scan(&id, &active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, createErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read existing system project: %w", err)
+	}
+	if !active {
+		return nil, grpcstatus.Error(grpccodes.FailedPrecondition, "the existing system project is pending deletion")
+	}
+	existing, err := s.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
+	if err != nil {
+		return nil, err
+	}
+	return privatev1.ProjectsCreateResponse_builder{Object: existing.GetObject()}.Build(), nil
 }
 
 func (s *PrivateProjectsServer) Update(ctx context.Context,

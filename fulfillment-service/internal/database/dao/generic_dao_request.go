@@ -291,7 +291,8 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 
 	// If the visibility is unrestricted, it means that the user has permission to see all tenants and projects,
 	// so we don't need to apply any filtering:
-	if r.visibility.IsTotal() {
+	if r.visibility.GrantsAllProjects() {
+		r.addSystemProjectExclusion()
 		result = true
 		return
 	}
@@ -384,8 +385,26 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 	result = filters > 0
 	if !result {
 		r.sql.filter.Reset()
+	} else {
+		r.addSystemProjectExclusion()
 	}
 	return
+}
+
+func (r *request[O]) addSystemProjectExclusion() {
+	if !r.visibility.HidesSystemProjects() {
+		return
+	}
+	if r.sql.filter.Len() > 0 {
+		r.sql.filter.WriteString(" and ")
+	}
+	index := len(r.sql.params) + 1
+	r.sql.params = append(r.sql.params, auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName)
+	fmt.Fprintf(&r.sql.filter, "not (tenant not in ($%d, $%d) and (project <@ $%d::ltree", index, index+1, index+2)
+	if r.dao.table == "projects" {
+		fmt.Fprintf(&r.sql.filter, " or (project = ''::ltree and name = $%d::ltree)", index+2)
+	}
+	r.sql.filter.WriteString("))")
 }
 
 type makeMetadataArgs struct {

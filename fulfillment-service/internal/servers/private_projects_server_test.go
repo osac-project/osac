@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -91,6 +92,110 @@ var _ = Describe("Private projects server", func() {
 		Expect(response.Object.Metadata.Name).To(Equal("my-project"))
 		Expect(response.Object.Spec.Title).To(Equal("My Project"))
 		Expect(response.Object.Spec.Description).To(HaveValue(Equal("Test project")))
+	})
+
+	Describe("Reserved system Project", func() {
+		const controllerIssuer = "https://keycloak.example.com/realms/osac"
+
+		create := func(ctx context.Context, tenant, name string) (*privatev1.ProjectsCreateResponse, error) {
+			return privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+				Object: privatev1.Project_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: tenant, Name: name}.Build(),
+				}.Build(),
+			}.Build())
+		}
+		var controller context.Context
+		BeforeEach(func() {
+			realTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+			Expect(err).NotTo(HaveOccurred())
+			privateServer, err = NewPrivateProjectsServer().SetLogger(logger).
+				SetAttributionLogic(attribution).SetTenancyLogic(realTenancy).
+				SetControllerOAuthIssuer(controllerIssuer).Build()
+			Expect(err).NotTo(HaveOccurred())
+			ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-admin", Tenants: auth.AllTenants})
+			controller = auth.ContextWithSubject(ctx, &auth.Subject{
+				User: "service-account-osac-controller", Tenants: auth.AllTenants,
+			})
+			controller = auth.ContextWithAuthenticationMethod(controller, "jwt")
+			controller = auth.ContextWithToken(controller, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": controllerIssuer,
+				"azp": "osac-controller",
+			}})
+		})
+
+		It("rejects the reserved name and its descendants on the ordinary create path", func() {
+			for _, name := range []string{"system", "system.child"} {
+				_, err := create(ctx, "my-tenant", name)
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			}
+			_, err := create(ctx, "my-tenant", "ordinary")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = create(ctx, "my-tenant", "ordinary.system")
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("creates one top-level Project per tenant and returns its ID on retry", func() {
+			first, err := create(controller, "my-tenant", "system")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.GetObject().GetId()).NotTo(BeEmpty())
+			Expect(first.GetObject().GetMetadata().GetProject()).To(BeEmpty())
+			second, err := create(controller, "my-tenant", "system")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(second.GetObject().GetId()).To(Equal(first.GetObject().GetId()))
+			other, err := create(controller, "your-tenant", "system")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(other.GetObject().GetId()).NotTo(Equal(first.GetObject().GetId()))
+		})
+
+		It("allows the controller to create only the reserved root for a regular tenant", func() {
+			_, err := create(ctx, "my-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			emergencyController := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: "system:serviceaccount:osac:service-account-osac-controller", Tenants: auth.AllTenants,
+			})
+			emergencyController = auth.ContextWithAuthenticationMethod(emergencyController, "serviceaccount")
+			emergencyController = auth.ContextWithToken(emergencyController, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": "https://kubernetes.default.svc",
+				"azp": "osac-controller",
+			}})
+			_, err = create(emergencyController, "my-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			_, err = create(controller, "my-tenant", "system.child")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			_, err = create(controller, "my-tenant", "ordinary")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = create(controller, "absent-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+		})
+
+		It("reuses an existing system Project by name", func() {
+			projects, err := dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).SetTableName("projects").SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			existing, err := projects.Create().SetObject(privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "my-tenant", Name: "system"}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			reused, err := create(controller, "my-tenant", "system")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reused.GetObject().GetId()).To(Equal(existing.GetObject().GetId()))
+		})
+
+		It("does not recreate a project while its owner is deleting", func() {
+			_, err := suiteTx.Exec(ctx, `update tenants set deletion_timestamp = now() where name = 'my-tenant'`)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = create(controller, "my-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+		})
+
+		It("does not reuse a project pending deletion", func() {
+			created, err := create(controller, "my-tenant", "system")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, `update projects set deletion_timestamp = now() where id = $1`, created.GetObject().GetId())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = create(controller, "my-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+		})
 	})
 
 	It("Lists projects", func() {

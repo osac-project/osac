@@ -222,6 +222,49 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		)
 	})
 
+	Describe("controller OAuth issuer selection", func() {
+		const (
+			issuer      = "https://keycloak.example/realms/osac"
+			otherIssuer = "https://another-keycloak.example/realms/osac"
+		)
+
+		It("uses the only trusted issuer by default", func() {
+			selected, err := ResolveControllerOAuthIssuer([]string{issuer}, "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selected).To(Equal(issuer))
+		})
+
+		It("requires an explicit issuer when multiple issuers are trusted", func() {
+			_, err := ResolveControllerOAuthIssuer([]string{issuer, otherIssuer}, "")
+			Expect(err).To(MatchError("controller OAuth issuer must be configured when there is not exactly one trusted token issuer"))
+		})
+
+		It("accepts an explicit trusted issuer and rejects an untrusted one", func() {
+			selected, err := ResolveControllerOAuthIssuer([]string{issuer, otherIssuer}, otherIssuer)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selected).To(Equal(otherIssuer))
+
+			_, err = ResolveControllerOAuthIssuer([]string{issuer}, otherIssuer)
+			Expect(err).To(MatchError("controller OAuth issuer must be one of the trusted token issuers"))
+		})
+	})
+
+	Describe("Reserved system Project creation authorization", func() {
+		It("uses the existing controller admin grant for private Project creation", func(ctx context.Context) {
+			evaluator, err := NewEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, username := range []string{"service-account-osac-controller", "service-account-osac-admin"} {
+				identity := &AuthContext{Username: username, AuthMethod: "jwt"}
+				decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Projects/Create")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue())
+				Expect(decision.SubjectUser).To(Equal(username))
+				Expect(decision.SubjectTenants).To(ContainElement("*"))
+			}
+		})
+	})
+
 	Describe("Evaluate", func() {
 		var evaluator *OPAAuthorizationEvaluator
 

@@ -1228,6 +1228,32 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
+		It("does not let a reserved project group distinguish an ID from a missing one", func(ctx context.Context) {
+			evaluator, err := NewEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+			fetch := func(_ context.Context, id string) *ObjectMetadata {
+				if id == "hidden" {
+					return &ObjectMetadata{Tenant: "my-tenant", Name: "system"}
+				}
+				return nil
+			}
+			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
+				SetMetadataFetcher(fetch).Build()
+			Expect(err).NotTo(HaveOccurred())
+			ctx = ContextWithToken(ctx, createKeycloakUserToken("", "my-user", jwt.MapClaims{
+				"organization": map[string]any{"my-tenant": map[string]any{
+					"groups": []any{"/system/system:managers"},
+				}},
+			}))
+			handler := func(context.Context, any) (any, error) {
+				return nil, grpcstatus.Error(grpccodes.NotFound, "project not found")
+			}
+			info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Projects/Get"}
+			_, missing := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "missing"}, info, handler)
+			_, hidden := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "hidden"}, info, handler)
+			Expect(grpcstatus.Code(hidden)).To(Equal(grpcstatus.Code(missing)))
+		})
+
 		It("Allows project manager to get project memberships", func(ctx context.Context) {
 			evaluator, err := NewEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).

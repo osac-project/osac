@@ -39,17 +39,23 @@ var _ = Describe("Subject inside context", func() {
 		}).To(PanicWith("failed to get subject from context"))
 	})
 
-	Describe("controller service account detection", func() {
-		It("recognizes the fulfillment controller identity", func() {
+	Describe("controller service-account detection", func() {
+		It("recognizes the controller subject name used by existing lifecycle operations", func() {
 			ctx := ContextWithSubject(context.Background(), &Subject{User: "service-account-osac-controller"})
 			Expect(IsControllerServiceAccount(ctx)).To(BeTrue())
 		})
 
-		It("recognizes a Kubernetes service-account subject", func() {
+		It("recognizes a namespaced Kubernetes controller subject for existing lifecycle operations", func() {
 			ctx := ContextWithSubject(context.Background(), &Subject{
 				User: "system:serviceaccount:osac:service-account-osac-controller",
 			})
 			Expect(IsControllerServiceAccount(ctx)).To(BeTrue())
+		})
+
+		It("does not grant controller lifecycle access to other callers", func() {
+			Expect(IsControllerServiceAccount(context.Background())).To(BeFalse())
+			ctx := ContextWithSubject(context.Background(), &Subject{User: "service-account-osac-admin"})
+			Expect(IsControllerServiceAccount(ctx)).To(BeFalse())
 		})
 
 		It("recognizes the operator only when authenticated as its Kubernetes service account", func() {
@@ -63,11 +69,49 @@ var _ = Describe("Subject inside context", func() {
 			ctx = ContextWithAuthenticationMethod(ctx, "jwt")
 			Expect(IsServiceAccount(ctx, "osac-operator")).To(BeFalse())
 		})
+	})
 
-		It("does not grant controller lifecycle access to other callers", func() {
-			Expect(IsControllerServiceAccount(context.Background())).To(BeFalse())
+	Describe("controller OAuth client detection", func() {
+		const issuer = "https://keycloak.example.com/realms/osac"
+
+		controllerRequest := func(tokenIssuer, authorizedParty, method string) context.Context {
+			ctx := ContextWithAuthenticationMethod(context.Background(), method)
+			return ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": tokenIssuer,
+				"azp": authorizedParty,
+			}})
+		}
+
+		It("recognizes the osac-controller OAuth client from its configured issuer", func() {
+			ctx := controllerRequest(issuer, "osac-controller", "jwt")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeTrue())
+		})
+
+		It("rejects another OAuth client even if its issuer is trusted", func() {
+			ctx := controllerRequest(issuer, "another-client", "jwt")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeFalse())
+		})
+
+		It("rejects the controller client from a different issuer", func() {
+			ctx := controllerRequest("https://other.example.com/realms/osac", "osac-controller", "jwt")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeFalse())
+		})
+
+		It("rejects a Kubernetes service account even when the username and client claim match", func() {
+			ctx := controllerRequest("https://kubernetes.default.svc", "osac-controller", "serviceaccount")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeFalse())
+		})
+
+		It("fails closed when the expected issuer or validated token is missing", func() {
+			ctx := ContextWithAuthenticationMethod(context.Background(), "jwt")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeFalse())
+			Expect(IsControllerOAuthClient(controllerRequest(issuer, "osac-controller", "jwt"), "")).To(BeFalse())
+		})
+
+		It("fails closed for callers without authentication context", func() {
+			Expect(IsControllerOAuthClient(context.Background(), issuer)).To(BeFalse())
 			ctx := ContextWithSubject(context.Background(), &Subject{User: "service-account-osac-admin"})
-			Expect(IsControllerServiceAccount(ctx)).To(BeFalse())
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeFalse())
 		})
 	})
 

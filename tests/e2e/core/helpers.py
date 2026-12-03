@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import logging
@@ -2146,5 +2147,7 @@ def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Itera
             cli.delete_secret(name=name)
         except Exception:
             # Do not log the Secret name or the exception: both quote the Secret
-            # and its key material, and CodeQL flags them as leaked secrets.
-            print("WARNING: Failed to delete an SSH-key Secret")
+            # and its key material, and CodeQL flags them as leaked secrets. The
+            # digest still identifies the leftover Secret to an operator.
+            digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+            print(f"WARNING: Failed to delete an SSH-key Secret (name sha256:{digest})")

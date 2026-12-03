@@ -104,17 +104,23 @@ def storage_nat(
     would fail for a networking reason, not a storage one.
     """
     network: dict[str, str] = request.getfixturevalue("default_networking")
-    pool = stack.resolve_external_ip_pool(
-        private_grpc=private_grpc,
-        k8s_hub_client=k8s_hub_client,
-        name=f"storage-nat-pool-{net_test_run_id}",
-        cidr=external_ip_pool_cidr,
-    )
-    eip_id = grpc.create_external_ip(name=f"storage-nat-eip-{net_test_run_id}", pool=pool["id"])
-    eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
+    pool: dict[str, object] = {}
+    eip_id = ""
+    eip_cr = ""
     nat_id = ""
     nat_cr = ""
+    # Cleanup covers every resource as soon as it can exist: the pool resolution
+    # can create a pool, and the CR discovery can fail after the ExternalIP was
+    # allocated. Each step then leaks only what it had not recorded yet.
     try:
+        pool = stack.resolve_external_ip_pool(
+            private_grpc=private_grpc,
+            k8s_hub_client=k8s_hub_client,
+            name=f"storage-nat-pool-{net_test_run_id}",
+            cidr=external_ip_pool_cidr,
+        )
+        eip_id = grpc.create_external_ip(name=f"storage-nat-eip-{net_test_run_id}", pool=pool["id"])
+        eip_cr = wait_for_external_ip_cr(k8s=k8s_hub_client, uuid=eip_id)
         wait_for_external_ip_allocated(k8s=k8s_hub_client, name=eip_cr)
         # The server accepts a NATGateway only once the API, not only the CR, says ALLOCATED.
         stack.wait_for_grpc_external_ip_allocated(grpc, eip_id)
@@ -140,9 +146,11 @@ def storage_nat(
                 grpc.delete_nat_gateway(nat_gateway_id=nat_id)
                 if nat_cr:
                     wait_for_nat_gateway_deletion(k8s=k8s_hub_client, name=nat_cr)
-        with contextlib.suppress(Exception):
-            grpc.delete_external_ip(external_ip_id=eip_id)
-            wait_for_external_ip_deletion(k8s=k8s_hub_client, name=eip_cr)
+        if eip_id:
+            with contextlib.suppress(Exception):
+                grpc.delete_external_ip(external_ip_id=eip_id)
+                if eip_cr:
+                    wait_for_external_ip_deletion(k8s=k8s_hub_client, name=eip_cr)
         if pool.get("owned"):
             with contextlib.suppress(Exception):
                 private_grpc.delete_external_ip_pool(pool_id=pool["id"])

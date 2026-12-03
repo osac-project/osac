@@ -199,6 +199,10 @@ message WorkloadClusterStatus {
   // Create initializes Available, Unreachable, and CapabilityMissing to Unknown.
   repeated WorkloadClusterCondition conditions = 1;
 
+  // First observed id.k8s.io cluster claim for an imported MaaS spoke. The observer keeps this identity stable across
+  // replacement ManagedClusters that reuse the same name.
+  string managed_cluster_identity = 2;
+
 }
 
 // Describes one aspect of WorkloadCluster status.

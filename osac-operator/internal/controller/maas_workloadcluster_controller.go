@@ -68,6 +68,7 @@ const (
 	maasCredentialsUnavailableMessage = "Could not load the registered MaaS Hub credentials."
 	maasHubUnavailableMessage         = "Could not query the registered MaaS Hub."
 	maasSpokeUnavailableMessage       = "Could not read the registered ManagedCluster from the MaaS Hub."
+	managedClusterIdentityClaim       = "id.k8s.io"
 )
 
 var managedClusterGVR = schema.GroupVersionResource{
@@ -641,12 +642,73 @@ func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservation(
 	ctx context.Context, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
 	managedCluster *unstructured.Unstructured,
 ) error {
+	identity, identityFound := managedClusterIdentity(managedCluster)
+	registeredIdentity := registration.GetStatus().GetManagedClusterIdentity()
+	if registeredIdentity == "" {
+		projected := &v1alpha1.WorkloadCluster{}
+		if err := r.Client.Get(ctx, types.NamespacedName{
+			Name: registration.GetId(), Namespace: r.namespace,
+		}, projected); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return fmt.Errorf("read projected WorkloadCluster identity: %w", err)
+			}
+		} else {
+			registeredIdentity = projected.Status.ManagedClusterIdentity
+		}
+	}
+	if !identityFound {
+		return r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
+			setManagedClusterIdentityFailure(statusObject, registeredIdentity, "ManagedClusterIdentityUnavailable",
+				"ACM ManagedCluster does not report the id.k8s.io cluster identity claim")
+		})
+	}
+	if registeredIdentity != "" && identity != registeredIdentity {
+		return r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
+			setManagedClusterIdentityFailure(statusObject, registeredIdentity, "ManagedClusterIdentityMismatch",
+				"ACM ManagedCluster identity changed for this registered name; desired labels were not applied")
+		})
+	}
+	if registeredIdentity == "" {
+		if err := r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
+			statusObject.SetManagedClusterIdentity(identity)
+		}); err != nil {
+			return err
+		}
+	}
 	if err := patchManagedClusterLabels(ctx, remote, managedCluster, registration); err != nil {
 		return err
 	}
 	return r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
+		statusObject.SetManagedClusterIdentity(identity)
 		setObservationConditions(statusObject, managedCluster)
 	})
+}
+
+func managedClusterIdentity(managedCluster *unstructured.Unstructured) (string, bool) {
+	claims, found, err := unstructured.NestedSlice(managedCluster.Object, "status", "clusterClaims")
+	if err != nil || !found {
+		return "", false
+	}
+	for _, claim := range claims {
+		fields, ok := claim.(map[string]any)
+		if !ok || fields["name"] != managedClusterIdentityClaim {
+			continue
+		}
+		identity, ok := fields["value"].(string)
+		if ok && identity != "" {
+			return identity, true
+		}
+	}
+	return "", false
+}
+
+func setManagedClusterIdentityFailure(
+	statusObject *privatev1.WorkloadClusterStatus, identity, reason, message string,
+) {
+	if identity != "" {
+		statusObject.SetManagedClusterIdentity(identity)
+	}
+	setFailureConditions(statusObject, reason, message, false, "Capability checks are not implemented.")
 }
 
 func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
@@ -746,7 +808,9 @@ func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatus(
 }
 
 func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *privatev1.WorkloadClusterStatus {
-	result := &privatev1.WorkloadClusterStatus{}
+	result := privatev1.WorkloadClusterStatus_builder{
+		ManagedClusterIdentity: statusObject.ManagedClusterIdentity,
+	}.Build()
 	for _, condition := range statusObject.Conditions {
 		converted := privatev1.WorkloadClusterCondition_builder{
 			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
@@ -763,7 +827,7 @@ func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *
 }
 
 func kubernetesWorkloadClusterStatus(statusObject *privatev1.WorkloadClusterStatus) v1alpha1.WorkloadClusterStatus {
-	result := v1alpha1.WorkloadClusterStatus{}
+	result := v1alpha1.WorkloadClusterStatus{ManagedClusterIdentity: statusObject.GetManagedClusterIdentity()}
 	for _, condition := range statusObject.GetConditions() {
 		converted := v1alpha1.WorkloadClusterCondition{
 			Type: condition.GetType(), Status: metav1.ConditionStatus(condition.GetStatus()),

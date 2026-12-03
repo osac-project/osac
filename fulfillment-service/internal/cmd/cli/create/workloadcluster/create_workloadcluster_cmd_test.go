@@ -13,10 +13,24 @@ package workloadcluster
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+func TestWorkloadClusterReferenceFlagsDocumentNameOnly(t *testing.T) {
+	command := Cmd()
+	for name, expected := range map[string]string{
+		"source-hub": "OSAC Hub name where the registration is projected",
+		"secret":     "Kubeconfig Secret name for a maas-hub",
+		"maas-hub":   "MaaS Hub WorkloadCluster name for a spoke",
+	} {
+		flag := command.Flags().Lookup(name)
+		require.NotNil(t, flag)
+		assert.Equal(t, expected, flag.Usage)
+	}
+}
 
 func TestParseTypes(t *testing.T) {
 	tests := []struct {
@@ -67,4 +81,17 @@ func TestParseRole(t *testing.T) {
 	}
 	_, err := parseRole("hub")
 	require.EqualError(t, err, "role must be ingress, inference, or combined")
+}
+
+func TestParseManagedClusterLabels(t *testing.T) {
+	labels, err := parseManagedClusterLabels([]string{"ai-grid/enabled=true", "location=us-west", "ai-grid/site=dc1"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"ai-grid/enabled": "true", "location": "us-west", "ai-grid/site": "dc1",
+	}, labels)
+
+	_, err = parseManagedClusterLabels([]string{"ai-grid/enabled"})
+	require.EqualError(t, err, "managed-cluster-label must use key=value format")
+	_, err = parseManagedClusterLabels([]string{"location=west", "location=east"})
+	require.EqualError(t, err, `managed-cluster-label "location" was specified more than once`)
 }

@@ -62,6 +62,15 @@ var _ = DescribeMigration("Create WorkloadCluster tables", func() {
 		Expect(indexExists).To(BeTrue())
 	})
 
+	It("enforces unique effective ManagedCluster names per MaaS Hub", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, `
+			insert into workload_clusters (id, name, tenant, data)
+			values
+			  ('wc-1', 'registration-one', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"}}}}'),
+			  ('wc-2', 'registration-two', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"},"managed_cluster_name":"registration-one"}}}')`)
+		Expect(err).To(HaveOccurred(), "explicit names must conflict with another spoke's metadata.name fallback")
+	})
+
 	It("passes the database schema check", func(ctx context.Context) {
 		Expect(tool.CheckSchema(ctx)).To(Succeed())
 	})

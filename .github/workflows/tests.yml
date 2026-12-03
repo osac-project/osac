@@ -73,7 +73,7 @@ jobs:
         if: inputs.kind == 'e2e-workflow-policy'
         with:
           repository: osac-project/osac-ci
-          ref: 60208a49722b73ffa08069d3267555cc9b3e5ef9  # v1.3.17
+          ref: 26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
           path: osac-ci
           persist-credentials: false
       - uses: ./.github/actions/setup-python

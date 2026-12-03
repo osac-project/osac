@@ -105,7 +105,11 @@ jobs:
           fi
           # Compare the parsed value, so a quoted value matches and a mention
           # in a comment does not.
-          group="$(yq -r '.concurrency.group // ""' <<<"${workflow}" 2>/dev/null || true)"
+          if ! group="$(yq -r '.concurrency.group // ""' <<<"${workflow}" 2>"${lookup_err}")"; then
+            echo "::error::Could not parse nightly-build.yaml on ${branch}: $(head -c 200 "${lookup_err}")"
+            failed=1
+            continue
+          fi
           if [[ "${group}" != "${expected}" ]]; then
             echo "::warning::${branch} does not have the per-ref nightly concurrency group (found: ${group:-none}); cherry-pick it to that branch first. Skipping."
             continue

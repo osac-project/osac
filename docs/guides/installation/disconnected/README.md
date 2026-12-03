@@ -8,6 +8,7 @@
     - [Category C: Mirroring VMaaS Images](#category-c-mirroring-vmaas-images)
     - [Category D: Mirroring BMaaS Images](#category-d-mirroring-bmaas-images)
     - [Category E: Mirroring AAP Images](#category-e-mirroring-aap-images)
+    - [Category F: Mirroring CaaS Images](#category-f-mirroring-caas-images)
   - [Dependency Flowchart](#dependency-flowchart)
   - [Key Principles](#key-principles)
   - [Quick Reference](#quick-reference)
@@ -29,7 +30,7 @@ The current document ends after the mirror registry is populated, all generated
 cluster resources are applied, and the handoff checks pass.
 Operator and OSAC installation begin in separate documents.
 
-Each category page contains image discovery, inventory
+Each completed category page contains image discovery, inventory
 composition, mirror execution, generated mirror-resource application,
 and handoff evidence. It must not install operators or operands, mutate
 runtime custom resources, create service instances, or run a post-install acceptance checklist.
@@ -57,11 +58,11 @@ Service-specific categories extend the base mirroring:
 | **C** | VMaaS (Virtual Machine as a Service) | [mirroring-vmaas.md](mirroring-vmaas.md) |
 | **D** | BMaaS (Bare Metal as a Service) | [mirroring-bmaas.md](mirroring-bmaas.md) |
 | **E** | AAP | [mirroring-aap.md](mirroring-aap.md) |
-| **F** | CaaS | TBF |
+| **F** | CaaS (Cluster as a Service) | [mirroring-caas.md](mirroring-caas.md) *(WIP/TBF)* |
 
 The files in this directory are read in this order:
 
-1. `README.md` and the five `mirroring-*.md` pages compose and execute
+1. `README.md` and the `mirroring-*.md` pages compose and execute
    the mirroring workflow.
 2. [`prereqs.md`](prereqs.md) validates cluster access to mirrored
    content and prepares production prerequisites and customer values.
@@ -91,7 +92,9 @@ and incremental updates.
 - Categories C and E identify VMaaS containerdisks and custom AAP
   execution-environment images to append before the dry run. Category D
   verifies that the hub OCP release payload provides the Metal3 and Ironic
-  images when the selected backend uses them.
+  images when the selected backend uses them. Category F records the CaaS
+  boundary and its future inventory; CaaS mirroring remains TBF and is not
+  part of this Doc 1 handoff.
 
 Do not create a separate ISC or workspace for a category. Run the
 canonical mirror commands once after the selected inventory is complete.
@@ -152,6 +155,13 @@ Mirror AAP controller/hub images:
   not Helm values)
 - Execution environment image mirroring
 
+### [Category F: Mirroring CaaS Images](mirroring-caas.md)
+
+CaaS cluster installation is not covered by the current Doc 1 baseline. This
+category records the CaaS boundary: MCE or RHACM and the assisted-installer
+images are CaaS-only and are not part of the BMaaS or Core inventories. CaaS
+mirroring procedures and handoff checks remain TBF.
+
 ## Dependency Flowchart
 
 ```mermaid
@@ -161,6 +171,7 @@ flowchart TD
     C1C[Category C: VMaaS image inventory] --> ISC
     C1D[Category D: BMaaS hub release verification] -.-> GATE
     C1E[Category E: custom AAP EE inventory] --> ISC
+    C1F[Category F: CaaS boundary (TBF)] -.-> GATE
     ISC --> DRY[Dry run]
     DRY -->|pass| FULL[Full mirror using same workspace]
     DRY -->|fail| ISC
@@ -218,6 +229,7 @@ flowchart TD
 | Metering adapter (M360, optional) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
 | VM containerdisks | `additionalImages` in ISC | [Category C](mirroring-vmaas.md) |
 | Metal3/Ironic images | Included in the hub OCP release payload when the Metal3 or NetBox backend is selected; BMF image in Category B | [Category D](mirroring-bmaas.md) |
+| CaaS cluster-install images | MCE/RHACM catalog (TBF) | [Category F](mirroring-caas.md) |
 | AAP controller/hub images | AAP operator catalog (via RELATED_IMAGE) | [Category E](mirroring-aap.md) |
 | Helm charts | Bastion laptop (NOT oc-mirror) | [Category B](mirroring-core-components.md) |
 
@@ -233,6 +245,9 @@ Complete this checklist before entering `prereqs.md` §2 and the remaining Doc 2
 - [ ] If BMaaS is selected, the `bare-metal-fulfillment-operator` image is present at its direct mirror reference and its live-rule check passes
 - [ ] Representative selected-image pulls from the populated mirror succeed in the approved administration-host mirror-read client context, using read-only mirror credentials and direct mirror references; these are not the later original-reference node pull or actual CDI import tests
 - [ ] ISC and workspace metadata are archived for incremental updates
+
+CaaS does not contribute images to this Doc 1 handoff; its inventory and
+checks remain TBF in [Category F](mirroring-caas.md).
 
 Only after every Doc 1 acceptance check passes, enter
 [`prereqs.md` §2 — Consume the mirror handoff](prereqs.md#2-consume-the-mirror-handoff) and follow the normal Doc 2a preparation sequence. The only earlier diagnostic call into `prereqs.md` is its unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under §1, "Execution and input contract", invoked from Category A Step 2c; this is not entry into its §2 or §3.

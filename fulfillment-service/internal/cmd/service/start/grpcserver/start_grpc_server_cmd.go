@@ -158,6 +158,13 @@ func Cmd() *cobra.Command {
 			"With multiple trusted issuers, the grant requires an explicit selection.",
 	)
 	flags.StringVar(
+		&runner.args.controllerOAuthIssuer,
+		"controller-oauth-issuer",
+		"",
+		"Trusted OIDC issuer for the osac-controller OAuth client. Defaults to the sole trusted issuer; "+
+			"with multiple trusted issuers, set it explicitly.",
+	)
+	flags.StringVar(
 		&runner.args.tenancyLogic,
 		"tenancy-logic",
 		"default",
@@ -237,6 +244,7 @@ type runnerContext struct {
 		externalAuthAddress      string
 		trustedTokenIssuers      []string
 		aapSecretReaderIssuer    string
+		controllerOAuthIssuer    string
 		tenancyLogic             string
 		tokenSignerCrt           string
 		tokenSignerKey           string
@@ -263,6 +271,12 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	)
 	if err != nil {
 		return fmt.Errorf("failed to resolve AAP Secret reader issuer: %w", err)
+	}
+	controllerOAuthIssuer, err := auth.ResolveControllerOAuthIssuer(
+		c.args.trustedTokenIssuers, c.args.controllerOAuthIssuer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to resolve controller OAuth issuer: %w", err)
 	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
@@ -831,6 +845,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		PrivateAttributionLogic:  privateAttributionLogic,
 		PublicAttributionLogic:   publicAttributionLogic,
 		TenancyLogic:             tenancyLogic,
+		ControllerOAuthIssuer:    controllerOAuthIssuer,
 		MetricsRegisterer:        metricsRegisterer,
 		HubScheme:                hubScheme,
 		SecretStore:              secretStore,

@@ -32,6 +32,7 @@ const (
 )
 
 const aapSecretReaderClientID = "osac-aap-secret-reader"
+const controllerOAuthClientID = "osac-controller"
 
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
@@ -64,14 +65,38 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
-// IsControllerServiceAccount reports whether the authenticated caller is the
-// fulfillment controller service account. This is intentionally narrower than
-// IsAdmin: it is used only for controller-owned lifecycle operations that must
-// remain unavailable to ordinary administrators and users.
+// IsControllerServiceAccount reports whether the authenticated subject uses the
+// controller service-account name. Keep this for existing controller lifecycle
+// operations; reserved Project creation must use IsControllerOAuthClient so a
+// Kubernetes service account with the same name cannot create the Project.
 func IsControllerServiceAccount(ctx context.Context) bool {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return ok && (subject.User == "service-account-osac-controller" ||
 		strings.HasSuffix(subject.User, ":service-account-osac-controller"))
+}
+
+// IsControllerOAuthClient reports whether the request carries a validated JWT
+// for the configured osac-controller OAuth client. The issuer must match the
+// issuer configured for that client; a Kubernetes service account with a
+// matching username is not sufficient.
+func IsControllerOAuthClient(ctx context.Context, issuer string) bool {
+	if issuer == "" {
+		return false
+	}
+	method, ok := ctx.Value(authenticationMethodContextKey).(string)
+	if !ok || method != "jwt" {
+		return false
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || claims["azp"] != controllerOAuthClientID {
+		return false
+	}
+	tokenIssuer, err := claims.GetIssuer()
+	return err == nil && tokenIssuer == issuer
 }
 
 // IsAAPSecretReader reports whether the authorized caller is the dedicated AAP Secret reader.

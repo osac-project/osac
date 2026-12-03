@@ -752,6 +752,64 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		Expect(persisted.Finalizers).To(ConsistOf(hold))
 	})
 
+	It("preserves a confirmed teardown completion when inventory release retries", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "teardown-done-unassign-retry-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		bmi.Status.ProvisioningJobs = []opv1alpha1.JobStatus{
+			{JobID: "newest", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateSucceeded,
+				Timestamp: metav1.NewTime(time.Now().Add(-time.Hour)), BlockDeletionOnFailure: true},
+		}
+		Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.APIReader = k8sClient
+		unassignAttempts := 0
+		unassignErr := errors.New("inventory unavailable")
+		mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+			unassignAttempts++
+			if unassignAttempts == 1 {
+				return unassignErr
+			}
+			return nil
+		}
+
+		req := ctrl.Request{NamespacedName: key}
+		_, err := reconciler.Reconcile(ctx, req)
+		// Teardown completed; the inventory release failed and is retried.
+		Expect(err).To(MatchError(unassignErr))
+		persisted := &v1alpha1.BareMetalInstance{}
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.IsStatusConditionTrue(v1alpha1.HostConditionDeprovisionTemplateComplete)).To(BeTrue())
+
+		_, err = reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unassignAttempts).To(Equal(2))
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		cond := persisted.GetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete)
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(cond.Message).To(Equal("Deprovision job completed successfully"))
+		Expect(persisted.Finalizers).To(ConsistOf(hold))
+	})
+
 	Describe("reconcileInventory", func() {
 		BeforeEach(func() {
 			bareMetalInstance = &v1alpha1.BareMetalInstance{

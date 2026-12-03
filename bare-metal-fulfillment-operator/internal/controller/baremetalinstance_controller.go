@@ -1412,7 +1412,7 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 	if anyPending && r.pollEarlierDeprovisionJobs(ctx, bareMetalInstance, useLifecycle) {
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseDeleting
 		bareMetalInstance.SetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete, metav1.ConditionFalse,
-			v1alpha1.HostConditionReasonProgressing, "Waiting for recorded deprovision jobs to finish")
+			v1alpha1.HostConditionReasonProgressing, deprovisionWaitMessage)
 		return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 	}
 	r.clearDeprovisionWaitCondition(bareMetalInstance, useLifecycle, anyPending)
@@ -1494,12 +1494,20 @@ func (r *BareMetalInstanceReconciler) updateDeletionFinalizers(ctx context.Conte
 	return err
 }
 
-// clearDeprovisionWaitCondition replaces the gate's waiting condition when
-// no lifecycle run will update it, so a stalled cleanup does not keep
-// reporting a wait.
+// deprovisionWaitMessage is the condition message the earlier-attempt gate
+// reports while it holds; clearDeprovisionWaitCondition replaces exactly this
+// message and nothing else.
+const deprovisionWaitMessage = "Waiting for recorded deprovision jobs to finish"
+
+// clearDeprovisionWaitCondition replaces the gate's waiting condition when no
+// lifecycle run will update it, so a stalled cleanup does not keep reporting a
+// wait. A confirmed teardown completion is preserved.
 func (r *BareMetalInstanceReconciler) clearDeprovisionWaitCondition(bmi *v1alpha1.BareMetalInstance, useLifecycle, finalizerPending bool) {
 	if useLifecycle || !finalizerPending ||
 		provisioning.FindLatestJobByType(bmi.Status.ProvisioningJobs, opv1alpha1.JobTypeDeprovision) == nil {
+		return
+	}
+	if cond := bmi.GetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete); cond == nil || cond.Message != deprovisionWaitMessage {
 		return
 	}
 	bmi.SetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete, metav1.ConditionFalse,

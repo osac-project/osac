@@ -368,6 +368,7 @@ class Netris(ThreadingHTTPServer):
         tls_context = None
         if tls_cert_file and tls_key_file:
             tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
             tls_context.load_cert_chain(tls_cert_file, tls_key_file)
 
         super().__init__((host, port), Handler)

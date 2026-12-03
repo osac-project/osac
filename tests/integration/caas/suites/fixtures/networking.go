@@ -293,7 +293,7 @@ func expectProfileControllerSettings(
 func bmaasDeploymentAvailable(deployments []appsv1.Deployment) bool {
 	for index := range deployments {
 		deployment := &deployments[index]
-		if strings.Contains(deployment.Name, "bare-metal-fulfillment-operator") {
+		if deployment.Labels["app.kubernetes.io/name"] == "bmf" {
 			return deployment.Spec.Replicas != nil && *deployment.Spec.Replicas > 0 &&
 				deployment.Status.AvailableReplicas > 0
 		}

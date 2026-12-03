@@ -9,11 +9,13 @@ fixture resources after that command exits.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,12 +24,12 @@ import uuid
 from pathlib import Path
 from typing import IO, Any
 from urllib.error import URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
 PORT = 8080
 FIXTURE_DIR = Path(__file__).resolve().parent
 FAKE_NETRIS = FIXTURE_DIR / "fake_netris.py"
-RESOURCE_TYPES = ("configmap", "service", "deployment")
+RESOURCE_TYPES = ("secret", "configmap", "service", "deployment")
 RUN_ID_LABEL = "osac.openshift.io/test-run-id"
 
 
@@ -40,14 +42,54 @@ def _metadata(name: str, namespace: str, labels: dict[str, str]) -> dict[str, An
     return {"name": name, "namespace": namespace, "labels": labels}
 
 
+def _generate_tls_material(name: str, namespace: str) -> tuple[str, str]:
+    """Create a short-lived self-signed certificate for this fake service."""
+    with tempfile.TemporaryDirectory(prefix="osac-netris-tls-") as directory:
+        certificate_path = Path(directory) / "tls.crt"
+        private_key_path = Path(directory) / "tls.key"
+        try:
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-keyout",
+                    str(private_key_path),
+                    "-out",
+                    str(certificate_path),
+                    "-subj",
+                    f"/CN={name}.{namespace}.svc.cluster.local",
+                ],
+                capture_output=True,
+                check=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError("could not create the Netris fixture TLS certificate with openssl") from error
+
+        return (
+            certificate_path.read_text(encoding="utf-8"),
+            private_key_path.read_text(encoding="utf-8"),
+        )
+
+
 def build_resources(
     name: str,
     namespace: str,
     image: str,
     pull_policy: str = "IfNotPresent",
     run_id: str | None = None,
+    *,
+    tls_certificate: str,
+    tls_private_key: str,
 ) -> list[dict[str, Any]]:
-    """Build the namespaced resources for one isolated fake Netris server."""
+    """Build the namespaced HTTPS resources for one isolated fake Netris server."""
     _validate_dns_label(name, "name")
     _validate_dns_label(namespace, "namespace")
     if not image.strip():
@@ -64,6 +106,16 @@ def build_resources(
     metadata = _metadata(name, namespace, labels)
     fake_source = FAKE_NETRIS.read_text(encoding="utf-8")
 
+    tls_secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": metadata,
+        "type": "kubernetes.io/tls",
+        "data": {
+            "tls.crt": base64.b64encode(tls_certificate.encode()).decode("ascii"),
+            "tls.key": base64.b64encode(tls_private_key.encode()).decode("ascii"),
+        },
+    }
     config_map = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -77,7 +129,7 @@ def build_resources(
         "spec": {
             "type": "ClusterIP",
             "selector": labels,
-            "ports": [{"name": "http", "port": PORT, "protocol": "TCP", "targetPort": "http"}],
+            "ports": [{"name": "https", "port": PORT, "protocol": "TCP", "targetPort": "https"}],
         },
     }
     deployment = {
@@ -113,11 +165,19 @@ def build_resources(
                                 "/state/port",
                                 "--state-file",
                                 "/state/state.json",
+                                "--tls-cert-file",
+                                "/tls/tls.crt",
+                                "--tls-key-file",
+                                "/tls/tls.key",
                             ],
                             "env": [{"name": "PYTHONDONTWRITEBYTECODE", "value": "1"}],
-                            "ports": [{"name": "http", "containerPort": PORT, "protocol": "TCP"}],
+                            "ports": [{"name": "https", "containerPort": PORT, "protocol": "TCP"}],
                             "readinessProbe": {
-                                "httpGet": {"path": "/__admin/state", "port": "http"},
+                                "httpGet": {
+                                    "path": "/__admin/state",
+                                    "port": "https",
+                                    "scheme": "HTTPS",
+                                },
                                 "periodSeconds": 2,
                                 "timeoutSeconds": 1,
                                 "failureThreshold": 30,
@@ -134,6 +194,7 @@ def build_resources(
                             "volumeMounts": [
                                 {"name": "fixture", "mountPath": "/fixture", "readOnly": True},
                                 {"name": "state", "mountPath": "/state"},
+                                {"name": "tls", "mountPath": "/tls", "readOnly": True},
                             ],
                         }
                     ],
@@ -147,12 +208,16 @@ def build_resources(
                             },
                         },
                         {"name": "state", "emptyDir": {}},
+                        {
+                            "name": "tls",
+                            "secret": {"secretName": name, "defaultMode": 0o440},
+                        },
                     ],
                 },
             },
         },
     }
-    return [config_map, service, deployment]
+    return [tls_secret, config_map, service, deployment]
 
 
 class NetrisKindFixture:
@@ -189,7 +254,7 @@ class NetrisKindFixture:
 
     @property
     def service_url(self) -> str:
-        return f"http://{self.name}.{self.namespace}.svc.cluster.local:{PORT}"
+        return f"https://{self.name}.{self.namespace}.svc.cluster.local:{PORT}"
 
     def _kubectl_command(self, *args: str) -> list[str]:
         command = [self.kubectl]
@@ -256,12 +321,15 @@ class NetrisKindFixture:
 
         self._created_resources = []
         try:
+            tls_certificate, tls_private_key = _generate_tls_material(self.name, self.namespace)
             for resource in build_resources(
                 self.name,
                 self.namespace,
                 self.image,
                 self.pull_policy,
                 self._run_id,
+                tls_certificate=tls_certificate,
+                tls_private_key=tls_private_key,
             ):
                 kind = resource["kind"].lower()
                 self._run_kubectl(
@@ -300,7 +368,7 @@ class NetrisKindFixture:
             listener.bind(("127.0.0.1", 0))
             local_port = listener.getsockname()[1]
 
-        self.admin_url = f"http://127.0.0.1:{local_port}"
+        self.admin_url = f"https://127.0.0.1:{local_port}"
         self._port_forward_log = tempfile.TemporaryFile(mode="w+t")
         command = self._kubectl_command(
             "port-forward",
@@ -324,7 +392,10 @@ class NetrisKindFixture:
     def _wait_for_admin(self) -> None:
         assert self.admin_url
         deadline = time.monotonic() + self.readiness_timeout
-        opener = build_opener(ProxyHandler({}))
+        opener = build_opener(
+            ProxyHandler({}),
+            HTTPSHandler(context=ssl._create_unverified_context()),
+        )
         while time.monotonic() < deadline:
             if self._port_forward and self._port_forward.poll() is not None:
                 raise RuntimeError(f"kubectl port-forward exited: {self._port_forward_output()}")

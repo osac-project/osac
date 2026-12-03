@@ -461,9 +461,9 @@ not apply.
 
 Use the installed values from the earlier check to preserve `lvms.channel`,
 `keycloak.hostname`, `keycloak.route.publicIngress`, `keycloak.route.hostname`,
-and `bundledVault.keycloakIssuerUrl` in `my-infra-values.yaml`. The `--set`
-options below override that file, so remove or change them to match the
-installed values. When bundled OpenBao is enabled, its issuer URL must match
+`keycloak.uiUrl`, and `bundledVault.keycloakIssuerUrl` in
+`my-infra-values.yaml`. The `--set` options below override that file, so remove
+or change them to match the installed values. When bundled OpenBao is enabled, its issuer URL must match
 Keycloak's external issuer, including any custom hostname.
 
 When bundled Keycloak is enabled, it mounts the ConfigMap named by
@@ -525,10 +525,12 @@ Before Phase 1b on OpenShift, set `keycloak.uiUrl` to the bundled OSAC UI's
 HTTPS Route URL on this cluster; the command below passes it with `--set`. For
 the default `osac` namespace, the URL is
 `https://osac-ui-osac.<cluster-ingress-domain>`. In a separate-workload layout,
-use the management cluster's ingress domain. Keep this value aligned with
-`ui.externalHostname` if you customize the UI Route. If you skip it, the realm
-keeps the chart's local-development default and browser login fails at Keycloak
-with `Invalid parameter: redirect_uri`. See
+use the management cluster's ingress domain. If you customize the UI Route,
+replace the `--set` value below with your URL, or remove that argument and keep
+`keycloak.uiUrl` in `my-infra-values.yaml`; the `--set` value wins over the
+file. Keep it aligned with `ui.externalHostname` in Phase 2. If you skip it, the
+realm keeps the chart's local-development default and browser login fails at
+Keycloak with `Invalid parameter: redirect_uri`. See
 [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris).
 
 Set `KEYCLOAK_ISSUER_URL` below to the exact issuer URL in Keycloak's token

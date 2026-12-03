@@ -200,6 +200,18 @@ def storage_vm(
                 resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
                 resource_id=cr_name,
             )
+            # The VMI reports Running before sshd answers and the guest network
+            # is configured; the first probe would otherwise fail on the SSH
+            # transport rather than on the path under test.
+            poll_until(
+                fn=lambda: _guest(vm, "true", timeout=20)[1] == 0,
+                until=bool,
+                retries=30,
+                delay=10,
+                description=f"SSH to {cr_name}",
+                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+                resource_id=ci_id,
+            )
             yield vm
         finally:
             cli.delete_compute_instance(uuid=ci_id)

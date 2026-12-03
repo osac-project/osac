@@ -1002,6 +1002,7 @@ var _ = Describe("Password secret reference", func() {
 			Object: privatev1.StorageBackend_builder{
 				Id: created.GetObject().GetId(),
 				Spec: privatev1.StorageBackendSpec_builder{
+					Provider: created.GetObject().GetSpec().GetProvider(),
 					Credentials: privatev1.StorageBackendCredentials_builder{
 						Username: "admin",
 						Password: testOtherPassword,

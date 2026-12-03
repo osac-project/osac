@@ -8,6 +8,7 @@ import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
+    _GRPCURL_NOT_FOUND_EXIT_CODE,
     assert_grpc_rejected,
     unique_name,
     wait_for_cr,
@@ -931,10 +932,17 @@ def _public_volumes_by_name(grpc: GRPCClient, name: str) -> list[dict[str, Any]]
 
 
 def _volume_gone(grpc: GRPCClient, volume_id: str) -> bool:
+    """True only when public Get rejects the id as NotFound.
+
+    Any other failure re-raises, so a transport or auth error surfaces
+    through the poll instead of masquerading as absence.
+    """
     try:
         grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": volume_id})
-    except subprocess.CalledProcessError:
-        return True
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+            return True
+        raise
     return False
 
 
@@ -983,7 +991,9 @@ def test_compute_instance_volume_owner_visible_in_public_api(
     ComputeInstance provisioning path uses and the only one allowed to write
     spec.owner — with its owner referencing a real, provisioned ComputeInstance.
     The ownerless volume is created the way the OSAC CSI driver creates one:
-    private API with the node topology segment and no owner.
+    private API with no owner. Both carry the node topology segment, which
+    the private Create requires for the LVMS provider on every volume, owned
+    or not.
     """
     name = unique_name("e2e-ci-owner")
     uuid = cli.create_compute_instance(
@@ -1003,6 +1013,7 @@ def test_compute_instance_volume_owner_visible_in_public_api(
         owned_id: str | None = None
         csi_id: str | None = None
         try:
+            node = run("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}")
             owned_name = unique_name("e2e-owned-vol")
             owned = private_grpc.call(
                 service=f"{PRIVATE_API}.Volumes/Create",
@@ -1013,14 +1024,14 @@ def test_compute_instance_volume_owner_visible_in_public_api(
                             "storageTier": default_storage_tier,
                             "sizeGib": 1,
                             "accessMode": "VOLUME_ACCESS_MODE_READ_WRITE_ONCE",
-                            "owner": {"type": "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE", "reference": uuid},
+                            "topology": {"segments": {NODE_TOPOLOGY_SEGMENT: node}},
+                            "owner": {"computeInstance": {"id": uuid}},
                         },
                     }
                 },
             )
             owned_id = owned["object"]["id"]
 
-            node = run("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}")
             csi_name = unique_name("e2e-csi-vol")
             csi_volume = private_grpc.call(
                 service=f"{PRIVATE_API}.Volumes/Create",
@@ -1041,17 +1052,17 @@ def test_compute_instance_volume_owner_visible_in_public_api(
             # The owned (VMaaS) volume renders its owner on both public paths.
             owner = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": owned_id})["object"]["spec"].get("owner")
             assert owner, f"owned volume {owned_id} shows no owner through public Get"
-            assert owner["type"] == "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE"
-            assert owner["reference"] == uuid, (
-                f"owner reference {owner['reference']!r} does not match ComputeInstance {uuid}"
-            )
+            owned_ci = owner.get("computeInstance")
+            assert owned_ci, f"owned volume {owned_id} owner is not a ComputeInstance reference: {owner!r}"
+            assert owned_ci["id"] == uuid, f"owner {owned_ci!r} does not reference ComputeInstance {uuid}"
 
             owned_listed = _public_volumes_by_name(grpc, owned_name)
             assert len(owned_listed) == 1, f"expected one public list match for {owned_name}, got {len(owned_listed)}"
             list_owner = owned_listed[0]["spec"].get("owner")
             assert list_owner, f"owned volume {owned_name} shows no owner through public List"
-            assert list_owner["type"] == "VOLUME_OWNER_TYPE_COMPUTE_INSTANCE"
-            assert list_owner["reference"] == uuid
+            listed_ci = list_owner.get("computeInstance")
+            assert listed_ci, f"owned volume {owned_name} owner is not a ComputeInstance reference: {list_owner!r}"
+            assert listed_ci["id"] == uuid
 
             # The CaaS/CSI volume renders no owner on either public path.
             csi_spec = grpc.call(service=f"{PUBLIC_API}.Volumes/Get", data={"id": csi_id})["object"]["spec"]

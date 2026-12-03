@@ -334,7 +334,7 @@ func (s *PrivateSecurityGroupsServer) Signal(ctx context.Context,
 // securityGroupICMPMessage is the error of an icmp rule on a deployment whose network managers cannot apply it. The
 // docs and the provider guide quote it.
 const securityGroupICMPMessage = "%s rule at index %d: protocol icmp is not supported by this " +
-	"deployment's network managers; use protocol all, which includes ICMP"
+	"deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 // firstICMPRule returns the direction and index of the first icmp rule, or an index of -1 when there is none.
 func firstICMPRule(spec *privatev1.SecurityGroupSpec) (string, int) {

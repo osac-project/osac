@@ -687,9 +687,9 @@ var _ = Describe("SecurityGroups server", func() {
 	})
 	Describe("ICMP rule gate", func() {
 		const ingressMessage = "ingress rule at index 1: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 		const egressMessage = "egress rule at index 0: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 		var (
 			server  *SecurityGroupsServer
@@ -776,7 +776,6 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = groups.Update().SetObject(object).Do(ctx)
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
-
 		BeforeEach(func() {
 			var err error
 			server, err = NewSecurityGroupsServer().

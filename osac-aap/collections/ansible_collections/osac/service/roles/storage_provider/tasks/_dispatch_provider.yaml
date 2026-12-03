@@ -7,6 +7,8 @@
 #   _dispatch_action   — task file to invoke (setup, ensure_storage_class, teardown_cluster_storage, teardown_backend)
 #
 # Uses from play scope:
+#   storage_provider_caas_skip_providers — providers excluded from the caas target
+#                                          entirely (no role runs for their tiers)
 #   _storage_provider_tiers              — full tier list, qos_policy-defaulted (filtered here per provider and backend_id)
 #   storage_provider_backend_connections — backend connection details keyed by backend_id,
 #                                          filtered here to only the backend_id(s) referenced
@@ -28,6 +30,26 @@
   ansible.builtin.set_fact:
     _current_provider: "{{ _current_pair.provider }}"
     _current_backend_id: "{{ _current_pair.backend_id | string }}"
+
+- name: "Set skip flag for providers excluded from the caas target"
+  vars:
+    _caas_base: "{{ _current_provider | replace('-', '_') | regex_replace('_storage$', '') }}"
+    _caas_skip: >-
+      {{ storage_provider_caas_skip_providers | default([])
+         | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list }}
+  ansible.builtin.set_fact:
+    _skip_current_provider: >-
+      {{ storage_provider_provisioning_target | default('vmaas') == 'caas'
+         and _caas_base in _caas_skip }}
+  when: _dispatch_action in ['ensure_storage_class', 'teardown_cluster_storage']
+
+- name: "Note the provider skipped on the caas target"
+  ansible.builtin.debug:
+    msg: >-
+      Skipping provider '{{ _current_provider }}' (backend '{{ _current_backend_id }}')
+      on the caas target: it is in storage_provider_caas_skip_providers. No
+      StorageClass or operator is installed on the guest for its tiers.
+  when: _skip_current_provider | default(false)
 
 - name: "Compute filtered tiers for current provider and backend_id"
   ansible.builtin.set_fact:
@@ -71,6 +93,7 @@
   no_log: true
 
 - name: "Dispatch provider storage action with remote kubeconfig routing"
+  when: not _skip_current_provider | default(false)
   module_defaults:
     kubernetes.core.k8s:
       kubeconfig: "{{ storage_provider_target_kubeconfig | default(omit, true) }}"

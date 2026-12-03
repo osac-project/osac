@@ -261,6 +261,9 @@ def run_dispatches(tmp_path, targets, remote_env="", provider="lvms", module_opt
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    if not capture.exists():
+        # A dispatch that skips every provider legitimately records no calls.
+        return []
     return [json.loads(line) for line in capture.read_text().splitlines()]
 
 
@@ -393,3 +396,52 @@ def test_native_csi_install_uses_workload_kubeconfig_and_keeps_lease_on_aap(tmp_
     owner = acquire["definition"]["metadata"]["ownerReferences"][0]
     assert owner["name"] == "worker-123"
     assert owner["uid"] == "worker-uid-123"
+
+
+def test_caas_skip_providers_excludes_the_provider_entirely(tmp_path):
+    """A provider in storage_provider_caas_skip_providers gets no role at all on caas."""
+    calls = run_dispatches(tmp_path, [{
+        "storage_provider_provisioning_target": "caas",
+        "storage_provider_caas_skip_providers": ["lvms"],
+    }], provider="lvms")
+    assert calls == []
+
+
+def test_caas_without_skip_still_dispatches_guest_native(tmp_path):
+    """Control: the same caas dispatch without the skip list reaches the role."""
+    calls = run_dispatches(tmp_path, [{
+        "storage_provider_provisioning_target": "caas",
+    }], provider="lvms")
+    assert calls
+
+
+def test_caas_skip_normalises_provider_names(tmp_path):
+    """lvms_storage and lvms-storage count as lvms in the skip list, and the
+    vmaas target is never skipped."""
+    calls = run_dispatches(tmp_path, [
+        {"storage_provider_provisioning_target": "caas",
+         "storage_provider_caas_skip_providers": ["lvms_storage"]},
+        {"storage_provider_provisioning_target": "caas",
+         "storage_provider_caas_skip_providers": ["lvms-storage"]},
+        {"storage_provider_provisioning_target": "vmaas",
+         "storage_provider_caas_skip_providers": ["lvms"]},
+    ], provider="lvms")
+    assert len(calls) == 2
+
+
+def test_caas_skip_reads_the_environment(monkeypatch, tmp_path):
+    """The role default reads STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS."""
+    monkeypatch.setenv("STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS", "lvms")
+    calls = run_dispatches(tmp_path, [{
+        "storage_provider_provisioning_target": "caas",
+    }], provider="lvms")
+    assert calls == []
+
+
+def test_unset_environment_resolves_to_an_empty_skip_list(monkeypatch, tmp_path):
+    """An unset environment variable leaves the default skip list empty."""
+    monkeypatch.delenv("STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS", raising=False)
+    calls = run_dispatches(tmp_path, [{
+        "storage_provider_provisioning_target": "caas",
+    }], provider="lvms")
+    assert calls

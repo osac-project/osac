@@ -934,8 +934,9 @@ oc delete keycloakrealmimport -n keycloak osac
 
 ## Create the service secrets
 
-The service needs three secrets in its namespace: one for the database connection, one
-for the controller's OAuth credentials, and one for the tenant project provisioner.
+The service needs two Secrets in its namespace: one for the database connection and one
+for the controller's OAuth credentials. Tenant onboarding uses the existing controller
+credentials to provision the system Project; it does not need a separate Secret.
 
 Create the namespace first:
 

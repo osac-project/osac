@@ -297,11 +297,15 @@ auth:
 The fulfillment service server component also needs to be configured with the trusted token issuer.
 This is done via the `--grpc-authn-trusted-token-issuers` flag in the deployment.
 
-The Helm chart automatically sets this from the `auth.issuerUrl` value. In the deployment, you'll
-see:
+The Helm chart automatically sets this from the `auth.issuerUrl` value. It also sets
+`--controller-oauth-issuer` from the same value, which pins reserved Project creation to the
+controller's issuer. If you configure multiple trusted token issuers manually, set
+`--controller-oauth-issuer` explicitly to the one that issues tokens for `osac-controller`. In the
+deployment, you'll see:
 
 ```yaml
 - --grpc-authn-trusted-token-issuers=https://keycloak.keycloak.svc.cluster.local:8000/realms/osac
+- --controller-oauth-issuer=https://keycloak.keycloak.svc.cluster.local:8000/realms/osac
 ```
 
 ### 4. Configure Controller Credentials
@@ -323,8 +327,9 @@ auth:
 
 The controller's service account (`service-account-osac-controller`) is listed as an admin service
 account in the authorization policy, granting it full access to all API methods. The private Projects
-handler reserves the top-level `system` Project name for this controller identity during tenant
-onboarding; it rejects that reserved shape for other callers, including `osac-admin`.
+handler reserves the top-level `system` Project name for tenant onboarding and permits its creation
+only for a validated JWT with the `osac-controller` OAuth client ID from the configured controller
+issuer. A matching username alone, including an emergency Kubernetes service account, is insufficient.
 
 > **Note**: The fulfillment service no longer uses Kubernetes service accounts (`controller` or
 > `client`) for internal authentication. All service-to-service communication now uses OAuth client

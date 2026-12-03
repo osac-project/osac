@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -94,6 +95,8 @@ var _ = Describe("Private projects server", func() {
 	})
 
 	Describe("Reserved system Project", func() {
+		const controllerIssuer = "https://keycloak.example.com/realms/osac"
+
 		create := func(ctx context.Context, tenant, name string) (*privatev1.ProjectsCreateResponse, error) {
 			return privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{
 				Object: privatev1.Project_builder{
@@ -106,12 +109,18 @@ var _ = Describe("Private projects server", func() {
 			realTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 			Expect(err).NotTo(HaveOccurred())
 			privateServer, err = NewPrivateProjectsServer().SetLogger(logger).
-				SetAttributionLogic(attribution).SetTenancyLogic(realTenancy).Build()
+				SetAttributionLogic(attribution).SetTenancyLogic(realTenancy).
+				SetControllerOAuthIssuer(controllerIssuer).Build()
 			Expect(err).NotTo(HaveOccurred())
 			ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-admin", Tenants: auth.AllTenants})
 			controller = auth.ContextWithSubject(ctx, &auth.Subject{
 				User: "service-account-osac-controller", Tenants: auth.AllTenants,
 			})
+			controller = auth.ContextWithAuthenticationMethod(controller, "jwt")
+			controller = auth.ContextWithToken(controller, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": controllerIssuer,
+				"azp": "osac-controller",
+			}})
 		})
 
 		It("rejects the reserved name and its descendants on the ordinary create path", func() {
@@ -140,6 +149,16 @@ var _ = Describe("Private projects server", func() {
 
 		It("allows the controller to create only the reserved root for a regular tenant", func() {
 			_, err := create(ctx, "my-tenant", "system")
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			emergencyController := auth.ContextWithSubject(ctx, &auth.Subject{
+				User: "system:serviceaccount:osac:service-account-osac-controller", Tenants: auth.AllTenants,
+			})
+			emergencyController = auth.ContextWithAuthenticationMethod(emergencyController, "serviceaccount")
+			emergencyController = auth.ContextWithToken(emergencyController, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": "https://kubernetes.default.svc",
+				"azp": "osac-controller",
+			}})
+			_, err = create(emergencyController, "my-tenant", "system")
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 			_, err = create(controller, "my-tenant", "system.child")
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))

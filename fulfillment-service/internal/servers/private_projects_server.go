@@ -34,11 +34,12 @@ import (
 
 // PrivateProjectsServerBuilder contains the data and logic needed to create a private projects server.
 type PrivateProjectsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
+	logger                *slog.Logger
+	attributionLogic      auth.AttributionLogic
+	tenancyLogic          auth.TenancyLogic
+	controllerOAuthIssuer string
+	metricsRegisterer     prometheus.Registerer
+	filterDesc            protoreflect.MessageDescriptor
 }
 
 var _ privatev1.ProjectsServer = (*PrivateProjectsServer)(nil)
@@ -46,9 +47,10 @@ var _ privatev1.ProjectsServer = (*PrivateProjectsServer)(nil)
 // PrivateProjectsServer is the implementation of the private projects gRPC service.
 type PrivateProjectsServer struct {
 	privatev1.UnimplementedProjectsServer
-	logger  *slog.Logger
-	generic *GenericServer[*privatev1.Project]
-	dao     *dao.GenericDAO[*privatev1.Project]
+	logger                *slog.Logger
+	controllerOAuthIssuer string
+	generic               *GenericServer[*privatev1.Project]
+	dao                   *dao.GenericDAO[*privatev1.Project]
 }
 
 // NewPrivateProjectsServer creates a new builder for the private projects server.
@@ -71,6 +73,13 @@ func (b *PrivateProjectsServerBuilder) SetAttributionLogic(value auth.Attributio
 // SetTenancyLogic sets the tenancy logic. This is mandatory.
 func (b *PrivateProjectsServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *PrivateProjectsServerBuilder {
 	b.tenancyLogic = value
+	return b
+}
+
+// SetControllerOAuthIssuer sets the trusted issuer for the osac-controller
+// OAuth client. Without it, reserved system Project creation is denied.
+func (b *PrivateProjectsServerBuilder) SetControllerOAuthIssuer(value string) *PrivateProjectsServerBuilder {
+	b.controllerOAuthIssuer = value
 	return b
 }
 
@@ -102,7 +111,8 @@ func (b *PrivateProjectsServerBuilder) Build() (result *PrivateProjectsServer, e
 
 	// Create the server early, so that we can use its methods:
 	s := &PrivateProjectsServer{
-		logger: b.logger,
+		logger:                b.logger,
+		controllerOAuthIssuer: b.controllerOAuthIssuer,
 	}
 
 	// Create the DAO used to read the project this server is asked to delete:
@@ -190,7 +200,7 @@ func (s *PrivateProjectsServer) Create(ctx context.Context,
 	metadata.SetProject(project)
 
 	if auth.IsReservedSystemProject(metadata.GetTenant(), name, project) {
-		if !auth.IsControllerServiceAccount(ctx) {
+		if !auth.IsControllerOAuthClient(ctx, s.controllerOAuthIssuer) {
 			return nil, grpcstatus.Error(grpccodes.PermissionDenied, "the system project is reserved")
 		}
 		return s.createSystemProject(ctx, request)

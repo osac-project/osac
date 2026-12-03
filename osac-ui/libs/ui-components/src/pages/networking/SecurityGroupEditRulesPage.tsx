@@ -26,7 +26,7 @@ import {
   type SecurityGroupRulesFormValues,
   buildRulesValidationSchema,
   formValuesToRules,
-  isIcmpRejectionMessage,
+  isIcmpRejection,
   rulesToFormValues,
   securityGroupRulesEditingDisabledReason,
 } from '../../components/networking/securityGroupRuleUtils';
@@ -69,7 +69,7 @@ export const SecurityGroupEditRulesPage = () => {
   const updateErrorMessage = updateSecurityGroup.error
     ? getErrorMessage(updateSecurityGroup.error)
     : undefined;
-  const icmpRejected = isIcmpRejectionMessage(updateErrorMessage);
+  const icmpRejected = isIcmpRejection(updateSecurityGroup.error);
 
   const initialValues: SecurityGroupRulesFormValues = {
     ingress: rulesToFormValues(securityGroup?.spec?.ingress),

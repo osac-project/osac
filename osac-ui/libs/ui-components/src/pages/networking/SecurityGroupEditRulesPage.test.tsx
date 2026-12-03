@@ -5,6 +5,7 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  ErrorInfoSchema,
   Protocol,
   type SecurityGroup,
   SecurityGroupSchema,
@@ -14,6 +15,7 @@ import {
 } from '@osac/types';
 
 import { SecurityGroupEditRulesPage } from './SecurityGroupEditRulesPage';
+import { SECURITY_GROUP_ICMP_UNSUPPORTED_REASON } from '../../components/networking/securityGroupRuleUtils';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
@@ -236,6 +238,13 @@ describe('SecurityGroupEditRulesPage', () => {
           throw new ConnectError(
             'Kubernetes Manager: protocol ICMP is not supported by this network manager',
             Code.InvalidArgument,
+            undefined,
+            [
+              {
+                desc: ErrorInfoSchema,
+                value: { reason: SECURITY_GROUP_ICMP_UNSUPPORTED_REASON },
+              },
+            ],
           );
         },
       },
@@ -249,5 +258,28 @@ describe('SecurityGroupEditRulesPage', () => {
         'This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('does not explain an ICMP message that is not a capability rejection', async () => {
+    const { user } = renderPage({
+      transportOverrides: {
+        onSecurityGroupUpdate: () => {
+          throw new ConnectError(
+            'ingress rule at index 0: icmp and all rules must not set port_from or port_to',
+            Code.InvalidArgument,
+          );
+        },
+      },
+    });
+    await screen.findByRole('group', { name: 'Inbound rules' });
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Failed to save rules')).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.',
+      ),
+    ).not.toBeInTheDocument();
   });
 });

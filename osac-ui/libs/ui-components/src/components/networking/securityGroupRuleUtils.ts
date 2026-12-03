@@ -1,8 +1,10 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
+import { ConnectError } from '@connectrpc/connect';
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
 
 import {
+  ErrorInfoSchema,
   Protocol,
   type SecurityGroup,
   SecurityGroupState,
@@ -152,7 +154,12 @@ export const securityGroupRulesEditingDisabledReason = (
   return undefined;
 };
 
-// The API does not set ErrorInfo.reason for an ICMP rejection, so the message is
-// the only signal available for row-level guidance.
-export const isIcmpRejectionMessage = (message?: string): boolean =>
-  Boolean(message && /\bicmp\b/i.test(message));
+// The API rejects an ICMP rule when the deployment's network managers cannot
+// apply it. The stable reason is the signal; the message is for display only.
+export const SECURITY_GROUP_ICMP_UNSUPPORTED_REASON = 'SECURITY_GROUP_ICMP_UNSUPPORTED';
+
+export const isIcmpRejection = (error: unknown): boolean =>
+  error instanceof ConnectError &&
+  error
+    .findDetails(ErrorInfoSchema)
+    .some((info) => info.reason === SECURITY_GROUP_ICMP_UNSUPPORTED_REASON);

@@ -1407,12 +1407,15 @@ func (r *BareMetalInstanceReconciler) handleDeletion(ctx context.Context, bareMe
 	managementPending := controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceManagementFinalizer)
 	inventoryPending := controllerutil.ContainsFinalizer(bareMetalInstance, BareMetalInstanceInventoryFinalizer)
 	needsDeprovision := hostID != "" && bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate
-	if (managementPending || inventoryPending) && r.pollEarlierDeprovisionJobs(ctx, bareMetalInstance, managementPending && needsDeprovision) {
+	useLifecycle := managementPending && needsDeprovision
+	anyPending := managementPending || inventoryPending
+	if anyPending && r.pollEarlierDeprovisionJobs(ctx, bareMetalInstance, useLifecycle) {
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseDeleting
 		bareMetalInstance.SetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete, metav1.ConditionFalse,
 			v1alpha1.HostConditionReasonProgressing, "Waiting for recorded deprovision jobs to finish")
 		return ctrl.Result{RequeueAfter: r.ProvisionPollIntervalDuration}, nil
 	}
+	r.clearDeprovisionWaitCondition(bareMetalInstance, useLifecycle, anyPending)
 
 	// Management cleanup
 	if managementPending {
@@ -1491,6 +1494,18 @@ func (r *BareMetalInstanceReconciler) updateDeletionFinalizers(ctx context.Conte
 	return err
 }
 
+// clearDeprovisionWaitCondition replaces the gate's waiting condition when
+// no lifecycle run will update it, so a stalled cleanup does not keep
+// reporting a wait.
+func (r *BareMetalInstanceReconciler) clearDeprovisionWaitCondition(bmi *v1alpha1.BareMetalInstance, useLifecycle, finalizerPending bool) {
+	if useLifecycle || !finalizerPending ||
+		provisioning.FindLatestJobByType(bmi.Status.ProvisioningJobs, opv1alpha1.JobTypeDeprovision) == nil {
+		return
+	}
+	bmi.SetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete, metav1.ConditionFalse,
+		v1alpha1.HostConditionReasonProgressing, "Recorded deprovision jobs finished")
+}
+
 // pollEarlierDeprovisionJobs waits for recorded attempts that the lifecycle
 // would otherwise overlook. If teardown skips the lifecycle, check all attempts
 // before allowing inventory release.
@@ -1503,6 +1518,15 @@ func (r *BareMetalInstanceReconciler) pollEarlierDeprovisionJobs(ctx context.Con
 		}
 	}
 	waiting := false
+	pollJob := func(job *opv1alpha1.JobStatus) {
+		status, err := r.ProvisioningProvider.GetDeprovisionStatus(ctx, bmi, job.JobID)
+		if err != nil {
+			logf.FromContext(ctx).Error(err, "Failed to poll recorded deprovision job", "jobID", job.JobID)
+			return
+		}
+		job.State = status.State
+		job.Message = status.MessageWithDetails()
+	}
 	for i := range jobs {
 		job := &jobs[i]
 		if job.Type != opv1alpha1.JobTypeDeprovision || job.Target != "" || job.JobID == "" ||
@@ -1512,15 +1536,15 @@ func (r *BareMetalInstanceReconciler) pollEarlierDeprovisionJobs(ctx context.Con
 		if r.ProvisioningProvider == nil {
 			return true
 		}
-		status, err := r.ProvisioningProvider.GetDeprovisionStatus(ctx, bmi, job.JobID)
-		if err != nil {
-			logf.FromContext(ctx).Error(err, "Failed to poll recorded deprovision job", "jobID", job.JobID)
-			waiting = true
-			continue
-		}
-		job.State = status.State
-		job.Message = status.MessageWithDetails()
+		pollJob(job)
 		waiting = waiting || !job.State.IsTerminal()
+	}
+	if waiting && lifecycleJobID != "" {
+		// AAP purges terminal jobs. While the gate holds, observe the lifecycle
+		// job too so its result is recorded before the lifecycle polls it.
+		if job := provisioning.FindJobByID(jobs, lifecycleJobID); job != nil && !job.State.IsTerminal() {
+			pollJob(job)
+		}
 	}
 	return waiting
 }

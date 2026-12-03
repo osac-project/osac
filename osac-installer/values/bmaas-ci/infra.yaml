@@ -26,8 +26,8 @@ caIssuer:
   enabled: true
 keycloak:
   enabled: true
-  # Seed known passwords for the realm's built-in test users -- the e2e
-  # suite logs in as these accounts by password.
+  # Seed built-in test users with default password foobar unless overridden;
+  # e2e tests log in using the selected password.
   devFixtures:
     enabled: true
 kafka:

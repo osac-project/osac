@@ -152,10 +152,10 @@ help:
 
 # Lifecycle: persistent preparation completes before cluster scenarios start.
 .PHONY: prepare test fixtures run profile
-profile:
+profile: _namespace-check
 	@NS="$(NS)" bash scripts/run-networking-profile.sh "$(PROFILE)"
 
-prepare: _prepare-check _kubeconfig-check
+prepare: _namespace-check _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --bare --filter=tree:0 -- "$$PROJECT_URL" "$$tmp/repo"; then \
@@ -177,14 +177,14 @@ test:
 	$(MAKE) prepare
 	$(MAKE) run
 
-fixtures: _kubeconfig-check
+fixtures: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/prepare.xml)"
 endif
 	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
 	  ginkgo run --procs=1 --fail-on-empty --timeout=25m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
 
-run: _kubeconfig-check
+run: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)"
 endif
@@ -193,7 +193,7 @@ endif
 
 # Log the host CLI into the prepared test installation as either seeded user.
 .PHONY: login-admin login-user
-login-admin login-user: _kubeconfig-check
+login-admin login-user: _namespace-check _kubeconfig-check
 	@umask 077; \
 	  config_dir="$${OSAC_CONFIG:-$(HOME)/.config/osac}"; \
 	  mkdir -p "$$config_dir"; \
@@ -236,7 +236,7 @@ _prepare-platform:
 	$(MAKE) _infrastructure
 	$(MAKE) _go-images
 
-_infrastructure: _helm-check
+_infrastructure: _namespace-check _helm-check
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
 	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
@@ -265,7 +265,7 @@ _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))
 
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _prepare-check _helm-check _kubeconfig-check
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check
 	$(MAKE) _networking-fixture-apis
 	helm upgrade --install caas-it charts/bootstrap --namespace $(NS) --create-namespace $(BOOTSTRAP_ARGS) --set bootstrap.enabled=false --wait --timeout 5m
 	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
@@ -319,7 +319,13 @@ _simulator-image-load: _kubeconfig-check
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _mod-check _chart-check _profile-render _helm-check _prepare-check _kubeconfig-check
+.PHONY: _mod-check _chart-check _profile-render _helm-check _prepare-check _kubeconfig-check _namespace-check
+_namespace-check:
+	@if [[ "$(NS)" != "osac" ]]; then \
+	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \
+	  exit 2; \
+	fi
+
 _mod-check:
 	go mod tidy -diff
 	go mod verify

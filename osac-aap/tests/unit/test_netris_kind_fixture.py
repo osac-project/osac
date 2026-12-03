@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import subprocess
@@ -21,8 +22,27 @@ SPEC = importlib.util.spec_from_file_location("netris_kind_fixture_test", FIXTUR
 assert SPEC and SPEC.loader
 kind_fixture = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(kind_fixture)
+GENERATE_TLS_MATERIAL = kind_fixture._generate_tls_material
 
 FIXTURE_DIR = FIXTURE_PATH.parent
+
+
+@pytest.fixture(autouse=True)
+def generated_tls_material(monkeypatch):
+    """Keep Kubernetes resource tests independent of the host OpenSSL binary."""
+    monkeypatch.setattr(
+        kind_fixture,
+        "_generate_tls_material",
+        lambda _name, _namespace: ("fixture certificate", "fixture private key"),
+    )
+
+
+def test_generate_tls_material_returns_ephemeral_pem_certificate_and_key():
+    """Generate valid PEM inputs for the in-cluster HTTPS server."""
+    certificate, private_key = GENERATE_TLS_MATERIAL("netris-fake-test", "osac-tests")
+
+    assert certificate.startswith("-----BEGIN CERTIFICATE-----")
+    assert "PRIVATE KEY-----" in private_key.splitlines()[0]
 
 
 def test_start_creates_a_private_service_with_the_existing_fake(monkeypatch):
@@ -41,14 +61,19 @@ def test_start_creates_a_private_service_with_the_existing_fake(monkeypatch):
         readiness_timeout=15,
     )
 
-    assert fixture.start() == "http://netris-fake-test.osac-tests.svc.cluster.local:8080"
+    assert fixture.start() == "https://netris-fake-test.osac-tests.svc.cluster.local:8080"
 
     created = [
         json.loads(payload)
         for command, payload, _ in calls
         if "create" in command
     ]
-    assert [resource["kind"] for resource in created] == ["ConfigMap", "Service", "Deployment"]
+    assert [resource["kind"] for resource in created] == [
+        "Secret",
+        "ConfigMap",
+        "Service",
+        "Deployment",
+    ]
     run_ids = {
         resource["metadata"]["labels"]["osac.openshift.io/test-run-id"]
         for resource in created
@@ -59,11 +84,15 @@ def test_start_creates_a_private_service_with_the_existing_fake(monkeypatch):
         for command, _, timeout in calls
         if "create" in command
     )
-    config_map, service, deployment = created
+    tls_secret, config_map, service, deployment = created
+    assert tls_secret["type"] == "kubernetes.io/tls"
+    assert base64.b64decode(tls_secret["data"]["tls.crt"]) == b"fixture certificate"
+    assert base64.b64decode(tls_secret["data"]["tls.key"]) == b"fixture private key"
     assert config_map["data"]["fake_netris.py"] == (
         FIXTURE_DIR / "fake_netris.py"
     ).read_text(encoding="utf-8")
     assert service["spec"]["type"] == "ClusterIP"
+    assert service["spec"]["ports"][0]["name"] == "https"
     assert deployment["spec"]["template"]["spec"]["containers"][0]["image"] == (
         "registry.example/osac-aap:test"
     )
@@ -77,7 +106,12 @@ def test_start_creates_a_private_service_with_the_existing_fake(monkeypatch):
         "/state/port",
         "--state-file",
         "/state/state.json",
+        "--tls-cert-file",
+        "/tls/tls.crt",
+        "--tls-key-file",
+        "/tls/tls.key",
     ]
+    assert container["readinessProbe"]["httpGet"]["scheme"] == "HTTPS"
     assert any(
         "rollout" in command and "status" in command
         for command, _, _ in calls
@@ -122,14 +156,14 @@ def test_start_cleans_up_a_resource_persisted_before_create_times_out(monkeypatc
         fixture.start()
 
     create_calls = [call for call in calls if "create" in call[0]]
-    assert [timeout for _, _, timeout in create_calls] == [15, 15]
+    assert [timeout for _, _, timeout in create_calls] == [15, 15, 15]
     service = json.loads(create_calls[-1][1])
     run_id = service["metadata"]["labels"]["osac.openshift.io/test-run-id"]
 
     delete = next(command for command, _, _ in calls if "delete" in command)
     selector_index = delete.index("--selector")
     assert delete[delete.index("delete") + 1 : selector_index] == [
-        "configmap,service,deployment"
+        "secret,configmap,service,deployment"
     ]
     assert f"osac.openshift.io/test-run-id={run_id}" in delete[selector_index + 1]
     assert server_resources == {}
@@ -147,6 +181,8 @@ def test_start_cleanup_preserves_prior_run_resources_with_the_same_name(monkeypa
         fixture.namespace,
         fixture.image,
         run_id="prior-run",
+        tls_certificate="prior certificate",
+        tls_private_key="prior private key",
     )
     server_resources = {
         (resource["kind"].lower(), fixture.name): resource
@@ -223,7 +259,7 @@ def test_admin_port_forward_listens_on_loopback(monkeypatch):
     admin_url = fixture.start_admin_forward()
     fixture.stop_port_forward()
 
-    assert admin_url.startswith("http://127.0.0.1:")
+    assert admin_url.startswith("https://127.0.0.1:")
     assert "service/netris-fake-test" in calls[0]
     assert "--address=127.0.0.1" in calls[0]
 
@@ -238,11 +274,11 @@ def test_profile_command_gets_network_settings_and_always_cleans_up(monkeypatch)
     monkeypatch.setattr(
         fixture,
         "start",
-        Mock(return_value="http://netris-fake-test.osac-tests.svc.cluster.local:8080"),
+        Mock(return_value="https://netris-fake-test.osac-tests.svc.cluster.local:8080"),
     )
 
     def start_admin_forward():
-        fixture.admin_url = "http://127.0.0.1:18080"
+        fixture.admin_url = "https://127.0.0.1:18080"
         return fixture.admin_url
 
     monkeypatch.setattr(fixture, "start_admin_forward", Mock(side_effect=start_admin_forward))
@@ -258,7 +294,7 @@ def test_profile_command_gets_network_settings_and_always_cleans_up(monkeypatch)
     assert environment["NETRIS_CONTROLLER_URL"].endswith(".svc.cluster.local:8080")
     assert environment["NETRIS_USERNAME"] == "osac"
     assert environment["NETRIS_PASSWORD"]
-    assert environment["NETRIS_FAKE_ADMIN_URL"] == "http://127.0.0.1:18080"
+    assert environment["NETRIS_FAKE_ADMIN_URL"] == "https://127.0.0.1:18080"
     stop.assert_called_once_with()
     fixture.stop_port_forward.assert_called_once_with()
 
@@ -273,7 +309,7 @@ def test_profile_command_cleans_up_when_the_command_cannot_start(monkeypatch):
     monkeypatch.setattr(fixture, "start", Mock(return_value=fixture.service_url))
 
     def start_admin_forward():
-        fixture.admin_url = "http://127.0.0.1:18080"
+        fixture.admin_url = "https://127.0.0.1:18080"
         return fixture.admin_url
 
     monkeypatch.setattr(fixture, "start_admin_forward", Mock(side_effect=start_admin_forward))
@@ -311,7 +347,7 @@ def test_stop_command_deletes_the_named_resources_without_an_image(monkeypatch):
     delete = calls[0]
     selector_index = delete.index("--selector")
     assert delete[delete.index("delete") + 1 : selector_index] == [
-        "configmap,service,deployment"
+        "secret,configmap,service,deployment"
     ]
     assert "configmap/netris-fake-test" not in delete
     assert any("app.kubernetes.io/instance=netris-fake-test" in arg for arg in calls[0])

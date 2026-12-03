@@ -285,6 +285,19 @@ def test_guest_mounts_the_export_through_the_nat(
         f"tenant path to {storage_endpoint.server}:2049 failed from {storage_vm['cr']}; probe={probe!r}"
     )
 
+    # The fedora containerdisk ships no NFS client, so `mount -t nfs` falls
+    # through to a bare syscall and fails with "NFS: mount program didn't pass
+    # remote address". A guest without an NFS client cannot mount the export.
+    install, _ = _guest(
+        storage_vm,
+        "command -v mount.nfs >/dev/null && echo NFS_CLIENT_PRESENT || "
+        "(sudo dnf -y install nfs-utils >/dev/null 2>&1 && echo NFS_CLIENT_INSTALLED) || echo NFS_CLIENT_MISSING",
+        timeout=300,
+    )
+    assert "NFS_CLIENT_MISSING" not in install, (
+        f"the guest has no NFS client and could not install nfs-utils: {install!r}"
+    )
+
     mount, status = _guest(
         storage_vm,
         f"sudo mkdir -p {MOUNTPOINT}; sudo umount {MOUNTPOINT} 2>/dev/null || true; "

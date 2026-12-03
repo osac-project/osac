@@ -206,7 +206,17 @@ def check():
     assert not any(reader_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
 
     infra = INSTALLER / "charts/osac-infra"
-    production_docs = render(infra, "--set", "keycloak.realmOverwrite=false")
+    with tempfile.TemporaryDirectory() as directory:
+        password_file = Path(directory) / "keycloak-admin-password"
+        password_file.write_text(os.urandom(32).hex(), encoding="utf-8")
+        password_file.chmod(0o600)
+        production_docs = render(
+            infra,
+            "--set-file",
+            f"keycloak.adminPassword={password_file}",
+            "--set",
+            "keycloak.realmOverwrite=false",
+        )
     reader_hook = next(
         d for d in production_docs
         if "kind: Job\n" in d and "  name: osac-infra-reconcile-aap-reader\n" in d

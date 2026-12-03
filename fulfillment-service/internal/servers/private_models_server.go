@@ -136,6 +136,12 @@ func (s *PrivateModelsServer) Update(ctx context.Context, request *privatev1.Mod
 
 func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.ModelsDeleteRequest) (*privatev1.ModelsDeleteResponse, error) {
 	if s.subscriptionsServer != nil {
+		// Hold the model row lock while checking subscriptions and marking the
+		// model for deletion. Subscription create/update takes a shared lock on
+		// this same row while validating references.
+		if _, err := s.getModelWithRowLock(ctx, request.GetId(), true); err != nil {
+			return nil, err
+		}
 		if err := s.ensureModelNotSubscribed(ctx, request.GetId()); err != nil {
 			return nil, err
 		}
@@ -143,6 +149,27 @@ func (s *PrivateModelsServer) Delete(ctx context.Context, request *privatev1.Mod
 	var response *privatev1.ModelsDeleteResponse
 	err := s.generic.Delete(ctx, request, &response)
 	return response, err
+}
+
+// getModelForSubscriptionReference reads and share-locks a model row for the
+// duration of the caller's transaction. This prevents model deletion from
+// passing its subscription check while a new reference is being created.
+func (s *PrivateModelsServer) getModelForSubscriptionReference(ctx context.Context, id string) (*privatev1.Model, error) {
+	return s.getModelWithRowLock(ctx, id, false)
+}
+
+func (s *PrivateModelsServer) getModelWithRowLock(ctx context.Context, id string, exclusive bool) (*privatev1.Model, error) {
+	request := s.generic.dao.Get().SetId(id)
+	if exclusive {
+		request.SetLock(true)
+	} else {
+		request.SetShareLock(true)
+	}
+	response, err := request.Do(ctx)
+	if err != nil {
+		return nil, ConvertDAOErrorToGRPC(err, "get", id)
+	}
+	return response.GetObject(), nil
 }
 
 // SetSubscriptionsServer installs the private Subscription API used to protect

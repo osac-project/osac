@@ -147,6 +147,16 @@ func (s *PrivateSubscriptionsServer) Update(ctx context.Context, request *privat
 }
 
 func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
+	if request.GetResourceVersion() != 0 {
+		// Keep the row lock through deletion so an update cannot land between this check and Delete.
+		current, err := s.generic.dao.Get().SetId(request.GetId()).SetLock(true).Do(ctx)
+		if err != nil {
+			return nil, ConvertDAOErrorToGRPC(err, "get", request.GetId())
+		}
+		if request.GetResourceVersion() != current.GetObject().GetMetadata().GetVersion() {
+			return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", request.GetId())
+		}
+	}
 	var response *privatev1.SubscriptionsDeleteResponse
 	err := s.generic.Delete(ctx, request, &response)
 	return response, err

@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   fast-track:
     name: Fast track
-    uses: osac-project/osac-ci/.github/workflows/fast-track.yml@60208a49722b73ffa08069d3267555cc9b3e5ef9  # v1.3.17
+    uses: osac-project/osac-ci/.github/workflows/fast-track.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
     permissions:
       contents: read
       checks: write  # the CI check, written with this job's own token (fast_track.ci_check of e2e-policy.yml)

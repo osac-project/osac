@@ -309,9 +309,7 @@ var _ = Describe("Compute instance type deletion concurrency", func() {
 			raceCtx, cancel := context.WithTimeout(specCtx, 15*time.Second)
 			defer cancel()
 			txCtx := database.TxManagerIntoContext(raceCtx, tm)
-			result := make(chan error, 1)
-			workerPID := make(chan int, 1)
-			done := make(chan struct{})
+			var worker concurrentRequest
 			_, err = database.WithNewTx(txCtx, func(gateCtx context.Context) (struct{}, error) {
 				gateTx, err := database.TxFromContext(gateCtx)
 				if err != nil {
@@ -325,41 +323,20 @@ var _ = Describe("Compute instance type deletion concurrency", func() {
 				if err = gateTx.QueryRow(gateCtx, `select pg_backend_pid()`).Scan(&gatePID); err != nil {
 					return struct{}{}, err
 				}
-				DeferCleanup(func() { Eventually(done).WithTimeout(5 * time.Second).Should(BeClosed()) })
-				go func() {
-					defer close(done)
-					result <- tm.Run(raceCtx, func(workerCtx context.Context) error {
-						tx, err := database.TxFromContext(workerCtx)
-						if err != nil {
-							return err
-						}
-						var pid int
-						if err = tx.QueryRow(workerCtx, `select pg_backend_pid()`).Scan(&pid); err != nil {
-							return err
-						}
-						workerPID <- pid
-						if !cluster {
-							return author(workerCtx)
-						}
-						_, err = instances.Update(workerCtx, privatev1.ComputeInstancesUpdateRequest_builder{
-							Object: privatev1.ComputeInstance_builder{Id: vmID, Spec: privatev1.ComputeInstanceSpec_builder{
-								InstanceType: privatev1.InstanceTypeReference_builder{Id: typeID}.Build(), NetworkAttachments: attachments,
-							}.Build()}.Build(),
-							UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type", "spec.network_attachments"}},
-						}.Build())
-						return err
-					})
-				}()
-				var pid int
-				Eventually(workerPID).WithContext(raceCtx).Should(Receive(&pid))
-				Eventually(func() (bool, error) {
-					var waiting bool
-					err := testPool.QueryRow(raceCtx, `select exists (
-						select 1 from pg_stat_activity where pid = $1 and wait_event_type = 'Lock'
-						and query ilike '%subnets%' and query ilike '%for update%'
-						and $2 = any(pg_blocking_pids(pid)))`, pid, gatePID).Scan(&waiting)
-					return waiting, err
-				}).WithContext(raceCtx).Should(BeTrue(), "worker must hold its type lock and wait for the gate's subnet")
+				worker = startConcurrentRequest(raceCtx, func(workerCtx context.Context) (string, error) {
+					if !cluster {
+						return "", author(workerCtx)
+					}
+					_, err := instances.Update(workerCtx, privatev1.ComputeInstancesUpdateRequest_builder{
+						Object: privatev1.ComputeInstance_builder{Id: vmID, Spec: privatev1.ComputeInstanceSpec_builder{
+							InstanceType: privatev1.InstanceTypeReference_builder{Id: typeID}.Build(), NetworkAttachments: attachments,
+						}.Build()}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type", "spec.network_attachments"}},
+					}.Build())
+					return "", err
+				})
+				pid := receiveConcurrentPID(raceCtx, worker)
+				waitForPostgresBlocker(raceCtx, pid, gatePID, "%subnets%for update%")
 				var unlocked int
 				Expect(testPool.QueryRow(raceCtx, `select count(*) from
 					(select id from instance_types where id = $1 for update skip locked) available`, typeID).Scan(&unlocked)).To(Succeed())
@@ -374,9 +351,7 @@ var _ = Describe("Compute instance type deletion concurrency", func() {
 				return struct{}{}, createErr
 			})
 			Expect(err).NotTo(HaveOccurred(), "gate request and commit must succeed")
-			var workerErr error
-			Eventually(result).WithContext(raceCtx).Should(Receive(&workerErr))
-			Expect(workerErr).NotTo(HaveOccurred())
+			Expect(receiveConcurrentResult(raceCtx, worker).err).NotTo(HaveOccurred())
 			readCtx := database.TxManagerIntoContext(raceCtx, tm)
 			_, err = database.WithNewTx(readCtx, func(checkCtx context.Context) (struct{}, error) {
 				vm, err := instances.Get(checkCtx, privatev1.ComputeInstancesGetRequest_builder{Id: vmID}.Build())

@@ -30,11 +30,12 @@ var _ = Describe("MCP catalog offering administration", func() {
 		templateID := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
 		created, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 			ctx, session, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
-				Kind:        mcpserver.CatalogOfferingKindComputeInstance,
-				Name:        catalogItemFixtureName(),
-				Title:       "Original offering",
-				Description: "Original description",
-				TemplateID:  templateID,
+				Kind:           mcpserver.CatalogOfferingKindComputeInstance,
+				Name:           catalogItemFixtureName(),
+				Title:          "Original offering",
+				Description:    "Original description",
+				TemplateID:     templateID,
+				TemplateTenant: "shared",
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
@@ -207,6 +208,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterTemplates.Items).To(HaveLen(1))
 		Expect(clusterTemplates.Items[0].ID).To(Equal(clusterTemplateID))
+		Expect(clusterTemplates.Items[0].Tenant).To(Equal("shared"))
 
 		clusterTemplate, err := callMCPTool[mcpserver.GetResourceOutput](
 			ctx, session, "get_resource", mcpserver.GetResourceInput{
@@ -216,13 +218,14 @@ var _ = Describe("MCP catalog offering administration", func() {
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterTemplate.Resource).To(SatisfyAll(
-			HaveLen(3),
+			HaveLen(4),
 			HaveKeyWithValue("id", clusterTemplateID),
+			HaveKeyWithValue("tenant", "shared"),
 		))
 
 		clusterItem := createClusterCatalogItemFixture(ctx, publicConn, publicv1.ClusterCatalogItem_builder{
 			Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-			Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+			Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 			Title:    "Original cluster offering",
 		}.Build())
 
@@ -378,6 +381,7 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(listedTemplates.Items).To(ConsistOf(mcpserver.ResourceSummary{
 			ID:      bareMetalTemplateID,
 			Name:    bareMetalTemplateMetadata.GetName(),
+			Tenant:  bareMetalTemplateMetadata.GetTenant(),
 			Version: bareMetalTemplateMetadata.GetVersion(),
 		}))
 
@@ -391,13 +395,14 @@ var _ = Describe("MCP catalog offering administration", func() {
 		Expect(bareMetalTemplate.Resource).To(Equal(map[string]any{
 			"id":      bareMetalTemplateID,
 			"name":    bareMetalTemplateMetadata.GetName(),
+			"tenant":  bareMetalTemplateMetadata.GetTenant(),
 			"version": float64(bareMetalTemplateMetadata.GetVersion()),
 		}))
 
 		bareMetalItem := createBareMetalInstanceCatalogItemFixture(
 			ctx, publicConn, publicv1.BareMetalInstanceCatalogItem_builder{
 				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalTemplateID}.Build(),
+				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalTemplateID, Tenant: "shared"}.Build(),
 				Title:    "Original bare metal offering",
 			}.Build(),
 		)
@@ -545,7 +550,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	createdA, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionA, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
 			Kind: kind, Name: catalogItemFixtureName(), Title: "Tenant A offering",
-			Description: "Tenant A description", TemplateID: templateID,
+			Description: "Tenant A description", TemplateID: templateID, TemplateTenant: "shared",
 		},
 	)
 	Expect(err).ToNot(HaveOccurred())
@@ -553,7 +558,7 @@ func assertMcpCatalogOfferingTenantIsolation(
 	createdB, err := callMCPTool[mcpserver.CatalogOfferingOutput](
 		ctx, sessionB, "create_catalog_offering", mcpserver.CreateCatalogOfferingInput{
 			Kind: kind, Name: catalogItemFixtureName(), Title: "Tenant B offering",
-			Description: "Tenant B description", TemplateID: templateID,
+			Description: "Tenant B description", TemplateID: templateID, TemplateTenant: "shared",
 		},
 	)
 	Expect(err).ToNot(HaveOccurred())

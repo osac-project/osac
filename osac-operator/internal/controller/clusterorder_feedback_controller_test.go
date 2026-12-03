@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
@@ -1760,7 +1761,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 					Spec: &privatev1.ClusterSpec{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"workers": {
-								Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-id", Name: "m5.xlarge"}.Build()}.Build()},
+								Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "m5.xlarge", Name: "m5.xlarge", Tenant: "shared"}.Build()}.Build()},
 							},
 						},
 					},
@@ -1782,6 +1783,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 		})
 
 		It("should propagate node set sizes to fulfillment", func() {
+			mockClient.getResponse.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().SetFabricInterface("eno2")
 			request := reconcile.Request{NamespacedName: typeNamespacedName}
 			result, err := reconciler.Reconcile(testCtx, request)
 			Expect(err).NotTo(HaveOccurred())
@@ -1792,8 +1794,9 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 				Equal("m5.xlarge"),
 			)
 			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(
-				Equal("bmit-id"),
+				Equal("m5.xlarge"),
 			)
+			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetFabricInterface()).To(Equal("eno2"))
 
 			hasNodeSetsPath := false
 			for _, path := range mockClient.lastUpdateMask.GetPaths() {
@@ -1802,6 +1805,35 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 				}
 			}
 			Expect(hasNodeSetsPath).To(BeTrue())
+		})
+
+		It("propagates VM counts and canonical instance-type references", func() {
+			instanceType := privatev1.InstanceTypeReference_builder{
+				Id: "vm-small", Name: "vm-small", Tenant: "shared",
+			}.Build()
+			requested := mockClient.getResponse.GetObject().GetSpec().GetNodeSets()["workers"]
+			requested.SetSize(3)
+			requested.SetVirtualMachine(privatev1.ClusterVirtualMachineWorkers_builder{InstanceType: instanceType}.Build())
+			clusterOrder := &osacv1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(testCtx, typeNamespacedName, clusterOrder)).To(Succeed())
+			clusterOrder.Spec.NodeRequests[0].BareMetal = nil
+			clusterOrder.Spec.NodeRequests[0].VirtualMachine = &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"}
+			Expect(k8sClient.Update(testCtx, clusterOrder)).To(Succeed())
+			clusterOrder.Status.NodeRequests = []osacv1alpha1.NodeRequestStatus{{
+				NodeSet: "workers", NumberOfNodes: 2,
+				VirtualMachine: &osacv1alpha1.VirtualMachineNodeSpec{InstanceType: "vm-small"},
+			}}
+			Expect(k8sClient.Status().Update(testCtx, clusterOrder)).To(Succeed())
+
+			_, err := reconciler.Reconcile(testCtx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockClient.updateCalled).To(BeTrue())
+			observed := mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"]
+			Expect(observed.GetSize()).To(Equal(int32(2)))
+			Expect(observed.HasBareMetal()).To(BeFalse())
+			Expect(proto.Equal(observed.GetVirtualMachine().GetInstanceType(), instanceType)).To(BeTrue())
+			Expect(mockClient.lastUpdate.GetSpec().GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.node_sets"))
 		})
 
 		It("repairs a status node set missing its BMIT reference", func() {
@@ -1814,7 +1846,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(mockClient.updateCalled).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetSize()).To(Equal(int32(3)))
 			Expect(mockClient.lastUpdate.GetStatus().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(
-				Equal("bmit-id"),
+				Equal("m5.xlarge"),
 			)
 		})
 

@@ -55,6 +55,41 @@ a recording double; no provider, CSI, or VM execution. The operator-side
 boundary is in the [osac-operator guide](osac-operator.md); deployed disk
 identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
 
+### ComputeInstance retry-status projection
+
+The combined `compute-storage` suite extends the existing AAP HTTP recorder
+to report a retryable failure, hold the next job running, and then complete it.
+Public Get assertions cover `RetryScheduled`, `RetryRunning`, failure retention
+with the original timestamp, and explicit removal after success. The fixture
+then writes VM status to exercise `ProvisioningStorage` and
+`InfrastructureReady`; it does not run a VM, CSI or an AAP provisioning job.
+Kind's existing infrastructure setup installs permissive VirtualMachine and
+VirtualMachineInstance fixture CRDs. These schemas and fixture writes do not
+establish real KubeVirt admission, controller behavior or automatic VM/storage
+progression.
+
+Run from the repository root against an explicitly selected disposable Kind
+environment, with the current local images and manifests available:
+
+```bash
+make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage
+```
+
+The test polls public status once per second with a 60-second observation
+bound for each controllable transition. Retry launch has a separate five-minute
+bound to include the unchanged two-minute initial engine backoff. Jobs and
+VM/storage phases remain under fixture control until their public assertions
+pass. These are test bounds, not a production status-convergence SLA. Follow
+[multi-branch isolation](../MULTI-BRANCH-ISOLATION.md) before concurrent runs.
+
+Controller Envtest covers real Kubernetes write conflicts and checkpoint
+recovery with in-memory AAP and a Fulfillment client double. The deployed
+Fulfillment-only authorization case in
+`fulfillment-service/it/it_compute_instance_update_test.go` checks authorized
+Get/List, cross-tenant hiding and output-only failure ownership. Run that
+boundary with `SUITE=fulfillment`. Real AAP/KubeVirt lifecycle verification
+remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
+
 ## Selecting coverage
 
 - CLI/API-only contracts belong in `it/`; complete provisioning journeys across
@@ -222,8 +257,9 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   `tests/e2e/vmaas/regression/test_quota_enforcement.py` drives the deployed private
   API: an admin caps a project, a tenant user's over-limit order is refused
   with the scope and dimension in the message, and the volume count is
-  unchanged. `tests/e2e/caas/regression/test_cluster_host_quota.py` drives
-  the deployed cluster-hosts-counted-once journey on real bare metal: the
+  unchanged. The CaaS sanity journey in
+  `tests/e2e/caas/sanity/test_cluster_create.py` drives the deployed
+  cluster-hosts-counted-once check on real bare metal: the
   tenant's host-type limit leaves room for exactly one cluster's node-set
   ask, the usage report shows the full ask before any host exists and
   exactly the ask after the cluster is Ready with all its hosts, and a
@@ -235,6 +271,21 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   does not exist; warnings accumulate in the outbox by design), and the
   host-retry journey, whose retrying count is not implemented
   ([OSAC-7791](https://redhat.atlassian.net/browse/OSAC-7791)).
+- Billing account discovery, tenant billing assignments, and provider status
+  ([OSAC-6871](https://redhat.atlassian.net/browse/OSAC-6871)): handler/database
+  specs use `internal/testing/billingfake` and real PostgreSQL; protocol specs
+  use the real M360 adapter against `internal/testing/billingstub`. Deployed
+  `it/` billing specs cover disabled mode and configured discovery/assignment
+  through the real adapter and a contract-shaped TLS stub, not real M360. The
+  M360 adapter remains read-only under the merged design; the configured
+  boundary covers provider-side correlation matching and manual remediation.
+  Configured specs require `OSAC_IT_BILLING_STUB_LISTEN` and
+  `OSAC_IT_BILLING_STUB_URL`, with a listener reachable from the cluster. The
+  fulfillment CI leg configures both from the Kind bridge gateway; local runs
+  must supply them explicitly. These specs
+  serially restart and restore the grpc-server. Secret mounts are patched by
+  the fixture, not rendered by the installer, so this does not verify chart
+  wiring. Real-provider and cross-component E2E are outside this boundary.
 
 - **StorageTier/Volume reference guard ([OSAC-7049](https://redhat.atlassian.net/browse/OSAC-7049), DEV):** `internal/cmd/service/start/grpcserver`, `internal/servers` and `internal/database/migrations` exercise production DAOs and in-process handlers against temporary PostgreSQL, including concurrent access. Tenancy and attribution are controlled; deployed service, operator and provider behavior is not covered.
 
@@ -257,6 +308,10 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   and command remain unspecified.
 - Existing-token revocation is separate from fresh-login RoleBinding checks:
   [OSAC-6375](https://redhat.atlassian.net/browse/OSAC-6375).
+- Real-provider billing and cross-component E2E are outside the
+  [OSAC-6871](https://redhat.atlassian.net/browse/OSAC-6871) remediation scope.
+  The contract-shaped stub does not prove that boundary; no owning E2E ticket
+  is assigned by this change.
 
 ## Fulfillment integration reports
 

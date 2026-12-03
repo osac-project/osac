@@ -28,7 +28,9 @@ import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/Se
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
 import { SecurityGroupEditRulesPage } from '@osac/ui-components/pages/networking/SecurityGroupEditRulesPage';
 import { SecurityGroupsListPage } from '@osac/ui-components/pages/networking/SecurityGroupsListPage';
+import { SubnetCreatePage } from '@osac/ui-components/pages/networking/SubnetCreatePage';
 import { SubnetDetailPage } from '@osac/ui-components/pages/networking/SubnetDetailPage';
+import { SubnetsListPage } from '@osac/ui-components/pages/networking/SubnetsListPage';
 import { VirtualNetworkDetailPage } from '@osac/ui-components/pages/networking/VirtualNetworkDetailPage';
 import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/VirtualNetworksListPage';
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
@@ -363,6 +365,22 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <VirtualNetworkDetailPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/subnets"
+          element={
+            <ShellRoute>
+              <SubnetsListPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/subnets/create"
+          element={
+            <ShellRoute>
+              <SubnetCreatePage />
             </ShellRoute>
           }
         />

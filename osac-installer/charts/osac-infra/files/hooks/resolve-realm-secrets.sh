@@ -142,8 +142,8 @@ if [[ -n "${HUB_OAUTH_CALLBACK_URLS}" ]]; then
     for cb in "${HUB_CALLBACK_LIST[@]}"; do
         cb="${cb## }"; cb="${cb%% }"
         [[ -z "${cb}" ]] && continue
-        [[ "${cb}" =~ ^https://[A-Za-z0-9._:-]+(/|$) ]] || {
-            echo "ERROR: hub OAuth callback '${cb}' must be an absolute https:// URL; check the keycloak.hubOAuth.callbackUrls Helm value" >&2
+        [[ "${cb}" =~ ^https://[A-Za-z0-9._:-]+/oauth2callback/[A-Za-z0-9._-]+$ ]] || {
+            echo "ERROR: hub OAuth callback '${cb}' must be an absolute https://oauth-openshift.apps.<hub>/oauth2callback/<idp> URL; check the keycloak.hubOAuth.callbackUrls Helm value" >&2
             exit 1
         }
     done

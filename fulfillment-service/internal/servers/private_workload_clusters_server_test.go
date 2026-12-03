@@ -154,6 +154,10 @@ var _ = Describe("Private WorkloadClusters server", func() {
 						MaasHub:            privatev1.WorkloadClusterLocalReference_builder{Id: hubWorkloadCluster.GetObject().GetId()}.Build(),
 						Role:               privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
 						ManagedClusterName: ptr.To("existing-managed-cluster"),
+						ManagedClusterLabels: map[string]string{
+							"ai-grid/enabled": "true",
+							"location":        "west",
+						},
 					}.Build(),
 				}.Build(),
 			}.Build(),
@@ -162,11 +166,48 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(spokeResponse.GetObject().GetSpec().GetSecret()).To(BeNil(), "spokes use their selected MaaS Hub's credentials")
 		Expect(spokeResponse.GetObject().GetSpec().GetSourceHub().GetId()).To(Equal(hubResponse.GetObject().GetId()))
 		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId()).To(Equal(hubWorkloadCluster.GetObject().GetId()))
+		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
+			"ai-grid/enabled": "true", "location": "west",
+		}))
 		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(3))
 		for _, condition := range spokeResponse.GetObject().GetStatus().GetConditions() {
 			Expect(condition.GetStatus()).To(Equal("Unknown"))
 		}
-		changedDiscoveryMode := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
+		roleUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
+		roleUpdate.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: hubResponse.GetObject().GetId()}.Build())
+		roleUpdate.GetSpec().GetMaasSpokeConfig().SetMaasHub(
+			privatev1.WorkloadClusterLocalReference_builder{Id: hubWorkloadCluster.GetObject().GetId()}.Build(),
+		)
+		roleUpdate.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
+		roleUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: roleUpdate}.Build())
+		Expect(err).ToNot(HaveOccurred(), "equivalent ID-only references must allow a role update")
+		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(
+			Equal(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS),
+		)
+		Expect(roleUpdated.GetObject().GetSpec().GetSourceHub().GetName()).To(Equal(hubResponse.GetObject().GetMetadata().GetName()))
+		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetName()).To(
+			Equal(hubWorkloadCluster.GetObject().GetMetadata().GetName()),
+		)
+		labelsUpdate := proto.Clone(roleUpdated.GetObject()).(*privatev1.WorkloadCluster)
+		labelsUpdate.GetSpec().GetMaasSpokeConfig().SetManagedClusterLabels(map[string]string{
+			"ai-grid/enabled": "true", "ai-grid/site": "dc2", "location": "east",
+		})
+		labelsUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: labelsUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.maas_spoke_config.managed_cluster_labels"}},
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labelsUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
+			"ai-grid/enabled": "true", "ai-grid/site": "dc2", "location": "east",
+		}))
+		for _, invalid := range []map[string]string{
+			{"vendor/owned": "x"},
+			{"ai-grid/role": "ingress"},
+			{"ai-grid/name": "has spaces"},
+		} {
+			Expect(validateManagedClusterLabels(privatev1.MaasSpokeConfig_builder{ManagedClusterLabels: invalid}.Build())).To(HaveOccurred())
+		}
+
+		changedDiscoveryMode := proto.Clone(labelsUpdated.GetObject()).(*privatev1.WorkloadCluster)
 		changedDiscoveryMode.GetSpec().GetMaasSpokeConfig().SetAutoDiscovered(true)
 		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
 			Object:     changedDiscoveryMode,
@@ -180,10 +221,10 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		filtered, err := server.List(ctx, privatev1.WorkloadClustersListRequest_builder{Filter: &filter}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(filtered.GetItems()).To(HaveLen(1))
-		Expect(filtered.GetItems()[0].GetId()).To(Equal(spokeResponse.GetObject().GetId()))
+		Expect(filtered.GetItems()[0].GetId()).To(Equal(roleUpdated.GetObject().GetId()))
 
-		getResponse, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: spokeResponse.GetObject().GetId()}.Build())
+		getResponse, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: roleUpdated.GetObject().GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(proto.Equal(spokeResponse.GetObject(), getResponse.GetObject())).To(BeTrue())
+		Expect(proto.Equal(labelsUpdated.GetObject(), getResponse.GetObject())).To(BeTrue())
 	})
 })

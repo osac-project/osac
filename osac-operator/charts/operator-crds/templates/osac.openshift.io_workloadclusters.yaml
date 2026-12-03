@@ -76,6 +76,10 @@ spec:
                     type: boolean
                   maasHub:
                     type: string
+                  managedClusterLabels:
+                    additionalProperties:
+                      type: string
+                    type: object
                   managedClusterName:
                     type: string
                   role:
@@ -90,7 +94,8 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: autoDiscovered is immutable
-                  rule: self.autoDiscovered == oldSelf.autoDiscovered
+                  rule: (has(self.autoDiscovered) && self.autoDiscovered) == (has(oldSelf.autoDiscovered)
+                    && oldSelf.autoDiscovered)
               secret:
                 type: string
               sourceHub:

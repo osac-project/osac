@@ -53,13 +53,14 @@ type MaasHubConfig struct {
 	Namespace string `json:"namespace"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.autoDiscovered == oldSelf.autoDiscovered",message="autoDiscovered is immutable"
+// +kubebuilder:validation:XValidation:rule="(has(self.autoDiscovered) && self.autoDiscovered) == (has(oldSelf.autoDiscovered) && oldSelf.autoDiscovered)",message="autoDiscovered is immutable"
 type MaasSpokeConfig struct {
 	// +kubebuilder:validation:Required
-	MaasHub            string     `json:"maasHub"`
-	Role               AIGridRole `json:"role"`
-	ManagedClusterName string     `json:"managedClusterName,omitempty"`
-	AutoDiscovered     bool       `json:"autoDiscovered,omitempty"`
+	MaasHub              string            `json:"maasHub"`
+	Role                 AIGridRole        `json:"role"`
+	ManagedClusterName   string            `json:"managedClusterName,omitempty"`
+	AutoDiscovered       bool              `json:"autoDiscovered,omitempty"`
+	ManagedClusterLabels map[string]string `json:"managedClusterLabels,omitempty"`
 }
 
 type WorkloadClusterStatus struct {

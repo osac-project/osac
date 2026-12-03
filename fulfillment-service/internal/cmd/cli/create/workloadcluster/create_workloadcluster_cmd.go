@@ -34,25 +34,27 @@ func Cmd() *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&runner.name, "name", "", "Registration name")
-	flags.StringVar(&runner.sourceHub, "source-hub", "", "OSAC Hub ID or name where the registration is projected")
+	flags.StringVar(&runner.sourceHub, "source-hub", "", "OSAC Hub name where the registration is projected")
 	flags.StringVar(&runner.types, "types", "", "Comma-separated types: maas-hub, maas-spoke, vmaas, claas")
-	flags.StringVar(&runner.secret, "secret", "", "Kubeconfig Secret ID or name for a maas-hub")
+	flags.StringVar(&runner.secret, "secret", "", "Kubeconfig Secret name for a maas-hub")
 	flags.StringVar(&runner.namespace, "namespace", "", "MaaS namespace on the registered hub")
-	flags.StringVar(&runner.maasHub, "maas-hub", "", "MaaS Hub WorkloadCluster ID or name for a spoke")
+	flags.StringVar(&runner.maasHub, "maas-hub", "", "MaaS Hub WorkloadCluster name for a spoke")
 	flags.StringVar(&runner.role, "role", "", "AI Grid spoke role: ingress, inference, combined")
 	flags.StringVar(&runner.managedClusterName, "managed-cluster-name", "", "ACM ManagedCluster name (defaults to registration name)")
+	flags.StringArrayVar(&runner.managedClusterLabels, "managed-cluster-label", nil, "Desired ManagedCluster label (repeatable, key=value; supports ai-grid/* and location)")
 	return cmd
 }
 
 type runnerContext struct {
-	name               string
-	sourceHub          string
-	types              string
-	secret             string
-	namespace          string
-	maasHub            string
-	role               string
-	managedClusterName string
+	name                 string
+	sourceHub            string
+	types                string
+	secret               string
+	namespace            string
+	maasHub              string
+	role                 string
+	managedClusterName   string
+	managedClusterLabels []string
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
@@ -70,7 +72,11 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	hubConfig, spokeConfig, err := c.buildTypeConfigs(types)
+	managedClusterLabels, err := parseManagedClusterLabels(c.managedClusterLabels)
+	if err != nil {
+		return err
+	}
+	hubConfig, spokeConfig, err := c.buildTypeConfigs(types, managedClusterLabels)
 	if err != nil {
 		return err
 	}
@@ -101,7 +107,7 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType) (
+func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType, managedLabels map[string]string) (
 	*privatev1.MaasHubConfig, *privatev1.MaasSpokeConfig, error,
 ) {
 	var hasMaaSHub, hasMaaSSpoke bool
@@ -125,8 +131,8 @@ func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType) (
 	if !hasMaaSHub && c.namespace != "" {
 		return nil, nil, fmt.Errorf("namespace is only supported for maas-hub")
 	}
-	if !hasMaaSSpoke && (c.maasHub != "" || c.role != "" || c.managedClusterName != "") {
-		return nil, nil, fmt.Errorf("maas-hub, role, and managed-cluster-name are only supported for maas-spoke")
+	if !hasMaaSSpoke && (c.maasHub != "" || c.role != "" || c.managedClusterName != "" || len(managedLabels) > 0) {
+		return nil, nil, fmt.Errorf("maas-hub, role, managed-cluster-name, and managed-cluster-label are only supported for maas-spoke")
 	}
 	var hubConfig *privatev1.MaasHubConfig
 	var spokeConfig *privatev1.MaasSpokeConfig
@@ -142,7 +148,7 @@ func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType) (
 			if err != nil {
 				return nil, nil, err
 			}
-			spokeConfig = privatev1.MaasSpokeConfig_builder{Role: role}.Build()
+			spokeConfig = privatev1.MaasSpokeConfig_builder{Role: role, ManagedClusterLabels: managedLabels}.Build()
 			spokeConfig.SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{Name: c.maasHub}.Build())
 			if c.managedClusterName != "" {
 				spokeConfig.SetManagedClusterName(c.managedClusterName)
@@ -150,6 +156,24 @@ func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType) (
 		}
 	}
 	return hubConfig, spokeConfig, nil
+}
+
+func parseManagedClusterLabels(values []string) (map[string]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	labels := make(map[string]string, len(values))
+	for _, value := range values {
+		key, labelValue, ok := strings.Cut(value, "=")
+		if !ok || key == "" {
+			return nil, fmt.Errorf("managed-cluster-label must use key=value format")
+		}
+		if _, exists := labels[key]; exists {
+			return nil, fmt.Errorf("managed-cluster-label %q was specified more than once", key)
+		}
+		labels[key] = labelValue
+	}
+	return labels, nil
 }
 
 func parseTypes(value string) ([]privatev1.ClusterType, error) {

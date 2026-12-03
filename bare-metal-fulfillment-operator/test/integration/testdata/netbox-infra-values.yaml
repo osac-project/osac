@@ -3,3 +3,6 @@ keycloak:
 # OpenBao bootstraps against Keycloak's OIDC discovery endpoint.
 bundledVault:
   enabled: false
+# BMF reaches the fixtures through their cluster Services.
+envoygateway:
+  resources: false

@@ -72,21 +72,16 @@ var _ = Describe("deployed MCP server", Serial, func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(tools.Tools).To(HaveLen(len(expectedMCPServerToolNames)))
 		Expect(mcpToolNames(tools.Tools)).To(ConsistOf(expectedMCPServerToolNames))
-		before, err := callMCPTool[mcpserver.ListResourcesOutput](ctx, session, "list_resources", mcpserver.ListResourcesInput{
-			ResourceType: mcpserver.ResourceTypeComputeInstance,
-		})
-		Expect(err).ToNot(HaveOccurred())
-		connection, err := callMCPTool[mcpserver.CheckConnectionOutput](
+		before := callDeployedMCPToolEventually[mcpserver.ListResourcesOutput](ctx, session, "list_resources",
+			mcpserver.ListResourcesInput{ResourceType: mcpserver.ResourceTypeComputeInstance})
+		connection := callDeployedMCPToolEventually[mcpserver.CheckConnectionOutput](
 			ctx, session, "check_connection", mcpserver.CheckConnectionInput{},
 		)
-		Expect(err).ToNot(HaveOccurred())
 		Expect(connection.Endpoint).To(Equal(resourceURL))
 		Expect(connection.Caller.Subject).ToNot(BeEmpty())
 		Expect(connection.Tools).To(ConsistOf(expectedMCPServerToolNames))
-		after, err := callMCPTool[mcpserver.ListResourcesOutput](ctx, session, "list_resources", mcpserver.ListResourcesInput{
-			ResourceType: mcpserver.ResourceTypeComputeInstance,
-		})
-		Expect(err).ToNot(HaveOccurred())
+		after := callDeployedMCPToolEventually[mcpserver.ListResourcesOutput](ctx, session, "list_resources",
+			mcpserver.ListResourcesInput{ResourceType: mcpserver.ResourceTypeComputeInstance})
 		resourceIDs := func(items []mcpserver.ResourceSummary) []string {
 			ids := make([]string, 0, len(items))
 			for _, item := range items {
@@ -407,6 +402,22 @@ var _ = Describe("deployed MCP server", Serial, func() {
 
 func deployedMCPURL() string {
 	return strings.TrimSuffix(os.Getenv("IT_MCP_DEPLOYED_URL"), "/")
+}
+
+// callDeployedMCPToolEventually retries a deployed MCP tool call: the server exchanges the
+// caller's token with Keycloak on every call, which can transiently fail while the realm
+// settles after another spec's Keycloak cleanup, for example a realm role-mapping revoke.
+func callDeployedMCPToolEventually[Out any](
+	ctx context.Context, session *mcp.ClientSession, name string, arguments any,
+) Out {
+	GinkgoHelper()
+	var output Out
+	Eventually(func(g Gomega) {
+		result, err := callMCPTool[Out](ctx, session, name, arguments)
+		g.Expect(err).ToNot(HaveOccurred())
+		output = result
+	}, 15*time.Second, time.Second).WithContext(ctx).Should(Succeed())
+	return output
 }
 
 func postMCPAuthorizationProbe(ctx context.Context, endpoint, token string) (int, error) {

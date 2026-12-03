@@ -2195,12 +2195,12 @@ var _ = Describe("Clusters server", func() {
 					Object: publicv1.Cluster_builder{
 						Metadata: publicv1.Metadata_builder{Name: "public-compute"}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
 									Size: proto.Int32(3),
 									VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{
-										InstanceType: publicv1.InstanceTypeReference_builder{Name: "public-vm-type", Shared: true}.Build(),
+										InstanceType: publicv1.InstanceTypeReference_builder{Name: "public-vm-type", Tenant: auth.SharedTenant}.Build(),
 									}.Build(),
 								}.Build(),
 							},

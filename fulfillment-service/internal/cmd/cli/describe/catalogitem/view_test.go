@@ -104,7 +104,7 @@ var _ = Describe("Catalog item views", func() {
 			"workers": publicv1.ClusterCatalogNodeSet_builder{
 				Size: 3,
 				VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{
-					InstanceType: publicv1.InstanceTypeReference_builder{Name: "vm-medium", Shared: true}.Build(),
+					InstanceType: publicv1.InstanceTypeReference_builder{Name: "vm-medium", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}

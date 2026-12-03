@@ -15,15 +15,15 @@ package provisioners
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/golang-jwt/jwt/v5"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/utils"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -79,19 +79,11 @@ func (b *UserProvisionerBuilder) Build() (result *UserProvisioner, err error) {
 // that the user controller watches. The controller will reconcile the user and
 // populate the keycloak_user_id in the status.
 func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string, claims jwt.MapClaims) error {
-	// Check if user exists
-	filter := fmt.Sprintf("this.spec.username==%q", username)
-	limit := int32(1)
-	listResponse, err := p.usersServer.List(ctx, &privatev1.UsersListRequest{
-		Filter: &filter,
-		Limit:  &limit,
-	})
+	exists, err := dao.HasLiveUser(ctx, tenant, username)
 	if err != nil {
 		return fmt.Errorf("failed to check if user exists: %w", err)
 	}
-
-	// User already exists
-	if listResponse.GetSize() > 0 {
+	if exists {
 		return nil
 	}
 
@@ -124,6 +116,12 @@ func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string
 		}.Build(),
 	}.Build()
 
+	// Pre-link the verified identity from the token so first login cannot leave a User
+	// without its default grant.
+	if identityID, _ := claims["sub"].(string); identityID != "" {
+		user.SetStatus(privatev1.UserStatus_builder{KeycloakUserId: identityID}.Build())
+	}
+
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get transaction: %w", err)
@@ -134,10 +132,10 @@ func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string
 		})
 		return err
 	})
+	if _, ok := errors.AsType[*auth.UsernameAlreadyExistsError](err); ok {
+		return nil
+	}
 	if err != nil {
-		if status.Code(err) == codes.AlreadyExists {
-			return nil
-		}
 		return fmt.Errorf("failed to create user: %w", err)
 	}
 

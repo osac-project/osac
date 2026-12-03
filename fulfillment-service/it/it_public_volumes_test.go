@@ -105,10 +105,25 @@ var _ = Describe("Public volumes API", func() {
 		tierId = tierResp.GetObject().GetId()
 
 		DeferCleanup(func(ctx SpecContext) {
-			_, _ = storageTiersClient.Delete(ctx,
+			// A volume Delete returns before the record is archived, and the
+			// tier delete is refused while any volume still references the
+			// tier. Wait for the spec's volumes to clear (the tier name is
+			// unique to it), then check the delete error like the volume
+			// cleanups do, so residue surfaces instead of silently leaking.
+			filter := fmt.Sprintf("this.spec.storage_tier == %q", tierName)
+			Eventually(func() (int32, error) {
+				listed, listErr := privateVolumesClient.List(ctx,
+					privatev1.VolumesListRequest_builder{Filter: &filter}.Build())
+				if listErr != nil {
+					return -1, listErr
+				}
+				return listed.GetTotal(), nil
+			}, 30*time.Second, time.Second).Should(BeZero())
+			_, err := storageTiersClient.Delete(ctx,
 				privatev1.StorageTiersDeleteRequest_builder{
 					Id: tierId,
 				}.Build())
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 
@@ -343,7 +358,9 @@ var _ = Describe("Public volumes API", func() {
 	// and omits the field for ownerless volumes — the list-path half of the
 	// owner-visibility contract; Get-path visibility and the rejection
 	// behavior are covered above.
-	It("lists the owner of an owned volume and omits it for ownerless volumes", func() {
+	It("lists the owner of an owned volume and omits it for ownerless volumes", func(ctx context.Context) {
+		owners := createVolumeOwnerInstances(ctx, 1)
+
 		// Owned volumes are created by the system through the private API.
 		// The admin conn defaults to the "shared" tenant, which cannot hold
 		// tenant-scoped objects, so the tenant of the public user is set
@@ -354,16 +371,13 @@ var _ = Describe("Public volumes API", func() {
 				Object: privatev1.Volume_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:   ownedName,
-						Tenant: "users",
+						Tenant: usersGroup,
 					}.Build(),
 					Spec: privatev1.VolumeSpec_builder{
-						StorageTier: tierName,
-						SizeGib:     10,
-						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-						Owner: privatev1.VolumeOwner_builder{
-							Type:      privatev1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE,
-							Reference: "ci-01a1",
-						}.Build(),
+						StorageTier:     tierName,
+						SizeGib:         10,
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: owners[0].GetId()}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -403,10 +417,9 @@ var _ = Describe("Public volumes API", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ownedListed.GetTotal()).To(Equal(int32(1)))
 		Expect(ownedListed.GetItems()).To(HaveLen(1))
-		ownedOwner := ownedListed.GetItems()[0].GetSpec().GetOwner()
+		ownedOwner := ownedListed.GetItems()[0].GetSpec().GetComputeInstance()
 		Expect(ownedOwner).NotTo(BeNil())
-		Expect(ownedOwner.GetType()).To(Equal(publicv1.VolumeOwnerType_VOLUME_OWNER_TYPE_COMPUTE_INSTANCE))
-		Expect(ownedOwner.GetReference()).To(Equal("ci-01a1"))
+		Expect(ownedOwner.GetId()).To(Equal(owners[0].GetId()))
 
 		ownerlessFilter := fmt.Sprintf("this.metadata.name == %q", ownerlessName)
 		ownerlessListed, err := publicVolumesClient.List(ctx,
@@ -414,7 +427,9 @@ var _ = Describe("Public volumes API", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ownerlessListed.GetTotal()).To(Equal(int32(1)))
 		Expect(ownerlessListed.GetItems()).To(HaveLen(1))
-		Expect(ownerlessListed.GetItems()[0].GetSpec().GetOwner()).To(BeNil())
+		ownerlessSpec := ownerlessListed.GetItems()[0].GetSpec()
+		Expect(ownerlessSpec.GetComputeInstance()).To(BeNil())
+		Expect(ownerlessSpec.GetCluster()).To(BeNil())
 	})
 
 	It("rejects reserved metadata atomically and preserves private values on public replacement", func() {

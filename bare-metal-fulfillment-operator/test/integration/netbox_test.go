@@ -39,15 +39,18 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	bmfv1alpha1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
+	"github.com/osac-project/osac/bare-metal-fulfillment-operator/internal/secretapi"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/netboxmock"
 	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/wiremock"
 	"github.com/osac-project/osac/osac-operator/test/testhelpers"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
 	netboxDeviceListPath     = "/api/dcim/devices/"
 	netboxFixture            = "bmf-netbox-fixture"
 	secretAPIFixture         = "bmf-secret-api-fixture"
+	secretAPIAuth            = "Bearer bmf-integration-access-token"
 	netboxFixtureBMCUsername = "fixture-user"
 	netboxTokenSecret        = "bmf-netbox-fixture-token"
 )
@@ -164,13 +167,18 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 			setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, failure)
 			uid := createNetBoxBMI(ctx, cluster, ns, name, netboxHost, selector)
 
+			pattern, err := json.Marshal(gowiremock.NewRequest(http.MethodPost, gowiremock.URLPathEqualTo(failedRPC)))
+			Expect(err).NotTo(HaveOccurred())
+
 			Eventually(ctx, func(g Gomega) {
-				data, err := secretAPI(ctx, http.MethodGet, "/requests", nil)
+				data, err := secretAPI(ctx, http.MethodPost, "/__admin/requests/count", pattern)
 				g.Expect(err).NotTo(HaveOccurred())
-				var counts map[string]int
-				g.Expect(json.Unmarshal(data, &counts)).To(Succeed())
+				var result struct {
+					Count int `json:"count"`
+				}
+				g.Expect(json.Unmarshal(data, &result)).To(Succeed())
 				// A second call shows that the controller observed the first RPC failure.
-				g.Expect(counts[failedRPC]).To(BeNumerically(">=", 2))
+				g.Expect(result.Count).To(BeNumerically(">=", 2))
 				bmi := readNetBoxBMI(g, ns, name, uid)
 				g.Expect(bmi.Spec.ExternalHostID).To(Equal(ns + "/" + netboxHost))
 				expectUnallocatedBMI(g, bmi, bmfv1alpha1.HostConditionReasonProgressing)
@@ -184,8 +192,8 @@ var _ = Describe("NetBox inventory", Label("bmf-netbox"), Serial, func() {
 			setSecretAPIResponse(ctx, secretAPI, deviceID, fixturePassword, "")
 			verifyNetBoxAllocationAndRelease(ctx, cluster, ns, fixture, deviceID, name, uid, fixturePassword)
 		},
-		Entry("after List exceeds its deadline", "timeout", "list"),
-		Entry("after Get returns a server error", "error", "get"),
+		Entry("after List exceeds its deadline", "timeout", privatev1.Secrets_List_FullMethodName),
+		Entry("after Get returns a server error", "error", privatev1.Secrets_Get_FullMethodName),
 	)
 
 })
@@ -218,12 +226,50 @@ func overrideNetBoxList(
 
 func setSecretAPIResponse(ctx SpecContext, admin wiremock.Admin, deviceID int, password, failure string) {
 	GinkgoHelper()
-	payload, err := json.Marshal(map[string]any{
-		"deviceID": deviceID, "username": netboxFixtureBMCUsername, "password": password, "failure": failure,
+	// Reset restores the startup mappings from disk and clears the journal.
+	_, err := admin(ctx, http.MethodPost, "/__admin/reset", nil)
+	Expect(err).NotTo(HaveOccurred())
+
+	id := fmt.Sprintf("fixture-%d", deviceID)
+	label := fmt.Sprintf("osac.openshift.io/netbox-device-%d", deviceID)
+	metadata := map[string]any{
+		"tenant": "system",
+		"labels": map[string]string{label: "true"},
+	}
+	listResponse := gowiremock.OK().WithJSONBody(map[string]any{
+		"size": 1, "total": 1, "items": []any{map[string]any{"id": id, "metadata": metadata}},
 	})
-	Expect(err).NotTo(HaveOccurred())
-	_, err = admin(ctx, http.MethodPut, "/response", payload)
-	Expect(err).NotTo(HaveOccurred())
+	getResponse := gowiremock.OK().WithJSONBody(map[string]any{
+		"object": map[string]any{
+			"id": id, "metadata": metadata,
+			"data": map[string][]byte{"username": []byte(netboxFixtureBMCUsername), "password": []byte(password)},
+		},
+	})
+	switch failure {
+	case "missing":
+		listResponse = gowiremock.OK().WithJSONBody(map[string]any{})
+	case "timeout":
+		listResponse = listResponse.WithFixedDelay(35 * time.Second)
+	case "error":
+		getResponse = gowiremock.OK().WithHeader("grpc-status-name", "INTERNAL").WithJSONBody(map[string]any{})
+	}
+
+	filter := secretapi.FilterByTenantAndLabel("system", label)
+	for _, stub := range []*gowiremock.StubRule{
+		gowiremock.Post(gowiremock.URLPathEqualTo(privatev1.Secrets_List_FullMethodName)).
+			WithHeader("Authorization", gowiremock.EqualTo(secretAPIAuth)).
+			WithBodyPattern(gowiremock.MustEqualToJson(map[string]string{"filter": string(filter)}, gowiremock.IgnoreExtraElements)).
+			WillReturnResponse(listResponse),
+		gowiremock.Post(gowiremock.URLPathEqualTo(privatev1.Secrets_Get_FullMethodName)).
+			WithHeader("Authorization", gowiremock.EqualTo(secretAPIAuth)).
+			WithBodyPattern(gowiremock.MustEqualToJson(map[string]string{"id": id})).
+			WillReturnResponse(getResponse),
+	} {
+		payload, err := json.Marshal(stub)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = admin(ctx, http.MethodPost, "/__admin/mappings", payload)
+		Expect(err).NotTo(HaveOccurred())
+	}
 }
 
 func readNetBoxBMI(g Gomega, ns, name string, uid types.UID) *bmfv1alpha1.BareMetalInstance {

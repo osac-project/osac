@@ -28,9 +28,18 @@ fi
 
 fixture_dir=$(mktemp -d)
 trap 'rm -rf -- "$fixture_dir"' EXIT
-arch=$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}')
-CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go -C "$bmf_dir" build \
-    -o "$fixture_dir/secret-api" ./test/integration/testdata/secretapifixture
+mkdir "$fixture_dir/grpc"
+go -C "$bmf_dir" run ./test/integration/testdata/secretapifixture > "$fixture_dir/grpc/osac.dsc"
+grpc_artifact=wiremock-grpc-extension-standalone
+grpc_version=0.11.0
+curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+    --output "$fixture_dir/grpc.jar" \
+    "https://repo.maven.apache.org/maven2/org/wiremock/$grpc_artifact/$grpc_version/$grpc_artifact-$grpc_version.jar"
+grpc_checksum=$(openssl dgst -sha256 -r "$fixture_dir/grpc.jar")
+if [[ "${grpc_checksum%% *}" != f1e1f822abe07eaff012e059dec5c0aec1e23c8fb3bb3978064a894849e82840 ]]; then
+    echo "WireMock gRPC extension checksum mismatch" >&2
+    exit 1
+fi
 
 # Recreate the fixtures for each run so that claims and scripted responses cannot carry over.
 kubectl delete -n "$NS" deployment/bmf-netbox-fixture pod/bmf-secret-api-fixture --ignore-not-found
@@ -38,12 +47,13 @@ token=$(openssl rand -hex 24)
 wiremock_image=$(cat "$bmf_dir/test/wiremock/image.txt")
 sed -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" -e "s/@NETBOX_TOKEN@/$token/" "$testdata/netbox.yaml" \
     | kubectl apply -n "$NS" -f -
-sed "s/@NAMESPACE@/$NS/g" "$testdata/secret-api.yaml" | kubectl apply -n "$NS" -f -
+sed -e "s/@NAMESPACE@/$NS/g" -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" "$testdata/secret-api.yaml" \
+    | kubectl apply -n "$NS" -f -
 
-# Reuse the BMF image as a runtime for the test-only binary, like the CSP fixture.
+# Stage the extension and API descriptors before starting WireMock.
 kubectl wait -n "$NS" --for=jsonpath='{.status.phase}'=Running pod/bmf-secret-api-fixture --timeout=2m
-kubectl exec -i -n "$NS" bmf-secret-api-fixture -- /bin/sh -ec \
-    'cat > /work/fixture.tmp && chmod 0755 /work/fixture.tmp && mv /work/fixture.tmp /work/fixture' \
-    < "$fixture_dir/secret-api"
+tar -C "$fixture_dir" -cf - grpc.jar grpc \
+    | kubectl exec -i -n "$NS" bmf-secret-api-fixture -- /bin/sh -ec \
+        'tar -xf - -C /work && touch /work/ready'
 kubectl wait -n "$NS" --for=condition=Ready pod/bmf-secret-api-fixture --timeout=60s
 kubectl rollout status -n "$NS" deployment/bmf-netbox-fixture --timeout=3m

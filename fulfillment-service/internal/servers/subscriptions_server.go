@@ -40,6 +40,11 @@ import (
 
 const defaultSubscriptionNamespace = "models-as-a-service"
 
+type subscriptionModelsServer interface {
+	privatev1.ModelsServer
+	getModelForSubscriptionReference(context.Context, string) (*privatev1.Model, error)
+}
+
 var _ publicv1.SubscriptionsServer = (*SubscriptionsServer)(nil)
 
 // SubscriptionsServer is the public API wrapper. PostgreSQL holds desired and
@@ -50,7 +55,7 @@ type SubscriptionsServer struct {
 	logger             *slog.Logger
 	delegate           privatev1.SubscriptionsServer
 	tenantsServer      privatev1.TenantsServer
-	modelsServer       privatev1.ModelsServer
+	modelsServer       subscriptionModelsServer
 	inMapper           *GenericMapper[*publicv1.Subscription, *privatev1.Subscription]
 	outMapper          *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
 	policyMapper       *GenericMapper[*privatev1.AuthPolicy, *publicv1.AuthPolicy]
@@ -66,7 +71,7 @@ type SubscriptionsServerBuilder struct {
 	filterDesc        protoreflect.MessageDescriptor
 	delegate          privatev1.SubscriptionsServer
 	tenantsServer     privatev1.TenantsServer
-	modelsServer      privatev1.ModelsServer
+	modelsServer      subscriptionModelsServer
 	namespace         string
 }
 
@@ -109,7 +114,7 @@ func (b *SubscriptionsServerBuilder) SetTenantsServer(value privatev1.TenantsSer
 	return b
 }
 
-func (b *SubscriptionsServerBuilder) SetModelsServer(value privatev1.ModelsServer) *SubscriptionsServerBuilder {
+func (b *SubscriptionsServerBuilder) SetModelsServer(value subscriptionModelsServer) *SubscriptionsServerBuilder {
 	b.modelsServer = value
 	return b
 }
@@ -212,15 +217,18 @@ func (s *SubscriptionsServer) validateSubscriptionModels(ctx context.Context, ob
 		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
 			continue
 		}
-		response, err := s.modelsServer.Get(withPublicAPIView(ctx), privatev1.ModelsGetRequest_builder{Id: ref.GetName()}.Build())
+		model, err := s.modelsServer.getModelForSubscriptionReference(withPublicAPIView(ctx), ref.GetName())
 		if status.Code(err) == codes.NotFound {
 			return status.Errorf(codes.FailedPrecondition, "spec.model_refs[%d]: Model %q does not exist", index, ref.GetName())
 		}
 		if err != nil {
 			return err
 		}
-		if response == nil || response.GetObject() == nil {
+		if model == nil {
 			return status.Errorf(codes.Internal, "Model lookup for %q returned no object", ref.GetName())
+		}
+		if model.GetMetadata().GetDeletionTimestamp() != nil {
+			return status.Errorf(codes.FailedPrecondition, "spec.model_refs[%d]: Model %q is being deleted", index, ref.GetName())
 		}
 	}
 	return nil
@@ -511,16 +519,9 @@ func (s *SubscriptionsServer) Delete(ctx context.Context, request *publicv1.Subs
 	if err := validateSubscriptionID(request.GetId()); err != nil {
 		return nil, err
 	}
-	if request.GetResourceVersion() != 0 {
-		current, err := s.delegate.Get(withPublicAPIView(ctx), &privatev1.SubscriptionsGetRequest{Id: request.GetId()})
-		if err != nil {
-			return nil, err
-		}
-		if request.GetResourceVersion() != current.GetObject().GetMetadata().GetVersion() {
-			return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", request.GetId())
-		}
-	}
-	_, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{Id: request.GetId()})
+	_, err := s.delegate.Delete(withPublicAPIView(ctx), &privatev1.SubscriptionsDeleteRequest{
+		Id: request.GetId(), ResourceVersion: request.GetResourceVersion(),
+	})
 	if err != nil {
 		return nil, err
 	}

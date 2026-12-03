@@ -29,9 +29,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func newTestSubscriptionsServer(t *testing.T, delegate privatev1.SubscriptionsServer, models privatev1.ModelsServer) *SubscriptionsServer {
+func newTestSubscriptionsServer(t *testing.T, delegate privatev1.SubscriptionsServer, models subscriptionModelsServer) *SubscriptionsServer {
 	t.Helper()
 	server, err := NewSubscriptionsServer().SetLogger(slog.New(slog.DiscardHandler)).
 		SetDelegate(delegate).
@@ -67,9 +68,18 @@ func (s subscriptionTestModelsServer) Get(_ context.Context, _ *privatev1.Models
 	return privatev1.ModelsGetResponse_builder{Object: s.object}.Build(), nil
 }
 
+func (s subscriptionTestModelsServer) getModelForSubscriptionReference(ctx context.Context, id string) (*privatev1.Model, error) {
+	response, err := s.Get(ctx, privatev1.ModelsGetRequest_builder{Id: id}.Build())
+	if err != nil {
+		return nil, err
+	}
+	return response.GetObject(), nil
+}
+
 type subscriptionTestDelegate struct {
 	privatev1.UnimplementedSubscriptionsServer
-	objects map[string]*privatev1.Subscription
+	objects               map[string]*privatev1.Subscription
+	deleteResourceVersion int32
 }
 
 func newSubscriptionTestDelegate() *subscriptionTestDelegate {
@@ -133,8 +143,13 @@ func (s *subscriptionTestDelegate) Update(_ context.Context, request *privatev1.
 }
 
 func (s *subscriptionTestDelegate) Delete(_ context.Context, request *privatev1.SubscriptionsDeleteRequest) (*privatev1.SubscriptionsDeleteResponse, error) {
-	if s.objects[request.GetId()] == nil {
+	s.deleteResourceVersion = request.GetResourceVersion()
+	current := s.objects[request.GetId()]
+	if current == nil {
 		return nil, status.Error(codes.NotFound, "not found")
+	}
+	if request.GetResourceVersion() != 0 && request.GetResourceVersion() != current.GetMetadata().GetVersion() {
+		return nil, status.Errorf(codes.Aborted, "Subscription %q has changed; fetch the latest version and retry", request.GetId())
 	}
 	delete(s.objects, request.GetId())
 	return privatev1.SubscriptionsDeleteResponse_builder{}.Build(), nil
@@ -206,8 +221,14 @@ func TestSubscriptionsAPIDelegatesDesiredStateToPrivateService(t *testing.T) {
 	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 1}); status.Code(err) != codes.Aborted {
 		t.Fatalf("stale Delete error = %v, want Aborted", err)
 	}
+	if delegate.deleteResourceVersion != 1 {
+		t.Fatalf("stale Delete resource version = %d, want 1", delegate.deleteResourceVersion)
+	}
 	if _, err := server.Delete(ctx, &publicv1.SubscriptionsDeleteRequest{Id: "tenant-a-access", ResourceVersion: 2}); err != nil {
 		t.Fatalf("Delete: %v", err)
+	}
+	if delegate.deleteResourceVersion != 2 {
+		t.Fatalf("Delete resource version = %d, want 2", delegate.deleteResourceVersion)
 	}
 }
 
@@ -215,6 +236,20 @@ func TestSubscriptionsRequireExistingModel(t *testing.T) {
 	server := newTestSubscriptionsServer(t, newSubscriptionTestDelegate(), subscriptionTestModelsServer{err: status.Error(codes.NotFound, "not found")})
 	if _, err := server.Create(context.Background(), &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Create missing model error = %v, want FailedPrecondition", err)
+	}
+}
+
+func TestSubscriptionsRejectModelBeingDeleted(t *testing.T) {
+	model := testSubscriptionModel()
+	model.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+	delegate := newSubscriptionTestDelegate()
+	server := newTestSubscriptionsServer(t, delegate, subscriptionTestModelsServer{object: model})
+
+	if _, err := server.Create(context.Background(), &publicv1.SubscriptionsCreateRequest{Object: testSubscription("tenant-a-access")}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("Create with deleting model error = %v, want FailedPrecondition", err)
+	}
+	if _, exists := delegate.objects["tenant-a-access"]; exists {
+		t.Fatal("subscription was persisted while its model was being deleted")
 	}
 }
 

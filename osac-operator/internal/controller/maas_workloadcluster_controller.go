@@ -30,10 +30,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/workqueue"
@@ -69,6 +70,10 @@ const (
 	maasHubUnavailableMessage         = "Could not query the registered MaaS Hub."
 	maasSpokeUnavailableMessage       = "Could not read the registered ManagedCluster from the MaaS Hub."
 	managedClusterIdentityClaim       = "id.k8s.io"
+	maasHubWatchFailedQueueKey        = "__osac_maas_hub_watch_failed__"
+	maasHubWatchReadyQueueKey         = "__osac_maas_hub_watch_ready__"
+	maasHubWatchUnavailableReason     = "MaaSHubWatchUnavailable"
+	maasHubWatchUnavailableMessage    = "OSAC cannot maintain a watch on the MaaS Hub ManagedCluster API."
 )
 
 var managedClusterGVR = schema.GroupVersionResource{
@@ -212,31 +217,20 @@ func (r *MaaSWorkloadClusterReconciler) Reconcile(ctx context.Context, request c
 	if err != nil {
 		r.stopWatcher(registration.Name)
 		statusErr := r.reportHubObservation(ctx, registration, false, "CredentialsUnavailable", maasCredentialsUnavailableMessage)
-		spokesErr := r.markSpokesUnreachable(ctx, registration.Name)
+		spokesErr := r.markSpokesUnreachable(ctx, registration.Name, "MaaSHubUnreachable", "selected MaaS Hub is unreachable")
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, spokesErr)
 	}
-	_, watching := r.watchers[registration.Name]
-	listOptions := metav1.ListOptions{Limit: 1}
-	if !watching {
-		listOptions = metav1.ListOptions{}
-	}
-	remoteSnapshot, err := remote.Resource(managedClusterGVR).List(ctx, listOptions)
+	_, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{Limit: 1})
 	if err != nil {
 		r.stopWatcher(registration.Name)
 		statusErr := r.reportHubObservation(ctx, registration, false, "MaaSHubUnreachable", maasHubUnavailableMessage)
-		spokesErr := r.markSpokesUnreachable(ctx, registration.Name)
+		spokesErr := r.markSpokesUnreachable(ctx, registration.Name, "MaaSHubUnreachable", "selected MaaS Hub is unreachable")
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, spokesErr)
 	}
-	if !watching {
-		if err := r.reconcileSpokeSnapshot(ctx, registration.Name, remoteSnapshot.Items); err != nil {
-			return ctrl.Result{}, fmt.Errorf("reconcile registered spokes from MaaS Hub snapshot: %w", err)
-		}
-	}
-	statusErr := r.reportHubObservation(ctx, registration, true, "Reachable", "MaaS Hub and ManagedCluster API are reachable.")
 	if err := r.ensureInformer(registration, secretVersion, remote); err != nil {
-		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, err)
+		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
-	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, statusErr
+	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 }
 
 func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
@@ -393,10 +387,30 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 	r.stopWatcher(hub.Name)
 	watchCtx, cancel := context.WithCancel(r.watchContext)
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
-	genericInformer := dynamicinformer.NewFilteredDynamicInformer(
-		remote, managedClusterGVR, "", 0, cache.Indexers{}, nil,
+	listWatch := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			return remote.Resource(managedClusterGVR).List(ctx, options)
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			watcher, err := remote.Resource(managedClusterGVR).Watch(ctx, options)
+			if err == nil {
+				queue.Add(maasHubWatchReadyQueueKey)
+			}
+			return watcher, err
+		},
+	}
+	informer := cache.NewSharedIndexInformer(
+		cache.ToListWatcherWithWatchListSemantics(listWatch, remote),
+		&unstructured.Unstructured{}, 0, cache.Indexers{},
 	)
-	informer := genericInformer.Informer()
+	if err := informer.SetWatchErrorHandlerWithContext(func(_ context.Context, _ *cache.Reflector, err error) {
+		ctrl.Log.Error(err, "MaaS Hub ManagedCluster watch failed")
+		queue.Add(maasHubWatchFailedQueueKey)
+	}); err != nil {
+		cancel()
+		queue.ShutDown()
+		return fmt.Errorf("configure MaaS ManagedCluster watch health: %w", err)
+	}
 	if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(object any) { enqueueManagedCluster(queue, object) },
 		UpdateFunc: func(_, object any) { enqueueManagedCluster(queue, object) },
@@ -428,17 +442,47 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 	watchCtx context.Context, namespace string, hub *v1alpha1.WorkloadCluster,
 	remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[string],
 ) {
+	watchHealthy := false
 	for {
 		name, shutdown := queue.Get()
 		if shutdown {
 			return
 		}
 		ctx, cancel := context.WithTimeout(watchCtx, maasReconciliationTimeout)
-		managedCluster, err := remote.Resource(managedClusterGVR).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			err = r.reconcileDeletedManagedCluster(ctx, hub.Name, name)
-		} else if err == nil {
-			err = r.reconcileManagedCluster(ctx, namespace, hub, remote, managedCluster, true)
+		var err error
+		switch name {
+		case maasHubWatchFailedQueueKey:
+			watchHealthy = false
+			err = errors.Join(
+				r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage),
+				r.markSpokesUnreachable(ctx, hub.Name, maasHubWatchUnavailableReason,
+					"selected MaaS Hub watch is unavailable"),
+			)
+		case maasHubWatchReadyQueueKey:
+			var snapshot *unstructured.UnstructuredList
+			snapshot, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
+			if err == nil {
+				err = r.reconcileSpokeSnapshot(ctx, hub.Name, snapshot.Items)
+			}
+			if err == nil {
+				err = r.reportHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")
+			}
+			if err != nil {
+				err = fmt.Errorf("reconcile MaaS Hub state after watch recovery: %w", err)
+			} else {
+				watchHealthy = true
+			}
+		default:
+			if !watchHealthy {
+				break
+			}
+			var managedCluster *unstructured.Unstructured
+			managedCluster, err = remote.Resource(managedClusterGVR).Get(ctx, name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				err = r.reconcileDeletedManagedCluster(ctx, hub.Name, name)
+			} else if err == nil {
+				err = r.reconcileManagedCluster(ctx, namespace, hub, remote, managedCluster, true)
+			}
 		}
 		cancel()
 		queue.Done(name)
@@ -891,15 +935,33 @@ func hasFailureConditions(statusObject *privatev1.WorkloadClusterStatus, reason 
 	return availableFound && unreachableFound
 }
 
+func workloadClusterHasCondition(
+	statusObject *privatev1.WorkloadClusterStatus, conditionType, conditionStatus, reason string,
+) bool {
+	for _, condition := range statusObject.GetConditions() {
+		if condition.GetType() == conditionType && condition.GetStatus() == conditionStatus && condition.GetReason() == reason {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *MaaSWorkloadClusterReconciler) reportHubObservation(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, reachable bool, reason, message string,
 ) error {
 	err := r.updateWorkloadClusterStatus(ctx, hub.Name, func(statusObject *privatev1.WorkloadClusterStatus) {
 		if reachable {
+			if workloadClusterHasCondition(statusObject, "Available", workloadClusterStatusTrue, "Reachable") &&
+				workloadClusterHasCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable") {
+				return
+			}
 			setCondition(statusObject, "Available", workloadClusterStatusTrue, "Reachable", message)
 			setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
 			setCondition(statusObject, "CapabilityMissing", string(metav1.ConditionUnknown), "NotEvaluated", "Capability checks are not implemented.")
 		} else {
+			if hasFailureConditions(statusObject, reason, true) {
+				return
+			}
 			setFailureConditions(statusObject, reason, message, true, "MaaS capabilities could not be checked.")
 		}
 	})
@@ -909,7 +971,7 @@ func (r *MaaSWorkloadClusterReconciler) reportHubObservation(
 	return nil
 }
 
-func (r *MaaSWorkloadClusterReconciler) markSpokesUnreachable(ctx context.Context, hubID string) error {
+func (r *MaaSWorkloadClusterReconciler) markSpokesUnreachable(ctx context.Context, hubID, reason, message string) error {
 	var failures []error
 	for offset := int32(0); ; {
 		response, err := r.listRegistrationPage(ctx, hubID, "", offset)
@@ -920,8 +982,8 @@ func (r *MaaSWorkloadClusterReconciler) markSpokesUnreachable(ctx context.Contex
 		for _, registration := range response.GetItems() {
 			spoke := registration.GetSpec().GetMaasSpokeConfig()
 			if spoke != nil && spoke.GetMaasHub().GetId() == hubID &&
-				!hasFailureConditions(registration.GetStatus(), "MaaSHubUnreachable", true) {
-				if err := r.updateSpokeFailure(ctx, registration.GetId(), "MaaSHubUnreachable", "selected MaaS Hub is unreachable", true); err != nil {
+				!hasFailureConditions(registration.GetStatus(), reason, true) {
+				if err := r.updateSpokeFailure(ctx, registration.GetId(), reason, message, true); err != nil {
 					failures = append(failures, fmt.Errorf("mark spoke %q unreachable: %w", registration.GetId(), err))
 				}
 			}

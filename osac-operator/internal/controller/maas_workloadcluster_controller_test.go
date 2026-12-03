@@ -507,8 +507,9 @@ func TestReconcileRejectsMismatchedFulfillmentProjection(t *testing.T) {
 
 func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T) {
 	var apiAvailable atomic.Bool
+	var watchAvailable atomic.Bool
 	var managedClusterMu sync.Mutex
-	watchRequests := make(chan struct{}, 3)
+	watchRequests := make(chan struct{}, 10)
 	managedCluster := map[string]any{
 		"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
 		"metadata": map[string]any{"name": "spoke-cluster", "labels": map[string]any{
@@ -534,6 +535,14 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			select {
 			case watchRequests <- struct{}{}:
 			default:
+			}
+			if !apiAvailable.Load() {
+				http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !watchAvailable.Load() {
+				http.Error(w, "MaaS watch forbidden", http.StatusForbidden)
+				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -702,14 +711,12 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 
 	request := ctrl.Request{NamespacedName: types.NamespacedName{Name: hub.Name, Namespace: hub.Namespace}}
 	apiAvailable.Store(true)
+	watchAvailable.Store(false)
 	_, err = r.Reconcile(context.Background(), request)
 	require.NoError(t, err)
 	waitForMaaSWatch(t, watchRequests)
 	require.Contains(t, r.watchers, hub.Name)
-	require.Equal(t, "True", projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Available"))
-	require.Eventually(t, func() bool {
-		return projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Available") == "True"
-	}, 5*time.Second, 10*time.Millisecond, "informer should observe the existing spoke")
+	assertMaaSWatchFailureAndRecovery(t, client, hubRegistration.GetId(), spokeRegistration.GetId(), &watchAvailable, watchRequests)
 	managedClusterMu.Lock()
 	labels, _, _ := unstructured.NestedStringMap(managedCluster, "metadata", "labels")
 	managedClusterMu.Unlock()
@@ -741,12 +748,42 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 	require.NoError(t, err)
 	waitForMaaSWatch(t, watchRequests)
 	require.Contains(t, r.watchers, hub.Name)
-	require.Equal(t, "True", projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Available"))
-	require.Equal(t, "False", projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Unreachable"))
 	require.Eventually(t, func() bool {
-		return projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Available") == "True" &&
+		return projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Available") == "True" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Unreachable") == "False" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Available") == "True" &&
 			projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Unreachable") == "False"
 	}, 5*time.Second, 10*time.Millisecond, "informer should restore the spoke observation after hub recovery")
+}
+
+func assertMaaSWatchFailureAndRecovery(
+	t *testing.T, client clnt.Client, hubID, spokeID string, watchAvailable *atomic.Bool, watchRequests <-chan struct{},
+) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		condition, found := projectedMaaSTestConditionIfExists(t, client, "osac", hubID, "Available")
+		return found && string(condition.Status) == "False" && condition.Reason == maasHubWatchUnavailableReason
+	}, 5*time.Second, 10*time.Millisecond, "a rejected watch should make the MaaS Hub unavailable")
+	require.Equal(t, "True", projectedMaaSTestConditionStatus(t, client, "osac", hubID, "Unreachable"))
+	require.Eventually(t, func() bool {
+		available, availableFound := projectedMaaSTestConditionIfExists(t, client, "osac", spokeID, "Available")
+		unreachable, unreachableFound := projectedMaaSTestConditionIfExists(t, client, "osac", spokeID, "Unreachable")
+		labels, labelsFound := projectedMaaSTestConditionIfExists(t, client, "osac", spokeID, "LabelsReconciled")
+		return availableFound && unreachableFound && labelsFound && string(available.Status) == "False" &&
+			available.Reason == maasHubWatchUnavailableReason && string(unreachable.Status) == "True" &&
+			unreachable.Reason == maasHubWatchUnavailableReason &&
+			string(labels.Status) == string(metav1.ConditionUnknown) && labels.Reason == maasHubWatchUnavailableReason
+	}, 5*time.Second, 10*time.Millisecond, "spokes should be unavailable while the MaaS Hub watch is rejected")
+
+	watchAvailable.Store(true)
+	waitForMaaSWatch(t, watchRequests)
+	require.Eventually(t, func() bool {
+		return projectedMaaSTestConditionStatus(t, client, "osac", hubID, "Available") == "True" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", hubID, "Unreachable") == "False" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", spokeID, "Available") == "True" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", spokeID, "Unreachable") == "False" &&
+			projectedMaaSTestConditionStatus(t, client, "osac", spokeID, "LabelsReconciled") == "True"
+	}, 5*time.Second, 10*time.Millisecond, "watch recovery should reconcile the current snapshot and restore statuses")
 }
 
 type maasTestSecretsClient struct {
@@ -908,15 +945,23 @@ func projectedSpokeTestClientWithIdentity(t *testing.T, id, identity string) cln
 
 func projectedMaaSTestCondition(t *testing.T, client clnt.Client, namespace, id, conditionType string) v1alpha1.WorkloadClusterCondition {
 	t.Helper()
+	condition, found := projectedMaaSTestConditionIfExists(t, client, namespace, id, conditionType)
+	require.True(t, found, "condition %q not found", conditionType)
+	return condition
+}
+
+func projectedMaaSTestConditionIfExists(
+	t *testing.T, client clnt.Client, namespace, id, conditionType string,
+) (v1alpha1.WorkloadClusterCondition, bool) {
+	t.Helper()
 	object := &v1alpha1.WorkloadCluster{}
 	require.NoError(t, client.Get(context.Background(), types.NamespacedName{Name: id, Namespace: namespace}, object))
 	for _, condition := range object.Status.Conditions {
 		if condition.Type == conditionType {
-			return condition
+			return condition, true
 		}
 	}
-	require.FailNow(t, "condition %q not found", conditionType)
-	return v1alpha1.WorkloadClusterCondition{}
+	return v1alpha1.WorkloadClusterCondition{}, false
 }
 
 func projectedMaaSTestConditionStatus(t *testing.T, client clnt.Client, namespace, id, conditionType string) string {

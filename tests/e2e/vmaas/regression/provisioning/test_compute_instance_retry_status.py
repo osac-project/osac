@@ -324,15 +324,6 @@ def _cli_describe_status(cli: OsacCLI, instance: Instance, *, retrying: bool) ->
             return "expected status"
         patterns = (
             r"Provisioning:\s+Retrying",
-            r"Last Provisioning Failure Reason:\s+PROVIDER_REPORTED\b",
-            r"Last Provisioning Failure Attempt:\s+1\b",
-            re.escape(SAFE_MESSAGE),
-            r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b",
-        )
-        if not all(re.search(pattern, details) for pattern in patterns):
-            return "waiting for retry details"
-        allowed = (
-            r"Provisioning:\s+Retrying",
             r"Last Provisioning Failure Reason:\s+PROVIDER_REPORTED",
             r"Last Provisioning Failure Message:\s+Provisioning failed\.",
             r"Last Provisioning Failure Attempt:\s+1",
@@ -342,8 +333,10 @@ def _cli_describe_status(cli: OsacCLI, instance: Instance, *, retrying: bool) ->
         observed_lines[:] = [
             line.strip()
             for line in details.splitlines()
-            if any(re.fullmatch(pattern, line.strip()) for pattern in allowed)
+            if any(re.fullmatch(pattern, line.strip()) for pattern in patterns)
         ]
+        if not all(any(re.fullmatch(pattern, line) for line in observed_lines) for pattern in patterns):
+            return "waiting for retry details"
         return "expected status"
 
     instance.wait(read_details, lambda value: value == "expected status", "CLI describe retry status", retries=10)

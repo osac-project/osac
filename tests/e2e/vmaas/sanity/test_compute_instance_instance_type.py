@@ -246,17 +246,14 @@ def _wait_for_resized_restart(
     vmi_namespace: str,
     previous_restart: str,
     restart_timestamp: str,
-    initial_vmi_timestamp: str,
+    initial_vmi_uid: str,
     target_vcpus: int,
     target_memory_gib: int,
 ) -> None:
     wait_for_restart(k8s=k8s_hub, name=ci_name, initial=previous_restart, restart_ts=restart_timestamp)
     wait_for_running(k8s=k8s_hub, name=ci_name)
     wait_for_new_vmi(
-        k8s=k8s_virt,
-        vmi_namespace=vmi_namespace,
-        compute_instance_name=ci_name,
-        initial_timestamp=initial_vmi_timestamp,
+        k8s=k8s_virt, vmi_namespace=vmi_namespace, compute_instance_name=ci_name, initial_uid=initial_vmi_uid
     )
     poll_until(
         fn=lambda: k8s_hub.get_compute_instance_condition_status(
@@ -289,7 +286,7 @@ def _resize_and_restart_compute_instance(
     target_vcpus: int,
     target_memory_gib: int,
     previous_config_version: str,
-    initial_vmi_timestamp: str,
+    initial_vmi_uid: str,
 ) -> None:
     update_response = grpc.update_compute_instance_instance_type(ci_id=ci_uuid, instance_type=target_instance_type)
     assert update_response.get("warnings", []) == []
@@ -317,7 +314,7 @@ def _resize_and_restart_compute_instance(
         vmi_namespace=vmi_namespace,
         previous_restart=previous_last_restarted,
         restart_timestamp=restart_timestamp,
-        initial_vmi_timestamp=initial_vmi_timestamp,
+        initial_vmi_uid=initial_vmi_uid,
         target_vcpus=target_vcpus,
         target_memory_gib=target_memory_gib,
     )
@@ -844,9 +841,7 @@ def test_compute_instance_resize_requires_restart_and_applies_new_resources(
     for target_instance_type, target_vcpus, target_memory in resize_targets:
         original = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
         original_version = original.get("status", {}).get("desiredConfigVersion", "")
-        previous_vmi_timestamp = k8s_virt_client.get_vmi_creation_timestamp(
-            vmi_namespace=vm_namespace, compute_instance_name=ci_name
-        )
+        previous_vmi_uid = k8s_virt_client.get_vmi_uid(vmi_namespace=vm_namespace, compute_instance_name=ci_name)
         _resize_and_restart_compute_instance(
             grpc,
             k8s_hub_client,
@@ -861,7 +856,7 @@ def test_compute_instance_resize_requires_restart_and_applies_new_resources(
             target_vcpus=target_vcpus,
             target_memory_gib=target_memory,
             previous_config_version=original_version,
-            initial_vmi_timestamp=previous_vmi_timestamp,
+            initial_vmi_uid=previous_vmi_uid,
         )
         current_vcpus, current_memory = target_vcpus, target_memory
 
@@ -928,9 +923,7 @@ def test_compute_instance_resize_from_catalog_item(
         _wait_for_vmi_resources(
             k8s_virt_client, vmi_namespace=vm_namespace, ci_name=ci_name, vcpus=IT_VCPUS, memory_gib=IT_MEMORY_GIB
         )
-        previous_vmi_timestamp = k8s_virt_client.get_vmi_creation_timestamp(
-            vmi_namespace=vm_namespace, compute_instance_name=ci_name
-        )
+        previous_vmi_uid = k8s_virt_client.get_vmi_uid(vmi_namespace=vm_namespace, compute_instance_name=ci_name)
         assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_uuid)) == active_instance_type
 
         original_version = current.get("status", {}).get("desiredConfigVersion", "")
@@ -948,7 +941,7 @@ def test_compute_instance_resize_from_catalog_item(
             target_vcpus=MEDIUM_IT_VCPUS,
             target_memory_gib=MEDIUM_IT_MEMORY_GIB,
             previous_config_version=original_version,
-            initial_vmi_timestamp=previous_vmi_timestamp,
+            initial_vmi_uid=previous_vmi_uid,
         )
     finally:
         try:

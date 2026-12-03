@@ -282,12 +282,10 @@ def wait_for_restart(*, k8s: K8sClient, name: str, initial: str, restart_ts: str
     )
 
 
-def wait_for_new_vmi(*, k8s: K8sClient, vmi_namespace: str, compute_instance_name: str, initial_timestamp: str) -> str:
+def wait_for_new_vmi(*, k8s: K8sClient, vmi_namespace: str, compute_instance_name: str, initial_uid: str) -> str:
     return poll_until(
-        fn=lambda: k8s.get_vmi_creation_timestamp(
-            vmi_namespace=vmi_namespace, compute_instance_name=compute_instance_name
-        ),
-        until=lambda timestamp: timestamp != "" and timestamp != initial_timestamp,
+        fn=lambda: k8s.get_vmi_uid(vmi_namespace=vmi_namespace, compute_instance_name=compute_instance_name),
+        until=lambda uid: uid != "" and uid != initial_uid,
         retries=60,
         delay=5,
         description=f"{compute_instance_name} VMI recreation",

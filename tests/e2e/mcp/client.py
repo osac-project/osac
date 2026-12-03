@@ -129,7 +129,7 @@ class MCPClient:
         tools = result.get("tools", [])
         return tools
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: dict[str, Any], *, require_structured: bool = False) -> dict[str, Any]:
         result = self._request("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError"):
             text = next(
@@ -139,8 +139,16 @@ class MCPClient:
                 envelope = json.loads(text)
             except json.JSONDecodeError:
                 envelope = {"message": text}
+        if not isinstance(envelope, dict):
+            envelope = {"message": text}
+        missing_fields = {"category", "grpc_code", "retryable"} - envelope.keys()
+        if missing_fields:
+            raise MCPProtocolError(f"MCP tool {name} returned an invalid error envelope: {sorted(missing_fields)}")
             raise MCPToolError(name, envelope)
-        return result.get("structuredContent", {})
+        structured_content = result.get("structuredContent")
+        if require_structured and not isinstance(structured_content, dict):
+            raise MCPProtocolError(f"MCP tool {name} returned no structured content")
+        return structured_content if isinstance(structured_content, dict) else {}
 
     def _headers(self, *, refresh: bool = False) -> dict[str, str]:
         if refresh or self._token is None:
@@ -198,8 +206,7 @@ class MCPClient:
         content_type = response.headers.get("Content-Type", "")
         if "application/json" in content_type:
             message: dict[str, Any] = response.json()
-            if message.get("id") != request_id:
-                raise MCPProtocolError("MCP response did not match the request ID")
+            self._validate_response(message, request_id)
             return message
         if "text/event-stream" in content_type:
             received_message = False
@@ -209,10 +216,15 @@ class MCPClient:
                 message = json.loads(line.removeprefix("data:").strip())
                 received_message = True
                 if message.get("id") == request_id:
+                    self._validate_response(message, request_id)
                     return message
             if received_message:
                 raise MCPProtocolError("MCP response stream did not match the request ID")
         raise MCPProtocolError("MCP response used an unsupported content type")
+
+    def _validate_response(self, message: dict[str, Any], request_id: object) -> None:
+        if message.get("id") != request_id or ("result" not in message and "error" not in message):
+            raise MCPProtocolError(f"MCP response did not match request {request_id}")
 
 
 def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:

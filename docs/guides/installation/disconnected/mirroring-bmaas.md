@@ -141,38 +141,52 @@ test -s "$idms_file" || {
   exit 1
 }
 
-icsp_file=$(mktemp)
-trap 'rm -f "$icsp_file"' EXIT
-yq -o=yaml '
-  {
-    "apiVersion": "operator.openshift.io/v1alpha1",
-    "kind": "ImageContentSourcePolicy",
-    "metadata": {"name": "release-mirror"},
-    "spec": {
-      "repositoryDigestMirrors": [
-        .spec.imageDigestMirrors[] | {"source": .source, "mirrors": .mirrors}
-      ]
-    }
-  }
-' "$idms_file" > "$icsp_file"
-
 release_images=$(oc adm release info --idms-file "$idms_file" "$hub_release" --pullspecs |
-  grep -Ei 'ironic|metal3|baremetal') || {
+  awk 'NF >= 2 && $1 ~ /ironic|metal3|baremetal/ && $2 !~ /^(SPEC|From:)$/ { print $1, $2 }') || {
+  echo "ERROR: could not list hub release images" >&2
+  exit 1
+}
+[ -n "$release_images" ] || {
   echo "ERROR: no Metal3/Ironic references found in the hub release" >&2
   exit 1
 }
+
+mirror_pullspec() {
+  local pullspec=$1 source digest
+  [[ "$pullspec" == *@* ]] || return 1
+  source=${pullspec%@*}
+  digest=${pullspec##*@}
+  yq -o=json '.' "$idms_file" | jq -er --arg source "$source" --arg digest "$digest" '
+    [.spec.imageDigestMirrors[]
+     | . as $entry
+     | select($source == $entry.source or ($source | startswith($entry.source + "/")))
+     | {len: ($entry.source | length), mirror: $entry.mirrors[0]}]
+    | sort_by(-.len)
+    | .[0]
+    | select(. != null)
+    | .mirror + ($source[.len:]) + "@" + $digest
+  '
+}
+
 while read -r name pullspec; do
   [ -n "$pullspec" ] || continue
-  oc image info --show-multiarch --icsp-file "$icsp_file" "$pullspec" >/dev/null || {
-    echo "ERROR: missing mirrored image $name ($pullspec)" >&2
+  mirror_ref=$(mirror_pullspec "$pullspec") || {
+    echo "ERROR: no mirror mapping for $name ($pullspec)" >&2
+    exit 1
+  }
+  oc image info --show-multiarch "$mirror_ref" >/dev/null || {
+    echo "ERROR: missing mirrored image $name ($mirror_ref)" >&2
     exit 1
   }
 done <<< "$release_images"
 ```
 
-A missing image means the platform channel or architecture selection did not
-cover the hub release, or the external release mapping is incomplete; correct
-the selection or mapping and re-mirror before handoff.
+The check resolves each component through the release IDMS and probes the
+direct mirror pullspec, so an upstream-reachable administration host cannot
+mask a missing mirror image. A missing image means the platform channel or
+architecture selection did not cover the hub release, or the external release
+mapping is incomplete; correct the selection or mapping and re-mirror before
+handoff.
 
 When `bmf.metal3.enabled` or `bmf.netbox.enabled` is true, the BMaaS install
 preflight requires the `baremetalhosts.metal3.io` CRD and a `Provisioning`

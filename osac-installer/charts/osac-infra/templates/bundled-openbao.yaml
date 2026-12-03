@@ -430,7 +430,7 @@ spec:
           {{- end }}
         {{- if ne $mode "keycloak" }}
         - name: VAULT_PARENT
-          value: {{ .Values.bundledVault.vaultNamespace | quote }}
+          value: {{ .Values.bundledVault.vaultNamespace | default "osac" | quote }}
         - name: WORKLOAD_ISSUER
           value: {{ required "bundledVault.workloadIssuer is required" .Values.bundledVault.workloadIssuer | quote }}
         - name: WORKLOAD_JWKS_URL

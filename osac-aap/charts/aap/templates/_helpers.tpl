@@ -319,7 +319,14 @@ fi
 # runs.
 manifest_listing=""
 if [ -d /var/secrets/config-as-code-manifest ]; then
-  manifest_listing=$(cd /var/secrets/config-as-code-manifest && find . -type f -exec sha256sum {} + 2>/dev/null | sort) || manifest_listing=""
+  # Secret volumes project keys as symlinks into a timestamped directory whose
+  # path changes per pod, so hash relative to the resolved ..data projection
+  # instead.
+  manifest_root=/var/secrets/config-as-code-manifest
+  if [ -d "${manifest_root}/..data" ]; then
+    manifest_root="${manifest_root}/..data"
+  fi
+  manifest_listing=$(cd "${manifest_root}" && find . -type f -exec sha256sum {} + 2>/dev/null | sort) || manifest_listing=""
 fi
 if [ -z "${manifest_listing}" ]; then
   echo "The bootstrap manifest Secret is unreadable or empty: the playbook will always run."

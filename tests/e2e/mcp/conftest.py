@@ -13,10 +13,12 @@ from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.keycloak_admin import (
     delete_user_by_username,
+    ensure_realm_user,
     get_admin_token,
     get_user_id,
     keycloak_admin_request,
     provision_organization_password_user,
+    set_user_password,
     wait_for_organization,
 )
 from tests.e2e.core.runner import env
@@ -27,8 +29,12 @@ __all__ = ["default_disk_image", "default_instance_type", "default_networking", 
 
 
 @pytest.fixture(scope="session")
-def mcp_url(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_MCP_URL", f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}")
+def mcp_url(namespace: str, request: pytest.FixtureRequest) -> str:
+    override = env("OSAC_MCP_URL", "")
+    if override:
+        return override
+    cluster_domain = request.getfixturevalue("cluster_domain")
+    return f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}"
 
 
 @pytest.fixture
@@ -55,15 +61,15 @@ def mcp_project(grpc: GRPCClient) -> Iterator[dict[str, str]]:
     grpc.delete_project(project_id=project_id)
 
 
-def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: str) -> None:
+def _assign_realm_role(*, keycloak_url: str, admin_token: str, user_id: str, role_name: str) -> None:
     status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path="/roles/tenant-reader"
+        keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/roles/{role_name}"
     )
     if status != 200:
-        raise RuntimeError("Keycloak tenant-reader role is unavailable")
+        raise RuntimeError(f"Keycloak {role_name} role is unavailable")
     role = json.loads(body)
     if not role.get("id"):
-        raise RuntimeError("Keycloak tenant-reader role has no ID")
+        raise RuntimeError(f"Keycloak {role_name} role has no ID")
     status, body = keycloak_admin_request(
         keycloak_url=keycloak_url,
         admin_token=admin_token,
@@ -72,7 +78,7 @@ def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: 
         data=[role],
     )
     if status not in {201, 204, 409}:
-        raise RuntimeError("Failed to assign the Keycloak tenant-reader role")
+        raise RuntimeError(f"Failed to assign the Keycloak {role_name} role")
 
 
 @pytest.fixture
@@ -92,7 +98,7 @@ def mcp_reader_credentials(
         password=password,
     )
     user_id = get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
-    _assign_tenant_reader_role(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id)
+    _assign_realm_role(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, role_name="tenant-reader")
     fulfillment_user_id: str | None = None
     try:
         response = private_grpc.call(
@@ -110,6 +116,36 @@ def mcp_reader_credentials(
         if "already exist" not in output:
             raise
     try:
+        yield {"username": username, "password": password}
+    finally:
+        if fulfillment_user_id is not None:
+            with contextlib.suppress(subprocess.CalledProcessError):
+                private_grpc.call(service=f"{PRIVATE_API}.Users/Delete", data={"id": fulfillment_user_id})
+        admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+        delete_user_by_username(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+
+
+@pytest.fixture
+def mcp_cloud_provider_admin_credentials(
+    keycloak_url: str, keycloak_admin_password: str, private_grpc: GRPCClient
+) -> Iterator[dict[str, str]]:
+    username = unique_name("mcp-provider-admin")
+    password = secrets.token_urlsafe(24)
+    admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+    user_id = ensure_realm_user(
+        keycloak_url=keycloak_url, admin_token=admin_token, username=username, email=f"{username}@osac-e2e.test"
+    )
+    set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, password=password)
+    _assign_realm_role(
+        keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, role_name="cloud-provider-admin"
+    )
+    fulfillment_user_id: str | None = None
+    try:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.Users/Create",
+            data={"object": {"metadata": {"name": username}, "spec": {"username": username, "enabled": True}}},
+        )
+        fulfillment_user_id = response.get("object", {}).get("id")
         yield {"username": username, "password": password}
     finally:
         if fulfillment_user_id is not None:

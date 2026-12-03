@@ -4,6 +4,7 @@ import base64
 import hashlib
 import html
 import json
+import os
 import re
 import secrets
 from collections.abc import Callable
@@ -14,6 +15,11 @@ import requests
 
 _LOGIN_FORM_ACTION = re.compile(r'<form[^>]+action="([^"]+)"', re.IGNORECASE)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def _tls_verify() -> str | bool:
+    ca_bundle = os.environ.get("REQUESTS_CA_BUNDLE")
+    return ca_bundle if ca_bundle else True
 
 
 class MCPProtocolError(RuntimeError):
@@ -33,7 +39,7 @@ class MCPClient:
         self._token_factory = token_factory
         self._token: str | None = None
         self._session = requests.Session()
-        self._session.verify = False
+        self._session.verify = _tls_verify()
         self._request_id = 0
         self._session_id: str | None = None
         self._protocol_version = "2025-11-25"
@@ -54,9 +60,13 @@ class MCPClient:
     def close(self) -> None:
         if self._closed or self._session_id is None:
             return
-        response = self._session.delete(self._endpoint, headers=self._headers(), timeout=30)
-        if response.status_code not in {200, 202, 204, 404}:
-            response.raise_for_status()
+        for refresh in (False, True):
+            response = self._session.delete(self._endpoint, headers=self._headers(refresh=refresh), timeout=30)
+            if response.status_code == 401 and not refresh:
+                continue
+            if response.status_code not in {200, 202, 204, 404, 405}:
+                response.raise_for_status()
+            break
         self._closed = True
 
     def list_tools(self) -> list[dict[str, Any]]:
@@ -64,7 +74,7 @@ class MCPClient:
         tools = result.get("tools", [])
         return tools
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: dict[str, Any], *, require_structured: bool = False) -> dict[str, Any]:
         result = self._request("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError"):
             text = next(
@@ -75,7 +85,10 @@ class MCPClient:
             except json.JSONDecodeError:
                 envelope = {"message": text}
             raise MCPToolError(name, envelope)
-        return result.get("structuredContent", {})
+        structured_content = result.get("structuredContent")
+        if require_structured and not isinstance(structured_content, dict):
+            raise MCPProtocolError(f"MCP tool {name} returned no structured content")
+        return structured_content if isinstance(structured_content, dict) else {}
 
     def _headers(self, *, refresh: bool = False) -> dict[str, str]:
         if refresh or self._token is None:
@@ -133,19 +146,21 @@ class MCPClient:
         content_type = response.headers.get("Content-Type", "")
         if "application/json" in content_type:
             message: dict[str, Any] = response.json()
+            self._validate_response(message, request_id)
             return message
         if "text/event-stream" in content_type:
-            messages: list[dict[str, Any]] = []
             for line in response.text.splitlines():
                 if not line.startswith("data:"):
                     continue
                 message = json.loads(line.removeprefix("data:").strip())
                 if message.get("id") == request_id:
+                    self._validate_response(message, request_id)
                     return message
-                messages.append(message)
-            if messages:
-                return messages[-1]
         raise MCPProtocolError("MCP response used an unsupported content type")
+
+    def _validate_response(self, message: dict[str, Any], request_id: object) -> None:
+        if message.get("id") != request_id or ("result" not in message and "error" not in message):
+            raise MCPProtocolError(f"MCP response did not match request {request_id}")
 
 
 def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
@@ -153,7 +168,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
     session = requests.Session()
-    session.verify = False
+    session.verify = _tls_verify()
     authorization_url = f"{keycloak_url}/realms/{realm}/protocol/openid-connect/auth"
     response = session.get(
         authorization_url,
@@ -192,6 +207,8 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
             if match is None:
                 raise RuntimeError("Keycloak did not present an MCP login form")
             action = urljoin(response.url, html.unescape(match.group(1)))
+            if not _same_origin(action, keycloak_url):
+                raise RuntimeError("Keycloak login form action targets an unexpected origin")
             response = session.post(
                 action, data={"username": username, "password": password}, allow_redirects=False, timeout=30
             )
@@ -219,3 +236,13 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
     if not isinstance(token, str) or not token:
         raise RuntimeError("Keycloak MCP token exchange returned no access token")
     return token
+
+
+def _same_origin(url: str, origin: str) -> bool:
+    parsed_url = urlparse(url)
+    parsed_origin = urlparse(origin)
+    if not parsed_url.scheme or not parsed_url.hostname or parsed_url.scheme != parsed_origin.scheme:
+        return False
+    url_port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
+    origin_port = parsed_origin.port or (443 if parsed_origin.scheme == "https" else 80)
+    return parsed_url.hostname == parsed_origin.hostname and url_port == origin_port

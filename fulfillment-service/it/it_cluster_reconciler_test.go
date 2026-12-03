@@ -178,11 +178,11 @@ var _ = Describe("Cluster reconciler", func() {
 		switch {
 		case workers.HasVirtualMachine():
 			workers.GetVirtualMachine().SetInstanceType(publicv1.InstanceTypeReference_builder{
-				Id: vmInstanceTypeName, Shared: true,
+				Id: vmInstanceTypeName, Tenant: "shared",
 			}.Build())
 		case workers.HasBareMetal():
 			workers.GetBareMetal().SetInstanceType(publicv1.BareMetalInstanceTypeReference_builder{
-				Id: bareMetalInstanceTypeName, Shared: true,
+				Id: bareMetalInstanceTypeName, Tenant: "shared",
 			}.Build())
 		}
 		return workers
@@ -220,11 +220,11 @@ var _ = Describe("Cluster reconciler", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          nodeSets,
 					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
+						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
 					},
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
@@ -321,10 +321,10 @@ var _ = Describe("Cluster reconciler", func() {
 					Name: fmt.Sprintf("test-unpublished-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					AddOnOperators: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Id: operatorID}.Build(),
+						publicv1.AddOnOperatorReference_builder{Id: operatorID, Tenant: "shared"}.Build(),
 					},
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
@@ -346,7 +346,7 @@ var _ = Describe("Cluster reconciler", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					NodeSets:          testClusterNodeSets(bareMetalInstanceTypeName, 3),
 					TemplateParameters: map[string]*anypb.Any{
@@ -410,7 +410,7 @@ var _ = Describe("Cluster reconciler", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NetworkAttachment: network.clusterAttachment(),
 					TemplateParameters: map[string]*anypb.Any{
 						"my": makeAny(wrapperspb.String("my_value")),
@@ -493,7 +493,7 @@ var _ = Describe("Cluster reconciler", func() {
 						Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 					}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template:          publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+						Template:          publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets:          testClusterNodeSets(bareMetalInstanceTypeName, 3),
 						TemplateParameters: map[string]*anypb.Any{

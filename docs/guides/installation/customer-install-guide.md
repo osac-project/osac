@@ -99,16 +99,18 @@ The OSAC platform chart is published as an OCI artifact at
 the [OSAC releases page](https://github.com/osac-project/osac/releases) by
 selecting a release with an `osac/v<VERSION>` tag. The repository also lists
 individual component releases, such as `osac-operator`; use the `osac/v` tag
-prefix to identify the umbrella chart. If its release page is not yet
-available, select the matching `osac/v<VERSION>` tag from the
-[OSAC tags page](https://github.com/osac-project/osac/tags), then confirm
-that the chart is available in OCI using `helm show chart` as described in
-[Section 3](#3-osac-component-versions).
+prefix to identify the umbrella chart. In the OSAC `0.5.0` release, the
+umbrella chart and every subchart it bundles share one version, so the
+component releases carry the same version as the umbrella chart. If its
+release page is not yet available, select the matching `osac/v<VERSION>` tag
+from the [OSAC tags page](https://github.com/osac-project/osac/tags), then
+confirm that the chart is available in OCI using `helm show chart` as
+described in [Section 3](#3-osac-component-versions).
 
 An umbrella release's `osac-release/v<VERSION>` tag and matching
 `osac/v<VERSION>` source tag point to the same commit. The source checkout
 and download commands below use `osac/v`; nightly source tags also use this
-prefix. This guide targets the OSAC `0.4.0` release.
+prefix. This guide targets the OSAC `0.5.0` release.
 
 For evaluation builds, check the
 [OSAC Nightly Build workflow](https://github.com/osac-project/osac/actions/workflows/nightly-build.yaml)
@@ -117,22 +119,21 @@ tag alone does not mean that the full pipeline succeeded. The chart
 includes a `values.schema.json` file and a `values-example.yaml` file.
 
 Select the final umbrella chart version from the release links above and
-export it once. The following example uses version `0.4.0`:
+export it once. The following example uses version `0.5.0`:
 
 ```console
-export OSAC_RELEASE_VERSION="0.4.0"
+export OSAC_RELEASE_VERSION="0.5.0"
 export OSAC_CHART="oci://ghcr.io/osac-project/charts/osac"
 ```
 
 The preflight described in
 [Section 11.1](#111-the-install-preflight-stops-the-installation) requires a
-chart containing `templates/preflight/_engine.tpl`, as in version `0.4.0`.
+chart containing `templates/preflight/_engine.tpl`, as in version `0.5.0`.
 Older charts can have a different schema and validation workflow. Keep the
 selected chart's pinned image and AAP content defaults; remove stale image or
 Ansible revision overrides from an older values file. The bundled example
 values, combined with the documented external-service and separate-workload
-settings, were rendered successfully with `helm template` against the `0.4.0`
-chart contents.
+settings, were rendered successfully with `helm template`.
 
 Use only the chart version, without either tag prefix. For evaluation, set
 `OSAC_RELEASE_VERSION` to the exact nightly version from that successful run.
@@ -244,9 +245,9 @@ To install with provider networking, see
   machine where you run Helm, with your `kubeconfig`, so that machine needs
   `cluster-admin` access to the cluster (see
   [Section 11.1](#111-the-install-preflight-stops-the-installation)).
-- The `osac` CLI matching the selected chart's `fulfillment-service` version,
-  for postinstallation verification, hub registration, and day-2 operations
-  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly component versions
+- The `osac` CLI matching the selected chart version, for postinstallation
+  verification, hub registration, and day-2 operations
+  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly chart versions
   require Git and Go to build the CLI from source. The CLI is not required
   for the Helm installation.
 - `curl` and `jq`, for the private API calls that set up networking (see
@@ -454,7 +455,7 @@ Required for networking, for every service:
   provider networking disabled, OSAC reads no registration, and you need none
   of these. See [Section 4.4](#44-installing-with-provider-networking) and the
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md).
-- **A connected deployment for OSAC `0.4.0`.** The networking procedures in
+- **A connected deployment for OSAC `0.5.0`.** The networking procedures in
   this guide require the hub, the AAP job pods, and the provider's networking
   services and APIs to reach each other. This guide does not cover air-gapped
   or disconnected deployments.
@@ -724,13 +725,17 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
 | Keycloak | Not applicable | `26.6.4` |
-| OSAC web console chart | Pinned by the selected umbrella chart | Release-specific |
+| Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.5.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |
 
-The selected `osac` chart pins its subcharts through its `Chart.lock` file.
-Consult the release's dependency inventory for their exact versions. You can
-also inspect the published chart metadata:
+Starting with OSAC `0.4.0`, the `osac` umbrella chart and every subchart it
+bundles share one version, so the `0.5.0` release reports `0.5.0` for the
+umbrella chart and each bundled subchart. The chart's `Chart.lock` pins each
+subchart, and a later patch release can keep an older
+subchart version, so record the versions that the selected release reports
+instead of assuming they always match the umbrella version. Confirm them in
+the published chart metadata:
 
 ```console
 helm show chart "$OSAC_CHART" --version "$OSAC_RELEASE_VERSION"
@@ -1788,17 +1793,17 @@ prepared by your platform administrators
 ([Section 2.6](#26-evpn-host-networking-for-vmaas)). See
 [Section 4.4](#44-installing-with-provider-networking).
 
-For chart `0.4.0`, configure `global.networking` directly. The chart creates
+For chart `0.5.0`, configure `global.networking` directly. The chart creates
 the deployment NetworkClass through the Fulfillment API. Manager selection,
 NetworkClass defaults, capabilities, and address plan are fixed at installation;
 an upgrade rejects changes to the existing NetworkClass spec. The provider
 provisioning switch is also fixed at installation.
 
 Normal deployments configure `global.networking`; Helm derives the AAP
-backend, manager registrations, and NetworkClass from it. Chart `0.4.0`
+backend, manager registrations, and NetworkClass from it. Chart `0.5.0`
 configures CUDN EVPN through `global.networking`, as shown in
 [Section 6.1](#cudn-evpn-with-netris). The legacy top-level `networkClass` and
-`global.expertOverrides` paths are not part of the `0.4.0` chart schema.
+`global.expertOverrides` paths are not part of the `0.5.0` chart schema.
 
 | Parameter | Source | Description | Default |
 |---|---|---|---|
@@ -1814,7 +1819,7 @@ configures CUDN EVPN through `global.networking`, as shown in
 
 When migrating an older values file, remove `k8s_only`, the top-level
 `networkClass` and `global.expertOverrides` blocks, and
-`global.networking.networkClass.title` / `description`. The `0.4.0` schema
+`global.networking.networkClass.title` / `description`. The `0.5.0` schema
 does not accept these configuration paths. There is no default-class flag to
 set. Move Netris connection settings from `global.networking.netris` to the
 AAP instance groups shown in [Section 6](#6-installation-workflows-by-service).
@@ -1942,7 +1947,7 @@ override; publish the required templates to Fulfillment separately.
 **Procedure**
 
 1. In `my-values.yaml`, enable the VMaaS tier and select its Fabric Manager
-   and CUDN EVPN Kubernetes Manager. Chart `0.4.0` requires a nonempty
+   and CUDN EVPN Kubernetes Manager. Chart `0.5.0` requires a nonempty
    Fabric Manager and `k8sManager: cudn_evpn`; the older fabric-less
    `k8s_only` example is not accepted.
 
@@ -2104,7 +2109,7 @@ use that VirtualNetwork's VPC instead. Use a Netris endpoint whose certificate
 is trusted by the execution environment; coordinate private CA trust with
 your platform administrators.
 
-In `0.4.0`, `global.networking.fabricManager: netris` and
+In `0.5.0`, `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn` directly select the two managers.
 The chart supplies their registration roles, network types, and capabilities.
 The old expert NetworkClass block and manual `capabilities: [ipv4]`
@@ -2923,20 +2928,22 @@ oc get route -n <namespace>
 
 ### 8.2 Installing the `osac` CLI
 
-Use the CLI version matching the `fulfillment-service` subchart pinned by
-your selected `osac` chart. Find its version in the dependency inventory
-or chart metadata shown in [Section 3](#3-osac-component-versions), then set
-`FULFILLMENT_SERVICE_VERSION` to that value below. Component versions are
-independent of `OSAC_RELEASE_VERSION`:
+The `osac` CLI version must match the `fulfillment-service` subchart. In
+the `0.5.0` release every bundled subchart, including `fulfillment-service`,
+uses the same version as the umbrella chart (see
+[Section 3](#3-osac-component-versions)), so set
+`FULFILLMENT_SERVICE_VERSION` to `OSAC_RELEASE_VERSION`. If `helm show chart`
+reports a different `fulfillment-service` version for a later patch release,
+use that value instead:
 
 ```console
-export FULFILLMENT_SERVICE_VERSION="<fulfillment_service_version>"
+export FULFILLMENT_SERVICE_VERSION="$OSAC_RELEASE_VERSION"
 ```
 
-**Stable component version**
+**Stable chart version**
 
-For a stable `fulfillment-service` version, download its published CLI
-binary from the monorepo release. The following example is for Linux
+For a stable chart version, download the `fulfillment-service` CLI binary
+from the matching monorepo release. The following example is for Linux
 x86_64:
 
 ```console
@@ -2945,7 +2952,7 @@ curl --fail --location --show-error -o osac "https://github.com/osac-project/osa
   sudo mv osac /usr/local/bin/
 ```
 
-**Nightly component version**
+**Nightly chart version**
 
 Nightly builds publish charts and images, but no CLI binary release assets.
 If `FULFILLMENT_SERVICE_VERSION` contains `-nightly.`, build the CLI from

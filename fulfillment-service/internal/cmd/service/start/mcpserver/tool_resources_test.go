@@ -384,9 +384,9 @@ var _ = DescribeTable("get-capable resource summaries",
 	}),
 	Entry("compute instance template", computeInstanceTemplateSummary(publicv1.ComputeInstanceTemplate_builder{
 		Id:       "template-1",
-		Metadata: publicv1.Metadata_builder{Name: "template", Version: 7}.Build(),
+		Metadata: publicv1.Metadata_builder{Name: "template", Tenant: "shared", Version: 7}.Build(),
 	}.Build()), map[string]any{
-		"id": "template-1", "name": "template", "version": float64(7),
+		"id": "template-1", "name": "template", "tenant": "shared", "version": float64(7),
 	}),
 	Entry("instance type", instanceTypeSummary(publicv1.InstanceType_builder{
 		Id:       "instance-type-1",
@@ -1004,7 +1004,7 @@ var _ = Describe("handleListResources", func() {
 					Items: []*publicv1.ComputeInstanceTemplate{
 						publicv1.ComputeInstanceTemplate_builder{
 							Id:          "template-1",
-							Metadata:    publicv1.Metadata_builder{Name: "small-fedora", Version: 7}.Build(),
+							Metadata:    publicv1.Metadata_builder{Name: "small-fedora", Tenant: "tenant-a", Version: 7}.Build(),
 							Title:       "Small Fedora VM",
 							Description: "A small virtual machine",
 						}.Build(),
@@ -1047,6 +1047,7 @@ var _ = Describe("handleListResources", func() {
 		Expect(templatesOutput.Items).To(ConsistOf(ResourceSummary{
 			ID:      "template-1",
 			Name:    "small-fedora",
+			Tenant:  "tenant-a",
 			Version: 7,
 		}))
 
@@ -1079,7 +1080,7 @@ var _ = Describe("handleListResources", func() {
 					Items: []*publicv1.ClusterTemplate{
 						publicv1.ClusterTemplate_builder{
 							Id:          "cluster-template-1",
-							Metadata:    publicv1.Metadata_builder{Name: "openshift", Version: 7}.Build(),
+							Metadata:    publicv1.Metadata_builder{Name: "openshift", Tenant: "shared", Version: 7}.Build(),
 							Title:       "OpenShift cluster",
 							Description: "A full cluster",
 						}.Build(),
@@ -1099,7 +1100,7 @@ var _ = Describe("handleListResources", func() {
 					Items: []*publicv1.BareMetalInstanceTemplate{
 						publicv1.BareMetalInstanceTemplate_builder{
 							Id:          "bare-metal-template-1",
-							Metadata:    publicv1.Metadata_builder{Name: "worker", Version: 9}.Build(),
+							Metadata:    publicv1.Metadata_builder{Name: "worker", Tenant: "tenant-a", Version: 9}.Build(),
 							Title:       "Bare-metal worker",
 							Description: "A physical worker",
 						}.Build(),
@@ -1118,7 +1119,7 @@ var _ = Describe("handleListResources", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterOutput.Items).To(ConsistOf(ResourceSummary{
-			ID: "cluster-template-1", Name: "openshift", Version: 7,
+			ID: "cluster-template-1", Name: "openshift", Tenant: "shared", Version: 7,
 		}))
 
 		_, bareMetalOutput, err := handler(context.Background(), requestWithToken("raw-bearer-value"), ListResourcesInput{
@@ -1126,7 +1127,7 @@ var _ = Describe("handleListResources", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(bareMetalOutput.Items).To(ConsistOf(ResourceSummary{
-			ID: "bare-metal-template-1", Name: "worker", Version: 9,
+			ID: "bare-metal-template-1", Name: "worker", Tenant: "tenant-a", Version: 9,
 		}))
 		Expect(capturedClusterToken).To(Equal("Bearer api-for-raw-bearer-value"))
 		Expect(capturedBareMetalToken).To(Equal("Bearer api-for-raw-bearer-value"))
@@ -1529,7 +1530,7 @@ var _ = Describe("handleGetResource", func() {
 				return publicv1.ComputeInstanceTemplatesGetResponse_builder{
 					Object: publicv1.ComputeInstanceTemplate_builder{
 						Id:       "template-1",
-						Metadata: publicv1.Metadata_builder{Name: "small-fedora", Version: 7}.Build(),
+						Metadata: publicv1.Metadata_builder{Name: "small-fedora", Tenant: "tenant-a", Version: 7}.Build(),
 						SpecDefaults: publicv1.ComputeInstanceTemplateSpecDefaults_builder{
 							BootDisk: publicv1.ComputeInstanceDisk_builder{
 								SizeGib: proto.Int32(20),
@@ -1552,6 +1553,7 @@ var _ = Describe("handleGetResource", func() {
 		Expect(output.Resource).To(Equal(map[string]any{
 			"id":      "template-1",
 			"name":    "small-fedora",
+			"tenant":  "tenant-a",
 			"version": float64(7),
 		}))
 		Expect(output.Resource).ToNot(HaveKey("specDefaults"))
@@ -1568,7 +1570,7 @@ var _ = Describe("handleGetResource", func() {
 				return publicv1.ClusterTemplatesGetResponse_builder{
 					Object: publicv1.ClusterTemplate_builder{
 						Id:          "cluster-template-1",
-						Metadata:    publicv1.Metadata_builder{Name: "openshift", Version: 7}.Build(),
+						Metadata:    publicv1.Metadata_builder{Name: "openshift", Tenant: "shared", Version: 7}.Build(),
 						Description: "provider defaults",
 					}.Build(),
 				}.Build(), nil
@@ -1583,7 +1585,7 @@ var _ = Describe("handleGetResource", func() {
 				return publicv1.BareMetalInstanceTemplatesGetResponse_builder{
 					Object: publicv1.BareMetalInstanceTemplate_builder{
 						Id:          "bare-metal-template-1",
-						Metadata:    publicv1.Metadata_builder{Name: "worker", Version: 9}.Build(),
+						Metadata:    publicv1.Metadata_builder{Name: "worker", Tenant: "tenant-a", Version: 9}.Build(),
 						Description: "provider defaults",
 					}.Build(),
 				}.Build(), nil
@@ -1600,7 +1602,7 @@ var _ = Describe("handleGetResource", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterOutput.Resource).To(Equal(map[string]any{
-			"id": "cluster-template-1", "name": "openshift", "version": float64(7),
+			"id": "cluster-template-1", "name": "openshift", "tenant": "shared", "version": float64(7),
 		}))
 
 		_, bareMetalOutput, err := handler(context.Background(), requestWithToken("raw-bearer-value"), GetResourceInput{
@@ -1609,7 +1611,7 @@ var _ = Describe("handleGetResource", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(bareMetalOutput.Resource).To(Equal(map[string]any{
-			"id": "bare-metal-template-1", "name": "worker", "version": float64(9),
+			"id": "bare-metal-template-1", "name": "worker", "tenant": "tenant-a", "version": float64(9),
 		}))
 	})
 

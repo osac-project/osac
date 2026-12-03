@@ -1,0 +1,196 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/
+
+package servers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("notification outbox CloudEvent mapping", func() {
+	It("maps a lifecycle outbox row to a notification event", func() {
+		id := uuid.MustParse("019a0000-0000-7000-8000-000000000002")
+		data, err := json.Marshal(notificationOutboxPayload{
+			TypeName:           lifecycleTypeName(lifecycleLabelReady),
+			Severity:           notificationSeverityInfo,
+			Title:              "Compute instance vm-1 is ready",
+			Description:        "Compute instance vm-1 transitioned to ready.",
+			Recipient:          "alice",
+			MatchSubscriptions: true,
+			Details: map[string]string{
+				"lifecycle": lifecycleLabelReady,
+				"name":      "vm-1",
+			},
+			Resource: &NotificationResource{
+				ComputeInstance: &NotificationLocalRef{ID: "ci-1"},
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		event, err := notificationEventFromOutbox(notificationOutboxRow{
+			id:        id,
+			tenant:    "acme",
+			data:      data,
+			createdAt: time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC),
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(event.ID).To(Equal(id.String()))
+		Expect(event.Tenant).To(Equal("acme"))
+		Expect(event.TypeName).To(Equal(lifecycleTypeName(lifecycleLabelReady)))
+		Expect(event.Severity).To(Equal(notificationSeverityInfo))
+		Expect(event.MatchSubscriptions).To(BeTrue())
+		Expect(event.Recipients).To(Equal([]NotificationRecipient{{Type: "user", ID: "alice"}}))
+		Expect(event.Details["lifecycle"]).To(Equal(lifecycleLabelReady))
+		Expect(event.Resource.ComputeInstance.ID).To(Equal("ci-1"))
+	})
+})
+
+var _ = Describe("NotificationOutboxPublisher drain", func() {
+	var (
+		drainCtx  context.Context
+		pool      *pgxpool.Pool
+		sender    *fakeNotificationSender
+		publisher *NotificationOutboxPublisher
+		tenant    string
+	)
+
+	BeforeEach(func() {
+		var err error
+		drainCtx = context.Background()
+
+		db, err := server.NewInstance().Build()
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(db.Close)
+
+		pool, err = db.Pool(drainCtx)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(pool.Close)
+
+		tenant = "notif-outbox-" + uuid.NewString()[:8]
+		_, err = pool.Exec(drainCtx, `
+			insert into tenants (id, name, tenant, creator, data)
+			values ($1, $1, $1, 'system', '{}')
+		`, tenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		sender = &fakeNotificationSender{}
+		notifPub, err := NewNotificationPublisher().
+			SetLogger(slog.Default()).
+			SetProducer(sender).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		publisher, err = NewNotificationOutboxPublisher().
+			SetLogger(slog.Default()).
+			SetDatabasePool(pool).
+			SetNotificationPublisher(notifPub).
+			SetInterval(time.Hour).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	insertLifecycleRow := func() uuid.UUID {
+		data, err := json.Marshal(notificationOutboxPayload{
+			TypeName:           lifecycleTypeName(lifecycleLabelReady),
+			Severity:           notificationSeverityInfo,
+			Title:              "Compute instance vm-1 is ready",
+			Recipient:          "alice",
+			MatchSubscriptions: true,
+			Details: map[string]string{
+				"lifecycle": lifecycleLabelReady,
+				"name":      "vm-1",
+			},
+			Resource: &NotificationResource{
+				ComputeInstance: &NotificationLocalRef{ID: "ci-1"},
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+
+		var id uuid.UUID
+		err = pool.QueryRow(drainCtx, `
+			insert into notification_outbox (tenant, data)
+			values ($1, $2)
+			returning id
+		`, tenant, data).Scan(&id)
+		Expect(err).ToNot(HaveOccurred())
+		return id
+	}
+
+	countOutbox := func() int {
+		var count int
+		err := pool.QueryRow(drainCtx, `select count(*) from notification_outbox where tenant = $1`, tenant).
+			Scan(&count)
+		Expect(err).ToNot(HaveOccurred())
+		return count
+	}
+
+	It("deletes the row after a successful publish", func() {
+		id := insertLifecycleRow()
+
+		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(countOutbox()).To(BeZero())
+		Expect(sender.messages).To(HaveLen(1))
+		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(id.String()))
+	})
+
+	It("retains the row when Kafka publish fails so a later drain can retry", func() {
+		id := insertLifecycleRow()
+		sender.err = errors.New("broker unavailable")
+
+		err := publisher.Once(drainCtx)
+		Expect(err).To(HaveOccurred())
+		Expect(countOutbox()).To(Equal(1))
+		Expect(sender.messages).To(HaveLen(1))
+
+		var remaining uuid.UUID
+		Expect(pool.QueryRow(drainCtx, `
+			select id from notification_outbox where tenant = $1
+		`, tenant).Scan(&remaining)).To(Succeed())
+		Expect(remaining).To(Equal(id))
+
+		sender.err = nil
+		sender.messages = nil
+		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(countOutbox()).To(BeZero())
+		Expect(sender.messages).To(HaveLen(1))
+	})
+
+	It("drops an invalid row and still publishes a later valid row in the same drain", func() {
+		_, err := pool.Exec(drainCtx, `
+			insert into notification_outbox (tenant, data)
+			values ($1, '{"title":"missing type"}')
+		`, tenant)
+		Expect(err).ToNot(HaveOccurred())
+		validID := insertLifecycleRow()
+
+		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(countOutbox()).To(BeZero())
+		Expect(sender.messages).To(HaveLen(1))
+		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(validID.String()))
+	})
+})
+
+func mustEncode(encoder interface{ Encode() ([]byte, error) }) []byte {
+	value, err := encoder.Encode()
+	Expect(err).ToNot(HaveOccurred())
+	return value
+}

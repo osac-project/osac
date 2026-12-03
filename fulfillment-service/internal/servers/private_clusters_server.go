@@ -620,7 +620,15 @@ func (s *PrivateClustersServer) Update(ctx context.Context,
 		if err := validateClusterStateForSpecUpdate(request.GetUpdateMask(), current); err != nil {
 			return err
 		}
-		return s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget)
+		if err := s.prepareUpdatedCluster(ctx, current, candidate, request, resolvedTarget); err != nil {
+			return err
+		}
+		return warnOrRollback(ctx, s.logger,
+			"Failed to enqueue cluster lifecycle notification",
+			"failed to enqueue lifecycle notification",
+			func() error {
+				return enqueueClusterLifecycleNotification(ctx, current, candidate)
+			})
 	}, true)
 	return
 }

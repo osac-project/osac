@@ -109,14 +109,20 @@ spec:
               nodeRequests:
                 description: |-
                   NodeRequests defines the types of nodes and number of each type of node that will be used
-                  to build the cluster. Each request selects a BareMetalInstanceType.
+                  to build the cluster. Each request selects a bare-metal or virtual-machine instance type.
                 items:
                   properties:
                     bareMetal:
-                      description: |-
-                        BareMetal holds bare-metal-specific configuration for this node set.
-                        This node request targets bare-metal workers.
+                      description: BareMetal holds bare-metal-specific configuration
+                        for this node set.
                       properties:
+                        fabricInterface:
+                          description: |-
+                            FabricInterface is the host NIC name used for tenant network traffic.
+                            When set, IP discovery filters Agent inventory interfaces by this name,
+                            preventing the provisioning NIC address from being returned.
+                            Resolved from the instance type's fabric network port; may also be set explicitly.
+                          type: string
                         instanceType:
                           description: |-
                             InstanceType names the BareMetalInstanceType (hardware profile) for the
@@ -126,17 +132,10 @@ spec:
                       required:
                       - instanceType
                       type: object
-                    fabricInterface:
-                      description: |-
-                        FabricInterface is the host NIC name used for tenant network traffic.
-                        When set, IP discovery filters Agent inventory interfaces by this name,
-                        preventing the provisioning NIC address from being returned.
-                        Resolved from the instance type's fabric network port; may also be set explicitly.
-                      type: string
                     nodeSet:
                       description: |-
                         NodeSet is the logical group key from the Fulfillment Cluster's spec.node_sets.
-                        It is independent of the hardware profile selected by BareMetal.InstanceType.
+                        It is independent of the selected instance type.
                       minLength: 1
                       type: string
                     numberOfNodes:
@@ -150,11 +149,25 @@ spec:
                       maxLength: 512
                       pattern: ^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[A-Fa-f0-9:]+\])(?::[0-9]+)?(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[A-Fa-f0-9]{64})?|@sha256:[A-Fa-f0-9]{64})$
                       type: string
+                    virtualMachine:
+                      description: VirtualMachine holds virtual-machine-specific configuration
+                        for this node set.
+                      properties:
+                        instanceType:
+                          description: InstanceType names the Fulfillment InstanceType
+                            for the nodes in this request.
+                          minLength: 1
+                          type: string
+                      required:
+                      - instanceType
+                      type: object
                   required:
-                  - bareMetal
                   - nodeSet
                   - numberOfNodes
                   type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of bareMetal or virtualMachine is required
+                    rule: has(self.bareMetal) != has(self.virtualMachine)
                 type: array
               pullSecret:
                 description: |-
@@ -599,6 +612,13 @@ spec:
                       description: BareMetalNodeSpec holds configuration specific
                         to bare-metal node requests.
                       properties:
+                        fabricInterface:
+                          description: |-
+                            FabricInterface is the host NIC name used for tenant network traffic.
+                            When set, IP discovery filters Agent inventory interfaces by this name,
+                            preventing the provisioning NIC address from being returned.
+                            Resolved from the instance type's fabric network port; may also be set explicitly.
+                          type: string
                         instanceType:
                           description: |-
                             InstanceType names the BareMetalInstanceType (hardware profile) for the
@@ -608,8 +628,6 @@ spec:
                       required:
                       - instanceType
                       type: object
-                    fabricInterface:
-                      type: string
                     nodeSet:
                       description: NodeSet identifies the logical group whose observed
                         count is reported.
@@ -660,11 +678,25 @@ spec:
                       required:
                       - attemptID
                       type: object
+                    virtualMachine:
+                      description: VirtualMachineNodeSpec holds configuration specific
+                        to virtual-machine node requests.
+                      properties:
+                        instanceType:
+                          description: InstanceType names the Fulfillment InstanceType
+                            for the nodes in this request.
+                          minLength: 1
+                          type: string
+                      required:
+                      - instanceType
+                      type: object
                   required:
-                  - bareMetal
                   - nodeSet
                   - numberOfNodes
                   type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of bareMetal or virtualMachine is required
+                    rule: has(self.bareMetal) != has(self.virtualMachine)
                 type: array
               observedVersion:
                 description: |-

@@ -296,7 +296,7 @@ var _ = Describe("Networking tenant isolation", func() {
 					NetworkAttachment: network.privateClusterAttachment(),
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"workers": privatev1.ClusterNodeSet_builder{
-							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceTypeName, Shared: true}.Build()}.Build(),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceTypeName, Tenant: "shared"}.Build()}.Build(),
 							Size:      new(int32(1)),
 						}.Build(),
 					},

@@ -12,6 +12,8 @@ from tests.e2e.core import helpers, runner
 from tests.e2e.core import k8s_client as k8s_client_module
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas import networking_lifecycle_helpers
+from tests.e2e.vmaas.regression.lifecycle import test_vm_lifecycle
 
 _AGENT_PROVIDER_ID = "agent://osac-order-agent/6b0b0c1e-0000-4000-8000-000000000000"
 # A credential an operator could echo back in the message of a failed condition.
@@ -75,6 +77,88 @@ def test_wait_for_grpc_removal_propagates_other_rpc_errors() -> None:
 
     assert exc_info.value is error
     grpc.get_compute_instance.assert_called_once_with(ci_id="test-vm")
+
+
+def test_lifecycle_private_removal_polls_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.call.side_effect = [{"object": {"id": "test-image"}}, runner.CommandFailed(69, ["grpcurl"])]
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    test_vm_lifecycle._wait_private_removal(grpc, "DiskImages", "test-image", WaitResourceKind.DISK_IMAGE)
+
+    assert grpc.call.call_args_list == [call(service="osac.private.v1.DiskImages/Get", data={"id": "test-image"})] * 2
+    sleep.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize("returncode", [1, 71])
+def test_lifecycle_private_removal_propagates_other_rpc_errors(
+    monkeypatch: pytest.MonkeyPatch, returncode: int
+) -> None:
+    grpc = Mock()
+    error = runner.CommandFailed(
+        returncode, ["grpcurl"], stderr="ERROR:\n  Code: PermissionDenied\n  Message:\n  Code: NotFound"
+    )
+    grpc.call.side_effect = error
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    with pytest.raises(runner.CommandFailed) as exc_info:
+        test_vm_lifecycle._wait_private_removal(grpc, "DiskImages", "test-image", WaitResourceKind.DISK_IMAGE)
+
+    assert exc_info.value is error
+    grpc.call.assert_called_once_with(service="osac.private.v1.DiskImages/Get", data={"id": "test-image"})
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("cleanup", "get_method", "id_keyword"),
+    [
+        (networking_lifecycle_helpers.delete_and_wait_for_virtual_network, "get_virtual_network", "vn_id"),
+        (networking_lifecycle_helpers.delete_and_wait_for_subnet, "get_subnet", "subnet_id"),
+        (networking_lifecycle_helpers.delete_and_wait_for_security_group, "get_security_group", "sg_id"),
+    ],
+)
+@pytest.mark.parametrize("outcome", ["removed", "permission-denied", "unconfirmed-not-found", "timeout"])
+def test_network_cleanup_waits_for_exact_id(
+    monkeypatch: pytest.MonkeyPatch, cleanup: Callable[..., None], get_method: str, id_keyword: str, outcome: str
+) -> None:
+    grpc = Mock()
+    resource_id = "test-network-resource"
+    get = getattr(grpc, get_method)
+    get.return_value = {"object": {"id": resource_id}}
+    # A list page can omit the resource while its exact-ID Get still succeeds.
+    grpc.list_virtual_network_ids.return_value = []
+    grpc.list_subnet_ids.return_value = []
+    grpc.list_security_group_ids.return_value = []
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    if outcome == "removed":
+        get.side_effect = [get.return_value, runner.CommandFailed(69, ["grpcurl"], stderr="Code: NotFound")]
+        cleanup(grpc, Mock(), resource_id, None)
+        expected_calls = 2
+    elif outcome == "timeout":
+        with pytest.raises(runner.StuckState, match=resource_id):
+            cleanup(grpc, Mock(), resource_id, None)
+        expected_calls = 30
+    else:
+        error = runner.CommandFailed(
+            71 if outcome == "permission-denied" else 1,
+            ["grpcurl"],
+            stderr="ERROR:\n  Code: PermissionDenied\n  Message:\n  Code: NotFound",
+        )
+        get.side_effect = error
+        with pytest.raises(runner.CommandFailed) as exc_info:
+            cleanup(grpc, Mock(), resource_id, None)
+        assert exc_info.value is error
+        expected_calls = 1
+
+    assert get.call_args_list == [call(**{id_keyword: resource_id})] * expected_calls
+    assert sleep.call_count == expected_calls - 1
+    grpc.list_virtual_network_ids.assert_not_called()
+    grpc.list_subnet_ids.assert_not_called()
+    grpc.list_security_group_ids.assert_not_called()
 
 
 def test_wait_for_cluster_ready_fails_immediately_on_failed_order(monkeypatch: pytest.MonkeyPatch) -> None:

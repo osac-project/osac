@@ -540,6 +540,7 @@ func computeInstanceTemplateSummary(item *publicv1.ComputeInstanceTemplate) Reso
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }
@@ -587,6 +588,7 @@ func clusterTemplateSummary(item *publicv1.ClusterTemplate) ResourceSummary {
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }
@@ -640,6 +642,7 @@ func bareMetalInstanceTemplateSummary(
 	return ResourceSummary{
 		ID:      item.GetId(),
 		Name:    item.GetMetadata().GetName(),
+		Tenant:  item.GetMetadata().GetTenant(),
 		Version: item.GetMetadata().GetVersion(),
 	}
 }

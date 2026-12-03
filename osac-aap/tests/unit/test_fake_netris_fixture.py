@@ -76,6 +76,15 @@ def test_command_line_starts_a_fake_with_an_explicit_host(tmp_path, use_tls):
             "--tls-key-file",
             str(private_key_path),
         ]
+        server = fake_netris.Netris(
+            port=0,
+            tls_cert_file=str(certificate_path),
+            tls_key_file=str(private_key_path),
+        )
+        try:
+            assert server.socket.context.minimum_version is ssl.TLSVersion.TLSv1_2
+        finally:
+            server.server_close()
         scheme = "https"
     process = subprocess.Popen(
         [

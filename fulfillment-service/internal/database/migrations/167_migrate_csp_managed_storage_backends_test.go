@@ -103,9 +103,9 @@ var _ = DescribeMigration("Migrate CSP-managed storage backends", func() {
 			Expect(operations).To(Equal([]string{"INSERT", "UPDATE"}))
 		}
 
-		Expect(tool.Migrate(ctx, 166)).To(Succeed())
+		Expect(tool.Migrate(ctx, 167)).To(Succeed())
 		assertMigrated()
-		migration, err := os.ReadFile("166_migrate_csp_managed_storage_backends.up.sql")
+		migration, err := os.ReadFile("167_migrate_csp_managed_storage_backends.up.sql")
 		Expect(err).NotTo(HaveOccurred())
 		_, err = conn.Exec(ctx, string(migration))
 		Expect(err).NotTo(HaveOccurred())

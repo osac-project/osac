@@ -92,19 +92,31 @@ and require its live-rule coverage and `NeverContactSource` using the
 [live-rule acceptance check](README.md#live-core-image-mirror-rules).
 
 Also confirm that the hub release payload's Metal3 and Ironic image references
-are present in the mirror. List them from the running hub release and verify
-each reference resolves in the approved mirror-read client context. Read the
-newest completed history entry, not `status.desired.image`: during an upgrade,
-`desired.image` names the target release while Metal3 and Ironic still run the
-previous release.
+are present in the mirror. Run this check only when no cluster update is in
+progress: during an update, the CVO can move Metal3 and Ironic to target-release
+images by runlevel before the rollout completes. If an update is in progress,
+finish it or verify both the running and target release payload references
+before handoff.
 
 ```bash
+progressing=$(oc get clusterversion version \
+  -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}')
+[ "$progressing" = "False" ] || {
+  echo "ERROR: a cluster update is in progress; finish it before this check" >&2
+  exit 1
+}
 hub_release=$(oc get clusterversion version -o json |
   jq -er '[.status.history[] | select(.state == "Completed")][0].image') || {
   echo "ERROR: no completed hub release found" >&2
   exit 1
 }
-oc adm release info "$hub_release" --pullspecs |
+idms_file=$(find oc-mirror-workspace/working-dir/cluster-resources \
+  -name 'idms-*.yaml' -print -quit)
+test -n "$idms_file" || {
+  echo "ERROR: generated IDMS file not found" >&2
+  exit 1
+}
+oc adm release info --idms-file "$idms_file" "$hub_release" --pullspecs |
   grep -Ei 'ironic|metal3|baremetal'
 ```
 

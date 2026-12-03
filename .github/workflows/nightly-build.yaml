@@ -75,8 +75,12 @@ jobs:
           exit 0
         fi
         # GitHub expands the opening of an expression in this script before
-        # bash runs, so the text this job looks for is built in two pieces.
-        needle='group: nightly-build-$''{{ github.ref }}'
+        # bash runs, so the value this job looks for is built in two pieces.
+        expected='nightly-build-$''{{ github.ref }}'
+        if ! command -v yq >/dev/null; then
+          echo "::error::yq is not available on this runner"
+          exit 1
+        fi
         failed=0
         for branch in ${BRANCHES}; do
           if [[ ! "${branch}" =~ ^release-[0-9]+\.[0-9]+$ ]]; then
@@ -88,13 +92,22 @@ jobs:
           # old global concurrency group it would cancel this run (which is in
           # the same group), so skip a branch that does not have the per-ref
           # group yet.
+          lookup_err="$(mktemp)"
           if ! workflow="$(gh api -H 'Accept: application/vnd.github.raw' \
-            "repos/${REPO}/contents/.github/workflows/nightly-build.yaml?ref=${branch}")"; then
-            echo "::warning::${branch} has no nightly-build.yaml. Skipping."
+            "repos/${REPO}/contents/.github/workflows/nightly-build.yaml?ref=${branch}" 2>"${lookup_err}")"; then
+            if grep -q 'HTTP 404' "${lookup_err}"; then
+              echo "::warning::${branch} has no nightly-build.yaml. Skipping."
+            else
+              echo "::error::Could not read nightly-build.yaml on ${branch}: $(head -c 200 "${lookup_err}")"
+              failed=1
+            fi
             continue
           fi
-          if ! grep -qF -- "${needle}" <<<"${workflow}"; then
-            echo "::warning::${branch} has the old nightly concurrency group; cherry-pick the per-ref group to it first. Skipping."
+          # Compare the parsed value, so a quoted value matches and a mention
+          # in a comment does not.
+          group="$(yq -r '.concurrency.group // ""' <<<"${workflow}" 2>/dev/null || true)"
+          if [[ "${group}" != "${expected}" ]]; then
+            echo "::warning::${branch} does not have the per-ref nightly concurrency group (found: ${group:-none}); cherry-pick it to that branch first. Skipping."
             continue
           fi
           if gh workflow run nightly-build.yaml --repo "${REPO}" --ref "${branch}"; then

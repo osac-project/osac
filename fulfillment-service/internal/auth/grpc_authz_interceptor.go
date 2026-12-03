@@ -324,6 +324,19 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	return
 }
 
+// evaluate ensures the evaluator has a transaction for Role permission reads from
+// PostgreSQL.
+//
+// Single requests reuse the transaction that the tx interceptor opened earlier in
+// the chain, so authorization sees the same snapshot as the handler.
+//
+// Streaming requests cannot hold a transaction open for their whole lifetime,
+// so the tx interceptor does not provide one; instead, StreamServer injects a
+// transaction manager into the context, and the evaluation opens a short
+// transaction from it, scoped to the authorization read.
+//
+// With neither present (tests, embeddings without a manager), the evaluator
+// runs directly: the database is only read for Role permissions.
 func (i *GrpcAuthzInterceptor) evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error) {
 	if _, err := database.TxFromContext(ctx); err != nil {
 		if _, err := database.TxManagerFromContext(ctx); err == nil {

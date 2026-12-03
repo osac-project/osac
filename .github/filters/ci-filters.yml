@@ -451,3 +451,12 @@ integration-tests-osac-aap:
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).
 integration-tests-osac-installer-preflight:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-kind.py,osac-aap/charts/**,osac-csi-driver/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+
+# --- Gateway API ingress-driver suite gating (used by .github/e2e-policy.yml) ---
+# The ingress driver's own surfaces: the gateway-api and ingress-proxy chart
+# templates and their values/schema, the installer's driver gating and bridge,
+# and the driver's CI wiring. The Gateway API suite of .github/e2e-policy.yml
+# runs for these.
+gatewayapi-ingress:
+  - '{fulfillment-service/charts/service/templates/gateway-api/**,fulfillment-service/charts/service/templates/ingress-proxy/**,fulfillment-service/charts/service/templates/route.yaml,fulfillment-service/charts/service/templates/mcp-server/route.yaml,fulfillment-service/charts/service/templates/_helpers.tpl,fulfillment-service/charts/service/values.yaml,fulfillment-service/charts/service/values.schema.json,fulfillment-service/charts/service/tests/**,osac-installer/Makefile,osac-installer/scripts/gateway-bridge.sh,osac-installer/scripts/check-gateway-address.py,osac-installer/scripts/test-ingress-driver-offline.sh,osac-installer/charts/osac/values.yaml,osac-installer/charts/osac/values.schema.json,osac-installer/charts/osac/tests/gatewayapi_ingress_test.yaml,osac-installer/charts/osac-infra/values.yaml,osac-installer/charts/osac-infra/templates/cio-gatewayclass.yaml,osac-installer/charts/osac-infra/files/hooks/wait-cio-gatewayclass.sh,.github/workflows/e2e-gatewayapi-full-install.yml,.github/workflows/e2e-pr-gatewayapi.yml}'
+  - '!**/*.md'

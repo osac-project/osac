@@ -118,7 +118,10 @@ Step 2d gate validates and applies both kinds.
 
 ### OSAC Core Component Images (Phase 2)
 
-Extract the tag of each sub-component from the released chart:
+A release uses the same version for the umbrella `osac` chart and every OSAC
+subchart. For a 0.6.0 release, every OSAC component image uses the `0.6.0`
+tag; third-party images (for example, Envoy) keep their own tags. Confirm the
+rendered image references against the released chart:
 
 ```bash
 helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values-upstream.yaml

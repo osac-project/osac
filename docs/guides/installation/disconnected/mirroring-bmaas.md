@@ -171,10 +171,7 @@ mirror_pullspec() {
           end
       else
         $matches[0].entry as $best
-        | if any($best.mirrors[]; . as $m | ($source == $m or ($source | startswith($m + "/"))))
-          then $source + "@" + $digest
-          else $best.mirrors[0] + ($source[($best.source | length):]) + "@" + $digest
-          end
+        | $best.mirrors[0] + ($source[($best.source | length):]) + "@" + $digest
       end
   '
 }
@@ -192,14 +189,14 @@ while read -r name pullspec; do
 done <<< "$release_images"
 ```
 
-The check selects the most-specific matching IDMS source rule first. If the
-component is already under that rule's mirror destination it probes it
-directly; otherwise it maps the upstream reference through that rule. Either
-way it probes the direct mirror pullspec, so an upstream-reachable
-administration host cannot mask a missing mirror image. A missing image means
-the platform channel or architecture selection did not cover the hub release,
-or the external release mapping is incomplete; correct the selection or
-mapping and re-mirror before handoff.
+The check selects the most-specific matching IDMS source rule first and maps
+the component through that rule, even when the mirror is an ancestor of the
+source. A direct mirror reference is accepted only when no source rule
+matches. Either way it probes the direct mirror pullspec, so an
+upstream-reachable administration host cannot mask a missing mirror image. A
+missing image means the platform channel or architecture selection did not
+cover the hub release, or the external release mapping is incomplete; correct
+the selection or mapping and re-mirror before handoff.
 
 When `bmf.metal3.enabled` or `bmf.netbox.enabled` is true, the BMaaS install
 preflight requires the `baremetalhosts.metal3.io` CRD and a `Provisioning`

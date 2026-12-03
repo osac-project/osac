@@ -11,7 +11,7 @@ resources and reconciles them to their desired state:
 - **BareMetalInstance** (`bmi`) — claims a bare metal host from
   the configured inventory backend (Metal3, OpenStack, NetBox, BCM), provisions
   it and manages its lifecycle. Hosts are selected by label-based host
-  selectors; there is no pool resource (BareMetalPool was removed in OSAC-7259).
+  selectors.
 
 ## Configuration
 

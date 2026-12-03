@@ -210,6 +210,9 @@ spec:
             - message: diskImage is immutable
               rule: has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage)
                 || self.diskImage == oldSelf.diskImage)
+            - message: diskKey is immutable
+              rule: has(self.diskKey) == has(oldSelf.diskKey) && (!has(self.diskKey)
+                || self.diskKey == oldSelf.diskKey)
           status:
             description: VolumeStatus defines the observed state of Volume.
             properties:

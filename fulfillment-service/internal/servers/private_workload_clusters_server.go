@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -221,6 +222,28 @@ func (s *PrivateWorkloadClustersServer) Delete(ctx context.Context, request *pri
 }
 
 func (s *PrivateWorkloadClustersServer) Signal(ctx context.Context, request *privatev1.WorkloadClustersSignalRequest) (*privatev1.WorkloadClustersSignalResponse, error) {
+	if request.GetObservedCatalog() != nil {
+		if request.GetId() == "" {
+			return nil, status.Error(codes.InvalidArgument, "identifier is mandatory")
+		}
+		object := privatev1.WorkloadCluster_builder{
+			Id: request.GetId(),
+			Metadata: privatev1.Metadata_builder{
+				Version: request.GetResourceVersion(),
+			}.Build(),
+			Status: privatev1.WorkloadClusterStatus_builder{
+				CatalogApplications: request.GetObservedCatalog(),
+			}.Build(),
+		}.Build()
+		var updateResponse *privatev1.WorkloadClustersUpdateResponse
+		if err := s.generic.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object:     object,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.catalog_applications"}},
+			Lock:       true,
+		}.Build(), &updateResponse); err != nil {
+			return nil, err
+		}
+	}
 	var response *privatev1.WorkloadClustersSignalResponse
 	err := s.generic.Signal(ctx, request, &response)
 	return response, err
@@ -280,6 +303,7 @@ func initialWorkloadClusterStatus() *privatev1.WorkloadClusterStatus {
 		{Type: "Available", Status: "Unknown", Reason: "ObservationPending", Message: "No observation has completed.", LastTransitionTime: transition()},
 		{Type: "Unreachable", Status: "Unknown", Reason: "ObservationPending", Message: "No observation has completed.", LastTransitionTime: transition()},
 		{Type: "CapabilityMissing", Status: "Unknown", Reason: "NotEvaluated", Message: "Capability checks are not implemented.", LastTransitionTime: transition()},
+		{Type: "AIGridReady", Status: "Unknown", Reason: "ObservationPending", Message: "AI Grid readiness has not been observed.", LastTransitionTime: transition()},
 	}}.Build()
 }
 

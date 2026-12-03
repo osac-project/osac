@@ -57,7 +57,7 @@ func TestRunProjectsModelWhileHubIsUnavailable(t *testing.T) {
 	api := &modelAPIStub{}
 	connection := newModelReconcilerConnection(t, api, hubAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
-	projector, err := servers.NewModelsGitProjector(writer, nil, slog.New(slog.DiscardHandler))
+	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestRunRemovesGitProjectionBeforeReleasingFinalizer(t *testing.T) {
 	api := &modelAPIStub{}
 	connection := newModelReconcilerConnection(t, api, hubAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
-	projector, err := servers.NewModelsGitProjector(writer, nil, slog.New(slog.DiscardHandler))
+	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}

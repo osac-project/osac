@@ -141,6 +141,30 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		observedCatalog := privatev1.CatalogApplicationsObservation_builder{
+			Applications: []*privatev1.CatalogApplicationObservation{
+				privatev1.CatalogApplicationObservation_builder{Name: "catalog-models-spoke-a"}.Build(),
+			},
+		}.Build()
+		_, err = server.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{
+			Id:              hubWorkloadCluster.GetObject().GetId(),
+			ObservedCatalog: observedCatalog,
+			ResourceVersion: hubWorkloadCluster.GetObject().GetMetadata().GetVersion(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		storedHub, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{
+			Id: hubWorkloadCluster.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(proto.Equal(storedHub.GetObject().GetStatus().GetCatalogApplications(), observedCatalog)).To(BeTrue())
+
+		staleCatalog := proto.Clone(observedCatalog).(*privatev1.CatalogApplicationsObservation)
+		staleCatalog.GetApplications()[0].SetName("stale-catalog-models-spoke-a")
+		_, err = server.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{
+			Id: hubWorkloadCluster.GetObject().GetId(), ObservedCatalog: staleCatalog,
+			ResourceVersion: hubWorkloadCluster.GetObject().GetMetadata().GetVersion(),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.Aborted))
 
 		spokeResponse, err := server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{
 			Object: privatev1.WorkloadCluster_builder{
@@ -169,7 +193,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
 			"ai-grid/enabled": "true", "location": "west",
 		}))
-		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(3))
+		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(4))
 		for _, condition := range spokeResponse.GetObject().GetStatus().GetConditions() {
 			Expect(condition.GetStatus()).To(Equal("Unknown"))
 		}

@@ -1183,7 +1183,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
 			SetHubsServer(privateHubsServer).
-			SetHubClientProvider(hubClientProvider).
+			SetWorkloadClustersServer(privateWorkloadClustersServer).
 			SetDelegate(privateModelsServer).
 			Build()
 		if err != nil {

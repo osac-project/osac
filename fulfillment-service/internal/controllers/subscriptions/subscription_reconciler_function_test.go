@@ -37,6 +37,7 @@ import (
 type subscriptionAPIStub struct {
 	privatev1.UnimplementedSubscriptionsServer
 	updates              []*privatev1.SubscriptionsUpdateRequest
+	signals              []*privatev1.SubscriptionsSignalRequest
 	writer               gitops.Writer
 	finalizerAfterDelete bool
 }
@@ -54,6 +55,11 @@ func (s *subscriptionAPIStub) Update(ctx context.Context, request *privatev1.Sub
 	return privatev1.SubscriptionsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
 }
 
+func (s *subscriptionAPIStub) Signal(_ context.Context, request *privatev1.SubscriptionsSignalRequest) (*privatev1.SubscriptionsSignalResponse, error) {
+	s.signals = append(s.signals, proto.Clone(request).(*privatev1.SubscriptionsSignalRequest))
+	return privatev1.SubscriptionsSignalResponse_builder{}.Build(), nil
+}
+
 type subscriptionHubAPIStub struct {
 	privatev1.UnimplementedHubsServer
 }
@@ -65,13 +71,18 @@ func (subscriptionHubAPIStub) List(context.Context, *privatev1.HubsListRequest) 
 func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
-	projector, err := servers.NewSubscriptionsGitProjector(writer, nil, slog.New(slog.DiscardHandler), "models-as-a-service")
+	projector, err := servers.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service")
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}
+	observer, err := servers.NewSubscriptionsStatusObserver(nil, slog.New(slog.DiscardHandler), "models-as-a-service")
+	if err != nil {
+		t.Fatalf("create status observer: %v", err)
+	}
 	api := &subscriptionAPIStub{writer: writer}
 	connection := newSubscriptionReconcilerConnection(t, api, subscriptionHubAPIStub{})
-	function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).SetProjector(projector).Build()
+	function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
+		SetProjector(projector).SetStatusObserver(observer).Build()
 	if err != nil {
 		t.Fatalf("create reconciler function: %v", err)
 	}
@@ -80,24 +91,27 @@ func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 	if err := function.Run(ctx, subscription); err != nil {
 		t.Fatalf("reconcile Subscription without Hub: %v", err)
 	}
-	if len(api.updates) != 1 || api.updates[0].GetUpdateMask().GetPaths()[0] != "status" {
-		t.Fatalf("status updates = %v, want one status update", api.updates)
+	if len(api.signals) != 1 || api.signals[0].GetObservedStatus() == nil {
+		t.Fatalf("status reports = %v, want one observed status report", api.signals)
 	}
-	if got := api.updates[0].GetObject().GetStatus().GetConditions()[0].GetReason(); got != "HubUnavailable" {
+	if got := api.signals[0].GetObservedStatus().GetConditions()[0].GetReason(); got != "HubUnavailable" {
 		t.Fatalf("observed status reason = %q, want HubUnavailable", got)
+	}
+	if api.signals[0].GetResourceVersion() != subscription.GetMetadata().GetVersion() {
+		t.Fatalf("report version = %d, want %d", api.signals[0].GetResourceVersion(), subscription.GetMetadata().GetVersion())
 	}
 
 	subscription.GetMetadata().SetDeletionTimestamp(timestamppb.New(time.Now()))
 	if err := function.Run(ctx, subscription); err != nil {
 		t.Fatalf("reconcile Subscription deletion: %v", err)
 	}
-	if len(api.updates) != 2 || api.updates[1].GetUpdateMask().GetPaths()[0] != "metadata.finalizers" {
+	if len(api.updates) != 1 || api.updates[0].GetUpdateMask().GetPaths()[0] != "metadata.finalizers" {
 		t.Fatalf("finalizer updates = %v, want one finalizer update", api.updates)
 	}
 	if !api.finalizerAfterDelete {
 		t.Fatal("Subscription Git manifest was present when its finalizer was released")
 	}
-	if got := api.updates[1].GetObject().GetMetadata().GetFinalizers(); len(got) != 0 {
+	if got := api.updates[0].GetObject().GetMetadata().GetFinalizers(); len(got) != 0 {
 		t.Fatalf("remaining finalizers = %v, want none", got)
 	}
 }
@@ -106,7 +120,7 @@ func testControllerSubscription() *privatev1.Subscription {
 	return privatev1.Subscription_builder{
 		Id: "tenant-a-access",
 		Metadata: privatev1.Metadata_builder{
-			Name: "tenant-a-access", Finalizers: []string{servers.SubscriptionGitFinalizer},
+			Name: "tenant-a-access", Version: 1, Finalizers: []string{servers.SubscriptionGitFinalizer},
 		}.Build(),
 		Spec: privatev1.SubscriptionSpec_builder{
 			Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),

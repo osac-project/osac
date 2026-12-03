@@ -34,8 +34,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 )
 
@@ -55,17 +53,16 @@ const (
 
 type gitModelsBackend struct {
 	writer                gitops.Writer
-	hubClientProvider     HubClientProvider
+	workloadClusters      workloadClustersLister
 	logger                *slog.Logger
 	modelsNamespace       string
 	gridNamespace         string
 	subscriptionNamespace string
 }
 
-func newGitModelsBackend(writer gitops.Writer, provider HubClientProvider, logger *slog.Logger) *gitModelsBackend {
+func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBackend {
 	return &gitModelsBackend{
 		writer:                writer,
-		hubClientProvider:     provider,
 		logger:                logger,
 		modelsNamespace:       envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
 		gridNamespace:         envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
@@ -220,27 +217,8 @@ func sortedModelIDs(ids map[string]struct{}) []string {
 	return result
 }
 
-func (b *gitModelsBackend) catalogReaderForHub(ctx context.Context, hubID string) (*CatalogStatusReader, dynamic.Interface, error) {
-	if b.hubClientProvider == nil {
-		return nil, nil, status.Error(codes.FailedPrecondition, "Hub client provider is not configured")
-	}
-	hub, err := b.hubClientProvider.GetClient(ctx, hubID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if hub.Config == nil {
-		return nil, nil, status.Errorf(codes.Internal, "AI Grid Hub %q has no Kubernetes client configuration", hubID)
-	}
-	client, err := dynamic.NewForConfig(hub.Config)
-	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "cannot configure AI Grid model status client: %v", err)
-	}
-	reader := NewCatalogStatusReader(client, CatalogApps{
-		Namespace: envOrDefault("AI_GRID_CATALOG_APP_NAMESPACE", DefaultCatalogAppNamespace),
-		Models:    envOrDefault("AI_GRID_CATALOG_MODELS_APPSET", DefaultCatalogModelsAppSet),
-		Ingress:   envOrDefault("AI_GRID_CATALOG_INGRESS_APPSET", DefaultCatalogIngressAppSet),
-	}).SetLogger(b.logger)
-	return reader, client, nil
+func (b *gitModelsBackend) catalogReaderForHub(ctx context.Context, hubID string) (*CatalogStatusReader, error) {
+	return catalogStatusReaderForHub(ctx, b.workloadClusters, hubID)
 }
 
 func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string, models []backendModel) {
@@ -251,13 +229,13 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string,
 		setCatalogStatus(models, "HubUnavailable", "An AI Grid hub could not be resolved; deployment status is unavailable.")
 		return
 	}
-	if b.hubClientProvider == nil {
-		setCatalogStatusUnavailable(models, status.Error(codes.Unavailable, "AI Grid Hub status client is not configured"))
+	if b.workloadClusters == nil {
+		setCatalogStatusUnavailable(models, status.Error(codes.Unavailable, "Fulfillment WorkloadClusters API client is not configured"))
 		return
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, modelCatalogStatusTimeout)
 	defer cancel()
-	reader, client, err := b.catalogReaderForHub(statusCtx, hubID)
+	reader, err := b.catalogReaderForHub(statusCtx, hubID)
 	if err != nil {
 		b.logger.WarnContext(ctx, "cannot read AI Grid model rollout status", "hub", hubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
@@ -281,20 +259,11 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string,
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
-	managedClusters, err := client.Resource(aiGridManagedClustersResource).List(statusCtx, metav1.ListOptions{})
+	ingressClusters, err := listEligibleIngressClusters(statusCtx, b.workloadClusters, hubID)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot list AI Grid ingress clusters", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot list registered AI Grid ingress WorkloadClusters", "hub", hubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
-	}
-	ingressClusters := make([]string, 0)
-	for i := range managedClusters.Items {
-		item := &managedClusters.Items[i]
-		labels := item.GetLabels()
-		role := labels["ai-grid/role"]
-		if labels["ai-grid/enabled"] == "true" && (role == "ingress" || role == "combined") {
-			ingressClusters = append(ingressClusters, item.GetName())
-		}
 	}
 	for i := range models {
 		applyBackendModelStatus(&models[i], inference, refs, externals, ingressClusters)
@@ -450,12 +419,12 @@ func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backe
 }
 
 func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, hubID, id string) error {
-	if b.hubClientProvider == nil {
+	if b.workloadClusters == nil {
 		return nil
 	}
-	reader, _, err := b.catalogReaderForHub(ctx, hubID)
+	reader, err := b.catalogReaderForHub(ctx, hubID)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "could not check the Hub's Argo CD Applications for model %q", id)
+		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
 	}
 	owners, err := reader.SharedResources(ctx, []ObjectKey{
 		{Kind: kindLLMInferenceService, Namespace: b.modelsNamespace, Name: id},
@@ -464,7 +433,7 @@ func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, hubID
 		{Kind: kindMaaSModelRef, Namespace: b.subscriptionNamespace, Name: id},
 	})
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "could not check Argo CD Applications for model %q", id)
+		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
 	}
 	if len(owners) == 0 {
 		return nil

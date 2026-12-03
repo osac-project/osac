@@ -57,10 +57,15 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 			Name: "registration-id", Namespace: "osac",
 			Labels: map[string]string{workloadClusterIDLabel: "registration-id"},
 		},
-		Status: v1alpha1.WorkloadClusterStatus{Conditions: []v1alpha1.WorkloadClusterCondition{{
-			Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
-			Message: "ManagedCluster is available.", LastTransitionTime: transition,
-		}}},
+		Status: v1alpha1.WorkloadClusterStatus{
+			Conditions: []v1alpha1.WorkloadClusterCondition{{
+				Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
+				Message: "ManagedCluster is available.", LastTransitionTime: transition,
+			}},
+			MaasSpoke: &v1alpha1.MaasSpokeObservation{
+				AIGridEnabled: true, AIGridRole: v1alpha1.AIGridRoleInference, Location: "west", Site: "site-a",
+			},
+		},
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -79,11 +84,13 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.NotNil(t, fulfillmentClient.update)
-	require.Equal(t, []string{"status.conditions"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
+	require.Equal(t, []string{"status.conditions", "status.maas_spoke"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
 	require.Equal(t, "ManagedClusterAvailable", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
 	require.True(t, timestamppb.New(transition.Time).AsTime().Equal(
 		fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(),
 	))
 	require.Equal(t, stored.GetSpec(), fulfillmentClient.update.GetObject().GetSpec())
+	require.True(t, fulfillmentClient.update.GetObject().GetStatus().GetMaasSpoke().GetAiGridEnabled())
+	require.Equal(t, privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, fulfillmentClient.update.GetObject().GetStatus().GetMaasSpoke().GetAiGridRole())
 	require.Equal(t, 1, fulfillmentClient.signalCall)
 }

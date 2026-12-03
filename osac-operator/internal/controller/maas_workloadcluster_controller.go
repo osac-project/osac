@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,10 +70,25 @@ const (
 	maasCredentialsUnavailableMessage = "Could not load the registered MaaS Hub credentials."
 	maasHubUnavailableMessage         = "Could not query the registered MaaS Hub."
 	maasSpokeUnavailableMessage       = "Could not read the registered ManagedCluster from the MaaS Hub."
+	aiGridReadyPolicyNamespace        = "ai-grid-policies"
+	aiGridReadyPolicyName             = "ai-grid-ready"
+	policyRefreshQueueKey             = "\x00ai-grid-ready-policy-refresh"
+	defaultCatalogAppNamespace        = "openshift-gitops"
+	defaultCatalogModelsAppSet        = "acm-models-catalog-models"
+	defaultCatalogIngressAppSet       = "acm-models-catalog-ingress"
+	defaultCatalogSubscriptionsAppSet = "acm-models-catalog-subscriptions"
 )
 
 var managedClusterGVR = schema.GroupVersionResource{
 	Group: "cluster.open-cluster-management.io", Version: "v1", Resource: "managedclusters",
+}
+
+var aiGridPolicyGVR = schema.GroupVersionResource{
+	Group: "policy.open-cluster-management.io", Version: "v1", Resource: "policies",
+}
+
+var catalogApplicationsGVR = schema.GroupVersionResource{
+	Group: "argoproj.io", Version: "v1alpha1", Resource: "applications",
 }
 
 // MaaSWorkloadClusterReconciler owns MaaS observation on the OSAC Hub. A MaaS
@@ -235,7 +252,8 @@ func (r *MaaSWorkloadClusterReconciler) Reconcile(ctx context.Context, request c
 	if err := r.ensureInformer(registration, secretVersion, remote); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, err)
 	}
-	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, statusErr
+	catalogErr := r.reportCatalogApplications(ctx, registration.Name, remote)
+	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, catalogErr)
 }
 
 func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
@@ -405,9 +423,24 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		queue.ShutDown()
 		return fmt.Errorf("watch MaaS ManagedClusters: %w", err)
 	}
+	policyDynamicInformer := dynamicinformer.NewFilteredDynamicInformer(
+		remote, aiGridPolicyGVR, aiGridReadyPolicyNamespace, 0, cache.Indexers{}, nil,
+	)
+	policyInformer := policyDynamicInformer.Informer()
+	if _, err := policyInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(object any) { enqueueAIGridPolicyRefresh(queue, object) },
+		UpdateFunc: func(_, object any) { enqueueAIGridPolicyRefresh(queue, object) },
+		DeleteFunc: func(object any) { enqueueAIGridPolicyRefresh(queue, object) },
+	}); err != nil {
+		cancel()
+		queue.ShutDown()
+		return fmt.Errorf("watch AI Grid readiness Policy: %w", err)
+	}
 	r.watchers[hub.Name] = maasHubWatcher{cancel: cancel, secretVersion: secretVersion, queue: queue}
 	go informer.Run(watchCtx.Done())
-	go r.runManagedClusterQueue(watchCtx, hub.Namespace, hub, remote, queue)
+	go policyInformer.Run(watchCtx.Done())
+	queue.Add(policyRefreshQueueKey)
+	go r.runManagedClusterQueue(watchCtx, hub.Namespace, hub, remote, policyInformer, queue)
 	return nil
 }
 
@@ -423,21 +456,43 @@ func enqueueManagedCluster(queue workqueue.TypedRateLimitingInterface[string], o
 	}
 }
 
+func enqueueAIGridPolicyRefresh(queue workqueue.TypedRateLimitingInterface[string], object any) {
+	if deleted, ok := object.(cache.DeletedFinalStateUnknown); ok {
+		object = deleted.Obj
+	} else if deleted, ok := object.(*cache.DeletedFinalStateUnknown); ok {
+		object = deleted.Obj
+	}
+	policy, ok := object.(*unstructured.Unstructured)
+	if ok && policy.GetName() == aiGridReadyPolicyName {
+		queue.Add(policyRefreshQueueKey)
+	}
+}
+
 func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 	watchCtx context.Context, namespace string, hub *v1alpha1.WorkloadCluster,
-	remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[string],
+	remote dynamic.Interface, policyInformer cache.SharedIndexInformer,
+	queue workqueue.TypedRateLimitingInterface[string],
 ) {
+	if !cache.WaitForCacheSync(watchCtx.Done(), policyInformer.HasSynced) {
+		return
+	}
 	for {
 		name, shutdown := queue.Get()
 		if shutdown {
 			return
 		}
 		ctx, cancel := context.WithTimeout(watchCtx, maasReconciliationTimeout)
-		managedCluster, err := remote.Resource(managedClusterGVR).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			err = r.reconcileDeletedManagedCluster(ctx, hub.Name, name)
-		} else if err == nil {
-			err = r.reconcileManagedCluster(ctx, namespace, hub, remote, managedCluster, true)
+		var err error
+		if name == policyRefreshQueueKey {
+			err = enqueueAllManagedClusters(ctx, remote, queue)
+		} else {
+			var managedCluster *unstructured.Unstructured
+			managedCluster, err = remote.Resource(managedClusterGVR).Get(ctx, name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				err = r.reconcileDeletedManagedCluster(ctx, hub.Name, name)
+			} else if err == nil {
+				err = r.reconcileManagedCluster(ctx, namespace, hub, remote, managedCluster, true, cachedAIGridReadyPolicy(policyInformer))
+			}
 		}
 		cancel()
 		queue.Done(name)
@@ -448,6 +503,156 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 		}
 		queue.Forget(name)
 	}
+}
+
+func enqueueAllManagedClusters(
+	ctx context.Context, remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[string],
+) error {
+	clusters, err := remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list ManagedClusters while refreshing AI Grid readiness: %w", err)
+	}
+	for index := range clusters.Items {
+		queue.Add(clusters.Items[index].GetName())
+	}
+	return nil
+}
+
+func (r *MaaSWorkloadClusterReconciler) reportCatalogApplications(
+	ctx context.Context, hubID string, remote dynamic.Interface,
+) error {
+	namespace := os.Getenv("AI_GRID_CATALOG_APP_NAMESPACE")
+	if namespace == "" {
+		namespace = defaultCatalogAppNamespace
+	}
+	applications, err := remote.Resource(catalogApplicationsGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list catalog Applications on MaaS Hub: %w", err)
+	}
+	observed := make([]*privatev1.CatalogApplicationObservation, 0, len(applications.Items))
+	for index := range applications.Items {
+		observed = append(observed, catalogApplicationObservation(&applications.Items[index]))
+	}
+	response, err := r.WorkloadClustersClient.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: hubID}.Build())
+	if err != nil {
+		return fmt.Errorf("read MaaS Hub WorkloadCluster before reporting catalog status: %w", err)
+	}
+	current := response.GetObject()
+	if currentObservation := current.GetStatus().GetCatalogApplications(); currentObservation != nil {
+		if currentObservation.GetObservedAt() != nil &&
+			time.Since(currentObservation.GetObservedAt().AsTime()) < maasHubHealthCheckInterval &&
+			catalogApplicationObservationsEqual(currentObservation.GetApplications(), observed) {
+			return nil
+		}
+	}
+	observation := privatev1.CatalogApplicationsObservation_builder{
+		ObservedAt:   timestamppb.Now(),
+		Applications: observed,
+	}.Build()
+	_, err = r.WorkloadClustersClient.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{
+		Id:              hubID,
+		ObservedCatalog: observation,
+		ResourceVersion: current.GetMetadata().GetVersion(),
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("report catalog Application observations to Fulfillment: %w", err)
+	}
+	return nil
+}
+
+func catalogApplicationObservationsEqual(
+	left, right []*privatev1.CatalogApplicationObservation,
+) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if !proto.Equal(left[index], right[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func catalogApplicationObservation(app *unstructured.Unstructured) *privatev1.CatalogApplicationObservation {
+	applicationSet, cluster := catalogApplicationOwner(app)
+	phase, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "phase")
+	message, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "message")
+	retryCount, _, _ := unstructured.NestedInt64(app.Object, "status", "operationState", "retryCount")
+	operationRevision, _, _ := unstructured.NestedString(app.Object, "status", "operationState", "syncResult", "revision")
+	desiredRevision, _, _ := unstructured.NestedString(app.Object, "status", "sync", "revision")
+	resourceEntries, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
+	resources := make([]*privatev1.CatalogResourceObservation, 0, len(resourceEntries))
+	relevantKinds := map[string]struct{}{
+		"LLMInferenceService": {}, "NetworkPolicy": {}, "ExternalModel": {}, "MaaSModelRef": {},
+		"MaaSSubscription": {}, "MaaSAuthPolicy": {},
+	}
+	for _, raw := range resourceEntries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind, _ := entry["kind"].(string)
+		if _, relevant := relevantKinds[kind]; !relevant {
+			continue
+		}
+		name, _ := entry["name"].(string)
+		namespace, _ := entry["namespace"].(string)
+		syncStatus, _ := entry["status"].(string)
+		healthStatus, _, _ := unstructured.NestedString(entry, "health", "status")
+		healthMessage, _, _ := unstructured.NestedString(entry, "health", "message")
+		requiresPruning, _ := entry["requiresPruning"].(bool)
+		resources = append(resources, privatev1.CatalogResourceObservation_builder{
+			Kind: kind, Namespace: namespace, Name: name, SyncStatus: syncStatus,
+			HealthStatus: healthStatus, HealthMessage: healthMessage, RequiresPruning: requiresPruning,
+		}.Build())
+	}
+	return privatev1.CatalogApplicationObservation_builder{
+		Name: app.GetName(), ApplicationSet: applicationSet, Cluster: cluster,
+		OperationPhase: phase, OperationMessage: message, RetryCount: retryCount,
+		OperationRevision: operationRevision, DesiredRevision: desiredRevision, Resources: resources,
+	}.Build()
+}
+
+func catalogApplicationOwner(app *unstructured.Unstructured) (string, string) {
+	knownSets := []string{
+		catalogAppSetName("AI_GRID_CATALOG_MODELS_APPSET", defaultCatalogModelsAppSet),
+		catalogAppSetName("AI_GRID_CATALOG_INGRESS_APPSET", defaultCatalogIngressAppSet),
+		catalogAppSetName("AI_GRID_CATALOG_SUBSCRIPTIONS_APPSET", defaultCatalogSubscriptionsAppSet),
+	}
+	for _, owner := range app.GetOwnerReferences() {
+		if owner.Kind != "ApplicationSet" {
+			continue
+		}
+		if !slices.Contains(knownSets, owner.Name) {
+			return owner.Name, ""
+		}
+		cluster, found := strings.CutPrefix(app.GetName(), owner.Name+"-")
+		if found && cluster != "" {
+			return owner.Name, cluster
+		}
+		return owner.Name, ""
+	}
+	return "", ""
+}
+
+func catalogAppSetName(envName, fallback string) string {
+	if value := os.Getenv(envName); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func cachedAIGridReadyPolicy(informer cache.SharedIndexInformer) *unstructured.Unstructured {
+	if informer == nil {
+		return nil
+	}
+	object, exists, err := informer.GetStore().GetByKey(aiGridReadyPolicyNamespace + "/" + aiGridReadyPolicyName)
+	if err != nil || !exists {
+		return nil
+	}
+	policy, _ := object.(*unstructured.Unstructured)
+	return policy
 }
 
 func (r *MaaSWorkloadClusterReconciler) stopWatcher(hubID string) {
@@ -514,12 +719,21 @@ func (r *MaaSWorkloadClusterReconciler) observeRegisteredSpoke(
 		}
 		return r.updateSpokeFailure(ctx, spoke.Name, "MaaSHubUnreachable", maasSpokeUnavailableMessage, true)
 	}
-	return r.reconcileManagedCluster(ctx, spoke.Namespace, hub, remote, managedCluster, true)
+	policy, policyErr := remote.Resource(aiGridPolicyGVR).Namespace(aiGridReadyPolicyNamespace).
+		Get(ctx, aiGridReadyPolicyName, metav1.GetOptions{})
+	if apierrors.IsNotFound(policyErr) {
+		policy, policyErr = nil, nil
+	}
+	statusErr := r.reconcileManagedCluster(ctx, spoke.Namespace, hub, remote, managedCluster, true, policy)
+	if policyErr != nil {
+		return errors.Join(statusErr, fmt.Errorf("read AI Grid readiness Policy: %w", policyErr))
+	}
+	return statusErr
 }
 
 func (r *MaaSWorkloadClusterReconciler) reconcileManagedCluster(
 	ctx context.Context, namespace string, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
-	managedCluster *unstructured.Unstructured, allowDiscovery bool,
+	managedCluster *unstructured.Unstructured, allowDiscovery bool, policy *unstructured.Unstructured,
 ) error {
 	managedClusterName := managedCluster.GetName()
 	registrations, err := r.listRegistrations(ctx, hub.Name, managedClusterName)
@@ -545,7 +759,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileManagedCluster(
 		// can reconcile it. The projected CR event will apply labels and status.
 		return nil
 	}
-	return r.updateRegistrationObservation(ctx, matched, remote, managedCluster)
+	return r.updateRegistrationObservation(ctx, matched, remote, managedCluster, policy)
 }
 
 func matchesManagedClusterSpoke(registration *privatev1.WorkloadCluster, hubID, managedClusterName string) bool {
@@ -639,13 +853,13 @@ func (r *MaaSWorkloadClusterReconciler) listRegistrationPage(
 
 func (r *MaaSWorkloadClusterReconciler) updateRegistrationObservation(
 	ctx context.Context, registration *privatev1.WorkloadCluster, remote dynamic.Interface,
-	managedCluster *unstructured.Unstructured,
+	managedCluster *unstructured.Unstructured, policy *unstructured.Unstructured,
 ) error {
 	if err := patchManagedClusterLabels(ctx, remote, managedCluster, registration); err != nil {
 		return err
 	}
 	return r.updateWorkloadClusterStatus(ctx, registration.GetId(), func(statusObject *privatev1.WorkloadClusterStatus) {
-		setObservationConditions(statusObject, managedCluster)
+		setObservationConditions(statusObject, managedCluster, policy)
 	})
 }
 
@@ -747,6 +961,14 @@ func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatus(
 
 func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *privatev1.WorkloadClusterStatus {
 	result := &privatev1.WorkloadClusterStatus{}
+	if spoke := statusObject.MaasSpoke; spoke != nil {
+		result.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+			AiGridEnabled: spoke.AIGridEnabled,
+			AiGridRole:    aiGridRoleToProto(spoke.AIGridRole),
+			Location:      spoke.Location,
+			Site:          spoke.Site,
+		}.Build())
+	}
 	for _, condition := range statusObject.Conditions {
 		converted := privatev1.WorkloadClusterCondition_builder{
 			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
@@ -764,6 +986,14 @@ func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *
 
 func kubernetesWorkloadClusterStatus(statusObject *privatev1.WorkloadClusterStatus) v1alpha1.WorkloadClusterStatus {
 	result := v1alpha1.WorkloadClusterStatus{}
+	if spoke := statusObject.GetMaasSpoke(); spoke != nil {
+		result.MaasSpoke = &v1alpha1.MaasSpokeObservation{
+			AIGridEnabled: spoke.GetAiGridEnabled(),
+			AIGridRole:    aiGridRoleFromProto(spoke.GetAiGridRole()),
+			Location:      spoke.GetLocation(),
+			Site:          spoke.GetSite(),
+		}
+	}
 	for _, condition := range statusObject.GetConditions() {
 		converted := v1alpha1.WorkloadClusterCondition{
 			Type: condition.GetType(), Status: metav1.ConditionStatus(condition.GetStatus()),
@@ -845,11 +1075,21 @@ func (r *MaaSWorkloadClusterReconciler) markSpokesUnreachable(ctx context.Contex
 	}
 }
 
-func setObservationConditions(statusObject *privatev1.WorkloadClusterStatus, managedCluster *unstructured.Unstructured) {
+func setObservationConditions(statusObject *privatev1.WorkloadClusterStatus, managedCluster, policy *unstructured.Unstructured) {
 	available, reason, message := managedClusterAvailability(managedCluster)
 	setCondition(statusObject, "Available", available, reason, message)
 	setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
 	setCondition(statusObject, "CapabilityMissing", string(metav1.ConditionUnknown), "NotEvaluated", "Capability checks are not implemented.")
+	labels := managedCluster.GetLabels()
+	role := aiGridRoleFromLabel(labels[aiGridRoleLabel])
+	statusObject.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+		AiGridEnabled: labels[aiGridEnabledLabel] == labelValueTrue,
+		AiGridRole:    aiGridRoleToProto(role),
+		Location:      labels["location"],
+		Site:          labels["ai-grid/site"],
+	}.Build())
+	ready, readyReason, readyMessage := aiGridReadyCondition(policy, managedCluster.GetName())
+	setCondition(statusObject, "AIGridReady", ready, readyReason, readyMessage)
 }
 
 func setFailureConditions(
@@ -862,6 +1102,79 @@ func setFailureConditions(
 		setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
 	}
 	setCondition(statusObject, "CapabilityMissing", string(metav1.ConditionUnknown), "NotEvaluated", capabilityMessage)
+	setCondition(statusObject, "AIGridReady", string(metav1.ConditionUnknown), "ObservationUnavailable", "AI Grid readiness could not be observed.")
+}
+
+func aiGridReadyCondition(policy *unstructured.Unstructured, managedClusterName string) (string, string, string) {
+	if policy == nil {
+		return string(metav1.ConditionUnknown), "PolicyNotFound", "AI Grid readiness Policy was not found."
+	}
+	entries, found, err := unstructured.NestedSlice(policy.Object, "status", "status")
+	if err != nil {
+		return string(metav1.ConditionUnknown), "PolicyStatusMalformed", "AI Grid readiness Policy status is malformed."
+	}
+	if !found {
+		return string(metav1.ConditionUnknown), "PolicyStatusMissing", "AI Grid readiness Policy has no status entries."
+	}
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		cluster, _ := entry["clustername"].(string)
+		if cluster != managedClusterName {
+			continue
+		}
+		compliance, _ := entry["compliant"].(string)
+		switch compliance {
+		case "Compliant":
+			return string(metav1.ConditionTrue), "Compliant", "AI Grid readiness Policy reports Compliant."
+		case "NonCompliant":
+			return string(metav1.ConditionFalse), "NonCompliant", "AI Grid readiness Policy reports NonCompliant."
+		default:
+			return string(metav1.ConditionUnknown), "CompliancePending", "AI Grid readiness Policy has not reported compliance yet."
+		}
+	}
+	return string(metav1.ConditionUnknown), "ClusterNotReported", "AI Grid readiness Policy has not reported this ManagedCluster."
+}
+
+func aiGridRoleFromLabel(label string) v1alpha1.AIGridRole {
+	switch label {
+	case aiGridRoleInference:
+		return v1alpha1.AIGridRoleInference
+	case aiGridRoleIngress:
+		return v1alpha1.AIGridRoleIngress
+	case aiGridRoleCombined:
+		return v1alpha1.AIGridRoleCombined
+	default:
+		return ""
+	}
+}
+
+func aiGridRoleToProto(role v1alpha1.AIGridRole) privatev1.AIGridRole {
+	switch role {
+	case v1alpha1.AIGridRoleInference:
+		return privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
+	case v1alpha1.AIGridRoleIngress:
+		return privatev1.AIGridRole_AI_GRID_ROLE_INGRESS
+	case v1alpha1.AIGridRoleCombined:
+		return privatev1.AIGridRole_AI_GRID_ROLE_COMBINED
+	default:
+		return privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
+	}
+}
+
+func aiGridRoleFromProto(role privatev1.AIGridRole) v1alpha1.AIGridRole {
+	switch role {
+	case privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE:
+		return v1alpha1.AIGridRoleInference
+	case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
+		return v1alpha1.AIGridRoleIngress
+	case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
+		return v1alpha1.AIGridRoleCombined
+	default:
+		return ""
+	}
 }
 
 func setCondition(statusObject *privatev1.WorkloadClusterStatus, conditionType, conditionStatus, reason, message string) {

@@ -46,6 +46,7 @@ type FunctionBuilder struct {
 	logger     *slog.Logger
 	connection *grpc.ClientConn
 	projector  *servers.SubscriptionsGitProjector
+	observer   *servers.SubscriptionsStatusObserver
 }
 
 func NewFunction() *FunctionBuilder { return &FunctionBuilder{} }
@@ -65,6 +66,11 @@ func (b *FunctionBuilder) SetProjector(value *servers.SubscriptionsGitProjector)
 	return b
 }
 
+func (b *FunctionBuilder) SetStatusObserver(value *servers.SubscriptionsStatusObserver) *FunctionBuilder {
+	b.observer = value
+	return b
+}
+
 func (b *FunctionBuilder) Build() (*function, error) {
 	if b.logger == nil {
 		return nil, errors.New("logger is mandatory")
@@ -75,11 +81,14 @@ func (b *FunctionBuilder) Build() (*function, error) {
 	if b.projector == nil {
 		return nil, errors.New("subscriptions Git projector is mandatory")
 	}
+	if b.observer == nil {
+		return nil, errors.New("subscriptions status observer is mandatory")
+	}
 	return &function{
 		logger:              b.logger,
 		subscriptionsClient: privatev1.NewSubscriptionsClient(b.connection),
 		hubsClient:          privatev1.NewHubsClient(b.connection),
-		projector:           b.projector,
+		projector:           b.projector, observer: b.observer,
 	}, nil
 }
 
@@ -88,6 +97,7 @@ type function struct {
 	subscriptionsClient privatev1.SubscriptionsClient
 	hubsClient          privatev1.HubsClient
 	projector           *servers.SubscriptionsGitProjector
+	observer            *servers.SubscriptionsStatusObserver
 }
 
 func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription) error {
@@ -95,7 +105,7 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 		return status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
 	if subscription.GetMetadata().GetDeletionTimestamp() != nil {
-		if _, err := f.projector.Reconcile(ctx, "", subscription); err != nil {
+		if err := f.projector.Reconcile(ctx, subscription); err != nil {
 			return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 		}
 		if err := f.removeGitFinalizer(ctx, subscription); err != nil {
@@ -104,29 +114,30 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 		return nil
 	}
 
-	// The database remains authoritative. Project the desired state even when
-	// Hub status is unavailable; the projector reports that condition as Pending.
+	// Project desired state before observing the Hub so a status outage does not
+	// block Git reconciliation.
+	if err := f.projector.Reconcile(ctx, subscription); err != nil {
+		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
+	}
 	hubID, err := f.aiGridHubID(ctx)
 	if err != nil {
-		f.logger.WarnContext(ctx, "cannot resolve AI Grid Hub for Subscription status; continuing Git projection", "error", err)
+		f.logger.WarnContext(ctx, "cannot resolve AI Grid Hub for Subscription status", "error", err)
 		hubID = ""
 	}
-	statusValue, err := f.projector.Reconcile(ctx, hubID, subscription)
+	statusValue, err := f.observer.Observe(ctx, hubID, subscription)
 	if err != nil {
 		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 	}
 	if proto.Equal(subscription.GetStatus(), statusValue) {
 		return nil
 	}
-	updated := proto.Clone(subscription).(*privatev1.Subscription)
-	updated.SetStatus(statusValue)
-	_, err = f.subscriptionsClient.Update(ctx, privatev1.SubscriptionsUpdateRequest_builder{
-		Object:     updated,
-		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
-		Lock:       true,
+	_, err = f.subscriptionsClient.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{
+		Id:              subscription.GetId(),
+		ObservedStatus:  statusValue,
+		ResourceVersion: subscription.GetMetadata().GetVersion(),
 	}.Build())
 	if err != nil {
-		return controllers.RequeueAtInterval(fmt.Errorf("persist observed Subscription status: %w", err), subscriptionRetryDelay)
+		return controllers.RequeueAtInterval(fmt.Errorf("report observed Subscription status: %w", err), subscriptionRetryDelay)
 	}
 	return nil
 }

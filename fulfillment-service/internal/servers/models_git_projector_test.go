@@ -33,7 +33,7 @@ import (
 func TestModelsGitProjectorAppliesDesiredStateIdempotentlyAndDeletes(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(nil)
-	projector, err := NewModelsGitProjector(writer, nil, slog.New(slog.DiscardHandler))
+	projector, err := NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}

@@ -33,7 +33,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/utils/ptr"
@@ -113,6 +115,110 @@ func TestManagedClusterAvailability(t *testing.T) {
 	require.Equal(t, "probe failed", message)
 }
 
+func TestSetObservationConditionsReportsAIGridEligibility(t *testing.T) {
+	managedCluster := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": "site-a", "labels": map[string]any{
+			"ai-grid/enabled": "true", "ai-grid/role": "combined", "ai-grid/site": "west", "location": "us-west",
+		}},
+		"status": map[string]any{"conditions": []any{map[string]any{
+			"type": "ManagedClusterConditionAvailable", "status": "True",
+		}}},
+	}}
+	policy := &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"status": []any{map[string]any{
+			"clustername": "site-a", "compliant": "Compliant",
+		}}},
+	}}
+	status := &privatev1.WorkloadClusterStatus{}
+	setObservationConditions(status, managedCluster, policy)
+
+	observed := status.GetMaasSpoke()
+	require.NotNil(t, observed)
+	require.True(t, observed.GetAiGridEnabled())
+	require.Equal(t, privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, observed.GetAiGridRole())
+	require.Equal(t, "us-west", observed.GetLocation())
+	require.Equal(t, "west", observed.GetSite())
+	ready := findWorkloadClusterCondition(t, status, "AIGridReady")
+	require.Equal(t, "True", ready.GetStatus())
+	require.Equal(t, "Compliant", ready.GetReason())
+}
+
+func TestReportCatalogApplicationsThroughFulfillment(t *testing.T) {
+	hub := privatev1.WorkloadCluster_builder{
+		Id:       "maas-hub",
+		Metadata: privatev1.Metadata_builder{Name: "maas-hub", Version: 7}.Build(),
+	}.Build()
+	client := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{
+		hub.GetId(): hub,
+	}}
+	application := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+		"metadata": map[string]any{
+			"name":            defaultCatalogModelsAppSet + "-spoke-a",
+			"namespace":       defaultCatalogAppNamespace,
+			"ownerReferences": []any{map[string]any{"kind": "ApplicationSet", "name": defaultCatalogModelsAppSet}},
+		},
+		"status": map[string]any{
+			"sync": map[string]any{"revision": "revision-a"},
+			"operationState": map[string]any{
+				"phase": "Running", "message": "retrying", "retryCount": int64(2),
+				"syncResult": map[string]any{"revision": "revision-a"},
+			},
+			"resources": []any{
+				map[string]any{"kind": "LLMInferenceService", "namespace": "models", "name": "granite-3b", "status": "OutOfSync",
+					"health": map[string]any{"status": "Progressing", "message": "waiting for pods"}},
+				map[string]any{"kind": "Secret", "namespace": "models", "name": "irrelevant", "status": "Synced"},
+			},
+		},
+	}}
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		catalogApplicationsGVR: "ApplicationList",
+	}, application)
+	reconciler := &MaaSWorkloadClusterReconciler{WorkloadClustersClient: client}
+
+	require.NoError(t, reconciler.reportCatalogApplications(context.Background(), hub.GetId(), remote))
+	if client.signalRequest == nil {
+		t.Fatal("WorkloadClusters.Signal was not called")
+	}
+	require.Equal(t, hub.GetId(), client.signalRequest.GetId())
+	require.Equal(t, int32(7), client.signalRequest.GetResourceVersion())
+	applications := client.signalRequest.GetObservedCatalog().GetApplications()
+	require.Len(t, applications, 1)
+	require.Equal(t, defaultCatalogModelsAppSet, applications[0].GetApplicationSet())
+	require.Equal(t, "spoke-a", applications[0].GetCluster())
+	require.Equal(t, "Running", applications[0].GetOperationPhase())
+	require.Equal(t, int64(2), applications[0].GetRetryCount())
+	require.Len(t, applications[0].GetResources(), 1)
+	require.Equal(t, "LLMInferenceService", applications[0].GetResources()[0].GetKind())
+}
+
+func TestAIGridReadyConditionFailsClosed(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		policy    *unstructured.Unstructured
+		wantState string
+		wantWhy   string
+	}{
+		{name: "policy absent", wantState: "Unknown", wantWhy: "PolicyNotFound"},
+		{
+			name: "policy pending", policy: &unstructured.Unstructured{Object: map[string]any{
+				"status": map[string]any{"status": []any{map[string]any{"clustername": "site-a", "compliant": "Pending"}}},
+			}}, wantState: "Unknown", wantWhy: "CompliancePending",
+		},
+		{
+			name: "policy noncompliant", policy: &unstructured.Unstructured{Object: map[string]any{
+				"status": map[string]any{"status": []any{map[string]any{"clustername": "site-a", "compliant": "NonCompliant"}}},
+			}}, wantState: "False", wantWhy: "NonCompliant",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			state, reason, _ := aiGridReadyCondition(test.policy, "site-a")
+			require.Equal(t, test.wantState, state)
+			require.Equal(t, test.wantWhy, reason)
+		})
+	}
+}
+
 func TestManagedClusterLabelsPatchReconcilesDesiredKeysAndPreservesUnmanagedKeys(t *testing.T) {
 	patch := managedClusterLabelsPatch(map[string]string{
 		"owner": "provider", "ai-grid/role": "ingress", "ai-grid/stale": "old", "location": "west",
@@ -180,7 +286,7 @@ func TestSetFailureConditionsUsesCapabilityMessage(t *testing.T) {
 	status := &privatev1.WorkloadClusterStatus{}
 	setFailureConditions(status, "MaaSHubUnreachable", "connection failed", true, "MaaS capabilities could not be checked.")
 
-	require.Len(t, status.GetConditions(), 3)
+	require.Len(t, status.GetConditions(), 4)
 	require.Equal(t, "connection failed", findWorkloadClusterCondition(t, status, "Available").GetMessage())
 	require.Equal(t, "MaaS capabilities could not be checked.", findWorkloadClusterCondition(t, status, "CapabilityMissing").GetMessage())
 }
@@ -340,8 +446,12 @@ func TestReconcileRejectsMismatchedFulfillmentProjection(t *testing.T) {
 
 func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T) {
 	var apiAvailable atomic.Bool
+	var policyCompliance atomic.Value
+	policyCompliance.Store("Compliant")
 	var managedClusterMu sync.Mutex
 	watchRequests := make(chan struct{}, 3)
+	policyWatchRequests := make(chan struct{}, 3)
+	policyUpdates := make(chan string, 3)
 	managedCluster := map[string]any{
 		"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
 		"metadata": map[string]any{"name": "spoke-cluster", "labels": map[string]any{
@@ -354,9 +464,64 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 		}}},
 	}
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		policyPath := "/apis/policy.open-cluster-management.io/v1/namespaces/ai-grid-policies/policies"
+		policyObject := map[string]any{
+			"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+			"metadata": map[string]any{"name": "ai-grid-ready", "namespace": "ai-grid-policies", "resourceVersion": "1"},
+			"status": map[string]any{"status": []any{map[string]any{
+				"clustername": "spoke-cluster", "compliant": policyCompliance.Load().(string),
+			}}},
+		}
+		if strings.HasPrefix(r.URL.Path, policyPath) {
+			if !apiAvailable.Load() {
+				http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("watch") == "true" {
+				select {
+				case policyWatchRequests <- struct{}{}:
+				default:
+				}
+				w.WriteHeader(http.StatusOK)
+				encoder := json.NewEncoder(w)
+				_ = encoder.Encode(map[string]any{"type": "ADDED", "object": policyObject})
+				_ = encoder.Encode(map[string]any{"type": "BOOKMARK", "object": map[string]any{
+					"apiVersion": "policy.open-cluster-management.io/v1", "kind": "Policy",
+					"metadata": map[string]any{"resourceVersion": "1", "annotations": map[string]string{"k8s.io/initial-events-end": "true"}},
+				}})
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				for {
+					select {
+					case <-r.Context().Done():
+						return
+					case compliance := <-policyUpdates:
+						policyCompliance.Store(compliance)
+						policyObject["metadata"].(map[string]any)["resourceVersion"] = fmt.Sprintf("%d", time.Now().UnixNano())
+						policyObject["status"].(map[string]any)["status"].([]any)[0].(map[string]any)["compliant"] = compliance
+						_ = encoder.Encode(map[string]any{"type": "MODIFIED", "object": policyObject})
+						if flusher, ok := w.(http.Flusher); ok {
+							flusher.Flush()
+						}
+					}
+				}
+			}
+			if r.URL.Path == policyPath {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"apiVersion": "policy.open-cluster-management.io/v1", "kind": "PolicyList",
+					"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{policyObject},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(policyObject)
+			return
+		}
 		managedClustersPath := "/apis/cluster.open-cluster-management.io/v1/managedclusters"
 		managedClusterPath := managedClustersPath + "/spoke-cluster"
-		if r.URL.Path != managedClustersPath && r.URL.Path != managedClusterPath {
+		catalogApplicationsPath := "/apis/argoproj.io/v1alpha1/namespaces/" + defaultCatalogAppNamespace + "/applications"
+		if r.URL.Path != managedClustersPath && r.URL.Path != managedClusterPath && r.URL.Path != catalogApplicationsPath {
 			http.NotFound(w, r)
 			return
 		}
@@ -429,6 +594,13 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			managedClusterMu.Lock()
 			_ = json.NewEncoder(w).Encode(managedCluster)
 			managedClusterMu.Unlock()
+			return
+		}
+		if r.URL.Path == catalogApplicationsPath {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationList", "items": []any{},
+			})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -535,11 +707,20 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 	_, err = r.Reconcile(context.Background(), request)
 	require.NoError(t, err)
 	waitForMaaSWatch(t, watchRequests)
+	waitForMaaSPolicyWatch(t, policyWatchRequests)
 	require.Contains(t, r.watchers, hub.Name)
 	require.Equal(t, "True", projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Available"))
 	require.Eventually(t, func() bool {
 		return projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Available") == "True"
 	}, 5*time.Second, 10*time.Millisecond, "informer should observe the existing spoke")
+	require.Eventually(t, func() bool {
+		return projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "AIGridReady") == "True"
+	}, 5*time.Second, 10*time.Millisecond, "initial Policy observation should mark the spoke ready")
+	policyUpdates <- "NonCompliant"
+	require.Eventually(t, func() bool {
+		condition := projectedMaaSTestCondition(t, client, "osac", spokeRegistration.GetId(), "AIGridReady")
+		return string(condition.Status) == "False" && condition.Reason == "NonCompliant"
+	}, 5*time.Second, 10*time.Millisecond, "Policy changes should refresh the spoke readiness condition")
 	managedClusterMu.Lock()
 	labels, _, _ := unstructured.NestedStringMap(managedCluster, "metadata", "labels")
 	managedClusterMu.Unlock()
@@ -597,6 +778,7 @@ type maasTestWorkloadClustersClient struct {
 	mu            sync.Mutex
 	registrations map[string]*privatev1.WorkloadCluster
 	createRequest *privatev1.WorkloadClustersCreateRequest
+	signalRequest *privatev1.WorkloadClustersSignalRequest
 	updateErr     error
 	deleteErr     error
 	getCalls      int
@@ -649,10 +831,11 @@ func (c *maasTestWorkloadClustersClient) Update(_ context.Context, request *priv
 	return privatev1.WorkloadClustersUpdateResponse_builder{Object: proto.Clone(updated).(*privatev1.WorkloadCluster)}.Build(), nil
 }
 
-func (c *maasTestWorkloadClustersClient) Signal(context.Context, *privatev1.WorkloadClustersSignalRequest, ...grpc.CallOption) (*privatev1.WorkloadClustersSignalResponse, error) {
+func (c *maasTestWorkloadClustersClient) Signal(_ context.Context, request *privatev1.WorkloadClustersSignalRequest, _ ...grpc.CallOption) (*privatev1.WorkloadClustersSignalResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.signalCalls++
+	c.signalRequest = proto.Clone(request).(*privatev1.WorkloadClustersSignalRequest)
 	return privatev1.WorkloadClustersSignalResponse_builder{}.Build(), nil
 }
 
@@ -763,5 +946,14 @@ func waitForMaaSWatch(t *testing.T, watchRequests <-chan struct{}) {
 	case <-watchRequests:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the MaaS ManagedCluster informer to start watching")
+	}
+}
+
+func waitForMaaSPolicyWatch(t *testing.T, watchRequests <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-watchRequests:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the AI Grid Policy informer to start watching")
 	}
 }

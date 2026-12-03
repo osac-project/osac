@@ -7,14 +7,19 @@ import (
 	"testing"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/yaml"
 )
 
-type failingModelsHubClientProvider struct {
+type failingWorkloadClustersLister struct {
 	err error
+}
+
+func (l failingWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return nil, l.err
 }
 
 func TestInt32FromInt64(t *testing.T) {
@@ -68,19 +73,13 @@ func TestAnyInt32PointerValidatesValues(t *testing.T) {
 	}
 }
 
-func (p failingModelsHubClientProvider) GetClient(context.Context, string) (*HubClientInfo, error) {
-	return nil, p.err
-}
-
-func (failingModelsHubClientProvider) EvictClient(string) {}
-
-func TestGitModelsBackendListReturnsCatalogWhenHubIsUnreachable(t *testing.T) {
+func TestGitModelsBackendListReturnsCatalogWhenStatusIsUnavailable(t *testing.T) {
 	ctx := context.Background()
-	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), nil, slog.New(slog.DiscardHandler))
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
 	if _, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b")); err != nil {
 		t.Fatalf("create model: %v", err)
 	}
-	backend.hubClientProvider = failingModelsHubClientProvider{err: context.DeadlineExceeded}
+	backend.workloadClusters = failingWorkloadClustersLister{err: context.DeadlineExceeded}
 
 	var listed backendModelsListResponse
 	if err := backend.call(ctx, "hub-id", "ai_grid.v1.Models/List", backendModelsListRequest{}, &listed); err != nil {
@@ -89,18 +88,18 @@ func TestGitModelsBackendListReturnsCatalogWhenHubIsUnreachable(t *testing.T) {
 	if listed.Total != 1 || len(listed.Items) != 1 || listed.Items[0].ID != "granite-3b" {
 		t.Fatalf("List returned total=%d items=%#v, want Git catalog model", listed.Total, listed.Items)
 	}
-	if listed.Items[0].Status.Reason != "HubUnreachable" {
-		t.Fatalf("status reason = %q, want HubUnreachable", listed.Items[0].Status.Reason)
+	if listed.Items[0].Status.Reason != "StatusUnavailable" {
+		t.Fatalf("status reason = %q, want StatusUnavailable", listed.Items[0].Status.Reason)
 	}
-	if !strings.Contains(listed.Items[0].Status.Message, "hub is unreachable") {
-		t.Fatalf("status message = %q, want unreachable explanation", listed.Items[0].Status.Message)
+	if !strings.Contains(listed.Items[0].Status.Message, "could not be read") {
+		t.Fatalf("status message = %q, want unavailable explanation", listed.Items[0].Status.Message)
 	}
 }
 
 func TestGitModelsBackendCRUD(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(nil)
-	backend := newGitModelsBackend(writer, nil, slog.New(slog.DiscardHandler))
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
 	model := backendModel{
 		ID:       "granite-3b",
 		Metadata: backendModelMetadata{Name: "granite-3b"},
@@ -170,7 +169,7 @@ func TestGitModelsBackendCRUD(t *testing.T) {
 
 func TestGitModelsBackendRejectsStaleUpdate(t *testing.T) {
 	ctx := context.Background()
-	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), nil, slog.New(slog.DiscardHandler))
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
 	model := testBackendModel("granite-3b")
 	if _, err := backend.create(ctx, "hub-id", model); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -188,7 +187,7 @@ func TestGitModelsBackendRejectsSubscribedDelete(t *testing.T) {
 	seed := map[string][]byte{
 		"catalog/subscriptions/team-a.yaml": []byte("apiVersion: maas.opendatahub.io/v1alpha1\nkind: MaaSSubscription\nmetadata:\n  name: team-a\n  namespace: models-as-a-service\nspec:\n  modelRefs:\n  - name: granite-3b\n    namespace: models-as-a-service\n"),
 	}
-	backend := newGitModelsBackend(gitops.NewMemoryWriter(seed), nil, slog.New(slog.DiscardHandler))
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(seed), slog.New(slog.DiscardHandler))
 	if _, err := backend.create(ctx, "hub-id", testBackendModel("granite-3b")); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

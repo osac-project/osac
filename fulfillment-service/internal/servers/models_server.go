@@ -40,23 +40,23 @@ const aiGridHubLabel = "ai-grid"
 var _ publicv1.ModelsServer = (*ModelsServer)(nil)
 
 type ModelsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	hubsServer        privatev1.HubsServer
-	hubClientProvider HubClientProvider
-	delegate          privatev1.ModelsServer
+	logger                 *slog.Logger
+	attributionLogic       auth.AttributionLogic
+	tenancyLogic           auth.TenancyLogic
+	metricsRegisterer      prometheus.Registerer
+	hubsServer             privatev1.HubsServer
+	workloadClustersServer privatev1.WorkloadClustersServer
+	delegate               privatev1.ModelsServer
 }
 
 type ModelsServer struct {
 	publicv1.UnimplementedModelsServer
-	logger            *slog.Logger
-	delegate          privatev1.ModelsServer
-	inMapper          *GenericMapper[*publicv1.Model, *privatev1.Model]
-	outMapper         *GenericMapper[*privatev1.Model, *publicv1.Model]
-	hubsServer        privatev1.HubsServer
-	hubClientProvider HubClientProvider
+	logger                 *slog.Logger
+	delegate               privatev1.ModelsServer
+	inMapper               *GenericMapper[*publicv1.Model, *privatev1.Model]
+	outMapper              *GenericMapper[*privatev1.Model, *publicv1.Model]
+	hubsServer             privatev1.HubsServer
+	workloadClustersServer privatev1.WorkloadClustersServer
 }
 
 func NewModelsServer() *ModelsServerBuilder { return &ModelsServerBuilder{} }
@@ -86,8 +86,8 @@ func (b *ModelsServerBuilder) SetHubsServer(value privatev1.HubsServer) *ModelsS
 	return b
 }
 
-func (b *ModelsServerBuilder) SetHubClientProvider(value HubClientProvider) *ModelsServerBuilder {
-	b.hubClientProvider = value
+func (b *ModelsServerBuilder) SetWorkloadClustersServer(value privatev1.WorkloadClustersServer) *ModelsServerBuilder {
+	b.workloadClustersServer = value
 	return b
 }
 
@@ -106,11 +106,11 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 	if b.tenancyLogic == nil {
 		return nil, errors.New("tenancy logic is mandatory")
 	}
+	if b.workloadClustersServer == nil {
+		return nil, errors.New("WorkloadClusters server is mandatory")
+	}
 	if b.hubsServer == nil {
 		return nil, errors.New("hubs server is mandatory")
-	}
-	if b.hubClientProvider == nil {
-		return nil, errors.New("hub client provider is mandatory")
 	}
 	inMapper, err := NewGenericMapper[*publicv1.Model, *privatev1.Model]().
 		SetLogger(b.logger).
@@ -142,7 +142,7 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 	}
 	return &ModelsServer{
 		logger: b.logger, delegate: delegate, inMapper: inMapper, outMapper: outMapper,
-		hubsServer: b.hubsServer, hubClientProvider: b.hubClientProvider,
+		hubsServer: b.hubsServer, workloadClustersServer: b.workloadClustersServer,
 	}, nil
 }
 
@@ -325,6 +325,10 @@ func (s *ModelsServer) aiGridHubID(ctx context.Context) (string, error) {
 		return "", status.Error(codes.FailedPrecondition, "multiple AI Grid Hubs are registered; model management requires exactly one AI Grid Hub")
 	}
 	return matches[0].GetId(), nil
+}
+
+func (s *ModelsServer) listEligibleClusters(ctx context.Context, hubID string) ([]modelPlacementCluster, error) {
+	return listEligibleModelClusters(ctx, s.workloadClustersServer, hubID)
 }
 
 func (s *ModelsServer) validateEligibleClusters(ctx context.Context, hubID string, names []string) error {

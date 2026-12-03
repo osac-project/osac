@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ import dns.flags
 import dns.name
 import dns.rdataclass
 import dns.rdatatype
+import dns.rcode
 import dns.rrset
 import pytest
 
@@ -20,6 +22,7 @@ ZONE = "clusters.example.test."
 CLUSTER = "test-cluster"
 KEY = "test-update."
 MARKER = f"_osac-publish-api.{CLUSTER}.{ZONE}"
+API_OWNERS = (f"api.{CLUSTER}.{ZONE}", f"api-int.{CLUSTER}.{ZONE}")
 ADDRESS = "192.0.2.21"
 PLAYBOOK = """\
 - name: Exercise the RFC 2136 role
@@ -40,7 +43,8 @@ def server():
 
 
 def invoke(
-    tmp_path, server, operation, *, success=True, protocol="tcp", algorithm=None, check=False, settings=None, **overrides
+    tmp_path, server, operation, *, success=True, protocol="tcp", algorithm=None, check=False, settings=None,
+    verbose=False, **overrides
 ):
     playbook = tmp_path / "dns.yml"
     playbook.write_text(PLAYBOOK)
@@ -70,7 +74,7 @@ def invoke(
             str(Path(sys.executable).with_name("ansible-playbook")),
             "-i", "localhost,", "-c", "local",
             "-e", json.dumps({"ansible_python_interpreter": sys.executable, **variables}),
-            *(["--check"] if check else []), str(playbook),
+            *(["--check"] if check else []), *(["-vvv"] if verbose else []), str(playbook),
         ],
         cwd=tmp_path,
         env=env,
@@ -137,6 +141,16 @@ def test_retry_after_lost_acknowledgment(tmp_path, server, operation, old, new, 
     assert server.state.records[(dns.name.from_text(MARKER), dns.rdatatype.TXT)][1] == {f'"active:{new}"'}
     assert len(server.state.applied_updates) == 1
     assert set(server.state.transports) == {"udp"}
+
+
+def test_fake_server_does_not_count_malformed_tcp_as_dns_traffic(server):
+    # A complete TCP frame containing a DNS question with an invalid label type.
+    wire = bytes.fromhex("0000 0000 0001 0000 0000 0000 80")
+    with socket.create_connection(("127.0.0.1", server.ports["tcp"]), timeout=5) as connection:
+        connection.sendall(len(wire).to_bytes(2, "big") + wire)
+        assert connection.recv(1) == b""
+    assert server.state.requests == 0
+    assert not server.state.transports
 
 
 def test_activate_requires_the_exact_revoked_predecessor(tmp_path, server):
@@ -372,3 +386,229 @@ def test_unsigned_publication_response_cannot_confirm_success(tmp_path, server):
 def test_invalid_publication_does_not_contact_dns(tmp_path, server, overrides):
     invoke(tmp_path, server, "publish", success=False, **({"dns_address": ADDRESS} | overrides))
     assert server.state.requests == 0
+
+
+def seed_api_records(state):
+    for owner in API_OWNERS:
+        state.seed(owner, "A", ADDRESS)
+
+
+def assert_cleanup_update(update, marker, owners, generation, expected):
+    assert update.had_tsig
+    prerequisite, = update.prerequisite
+    if expected is None:
+        assert shape(prerequisite) == (marker, dns.rdatatype.ANY, dns.rdataclass.NONE, 0, set())
+    else:
+        assert shape(prerequisite) == (marker, dns.rdatatype.TXT, None, 0, {f'"{expected}"'})
+
+    revoked = f"revoked:{generation}"
+    changes = []
+    if expected is not None and expected != revoked:
+        changes.append((marker, dns.rdatatype.TXT, dns.rdataclass.ANY, 0, set()))
+    if expected != revoked:
+        changes.append((marker, dns.rdatatype.TXT, None, 1800, {f'"{revoked}"'}))
+    changes.extend((owner, dns.rdatatype.A, dns.rdataclass.ANY, 0, set()) for owner in owners)
+    assert [shape(rrset) for rrset in update.update] == changes
+
+
+@pytest.mark.parametrize("protocol", ["tcp", "udp"])
+def test_revoke_each_endpoint_and_retry_preserving_other_data(tmp_path, server, protocol):
+    state = server.state
+    ingress_marker = f"_osac-publish-ingress.{CLUSTER}.{ZONE}"
+    wildcard = f"*.apps.{CLUSTER}.{ZONE}"
+    state.seed(API_OWNERS[0], "TXT", '"keep"')
+    state.seed(f"other.{CLUSTER}.{ZONE}", "A", ADDRESS)
+    preserved = state.records.copy()
+    for kind in ("api", "ingress"):
+        invoke(tmp_path, server, "initialize", protocol=protocol, dns_endpoint_kind=kind)
+        invoke(tmp_path, server, "publish", protocol=protocol, dns_endpoint_kind=kind, dns_address=ADDRESS)
+
+    for kind, marker, owners in (("api", MARKER, API_OWNERS), ("ingress", ingress_marker, (wildcard,))):
+        for expected in ("active:1", "revoked:1"):
+            start = len(state.queries)
+            invoke(tmp_path, server, "revoke_and_remove", protocol=protocol, dns_endpoint_kind=kind)
+            assert_cleanup_update(state.applied_updates[-1], marker, owners, 1, expected)
+            assert all(query.had_tsig and not query.flags & dns.flags.RD for query in state.queries[start:])
+            assert [(q.question[0].name.to_text(), q.question[0].rdtype) for q in state.queries[start:]] == [
+                (marker, dns.rdatatype.TXT),
+                *((owner, dns.rdatatype.A) for owner in owners),
+                (marker, dns.rdatatype.TXT),
+            ]
+        if kind == "api":
+            assert (dns.name.from_text(wildcard), dns.rdatatype.A) in state.records
+    for marker in (MARKER, ingress_marker):
+        preserved[(dns.name.from_text(marker), dns.rdatatype.TXT)] = (1800, {'"revoked:1"'})
+    assert state.records == preserved
+    assert set(state.transports) == {protocol}
+
+
+@pytest.mark.parametrize("generation", [1, 2])
+def test_cleanup_wins_before_initialize_or_activation(tmp_path, server, generation):
+    state = server.state
+    params = {"dns_generation": generation}
+    if generation == 2:
+        state.seed(MARKER, "TXT", '"revoked:1"')
+        params["dns_predecessor_generation"] = 1
+    seed_api_records(state)
+    invoke(tmp_path, server, "revoke_and_remove", **params)
+    assert_cleanup_update(
+        state.applied_updates[-1], MARKER, API_OWNERS, generation, "revoked:1" if generation == 2 else None
+    )
+    revoked = state.records.copy()
+    assert revoked == {(dns.name.from_text(MARKER), dns.rdatatype.TXT): (1800, {f'"revoked:{generation}"'})}
+    activate = "activate_replacement" if generation == 2 else "initialize"
+    invoke(tmp_path, server, activate, success=False, **params)
+    invoke(tmp_path, server, "publish", success=False, dns_generation=generation, dns_address=ADDRESS)
+    assert state.records == revoked
+    assert len(state.applied_updates) == 1
+
+
+@pytest.mark.parametrize("generation", [1, 2])
+def test_initialize_or_activation_wins_after_cleanup_selects_prerequisite(tmp_path, server, generation):
+    state = server.state
+    params = {"dns_generation": generation}
+    if generation == 2:
+        state.seed(MARKER, "TXT", '"revoked:1"')
+        params["dns_predecessor_generation"] = 1
+
+    def win_race(_):
+        state.before_update = None
+        state.seed(MARKER, "TXT", f'"active:{generation}"')
+        seed_api_records(state)
+
+    state.before_update = win_race
+    output = invoke(tmp_path, server, "revoke_and_remove", success=False, **params)
+    assert "DNS prerequisite failed" in output
+    assert not state.applied_updates
+    assert all((dns.name.from_text(owner), dns.rdatatype.A) in state.records for owner in API_OWNERS)
+    invoke(tmp_path, server, "revoke_and_remove", **params)
+    update, = state.applied_updates
+    assert_cleanup_update(update, MARKER, API_OWNERS, generation, f"active:{generation}")
+
+
+def test_stale_cleanup_cannot_touch_replacement(tmp_path, server):
+    state = server.state
+    state.seed(MARKER, "TXT", '"active:1"')
+    seed_api_records(state)
+    invoke(tmp_path, server, "revoke_and_remove")
+    invoke(tmp_path, server, "activate_replacement", dns_generation=2, dns_predecessor_generation=1)
+    invoke(tmp_path, server, "publish", dns_generation=2, dns_address="192.0.2.22")
+    replacement = state.records.copy()
+    start = len(state.updates)
+    invoke(tmp_path, server, "revoke_and_remove", success=False)
+    assert len(state.updates) == start
+    assert state.records == replacement
+
+
+@pytest.mark.parametrize("marker", [(), ('"revoked:1"',), ('"active:2"', '"other"'), ('"active:2" "extra"',)])
+def test_cleanup_cannot_infer_predecessor_or_accept_inexact_marker(tmp_path, server, marker):
+    state = server.state
+    if marker:
+        state.seed(MARKER, "TXT", *marker)
+    seed_api_records(state)
+    previous = state.records.copy()
+    invoke(tmp_path, server, "revoke_and_remove", success=False, dns_generation=2)
+    assert not state.updates
+    assert state.records == previous
+
+
+def test_first_cleanup_cannot_overwrite_marker_owner_with_other_types(tmp_path, server):
+    state = server.state
+    state.seed(MARKER, "A", ADDRESS)
+    seed_api_records(state)
+    previous = state.records.copy()
+    invoke(tmp_path, server, "revoke_and_remove", success=False)
+    assert state.records == previous
+    assert not state.applied_updates
+
+
+@pytest.mark.parametrize("overrides", [
+    {"dns_generation": None},
+    {"dns_generation": 3, "dns_predecessor_generation": 1},
+    {"dns_predecessor_generation": 1},
+    {"dns_address": ADDRESS},
+    {"dns_ttl": 1800},
+    {"dns_base_domain": "notclusters.example.test.", "dns_zone": ZONE},
+])
+def test_invalid_cleanup_never_contacts_dns(tmp_path, server, overrides):
+    invoke(tmp_path, server, "revoke_and_remove", success=False, **overrides)
+    assert server.state.requests == 0
+
+
+@pytest.mark.parametrize("fault", ["drop_ack", "unsigned_update", "refuse_updates"])
+def test_cleanup_requires_signed_successful_update_before_readback(tmp_path, server, fault):
+    state = server.state
+    state.seed(MARKER, "TXT", '"active:1"')
+    seed_api_records(state)
+    before = state.records.copy()
+    setattr(state, fault, True)
+    output = invoke(tmp_path, server, "revoke_and_remove", success=False)
+    assert len(state.queries) == 1
+    if fault == "refuse_updates":
+        assert "REFUSED" in output
+        assert state.records == before
+    else:
+        assert state.records == {(dns.name.from_text(MARKER), dns.rdatatype.TXT): (1800, {'"revoked:1"'})}
+    setattr(state, fault, False)
+    invoke(tmp_path, server, "revoke_and_remove")
+    expected = "active:1" if fault == "refuse_updates" else "revoked:1"
+    assert_cleanup_update(state.applied_updates[-1], MARKER, API_OWNERS, 1, expected)
+
+
+@pytest.mark.parametrize("fault", [
+    "refused", "nonauthoritative", "unsigned", "missing_soa", "wrong_zone", "has_a", "wrong_marker", "extra_marker",
+])
+def test_cleanup_requires_exact_authoritative_readback_and_recovers(tmp_path, server, fault):
+    state = server.state
+    state.seed(MARKER, "TXT", '"active:1"')
+    seed_api_records(state)
+
+    def override(request, response):
+        question = request.question[0]
+        if not state.applied_updates:
+            return False
+        if fault in {"wrong_marker", "extra_marker"}:
+            if question.rdtype == dns.rdatatype.TXT:
+                values = ['"revoked:2"'] if fault == "wrong_marker" else ['"revoked:1"', '"other"']
+                response.answer[:] = [dns.rrset.from_text(question.name, 1800, "IN", "TXT", *values)]
+        elif question.name.to_text() == API_OWNERS[1]:
+            if fault == "refused":
+                response.set_rcode(dns.rcode.REFUSED)
+            elif fault == "nonauthoritative":
+                response.flags &= ~dns.flags.AA
+            elif fault == "unsigned":
+                return True
+            elif fault == "missing_soa":
+                response.authority.clear()
+            elif fault == "wrong_zone":
+                response.authority[0].name = dns.name.from_text(f"{CLUSTER}.{ZONE}")
+            elif fault == "has_a":
+                response.set_rcode(dns.rcode.NOERROR)
+                response.answer.append(dns.rrset.from_text(question.name, 1800, "IN", "A", ADDRESS))
+        return False
+
+    state.query_override = override
+    invoke(tmp_path, server, "revoke_and_remove", success=False)
+    assert len(state.applied_updates) == 1
+    state.query_override = None
+    invoke(tmp_path, server, "revoke_and_remove")
+    assert_cleanup_update(state.applied_updates[-1], MARKER, API_OWNERS, 1, "revoked:1")
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_cleanup_redacts_verbose_stdout_and_json_events(tmp_path, server, success):
+    state = server.state
+    state.seed(MARKER, "TXT", '"active:1"')
+    seed_api_records(state)
+    state.refuse_updates = not success
+    output = invoke(tmp_path, server, "revoke_and_remove", success=success, verbose=True)
+    if not success:
+        assert "REFUSED" in output
+
+    output = invoke(
+        tmp_path, server, "revoke_and_remove", success=success,
+        settings={"ANSIBLE_STDOUT_CALLBACK": "ansible.posix.json"},
+    )
+    hosts = [task["hosts"]["localhost"] for play in json.loads(output)["plays"] for task in play["tasks"]]
+    assert any("censored" in host for host in hosts)
+    assert any("REFUSED" in host.get("msg", "") for host in hosts) is not success

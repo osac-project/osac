@@ -1,0 +1,151 @@
+{{- if .Values.install }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    "helm.sh/resource-policy": keep
+    controller-gen.kubebuilder.io/version: v0.20.0
+  name: workloadclusters.osac.openshift.io
+spec:
+  group: osac.openshift.io
+  names:
+    kind: WorkloadCluster
+    listKind: WorkloadClusterList
+    plural: workloadclusters
+    shortNames:
+    - wc
+    singular: workloadcluster
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterTypes
+      name: TYPES
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Available")].status
+      name: AVAILABLE
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: WorkloadCluster registers a provider-managed Kubernetes cluster
+          for OSAC workloads.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              clusterTypes:
+                items:
+                  enum:
+                  - MAAS_HUB
+                  - MAAS_SPOKE
+                  - VMAAS
+                  - CLAAS
+                  type: string
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              maasHubConfig:
+                properties:
+                  namespace:
+                    minLength: 1
+                    type: string
+                required:
+                - namespace
+                type: object
+              maasSpokeConfig:
+                properties:
+                  autoDiscovered:
+                    type: boolean
+                  maasHub:
+                    type: string
+                  managedClusterLabels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  managedClusterName:
+                    type: string
+                  role:
+                    enum:
+                    - INFERENCE
+                    - INGRESS
+                    - COMBINED
+                    type: string
+                required:
+                - maasHub
+                - role
+                type: object
+                x-kubernetes-validations:
+                - message: autoDiscovered is immutable
+                  rule: (has(self.autoDiscovered) && self.autoDiscovered) == (has(oldSelf.autoDiscovered)
+                    && oldSelf.autoDiscovered)
+              secret:
+                type: string
+              sourceHub:
+                type: string
+            required:
+            - clusterTypes
+            - sourceHub
+            type: object
+            x-kubernetes-validations:
+            - message: a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke
+              rule: '!(self.clusterTypes.exists(t, t == ''MAAS_HUB'') && self.clusterTypes.exists(t,
+                t == ''MAAS_SPOKE''))'
+            - message: maasHubConfig is required exactly for the MaaS Hub type
+              rule: has(self.maasHubConfig) == self.clusterTypes.exists(t, t == 'MAAS_HUB')
+            - message: maasSpokeConfig is required exactly for the MaaS spoke type
+              rule: has(self.maasSpokeConfig) == self.clusterTypes.exists(t, t ==
+                'MAAS_SPOKE')
+            - message: secret is required exactly for the MaaS Hub type
+              rule: has(self.secret) == self.clusterTypes.exists(t, t == 'MAAS_HUB')
+            - message: a MaaS spoke must reference its MaaS Hub WorkloadCluster
+              rule: '!self.clusterTypes.exists(t, t == ''MAAS_SPOKE'') || size(self.maasSpokeConfig.maasHub)
+                > 0'
+          status:
+            properties:
+              conditions:
+                items:
+                  properties:
+                    lastObservedTime:
+                      format: date-time
+                      type: string
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end }}

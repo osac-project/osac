@@ -25,6 +25,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,7 +64,10 @@ func keycloakIssuer(ctx context.Context) string {
 	return metadata.Issuer
 }
 
-var _ = Describe("MCP server", func() {
+// Every spec's setup grants the shared test user Keycloak's tenant-admin realm role and
+// its cleanup revokes it, so two of these specs must not overlap: the first revoke breaks
+// the other spec's grant.
+var _ = Describe("MCP server", Serial, func() {
 	var (
 		ctx                            context.Context
 		catalogItemsClient             privatev1.ComputeInstanceCatalogItemsClient

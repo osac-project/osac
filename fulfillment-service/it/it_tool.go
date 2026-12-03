@@ -969,6 +969,13 @@ func (t *Tool) ensureUsersInKeycloakOrganizations(ctx context.Context) error {
 	return nil
 }
 
+// keycloakDuplicateMember reports whether a Keycloak organizations API response is the
+// duplicate-resource error it answers instead of a conflict when a parallel suite process
+// added the same member first.
+func keycloakDuplicateMember(code int, body []byte) bool {
+	return code == http.StatusBadRequest && strings.Contains(string(body), "Duplicate resource error")
+}
+
 func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) error {
 	orgPayload := map[string]any{"name": orgName, "enabled": true}
 	code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPost, "/organizations", orgPayload)
@@ -997,13 +1004,14 @@ func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) er
 		return err
 	}
 
-	code, _, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
+	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/organizations/%s/members", orgId), userId)
 	if err != nil {
 		return fmt.Errorf("failed to add '%s' to org '%s': %w", username, orgName, err)
 	}
-	if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
-		return fmt.Errorf("failed to add '%s' to org '%s': status=%d", username, orgName, code)
+	if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+		!keycloakDuplicateMember(code, body) {
+		return fmt.Errorf("failed to add '%s' to org '%s': status=%d body=%s", username, orgName, code, string(body))
 	}
 
 	groupPayload := map[string]any{"name": "/members"}
@@ -1040,13 +1048,14 @@ func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) er
 		return fmt.Errorf("failed to find /members group in org '%s'", orgName)
 	}
 
-	code, _, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
+	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
 		fmt.Sprintf("/organizations/%s/groups/%s/members/%s", orgId, groupId, userId), nil)
 	if err != nil {
 		return fmt.Errorf("failed to add '%s' to members group: %w", username, err)
 	}
-	if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
-		return fmt.Errorf("failed to add '%s' to members group: status=%d", username, code)
+	if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+		!keycloakDuplicateMember(code, body) {
+		return fmt.Errorf("failed to add '%s' to members group: status=%d body=%s", username, code, string(body))
 	}
 
 	t.logger.InfoContext(ctx, "User added to organization", "!user", username, "!org", orgName)
@@ -1145,7 +1154,8 @@ func (t *Tool) addUsersToKeycloakOrganizations(ctx context.Context) error {
 				return fmt.Errorf("failed to add user '%s' to tenant '%s': %w", username, tenantName, err)
 			}
 			// 201 Created, 204 No Content, or 409 Conflict (already a member) are all acceptable
-			if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
+			if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+				!keycloakDuplicateMember(code, body) {
 				return fmt.Errorf("failed to add user '%s' to organization '%s': status=%d body=%s",
 					username, tenantName, code, string(body))
 			}
@@ -1251,7 +1261,8 @@ func (t *Tool) addUsersToKeycloakOrganizations(ctx context.Context) error {
 					username, defaultGroupName, tenantName, err)
 			}
 			// 200 OK, 201 Created, 204 No Content, or 409 Conflict (already a member) are all acceptable
-			if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
+			if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+				!keycloakDuplicateMember(code, body) {
 				return fmt.Errorf("failed to add user '%s' to group '%s' in tenant '%s': status=%d body=%s",
 					username, defaultGroupName, tenantName, code, string(body))
 			}

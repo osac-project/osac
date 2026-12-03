@@ -192,11 +192,8 @@ type UpgradeObservation struct {
 	ReadyAtVersion bool `json:"readyAtVersion,omitempty"`
 	// State reports observed progress or a terminal result for the selected
 	// component.
-	// +kubebuilder:validation:Enum=Progressing;Succeeded;Failed
+	// +kubebuilder:validation:Enum=Progressing;Succeeded
 	State UpgradeObservationState `json:"state,omitempty"`
-	// Message explains a failed component's result without including provider
-	// output.
-	Message string `json:"message,omitempty"`
 }
 
 type UpgradeObservationState string
@@ -204,7 +201,6 @@ type UpgradeObservationState string
 const (
 	UpgradeObservationProgressing UpgradeObservationState = "Progressing"
 	UpgradeObservationSucceeded   UpgradeObservationState = "Succeeded"
-	UpgradeObservationFailed      UpgradeObservationState = "Failed"
 )
 
 // BareMetalNodeSpec holds configuration specific to bare-metal node requests.

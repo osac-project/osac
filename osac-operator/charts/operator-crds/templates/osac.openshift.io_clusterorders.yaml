@@ -652,11 +652,6 @@ spec:
                           description: AttemptID links this observation to the current
                             whole-cluster attempt.
                           type: string
-                        message:
-                          description: |-
-                            Message explains a failed component's result without including provider
-                            output.
-                          type: string
                         readyAtVersion:
                           description: |-
                             ReadyAtVersion reports that a NodePool is ready at Version; it is unused for
@@ -670,7 +665,6 @@ spec:
                           enum:
                           - Progressing
                           - Succeeded
-                          - Failed
                           type: string
                         version:
                           description: |-
@@ -808,11 +802,6 @@ spec:
                     description: AttemptID links this observation to the current whole-cluster
                       attempt.
                     type: string
-                  message:
-                    description: |-
-                      Message explains a failed component's result without including provider
-                      output.
-                    type: string
                   readyAtVersion:
                     description: |-
                       ReadyAtVersion reports that a NodePool is ready at Version; it is unused for
@@ -826,7 +815,6 @@ spec:
                     enum:
                     - Progressing
                     - Succeeded
-                    - Failed
                     type: string
                   version:
                     description: |-

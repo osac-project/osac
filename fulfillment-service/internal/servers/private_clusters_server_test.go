@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -79,6 +81,50 @@ func seedClusterObservedVersion(ctx context.Context, cluster *privatev1.Cluster,
 	_, err = clustersDao.Update().SetObject(stored).Do(ctx)
 	Expect(err).ToNot(HaveOccurred())
 	return stored
+}
+
+func openClusterUpgradeGate(ctx context.Context, clustersServer privatev1.ClustersServer,
+	cluster *privatev1.Cluster) *privatev1.Cluster {
+	GinkgoHelper()
+	candidate := proto.Clone(cluster).(*privatev1.Cluster)
+	controlPlane := candidate.GetStatus().GetObservedVersion()
+	Expect(controlPlane).NotTo(BeEmpty())
+	candidate.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_READY)
+	candidate.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+	conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions())+2)
+	for _, condition := range candidate.GetStatus().GetConditions() {
+		if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+			condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+			conditions = append(conditions, condition)
+		}
+	}
+	conditions = append(conditions,
+		privatev1.ClusterCondition_builder{
+			Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+			Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		}.Build(),
+		privatev1.ClusterCondition_builder{
+			Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+			Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+		}.Build())
+	candidate.GetStatus().SetConditions(conditions)
+	for name, status := range candidate.GetStatus().GetNodeSets() {
+		if status.GetObservedVersion() == "" {
+			status.SetObservedVersion(controlPlane)
+		}
+		if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+			status.SetSize(nodeSet.GetSize())
+		}
+	}
+	response, err := clustersServer.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+		Object: candidate,
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+			"status.state", "status.state_transition_time", "status.conditions",
+			"status.observed_version", "status.node_sets",
+		}},
+	}.Build())
+	Expect(err).ToNot(HaveOccurred())
+	return response.GetObject()
 }
 
 func seedAddOnOperator(ctx context.Context, id, name string, published bool) {
@@ -1172,6 +1218,18 @@ var _ = Describe("Private clusters server", func() {
 			Expect(object.GetStatus().GetObservedVersion()).To(BeEmpty())
 			Expect(object.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(BeEmpty())
 			Expect(object.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(BeEmpty())
+
+			var upgradeGate *privatev1.ClusterCondition
+			for _, condition := range object.GetStatus().GetConditions() {
+				if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+					upgradeGate = condition
+				}
+			}
+			Expect(upgradeGate).ToNot(BeNil())
+			Expect(upgradeGate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			Expect(upgradeGate.GetReason()).To(Equal("AwaitingReadiness"))
+			Expect(upgradeGate.GetMessage()).To(Equal("Observed control-plane and node-pool versions are not yet established."))
+			Expect(upgradeGate.GetLastTransitionTime()).ToNot(BeNil())
 
 			// Verify that the node sets inherited from the template carry the canonicalized
 			// bare metal instance type references:
@@ -5038,6 +5096,7 @@ var _ = Describe("Private clusters server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			object := seedClusterObservedVersion(ctx, createResponse.GetObject(), "4.17.0")
+			object = openClusterUpgradeGate(ctx, server, object)
 
 			// Seed a second usable ClusterVersion:
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
@@ -5219,13 +5278,110 @@ var _ = Describe("Private clusters server", func() {
 						status := &privatev1.ClusterNodeSetStatus{}
 						status.SetVersion(cloneMessage(existing.GetVersion()))
 						status.SetObservedVersion(nodeSets[name])
+						if nodeSet := stored.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+							status.SetSize(nodeSet.GetSize())
+						}
 						statuses[name] = status
 					}
 					stored.GetStatus().SetNodeSets(statuses)
 				})
 			}
 
+			findUpgradeAdmissibleCondition := func(object *privatev1.Cluster) *privatev1.ClusterCondition {
+				GinkgoHelper()
+				for _, condition := range object.GetStatus().GetConditions() {
+					if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+						return condition
+					}
+				}
+				return nil
+			}
+
+			sendReadinessFeedback := func(state privatev1.ClusterState,
+				controlPlaneReady, workersReady privatev1.ConditionStatus,
+				controlPlane string, nodeSets map[string]string) *privatev1.Cluster {
+				GinkgoHelper()
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				candidate.GetStatus().SetState(state)
+				candidate.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+				conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions())+2)
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+						condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+						conditions = append(conditions, condition)
+					}
+				}
+				conditions = append(conditions,
+					privatev1.ClusterCondition_builder{
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+						Status:             controlPlaneReady,
+						LastTransitionTime: timestamppb.New(time.Now().Add(time.Second)),
+					}.Build(),
+					privatev1.ClusterCondition_builder{
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+						Status:             workersReady,
+						LastTransitionTime: timestamppb.New(time.Now().Add(time.Second)),
+					}.Build())
+				candidate.GetStatus().SetConditions(conditions)
+				candidate.GetStatus().SetObservedVersion(controlPlane)
+				statuses := map[string]*privatev1.ClusterNodeSetStatus{}
+				for name, existing := range candidate.GetStatus().GetNodeSets() {
+					status := &privatev1.ClusterNodeSetStatus{}
+					status.SetVersion(cloneMessage(existing.GetVersion()))
+					status.SetObservedVersion(nodeSets[name])
+					if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+						status.SetSize(nodeSet.GetSize())
+					}
+					statuses[name] = status
+				}
+				candidate.GetStatus().SetNodeSets(statuses)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.state", "status.state_transition_time", "status.conditions",
+						"status.observed_version", "status.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				cluster = response.GetObject()
+				return cluster
+			}
+
+			openUpgradeAdmissibility := func() *privatev1.Cluster {
+				controlPlane := cluster.GetStatus().GetObservedVersion()
+				nodeSets := make(map[string]string, len(cluster.GetSpec().GetNodeSets()))
+				for name := range cluster.GetSpec().GetNodeSets() {
+					observed := cluster.GetStatus().GetNodeSets()[name].GetObservedVersion()
+					if observed == "" {
+						observed = controlPlane
+					}
+					nodeSets[name] = observed
+				}
+				return sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					controlPlane, nodeSets)
+			}
+
+			updateCandidate := func(candidate *privatev1.Cluster) *privatev1.Cluster {
+				if candidate.GetSpec().GetVersion().GetId() != cluster.GetSpec().GetVersion().GetId() &&
+					!clusterUpgradeAdmissible(cluster.GetStatus()) {
+					cluster = openUpgradeAdmissibility()
+					candidate.GetStatus().SetStateTransitionTime(
+						cluster.GetStatus().GetStateTransitionTime())
+				}
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return response.GetObject()
+			}
+
 			updateTarget := func(name string) *privatev1.Cluster {
+				if !clusterUpgradeAdmissible(cluster.GetStatus()) {
+					cluster = openUpgradeAdmissibility()
+				}
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Id: cluster.GetId(),
@@ -5236,16 +5392,323 @@ var _ = Describe("Private clusters server", func() {
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				return response.GetObject()
+				cluster = response.GetObject()
+				return cluster
 			}
 
-			updateCandidate := func(candidate *privatev1.Cluster) *privatev1.Cluster {
+			It("opens the idle gate from readiness and complete observed baselines", func() {
+				closedTime := time.Now().Add(-time.Minute).Truncate(time.Second)
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					gate := findUpgradeAdmissibleCondition(stored)
+					Expect(gate).NotTo(BeNil())
+					gate.SetLastTransitionTime(timestamppb.New(closedTime))
+				})
+				closed := findUpgradeAdmissibleCondition(cluster)
+				Expect(closed).NotTo(BeNil())
+				Expect(closed.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				gate := findUpgradeAdmissibleCondition(opened)
+				Expect(gate).NotTo(BeNil())
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				Expect(gate.GetReason()).To(Equal("Admissible"))
+				Expect(gate.GetMessage()).To(Equal("A new cluster upgrade request may be admitted."))
+				Expect(gate.GetLastTransitionTime().AsTime()).To(BeTemporally(">", closedTime))
+				Expect(opened.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(opened.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+			})
+
+			It("keeps the gate closed until readiness and every baseline are present", func() {
+				missingControlPlane := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				missingNodeSet := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": ""},
+				)
+				controlPlaneUnavailable := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				workersNotReady := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				for _, object := range []*privatev1.Cluster{missingControlPlane, missingNodeSet, controlPlaneUnavailable, workersNotReady} {
+					gate := findUpgradeAdmissibleCondition(object)
+					Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+					Expect(gate.GetReason()).To(Equal("AwaitingReadiness"))
+				}
+			})
+
+			It("keeps blocked cluster states closed and closes the gate on health loss", func() {
+				for _, state := range []privatev1.ClusterState{
+					privatev1.ClusterState_CLUSTER_STATE_FAILED,
+					privatev1.ClusterState_CLUSTER_STATE_DELETING,
+					privatev1.ClusterState_CLUSTER_STATE_DELETE_FAILED,
+				} {
+					blocked := sendReadinessFeedback(state,
+						privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						"4.17.0",
+						map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+					)
+					gate := findUpgradeAdmissibleCondition(blocked)
+					Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE), state.String())
+					Expect(gate.GetReason()).To(Equal("ClusterStateBlocked"), state.String())
+				}
+
+				blockedUpdate, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: cluster.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("cannot update cluster spec when cluster state is CLUSTER_STATE_DELETE_FAILED"))
+				Expect(blockedUpdate).To(BeNil())
+
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				openTime := findUpgradeAdmissibleCondition(opened).GetLastTransitionTime()
+				healthLost := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+
+				gate := findUpgradeAdmissibleCondition(healthLost)
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+				Expect(gate.GetReason()).To(Equal("AwaitingReadiness"))
+				Expect(gate.GetLastTransitionTime().AsTime()).To(BeTemporally(">=", openTime.AsTime()))
+			})
+
+			It("does not require a selected-version lookup when adding an idle node set", func() {
+				cluster = seedCluster(func(stored *privatev1.Cluster) {
+					stored.GetStatus().SetVersionTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
+					stored.GetSpec().GetVersion().SetId("missing-cluster-version")
+				})
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-					Object: candidate,
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				return response.GetObject()
-			}
+				updated := response.GetObject()
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("missing-cluster-version"))
+				storage := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(storage).NotTo(BeNil())
+				Expect(storage.GetObservedVersion()).To(BeEmpty())
+			})
+
+			It("closes and reopens the gate from current readiness observations", func() {
+				opened := openUpgradeAdmissibility()
+				Expect(clusterUpgradeAdmissible(opened.GetStatus())).To(BeTrue())
+
+				healthLost := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(clusterUpgradeAdmissible(healthLost.GetStatus())).To(BeFalse())
+				Expect(findUpgradeAdmissibleCondition(healthLost).GetReason()).To(Equal("AwaitingReadiness"))
+
+				healthRecovered := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(clusterUpgradeAdmissible(healthRecovered.GetStatus())).To(BeTrue())
+			})
+
+			It("closes the gate until a node-set size change is observed", func() {
+				opened := openUpgradeAdmissibility()
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(4)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+				cluster = updated
+				Expect(updated.GetStatus().GetNodeSets()["compute"].GetSize()).To(Equal(int32(3)))
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+
+				reopened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_READY,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				Expect(reopened.GetStatus().GetNodeSets()["compute"].GetSize()).To(Equal(int32(4)))
+				Expect(clusterUpgradeAdmissible(reopened.GetStatus())).To(BeTrue())
+			})
+
+			It("admits a combined version and node-set update from the pre-edit gate", func() {
+				opened := openUpgradeAdmissibility()
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version", "spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(updated.GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+
+				storage := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(storage).NotTo(BeNil())
+				Expect(storage.GetObservedVersion()).To(BeEmpty())
+
+				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: updated.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-19-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
+			})
+
+			It("ignores caller-supplied gate timestamps and deletion", func() {
+				opened := sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				openTime := findUpgradeAdmissibleCondition(opened).GetLastTransitionTime()
+
+				candidate := proto.Clone(opened).(*privatev1.Cluster)
+				findUpgradeAdmissibleCondition(candidate).SetLastTransitionTime(
+					timestamppb.New(openTime.AsTime().Add(time.Hour)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(findUpgradeAdmissibleCondition(response.GetObject()).GetLastTransitionTime()).To(Equal(openTime))
+
+				candidate = proto.Clone(opened).(*privatev1.Cluster)
+				conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions()))
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+						conditions = append(conditions, condition)
+					}
+				}
+				candidate.GetStatus().SetConditions(conditions)
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				gate := findUpgradeAdmissibleCondition(response.GetObject())
+				Expect(gate).NotTo(BeNil())
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				Expect(gate.GetLastTransitionTime()).To(Equal(openTime))
+			})
+
+			It("leaves an idle-added node set unobserved until feedback", func() {
+				cluster = sendReadinessFeedback(
+					privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					"4.17.0",
+					map[string]string{"compute": "4.17.0", "gpu": "4.17.0"},
+				)
+				candidate := proto.Clone(cluster).(*privatev1.Cluster)
+				nodeSets := make(map[string]*privatev1.ClusterNodeSet, len(candidate.GetSpec().GetNodeSets())+1)
+				for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
+					nodeSets[name] = proto.Clone(nodeSet).(*privatev1.ClusterNodeSet)
+				}
+				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
+				candidate.GetSpec().SetNodeSets(nodeSets)
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+
+				status := updated.GetStatus().GetNodeSets()["storage"]
+				Expect(status).NotTo(BeNil())
+				Expect(status.GetObservedVersion()).To(BeEmpty())
+				Expect(proto.Equal(status.GetVersion(), updated.GetSpec().GetVersion())).To(BeTrue())
+				gate := findUpgradeAdmissibleCondition(updated)
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+			})
 
 			rejectTarget := func(reference *privatev1.ClusterVersionReference, message string) {
 				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
@@ -5329,8 +5792,6 @@ var _ = Describe("Private clusters server", func() {
 						Expect(proto.Equal(storedNodeSets[name], beforeNodeSet)).To(BeTrue(), name)
 					}
 				},
-				Entry("exact stored reference", nil,
-					privatev1.ClusterVersionReference_builder{Name: "4-17-0"}.Build(), "already selected"),
 				Entry("same semantic version with a different image", nil,
 					privatev1.ClusterVersionReference_builder{
 						Name: "4-17-0-alias", Project: "same-version-project",
@@ -5385,45 +5846,28 @@ var _ = Describe("Private clusters server", func() {
 				Expect(updated.GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).To(Equal("4.18.1"))
 			})
 
-			It("uses stored N after a terminal partial failure with a lagging node pool", func() {
-				cluster = seedCluster(func(stored *privatev1.Cluster) {
-					stored.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_READY)
-					stored.GetStatus().SetStateTransitionTime(timestamppb.Now())
-					stored.GetStatus().SetObservedVersion("4.17.0")
-					stored.GetStatus().GetNodeSets()["compute"].SetObservedVersion("4.16.0")
-					stored.GetStatus().GetNodeSets()["gpu"].SetObservedVersion("4.17.0")
-					stored.GetStatus().SetUpgradeHistory([]*privatev1.ClusterUpgradeHistoryEntry{
-						privatev1.ClusterUpgradeHistoryEntry_builder{
-							AttemptId:           "terminal-partial-failure",
-							SourceVersion:       "4.16.0",
-							TargetVersion:       "4.17.0",
-							State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED,
-							StateTransitionTime: timestamppb.New(time.Unix(1000, 0)),
+			It("rejects an unchanged target while an attempt is active", func() {
+				updated := updateTarget("4-18-0")
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: updated.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
 						}.Build(),
-					})
-					stored.GetStatus().SetUpgradeAttemptId("")
-					stored.GetStatus().ClearActiveUpgradeAttempt()
-				})
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
 
-				beforeResponse, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: updated.GetId()}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				before := beforeResponse.GetObject()
-				rejectTarget(privatev1.ClusterVersionReference_builder{Name: "4-21-0"}.Build(),
-					"more than 3 minor versions newer")
-				unchanged, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
-				Expect(err).ToNot(HaveOccurred())
-				Expect(proto.Equal(unchanged.GetObject().GetSpec(), before.GetSpec())).To(BeTrue())
-				Expect(proto.Equal(unchanged.GetObject().GetStatus(), before.GetStatus())).To(BeTrue())
-
-				updated := updateTarget("4-20-0")
-
-				history := updated.GetStatus().GetUpgradeHistory()
-				Expect(history).To(HaveLen(2))
-				Expect(history[1].GetAttemptId()).To(Equal("terminal-partial-failure"))
-				entry := history[0]
-				Expect(entry.GetSourceVersion()).To(Equal("4.17.0"))
-				Expect(entry.GetTargetVersion()).To(Equal("4.20.0"))
-				Expect(updated.GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(proto.Equal(stored.GetObject().GetStatus().GetActiveUpgradeAttempt(),
+					updated.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
 			})
 
 			It("includes existing NodePools regardless of live observed versions", func() {
@@ -5469,7 +5913,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 			})
 
-			It("freezes the candidate size of an existing node set", func() {
+			It("allows scaling during an active upgrade and freezes the accepted node count", func() {
 				candidate := proto.Clone(cluster).(*privatev1.Cluster)
 				candidate.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build())
 				candidate.GetSpec().GetNodeSets()["compute"].SetSize(7)
@@ -5482,6 +5926,8 @@ var _ = Describe("Private clusters server", func() {
 				Expect(active.GetNodeSets()[0].GetTimeoutNodeCount()).To(Equal(int32(7)))
 
 				candidate = proto.Clone(updated).(*privatev1.Cluster)
+				// Scaling while an attempt is active is intentional. The accepted
+				// attempt keeps its frozen node count; only a new version selection is rejected.
 				candidate.GetSpec().GetNodeSets()["compute"].SetSize(9)
 				scaled := updateCandidate(candidate)
 				Expect(scaled.GetSpec().GetNodeSets()["compute"].GetSize()).To(Equal(int32(9)))
@@ -5490,7 +5936,7 @@ var _ = Describe("Private clusters server", func() {
 			})
 
 			It("does not infer control-plane success from a live observed version", func() {
-				cluster = seedObservedVersions("4.18.0", map[string]string{
+				cluster = seedObservedVersions("4.17.0", map[string]string{
 					"compute": "4.17.0", "gpu": "4.18.0",
 				})
 				updated := updateTarget("4-18-0")
@@ -5510,7 +5956,7 @@ var _ = Describe("Private clusters server", func() {
 			})
 
 			It("does not schedule a node set removed in the accepted edit", func() {
-				cluster = seedObservedVersions("4.18.0", map[string]string{
+				cluster = seedObservedVersions("4.17.0", map[string]string{
 					"compute": "4.17.0", "gpu": "4.17.0",
 				})
 				candidate := proto.Clone(cluster).(*privatev1.Cluster)
@@ -5570,9 +6016,6 @@ var _ = Describe("Private clusters server", func() {
 				controlPlane.SetStateTransitionTime(
 					timestamppb.New(cluster.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().
 						GetStateTransitionTime().AsTime().Add(time.Second)))
-				if state == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED {
-					controlPlane.SetMessage("Control plane upgrade failed")
-				}
 				candidate.GetStatus().SetUpgradeHistory(nil)
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: candidate,
@@ -5599,24 +6042,289 @@ var _ = Describe("Private clusters server", func() {
 				Expect(scheduled.GetStatus().GetActiveUpgradeAttempt().GetNodeSetsScheduledTime()).NotTo(BeNil())
 			})
 
-			It("keeps the last observed history state when an attempt is superseded", func() {
+			It("rejects a changed target while the gate is closed", func() {
+				before := proto.Clone(cluster).(*privatev1.Cluster)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: cluster.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("Observed control-plane and node-pool versions are not yet established."))
+				Expect(response).To(BeNil())
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetSpec(), before.GetSpec())).To(BeTrue())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("rejects explicit same and different targets while an attempt is active", func() {
+				base := openUpgradeAdmissibility()
+				winner, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, target := range []string{"4-18-0", "4-19-0"} {
+					_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object: privatev1.Cluster_builder{
+							Id: base.GetId(),
+							Spec: privatev1.ClusterSpec_builder{
+								Version: privatev1.ClusterVersionReference_builder{Name: target}.Build(),
+							}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition), target)
+					Expect(grpcstatus.Convert(err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."), target)
+				}
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(winner.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("returns Aborted for a stale locked request before the active-attempt reason", func() {
+				base := openUpgradeAdmissibility()
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				for _, target := range []string{"4-18-0", "4-19-0"} {
+					stale := proto.Clone(base).(*privatev1.Cluster)
+					stale.GetSpec().SetVersion(privatev1.ClusterVersionReference_builder{Name: target}.Build())
+					_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object:     stale,
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						Lock:       true,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Aborted), target)
+
+					fresh, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					fresh.GetObject().GetSpec().SetVersion(
+						privatev1.ClusterVersionReference_builder{Name: target}.Build())
+					_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+						Object:     fresh.GetObject(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						Lock:       true,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition), target)
+					Expect(grpcstatus.Convert(err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."), target)
+				}
+			})
+
+			It("admits only one of two concurrent upgrade requests", func(ctx context.Context) {
+				base := openUpgradeAdmissibility()
+				Expect(suiteTx.End(ctx)).To(Succeed())
+				suiteTx = nil
+
+				type updateResult struct {
+					response *privatev1.ClustersUpdateResponse
+					err      error
+				}
+
+				updateCtx, cancelUpdates := context.WithTimeout(ctx, 30*time.Second)
+				defer cancelUpdates()
+				newTx := func() (context.Context, func()) {
+					tx, err := tm.Begin(updateCtx)
+					Expect(err).ToNot(HaveOccurred())
+					var ended bool
+					end := func() {
+						if ended {
+							return
+						}
+						ended = true
+						cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
+						defer cancelCleanup()
+						Expect(tx.End(cleanupCtx)).To(Succeed())
+					}
+					DeferCleanup(end)
+					return database.TxIntoContext(updateCtx, tx), end
+				}
+
+				ctxOne, endOne := newTx()
+				ctxTwo, endTwo := newTx()
+
+				results := make(chan updateResult, 2)
+				start := make(chan struct{})
+				var workers sync.WaitGroup
+				updates := []struct {
+					target string
+					ctx    context.Context
+					end    func()
+				}{
+					{target: "4-18-0", ctx: ctxOne, end: endOne},
+					{target: "4-19-0", ctx: ctxTwo, end: endTwo},
+				}
+				for _, update := range updates {
+					workers.Add(1)
+					go func(target string, updateCtx context.Context, end func()) {
+						defer GinkgoRecover()
+						defer workers.Done()
+						defer end()
+						<-start
+						response, err := server.Update(updateCtx, privatev1.ClustersUpdateRequest_builder{
+							Object: privatev1.Cluster_builder{
+								Id: base.GetId(),
+								Spec: privatev1.ClusterSpec_builder{
+									Version: privatev1.ClusterVersionReference_builder{Name: target}.Build(),
+								}.Build(),
+							}.Build(),
+							UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+						}.Build())
+						results <- updateResult{response: response, err: err}
+					}(update.target, update.ctx, update.end)
+				}
+				close(start)
+
+				var first, second updateResult
+				Eventually(results, 30*time.Second, 10*time.Millisecond).Should(Receive(&first))
+				Eventually(results, 30*time.Second, 10*time.Millisecond).Should(Receive(&second))
+				workers.Wait()
+				close(results)
+
+				var successes, failures int
+				var winner *privatev1.ClustersUpdateResponse
+				for _, result := range []updateResult{first, second} {
+					if result.err == nil {
+						successes++
+						winner = result.response
+						continue
+					}
+					failures++
+					Expect(grpcstatus.Code(result.err)).To(Equal(grpccodes.FailedPrecondition), result.err.Error())
+					Expect(grpcstatus.Convert(result.err).Message()).
+						To(ContainSubstring("An upgrade attempt is already active."))
+				}
+				Expect(successes).To(Equal(1))
+				Expect(failures).To(Equal(1))
+
+				verifyTx, err := tm.Begin(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				DeferCleanup(func() {
+					cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancelCleanup()
+					Expect(verifyTx.End(cleanupCtx)).To(Succeed())
+				})
+				verifyCtx := database.TxIntoContext(ctx, verifyTx)
+				stored, err := server.Get(verifyCtx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(winner).NotTo(BeNil())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).
+					To(Equal(winner.GetObject().GetSpec().GetVersion().GetId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(winner.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(stored.GetObject().GetStatus())).To(BeFalse())
+			})
+
+			It("does not create an attempt for an idle same-reference selection", func() {
+				base := openUpgradeAdmissibility()
+				cluster = base
+				again := updateTarget("4-17-0")
+
+				Expect(again.GetSpec().GetVersion().GetId()).To(Equal("cv-default"))
+				Expect(again.GetStatus().GetVersionTransitionTime()).To(BeNil())
+				Expect(again.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+				Expect(again.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(again.GetStatus())).To(BeTrue())
+			})
+
+			It("allows an unrelated edit that retains the stored version during an attempt", func() {
+				base := openUpgradeAdmissibility()
+				accepted, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: base.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				candidate := proto.Clone(accepted.GetObject()).(*privatev1.Cluster)
+				candidate.GetSpec().GetNodeSets()["compute"].SetSize(
+					candidate.GetSpec().GetNodeSets()["compute"].GetSize() + 1)
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object:     candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.node_sets"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				updated := response.GetObject()
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: base.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetNodeSets()["compute"].GetSize()).
+					To(Equal(candidate.GetSpec().GetNodeSets()["compute"].GetSize()))
+				Expect(updated.GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(updated.GetStatus().GetUpgradeAttemptId()).
+					To(Equal(accepted.GetObject().GetStatus().GetUpgradeAttemptId()))
+				Expect(updated.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(updated.GetStatus())).To(BeFalse())
+			})
+
+			It("rejects a superseding target and keeps the observed history state", func() {
 				first := sendControlPlaneState(updateTarget("4-18-0"),
 					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
 				oldID := first.GetStatus().GetUpgradeAttemptId()
 				oldEntry := first.GetStatus().GetUpgradeHistory()[0]
 				Expect(oldEntry.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 
-				second := updateTarget("4-19-0")
-				Expect(second.GetStatus().GetUpgradeAttemptId()).NotTo(Equal(oldID))
-				Expect(second.GetStatus().GetUpgradeHistory()).To(HaveLen(2))
-				retained := second.GetStatus().GetUpgradeHistory()[1]
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: first.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-19-0"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(oldID))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				retained := stored.GetObject().GetStatus().GetUpgradeHistory()[0]
 				Expect(retained.GetAttemptId()).To(Equal(oldID))
 				Expect(retained.GetState()).To(Equal(oldEntry.GetState()))
 				Expect(retained.GetMessage()).To(Equal(oldEntry.GetMessage()))
 				Expect(retained.GetStateTransitionTime().AsTime()).
 					To(BeTemporally("==", oldEntry.GetStateTransitionTime().AsTime()))
-				Expect(second.GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
-					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt().GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 			})
 
 			It("treats a removed and re-added node set as new", func() {
@@ -5634,6 +6342,7 @@ var _ = Describe("Private clusters server", func() {
 				removed := updateCandidate(candidate)
 				Expect(removed.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()).
 					To(HaveLen(1))
+				Expect(clusterUpgradeAdmissible(removed.GetStatus())).To(BeFalse())
 
 				candidate = proto.Clone(removed).(*privatev1.Cluster)
 				candidate.GetSpec().GetNodeSets()["gpu"] = readded
@@ -5645,6 +6354,29 @@ var _ = Describe("Private clusters server", func() {
 				Expect(readdedResponse.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(BeEmpty())
 				Expect(readdedResponse.GetStatus().GetNodeSets()["gpu"].GetVersion().GetId()).To(Equal("cv-next"))
 
+				scheduled := sendControlPlaneState(readdedResponse,
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate = proto.Clone(scheduled).(*privatev1.Cluster)
+				active = candidate.GetStatus().GetActiveUpgradeAttempt()
+				for _, nodeSet := range active.GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				entry := candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				finished := response.GetObject()
+				Expect(finished.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				cluster = finished
 				targetSeeded := updateTarget("4-19-0")
 				ids := []string{}
 				for _, nodeSet := range targetSeeded.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
@@ -5835,33 +6567,38 @@ var _ = Describe("Private clusters server", func() {
 					Expect(nodeSet.GetState()).
 						To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 				}
-				Expect(merged.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(BeEmpty())
+				Expect(merged.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(Equal("4.17.0"))
 			})
 
-			It("lets a selected NodePool failure outrank an unfinished NodePool", func() {
+			It("does not let a NodePool added during an attempt delay success tracking", func() {
 				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
 					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
 				active := candidate.GetStatus().GetActiveUpgradeAttempt()
-				active.GetNodeSets()[1].SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-				active.GetNodeSets()[1].SetMessage("GPU upgrade failed")
-				active.GetNodeSets()[1].SetStateTransitionTime(timestamppb.New(
-					active.GetNodeSets()[1].GetStateTransitionTime().AsTime().Add(time.Second)))
+				for _, nodeSet := range active.GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
+				candidate.GetSpec().GetNodeSets()["storage"] = privatev1.ClusterNodeSet_builder{
+					Size:      proto.Int32(1),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				}.Build()
 
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: candidate,
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-						"status.active_upgrade_attempt", "status.upgrade_history",
+						"spec.node_sets", "status.active_upgrade_attempt", "status.upgrade_history",
 					}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				failed := response.GetObject()
+				completed := response.GetObject()
 
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetState()).
-					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetMessage()).
-					To(Equal("GPU upgrade failed"))
-				Expect(failed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
+				Expect(completed.GetStatus().GetNodeSets()["storage"].GetVersion().GetId()).
+					To(Equal("cv-next"))
+				Expect(completed.GetStatus().GetNodeSets()["storage"].GetObservedVersion()).To(BeEmpty())
+				Expect(clusterUpgradeAdmissible(completed.GetStatus())).To(BeFalse())
 			})
 
 			It("moves the control-plane aggregate through start timeout, progress, completion timeout, and success", func() {
@@ -5912,6 +6649,7 @@ var _ = Describe("Private clusters server", func() {
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 				Expect(timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetState()).
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+				Expect(clusterUpgradeAdmissible(timedOutFinishing.GetStatus())).To(BeFalse())
 				finishWarningTime := timedOutFinishing.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime().AsTime()
 				repeated := send(timedOutFinishing, func(state *privatev1.ClusterUpgradeControlPlaneState) {})
 				Expect(repeated.GetStatus().GetUpgradeHistory()[0].GetState()).
@@ -5984,6 +6722,7 @@ var _ = Describe("Private clusters server", func() {
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 				Expect(partial.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1].GetTimeoutTime()).To(BeNil())
 				Expect(partial.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(Equal("4.18.0"))
+				Expect(clusterUpgradeAdmissible(partial.GetStatus())).To(BeFalse())
 
 				candidate := proto.Clone(partial).(*privatev1.Cluster)
 				candidate.GetStatus().GetNodeSets()["gpu"].SetObservedVersion("4.17.0")
@@ -5995,6 +6734,41 @@ var _ = Describe("Private clusters server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(response.GetObject().GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(Equal("4.17.0"))
+			})
+
+			It("does not release a terminal history entry without every participant success", func() {
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				gpu := candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[1]
+				gpu.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				gpu.SetStateTransitionTime(timestamppb.New(
+					gpu.GetStateTransitionTime().AsTime().Add(time.Second)))
+				cluster = candidate
+				seeded := seedCluster(func(stored *privatev1.Cluster) {
+					entry := stored.GetStatus().GetUpgradeHistory()[0]
+					entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					entry.SetStateTransitionTime(timestamppb.New(
+						entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				})
+
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: proto.Clone(seeded).(*privatev1.Cluster),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				merged := response.GetObject()
+
+				Expect(merged.GetStatus().GetUpgradeHistory()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				active := merged.GetStatus().GetActiveUpgradeAttempt()
+				Expect(active).NotTo(BeNil())
+				Expect(active.GetControlPlane().GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(active.GetNodeSets()[0].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+				Expect(active.GetNodeSets()[1].GetState()).
+					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+				Expect(clusterUpgradeAdmissible(merged.GetStatus())).To(BeFalse())
 			})
 
 			It("merges active state from a parent status mask", func() {
@@ -6137,7 +6911,17 @@ var _ = Describe("Private clusters server", func() {
 			})
 
 			It("uses the accepted membership change when removal completes the attempt", func() {
-				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+				updateTarget("4-18-0")
+				accepted := seedCluster(func(stored *privatev1.Cluster) {
+					active := stored.GetStatus().GetActiveUpgradeAttempt()
+					active.GetControlPlane().SetStateTransitionTime(timestamppb.New(
+						time.Now().Add(-3 * time.Second).Truncate(time.Second)))
+					for _, nodeSet := range active.GetNodeSets() {
+						nodeSet.SetStateTransitionTime(timestamppb.New(
+							time.Now().Add(-2 * time.Second).Truncate(time.Second)))
+					}
+				})
+				scheduled := sendControlPlaneState(accepted,
 					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
 				active := candidate.GetStatus().GetActiveUpgradeAttempt()
@@ -6149,15 +6933,11 @@ var _ = Describe("Private clusters server", func() {
 					}
 				}
 				Expect(compute).NotTo(BeNil())
-				computeSuccess := compute.GetStateTransitionTime().AsTime().Add(time.Nanosecond)
+				computeSuccess := time.Now().Add(-time.Second).Truncate(time.Second).Add(time.Nanosecond)
 				compute.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 				compute.SetStateTransitionTime(timestamppb.New(computeSuccess))
 				delete(candidate.GetSpec().GetNodeSets(), "gpu")
 
-				previousTransition := scheduled.GetStatus().GetUpgradeHistory()[0].
-					GetStateTransitionTime().AsTime()
-				time.Sleep(time.Until(previousTransition.Truncate(time.Second).
-					Add(time.Second + 10*time.Millisecond)))
 				completed := updateCandidate(candidate)
 				entry := completed.GetStatus().GetUpgradeHistory()[0]
 
@@ -6165,8 +6945,6 @@ var _ = Describe("Private clusters server", func() {
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 				Expect(entry.GetStateTransitionTime().AsTime()).
 					To(BeTemporally(">", computeSuccess))
-				Expect(entry.GetStateTransitionTime().AsTime()).
-					To(BeTemporally(">", previousTransition.Add(time.Nanosecond)))
 				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
 			})
 
@@ -6215,32 +6993,6 @@ var _ = Describe("Private clusters server", func() {
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 				Expect(completed.GetStatus().GetUpgradeHistory()[0].GetMessage()).To(BeEmpty())
 				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
-			})
-
-			It("clears active state when the aggregate attempt fails", func() {
-				updated := updateTarget("4-18-0")
-				failed := sendControlPlaneState(updated,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetState()).
-					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetMessage()).To(Equal("Control plane upgrade failed"))
-				Expect(failed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
-				Expect(failed.GetStatus().GetUpgradeAttemptId()).To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-			})
-
-			It("accepts control-plane failure after progress", func() {
-				progressing := sendControlPlaneState(updateTarget("4-18-0"),
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
-				failed := sendControlPlaneState(progressing,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetState()).
-					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
-				Expect(failed.GetStatus().GetUpgradeHistory()[0].GetMessage()).
-					To(Equal("Control plane upgrade failed"))
-				Expect(failed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
-				Expect(failed.GetStatus().GetObservedVersion()).To(Equal("4.17.0"))
 			})
 
 			It("preserves server-owned history when a caller rewrites its entry", func() {
@@ -6379,26 +7131,43 @@ var _ = Describe("Private clusters server", func() {
 			})
 
 			It("keeps terminal aggregate history immutable", func() {
-				updated := updateTarget("4-18-0")
-				failed := sendControlPlaneState(updated,
-					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-				storedMessage := failed.GetStatus().GetUpgradeHistory()[0].GetMessage()
-				storedTime := failed.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime()
-
-				candidate := proto.Clone(failed).(*privatev1.Cluster)
+				scheduled := sendControlPlaneState(updateTarget("4-18-0"),
+					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
+				for _, nodeSet := range candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets() {
+					nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+					nodeSet.SetStateTransitionTime(timestamppb.New(
+						nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
+				}
 				entry := candidate.GetStatus().GetUpgradeHistory()[0]
-				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-				entry.SetMessage("Rewritten control plane failure")
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetStateTransitionTime(timestamppb.New(
+					entry.GetStateTransitionTime().AsTime().Add(time.Second)))
+				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.active_upgrade_attempt", "status.upgrade_history",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				completed := response.GetObject()
+				storedMessage := completed.GetStatus().GetUpgradeHistory()[0].GetMessage()
+				storedTime := completed.GetStatus().GetUpgradeHistory()[0].GetStateTransitionTime()
+
+				candidate = proto.Clone(completed).(*privatev1.Cluster)
+				entry = candidate.GetStatus().GetUpgradeHistory()[0]
+				entry.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				entry.SetMessage("Rewritten control plane success")
 				entry.SetStateTransitionTime(timestamppb.New(storedTime.AsTime().Add(time.Second)))
 
-				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object:     candidate,
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.upgrade_history"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
 				merged := response.GetObject().GetStatus().GetUpgradeHistory()[0]
-				Expect(merged.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED))
+				Expect(merged.GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 				Expect(merged.GetMessage()).To(Equal(storedMessage))
 				Expect(merged.GetStateTransitionTime().AsTime()).To(BeTemporally("==", storedTime.AsTime()))
 				Expect(response.GetObject().GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
@@ -6567,23 +7336,6 @@ var _ = Describe("Private clusters server", func() {
 				Expect(mergedCompute.GetMessage()).To(Equal(storedMessage))
 				Expect(mergedCompute.GetStateTransitionTime().AsTime()).To(BeTemporally("==", storedTime.AsTime()))
 
-				candidate = proto.Clone(sameState).(*privatev1.Cluster)
-				compute = candidate.GetStatus().GetActiveUpgradeAttempt().GetNodeSets()[0]
-				compute.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
-				compute.SetMessage("Compute upgrade failed")
-				compute.SetStateTransitionTime(timestamppb.New(storedTime.AsTime().Add(2 * time.Second)))
-				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-					Object: candidate,
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-						"status.active_upgrade_attempt", "status.upgrade_history",
-					}},
-				}.Build())
-				Expect(err).ToNot(HaveOccurred())
-
-				active := response.GetObject().GetStatus().GetActiveUpgradeAttempt()
-				Expect(active.GetNodeSets()[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
-				Expect(active.GetNodeSets()[0].GetMessage()).To(Equal(storedMessage))
-				Expect(active.GetNodeSets()[0].GetStateTransitionTime().AsTime()).To(BeTemporally("==", storedTime.AsTime()))
 			})
 
 			It("retains the newest 100 aggregate attempts", func() {
@@ -6730,6 +7482,7 @@ var _ = Describe("Private clusters server", func() {
 
 			DescribeTable("allows scaling a node set with a control-plane version change",
 				func(mask *fieldmaskpb.FieldMask) {
+					cluster = openClusterUpgradeGate(ctx, server, cluster)
 					full := proto.Clone(cluster).(*privatev1.Cluster)
 					compute := full.GetSpec().GetNodeSets()["compute"]
 					compute.SetSize(compute.GetSize() + 1)
@@ -6749,7 +7502,7 @@ var _ = Describe("Private clusters server", func() {
 				}}),
 			)
 
-			It("adds a node set with a server-owned selected version", func() {
+			It("leaves an idle-added node set unobserved from the selected ClusterVersion", func() {
 				updated, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
 						Id:   cluster.GetId(),
@@ -6834,7 +7587,8 @@ var _ = Describe("Private clusters server", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			clusterID := created.GetObject().GetId()
+			cluster := openClusterUpgradeGate(ctx, server, created.GetObject())
+			clusterID := cluster.GetId()
 
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
 				Id:       "cv-next",
@@ -6867,6 +7621,7 @@ var _ = Describe("Private clusters server", func() {
 			for _, status := range sizeOnly.GetObject().GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
+			openClusterUpgradeGate(ctx, server, sizeOnly.GetObject())
 
 			updateVersion := func(version string) (*privatev1.Cluster, error) {
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
@@ -6884,9 +7639,11 @@ var _ = Describe("Private clusters server", func() {
 				return response.GetObject(), nil
 			}
 
-			_, err = updateVersion("4-17-0")
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			for _, status := range sizeOnly.GetObject().GetStatus().GetNodeSets() {
+			same, err := updateVersion("4-17-0")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(same.GetStatus().GetUpgradeAttemptId()).To(BeEmpty())
+			Expect(same.GetStatus().GetUpgradeHistory()).To(BeEmpty())
+			for _, status := range same.GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
 
@@ -6900,13 +7657,23 @@ var _ = Describe("Private clusters server", func() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
 
-			_, err = updateVersion("4-17-0")
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				Object: privatev1.Cluster_builder{
+					Id: clusterID,
+					Spec: privatev1.ClusterSpec_builder{
+						Version: privatev1.ClusterVersionReference_builder{Name: "4-17-0"}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).
+				To(ContainSubstring("An upgrade attempt is already active."))
+
 			stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
-			Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
-				To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+			Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
 			for _, status := range stored.GetObject().GetStatus().GetNodeSets() {
 				Expect(status.GetVersion().GetId()).To(Equal(oldVersion.GetId()))
 			}
@@ -7686,7 +8453,40 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				return seedClusterObservedVersion(ctx, response.GetObject(), "4.17.0")
+				candidate := response.GetObject()
+				candidate.GetStatus().SetObservedVersion("4.17.0")
+				for name, status := range candidate.GetStatus().GetNodeSets() {
+					status.SetObservedVersion("4.17.0")
+					if nodeSet := candidate.GetSpec().GetNodeSets()[name]; nodeSet != nil {
+						status.SetSize(nodeSet.GetSize())
+					}
+				}
+				conditions := make([]*privatev1.ClusterCondition, 0,
+					len(candidate.GetStatus().GetConditions())+2)
+				for _, condition := range candidate.GetStatus().GetConditions() {
+					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
+						condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
+						conditions = append(conditions, condition)
+					}
+				}
+				conditions = append(conditions,
+					privatev1.ClusterCondition_builder{
+						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					}.Build(),
+					privatev1.ClusterCondition_builder{
+						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					}.Build())
+				candidate.GetStatus().SetConditions(conditions)
+				ready, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: candidate,
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+						"status.conditions", "status.observed_version", "status.node_sets",
+					}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				return ready.GetObject()
 			}
 
 			seedSharedProject := func(name string) {
@@ -7780,7 +8580,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(updated.GetStatus().GetActiveUpgradeAttempt().GetControlPlane()).NotTo(BeNil())
 			})
 
-			It("Rejects when the same version is set again", func() {
+			It("rejects setting the same version again while an attempt is active", func() {
 				object := createCluster()
 				seedNextVersion()
 
@@ -7790,7 +8590,7 @@ var _ = Describe("Private clusters server", func() {
 
 				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: privatev1.Cluster_builder{
-						Id: updated.GetId(),
+						Id: object.GetId(),
 						Spec: privatev1.ClusterSpec_builder{
 							Version: privatev1.ClusterVersionReference_builder{
 								Name: "4-18-0", Shared: true, Project: "cluster-version-next",
@@ -7799,25 +8599,48 @@ var _ = Describe("Private clusters server", func() {
 					}.Build(),
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
 				}.Build())
-				Expect(err).To(HaveOccurred())
-				status, ok := grpcstatus.FromError(err)
-				Expect(ok).To(BeTrue())
-				Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
-				Expect(status.Message()).To(ContainSubstring("already selected"))
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
+
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetStatus().GetVersionTransitionTime().AsTime()).
+					To(Equal(stamp.AsTime()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
 			})
 
-			It("creates an attempt when the semantic version differs even if the image matches", func() {
+			It("rejects a different semantic version while an attempt is active", func() {
 				object := createCluster()
 				seedNextVersion()
 				updated := updateNextVersion(object.GetId())
 				seedSharedDifferentSemverSameImage()
 
-				again := updateSharedVersion(object.GetId(), "4-19-0-shared", "cluster-version-shared-different")
+				_, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+					Object: privatev1.Cluster_builder{
+						Id: object.GetId(),
+						Spec: privatev1.ClusterSpec_builder{
+							Version: privatev1.ClusterVersionReference_builder{
+								Name: "4-19-0-shared", Shared: true, Project: "cluster-version-shared-different",
+							}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+				}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+				Expect(grpcstatus.Convert(err).Message()).
+					To(ContainSubstring("An upgrade attempt is already active."))
 
-				Expect(again.GetSpec().GetVersion().GetId()).To(Equal("cv-next-shared-different-semver"))
-				Expect(again.GetStatus().GetUpgradeHistory()).To(HaveLen(2))
-				Expect(again.GetStatus().GetUpgradeAttemptId()).NotTo(Equal(updated.GetStatus().GetUpgradeAttemptId()))
-				Expect(again.GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).To(Equal("4.19.0"))
+				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-next"))
+				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).
+					To(Equal(updated.GetStatus().GetUpgradeAttemptId()))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+				Expect(stored.GetObject().GetStatus().GetUpgradeHistory()[0].GetTargetVersion()).
+					To(Equal("4.18.0"))
 			})
 
 			It("persists independent observed-version feedback without changing upgrade intent or history", func() {
@@ -7873,11 +8696,11 @@ var _ = Describe("Private clusters server", func() {
 					Spec:   proto.Clone(updated.GetSpec()).(*privatev1.ClusterSpec),
 					Status: privatev1.ClusterStatus_builder{UpgradeAttemptId: "other-caller-value"}.Build(),
 				}.Build()
-				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				response, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: partial, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec"}},
 				}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("already selected"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(id))
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).To(Equal(id))

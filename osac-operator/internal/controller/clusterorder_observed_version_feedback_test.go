@@ -65,9 +65,16 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Expect(k8sClient.Get(context.Background(), types.NamespacedName{
 			Name: name, Namespace: orderNamespace,
 		}, hc)).To(Succeed())
-		Expect(unstructured.SetNestedMap(hc.Object, map[string]interface{}{
-			"history": history,
-		}, "status", field)).To(Succeed())
+		status := map[string]interface{}{
+			"history":            history,
+			"observedGeneration": int64(1),
+		}
+		if len(history) > 0 {
+			if entry, ok := history[0].(map[string]interface{}); ok {
+				status["desired"] = map[string]interface{}{"version": entry["version"]}
+			}
+		}
+		Expect(unstructured.SetNestedMap(hc.Object, status, "status", field)).To(Succeed())
 		Expect(k8sClient.Status().Update(context.Background(), hc)).To(Succeed())
 	}
 
@@ -199,12 +206,10 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 	It("updates the selected live versions without an upgrade attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
 		setHostedClusterHistory(hcName, "version", []interface{}{
-			map[string]interface{}{"version": "4.22.2", "state": "Partial"},
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
-			map[string]interface{}{"version": "4.22.0", "state": "Completed"},
 		})
 		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
-			map[string]interface{}{"version": "4.22.9", "state": "Completed"},
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")
 
@@ -229,6 +234,9 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		hc := newHostedCluster(hcName, orderName)
 		Expect(k8sClient.Create(context.Background(), hc)).To(Succeed())
 		setHostedClusterHistory(hcName, "version", []interface{}{
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
+		})
+		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")
@@ -277,6 +285,9 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 	It("refreshes live versions without advancing an active attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
 		setHostedClusterHistory(hcName, "version", []interface{}{
+			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
+		})
+		setHostedClusterHistory(hcName, "controlPlaneVersion", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
 		newPool("workers-pool", orderName, "workers", "4.22.1")

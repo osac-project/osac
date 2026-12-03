@@ -287,6 +287,7 @@ bootstrap container, and /state/skip when the playbook can be skipped.
 */}}
 {{- define "osac-aap.bootstrapIdentityScript" -}}
 set -eu
+FORCE_RUN=false
 if [ -n "${AAP_PROJECT_ARCHIVE_URI:-}" ]; then
   # Log only the host: archive URIs can carry credentials in the userinfo
   # portion, which must not end up in pod logs.
@@ -294,7 +295,7 @@ if [ -n "${AAP_PROJECT_ARCHIVE_URI:-}" ]; then
   archive_host=${archive_host##*@}
   echo "Fingerprinting the project archive at host ${archive_host}"
   archive_file=$(mktemp)
-  if ! curl -fsS --max-time 300 -o "${archive_file}" "${AAP_PROJECT_ARCHIVE_URI:-}"; then
+  if ! curl -fsSL --max-time 300 --max-redirs 5 -o "${archive_file}" "${AAP_PROJECT_ARCHIVE_URI:-}"; then
     echo "ERROR: failed to download the project archive; refusing to record an identity."
     rm -f "${archive_file}"
     exit 1
@@ -312,9 +313,28 @@ else
   echo "Project is a git ref, which cannot be fingerprinted: always running."
   project="git:${AAP_PROJECT_GIT_URI:-default}:${AAP_PROJECT_GIT_BRANCH:-default}:$(date +%s%N)"
 fi
-identity=$(printf '%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" | sha256sum | cut -d' ' -f1)
+# Fold the subscription manifest into the fingerprint: replacing license.zip
+# must invalidate the skip state, because the subscription playbook applies it.
+# If the manifest is unreadable the run cannot be proven unchanged, so it always
+# runs.
+manifest_listing=""
+if [ -d /var/secrets/config-as-code-manifest ]; then
+  manifest_listing=$(cd /var/secrets/config-as-code-manifest && find . -type f -exec sha256sum {} + 2>/dev/null | sort) || manifest_listing=""
+fi
+if [ -z "${manifest_listing}" ]; then
+  echo "The bootstrap manifest Secret is unreadable or empty: the playbook will always run."
+  manifest_fingerprint="unreadable"
+  FORCE_RUN=true
+else
+  manifest_fingerprint=$(printf '%s' "${manifest_listing}" | sha256sum | cut -d' ' -f1)
+fi
+identity=$(printf '%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" | sha256sum | cut -d' ' -f1)
 printf '%s' "${identity}" > /state/identity
 echo "Bootstrap identity ${identity}"
+if [ "${FORCE_RUN}" = "true" ]; then
+  echo "Cannot prove the subscription manifest is unchanged: running."
+  exit 0
+fi
 if [ "${BOOTSTRAP_SKIP_WHEN_UNCHANGED}" != "true" ]; then
   echo "bootstrap.skipWhenUnchanged is off: running."
   exit 0
@@ -332,9 +352,10 @@ echo "Inputs changed since the last successful run ${marker:-none}: running."
 {{- end }}
 
 {{/*
-Bootstrap container entrypoint: honour the skip decision, run the playbook and
-record the fingerprint of what was applied. Recording after the playbook is what
-makes the next identical upgrade skippable.
+Bootstrap container entrypoint: honour the skip decision, clear the recorded
+identity (so a failed run cannot match the stale marker), run the playbook and
+record the fingerprint of what was applied. Recording after the playbook is
+what makes the next identical upgrade skippable.
 */}}
 {{- define "osac-aap.bootstrapRunScript" -}}
 set -eu
@@ -342,6 +363,12 @@ if [ -f /state/skip ]; then
   echo "Bootstrap inputs unchanged: nothing to apply."
   exit 0
 fi
+# Clear the recorded identity before applying: when this run fails, the next
+# upgrade must not match the stale marker and skip over a half-applied state.
+# set -e stops the job if the clear fails, before any change is applied.
+echo "Clearing the recorded bootstrap identity before applying."
+oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
+  --type=merge -p '{"data":{"identity":""}}'
 ansible-playbook osac.config_as_code.subscription osac.config_as_code.configure
 identity=$(cat /state/identity)
 echo "Recording bootstrap identity ${identity}"
@@ -381,6 +408,12 @@ volumeMounts:
   mountPath: /state
 - name: bootstrap-state-marker
   mountPath: /marker
+# The subscription manifest is folded into the fingerprint (see
+# bootstrapIdentityScript), so the init container needs the same read-only view
+# as the bootstrap container.
+- name: config-as-code-manifest-volume
+  mountPath: /var/secrets/config-as-code-manifest
+  readOnly: true
 resources:
   requests:
     cpu: 50m

@@ -337,6 +337,7 @@ aap:
     # The bootstrap job is a post-upgrade hook, so it runs on every upgrade.
     # Skip it when the inputs the last successful run applied are unchanged
     # (archive projects only: a git ref cannot be fingerprinted in the cluster).
+    # Replacing the subscription manifest Secret also invalidates the skip state.
     # Delete the <fullname>-bootstrap-state ConfigMap to force a run.
     skipWhenUnchanged: true
     readinessConsecutiveSuccesses: 3

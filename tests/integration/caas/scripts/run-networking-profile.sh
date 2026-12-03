@@ -76,7 +76,7 @@ prepare_agentless_fixture_env() {
 
 	host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
 	node_path="/osac-agentless-fixture"
-	job_workspace="/runner/artifacts/osac-awx-runs"
+	job_workspace="/osac-agentless-fixture"
 	write_agentless_kind_config "$host_root" "$node_path"
 
 	# AWX syncs the monorepo root; AgentlessNet fixtures live under osac-aap/.
@@ -92,6 +92,12 @@ prepare_agentless_fixture_env() {
 	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
 	agentless_seed_file="$agentless_workspace/seed-switch.json"
 	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
+	# The AWX execution image runs as UID 1000, while rootless Kind exposes the
+	# mounted hostPath as root-owned. Grant this isolated fixture workspace the
+	# access the worker needs to update its SQLite and switch state.
+	chmod 0711 "$host_root"
+	find "$agentless_workspace" -type d -exec chmod 0777 {} +
+	find "$agentless_workspace" -type f -exec chmod 0666 {} +
 
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.
 	local key value file_path

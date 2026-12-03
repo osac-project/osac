@@ -278,13 +278,13 @@ func (selected *Installation) checkExecutionJob(
 	playbook string,
 	groupID int,
 ) error {
-	metadata, err := jobResourceMetadata(job)
+	scope, err := parseJobResourceScope(job)
 	if err != nil {
 		return err
 	}
 
-	if metadata.UID != resource.GetUID() || metadata.Namespace != resource.GetNamespace() ||
-		metadata.Annotations[harness.TenantAnnotation] != resource.GetAnnotations()[harness.TenantAnnotation] {
+	if scope.Metadata.UID != resource.GetUID() || scope.Metadata.Namespace != resource.GetNamespace() ||
+		!tenantMatchesJob(scope, resource.GetAnnotations()[harness.TenantAnnotation]) {
 		return fmt.Errorf("job submitted another resource incarnation or scope")
 	}
 

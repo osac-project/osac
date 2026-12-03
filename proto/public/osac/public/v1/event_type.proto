@@ -18,17 +18,17 @@ package osac.public.v1;
 import "google/protobuf/timestamp.proto";
 import "osac/public/v1/baremetal_instance_type.proto";
 import "osac/public/v1/cluster_template_type.proto";
-import "osac/public/v1/cluster_version_type.proto";
 import "osac/public/v1/cluster_type.proto";
+import "osac/public/v1/cluster_version_type.proto";
 import "osac/public/v1/compute_instance_template_type.proto";
 import "osac/public/v1/compute_instance_type.proto";
 import "osac/public/v1/disk_image_type.proto";
 import "osac/public/v1/instance_type_type.proto";
 import "osac/public/v1/project_type.proto";
-import "osac/public/v1/tenant_type.proto";
 import "osac/public/v1/role_binding_type.proto";
 import "osac/public/v1/role_type.proto";
 import "osac/public/v1/secret_type.proto";
+import "osac/public/v1/tenant_type.proto";
 
 // Represents events delivered by the server.
 message Event {

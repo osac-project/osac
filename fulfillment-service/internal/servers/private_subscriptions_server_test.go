@@ -1,0 +1,401 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package servers
+
+import (
+	"context"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+)
+
+var _ = ginkgo.Describe("Private subscriptions server", func() {
+	var (
+		privateSubscriptions *PrivateSubscriptionsServer
+		privateTenants       *PrivateTenantsServer
+		privateModels        *PrivateModelsServer
+		publicSubscriptions  *SubscriptionsServer
+	)
+
+	ginkgo.BeforeEach(func() {
+		sharedTenancy := auth.NewMockTenancyLogic(ctrl)
+		sharedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
+		sharedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SharedTenant, nil).AnyTimes()
+		sharedTenancy.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
+
+		var err error
+		privateTenants, err = NewPrivateTenantsServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		privateModels, err = NewPrivateModelsServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(sharedTenancy).
+			Build()
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		privateSubscriptions, err = NewPrivateSubscriptionsServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(sharedTenancy).
+			Build()
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		privateModels.SetSubscriptionsServer(privateSubscriptions)
+
+		publicSubscriptions, err = NewSubscriptionsServer().
+			SetLogger(logger).
+			SetDelegate(privateSubscriptions).
+			SetTenantsServer(privateTenants).
+			SetModelsServer(privateModels).
+			Build()
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("persists Subscription intent, signals it, and retains it until Git cleanup", func() {
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
+		gomega.Expect(created.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
+		gomega.Expect(created.GetObject().GetStatus().GetPhase()).To(gomega.Equal("Pending"))
+
+		_, err = privateSubscriptions.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		_, err = privateSubscriptions.Delete(ctx, privatev1.SubscriptionsDeleteRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		stored, err := privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(stored.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeTrue())
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
+	})
+
+	ginkgo.It("creates and lists Subscriptions through the public API backed by PostgreSQL", func() {
+		model, err := privateModels.Create(ctx, privatev1.ModelsCreateRequest_builder{
+			Object: privatev1.Model_builder{
+				Id:       "granite-3b",
+				Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
+				Spec: privatev1.ModelSpec_builder{
+					SourceUri: "hf://granite-3b", ServingProfile: "default",
+					Placement: privatev1.ModelPlacement_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(model.GetObject()).ToNot(gomega.BeNil())
+
+		created, err := publicSubscriptions.Create(ctx, publicv1.SubscriptionsCreateRequest_builder{
+			Object: publicTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(created.GetObject().GetMetadata().GetTenant()).To(gomega.Equal(auth.SharedTenant))
+		gomega.Expect(created.GetAuthPolicy().GetId()).To(gomega.Equal("tenant-a-access-policy"))
+
+		listed, err := publicSubscriptions.List(ctx, publicv1.SubscriptionsListRequest_builder{}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(listed.GetTotal()).To(gomega.Equal(int32(1)))
+		gomega.Expect(listed.GetItems()).To(gomega.HaveLen(1))
+		gomega.Expect(listed.GetItems()[0].GetId()).To(gomega.Equal("tenant-a-access"))
+
+		read, err := publicSubscriptions.Get(ctx, publicv1.SubscriptionsGetRequest_builder{Id: "tenant-a-access"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(read.GetAuthPolicies()).To(gomega.HaveLen(1))
+		gomega.Expect(read.GetModelRegistrations()).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("rejects a Subscription reference to a Model that is being deleted", func() {
+		err := createSubscriptionTestModel(ctx, privateModels)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		_, err = privateModels.Delete(ctx, privatev1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		_, err = publicSubscriptions.Create(ctx, publicv1.SubscriptionsCreateRequest_builder{
+			Object: publicTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+	})
+
+	ginkgo.It("serializes Subscription creation with Model deletion", func() {
+		err := createSubscriptionTestModel(ctx, privateModels)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(suiteTx.End(ctx)).To(gomega.Succeed())
+		suiteTx = nil
+
+		createCtx, createTx := beginSubscriptionTestTransaction()
+		deleteCtx, deleteTx := beginSubscriptionTestTransaction()
+		var deleteDone chan error
+		ginkgo.DeferCleanup(func() {
+			if createTx != nil {
+				_ = createTx.End(createCtx)
+			}
+			if deleteDone != nil {
+				select {
+				case <-deleteDone:
+				case <-time.After(10 * time.Second):
+				}
+			}
+			if deleteTx != nil {
+				_ = deleteTx.End(deleteCtx)
+			}
+		})
+
+		_, err = publicSubscriptions.Create(createCtx, publicv1.SubscriptionsCreateRequest_builder{
+			Object: publicTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		deleteDone = make(chan error, 1)
+		go func() {
+			_, deleteErr := privateModels.Delete(deleteCtx, privatev1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+			deleteDone <- deleteErr
+		}()
+		expectPostgresRowLockWait()
+
+		gomega.Expect(createTx.End(createCtx)).To(gomega.Succeed())
+		createTx = nil
+		select {
+		case err = <-deleteDone:
+			deleteDone = nil
+		case <-time.After(10 * time.Second):
+			ginkgo.Fail("Model deletion did not resume after Subscription creation committed")
+		}
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+		gomega.Expect(deleteTx.End(deleteCtx)).To(gomega.Succeed())
+		deleteTx = nil
+	})
+
+	ginkgo.It("rejects Subscription creation when Model deletion commits first", func() {
+		err := createSubscriptionTestModel(ctx, privateModels)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(suiteTx.End(ctx)).To(gomega.Succeed())
+		suiteTx = nil
+
+		deleteCtx, deleteTx := beginSubscriptionTestTransaction()
+		_, err = privateModels.Delete(deleteCtx, privatev1.ModelsDeleteRequest_builder{Id: "granite-3b"}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		createCtx, createTx := beginSubscriptionTestTransaction()
+		createDone := make(chan error, 1)
+		ginkgo.DeferCleanup(func() {
+			if deleteTx != nil {
+				_ = deleteTx.End(deleteCtx)
+			}
+			if createDone != nil {
+				select {
+				case <-createDone:
+				case <-time.After(10 * time.Second):
+				}
+			}
+			if createTx != nil {
+				_ = createTx.End(createCtx)
+			}
+		})
+		go func() {
+			_, createErr := publicSubscriptions.Create(createCtx, publicv1.SubscriptionsCreateRequest_builder{
+				Object: publicTestSubscription("tenant-a-access"),
+			}.Build())
+			createDone <- createErr
+		}()
+		expectPostgresRowLockWait()
+
+		gomega.Expect(deleteTx.End(deleteCtx)).To(gomega.Succeed())
+		deleteTx = nil
+		select {
+		case err = <-createDone:
+			createDone = nil
+		case <-time.After(10 * time.Second):
+			ginkgo.Fail("Subscription creation did not resume after Model deletion committed")
+		}
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.FailedPrecondition))
+		gomega.Expect(createTx.End(createCtx)).To(gomega.Succeed())
+		createTx = nil
+	})
+
+	ginkgo.It("checks the expected Subscription version while holding the delete lock", func() {
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-a-access"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(suiteTx.End(ctx)).To(gomega.Succeed())
+		suiteTx = nil
+
+		versionCtx, versionTx := beginSubscriptionTestTransaction()
+		ginkgo.DeferCleanup(func() {
+			if versionTx != nil {
+				_ = versionTx.End(versionCtx)
+			}
+		})
+		current, err := privateSubscriptions.Get(versionCtx, privatev1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		updated := proto.Clone(current.GetObject()).(*privatev1.Subscription)
+		updated.SetStatus(&privatev1.SubscriptionStatus{Phase: "Ready"})
+		versionResponse, err := privateSubscriptions.Update(versionCtx, privatev1.SubscriptionsUpdateRequest_builder{
+			Object:     updated,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+			Lock:       true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		staleVersion := versionResponse.GetObject().GetMetadata().GetVersion()
+		gomega.Expect(staleVersion).To(gomega.BeNumerically(">", 0))
+		gomega.Expect(versionTx.End(versionCtx)).To(gomega.Succeed())
+		versionTx = nil
+
+		updateCtx, updateTx := beginSubscriptionTestTransaction()
+		deleteCtx, deleteTx := beginSubscriptionTestTransaction()
+		var deleteDone chan error
+		ginkgo.DeferCleanup(func() {
+			if updateTx != nil {
+				_ = updateTx.End(updateCtx)
+			}
+			if deleteDone != nil {
+				select {
+				case <-deleteDone:
+				case <-time.After(10 * time.Second):
+				}
+			}
+			if deleteTx != nil {
+				_ = deleteTx.End(deleteCtx)
+			}
+		})
+
+		current, err = privateSubscriptions.Get(updateCtx, privatev1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		updated = proto.Clone(current.GetObject()).(*privatev1.Subscription)
+		updated.SetStatus(&privatev1.SubscriptionStatus{Phase: "Reconciling"})
+		_, err = privateSubscriptions.Update(updateCtx, privatev1.SubscriptionsUpdateRequest_builder{
+			Object:     updated,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+			Lock:       true,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		deleteDone = make(chan error, 1)
+		go func() {
+			_, deleteErr := privateSubscriptions.Delete(deleteCtx, privatev1.SubscriptionsDeleteRequest_builder{
+				Id: created.GetObject().GetId(), ResourceVersion: staleVersion,
+			}.Build())
+			deleteDone <- deleteErr
+		}()
+		expectPostgresRowLockWait()
+
+		gomega.Expect(updateTx.End(updateCtx)).To(gomega.Succeed())
+		updateTx = nil
+		select {
+		case err = <-deleteDone:
+			deleteDone = nil
+		case <-time.After(10 * time.Second):
+			ginkgo.Fail("Subscription delete did not resume after the concurrent update committed")
+		}
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.Aborted))
+
+		current, err = privateSubscriptions.Get(deleteCtx, privatev1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(current.GetObject().GetMetadata().HasDeletionTimestamp()).To(gomega.BeFalse())
+		gomega.Expect(deleteTx.End(deleteCtx)).To(gomega.Succeed())
+		deleteTx = nil
+	})
+})
+
+func beginSubscriptionTestTransaction() (context.Context, database.Tx) {
+	tx, err := tm.Begin(ctx)
+	gomega.Expect(err).ToNot(gomega.HaveOccurred())
+	return database.TxIntoContext(ctx, tx), tx
+}
+
+func expectPostgresRowLockWait() {
+	ginkgo.GinkgoHelper()
+	gomega.Eventually(func() (bool, error) {
+		var waiting bool
+		err := testPool.QueryRow(context.Background(), `
+			select exists (
+				select 1
+				from pg_stat_activity
+				where datname = current_database()
+				  and pid <> pg_backend_pid()
+				  and state = 'active'
+				  and wait_event_type = 'Lock'
+				  and cardinality(pg_blocking_pids(pid)) > 0
+			)
+		`).Scan(&waiting)
+		return waiting, err
+	}, 5*time.Second, 10*time.Millisecond).Should(gomega.BeTrue())
+}
+
+func createSubscriptionTestModel(ctx context.Context, server *PrivateModelsServer) error {
+	_, err := server.Create(ctx, privatev1.ModelsCreateRequest_builder{
+		Object: privatev1.Model_builder{
+			Id:       "granite-3b",
+			Metadata: privatev1.Metadata_builder{Name: "granite-3b"}.Build(),
+			Spec: privatev1.ModelSpec_builder{
+				SourceUri: "hf://granite-3b", ServingProfile: "default",
+				Placement: privatev1.ModelPlacement_builder{}.Build(),
+			}.Build(),
+		}.Build(),
+	}.Build())
+	return err
+}
+
+func privateTestSubscription(id string) *privatev1.Subscription {
+	return privatev1.Subscription_builder{
+		Id:       id,
+		Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+		Spec: privatev1.SubscriptionSpec_builder{
+			Organization: privatev1.SubscriptionOrganization_builder{Id: testTenant}.Build(),
+			Owner:        privatev1.SubscriptionOwner_builder{Groups: []string{"developers"}}.Build(),
+			ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
+				Name: "granite-3b", TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
+			}.Build()},
+		}.Build(),
+	}.Build()
+}
+
+func publicTestSubscription(id string) *publicv1.Subscription {
+	return publicv1.Subscription_builder{
+		Id:       id,
+		Metadata: publicv1.Metadata_builder{Name: id}.Build(),
+		Spec: publicv1.SubscriptionSpec_builder{
+			Organization: publicv1.SubscriptionOrganization_builder{Id: testTenant}.Build(),
+			Owner:        publicv1.SubscriptionOwner_builder{Groups: []string{"developers"}}.Build(),
+			ModelRefs: []*publicv1.SubscriptionModelRef{publicv1.SubscriptionModelRef_builder{
+				Name: "granite-3b", TokenRateLimits: []*publicv1.TokenRateLimit{publicv1.TokenRateLimit_builder{Limit: 1000, Window: "1m"}.Build()},
+			}.Build()},
+		}.Build(),
+	}.Build()
+}

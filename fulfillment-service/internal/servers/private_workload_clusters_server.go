@@ -19,6 +19,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -137,6 +139,9 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 	if object.GetMetadata() == nil {
 		object.SetMetadata(privatev1.Metadata_builder{}.Build())
 	}
+	if err := validateManagedClusterLabels(object.GetSpec().GetMaasSpokeConfig()); err != nil {
+		return nil, err
+	}
 	if err := s.resolveSpecReferences(ctx, object); err != nil {
 		return nil, err
 	}
@@ -151,18 +156,62 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 	var response *privatev1.WorkloadClustersUpdateResponse
 	err := s.generic.UpdateWithValidation(ctx, request, &response, func(ctx context.Context, candidate, current *privatev1.WorkloadCluster) error {
 		candidateSpoke, currentSpoke := candidate.GetSpec().GetMaasSpokeConfig(), current.GetSpec().GetMaasSpokeConfig()
-		if !proto.Equal(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
-			!proto.Equal(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
+		if err := validateManagedClusterLabels(candidateSpoke); err != nil {
+			return err
+		}
+		if !sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
+			!sameWorkloadClusterReference(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
 			!slices.Equal(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
 			!proto.Equal(candidate.GetSpec().GetMaasHubConfig(), current.GetSpec().GetMaasHubConfig()) ||
-			!proto.Equal(candidateSpoke.GetMaasHub(), currentSpoke.GetMaasHub()) ||
+			!sameWorkloadClusterReference(candidateSpoke.GetMaasHub(), currentSpoke.GetMaasHub()) ||
 			candidateSpoke.GetManagedClusterName() != currentSpoke.GetManagedClusterName() ||
 			candidateSpoke.GetAutoDiscovered() != currentSpoke.GetAutoDiscovered() {
 			return status.Error(codes.InvalidArgument, "WorkloadCluster source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
 		}
+		candidate.GetSpec().SetSourceHub(current.GetSpec().GetSourceHub())
+		candidate.GetSpec().SetSecret(current.GetSpec().GetSecret())
+		if candidateSpoke != nil {
+			candidateSpoke.SetMaasHub(currentSpoke.GetMaasHub())
+		}
 		return nil
 	})
 	return response, err
+}
+
+func validateManagedClusterLabels(spoke *privatev1.MaasSpokeConfig) error {
+	if spoke == nil {
+		return nil
+	}
+	for key, value := range spoke.GetManagedClusterLabels() {
+		if key == "ai-grid/role" {
+			return status.Error(codes.InvalidArgument, `spec.maas_spoke_config.managed_cluster_labels must not set "ai-grid/role"; use spec.maas_spoke_config.role`)
+		}
+		if key != "location" && !strings.HasPrefix(key, "ai-grid/") {
+			return status.Errorf(codes.InvalidArgument, "ManagedCluster label %q is not managed by MaaS WorkloadClusters; only ai-grid/* and location labels are supported", key)
+		}
+		if problems := validation.IsQualifiedName(key); len(problems) > 0 {
+			return status.Errorf(codes.InvalidArgument, "invalid ManagedCluster label key %q: %s", key, strings.Join(problems, ", "))
+		}
+		if problems := validation.IsValidLabelValue(value); len(problems) > 0 {
+			return status.Errorf(codes.InvalidArgument, "invalid value for ManagedCluster label %q: %s", key, strings.Join(problems, ", "))
+		}
+	}
+	return nil
+}
+
+func sameWorkloadClusterReference(current, candidate interface {
+	proto.Message
+	GetId() string
+	GetName() string
+}) bool {
+	currentValid, candidateValid := current.ProtoReflect().IsValid(), candidate.ProtoReflect().IsValid()
+	if !currentValid || !candidateValid {
+		return currentValid == candidateValid
+	}
+	if current.GetId() != "" && candidate.GetId() != "" {
+		return current.GetId() == candidate.GetId()
+	}
+	return current.GetName() != "" && current.GetName() == candidate.GetName()
 }
 
 func (s *PrivateWorkloadClustersServer) Delete(ctx context.Context, request *privatev1.WorkloadClustersDeleteRequest) (*privatev1.WorkloadClustersDeleteResponse, error) {

@@ -115,8 +115,30 @@ func TestMaaSWorkloadClusterPermissionsAreNamespaceScoped(t *testing.T) {
 			t.Errorf("namespace Role verbs for %s = %v, want %v", resource, got, verbs)
 		}
 	}
-	if !strings.Contains(binding, "kind: RoleBinding") || !strings.Contains(binding, "kind: Role") {
-		t.Fatal("MaaS WorkloadCluster Role must be bound with a namespaced RoleBinding")
+	cleanedBinding := helmTemplateDirectiveRE.ReplaceAllString(binding, "template")
+	var parsedBinding struct {
+		Kind    string `yaml:"kind"`
+		RoleRef struct {
+			APIGroup string `yaml:"apiGroup"`
+			Kind     string `yaml:"kind"`
+			Name     string `yaml:"name"`
+		} `yaml:"roleRef"`
+		Subjects []struct {
+			Kind      string `yaml:"kind"`
+			Name      string `yaml:"name"`
+			Namespace string `yaml:"namespace"`
+		} `yaml:"subjects"`
+	}
+	if err := yaml.Unmarshal([]byte(cleanedBinding), &parsedBinding); err != nil {
+		t.Fatalf("failed to parse MaaS WorkloadCluster RoleBinding: %v", err)
+	}
+	if parsedBinding.Kind != "RoleBinding" || parsedBinding.RoleRef.APIGroup != "rbac.authorization.k8s.io" ||
+		parsedBinding.RoleRef.Kind != "Role" || parsedBinding.RoleRef.Name != "template-maas-workloadcluster" {
+		t.Fatalf("unexpected MaaS WorkloadCluster RoleBinding roleRef: %+v", parsedBinding)
+	}
+	if len(parsedBinding.Subjects) != 1 || parsedBinding.Subjects[0].Kind != "ServiceAccount" ||
+		parsedBinding.Subjects[0].Name != "template" || parsedBinding.Subjects[0].Namespace != "template" {
+		t.Fatalf("unexpected MaaS WorkloadCluster RoleBinding subjects: %+v", parsedBinding.Subjects)
 	}
 }
 

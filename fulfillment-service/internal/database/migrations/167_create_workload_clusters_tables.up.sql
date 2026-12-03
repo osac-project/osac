@@ -55,6 +55,13 @@ create index workload_clusters_by_maas_hub_and_managed_cluster
     (data->'spec'->'maas_spoke_config'->'maas_hub'->>'id'),
     (data->'spec'->'maas_spoke_config'->>'managed_cluster_name')
   );
+create unique index workload_clusters_unique_maas_spoke_per_hub_and_managed_cluster
+  on workload_clusters (
+    (data->'spec'->'maas_spoke_config'->'maas_hub'->>'id'),
+    (coalesce(nullif(data->'spec'->'maas_spoke_config'->>'managed_cluster_name', ''), name))
+  )
+  where deletion_timestamp = 'epoch'
+    and data->'spec'->'cluster_types' ? 'CLUSTER_TYPE_MAAS_SPOKE';
 create unique index workload_clusters_unique_name_per_tenant
   on workload_clusters (name, tenant)
   where deletion_timestamp = 'epoch' and name != '';

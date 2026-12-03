@@ -558,9 +558,16 @@ def _optional_guest_ssh_environment(request: pytest.FixtureRequest) -> tuple[dic
 
 
 def _assert_guest_key_access(
-    cr: dict[str, Any], correct_key: Path, unrelated_key: Path, work_dir: Path, environment: dict[str, str]
+    cr: dict[str, Any],
+    correct_key: Path,
+    unrelated_key: Path,
+    work_dir: Path,
+    environment: dict[str, str],
+    *,
+    k8s_virt_client: K8sClient,
 ) -> None:
-    """Authenticate over the verified API tunnel and distinguish denial from transport failure."""
+    """Check key injection and authenticate over the verified API tunnel."""
+    _assert_vm_key_injected(cr, k8s_virt_client, correct_key.with_suffix(".pub").read_text(encoding="utf-8"))
     reference = cr["status"]["virtualMachineReference"]
     namespace = reference["namespace"]
     guest_name = reference.get("name") or cr["metadata"]["name"]

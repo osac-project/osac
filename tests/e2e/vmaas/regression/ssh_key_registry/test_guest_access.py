@@ -45,7 +45,8 @@ def test_registered_key_authenticates_to_guest(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-12 (partial): guest authentication through a Kubernetes API tunnel."""
+    # TC-11 and TC-12 (partial).
+    """Verify injection and guest authentication."""
     if not os.environ.get("OSAC_VM_KUBECONFIG"):
         pytest.skip("VM injection inspection requires OSAC_VM_KUBECONFIG")
     k8s_virt_client = request.getfixturevalue("k8s_virt_client")
@@ -96,7 +97,9 @@ def test_registered_key_authenticates_to_guest(
         _assert_vm_key_injected(cr, k8s_virt_client, expected_key)
         if environment is None:
             pytest.skip(f"Injection checks passed; guest check skipped: {guest_skip_reason}")
-        _assert_guest_key_access(cr, key_paths[0], key_paths[1], ssh_key_dir, environment)
+        _assert_guest_key_access(
+            cr, key_paths[0], key_paths[1], ssh_key_dir, environment, k8s_virt_client=k8s_virt_client
+        )
         if networking_provisioning_enabled:
             groups = default_network_attachment.get("security_groups", [])
             if not any(

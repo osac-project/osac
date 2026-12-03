@@ -22,6 +22,7 @@ from tests.e2e.vmaas.conftest import DEFAULT_DISK_IMAGE_SOURCE_REF
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _assert_existing_instance_id_rejected,
     _assert_guest_key_access,
+    _assert_key_secret,
     _assert_rejected_instance_cr_absent,
     _assert_tenant_user,
     _cleanup_instances,
@@ -57,7 +58,8 @@ def test_same_key_name_in_different_projects(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-05 (partial): distinguish same-name keys when VMs select across projects."""
+    # TC-05 (partial).
+    """Distinguish same-name keys when VMs select across projects."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
@@ -234,7 +236,12 @@ def test_same_key_name_in_different_projects(
                 wait_for_running(k8s=k8s_hub_client, name=cr_name)
                 cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
                 _assert_guest_key_access(
-                    cr, ssh_key_dir / "id_ed25519_a", ssh_key_dir / "id_ed25519_b", ssh_key_dir, environment
+                    cr,
+                    ssh_key_dir / "id_ed25519_a",
+                    ssh_key_dir / "id_ed25519_b",
+                    ssh_key_dir,
+                    environment,
+                    k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
                 )
             _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vm_owned, vm_uncertain, project=project)
             vm_owned.clear()
@@ -354,7 +361,8 @@ def test_project_key_access_controls(
     vm_template: str,
     ssh_key_dir: Path,
 ) -> None:
-    """TC-07a, TC-08 (partial): verify project-key access before and after revocation."""
+    # TC-07a, TC-08 and NFR-SSH-02.
+    """Verify project-key access, revocation and restoration."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
@@ -576,7 +584,14 @@ def test_project_key_access_controls(
         if original_key != key_path.with_suffix(".pub").read_text(encoding="utf-8"):
             raise AssertionError("Existing VM did not receive the selected registered key")
         if environment is not None:
-            _assert_guest_key_access(original_cr, key_path, unrelated_key, ssh_key_dir, environment)
+            _assert_guest_key_access(
+                original_cr,
+                key_path,
+                unrelated_key,
+                ssh_key_dir,
+                environment,
+                k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+            )
 
         # TC-07a: retain key-project access while removing destination-project access.
         _delete_owned_membership(private_grpc, memberships[destination_project])
@@ -744,9 +759,81 @@ def test_project_key_access_controls(
         if current_cr["spec"].get("sshKey") != original_key:
             raise AssertionError("Existing VM key changed after project access was revoked")
         wait_for_running(k8s=k8s_hub_client, name=control_cr)
+        if environment is not None:
+            _assert_guest_key_access(
+                current_cr,
+                key_path,
+                unrelated_key,
+                ssh_key_dir,
+                environment,
+                k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+            )
+
+        # TC-08: restore the key-project Viewer membership and read the same key.
+        restore_name = unique_name("e2e-ssh-membership")
+        uncertain_membership = (restore_name, visible_project)
+        try:
+            result = private_grpc.call(
+                service=f"{PRIVATE_API}.ProjectMemberships/Create",
+                data={
+                    "object": {
+                        "metadata": {
+                            "name": restore_name,
+                            "tenant": "tenant1",
+                            "project": visible_project,
+                            "labels": {"e2e-owner": owner},
+                        },
+                        "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_VIEWER", "users": [{"name": "tenant1-user"}]},
+                    }
+                },
+            )
+        except subprocess.CalledProcessError as exc:
+            if _definite_create_rejection(f"{exc.stdout or ''} {exc.stderr or ''}"):
+                uncertain_membership = None
+            raise
+        restored_id = result["object"]["id"]
+        memberships[visible_project] = restored_id
+        uncertain_membership = None
+        poll_until(
+            fn=lambda: (
+                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": restored_id})["object"]
+                .get("status", {})
+                .get("state", "")
+            ),
+            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
+            retries=60,
+            delay=2,
+            description="restored key-project membership",
+            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
+            resource_id=restored_id,
+        )
+
+        def access_restored() -> bool:
+            jwt_cli_user.relogin()
+            try:
+                found = _project_secrets(jwt_cli_user, visible_project, key_name)
+            except subprocess.CalledProcessError as exc:
+                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                if _rpc_status(detail) in {"permissiondenied", "notfound"}:
+                    return False
+                raise
+            if not found:
+                return False
+            if len(found) != 1 or found[0].get("id") != visible["id"] or found[0].get("data") != visible.get("data"):
+                raise AssertionError("Restored project access returned the wrong key")
+            return True
+
+        poll_until(
+            fn=access_restored,
+            until=bool,
+            retries=30,
+            delay=2,
+            description=f"Project access restoration for {visible_project}",
+            resource_kind=WaitResourceKind.PROJECT,
+            resource_id=visible_project,
+        )
         if environment is None:
             pytest.skip(f"API and CR checks passed; guest check skipped: {guest_skip_reason}")
-        _assert_guest_key_access(current_cr, key_path, unrelated_key, ssh_key_dir, environment)
     finally:
         _cleanup_instances(
             jwt_cli_admin, jwt_grpc_tenant1_admin, k8s_hub_client, vm_owned, vm_uncertain, project=destination_project
@@ -854,7 +941,8 @@ def test_cross_tenant_keys_are_not_disclosed(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-07b (partial): hidden tenant keys are indistinguishable from missing keys."""
+    # TC-07b and NFR-SSH-02.
+    """Hidden tenant keys are indistinguishable from missing keys."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
@@ -980,7 +1068,14 @@ def test_cross_tenant_keys_are_not_disclosed(
         wait_for_provision(k8s=k8s_hub_client, name=cr_name)
         wait_for_running(k8s=k8s_hub_client, name=cr_name)
         cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
-        _assert_guest_key_access(cr, own_path, other_path, ssh_key_dir, environment)
+        _assert_guest_key_access(
+            cr,
+            own_path,
+            other_path,
+            ssh_key_dir,
+            environment,
+            k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+        )
     finally:
         _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vm_owned, vm_uncertain)
         cleanup_errors: list[Exception] = []
@@ -996,9 +1091,10 @@ def test_cross_tenant_keys_are_not_disclosed(
             raise ExceptionGroup("Could not clean up all tenant test Secrets", cleanup_errors)
 
 
-@pytest.mark.parametrize("key_scope", ["default", "project"], ids=["TC-03", "TC-04"])
+@pytest.mark.parametrize("key_scope", ["default", "project"])
 def test_named_project_vm_selects_registered_key(
     cli: OsacCLI,
+    jwt_cli_admin: OsacCLI,
     jwt_cli_user: OsacCLI,
     jwt_grpc_tenant1: GRPCClient,
     jwt_grpc_tenant1_admin: GRPCClient,
@@ -1009,7 +1105,8 @@ def test_named_project_vm_selects_registered_key(
     ssh_key_dir: Path,
     key_scope: str,
 ) -> None:
-    """TC-03, TC-04: named-project VM selects and authenticates with the registered key."""
+    # TC-03 uses the default-project key; TC-04 uses the named-project key.
+    """A named-project VM selects and authenticates with the registered key."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
@@ -1023,7 +1120,7 @@ def test_named_project_vm_selects_registered_key(
     key_name = unique_name("e2e-ssh-project-key")
     vm_name = unique_name("e2e-ssh-project-vm")
     image_name = unique_name("e2e-ssh-project-image")
-    if _project_ids_named(jwt_grpc_tenant1_admin, project) or _secrets(jwt_cli_user, key_name):
+    if _project_ids_named(jwt_grpc_tenant1_admin, project) or _secrets(jwt_cli_admin, key_name):
         raise AssertionError("Test resource name already exists")
     project_id: str | None = None
     uncertain_project = False
@@ -1092,13 +1189,22 @@ def test_named_project_vm_selects_registered_key(
         jwt_grpc_tenant1 = GRPCClient(address=jwt_grpc_tenant1.address, token_factory=jwt_grpc_tenant1._token_factory)
         if key_scope == "default":
             key_id = _create_owned_secret(
-                jwt_cli_user,
+                jwt_cli_admin,
                 default_keys,
                 key_uncertain,
                 name=key_name,
                 secret_type="ssh-public-key",
                 field="public_key",
                 path=key_path.with_suffix(".pub"),
+            )
+            secrets = _secrets(jwt_cli_user, key_name)
+            if len(secrets) != 1:
+                raise AssertionError("Regular user could not read the admin-created default-project key")
+            _assert_key_secret(
+                secrets[0],
+                name=key_name,
+                secret_id=key_id,
+                public_key=key_path.with_suffix(".pub").read_text(encoding="utf-8"),
             )
             selector = key_name
         else:
@@ -1161,7 +1267,14 @@ def test_named_project_vm_selects_registered_key(
             raise AssertionError("Named-project VM received the wrong SSH public key")
         if environment is None:
             pytest.skip(f"API and CR checks passed; guest check skipped: {guest_skip_reason}")
-        _assert_guest_key_access(cr, key_path, unrelated_key, ssh_key_dir, environment)
+        _assert_guest_key_access(
+            cr,
+            key_path,
+            unrelated_key,
+            ssh_key_dir,
+            environment,
+            k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+        )
     except subprocess.CalledProcessError as exc:
         detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
         if uncertain_resource and _definite_create_rejection(detail):
@@ -1171,7 +1284,7 @@ def test_named_project_vm_selects_registered_key(
         _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vm_owned, vm_uncertain, project=project)
         errors: list[Exception] = []
         try:
-            _cleanup_secrets(jwt_cli_user, default_keys, key_uncertain if key_scope == "default" else set())
+            _cleanup_secrets(jwt_cli_admin, default_keys, key_uncertain if key_scope == "default" else set())
         except Exception as exc:
             errors.append(exc)
         for secret_id in project_keys:

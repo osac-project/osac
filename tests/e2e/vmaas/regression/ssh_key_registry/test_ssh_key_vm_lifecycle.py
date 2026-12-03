@@ -12,7 +12,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
@@ -65,7 +64,8 @@ def test_unusable_ssh_key_references_are_rejected(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-09b: missing, deleted and wrong-type keys cannot create a VM."""
+    # TC-09b.
+    """Missing, deleted and wrong-type keys cannot create a VM."""
     key_path = ssh_key_dir / "id_ed25519"
     run("ssh-keygen", "-t", "ed25519", "-f", str(key_path), "-N", "", "-C", "osac-e2e")
     public_path = key_path.with_suffix(".pub")
@@ -215,7 +215,11 @@ def test_ssh_key_reference_cannot_be_changed(
     ssh_key_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """TC-10: structured selection and immutable SSH-key references."""
+    # TC-10.
+    """Check selector grammar, immutable references and in-use deletion policy."""
+    guard_setting = os.environ.get("OSAC_E2E_SSH_KEY_EXPECT_IN_USE_GUARD", "false").strip().lower()
+    if guard_setting not in {"true", "false"}:
+        raise ValueError("OSAC_E2E_SSH_KEY_EXPECT_IN_USE_GUARD must be true or false")
     key_path = ssh_key_dir / "id_ed25519"
     run("ssh-keygen", "-t", "ed25519", "-f", str(key_path), "-N", "", "-C", "osac-e2e")
     public_path = key_path.with_suffix(".pub")
@@ -361,6 +365,8 @@ def test_ssh_key_reference_cannot_be_changed(
             _wait_for_secret_absent(cli, names[0])
             secret_owned.pop(original["id"])
             LOG.info("In-use Secret deletion was allowed")
+            if guard_setting == "true":
+                raise AssertionError("In-use SSH-key Secret deletion succeeded but a guard was required")
         assert grpc.get_compute_instance(ci_id=instance_id)["object"]["spec"]["sshKey"] == ref
     finally:
         _cleanup_instances(cli, grpc, k8s_hub_client, owned, uncertain)
@@ -378,7 +384,8 @@ def test_shared_ssh_key_reference_is_rejected(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-07c (partial): reject shared key references with an accepted tenant-key control."""
+    # TC-07c (partial).
+    """Reject shared key references with an accepted tenant-key control."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
@@ -531,7 +538,14 @@ def test_shared_ssh_key_reference_is_rejected(
         wait_for_provision(k8s=k8s_hub_client, name=cr_name)
         wait_for_running(k8s=k8s_hub_client, name=cr_name)
         cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
-        _assert_guest_key_access(cr, key_path, unrelated_key, ssh_key_dir, environment)
+        _assert_guest_key_access(
+            cr,
+            key_path,
+            unrelated_key,
+            ssh_key_dir,
+            environment,
+            k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+        )
     finally:
         _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vms, vm_uncertain)
         errors: list[Exception] = []
@@ -569,7 +583,8 @@ def test_linux_vm_without_registered_key(
     vm_template: str,
     default_network_attachment: dict[str, object],
 ) -> None:
-    """TC-11 (partial): keyless Linux VM has no registered-key injection resources."""
+    # TC-11 (partial).
+    """A keyless Linux VM has no registered-key injection resources."""
     if not os.environ.get("OSAC_VM_KUBECONFIG"):
         pytest.skip("VM-cluster inspection requires OSAC_VM_KUBECONFIG")
     k8s_virt_client = request.getfixturevalue("k8s_virt_client")
@@ -625,7 +640,8 @@ def test_windows_image_rejects_ssh_key(
     default_network_attachment: dict[str, object],
     ssh_key_dir: Path,
 ) -> None:
-    """TC-11 (partial): a Windows catalog image rejects registered SSH keys."""
+    # TC-11 (partial).
+    """A Windows catalog image rejects registered SSH keys."""
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
     key_path = ssh_key_dir / "id_ed25519"
@@ -818,7 +834,8 @@ def test_key_update_observation(
     ssh_key_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """TC-13 (partial): record updates and verify old/new VM CR key projections."""
+    # TC-13 (policy pending).
+    """Record updates and verify old/new VM key injection."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     paths = [ssh_key_dir / f"key{index}" for index in range(3)]
     for path in paths:
@@ -918,7 +935,12 @@ def test_key_update_observation(
             first_cr = k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)
             first_index = keys.index(first_key)
             _assert_guest_key_access(
-                first_cr, paths[first_index], paths[(first_index + 1) % 3], ssh_key_dir, environment
+                first_cr,
+                paths[first_index],
+                paths[(first_index + 1) % 3],
+                ssh_key_dir,
+                environment,
+                k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
             )
         second_key = update(first_key, 2)
         current_cr = k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)
@@ -948,8 +970,22 @@ def test_key_update_observation(
         first_index, second_index = keys.index(first_key), keys.index(second_key)
         first_other = second_index if first_index != second_index else (first_index + 1) % 3
         second_other = first_index if first_index != second_index else (second_index + 1) % 3
-        _assert_guest_key_access(first_cr, paths[first_index], paths[first_other], ssh_key_dir, environment)
-        _assert_guest_key_access(second_cr, paths[second_index], paths[second_other], ssh_key_dir, environment)
+        _assert_guest_key_access(
+            first_cr,
+            paths[first_index],
+            paths[first_other],
+            ssh_key_dir,
+            environment,
+            k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+        )
+        _assert_guest_key_access(
+            second_cr,
+            paths[second_index],
+            paths[second_other],
+            ssh_key_dir,
+            environment,
+            k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+        )
     finally:
         _cleanup_instances(cli, grpc, k8s_hub_client, vm_owned, vm_uncertain)
         _cleanup_secrets(cli, key_owned, key_uncertain)
@@ -967,16 +1003,20 @@ def test_catalog_ssh_key_policy_observation(
     vm_template: str,
     ssh_key_dir: Path,
 ) -> None:
-    """TC-06 (partial): observe default, override, locked and absent key policies."""
+    # TC-06.
+    """Exercise default, override, locked and absent key policies through API and CLI."""
     environment, guest_skip_reason = _optional_guest_ssh_environment(request)
     _assert_tenant_user(jwt_cli_user)
     _require_tenant1_fixture_profile(cli)
+    if not cli.default_instance_type or not cli.default_storage_tier:
+        raise AssertionError("Catalog test requires an instance type and storage tier")
     paths = [ssh_key_dir / "default", ssh_key_dir / "override"]
     for path in paths:
         run("ssh-keygen", "-t", "ed25519", "-f", str(path), "-N", "", "-C", "osac-e2e")
     key_names = [unique_name("e2e-ssh-cat-default"), unique_name("e2e-ssh-cat-override")]
     catalog_names = [unique_name(f"e2e-ssh-cat-{kind}") for kind in ("editable", "locked", "none")]
     vm_names = [unique_name("e2e-ssh-cat-vm") for _ in range(4)]
+    cli_vm_names = [unique_name("e2e-ssh-cat-cli") for _ in range(4)]
     project = unique_name("e2e-ssh-cat-project")
     owner = unique_name("e2e-ssh-cat-owner")
     image_name = unique_name("e2e-ssh-cat-image")
@@ -1122,6 +1162,36 @@ def test_catalog_ssh_key_policy_observation(
             (catalog_ids[1], key_names[1], None, True),
             (catalog_ids[2], None, None, False),
         )
+
+        def verify_catalog_vm(instance_id: str, expected_id: str | None) -> None:
+            instance = jwt_grpc_tenant1.get_compute_instance(ci_id=instance_id)["object"]
+            reference = instance.get("spec", {}).get("sshKey") or {}
+            if expected_id is None:
+                if reference:
+                    raise AssertionError("Keyless catalog unexpectedly selected a key")
+            elif reference.get("id") != expected_id or reference.get("project") != project:
+                raise AssertionError("Catalog selected an unexpected key")
+            cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
+            cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
+            expected_key = (
+                paths[key_ids.index(expected_id)].with_suffix(".pub").read_text(encoding="utf-8") if expected_id else ""
+            )
+            if (cr.get("spec", {}).get("sshKey") or "") != expected_key:
+                raise AssertionError("Catalog key was not projected correctly to the VM CR")
+            if environment is not None and expected_id is not None:
+                wait_for_provision(k8s=k8s_hub_client, name=cr_name)
+                wait_for_running(k8s=k8s_hub_client, name=cr_name)
+                cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
+                key_index = key_ids.index(expected_id)
+                _assert_guest_key_access(
+                    cr,
+                    paths[key_index],
+                    paths[1 - key_index],
+                    ssh_key_dir,
+                    environment,
+                    k8s_virt_client=request.getfixturevalue("k8s_virt_client"),
+                )
+
         for vm_name, (catalog_id, selector, expected_id, rejected) in zip(vm_names, cases, strict=True):
             requested_id = str(uuid4())
             spec = {
@@ -1180,26 +1250,61 @@ def test_catalog_ssh_key_policy_observation(
                 raise AssertionError("Catalog VM did not retain its supplied test ID")
             if rejected:
                 raise AssertionError("Locked catalog accepted a key override")
-            instance = jwt_grpc_tenant1.get_compute_instance(ci_id=instance_id)["object"]
-            reference = instance.get("spec", {}).get("sshKey") or {}
-            if expected_id is None:
-                if reference:
-                    raise AssertionError("Keyless catalog unexpectedly selected a key")
-            elif reference.get("id") != expected_id or reference.get("project") != project:
-                raise AssertionError("Catalog selected an unexpected key")
-            cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
-            cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
-            expected_key = (
-                paths[key_ids.index(expected_id)].with_suffix(".pub").read_text(encoding="utf-8") if expected_id else ""
-            )
-            if (cr.get("spec", {}).get("sshKey") or "") != expected_key:
-                raise AssertionError("Catalog key was not projected correctly to the VM CR")
-            if environment is not None and expected_id is not None:
-                wait_for_provision(k8s=k8s_hub_client, name=cr_name)
-                wait_for_running(k8s=k8s_hub_client, name=cr_name)
-                cr = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
-                key_index = key_ids.index(expected_id)
-                _assert_guest_key_access(cr, paths[key_index], paths[1 - key_index], ssh_key_dir, environment)
+            verify_catalog_vm(instance_id, expected_id)
+            _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vm_owned, vm_uncertain, project=project)
+            vm_owned.clear()
+
+        for vm_name, (catalog_id, selector, expected_id, rejected) in zip(cli_vm_names, cases, strict=True):
+            if _instances_named(jwt_cli_user, vm_name, project=project):
+                raise AssertionError("CLI test VM name already exists")
+            args = [
+                "--project",
+                project,
+                "create",
+                "computeinstance",
+                "--name",
+                vm_name,
+                "--catalog-item",
+                catalog_id,
+                "--instance-type",
+                cli.default_instance_type,
+                "--disk-image",
+                image_name,
+                "--boot-disk-size",
+                "20",
+                "--boot-disk-storage-tier",
+                cli.default_storage_tier,
+                "--run-strategy",
+                "Always",
+            ]
+            if selector:
+                args.extend(["--ssh-key", f"name={selector},project={project}"])
+            vm_uncertain.add(vm_name)
+            try:
+                output = jwt_cli_user._run(*args)
+            except subprocess.CalledProcessError as exc:
+                detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+                if (
+                    not rejected
+                    or _rpc_status(detail) != "invalidargument"
+                    or "ssh_key: field is not editable" not in detail
+                ):
+                    raise AssertionError("CLI catalog request failed for an unexpected reason") from exc
+                if _instances_named(jwt_cli_user, vm_name, project=project):
+                    raise AssertionError("Rejected CLI catalog override persisted a VM") from exc
+                vm_uncertain.remove(vm_name)
+                current = jwt_grpc_tenant1_admin.get_compute_instance_catalog_item(catalog_item_id=catalog_ids[1])[
+                    "object"
+                ]
+                if current["fields"]["sshKey"]["locked"] != locked_ref:
+                    raise AssertionError("Rejected CLI override changed the locked catalog key") from exc
+                continue
+            instance_id = jwt_cli_user._parse_uuid(output)
+            vm_owned[vm_name] = instance_id
+            vm_uncertain.remove(vm_name)
+            if rejected:
+                raise AssertionError("CLI accepted a locked catalog key override")
+            verify_catalog_vm(instance_id, expected_id)
             _cleanup_instances(jwt_cli_user, jwt_grpc_tenant1, k8s_hub_client, vm_owned, vm_uncertain, project=project)
             vm_owned.clear()
         if environment is None:
@@ -1310,6 +1415,35 @@ def test_catalog_ssh_key_policy_observation(
             )
 
 
+def _scan_aap_job_outputs(
+    *, controller_url: str, token: str, job_ids: list[str], needles: dict[str, list[bytes]]
+) -> None:
+    """Scan only the AAP provision jobs recorded on this test's ComputeInstance."""
+    __tracebackhide__ = True
+    if not job_ids or any(re.fullmatch(r"[1-9][0-9]*", job_id) is None for job_id in job_ids):
+        raise RuntimeError("The test VM has missing or invalid AAP provision job IDs")
+    for job_id in dict.fromkeys(job_ids):
+        poll_until(
+            fn=lambda job_id=job_id: _controller_request(
+                controller_url=controller_url, token=token, path=f"jobs/{job_id}/"
+            ).get("status", ""),
+            until=lambda state: state in {"successful", "failed", "error", "canceled"},
+            retries=60,
+            delay=5,
+            description="AAP job completion before hygiene scan",
+            resource_kind=WaitResourceKind.AAP_JOB,
+            resource_id=job_id,
+        )
+        content = _controller_request(
+            controller_url=controller_url, token=token, path=f"jobs/{job_id}/stdout/?format=json"
+        ).get("content")
+        if not isinstance(content, str) or not content:
+            raise RuntimeError("Required AAP provision output was empty or invalid")
+        found = _hygiene_scan(content.encode(), needles)
+        if found:
+            raise AssertionError(f"Sensitive test material appeared in AAP job output: {', '.join(sorted(found))}")
+
+
 def test_deployed_logs_hide_ssh_key_material(
     cli: OsacCLI,
     jwt_cli_user: OsacCLI,
@@ -1321,7 +1455,8 @@ def test_deployed_logs_hide_ssh_key_material(
     ssh_key_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """NFR-SSH-01: scan CLI, service and provision-job output for test key material."""
+    # NFR-SSH-01.
+    """Scan CLI, service and provision-job output for test key material."""
     if not os.environ.get("OSAC_VM_KUBECONFIG"):
         pytest.skip("VM-cluster inspection requires OSAC_VM_KUBECONFIG")
     k8s_virt_client = request.getfixturevalue("k8s_virt_client")
@@ -1531,48 +1666,7 @@ def test_deployed_logs_hide_ssh_key_material(
             encoded_token = k8s_hub_client.get_json(resource="secret", name="osac-aap-api-token")["data"]["token"]
             token = base64.b64decode(encoded_token, validate=True).decode()
             with _controller_api_proxy(k8s_hub_client) as controller_url:
-                found_jobs: set[str] = set()
-                for page in range(1, 101):
-                    query = urlencode({"created__gt": started, "page_size": 200, "order_by": "id", "page": page})
-                    result = _controller_request(controller_url=controller_url, token=token, path=f"jobs/?{query}")
-                    jobs = result.get("results")
-                    if not isinstance(jobs, list):
-                        raise RuntimeError("AAP job list had an unexpected shape")
-                    previous_count = len(found_jobs)
-                    for job in jobs:
-                        job_id = str(int(job["id"]))
-                        if job_id in found_jobs:
-                            continue
-                        found_jobs.add(job_id)
-                        poll_until(
-                            fn=lambda job_id=job_id: _controller_request(
-                                controller_url=controller_url, token=token, path=f"jobs/{job_id}/"
-                            ).get("status", ""),
-                            until=lambda state: state in {"successful", "failed", "error", "canceled"},
-                            retries=60,
-                            delay=5,
-                            description="AAP job completion before hygiene scan",
-                            resource_kind=WaitResourceKind.AAP_JOB,
-                            resource_id=job_id,
-                        )
-                        content = _controller_request(
-                            controller_url=controller_url, token=token, path=f"jobs/{job_id}/stdout/?format=json"
-                        ).get("content")
-                        if not isinstance(content, str) or (job_id in job_ids and not content):
-                            raise RuntimeError("Required AAP provision output was empty or invalid")
-                        found = _hygiene_scan(content.encode(), needles)
-                        if found:
-                            raise AssertionError(
-                                f"Sensitive test material appeared in AAP job output: {', '.join(sorted(found))}"
-                            )
-                    if not result.get("next"):
-                        break
-                    if len(found_jobs) == previous_count:
-                        raise RuntimeError("AAP job pagination made no progress")
-                else:
-                    raise RuntimeError("AAP job scan exceeded the pagination limit")
-                if not set(job_ids).issubset(found_jobs):
-                    raise RuntimeError("The test VM's AAP provision job was missing from the log scan")
+                _scan_aap_job_outputs(controller_url=controller_url, token=token, job_ids=job_ids, needles=needles)
         except AssertionError:
             raise
         except Exception:

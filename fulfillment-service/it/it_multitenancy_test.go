@@ -154,8 +154,6 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 						err = nil
 					}
 					Expect(err).ToNot(HaveOccurred())
-					// Cluster creates use the tenant's default networking.
-					ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 				}
 				networkClassID := createCatalogItemNetworkClassFixture(ctx)
 				tenantNetworks = make(map[string]catalogItemNetworkFixture)
@@ -207,7 +205,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					Expect(err).ToNot(HaveOccurred())
 					clusterObject := createResponse.GetObject()
 
-					// Wait for the archive, so the default networking cleanup
+					// Wait for the archive, so explicit network fixture cleanup
 					// doesn't race a cluster that still references it.
 					deferClusterDeletion(clusterObject.GetId(), tool.InternalView().AdminConn())
 
@@ -404,8 +402,6 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 						err = nil
 					}
 					Expect(err).ToNot(HaveOccurred())
-					// Cluster creates use the tenant's default networking.
-					ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 				}
 				networkClassID := createCatalogItemNetworkClassFixture(ctx)
 				tenantNetworks = make(map[string]catalogItemNetworkFixture, len(uniqueTenants))
@@ -491,7 +487,7 @@ var _ = Describe("Multitenancy basic tenant isolation", Ordered, Label("multiten
 					Expect(err).ToNot(HaveOccurred())
 					clusterObject := createResponse.GetObject()
 
-					// Wait for the archive, so the default networking cleanup
+					// Wait for the archive, so explicit network fixture cleanup
 					// doesn't race a cluster that still references it.
 					deferClusterDeletion(clusterObject.GetId(), tool.InternalView().AdminConn())
 

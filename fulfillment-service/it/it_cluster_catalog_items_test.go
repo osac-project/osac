@@ -1068,25 +1068,33 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						conditions = append(conditions, condition)
 					}
 				}
+				now := timestamppb.New(time.Now().Add(time.Second))
 				conditions = append(conditions,
 					privatev1.ClusterCondition_builder{
-						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
-						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
+						Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						LastTransitionTime: now,
 					}.Build(),
 					privatev1.ClusterCondition_builder{
-						Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
-						Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
+						Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+						LastTransitionTime: now,
 					}.Build())
 				object.GetStatus().SetConditions(conditions)
 				observedVersion := object.GetStatus().GetObservedVersion()
 				Expect(observedVersion).NotTo(BeEmpty())
-				for name, status := range object.GetStatus().GetNodeSets() {
-					status.SetObservedVersion(observedVersion)
-					if nodeSet := object.GetSpec().GetNodeSets()[name]; nodeSet != nil {
-						status.SetSize(nodeSet.GetSize())
+				nodeSetStatuses := make(map[string]*privatev1.ClusterNodeSetStatus, len(object.GetSpec().GetNodeSets()))
+				for name, nodeSet := range object.GetSpec().GetNodeSets() {
+					status := &privatev1.ClusterNodeSetStatus{}
+					if existing := object.GetStatus().GetNodeSets()[name]; existing != nil {
+						status.SetVersion(existing.GetVersion())
 					}
+					status.SetObservedVersion(observedVersion)
+					status.SetSize(nodeSet.GetSize())
+					nodeSetStatuses[name] = status
 				}
-				_, e = privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
+				object.GetStatus().SetNodeSets(nodeSetStatuses)
+				response, e := privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 					Object: object,
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 						"status.state", "status.state_transition_time", "status.conditions",
@@ -1094,6 +1102,25 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					}},
 				}.Build())
 				Expect(e).NotTo(HaveOccurred())
+				updated := response.GetObject()
+				Expect(updated.GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING))
+				Expect(updated.GetStatus().GetObservedVersion()).To(Equal(observedVersion))
+				Expect(updated.GetStatus().GetNodeSets()).To(HaveLen(len(object.GetSpec().GetNodeSets())))
+				for name, nodeSet := range object.GetSpec().GetNodeSets() {
+					status := updated.GetStatus().GetNodeSets()[name]
+					Expect(status).NotTo(BeNil())
+					Expect(status.GetObservedVersion()).To(Equal(observedVersion))
+					Expect(status.GetSize()).To(Equal(nodeSet.GetSize()))
+				}
+				var gate *privatev1.ClusterCondition
+				for _, condition := range updated.GetStatus().GetConditions() {
+					if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+						gate = condition
+					}
+				}
+				Expect(gate).NotTo(BeNil())
+				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				Expect(gate.GetReason()).To(Equal("Admissible"))
 			}
 
 			current, e := privateClient.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())

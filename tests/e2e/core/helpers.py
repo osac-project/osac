@@ -2144,5 +2144,7 @@ def registered_ssh_key_secret(cli: OsacCLI, public_key: str, name: str) -> Itera
     finally:
         try:
             cli.delete_secret(name=name)
-        except Exception as e:
-            print(f"WARNING: Failed to delete SSH-key Secret {name}: {e}")
+        except Exception:
+            # Do not log the Secret name or the exception: both quote the Secret
+            # and its key material, and CodeQL flags them as leaked secrets.
+            print("WARNING: Failed to delete an SSH-key Secret")

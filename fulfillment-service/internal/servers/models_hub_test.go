@@ -2,133 +2,161 @@ package servers
 
 import (
 	"context"
-	"log/slog"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-type modelsListWithoutHubServer struct {
-	privatev1.UnimplementedModelsServer
+type workloadClustersListTestServer struct {
+	privatev1.UnimplementedWorkloadClustersServer
+	hub     *privatev1.WorkloadCluster
+	spokes  []*privatev1.WorkloadCluster
+	filters []string
 }
 
-func (modelsListWithoutHubServer) List(context.Context, *privatev1.ModelsListRequest) (*privatev1.ModelsListResponse, error) {
-	model := privatev1.Model_builder{
-		Id:       "granite-3b",
-		Metadata: privatev1.Metadata_builder{Name: "granite-3b", Tenant: "shared"}.Build(),
-		Spec: privatev1.ModelSpec_builder{
-			SourceUri: "hf://granite-3b", ServingProfile: "default",
-			Placement: privatev1.ModelPlacement_builder{}.Build(),
+type pagedWorkloadClustersLister struct {
+	clusters []*privatev1.WorkloadCluster
+	offsets  []int32
+}
+
+func (l *pagedWorkloadClustersLister) List(_ context.Context, request *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	offset, limit := request.GetOffset(), request.GetLimit()
+	l.offsets = append(l.offsets, offset)
+	end := offset + limit
+	if end > int32(len(l.clusters)) {
+		end = int32(len(l.clusters))
+	}
+	return privatev1.WorkloadClustersListResponse_builder{
+		Total: int32(len(l.clusters)), Items: l.clusters[offset:end],
+	}.Build(), nil
+}
+
+func (s *workloadClustersListTestServer) List(_ context.Context, request *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	filter := request.GetFilter()
+	s.filters = append(s.filters, filter)
+	items := s.spokes
+	if strings.Contains(filter, "this.spec.cluster_types") {
+		items = []*privatev1.WorkloadCluster{s.hub}
+	}
+	return privatev1.WorkloadClustersListResponse_builder{Total: int32(len(items)), Items: items}.Build(), nil
+}
+
+func TestListEligibleModelClustersUsesFulfillmentWorkloadClusters(t *testing.T) {
+	hub := privatev1.WorkloadCluster_builder{
+		Id:       "maas-hub-registration",
+		Metadata: privatev1.Metadata_builder{Name: "maas-hub-registration"}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			SourceHub:    privatev1.HubLocalReference_builder{Id: "osac-hub"}.Build(),
+			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
 		}.Build(),
-		Status: privatev1.ModelStatus_builder{Phase: privatev1.ModelPhase_MODEL_PHASE_PENDING, Reason: "StatusUnavailable"}.Build(),
 	}.Build()
-	return privatev1.ModelsListResponse_builder{Size: 1, Total: 1, Items: []*privatev1.Model{model}}.Build(), nil
+	server := &workloadClustersListTestServer{
+		hub: hub,
+		spokes: []*privatev1.WorkloadCluster{
+			placementWorkloadCluster("inference", "inference", true, "True", "False", "True", "west", ""),
+			placementWorkloadCluster("combined", "combined", true, "True", "False", "True", "", "east"),
+			placementWorkloadCluster("ingress", "ingress", true, "True", "False", "True", "", ""),
+			placementWorkloadCluster("not-ready", "inference", true, "True", "False", "Unknown", "", ""),
+		},
+	}
+
+	clusters, err := listEligibleModelClusters(context.Background(), server, "osac-hub")
+	if err != nil {
+		t.Fatalf("list eligible Model placements: %v", err)
+	}
+	if len(clusters) != 2 || clusters[0] != (modelPlacementCluster{name: "combined", location: "east"}) ||
+		clusters[1] != (modelPlacementCluster{name: "inference", location: "west"}) {
+		t.Fatalf("eligible clusters = %#v, filters = %#v, want inference and combined spokes with locations", clusters, server.filters)
+	}
+	if len(server.filters) != 2 || !strings.Contains(server.filters[0], "this.spec.source_hub.id") ||
+		!strings.Contains(server.filters[1], "maas_hub.id") {
+		t.Fatalf("WorkloadClusters filters = %#v, want MaaS Hub then registered spokes", server.filters)
+	}
 }
 
-func TestModelsListReturnsDatabaseCatalogWithoutRegisteredHub(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
-	mapper, err := NewGenericMapper[*privatev1.Model, *publicv1.Model]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		t.Fatalf("create model mapper: %v", err)
-	}
-	server := &ModelsServer{
-		logger:    logger,
-		delegate:  modelsListWithoutHubServer{},
-		outMapper: mapper,
+func TestListWorkloadClustersReadsEveryPage(t *testing.T) {
+	server := &pagedWorkloadClustersLister{}
+	for i := 0; i < 250; i++ {
+		id := fmt.Sprintf("cluster-%03d", i)
+		server.clusters = append(server.clusters, privatev1.WorkloadCluster_builder{
+			Id: id, Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+		}.Build())
 	}
 
-	response, err := server.List(context.Background(), publicv1.ModelsListRequest_builder{}.Build())
+	clusters, err := listWorkloadClusters(context.Background(), server, "")
 	if err != nil {
-		t.Fatalf("List returned error without a registered hub: %v", err)
+		t.Fatalf("list WorkloadClusters: %v", err)
 	}
-	if len(response.GetItems()) != 1 || response.GetItems()[0].GetId() != "granite-3b" {
-		t.Fatalf("List returned items %#v, want the stored model", response.GetItems())
+	if len(clusters) != 250 {
+		t.Fatalf("listed %d WorkloadClusters, want 250", len(clusters))
 	}
-	if response.GetItems()[0].GetStatus().GetReason() != "StatusUnavailable" {
-		t.Fatalf("status reason = %q, want stored status", response.GetItems()[0].GetStatus().GetReason())
+	wantOffsets := []int32{0, 100, 200}
+	if !slices.Equal(server.offsets, wantOffsets) {
+		t.Fatalf("page offsets = %v, want %v", server.offsets, wantOffsets)
 	}
 }
 
 func TestIsEligibleModelPlacement(t *testing.T) {
 	tests := []struct {
-		name       string
-		labels     map[string]string
-		compliance string
-		available  string
-		want       bool
+		name      string
+		enabled   bool
+		role      privatev1.AIGridRole
+		available string
+		reachable string
+		ready     string
+		want      bool
 	}{
-		{
-			name:       "eligible without location",
-			labels:     map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
-			compliance: "Compliant", available: "True", want: true,
-		},
-		{
-			name:       "eligible combined role",
-			labels:     map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "combined"},
-			compliance: "Compliant", available: "True", want: true,
-		},
-		{
-			name:       "not enabled",
-			labels:     map[string]string{"ai-grid/role": "inference"},
-			compliance: "Compliant", available: "True",
-		},
-		{
-			name:       "ingress role",
-			labels:     map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "ingress"},
-			compliance: "Compliant", available: "True",
-		},
-		{
-			name:       "not provisioned",
-			labels:     map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
-			compliance: "Pending", available: "True",
-		},
-		{
-			name:       "unavailable",
-			labels:     map[string]string{"ai-grid/enabled": "true", "ai-grid/role": "inference"},
-			compliance: "Compliant", available: "False",
-		},
+		{name: "inference ready", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "True", reachable: "False", ready: "True", want: true},
+		{name: "combined ready", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, available: "True", reachable: "False", ready: "True", want: true},
+		{name: "disabled", enabled: false, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "True", reachable: "False", ready: "True"},
+		{name: "ingress only", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INGRESS, available: "True", reachable: "False", ready: "True"},
+		{name: "policy noncompliant", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "True", reachable: "False", ready: "False"},
+		{name: "policy pending", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "True", reachable: "False", ready: "Unknown"},
+		{name: "unavailable", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "False", reachable: "False", ready: "True"},
+		{name: "hub unreachable", enabled: true, role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, available: "True", reachable: "True", ready: "True"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			item := placementManagedCluster("site-a", tt.labels, tt.available)
-			got := isEligibleModelPlacement(item, map[string]string{"site-a": tt.compliance})
-			if got != tt.want {
+			cluster := placementWorkloadCluster("site-a", "", tt.enabled, tt.available, tt.reachable, tt.ready, "", "")
+			cluster.GetStatus().GetMaasSpoke().SetAiGridRole(tt.role)
+			if got := isEligibleModelPlacement(cluster); got != tt.want {
 				t.Fatalf("isEligibleModelPlacement() = %t, want %t", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestModelPlacementLocationIsOptional(t *testing.T) {
-	without := placementManagedCluster("site-a", map[string]string{"ai-grid/enabled": "true"}, "True")
-	if got := modelPlacementLocation(without); got != "" {
-		t.Fatalf("modelPlacementLocation() = %q, want empty", got)
+func placementWorkloadCluster(
+	name, role string, enabled bool, available, reachable, ready, location, site string,
+) *privatev1.WorkloadCluster {
+	gridRole := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
+	switch role {
+	case "inference":
+		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
+	case "ingress":
+		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_INGRESS
+	case "combined":
+		gridRole = privatev1.AIGridRole_AI_GRID_ROLE_COMBINED
 	}
-	with := placementManagedCluster("site-a", map[string]string{"location": "us-east"}, "True")
-	if got := modelPlacementLocation(with); got != "us-east" {
-		t.Fatalf("modelPlacementLocation() = %q, want %q", got, "us-east")
+	condition := func(kind, value string) *privatev1.WorkloadClusterCondition {
+		return privatev1.WorkloadClusterCondition_builder{Type: kind, Status: value}.Build()
 	}
-}
-
-func placementManagedCluster(name string, labels map[string]string, available string) *unstructured.Unstructured {
-	labelMap := make(map[string]interface{}, len(labels))
-	for key, value := range labels {
-		labelMap[key] = value
-	}
-	return &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": "cluster.open-cluster-management.io/v1",
-		"kind":       "ManagedCluster",
-		"metadata": map[string]interface{}{
-			"name":   name,
-			"labels": labelMap,
-		},
-		"status": map[string]interface{}{
-			"conditions": []interface{}{map[string]interface{}{
-				"type":   "ManagedClusterConditionAvailable",
-				"status": available,
-			}},
-		},
-	}}
+	return privatev1.WorkloadCluster_builder{
+		Id:       name,
+		Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{ManagedClusterName: &name}.Build(),
+		}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{
+			Conditions: []*privatev1.WorkloadClusterCondition{
+				condition("Available", available), condition("Unreachable", reachable), condition("AIGridReady", ready),
+			},
+			MaasSpoke: privatev1.MaasSpokeObservation_builder{
+				AiGridEnabled: enabled, AiGridRole: gridRole, Location: location, Site: site,
+			}.Build(),
+		}.Build(),
+	}.Build()
 }

@@ -1,0 +1,140 @@
+/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+*/
+
+package controller
+
+import (
+	"context"
+	"errors"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+
+	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/feedback"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
+
+const (
+	workloadClusterIDLabel           = "osac.openshift.io/workload-cluster-id"
+	workloadClusterFeedbackFinalizer = "osac.openshift.io/workloadcluster-feedback"
+)
+
+// WorkloadClusterFeedbackReconciler reports projected WorkloadCluster CR
+// status to Fulfillment. Desired spec remains owned by Fulfillment.
+type WorkloadClusterFeedbackReconciler struct {
+	bridge    *feedback.Bridge[*v1alpha1.WorkloadCluster, *privatev1.WorkloadCluster]
+	namespace string
+}
+
+func NewWorkloadClusterFeedbackReconciler(
+	hubClient clnt.Client, grpcConn grpc.ClientConnInterface, namespace string,
+) *WorkloadClusterFeedbackReconciler {
+	return newWorkloadClusterFeedbackReconciler(hubClient, privatev1.NewWorkloadClustersClient(grpcConn), namespace)
+}
+
+func newWorkloadClusterFeedbackReconciler(
+	hubClient clnt.Client, client privatev1.WorkloadClustersClient, namespace string,
+) *WorkloadClusterFeedbackReconciler {
+	r := &WorkloadClusterFeedbackReconciler{namespace: namespace}
+	r.bridge = &feedback.Bridge[*v1alpha1.WorkloadCluster, *privatev1.WorkloadCluster]{
+		Client: hubClient, Finalizer: workloadClusterFeedbackFinalizer,
+		IDLabel: workloadClusterIDLabel, Kind: "WorkloadCluster", IDKey: "workloadClusterID",
+		NewObject: func() *v1alpha1.WorkloadCluster { return &v1alpha1.WorkloadCluster{} },
+		Fetch: func(ctx context.Context, id string) (*privatev1.WorkloadCluster, error) {
+			response, err := client.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: id}.Build())
+			if err != nil {
+				return nil, err
+			}
+			object := response.GetObject()
+			if object == nil {
+				return nil, errors.New("fulfillment returned a nil WorkloadCluster")
+			}
+			if !object.HasStatus() {
+				object.SetStatus(&privatev1.WorkloadClusterStatus{})
+			}
+			return object, nil
+		},
+		Save: func(ctx context.Context, object *privatev1.WorkloadCluster) error {
+			_, err := client.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+				Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions", "status.maas_spoke"}},
+			}.Build())
+			if err != nil {
+				return err
+			}
+			_, err = client.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{Id: object.GetId()}.Build())
+			return err
+		},
+		Signal: func(ctx context.Context, id string) error {
+			_, err := client.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{Id: id}.Build())
+			return err
+		},
+		SyncUpdate: syncWorkloadClusterStatus,
+		SyncDelete: syncWorkloadClusterStatus,
+	}
+	return r
+}
+
+func (r *WorkloadClusterFeedbackReconciler) SetupWithManager(mgr mcmanager.Manager) error {
+	if r.namespace == "" {
+		return errors.New("WorkloadCluster feedback namespace is required")
+	}
+	localMgr := mgr.GetLocalManager()
+	if localMgr == nil {
+		return errors.New("local manager is nil")
+	}
+	return ctrl.NewControllerManagedBy(localMgr).
+		Named("workloadcluster-feedback").
+		For(&v1alpha1.WorkloadCluster{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(object clnt.Object) bool {
+			return object.GetNamespace() == r.namespace
+		}))).
+		Complete(r)
+}
+
+func (r *WorkloadClusterFeedbackReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
+	return r.bridge.Reconcile(ctx, request)
+}
+
+func syncWorkloadClusterStatus(
+	_ context.Context, object *v1alpha1.WorkloadCluster, remote *privatev1.WorkloadCluster,
+) error {
+	status := remote.GetStatus()
+	conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
+	for _, condition := range object.Status.Conditions {
+		converted := privatev1.WorkloadClusterCondition_builder{
+			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
+		}.Build()
+		if !condition.LastTransitionTime.IsZero() {
+			converted.SetLastTransitionTime(timestamppb.New(condition.LastTransitionTime.Time))
+		}
+		if !condition.LastObservedTime.IsZero() {
+			converted.SetLastObservedTime(timestamppb.New(condition.LastObservedTime.Time))
+		}
+		conditions = append(conditions, converted)
+	}
+	status.SetConditions(conditions)
+	if spoke := object.Status.MaasSpoke; spoke != nil {
+		status.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+			AiGridEnabled: spoke.AIGridEnabled,
+			AiGridRole:    aiGridRoleToProto(spoke.AIGridRole),
+			Location:      spoke.Location,
+			Site:          spoke.Site,
+		}.Build())
+	} else {
+		status.ClearMaasSpoke()
+	}
+	return nil
+}

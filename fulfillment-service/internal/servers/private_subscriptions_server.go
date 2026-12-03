@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -163,6 +164,26 @@ func (s *PrivateSubscriptionsServer) Delete(ctx context.Context, request *privat
 }
 
 func (s *PrivateSubscriptionsServer) Signal(ctx context.Context, request *privatev1.SubscriptionsSignalRequest) (*privatev1.SubscriptionsSignalResponse, error) {
+	if request.GetObservedStatus() != nil {
+		if request.GetId() == "" {
+			return nil, status.Error(codes.InvalidArgument, "identifier is mandatory")
+		}
+		object := privatev1.Subscription_builder{
+			Id: request.GetId(),
+			Metadata: privatev1.Metadata_builder{
+				Version: request.GetResourceVersion(),
+			}.Build(),
+			Status: request.GetObservedStatus(),
+		}.Build()
+		var updateResponse *privatev1.SubscriptionsUpdateResponse
+		if err := s.generic.Update(ctx, privatev1.SubscriptionsUpdateRequest_builder{
+			Object:     object,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status"}},
+			Lock:       true,
+		}.Build(), &updateResponse); err != nil {
+			return nil, err
+		}
+	}
 	var response *privatev1.SubscriptionsSignalResponse
 	err := s.generic.Signal(ctx, request, &response)
 	return response, err

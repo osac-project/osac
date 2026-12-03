@@ -951,6 +951,20 @@ func publicFinalizerCases() []publicFinalizerCase {
 		}},
 		{privatev1.Volumes_ServiceDesc.ServiceName, newPublicVolumesOps},
 		{privatev1.Clusters_ServiceDesc.ServiceName, newPublicClustersOps},
+		{privatev1.Subscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewSubscriptionsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetTenantsServer(subscriptionTestTenantsServer{}).
+				SetModelsServer(subscriptionTestModelsServer{object: testSubscriptionModel()}).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			return newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.SubscriptionsGetResponse).GetObject,
+			)
+		}},
 		{privatev1.QuotaLimits_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewQuotaLimitsServer().

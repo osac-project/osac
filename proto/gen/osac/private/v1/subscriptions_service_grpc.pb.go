@@ -62,6 +62,7 @@ type SubscriptionsClient interface {
 	// within the five-minute target.
 	Delete(ctx context.Context, in *SubscriptionsDeleteRequest, opts ...grpc.CallOption) (*SubscriptionsDeleteResponse, error)
 	// Signals the subscription after an asynchronous operation changes its state.
+	// Controllers may include observed catalog status for Fulfillment to persist.
 	Signal(ctx context.Context, in *SubscriptionsSignalRequest, opts ...grpc.CallOption) (*SubscriptionsSignalResponse, error)
 }
 
@@ -152,6 +153,7 @@ type SubscriptionsServer interface {
 	// within the five-minute target.
 	Delete(context.Context, *SubscriptionsDeleteRequest) (*SubscriptionsDeleteResponse, error)
 	// Signals the subscription after an asynchronous operation changes its state.
+	// Controllers may include observed catalog status for Fulfillment to persist.
 	Signal(context.Context, *SubscriptionsSignalRequest) (*SubscriptionsSignalResponse, error)
 	mustEmbedUnimplementedSubscriptionsServer()
 }

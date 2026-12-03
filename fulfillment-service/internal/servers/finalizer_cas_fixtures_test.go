@@ -374,6 +374,48 @@ func finalizerCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant)
 			},
 		),
+		newFinalizerCase(privatev1.WorkloadClusters_ServiceDesc,
+			func() *privatev1.WorkloadCluster {
+				return privatev1.WorkloadCluster_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   finalizerName("workload-cluster"),
+						Tenant: auth.SharedTenant,
+					}.Build(),
+					Spec: privatev1.WorkloadClusterSpec_builder{
+						SourceHub:    privatev1.HubLocalReference_builder{Name: "source-hub"}.Build(),
+						ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_VMAAS},
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.WorkloadCluster]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.Subscriptions_ServiceDesc,
+			func() *privatev1.Subscription {
+				name := finalizerName("subscription")
+				return privatev1.Subscription_builder{
+					Id: name,
+					Metadata: privatev1.Metadata_builder{
+						Name: name,
+					}.Build(),
+					Spec: privatev1.SubscriptionSpec_builder{
+						Owner: privatev1.SubscriptionOwner_builder{
+							Groups: []string{"developers"},
+							Users:  []string{"service-account"},
+						}.Build(),
+						ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
+							Name: "granite-3b",
+							TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{
+								Limit:  1000,
+								Window: "1m",
+							}.Build()},
+						}.Build()},
+						Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+					}.Build(),
+				}.Build()
+			},
+		),
 		newFinalizerCase(privatev1.Roles_ServiceDesc,
 			func() *privatev1.Role {
 				return privatev1.Role_builder{

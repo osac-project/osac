@@ -44,7 +44,7 @@ type ModelsGitProjector struct {
 	statusMapper *GenericMapper[*publicv1.ModelStatus, *privatev1.ModelStatus]
 }
 
-func NewModelsGitProjector(writer gitops.Writer, provider HubClientProvider, logger *slog.Logger) (*ModelsGitProjector, error) {
+func NewModelsGitProjector(writer gitops.Writer, logger *slog.Logger) (*ModelsGitProjector, error) {
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
@@ -63,10 +63,19 @@ func NewModelsGitProjector(writer gitops.Writer, provider HubClientProvider, log
 		return nil, err
 	}
 	return &ModelsGitProjector{
-		backend:      newGitModelsBackend(writer, provider, logger),
+		backend:      newGitModelsBackend(writer, logger),
 		outMapper:    outMapper,
 		statusMapper: statusMapper,
 	}, nil
+}
+
+func (p *ModelsGitProjector) SetWorkloadClustersClient(client privatev1.WorkloadClustersClient) *ModelsGitProjector {
+	if client == nil {
+		p.backend.workloadClusters = nil
+	} else {
+		p.backend.workloadClusters = workloadClustersClientLister{client: client}
+	}
+	return p
 }
 
 // Reconcile applies one database-backed model to Git. A model with a deletion

@@ -3,20 +3,13 @@ package servers
 import (
 	"cmp"
 	"context"
-	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
-	"sync/atomic"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
-)
 
-var applicationsResource = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
 
 // CatalogApps names the Argo CD ApplicationSets on the hub that deliver what
 // git mode commits. Each generates one Application per cluster, named
@@ -93,28 +86,16 @@ const (
 	kindNetworkPolicy       = "NetworkPolicy"
 )
 
-// CatalogStatusReader reads what the spoke clusters report about the objects
-// git mode delivers, from the health Argo CD records for each resource of the
-// catalog's Applications on the hub (status.resources[]). The hub's Argo CD
-// computes that health with its resource health checks, such as
-// kahowell/ai-grid-tenant's for LLMInferenceService and the MaaS kinds.
+// CatalogStatusReader reads the persisted Application health observations
+// reported by the MaaS Hub observer for objects that Git mode delivers.
 type CatalogStatusReader struct {
-	client dynamic.Interface
-	apps   CatalogApps
-	logger *slog.Logger
-	// warned is set once a missing or forbidden list has been logged.
-	warned atomic.Bool
+	applications []*privatev1.CatalogApplicationObservation
+	apps         CatalogApps
 }
 
-// NewCatalogStatusReader returns a reader for the Applications apps names.
-func NewCatalogStatusReader(client dynamic.Interface, apps CatalogApps) *CatalogStatusReader {
-	return &CatalogStatusReader{client: client, apps: apps.withDefaults(), logger: slog.Default()}
-}
-
-// SetLogger sets where the reader warns that it can't list Applications.
-func (r *CatalogStatusReader) SetLogger(logger *slog.Logger) *CatalogStatusReader {
-	r.logger = logger
-	return r
+// NewCatalogStatusReader reads the latest Application observations stored by Fulfillment.
+func NewCatalogStatusReader(applications []*privatev1.CatalogApplicationObservation, apps CatalogApps) *CatalogStatusReader {
+	return &CatalogStatusReader{applications: applications, apps: apps.withDefaults()}
 }
 
 // ObjectState is what a cluster reports about one object.
@@ -194,53 +175,22 @@ const (
 // that cluster yet.
 type ObjectReports map[string]map[string]ObjectReport
 
-// Read returns, for each cluster with an Application in set, what it reports
-// about the objects of kind. A missing or forbidden list (Argo CD isn't
-// installed, or the ServiceAccount can't read Applications) reports nothing
-// rather than failing, so git mode still answers from Git. A nil reader
-// reports nothing. Read lists the namespace's Applications on every call: one
-// request, for the handful of clusters a grid has.
+// Read returns, for each cluster with an observed Application in set, what it
+// reports about objects of kind. A nil reader reports nothing.
 func (r *CatalogStatusReader) Read(ctx context.Context, set CatalogSet, kind string) (ObjectReports, error) {
 	if r == nil {
 		return nil, nil
 	}
-	items, err := r.listApplications(ctx)
-	if items == nil || err != nil {
-		return nil, err
-	}
+	_ = ctx
 	appSet := r.apps.name(set)
 	out := ObjectReports{}
-	for _, app := range items {
-		cluster, ok := clusterOf(app, appSet)
-		if !ok {
+	for _, app := range r.applications {
+		if app.GetApplicationSet() != appSet || app.GetCluster() == "" {
 			continue
 		}
-		out[cluster] = applicationReports(app, kind)
+		out[app.GetCluster()] = applicationReports(catalogApplicationUnstructured(app), kind)
 	}
 	return out, nil
-}
-
-// listApplications lists the Applications in the catalog's namespace. A
-// missing or forbidden list (Argo CD isn't installed, or the ServiceAccount
-// can't read Applications) returns none, warning once per process.
-func (r *CatalogStatusReader) listApplications(ctx context.Context) ([]unstructured.Unstructured, error) {
-	list, err := r.client.Resource(applicationsResource).Namespace(r.apps.Namespace).List(ctx, metav1.ListOptions{})
-	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
-		// Once per process: every model then shows saved to Git, which is
-		// easy to miss when the RBAC or Argo CD is what's missing.
-		if r.warned.CompareAndSwap(false, true) {
-			r.logger.WarnContext(ctx, "can't list the catalog's Argo CD Applications; models and subscriptions report no status",
-				"namespace", r.apps.Namespace, "error", err)
-		}
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list Applications in %s: %w", r.apps.Namespace, err)
-	}
-	if list.Items == nil {
-		return []unstructured.Unstructured{}, nil
-	}
-	return list.Items, nil
 }
 
 // ObjectKey names one namespaced object by kind.
@@ -260,36 +210,22 @@ type SharedResource struct {
 	Pruning bool
 }
 
-// SharedResources returns the objects that an Application in the catalog's
-// namespace lists while none of the catalog's ApplicationSets own it, such
-// as a sample model a GitOps repository deploys. The catalog's Applications
-// set FailOnSharedResource, so Argo CD would refuse their copy. Only the
-// catalog's namespace is read, and status.resources names no cluster, so an
-// object delivered to another cluster still counts. A missing or forbidden
-// list reports none, as Read does.
+// SharedResources returns matching resources from observed Applications that
+// are not owned by one of the catalog ApplicationSets.
 func (r *CatalogStatusReader) SharedResources(ctx context.Context, objects []ObjectKey) ([]SharedResource, error) {
 	if r == nil || len(objects) == 0 {
 		return nil, nil
 	}
-	items, err := r.listApplications(ctx)
-	if err != nil {
-		return nil, err
-	}
+	_ = ctx
 	var out []SharedResource
-	for _, app := range items {
+	for _, app := range r.applications {
 		if r.isCatalogApp(app) {
 			continue
 		}
-		resources, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
-		for _, raw := range resources {
-			res, _ := raw.(map[string]interface{})
-			kind, _ := res["kind"].(string)
-			namespace, _ := res["namespace"].(string)
-			name, _ := res["name"].(string)
-			key := ObjectKey{Kind: kind, Namespace: namespace, Name: name}
+		for _, res := range app.GetResources() {
+			key := ObjectKey{Kind: res.GetKind(), Namespace: res.GetNamespace(), Name: res.GetName()}
 			if slices.Contains(objects, key) {
-				pruning, _ := res["requiresPruning"].(bool)
-				out = append(out, SharedResource{Object: key, Application: app.GetName(), Pruning: pruning})
+				out = append(out, SharedResource{Object: key, Application: app.GetName(), Pruning: res.GetRequiresPruning()})
 			}
 		}
 	}
@@ -306,31 +242,34 @@ func (r *CatalogStatusReader) SharedResources(ctx context.Context, objects []Obj
 
 // isCatalogApp reports whether one of the catalog's ApplicationSets
 // generated app.
-func (r *CatalogStatusReader) isCatalogApp(app unstructured.Unstructured) bool {
-	for _, set := range []CatalogSet{ModelsSet, IngressSet, SubscriptionsSet} {
-		if _, ok := clusterOf(app, r.apps.name(set)); ok {
-			return true
-		}
-	}
-	return false
+func (r *CatalogStatusReader) isCatalogApp(app *privatev1.CatalogApplicationObservation) bool {
+	return app.GetApplicationSet() == r.apps.Models || app.GetApplicationSet() == r.apps.Ingress ||
+		app.GetApplicationSet() == r.apps.Subscriptions
 }
 
-// clusterOf returns the cluster an Application of ApplicationSet appSet is
-// for: its name after "<appSet>-". An Application the ApplicationSet doesn't
-// own isn't one of its, whatever its name, so a hand-made Application can't
-// stand in for a cluster's catalog, and an ApplicationSet whose name extends
-// another's doesn't count as that one.
-func clusterOf(app unstructured.Unstructured, appSet string) (string, bool) {
-	cluster, found := strings.CutPrefix(app.GetName(), appSet+"-")
-	if !found || cluster == "" {
-		return "", false
+func catalogApplicationUnstructured(app *privatev1.CatalogApplicationObservation) unstructured.Unstructured {
+	resources := make([]any, 0, len(app.GetResources()))
+	for _, resource := range app.GetResources() {
+		resources = append(resources, map[string]any{
+			"kind": resource.GetKind(), "namespace": resource.GetNamespace(), "name": resource.GetName(),
+			"status": resource.GetSyncStatus(), "requiresPruning": resource.GetRequiresPruning(),
+			"health": map[string]any{"status": resource.GetHealthStatus(), "message": resource.GetHealthMessage()},
+		})
 	}
-	for _, owner := range app.GetOwnerReferences() {
-		if owner.Kind == "ApplicationSet" && owner.Name == appSet {
-			return cluster, true
-		}
+	statusObject := map[string]any{
+		"resources": resources,
+		"sync":      map[string]any{"revision": app.GetDesiredRevision()},
+		"operationState": map[string]any{
+			"phase": app.GetOperationPhase(), "message": app.GetOperationMessage(),
+			"retryCount": app.GetRetryCount(), "syncResult": map[string]any{"revision": app.GetOperationRevision()},
+		},
 	}
-	return "", false
+	return unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{
+			"name": app.GetName(), "ownerReferences": []any{map[string]any{"kind": "ApplicationSet", "name": app.GetApplicationSet()}},
+		},
+		"status": statusObject,
+	}}
 }
 
 // applicationReports reads the objects of kind in an Application's

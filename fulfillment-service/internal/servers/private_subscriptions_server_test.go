@@ -100,6 +100,61 @@ var _ = ginkgo.Describe("Private subscriptions server", func() {
 		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
 	})
 
+	ginkgo.It("persists observed catalog status through Signal and rejects stale reports", func() {
+		err := createSubscriptionTestModel(ctx, privateModels)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		created, err := privateSubscriptions.Create(ctx, privatev1.SubscriptionsCreateRequest_builder{
+			Object: privateTestSubscription("tenant-a-observed"),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		observed := privatev1.SubscriptionStatus_builder{
+			Phase: "Active",
+			Conditions: []*privatev1.SubscriptionCondition{privatev1.SubscriptionCondition_builder{
+				Type: "Ready", Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			}.Build()},
+			AuthPolicies: []*privatev1.AuthPolicy{privatev1.AuthPolicy_builder{
+				Id: "tenant-a-observed-policy", Phase: "Active",
+			}.Build()},
+			ModelRegistrations: []*privatev1.ModelRegistration{privatev1.ModelRegistration_builder{
+				Name: "granite-3b", Namespace: "models-as-a-service", Phase: "Ready",
+			}.Build()},
+		}.Build()
+		version := created.GetObject().GetMetadata().GetVersion()
+		_, err = privateSubscriptions.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{
+			Id: created.GetObject().GetId(), ObservedStatus: observed, ResourceVersion: version,
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+		stored, err := privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(proto.Equal(stored.GetObject().GetStatus(), observed)).To(gomega.BeTrue())
+		gomega.Expect(stored.GetObject().GetMetadata().GetFinalizers()).To(gomega.ContainElement(SubscriptionGitFinalizer))
+		publicRead, err := publicSubscriptions.Get(ctx, publicv1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(publicRead.GetObject().GetStatus().GetPhase()).To(gomega.Equal("Active"))
+		gomega.Expect(publicRead.GetAuthPolicies()).To(gomega.HaveLen(1))
+		gomega.Expect(publicRead.GetAuthPolicies()[0].GetPhase()).To(gomega.Equal("Active"))
+		gomega.Expect(publicRead.GetModelRegistrations()).To(gomega.HaveLen(1))
+		gomega.Expect(publicRead.GetModelRegistrations()[0].GetPhase()).To(gomega.Equal("Ready"))
+
+		stale := proto.Clone(observed).(*privatev1.SubscriptionStatus)
+		stale.SetPhase("Pending")
+		_, err = privateSubscriptions.Signal(ctx, privatev1.SubscriptionsSignalRequest_builder{
+			Id: created.GetObject().GetId(), ObservedStatus: stale, ResourceVersion: version,
+		}.Build())
+		gomega.Expect(status.Code(err)).To(gomega.Equal(codes.Aborted))
+		stored, err = privateSubscriptions.Get(ctx, privatev1.SubscriptionsGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(proto.Equal(stored.GetObject().GetStatus(), observed)).To(gomega.BeTrue(), "a stale report must not replace persisted status")
+	})
+
 	ginkgo.It("creates and lists Subscriptions through the public API backed by PostgreSQL", func() {
 		model, err := privateModels.Create(ctx, privatev1.ModelsCreateRequest_builder{
 			Object: privatev1.Model_builder{

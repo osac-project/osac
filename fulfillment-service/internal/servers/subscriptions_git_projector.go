@@ -25,26 +25,18 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"k8s.io/client-go/dynamic"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// SubscriptionsGitProjector projects database-backed subscriptions and reads
-// MaaS deployment observations for status feedback.
+// SubscriptionsGitProjector projects database-backed subscriptions into Git.
 type SubscriptionsGitProjector struct {
-	store              *subscriptionGitStore
-	hubClientProvider  HubClientProvider
-	logger             *slog.Logger
-	objectMapper       *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
-	statusMapper       *GenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]
-	policyMapper       *GenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]
-	registrationMapper *GenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]
+	store        *subscriptionGitStore
+	objectMapper *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
 }
 
-func NewSubscriptionsGitProjector(writer gitops.Writer, provider HubClientProvider, logger *slog.Logger, namespace string) (*SubscriptionsGitProjector, error) {
+func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, namespace string) (*SubscriptionsGitProjector, error) {
 	if writer == nil {
 		return nil, errors.New("git writer is mandatory")
 	}
@@ -58,44 +50,29 @@ func NewSubscriptionsGitProjector(writer gitops.Writer, provider HubClientProvid
 	if err != nil {
 		return nil, err
 	}
-	statusMapper, err := NewGenericMapper[*publicv1.SubscriptionStatus, *privatev1.SubscriptionStatus]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
-	policyMapper, err := NewGenericMapper[*publicv1.AuthPolicy, *privatev1.AuthPolicy]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
-	registrationMapper, err := NewGenericMapper[*publicv1.ModelRegistration, *privatev1.ModelRegistration]().SetLogger(logger).SetStrict(false).Build()
-	if err != nil {
-		return nil, err
-	}
 	return &SubscriptionsGitProjector{
-		store:             &subscriptionGitStore{writer: writer, namespace: namespace},
-		hubClientProvider: provider, logger: logger, objectMapper: objectMapper,
-		statusMapper: statusMapper, policyMapper: policyMapper, registrationMapper: registrationMapper,
+		store: &subscriptionGitStore{writer: writer, namespace: namespace}, objectMapper: objectMapper,
 	}, nil
 }
 
-// Reconcile persists one Subscription's desired state in Git and returns
-// observed MaaS state for storage in PostgreSQL. A deletion removes the Git
-// manifest before the caller releases the database finalizer.
-func (p *SubscriptionsGitProjector) Reconcile(ctx context.Context, hubID string, subscription *privatev1.Subscription) (*privatev1.SubscriptionStatus, error) {
+// Reconcile persists one Subscription's desired state in Git. A deletion
+// removes the Git manifest before the caller releases the database finalizer.
+func (p *SubscriptionsGitProjector) Reconcile(ctx context.Context, subscription *privatev1.Subscription) error {
 	if subscription == nil || subscription.GetId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
+		return status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
 	if subscription.GetMetadata().GetDeletionTimestamp() != nil {
-		return nil, p.delete(ctx, subscription.GetId())
+		return p.delete(ctx, subscription.GetId())
 	}
 	publicSubscription := &publicv1.Subscription{}
 	if err := p.objectMapper.Copy(ctx, subscription, publicSubscription); err != nil {
-		return nil, status.Errorf(codes.Internal, "map stored Subscription for Git projection: %v", err)
+		return status.Errorf(codes.Internal, "map stored Subscription for Git projection: %v", err)
 	}
 	publicSubscription = cleanSubscriptionOutputFields(publicSubscription)
 	if err := p.project(ctx, publicSubscription); err != nil {
-		return nil, err
+		return err
 	}
-	return p.observedStatus(ctx, hubID, publicSubscription)
+	return nil
 }
 
 func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *publicv1.Subscription) error {
@@ -158,92 +135,4 @@ func (p *SubscriptionsGitProjector) delete(ctx context.Context, id string) error
 		return subscriptionGitError("delete", id, err)
 	}
 	return nil
-}
-
-func (p *SubscriptionsGitProjector) observedStatus(ctx context.Context, hubID string, object *publicv1.Subscription) (*privatev1.SubscriptionStatus, error) {
-	reports, reportErr := p.statusReports(ctx, hubID)
-	observed := proto.Clone(object).(*publicv1.Subscription)
-	observed = withSubscriptionStatus(observed, reports["subscriptions"])
-	policy := desiredSubscriptionAuthPolicy(object, p.store.namespace)
-	policy = withAuthPolicyStatus(policy, reports["policies"])
-	registrations := subscriptionModelRegistrations(object, p.store.namespace, reports["models"])
-	statusValue := observed.GetStatus()
-	if statusValue == nil {
-		statusValue = &publicv1.SubscriptionStatus{}
-	}
-	if reportErr != nil {
-		statusValue.Phase = "Pending"
-		statusValue.Conditions = []*publicv1.SubscriptionCondition{{
-			Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-			Reason:  proto.String("HubUnavailable"),
-			Message: proto.String("Git state is saved, but MaaS status could not be read from the AI Grid Hub."),
-		}}
-		p.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "hub", hubID, "error", reportErr)
-	}
-	privateStatus := &privatev1.SubscriptionStatus{}
-	if err := p.statusMapper.Copy(ctx, statusValue, privateStatus); err != nil {
-		return nil, status.Errorf(codes.Internal, "map observed Subscription status: %v", err)
-	}
-	if policy != nil {
-		privatePolicy := &privatev1.AuthPolicy{}
-		if err := p.policyMapper.Copy(ctx, policy, privatePolicy); err != nil {
-			return nil, status.Errorf(codes.Internal, "map observed AuthPolicy status: %v", err)
-		}
-		privateStatus.SetAuthPolicies([]*privatev1.AuthPolicy{privatePolicy})
-	}
-	privateRegistrations := make([]*privatev1.ModelRegistration, 0, len(registrations))
-	for _, registration := range registrations {
-		mapped := &privatev1.ModelRegistration{}
-		if err := p.registrationMapper.Copy(ctx, registration, mapped); err != nil {
-			return nil, status.Errorf(codes.Internal, "map observed ModelRegistration: %v", err)
-		}
-		privateRegistrations = append(privateRegistrations, mapped)
-	}
-	privateStatus.SetModelRegistrations(privateRegistrations)
-	return privateStatus, nil
-}
-
-func (p *SubscriptionsGitProjector) statusReports(ctx context.Context, hubID string) (map[string]ObjectReports, error) {
-	if hubID == "" {
-		return nil, status.Error(codes.Unavailable, "AI Grid Hub is unavailable")
-	}
-	if p.hubClientProvider == nil {
-		return nil, status.Error(codes.Unavailable, "AI Grid Hub status client is not configured")
-	}
-	hub, err := p.hubClientProvider.GetClient(ctx, hubID)
-	if err != nil {
-		return nil, err
-	}
-	if hub.Config == nil {
-		return nil, status.Errorf(codes.Internal, "AI Grid Hub %q has no Kubernetes client configuration", hubID)
-	}
-	client, err := dynamic.NewForConfig(hub.Config)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "cannot configure AI Grid Hub status client: %v", err)
-	}
-	reader := NewCatalogStatusReader(client, CatalogApps{
-		Namespace:     envOrDefault("AI_GRID_CATALOG_APP_NAMESPACE", DefaultCatalogAppNamespace),
-		Models:        envOrDefault("AI_GRID_CATALOG_MODELS_APPSET", DefaultCatalogModelsAppSet),
-		Ingress:       envOrDefault("AI_GRID_CATALOG_INGRESS_APPSET", DefaultCatalogIngressAppSet),
-		Subscriptions: envOrDefault("AI_GRID_CATALOG_SUBSCRIPTIONS_APPSET", DefaultCatalogSubscriptionsAppSet),
-	}).SetLogger(p.logger)
-	statusCtx, cancel := context.WithTimeout(ctx, modelCatalogStatusTimeout)
-	defer cancel()
-	result := map[string]ObjectReports{}
-	for _, request := range []struct {
-		key  string
-		set  CatalogSet
-		kind string
-	}{
-		{"subscriptions", SubscriptionsSet, kindMaaSSubscription},
-		{"policies", SubscriptionsSet, kindMaaSAuthPolicy},
-		{"models", IngressSet, kindMaaSModelRef},
-	} {
-		reports, err := reader.Read(statusCtx, request.set, request.kind)
-		if err != nil {
-			return result, err
-		}
-		result[request.key] = reports
-	}
-	return result, nil
 }

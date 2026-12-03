@@ -108,12 +108,21 @@ message SubscriptionsDeleteRequest {
 // Empty response returned after the subscription is removed.
 message SubscriptionsDeleteResponse {}
 
-// Request to signal a subscription after an asynchronous operation changes its state.
+// Request to signal a Subscription after an asynchronous operation changes its
+// state. Controllers can include observed catalog status for Fulfillment to
+// persist.
 message SubscriptionsSignalRequest {
   option (cleanapi.message).private = true;
 
   // Subscription ID to signal.
   string id = 1;
+
+  // Observed catalog application status to persist with the Subscription.
+  // When set, resource_version must match the current Subscription version.
+  SubscriptionStatus observed_status = 2;
+
+  // Current Subscription version used to reject stale observations.
+  int32 resource_version = 3;
 }
 
 // Empty response returned after a subscription is signaled.
@@ -158,6 +167,7 @@ service Subscriptions {
   }
 
   // Signals the subscription after an asynchronous operation changes its state.
+  // Controllers may include observed catalog status for Fulfillment to persist.
   rpc Signal(SubscriptionsSignalRequest) returns (SubscriptionsSignalResponse) {
     option (cleanapi.method).private = true;
   }

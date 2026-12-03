@@ -1356,19 +1356,12 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		if err != nil {
 			return fmt.Errorf("failed to create Models Git writer: %w", err)
 		}
-		hubClientProvider, err := servers.NewHubClientProvider().
-			SetHubLookup(servers.NewHubLookupWithClients(
-				privatev1.NewHubsClient(r.client), privatev1.NewSecretsClient(r.client),
-			)).
-			SetHubClientFactory(servers.NewDefaultHubClientFactory(hubScheme)).
-			Build()
-		if err != nil {
-			return fmt.Errorf("failed to create Models Hub client provider: %w", err)
-		}
-		projector, err := servers.NewModelsGitProjector(gitWriter, hubClientProvider, r.logger)
+		workloadClustersClient := privatev1.NewWorkloadClustersClient(r.client)
+		projector, err := servers.NewModelsGitProjector(gitWriter, r.logger)
 		if err != nil {
 			return fmt.Errorf("failed to create Models Git projector: %w", err)
 		}
+		projector.SetWorkloadClustersClient(workloadClustersClient)
 		function, err := modelscontroller.NewFunction().
 			SetLogger(r.logger).
 			SetConnection(r.client).
@@ -1399,14 +1392,19 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}()
 
 		r.logger.InfoContext(ctx, "Creating Subscriptions GitOps reconciler")
-		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, hubClientProvider, r.logger, "")
+		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, r.logger, "")
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
+		}
+		subscriptionStatusObserver, err := servers.NewSubscriptionsStatusObserverWithClient(workloadClustersClient, r.logger, "")
+		if err != nil {
+			return fmt.Errorf("failed to create Subscriptions status observer: %w", err)
 		}
 		subscriptionFunction, err := subscriptionscontroller.NewFunction().
 			SetLogger(r.logger).
 			SetConnection(r.client).
 			SetProjector(subscriptionProjector).
+			SetStatusObserver(subscriptionStatusObserver).
 			Build()
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions reconciler function: %w", err)

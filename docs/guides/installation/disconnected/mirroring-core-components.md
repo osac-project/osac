@@ -80,7 +80,7 @@ ImageSetConfiguration below:
 | `ghcr.io/osac-project/fulfillment-service` | ghcr.io | Resource lifecycle and Volume API |
 | `ghcr.io/osac-project/envoy` | ghcr.io | OSAC Envoy build |
 | `docker.io/envoyproxy/envoy` | docker.io | Upstream Envoy proxy (fulfillment-service default) |
-| `ghcr.io/osac-project/osac-aap:0.4.0-rc.5` | ghcr.io | AAP integration workload |
+| `ghcr.io/osac-project/osac-aap:0.6.0` | ghcr.io | AAP integration workload |
 | `ghcr.io/osac-project/osac-ui` | ghcr.io | Web console |
 | `ghcr.io/osac-project/bare-metal-fulfillment-operator` | ghcr.io | BMaaS fulfillment *(BMaaS only)* |
 | `ghcr.io/osac-project/metering-service` | ghcr.io | Usage metering (mandatory) |
@@ -121,29 +121,29 @@ Step 2d gate validates and applies both kinds.
 Extract the tag of each sub-component from the released chart:
 
 ```bash
-helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5 > values-upstream.yaml
+helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values-upstream.yaml
 ```
 
 | Image | Tag | Condition |
 | ----- | --- | --------- |
-| `ghcr.io/osac-project/osac-operator` | `0.4.0-rc.5` | Always |
-| `ghcr.io/osac-project/fulfillment-service` | `0.4.0-rc.5` | Always |
+| `ghcr.io/osac-project/osac-operator` | `0.6.0` | Always |
+| `ghcr.io/osac-project/fulfillment-service` | `0.6.0` | Always |
 | `ghcr.io/osac-project/envoy` | `v1.33.0` | Always |
 | `docker.io/envoyproxy/envoy` | `v1.37.1` | Always (fulfillment-service default) |
-| `ghcr.io/osac-project/osac-aap` | `0.4.0-rc.5` | Always |
-| `ghcr.io/osac-project/osac-ui` | `0.4.0-rc.5` | Always |
-| `ghcr.io/osac-project/metering-service` | `0.4.0-rc.5` | Always (mandatory) |
-| `ghcr.io/osac-project/bare-metal-fulfillment-operator` | `0.4.0-rc.5` | BMaaS only |
+| `ghcr.io/osac-project/osac-aap` | `0.6.0` | Always |
+| `ghcr.io/osac-project/osac-ui` | `0.6.0` | Always |
+| `ghcr.io/osac-project/metering-service` | `0.6.0` | Always (mandatory) |
+| `ghcr.io/osac-project/bare-metal-fulfillment-operator` | `0.6.0` | BMaaS only |
 
 ```yaml
-    # --- OSAC core components (chart 0.4.0-rc.5) ---
-    - name: ghcr.io/osac-project/osac-operator:0.4.0-rc.5
-    - name: ghcr.io/osac-project/fulfillment-service:0.4.0-rc.5
+    # --- OSAC core components (chart 0.6.0) ---
+    - name: ghcr.io/osac-project/osac-operator:0.6.0
+    - name: ghcr.io/osac-project/fulfillment-service:0.6.0
     - name: ghcr.io/osac-project/envoy:v1.33.0
     - name: docker.io/envoyproxy/envoy:v1.37.1
-    - name: ghcr.io/osac-project/osac-aap:0.4.0-rc.5
-    - name: ghcr.io/osac-project/osac-ui:0.4.0-rc.5
-    - name: ghcr.io/osac-project/metering-service:0.4.0-rc.5
+    - name: ghcr.io/osac-project/osac-aap:0.6.0
+    - name: ghcr.io/osac-project/osac-ui:0.6.0
+    - name: ghcr.io/osac-project/metering-service:0.6.0
 ```
 
 ### Conditional Images - BMaaS
@@ -152,7 +152,7 @@ Include only when `global.services.bmaas.enabled: true`:
 
 ```yaml
     # --- BMaaS only (conditional: global.services.bmaas.enabled) ---
-    - name: ghcr.io/osac-project/bare-metal-fulfillment-operator:0.4.0-rc.5
+    - name: ghcr.io/osac-project/bare-metal-fulfillment-operator:0.6.0
 ```
 
 ### Metering Images
@@ -166,7 +166,7 @@ enabling M360 integration:
     # --- OSAC metering service (mandatory) ---
     # metering-service is already listed in the core inventory above.
     # --- OSAC metering adapter (M360) — optional; uncomment when enabling M360 ---
-    # - name: ghcr.io/osac-project/metering-m360-adapter:0.4.0-rc.5
+    # - name: ghcr.io/osac-project/metering-m360-adapter:0.6.0
 ```
 
 ## Execution Steps

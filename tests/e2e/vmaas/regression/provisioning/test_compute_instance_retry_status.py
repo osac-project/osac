@@ -247,7 +247,16 @@ def _observe_api_retry(grpc: GRPCClient, instance: Instance, reason: str) -> tup
         pytest.fail("Expected an ISO 8601 failure observation timestamp", pytrace=False)
     assert observed_at.tzinfo is not None, "Expected a timezone in the failure timestamp"
     assert isinstance(state, str) and state, "Expected an observable ComputeInstance state"
-    LOG.info("%s API %s with ProviderReported failure for attempt 1", instance.id, reason)
+    LOG.info(
+        "%s API provisioned=%s reason=%s failure_reason=%s message=%s attempt=%s observed_at=%s",
+        instance.id,
+        condition["status"],
+        reason,
+        failure["reason"],
+        failure["message"],
+        failure["attempt"],
+        timestamp,
+    )
     return failure, state
 
 
@@ -289,9 +298,17 @@ def _cli_list_status(cli: OsacCLI, instance: Instance, *, retrying: bool) -> Non
     instance.wait(
         read_provisioning, lambda value: value == "expected status", f"CLI list PROVISIONING={expected}", retries=10
     )
+    LOG.info(
+        "%s CLI list provisioning=%s last_failure=%s",
+        instance.id,
+        columns["PROVISIONING"],
+        columns["LAST FAILURE"],
+    )
 
 
 def _cli_describe_status(cli: OsacCLI, instance: Instance, *, retrying: bool) -> None:
+    observed_lines: list[str] = []
+
     def read_details() -> str:
         details = run(cli.binary, "--config", cli.config_dir, "describe", "computeinstance", instance.id, timeout=30)
         assert "OSAC-7812 controlled provider diagnostic" not in details, "CLI leaked the raw AAP diagnostic"
@@ -306,13 +323,28 @@ def _cli_describe_status(cli: OsacCLI, instance: Instance, *, retrying: bool) ->
             re.escape(SAFE_MESSAGE),
             r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b",
         )
-        return (
-            "expected status"
-            if all(re.search(pattern, details) for pattern in patterns)
-            else "waiting for retry details"
+        if not all(re.search(pattern, details) for pattern in patterns):
+            return "waiting for retry details"
+        allowed = (
+            r"Provisioning:\s+Retrying",
+            r"Last Provisioning Failure Reason:\s+PROVIDER_REPORTED",
+            r"Last Provisioning Failure Message:\s+Provisioning failed\.",
+            r"Last Provisioning Failure Attempt:\s+1",
+            r"Last Provisioning Failure Observed At:\s+"
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
         )
+        observed_lines[:] = [
+            line.strip()
+            for line in details.splitlines()
+            if any(re.fullmatch(pattern, line.strip()) for pattern in allowed)
+        ]
+        return "expected status"
 
     instance.wait(read_details, lambda value: value == "expected status", "CLI describe retry status", retries=10)
+    if retrying:
+        LOG.info("%s CLI describe retry fields: %s", instance.id, " | ".join(observed_lines))
+    else:
+        LOG.info("%s CLI describe retry and failure fields cleared", instance.id)
 
 
 def _wait_for_success_feedback(grpc: GRPCClient, instance: Instance) -> None:

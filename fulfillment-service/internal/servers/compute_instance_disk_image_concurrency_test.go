@@ -143,7 +143,10 @@ type imageRaceRequest struct {
 func startImageRaceRequest(ctx context.Context, request func(context.Context) (string, error)) imageRaceRequest {
 	pid := make(chan int, 1)
 	result := make(chan imageRaceResult, 1)
+	done := make(chan struct{})
+	DeferCleanup(func() { Eventually(done).WithTimeout(5 * time.Second).Should(BeClosed()) })
 	go func() {
+		defer close(done)
 		var id string
 		err := tm.Run(ctx, func(requestCtx context.Context) error {
 			tx, err := database.TxFromContext(requestCtx)

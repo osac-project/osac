@@ -70,7 +70,9 @@ func newWorkloadClusterFeedbackReconciler(
 		},
 		Save: func(ctx context.Context, object *privatev1.WorkloadCluster) error {
 			_, err := client.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
-				Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+				Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"status.conditions", "status.managed_cluster_identity",
+				}},
 			}.Build())
 			if err != nil {
 				return err
@@ -126,5 +128,6 @@ func syncWorkloadClusterStatus(
 		conditions = append(conditions, converted)
 	}
 	status.SetConditions(conditions)
+	status.SetManagedClusterIdentity(object.Status.ManagedClusterIdentity)
 	return nil
 }

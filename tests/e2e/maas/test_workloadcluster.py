@@ -54,7 +54,7 @@ def _wait_for_registration(
 
 
 def _apply_managedcluster(
-    kubeconfig: str, name: str, labels: dict[str, str], available: bool, reason: str
+    kubeconfig: str, name: str, labels: dict[str, str], available: bool, reason: str, identity: str | None = None
 ) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "apiVersion": _MANAGED_CLUSTER_API,
@@ -68,6 +68,7 @@ def _apply_managedcluster(
         run("kubectl", "--kubeconfig", kubeconfig, "apply", "-f", file.name)
 
     status = {
+        "clusterClaims": [{"name": "id.k8s.io", "value": identity or f"test-{name}"}],
         "conditions": [
             {
                 "type": "ManagedClusterConditionAvailable",
@@ -75,7 +76,7 @@ def _apply_managedcluster(
                 "reason": reason,
                 "message": "ManagedCluster is available." if available else "ManagedCluster is unavailable.",
             }
-        ]
+        ],
     }
     run(
         "kubectl",
@@ -310,6 +311,35 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             resource_id=manual_managedcluster_name,
         )
         assert manual_observed["metadata"]["labels"]["acm.example.com/owner"] == "acm"
+
+        original_identity = f"test-{manual_managedcluster_name}"
+        run("kubectl", "--kubeconfig", maas_host_kubeconfig, "delete", "managedcluster", manual_managedcluster_name)
+        replacement_labels = {
+            "ai-grid/enabled": "replacement",
+            "ai-grid/role": "ingress",
+            "location": "east",
+            "acm.example.com/owner": "replacement",
+        }
+        _apply_managedcluster(
+            maas_host_kubeconfig,
+            manual_managedcluster_name,
+            replacement_labels,
+            True,
+            "Joined",
+            identity="replacement-identity",
+        )
+        replacement = _wait_for_registration(
+            private_grpc,
+            manual_spoke_name,
+            lambda item: _condition(item, "Available") is not None
+            and _condition(item, "Available")["status"] == "False"
+            and _condition(item, "Available")["reason"] == "ManagedClusterIdentityMismatch",
+            "replacement ManagedCluster identity mismatch feedback",
+        )
+        assert replacement["status"]["managedClusterIdentity"] == original_identity
+        assert _condition(replacement, "Unreachable")["status"] == "False"
+        replacement_observed = _get_managedcluster(maas_host_kubeconfig, manual_managedcluster_name)
+        assert replacement_observed["metadata"]["labels"] == replacement_labels
 
         initial_labels = {"ai-grid/enabled": "true", "ai-grid/role": "inference", "acm.example.com/owner": "acm"}
         _apply_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name, initial_labels, True, "Joined")

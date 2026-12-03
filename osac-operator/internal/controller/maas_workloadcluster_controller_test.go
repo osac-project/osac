@@ -13,6 +13,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,7 +34,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/utils/ptr"
@@ -111,6 +115,147 @@ func TestManagedClusterAvailability(t *testing.T) {
 	require.Equal(t, "False", available)
 	require.Equal(t, "KubeAPINotReachable", reason)
 	require.Equal(t, "probe failed", message)
+}
+
+func TestManagedClusterIdentityReadsIDClaim(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		claims []any
+		want   string
+		found  bool
+	}{
+		{name: "id claim", claims: []any{map[string]any{"name": "id.k8s.io", "value": "cluster-identity-1"}}, want: "cluster-identity-1", found: true},
+		{name: "other claim", claims: []any{map[string]any{"name": "product.example/id", "value": "not-the-id"}}},
+		{name: "empty id claim", claims: []any{map[string]any{"name": "id.k8s.io", "value": ""}}},
+		{name: "missing claims"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			object := &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{"clusterClaims": test.claims}}}
+			if test.name == "missing claims" {
+				object.Object["status"] = map[string]any{}
+			}
+			identity, found := managedClusterIdentity(object)
+			require.Equal(t, test.want, identity)
+			require.Equal(t, test.found, found)
+		})
+	}
+}
+
+func TestUpdateRegistrationObservationBindsIdentityAndAppliesDesiredLabels(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("cluster-identity-1", map[string]any{"owner": "acm"})
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	}, managedCluster)
+	kubeClient := projectedSpokeTestClient(t, registration.GetId())
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	stored := &v1alpha1.WorkloadCluster{}
+	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
+	require.Equal(t, "cluster-identity-1", stored.Status.ManagedClusterIdentity)
+	require.Equal(t, "True", string(projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status))
+	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "inference", "location": "west",
+	}, updated.GetLabels())
+	// A subsequent observation with the same claim remains normal even if Fulfillment feedback
+	// has not populated the registration status yet; the projected CR carries the first identity.
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, updated))
+	require.Equal(t, "True", string(projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status))
+}
+
+func TestUpdateRegistrationObservationRejectsReplacementBeforeApplyingLabels(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("replacement-identity", map[string]any{
+		"owner": "replacement", "ai-grid/enabled": "false", "ai-grid/role": "ingress", "location": "east",
+	})
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	}, managedCluster)
+	kubeClient := projectedSpokeTestClientWithIdentity(t, registration.GetId(), "original-identity")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	stored := &v1alpha1.WorkloadCluster{}
+	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
+	require.Equal(t, "original-identity", stored.Status.ManagedClusterIdentity)
+	require.Equal(t, "ManagedClusterIdentityMismatch", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
+	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Unreachable").Status)
+	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"owner": "replacement", "ai-grid/enabled": "false", "ai-grid/role": "ingress", "location": "east",
+	}, updated.GetLabels(), "identity mismatch must not patch labels on the replacement ManagedCluster")
+}
+
+func TestUpdateRegistrationObservationWithoutIdentityDoesNotBindOrApplyLabels(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("", map[string]any{"owner": "acm"})
+	delete(managedCluster.Object["status"].(map[string]any), "clusterClaims")
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	}, managedCluster)
+	kubeClient := projectedSpokeTestClient(t, registration.GetId())
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	stored := &v1alpha1.WorkloadCluster{}
+	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
+	require.Empty(t, stored.Status.ManagedClusterIdentity)
+	require.Equal(t, "ManagedClusterIdentityUnavailable", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
+	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
+}
+
+func TestUpdateRegistrationObservationBindsIdentityBeforeLabelPatch(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "")
+	managedCluster := testIdentityManagedCluster("cluster-identity-1", map[string]any{"owner": "acm"})
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	}, managedCluster)
+	remote.PrependReactor("patch", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("simulated label patch failure")
+	})
+	kubeClient := projectedSpokeTestClient(t, registration.GetId())
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.ErrorContains(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster),
+		"simulated label patch failure")
+	stored := &v1alpha1.WorkloadCluster{}
+	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
+	require.Equal(t, "cluster-identity-1", stored.Status.ManagedClusterIdentity,
+		"bind the first observed identity before attempting label mutation")
+	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
+}
+
+func testMaaSSpokeRegistration(id, identity string) *privatev1.WorkloadCluster {
+	status := privatev1.WorkloadClusterStatus_builder{ManagedClusterIdentity: identity}.Build()
+	return privatev1.WorkloadCluster_builder{
+		Id: id,
+		Spec: privatev1.WorkloadClusterSpec_builder{MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+			Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			ManagedClusterLabels: map[string]string{"ai-grid/enabled": "true", "location": "west"},
+		}.Build()}.Build(),
+		Status: status,
+	}.Build()
+}
+
+func testIdentityManagedCluster(identity string, labels map[string]any) *unstructured.Unstructured {
+	claims := []any{}
+	if identity != "" {
+		claims = append(claims, map[string]any{"name": managedClusterIdentityClaim, "value": identity})
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "cluster.open-cluster-management.io/v1",
+		"kind":       "ManagedCluster",
+		"metadata":   map[string]any{"name": "registered-spoke", "labels": labels},
+		"status":     map[string]any{"clusterClaims": claims, "conditions": []any{map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined", "message": "available"}}},
+	}}
 }
 
 func TestManagedClusterLabelsPatchReconcilesDesiredKeysAndPreservesUnmanagedKeys(t *testing.T) {
@@ -348,10 +493,13 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "ingress",
 			"ai-grid/stale": "remove-me", "location": "old",
 		}},
-		"status": map[string]any{"conditions": []any{map[string]any{
-			"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined",
-			"message": "ManagedCluster is available.",
-		}}},
+		"status": map[string]any{
+			"clusterClaims": []any{map[string]any{"name": managedClusterIdentityClaim, "value": "spoke-cluster-identity"}},
+			"conditions": []any{map[string]any{
+				"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined",
+				"message": "ManagedCluster is available.",
+			}},
+		},
 	}
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		managedClustersPath := "/apis/cluster.open-cluster-management.io/v1/managedclusters"
@@ -722,11 +870,16 @@ func TestMaaSStatusUpdatesProjectedCRWithoutWritingFulfillment(t *testing.T) {
 }
 
 func projectedSpokeTestClient(t *testing.T, id string) clnt.Client {
+	return projectedSpokeTestClientWithIdentity(t, id, "")
+}
+
+func projectedSpokeTestClientWithIdentity(t *testing.T, id, identity string) clnt.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	object := &v1alpha1.WorkloadCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: "osac"},
+		Status:     v1alpha1.WorkloadClusterStatus{ManagedClusterIdentity: identity},
 	}
 	return fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(object).Build()
 }

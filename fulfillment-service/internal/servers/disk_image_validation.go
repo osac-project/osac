@@ -64,7 +64,7 @@ func resolveDiskImage(
 ) (*privatev1.DiskImage, error) {
 	response, err := diskImagesDao.List().
 		SetFilter(fmt.Sprintf("this.id == %[1]s || this.metadata.name == %[1]s", strconv.Quote(key))).
-		SetLimit(1).
+		SetLimit(2).
 		Do(ctx)
 	if err != nil {
 		var deniedErr *dao.ErrDenied
@@ -75,21 +75,17 @@ func resolveDiskImage(
 			"failed to retrieve disk image '%s'", key)
 	}
 
-	var diskImage *privatev1.DiskImage
-	switch response.GetTotal() {
+	items := response.GetItems()
+	switch len(items) {
 	case 0:
 		return nil, grpcstatus.Errorf(grpccodes.NotFound,
 			"disk image '%s'%s not found", key, source)
 	case 1:
-		diskImage = response.GetItems()[0]
+		return items[0], nil
 	default:
 		// The name resolved to multiple disk images; break the tie by tenant precedence.
-		diskImage, err = resolvePreferredDiskImage(ctx, diskImagesDao, key, preferredTenant, source)
-		if err != nil {
-			return nil, err
-		}
+		return resolvePreferredDiskImage(ctx, diskImagesDao, key, preferredTenant, source)
 	}
-	return diskImage, nil
 }
 
 // resolveDiskImageReference finds the image named by a Catalog policy or resource.
@@ -123,9 +119,10 @@ func resolveDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[
 	return resolved, nil
 }
 
-// resolveLockedDiskImageReference applies the same name and scope rules while holding
-// an exclusive lock on the selected image until the request transaction ends.
-func resolveLockedDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
+// resolveShareLockedDiskImageReference applies the same name and scope rules while holding
+// a shared lock on the selected image until the request transaction ends. This blocks image
+// deletion without conflicting with other readers that hold the subnet lock first.
+func resolveShareLockedDiskImageReference(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.DiskImage], scope referenceScope, ref *privatev1.DiskImageReference, source string) (*privatev1.DiskImage, error) {
 	var err error
 	var resolved *privatev1.DiskImage
 	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && !ref.GetShared() && ref.GetProject() == "" {
@@ -133,13 +130,14 @@ func resolveLockedDiskImageReference(ctx context.Context, resourceDao *dao.Gener
 		if err != nil {
 			return nil, err
 		}
-		resolved, err = getLockedReferenceResource(ctx, resourceDao, resolved.GetId())
+		resolved, err = getShareLockedReferenceResource(ctx, resourceDao, resolved.GetId())
 		if err != nil {
 			return nil, resourceLookupError(err, "disk image", ref.GetName(), source, grpccodes.NotFound)
 		}
 	} else {
-		resolved, err = resolveLockedFullResourceReference(
+		resolved, err = resolveFullResourceReferenceWithGet(
 			ctx, resourceDao, scope, ref, "disk image", source, grpccodes.NotFound,
+			getShareLockedReferenceResource[*privatev1.DiskImage],
 		)
 		if err != nil {
 			return nil, err
@@ -207,8 +205,12 @@ func resolvePreferredDiskImage(
 			return nil, grpcstatus.Errorf(grpccodes.Internal,
 				"failed to retrieve disk image '%s'", name)
 		}
-		if response.GetTotal() >= 1 {
+		if len(response.GetItems()) > 0 {
 			return response.GetItems()[0], nil
+		}
+		if response.GetTotal() > 0 {
+			return nil, grpcstatus.Errorf(grpccodes.NotFound,
+				"disk image '%s'%s not found", name, source)
 		}
 	}
 

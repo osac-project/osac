@@ -19,6 +19,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2"
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
+import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -27,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/secret_type.proto.
  */
 export const file_osac_private_v1_secret_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc2VjcmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKWAwoGU2VjcmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEj0KBGRhdGEYAyADKAsyIS5vc2FjLnByaXZhdGUudjEuU2VjcmV0LkRhdGFFbnRyeUIMukgJmgEGIgRyAhABEjcKB2JhY2tlbmQYBCABKA4yHi5vc2FjLnByaXZhdGUudjEuU2VjcmV0QmFja2VuZEIGirUYAggBEkUKC2Nvb3JkaW5hdGVzGAUgAygLMigub3NhYy5wcml2YXRlLnYxLlNlY3JldC5Db29yZGluYXRlc0VudHJ5QgaKtRgCCAESMwoEdHlwZRgGIAEoDjIbLm9zYWMucHJpdmF0ZS52MS5TZWNyZXRUeXBlQgi6SAWCAQIQARorCglEYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4ARoyChBDb29yZGluYXRlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiTAoPU2VjcmV0UmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgiMAoUU2VjcmV0TG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSr4AQoKU2VjcmV0VHlwZRIbChdTRUNSRVRfVFlQRV9VTlNQRUNJRklFRBAAEhsKF1NFQ1JFVF9UWVBFX1BVTExfU0VDUkVUEAESGgoWU0VDUkVUX1RZUEVfS1VCRUNPTkZJRxACEhkKFVNFQ1JFVF9UWVBFX1VTRVJfREFUQRADEhYKElNFQ1JFVF9UWVBFX09QQVFVRRAEEhUKEVNFQ1JFVF9UWVBFX1ZBTFVFEAUSHgoaU0VDUkVUX1RZUEVfU1NIX1BVQkxJQ19LRVkQBhIqCiZTRUNSRVRfVFlQRV9TRVJWSUNFX0FDQ09VTlRfQ1JFREVOVElBTBAHKmkKDVNlY3JldEJhY2tlbmQSHgoaU0VDUkVUX0JBQ0tFTkRfVU5TUEVDSUZJRUQQABIYChRTRUNSRVRfQkFDS0VORF9WQVVMVBABEhYKElNFQ1JFVF9CQUNLRU5EX0hVQhACGgaKtRgCCAFCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_osac_private_v1_metadata_type]);
+  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvc2VjcmV0X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKaAwoGU2VjcmV0EgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEj0KBGRhdGEYAyADKAsyIS5vc2FjLnByaXZhdGUudjEuU2VjcmV0LkRhdGFFbnRyeUIMukgJmgEGIgRyAhABEjcKB2JhY2tlbmQYBCABKA4yHi5vc2FjLnByaXZhdGUudjEuU2VjcmV0QmFja2VuZEIGirUYAggBEkUKC2Nvb3JkaW5hdGVzGAUgAygLMigub3NhYy5wcml2YXRlLnYxLlNlY3JldC5Db29yZGluYXRlc0VudHJ5QgaKtRgCCAESNwoEdHlwZRgGIAEoDjIbLm9zYWMucHJpdmF0ZS52MS5TZWNyZXRUeXBlQgziQQEFukgFggECEAEaKwoJRGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoDDoCOAEaMgoQQ29vcmRpbmF0ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIlwKD1NlY3JldFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSIwChRTZWNyZXRMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKpsCCgpTZWNyZXRUeXBlEhsKF1NFQ1JFVF9UWVBFX1VOU1BFQ0lGSUVEEAASGwoXU0VDUkVUX1RZUEVfUFVMTF9TRUNSRVQQARIaChZTRUNSRVRfVFlQRV9LVUJFQ09ORklHEAISGQoVU0VDUkVUX1RZUEVfVVNFUl9EQVRBEAMSFgoSU0VDUkVUX1RZUEVfT1BBUVVFEAQSFQoRU0VDUkVUX1RZUEVfVkFMVUUQBRIeChpTRUNSRVRfVFlQRV9TU0hfUFVCTElDX0tFWRAGEioKJlNFQ1JFVF9UWVBFX1NFUlZJQ0VfQUNDT1VOVF9DUkVERU5USUFMEAcSIQodU0VDUkVUX1RZUEVfV0lORE9XU19VU0VSX0RBVEEQCCppCg1TZWNyZXRCYWNrZW5kEh4KGlNFQ1JFVF9CQUNLRU5EX1VOU1BFQ0lGSUVEEAASGAoUU0VDUkVUX0JBQ0tFTkRfVkFVTFQQARIWChJTRUNSRVRfQkFDS0VORF9IVUIQAhoGirUYAggBQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_osac_private_v1_metadata_type]);
 
 /**
  * Represents a secret containing typed or opaque key-value data.
@@ -57,17 +58,18 @@ export type Secret = Message<"osac.private.v1.Secret"> & {
   metadata?: Metadata | undefined;
 
   /**
-   * Opaque key-value data. Each key identifies a named entry (for example, `crt` or `key`) and the
-   * corresponding value is the raw secret material. Populated in Get responses; omitted from List and
-   * mutating responses.
+   * Opaque key-value data. Each key identifies a named entry, and the value is
+   * the raw secret material. Populated in Get responses; omitted from List and
+   * mutating responses. Data is immutable after creation for USER_DATA and
+   * WINDOWS_USER_DATA Secrets.
    *
    * @generated from field: map<string, bytes> data = 3;
    */
   data: { [key: string]: Uint8Array };
 
   /**
-   * Storage backend used to manage this secret.
-   * Optionally references a storage backend (such as Vault or Hub) for external secret.
+   * Storage backend used to manage this secret. The HUB backend is not
+   * supported for WINDOWS_USER_DATA Secrets.
    *
    * @generated from field: osac.private.v1.SecretBackend backend = 4;
    */
@@ -81,7 +83,7 @@ export type Secret = Message<"osac.private.v1.Secret"> & {
   coordinates: { [key: string]: string };
 
   /**
-   * Type of data stored in the secret.
+   * Type of data stored in the secret. Immutable after creation.
    *
    * @generated from field: osac.private.v1.SecretType type = 6;
    */
@@ -120,6 +122,14 @@ export type SecretReference = Message<"osac.private.v1.SecretReference"> & {
    * @generated from field: bool shared = 4;
    */
   shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
 };
 
 /**
@@ -181,7 +191,9 @@ export enum SecretType {
   KUBECONFIG = 2,
 
   /**
-   * Cloud-init or other instance user data. Requires a `userdata` data key.
+   * Instance user data, typically Linux cloud-init or a shell script. Requires
+   * a nonempty `userdata` data key; its format is not checked at Secret
+   * creation. Data is immutable after creation.
    *
    * @generated from enum value: SECRET_TYPE_USER_DATA = 3;
    */
@@ -215,6 +227,15 @@ export enum SecretType {
    * @generated from enum value: SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL = 7;
    */
   SERVICE_ACCOUNT_CREDENTIAL = 7,
+
+  /**
+   * Windows first-boot answer-file XML. Requires a nonempty `userdata` data
+   * key containing well-formed UTF-8 XML, at most 65,536 bytes.
+   * Data and type are immutable after creation.
+   *
+   * @generated from enum value: SECRET_TYPE_WINDOWS_USER_DATA = 8;
+   */
+  WINDOWS_USER_DATA = 8,
 }
 
 /**

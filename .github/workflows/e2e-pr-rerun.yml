@@ -18,16 +18,17 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E VMaaS PR suite"
       - "E2E CaaS PR suite"
       - "E2E BMaaS PR suite"
+      - "E2E BMaaS NetBox PR suite"
+      - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"
       - "E2E VMaaS Netris PR suite"
-      - "E2E Stretched Netris PR suite"
     types: [in_progress]
 
 permissions: {}
 
 jobs:
   restarted:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-rerun.yml@728d1b064cdbfa429c68ce5bc5a35b47b6c127d7  # v1.3.10
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-rerun.yml@3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
     with:
       lines-kind: statuses  # the same as decide, track and finish in e2e-pr.yml
     permissions:

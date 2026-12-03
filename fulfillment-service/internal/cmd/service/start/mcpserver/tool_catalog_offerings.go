@@ -65,6 +65,8 @@ type DeleteCatalogOfferingInput struct {
 }
 
 type CatalogOfferingOutput struct {
+	writeResult
+
 	Kind      string   `json:"kind"`
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
@@ -74,6 +76,8 @@ type CatalogOfferingOutput struct {
 }
 
 type DeleteCatalogOfferingOutput struct {
+	writeResult
+
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 }

@@ -143,6 +143,33 @@ var _ = Describe("Generic DAO", func() {
 		createProject(ctx, "my-tenant", "my-project")
 	})
 
+	It("sets and clears a local variable in the mutation's PostgreSQL transaction", func() {
+		var value any = "O'Reilly"
+		generic, err := NewGenericDAO[*testsv1.Object]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			AddLocalVariable("test", func(context.Context) (any, error) { return value, nil }).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		response, err := generic.Create().SetObject(testsv1.Object_builder{
+			Metadata: testsv1.Metadata_builder{Tenant: "my-tenant", Name: "my-object"}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		var stored string
+		readSetting := func() string {
+			Expect(tx.QueryRow(ctx, "select current_setting($1, true)", "osac.test").Scan(&stored)).To(Succeed())
+			return stored
+		}
+		Expect(readSetting()).To(Equal("O'Reilly"))
+
+		value = (*string)(nil)
+		_, err = generic.Update().SetObject(response.GetObject()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(readSetting()).To(BeEmpty())
+	})
+
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
 			generic, err := NewGenericDAO[*testsv1.Object]().
@@ -693,10 +720,18 @@ var _ = Describe("Generic DAO", func() {
 			object := response.GetObject()
 
 			// Delete the object:
-			_, err = generic.Delete().
+			deleteResponse, err := generic.Delete().
 				SetId(object.GetId()).
 				Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+
+			// Verify that the response contains the deleted object with its deletion timestamp
+			// set, even though the deletion was immediate:
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMyString()).To(Equal("my value"))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify that the object has been deleted and the data copied to the archive table:
 			row := tx.QueryRow(ctx, `select count(*) from objects where id = $1`, object.GetId())
@@ -764,10 +799,18 @@ var _ = Describe("Generic DAO", func() {
 			object := response.GetObject()
 
 			// Delete the object:
-			_, err = generic.Delete().
+			deleteResponse, err := generic.Delete().
 				SetId(object.GetId()).
 				Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+
+			// Verify that the response contains the deleted object, still carrying its
+			// finalizers and its newly set deletion timestamp:
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetFinalizers()).To(ConsistOf("a"))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify that it hasn't been archived:
 			row := tx.QueryRow(ctx, `select count(*) from archived_objects where id = $1`, object.GetId())
@@ -2422,11 +2465,11 @@ var _ = Describe("Generic DAO", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			filterSQL, err := clusterDao.filterTranslator.Translate(ctx, `this.metadata.labels['ordinary'] == 'visible'`)
+			filterSQL, filterArgs, err := clusterDao.filterTranslator.Translate(ctx, `this.metadata.labels['ordinary'] == 'visible'`, 0)
 			Expect(err).ToNot(HaveOccurred())
 			_, err = tx.Exec(ctx, `set local enable_seqscan = off`)
 			Expect(err).ToNot(HaveOccurred())
-			rows, err := tx.Query(ctx, `explain select id from clusters where `+filterSQL)
+			rows, err := tx.Query(ctx, `explain select id from clusters where `+filterSQL, filterArgs...)
 			Expect(err).ToNot(HaveOccurred())
 			defer rows.Close()
 			var queryPlan strings.Builder

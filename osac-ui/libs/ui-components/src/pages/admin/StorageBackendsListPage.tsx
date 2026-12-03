@@ -42,15 +42,15 @@ export const StorageBackendsListPage = () => {
 
   const filter = useMemo(() => buildStorageBackendListFilter(search.trim()), [search]);
 
-  const { data, isLoading, error } = useListResource(StorageBackends, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(StorageBackends, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(StorageBackends, { filter });
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search.trim());
   const showEmptyState = !isLoading && !error && items.length === 0;
@@ -67,30 +67,20 @@ export const StorageBackendsListPage = () => {
     );
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No storage backends found')} headingLevel="h2">
-        <EmptyStateBody>{t('No storage backends are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No storage backends match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} storage backend', { count: totalItems })
-      : t('{{shown}} of {{total}} storage backends', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No storage backends found')} headingLevel="h2">
+      <EmptyStateBody>{t('No storage backends are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No storage backends match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -106,9 +96,8 @@ export const StorageBackendsListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

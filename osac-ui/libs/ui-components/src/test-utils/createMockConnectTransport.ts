@@ -1,4 +1,4 @@
-import type { MessageInitShape } from '@bufbuild/protobuf';
+import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type Transport, createRouterTransport } from '@connectrpc/connect';
 
 import type {
@@ -7,6 +7,10 @@ import type {
   SelfSubjectAccessReviewsCreateRequest,
 } from '@osac/types';
 import {
+  AddOnOperator,
+  AddOnOperators,
+  type AddOnOperatorsListRequest,
+  AddOnOperatorsListResponseSchema,
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemsCreateRequest,
   BareMetalInstanceCatalogItemsCreateResponse,
@@ -79,8 +83,14 @@ import {
   RoleBinding,
   Secret,
   SecurityGroup,
+  SecurityGroupSchema,
+  type SecurityGroupsCreateRequest,
+  type SecurityGroupsCreateResponse,
   type SecurityGroupsDeleteRequest,
   type SecurityGroupsDeleteResponse,
+  type SecurityGroupsGetRequest,
+  type SecurityGroupsUpdateRequest,
+  type SecurityGroupsUpdateResponse,
   SelfSubjectAccessReviews,
   SelfSubjectAccessReviewsCreateResponseSchema,
   ServiceTier,
@@ -177,6 +187,10 @@ import type {
   InstanceTypesListResponse,
   InstanceTypesUpdateRequest,
   InstanceTypesUpdateResponse,
+  AddOnOperator as PrivateAddOnOperator,
+  AddOnOperatorsGetRequest as PrivateAddOnOperatorsGetRequest,
+  AddOnOperatorsListRequest as PrivateAddOnOperatorsListRequest,
+  AddOnOperatorsUpdateRequest as PrivateAddOnOperatorsUpdateRequest,
   BareMetalInstanceType as PrivateBareMetalInstanceType,
   InstanceType as PrivateInstanceType,
   Tenant as PrivateTenant,
@@ -209,6 +223,10 @@ import {
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
+  AddOnOperators as PrivateAddOnOperators,
+  AddOnOperatorsGetResponseSchema as PrivateAddOnOperatorsGetResponseSchema,
+  AddOnOperatorsListResponseSchema as PrivateAddOnOperatorsListResponseSchema,
+  AddOnOperatorsUpdateResponseSchema as PrivateAddOnOperatorsUpdateResponseSchema,
   BareMetalInstanceTypes as PrivateBareMetalInstanceTypes,
   InstanceTypes as PrivateInstanceTypes,
   Tenants as PrivateTenants,
@@ -228,6 +246,8 @@ import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
 import { UnauthorizedError } from '../utils/unauthorizedError';
 
 export type MockApiFixtures = {
+  addOnOperators?: AddOnOperator[];
+  privateAddOnOperators?: PrivateAddOnOperator[];
   enabledServices?: ServiceTier[];
   catalogItems?: ComputeInstanceCatalogItem[];
   computeInstances?: ComputeInstance[];
@@ -501,6 +521,26 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onAddOnOperatorList?: (
+    req: AddOnOperatorsListRequest,
+  ) =>
+    | MessageInitShape<typeof AddOnOperatorsListResponseSchema>
+    | Promise<MessageInitShape<typeof AddOnOperatorsListResponseSchema>>;
+  onPrivateAddOnOperatorGet?: (
+    req: PrivateAddOnOperatorsGetRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsGetResponseSchema>>;
+  onPrivateAddOnOperatorList?: (
+    req: PrivateAddOnOperatorsListRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsListResponseSchema>>;
+  onPrivateAddOnOperatorUpdate?: (
+    req: PrivateAddOnOperatorsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -569,6 +609,7 @@ export type MockTransportOverrides = {
   onClusterVersionList?: (
     req: ClusterVersionsListRequest,
   ) => MessageInitShape<typeof ClusterVersionsListResponseSchema>;
+  onClusterVersionGet?: () => { object?: ClusterVersion } | Promise<{ object?: ClusterVersion }>;
   onIdentityProviderCreate?: (
     req: IdentityProvidersCreateRequest,
   ) => IdentityProvidersCreateResponse;
@@ -597,7 +638,9 @@ export type MockTransportOverrides = {
     | Promise<MessageInitShape<typeof StorageBackendsDeleteResponseSchema>>;
   onExternalIPPoolList?: (
     req: ExternalIPPoolsListRequest,
-  ) => MessageInitShape<typeof ExternalIPPoolsListResponseSchema>;
+  ) =>
+    | MessageInitShape<typeof ExternalIPPoolsListResponseSchema>
+    | Promise<MessageInitShape<typeof ExternalIPPoolsListResponseSchema>>;
   onExternalIPPoolCreate?: (
     req: ExternalIPPoolsCreateRequest,
   ) => ExternalIPPoolsCreateResponse | Promise<ExternalIPPoolsCreateResponse>;
@@ -685,6 +728,15 @@ export type MockTransportOverrides = {
     req: VirtualNetworksDeleteRequest,
   ) => VirtualNetworksDeleteResponse | Promise<VirtualNetworksDeleteResponse>;
   onSecurityGroupList?: (req: unknown) => void;
+  onSecurityGroupGet?: (
+    req: SecurityGroupsGetRequest,
+  ) => { object?: SecurityGroup } | Promise<{ object?: SecurityGroup }>;
+  onSecurityGroupCreate?: (
+    req: SecurityGroupsCreateRequest,
+  ) => SecurityGroupsCreateResponse | Promise<SecurityGroupsCreateResponse>;
+  onSecurityGroupUpdate?: (
+    req: SecurityGroupsUpdateRequest,
+  ) => SecurityGroupsUpdateResponse | Promise<SecurityGroupsUpdateResponse>;
   onSecurityGroupDelete?: (
     req: SecurityGroupsDeleteRequest,
   ) => SecurityGroupsDeleteResponse | Promise<SecurityGroupsDeleteResponse>;
@@ -721,10 +773,12 @@ export const createMockConnectTransport = (
     ServiceTier.VMAAS,
     ServiceTier.BMAAS,
   ];
+  const privateAddOnOperators = [...(fixtures.privateAddOnOperators ?? [])];
   const catalogItems = fixtures.catalogItems ?? [];
   const clusters = fixtures.clusters ?? [];
   const computeInstances = fixtures.computeInstances ?? [];
   const clusterCatalogItems = fixtures.clusterCatalogItems ?? [];
+  const addOnOperators = fixtures.addOnOperators ?? [];
   const bareMetalCatalogItems = fixtures.bareMetalCatalogItems ?? [];
   const bareMetalInstanceTemplates = fixtures.bareMetalInstanceTemplates ?? [];
   const clusterTemplates = fixtures.clusterTemplates ?? [];
@@ -765,6 +819,66 @@ export const createMockConnectTransport = (
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
+      });
+
+      router.service(AddOnOperators, {
+        list: (req) => {
+          if (overrides.onAddOnOperatorList) {
+            return overrides.onAddOnOperatorList(req);
+          }
+          const match = req.filter?.match(/\.contains\(("(?:[^"\\]|\\.)*")\)/);
+          const search = match ? (JSON.parse(match[1]) as string).toLowerCase() : '';
+          const idMatch = req.filter?.match(/this\.id in \[([^\]]*)\]/);
+          const ids = idMatch ? (JSON.parse(`[${idMatch[1]}]`) as string[]) : undefined;
+          const matching = addOnOperators.filter(
+            (operator) =>
+              (!ids || ids.includes(operator.id)) &&
+              (operator.title.toLowerCase().includes(search) ||
+                operator.metadata?.name.toLowerCase().includes(search)),
+          );
+          const items = matching.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? matching.length),
+          );
+          return { items, size: items.length, total: matching.length };
+        },
+        get: (req) => ({ object: addOnOperators.find((operator) => operator.id === req.id) }),
+      });
+
+      router.service(PrivateAddOnOperators, {
+        list: (req) => {
+          if (overrides.onPrivateAddOnOperatorList) {
+            return overrides.onPrivateAddOnOperatorList(req);
+          }
+          const searchLiteral = req.filter?.match(/^this\.title\.contains\((.+)\)$/)?.[1];
+          const search = searchLiteral ? (JSON.parse(searchLiteral) as string) : '';
+          const matches = privateAddOnOperators.filter((operator) =>
+            operator.title.includes(search),
+          );
+          const items = matches.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? matches.length),
+          );
+          return { items, size: items.length, total: matches.length };
+        },
+        get: (req) =>
+          overrides.onPrivateAddOnOperatorGet?.(req) ?? {
+            object: privateAddOnOperators.find((item) => item.id === req.id),
+          },
+        create: (req) => ({ object: req.object }),
+        update: (req) => {
+          if (overrides.onPrivateAddOnOperatorUpdate) {
+            return overrides.onPrivateAddOnOperatorUpdate(req);
+          }
+          const operator = privateAddOnOperators.find((item) => item.id === req.object?.id);
+          if (!operator) {
+            throw new ConnectError('Add-on operator not found in test', Code.NotFound);
+          }
+          operator.published = req.object?.published;
+          return { object: operator };
+        },
+        delete: () => ({}),
+        signal: () => ({}),
       });
 
       router.service(ComputeInstanceCatalogItems, {
@@ -933,9 +1047,10 @@ export const createMockConnectTransport = (
             ),
           };
         },
-        get: (req) => ({
-          object: clusterVersions.find((i) => i.id === req.id),
-        }),
+        get: (req) =>
+          overrides.onClusterVersionGet?.() ?? {
+            object: clusterVersions.find((i) => i.id === req.id),
+          },
       });
 
       router.service(VirtualNetworks, {
@@ -1018,6 +1133,36 @@ export const createMockConnectTransport = (
             return { items: [], size: 0, total };
           }
           return { items, size: items.length, total };
+        },
+        get: async (req) => {
+          if (overrides.onSecurityGroupGet) {
+            return await overrides.onSecurityGroupGet(req);
+          }
+          return { object: securityGroups.find((group) => group.id === req.id) };
+        },
+        create: async (req) => {
+          if (overrides.onSecurityGroupCreate) {
+            return await overrides.onSecurityGroupCreate(req);
+          }
+          const object = create(SecurityGroupSchema, {
+            ...req.object,
+            id: `sg-${securityGroups.length + 1}`,
+          });
+          securityGroups.push(object);
+          return { object };
+        },
+        update: async (req) => {
+          if (overrides.onSecurityGroupUpdate) {
+            return await overrides.onSecurityGroupUpdate(req);
+          }
+          const index = securityGroups.findIndex((group) => group.id === req.object?.id);
+          if (index !== -1) {
+            securityGroups[index] = create(SecurityGroupSchema, {
+              ...securityGroups[index],
+              ...req.object,
+            });
+          }
+          return { object: securityGroups[index] };
         },
         delete: (req) => {
           if (overrides.onSecurityGroupDelete) {
@@ -1414,12 +1559,7 @@ export const createMockConnectTransport = (
               id: 'new-tenant-1',
               metadata: req.object?.metadata,
               spec: req.object?.spec,
-              status: {
-                breakGlassCredentials: {
-                  username: 'break-glass-admin',
-                  password: 'temp-password-123',
-                },
-              },
+              status: {},
             },
           };
         },

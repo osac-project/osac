@@ -322,6 +322,11 @@ CaaS prerequisite because hosted control planes use the hub's default
 Set `topolvm.enabled: true` only for the Kind `dev-full` local CSI setup; its
 TopoLVM storage class is not the cluster default.
 
+Here, `lvms.enabled` controls infrastructure installation and configuration.
+The separate Phase 2 `osac` chart value registers the local backend and tier;
+the AAP opt-in for OSAC CSI StorageClasses on SNO VMaaS is described in
+[Local LVMS CSI StorageClasses](../../../osac-aap/README.md#local-lvms-csi-storageclasses).
+
 ### Phase 1a: install prerequisite Operators
 
 Before upgrading an existing release, inspect its effective values:
@@ -1556,6 +1561,31 @@ The chart-managed LVMS allowlist is intended for development and CI. Production
 customers who manage LVMS should leave `lvms.enabled: false` and configure
 their own `LVMCluster` device selector. This change does not alter the separate
 manual prerequisite manifest or remote-cluster bootstrap path.
+
+### CaaS ACM registration policy
+
+Regular CaaS clusters are not registered with ACM; AI MaaS clusters are.
+No tenant-side setting is required.
+
+- **OSAC-managed MCE:** Set `mce.enabled: true` in the infrastructure values.
+  The infrastructure hook applies the policy and waits for the local HyperShift
+  agent to finish rolling out with auto-import disabled.
+- **Existing MCE/RHACM:** Keep `mce.enabled: false`. Ask the hub administrator
+  to add or update this entry in `spec.customizedVariables` on
+  `AddOnDeploymentConfig` `multicluster-engine/hypershift-addon-deploy-config`,
+  preserving other entries:
+
+  ```yaml
+  - name: autoImportDisabled
+    value: "true"
+  ```
+
+On an existing hub, the administrator must verify that the HyperShift agent
+Deployment serving CaaS has `DISABLE_AUTO_IMPORT=true` in its agent container
+and that its rollout is complete before enabling provisioning. AAP jobs do not
+read or change this policy. Recheck the rollout after changing the shared policy
+or agent configuration. The setting affects every HostedCluster served by that
+agent, not just OSAC's clusters. Existing ACM registrations are not removed.
 
 ### Skipping Phase 1 Entirely
 

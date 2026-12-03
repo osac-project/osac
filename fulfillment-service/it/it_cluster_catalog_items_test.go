@@ -73,7 +73,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -91,7 +91,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				TemplateParameters: catalogItemParameterPolicies(),
 			}.Build())
 			Expect(item.GetFields().GetNetwork().GetPodCidr().GetLocked()).To(Equal("10.132.0.0/14"))
-			Expect(item.GetFields().GetNodeSets().GetEditable().GetDefaultValue().GetItems()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(item.GetFields().GetNodeSets().GetEditable().GetDefaultValue().GetItems()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 
 			By("creating a cluster with caller-selected version and node set")
 			request := publicv1.ClusterSpec_builder{
@@ -100,8 +100,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Network:     publicv1.ClusterNetwork_builder{ServiceCidr: new("172.32.0.0/16")}.Build(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{
 					"extra": publicv1.ClusterNodeSet_builder{
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Shared: true}.Build(),
-						Size:                  new(int32(3)),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Shared: true}.Build()}.Build(),
+						Size:      new(int32(3)),
 					}.Build(),
 				},
 				TemplateParameters: map[string]*anypb.Any{"size": catalogItemParameterValue(wrapperspb.Int32(0))},
@@ -123,7 +123,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(spec.GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 			Expect(spec.GetNetworkAttachment().GetSecurityGroups()[0].GetId()).To(Equal(network.securityGroupID))
 			Expect(spec.GetNodeSets()).To(HaveLen(1))
-			Expect(spec.GetNodeSets()["extra"].GetBaremetalInstanceType().GetId()).To(Equal(extraBmit))
+			Expect(spec.GetNodeSets()["extra"].GetBareMetal().GetInstanceType().GetId()).To(Equal(extraBmit))
 			Expect(spec.GetNodeSets()).NotTo(HaveKey("workers"))
 			Expect(spec.HasAutoExternalIpAttachment()).To(BeTrue())
 			Expect(spec.GetAutoExternalIpAttachment()).To(BeFalse())
@@ -143,7 +143,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(defaulted.GetSpec().GetVersion().GetId()).To(Equal(version))
 			Expect(proto.Equal(defaulted.GetSpec().GetTemplateParameters()["size"], catalogItemParameterValue(wrapperspb.Int32(20)))).To(BeTrue())
 			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetSize()).To(Equal(int32(4)))
-			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 
 			By("rejecting caller inputs that conflict with locked policies or lack hardware")
 			type invalidInput struct {
@@ -207,7 +207,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			locked := publicv1.ClusterNodeSetMap_builder{
 				Items: map[string]*publicv1.ClusterCatalogNodeSet{
 					"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 					}.Build(),
 				},
 			}.Build()
@@ -284,7 +284,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
@@ -346,7 +346,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						PullSecretSecret:  publicv1.SecretLocalReference_builder{Id: secret}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -355,7 +355,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(result.GetObject().GetSpec().GetVersion().GetId()).To(Equal(version))
 			Expect(result.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(result.GetObject().GetSpec().GetPullSecretSecret().GetId()).To(Equal(secret))
-			Expect(result.GetObject().GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(result.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 			listed, e := client.List(ctx, publicv1.ClustersListRequest_builder{Filter: new("this.metadata.name == '" + name + "'")}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())
@@ -390,7 +390,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Template:          publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -402,7 +402,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Template:          publicv1.ClusterTemplateReference_builder{Id: systemTemplate}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -436,7 +436,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						NetworkAttachment: bad,
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -477,7 +477,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -568,7 +568,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				SshKey:            publicv1.SecretReference_builder{Id: memberSSHKeySecret}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			created, err := createClusterFixture(ctx, memberConn, spec)
@@ -762,7 +762,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						Locked: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -806,8 +806,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Shared: true}.Build(),
+								Size:      3,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Shared: true}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build(),
@@ -932,7 +932,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"extra": publicv1.ClusterCatalogNodeSet_builder{Size: 3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Shared: true}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Shared: true}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build()}.Build(),
@@ -964,6 +964,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
 			firstVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			secondVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.0")
+			// Ordinary updates must remain strictly newer than the stored version.
+			thirdVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.1")
+			fourthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.2")
+			fifthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.3")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
@@ -981,7 +985,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			first, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
@@ -1037,10 +1041,13 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			_, e = createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
 			expectCatalogItemStatusCode(e, codes.NotFound)
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: firstVersion}.Build()}.Build()}.Build(),
+				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: thirdVersion}.Build()}.Build()}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.version"),
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
+			liveAfterUnpublish, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
+			Expect(e).NotTo(HaveOccurred())
+			Expect(liveAfterUnpublish.GetObject().GetSpec().GetVersion().GetId()).To(Equal(thirdVersion))
 
 			By("updating through the public API after catalog deletion")
 			// The stored catalog reference is provenance; ordinary updates use the materialized inputs.
@@ -1051,7 +1058,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Id: first.GetId(),
 					Spec: publicv1.ClusterSpec_builder{
 						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						Version:     publicv1.ClusterVersionReference_builder{Id: secondVersion}.Build(),
+						Version:     publicv1.ClusterVersionReference_builder{Id: fourthVersion}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
@@ -1060,7 +1067,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			updated, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(secondVersion))
+			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fourthVersion))
 
 			internal := privatev1.NewClustersClient(tool.InternalView().AdminConn())
 			By("updating through the private API after catalog deletion")
@@ -1069,7 +1076,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Id: first.GetId(),
 					Spec: privatev1.ClusterSpec_builder{
 						CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						Version:     privatev1.ClusterVersionReference_builder{Id: firstVersion}.Build(),
+						Version:     privatev1.ClusterVersionReference_builder{Id: fifthVersion}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
@@ -1078,7 +1085,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			privateUpdated, e := internal.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
+			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fifthVersion))
 
 			By("rejecting provenance mutation through the public API")
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
@@ -1151,8 +1158,8 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 					Editable: publicv1.EditableClusterNodeSetMap_builder{
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  1,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit}.Build(),
+								Size:      1,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
 					}.Build(),

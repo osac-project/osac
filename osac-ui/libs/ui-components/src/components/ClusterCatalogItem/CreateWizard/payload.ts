@@ -20,7 +20,7 @@ const toTrimmedString = (value: string) => value.trim();
 const toVersionReference = (value: ResourceSelectValue) => ({
   id: value.id,
   name: value.name,
-  shared: true,
+  tenant: 'shared',
 });
 
 const toNodeSetMap = (value: ClusterNodeSetRow[]) => {
@@ -30,7 +30,11 @@ const toNodeSetMap = (value: ClusterNodeSetRow[]) => {
         value.map((row) => [
           row.name,
           {
-            baremetalInstanceType: { id: row.hostType.id, name: row.hostType.name, shared: true },
+            baremetalInstanceType: {
+              id: row.hostType.id,
+              name: row.hostType.name,
+              tenant: 'shared',
+            },
             size: row.size,
           },
         ]),
@@ -46,6 +50,17 @@ const buildClusterCatalogItemFieldsPayload = (
   item?: ClusterCatalogItem,
 ): CatalogItemFieldsInit => {
   const fields: CatalogItemFieldsInit = {};
+
+  const addOnOperators = catalogFieldPolicyFromValue(
+    values.addOnOperators,
+    (value) => value.length === 0,
+    (value) => ({ items: value }),
+  );
+  if (addOnOperators) {
+    fields.addOnOperators = addOnOperators;
+  } else if (item?.fields?.addOnOperators) {
+    fields.addOnOperators = undefined;
+  }
 
   const version = catalogFieldPolicyFromValue(values.version, isEmptyResource, toVersionReference);
   if (version) {

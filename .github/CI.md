@@ -16,11 +16,13 @@ auto-merge (`e2e-pr.yml`, job `Auto-merge`). To keep one pull request from mergi
 convert it to a draft. The queue runs `CI` and
 `E2E` again on the result of merging, so what lands is what was tested.
 
-## Optional: BMaaS Netris
+## BMaaS Netris
 
-The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) is not part of `E2E` and is not
-required: the policy marks it `manual_only`, so the decision never chooses it and the `E2E` check does not wait for it.
-Start it on a pull request with the comment `/test bmaas-netris` (any member of the organization, any approval state), or by
+The BMaaS Netris end-to-end test (a real Netris lab on an AWS box) runs for networking changes only: the policy gives it
+the `connectivity` filter of `filters/ci-filters.yml` (the networking paths, kept by hand). For such a change the
+decision chooses it like any suite, the `E2E` check waits for it and counts it, and the merge queue runs it
+(`e2e-queue.yml`); any other change does not run it.
+Start it by hand on any pull request with the comment `/test bmaas-netris` (any member of the organization, any approval state), or by
 checking its box in the E2E comment of the pull request; the suite has its own line, `E2E / BMaaS Netris Full Install`, and
 the decision runs it through `workflows/e2e-pr-bmaas-netris.yml`, which calls `workflows/e2e-bmaas-netris-full-install.yml`. It can also be started from the Actions page
 ("E2E BMaaS Netris Full Install", Run workflow, with the pull request's number, repository, branch and commit). A label no longer
@@ -61,11 +63,12 @@ scheduled suites.
 - Each policy variant uses `variant_of: <service>` and `tier: full`; the service's PR workflow passes the tier to its
   full-install wrapper.
 
-## Optional: VMaaS Netris
+## VMaaS Netris
 
 The VMaaS Netris suite uses the `vmaas-ci` profile with `values/vmaas-ci/netris.yaml`
 (which sets the operator's AAP status poll interval to 5s) and the Netris backend of
-osac-test-infra. It is manual-only: start it with `/test vmaas-netris` or its checkbox in
+osac-test-infra. Like the BMaaS Netris suite it runs for networking changes (the `connectivity`
+filter), counts in `E2E` and runs in the merge queue; start it by hand with `/test vmaas-netris` or its checkbox in
 the pull request comment. The job runs `test_vmaas_networking.py` with `-x`, so it stops at
 the first failed test: `test_00`..`test_13`, and
 the single teardown test `test_14`. Its NAT and ExternalIP tests always run and fail with a
@@ -77,16 +80,36 @@ moved coverage.
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
 routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
 
-## Optional: Stretched VMaaS/BMaaS Netris
+## Stretched VMaaS/BMaaS networking
 
 The stretched networking suite checks shared-subnet connectivity between a
-ComputeInstance and a BareMetalInstance. Start it with `/test stretched-netris`
-or its checkbox in the pull request's E2E comment. It has a separate
-`E2E / Stretched Netris Full Install` line and uses the `full-ci`
-profile with `values/full-ci/netris.yaml`. The workflow provisions the Netris/EVPN infrastructure; the test
-itself checks OSAC networking behavior and is not backend-specific. The broad
-Netris `full` suite excludes `tests/e2e/networking/vmaas` and
-`tests/e2e/networking/bmaas` and includes this test.
+ComputeInstance and a BareMetalInstance. It has no GitHub Actions workflow and
+no line on the pull request: run it by hand against a Netris lab with
+`make e2e INFRA=netris DEPLOY_SUITE=full TEST_SUITE=stretched` in
+osac-test-infra, which uses the `full-ci` profile with
+`values/full-ci/netris.yaml`. The broad Netris `full` suite excludes
+`tests/e2e/networking/vmaas` and `tests/e2e/networking/bmaas` and includes
+this test.
+
+## Skipping the tests of one pull request (fast track)
+
+For a change that cannot wait, a member of the team named in `fast_track.team` of `.github/e2e-policy.yml` can skip every test
+of one pull request: Actions, **Fast track**, **Run workflow**, with the number of the pull request and a reason. Until the
+policy has that key nobody may, and the workflow refuses. The refusals, what it does and what it does not are in osac-ci's
+`docs/CALLERS.md` ("Fast track"); in short:
+
+- The `E2E` check of the head commit passes, titled `Fast track: skipped by <login>: <reason>`; the suites that run are
+  cancelled. The `CI` check is written as passed too, the same way (`fast_track.ci_check`: the form writes it with its own
+  token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
+  for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
+  check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
+  no leg.)
+- The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
+- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
+  everything while it is on.
+- It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
+  `.github/` or `CODEOWNERS` is never fast-tracked.
+- The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.
 
 ## Approvals after a rebase, and pull requests from forks
 
@@ -118,6 +141,14 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `tests/e2e/` and the E2E workflows | the `E2E` suites the change affects (`e2e-policy.yml`) |
 
 The CaaS Kind integration test is separate from full-install `E2E`.
+
+## A leg that repeats on a pull request
+
+A leg in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
+only the fulfillment-service integration test: five jobs over the same commit, so a test that fails once in a while is
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other leg, and the run
+shows the five as separate rows. The merge queue, the scheduled and manual runs of `integration-tests.yml` and the
+flake-detection campaigns keep one execution per leg.
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
 
@@ -162,7 +193,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-pr-vmaas.yml`, see below). The line on the pull request follows that run (waiting for a runner, running, then passed
   or failed, with a link to its log); a suite the policy did not pick does not run and has no line.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-stretched-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
@@ -183,8 +214,7 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test vmaas-netris` starts the separate VMaaS Netris suite; `/test stretched-netris` starts the shared-subnet
-  connectivity test. Each requires a dedicated Netris lab. The rules they apply
+  `/test vmaas-netris` starts the separate VMaaS Netris suite. Each requires a dedicated Netris lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.

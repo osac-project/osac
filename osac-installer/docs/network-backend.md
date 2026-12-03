@@ -14,8 +14,10 @@ global:
     excludedIpv4Cidrs: []          # provider infrastructure ranges
     fabricManager: acme_fabric     # required: the Fabric Manager registration name
     k8sManager: cudn_evpn          # "" or cudn_evpn; required with VMaaS
-    agentlessNet:
-      transitPoolCidr: 100.64.0.0/16  # AgentlessNet only; required with provisioning
+    # AgentlessNet only: set with fabricManager: agentless_net and required
+    # with provisioning. The installer rejects it under any other manager.
+    # agentlessNet:
+    #   transitPoolCidr: 100.64.0.0/16
     networkClass:
       defaults:
         virtualNetworkIPv4CIDR: 10.200.0.0/16

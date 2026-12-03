@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { createTenant } from '../../../libs/test-utils/src/tenants.page';
 import {
@@ -8,10 +10,18 @@ import {
   writeTenantRunState,
 } from '../src/shared/run_state';
 
-test('records the created tenant before a credentials dialog failure', async ({ page }) => {
+test('records the created tenant before a credentials page failure', async ({ browser }) => {
   const tenantName = 'tenant-owned';
   const creationTimestamp = '2026-01-01T12:00:00Z';
   const runId = randomBytes(8).toString('hex');
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ object: { id: tenantName, metadata: { creationTimestamp } } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const context = await browser.newContext({ baseURL: `http://127.0.0.1:${port}` });
+  const page = await context.newPage();
   await page.route('**/tenant-create', (route) =>
     route.fulfill({
       contentType: 'text/html',
@@ -21,8 +31,6 @@ test('records the created tenant before a credentials dialog failure', async ({ 
         <script>
           document.getElementById('register').onclick = async () => {
             await fetch('/api/fulfillment/osac.private.v1.Tenants/Create', { method: 'POST' });
-            document.body.insertAdjacentHTML('beforeend',
-              '<div role="dialog" aria-label="Break-glass credentials"><h4><span>Danger alert: </span>Failed to retrieve break-glass credentials.</h4></div>');
           };
         </script>`,
     }),
@@ -30,15 +38,30 @@ test('records the created tenant before a credentials dialog failure', async ({ 
   await page.route('**/api/fulfillment/osac.private.v1.Tenants/Create', (route) =>
     route.fulfill({ json: { object: { id: tenantName, metadata: { creationTimestamp } } } }),
   );
+  await page.route('**/admin/tenants', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1>Tenants</h1><button id="list-view" aria-pressed="true">List</button>
+        <table role="grid" aria-label="Tenants"><tbody><tr>
+        <td data-label="Tenant">${tenantName}</td><td data-label="Status">Synced</td>
+        </tr></tbody></table>`,
+    }),
+  );
+  await page.route('**/admin/tenants/tenant-owned', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<p>Unable to load credentials</p>' }),
+  );
   try {
+    page.setDefaultTimeout(1_000);
     await page.goto('/tenant-create');
     await expect(
       createTenant(page, tenantName, (tenant) => writeTenantRunState(runId, tenant)),
-    ).rejects.toThrow(
-      'The tenant was created, but the UI failed to retrieve break-glass credentials.',
-    );
+    ).rejects.toThrow(/Reveal values/);
     await expect(readTenantRunState(runId)).resolves.toEqual({ id: tenantName, creationTimestamp });
   } finally {
     await removeTenantRunState(runId);
+    await context.close();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
   }
 });

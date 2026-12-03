@@ -65,6 +65,7 @@ var kindsThatUseNothing = []string{
 	"FabricDomain",
 	"Hub",
 	"IdentityProvider",
+	"Model",
 	"NetworkClass",
 	"Project",
 	"ProjectMembership",
@@ -81,9 +82,11 @@ var kindsThatUseNothing = []string{
 	"StorageBackend",
 	"StorageTier",
 	"Subnet",
+	"Subscription",
 	"Tenant",
 	"TenantBillingAssignment",
 	"User",
+	"WorkloadCluster",
 }
 
 // Kind is the quota price of one resource kind, from its annotations.

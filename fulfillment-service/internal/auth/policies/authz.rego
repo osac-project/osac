@@ -84,7 +84,7 @@ admin_groups := {
   "admins",
 }
 
-# Cloud provider admin roles - users that are allowed to act as administrators.
+# Cloud Provider Admin realm roles grant provider-wide model and subscription access.
 cloud_provider_admin_roles := {
   "cloud-provider-admin",
 }
@@ -210,6 +210,13 @@ is_admin if {
   role in cloud_provider_admin_roles
 }
 
+# Check if an account has the Cloud Provider Admin role:
+default is_cloud_provider_admin = false
+is_cloud_provider_admin if {
+  some role in subject_realm_roles
+  role in cloud_provider_admin_roles
+}
+
 # Check if an account is a tenant admin (can manage users AND IdP in their tenant):
 default is_tenant_admin = false
 is_tenant_admin if {
@@ -247,10 +254,29 @@ is_csi if {
   role in csi_client_roles
 }
 
-# Reader restrictions apply only when no other role grants access.
+# Cloud Provider Admins can use the provider-wide model-management API.
+models_admin_methods := {
+  "/osac.public.v1.Models/Create",
+  "/osac.public.v1.Models/Delete",
+  "/osac.public.v1.Models/Get",
+  "/osac.public.v1.Models/List",
+  "/osac.public.v1.Models/ListPlacementClusters",
+  "/osac.public.v1.Models/Update",
+}
+
+# Cloud Provider Admins manage provider-wide MaaS subscriptions.
+subscriptions_admin_methods := {
+  "/osac.public.v1.Subscriptions/Create",
+  "/osac.public.v1.Subscriptions/Delete",
+  "/osac.public.v1.Subscriptions/Get",
+  "/osac.public.v1.Subscriptions/List",
+  "/osac.public.v1.Subscriptions/Update",
+}
+
 default is_reader_only = false
 is_reader_only if {
   is_reader
+  not is_cloud_provider_admin
   not is_admin
   not is_tenant_admin
   not is_tenant_idp_manager
@@ -260,6 +286,7 @@ is_reader_only if {
 # Check if an account is a regular client (no admin, tenant management, or CSI roles):
 default is_client = false
 is_client if {
+  not is_cloud_provider_admin
   not is_admin
   not is_tenant_admin
   not is_tenant_idp_manager
@@ -524,6 +551,16 @@ managed_service_account_grant if {
 legacy_allow if {
   has_client_permissions
   grpc_method in client_permission_methods
+}
+
+legacy_allow if {
+  is_cloud_provider_admin
+  grpc_method in models_admin_methods
+}
+
+legacy_allow if {
+  is_cloud_provider_admin
+  grpc_method in subscriptions_admin_methods
 }
 
 # Reader access is the reviewed read-only subset of existing client grants.

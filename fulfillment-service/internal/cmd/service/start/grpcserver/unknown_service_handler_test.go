@@ -130,6 +130,29 @@ var _ = Describe("DisabledServiceTapHandler", func() {
 		}
 	})
 
+	It("returns Unavailable for disabled MaaS endpoints", func() {
+		handler, _ := newTestHandler(buildDisabledServiceMap(&services.Flags{
+			CaaS: true, VMaaS: true, BMaaS: true, MaaS: false,
+		}))
+		conn, cleanup := startTestServerWithTap(handler)
+		DeferCleanup(cleanup)
+
+		for _, method := range []string{
+			"/osac.private.v1.WorkloadClusters/List",
+			"/osac.public.v1.Models/List",
+			"/osac.private.v1.Models/List",
+			"/osac.public.v1.Subscriptions/List",
+			"/osac.private.v1.Subscriptions/List",
+		} {
+			err := invokeMethod(conn, method)
+			Expect(err).To(HaveOccurred())
+			st, ok := status.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(codes.Unavailable))
+			Expect(st.Message()).To(Equal("the MaaS service is not enabled on this server"))
+		}
+	})
+
 	It("translates disabled AddOnOperator endpoints to HTTP 503", func() {
 		handler, _ := newTestHandler(buildDisabledServiceMap(&services.Flags{
 			CaaS:  false,
@@ -209,7 +232,7 @@ var _ = Describe("buildDisabledServiceMap", func() {
 	})
 
 	It("only includes disabled groups for partial disable", func() {
-		m := buildDisabledServiceMap(&services.Flags{CaaS: true, VMaaS: false, BMaaS: true, MaaS: false})
+		m := buildDisabledServiceMap(&services.Flags{CaaS: true, VMaaS: false, BMaaS: true, MaaS: true})
 		for prefix := range m {
 			Expect(m[prefix]).To(Equal("VMaaS"))
 		}

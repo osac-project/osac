@@ -62,6 +62,7 @@ var _ = Describe("System project visibility", func() {
 	}
 
 	BeforeEach(func() {
+		const controllerIssuer = "https://keycloak.example.com/realms/osac"
 		var err error
 		tenants, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
 		Expect(err).NotTo(HaveOccurred())
@@ -69,8 +70,14 @@ var _ = Describe("System project visibility", func() {
 		controller := auth.ContextWithSubject(ctx, &auth.Subject{
 			User: "service-account-osac-controller", Tenants: auth.AllTenants,
 		})
+		controller = auth.ContextWithAuthenticationMethod(controller, "jwt")
+		controller = auth.ContextWithToken(controller, &jwt.Token{Claims: jwt.MapClaims{
+			"iss": controllerIssuer,
+			"azp": "osac-controller",
+		}})
 		privateProjects, err := NewPrivateProjectsServer().SetLogger(logger).
-			SetAttributionLogic(attribution).SetTenancyLogic(tenants).Build()
+			SetAttributionLogic(attribution).SetTenancyLogic(tenants).
+			SetControllerOAuthIssuer(controllerIssuer).Build()
 		Expect(err).NotTo(HaveOccurred())
 		createProject := func(actor context.Context, name string) string {
 			response, createErr := privateProjects.Create(actor, privatev1.ProjectsCreateRequest_builder{

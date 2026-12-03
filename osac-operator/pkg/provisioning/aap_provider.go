@@ -398,12 +398,13 @@ func (p *AAPProvider) GetDeprovisionStatus(ctx context.Context, resource client.
 
 	var notFoundErr *aap.NotFoundError
 	if errors.As(err, &notFoundErr) {
-		// AAP purges old jobs. The 404 confirms that no active operation
-		// remains, but it does not establish whether teardown succeeded.
+		// Any HTTP 404 on the lookup returns this error: AAP purges terminal
+		// jobs, but a missing route returns the same result. Report the
+		// lookup failure without claiming the job is gone.
 		return ProvisionStatus{
 			JobID:   jobID,
 			State:   v1alpha1.JobStateUnknown,
-			Message: "AAP deprovision job no longer exists; teardown outcome is unknown",
+			Message: "AAP deprovision job lookup returned 404; teardown outcome is unknown",
 		}, nil
 	}
 

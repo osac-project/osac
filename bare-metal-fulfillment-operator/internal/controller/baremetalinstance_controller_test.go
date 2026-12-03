@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -648,12 +649,108 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(launches).To(BeZero())
 				Expect(releases).To(Equal(1))
 				Expect(persisted.Finalizers).To(ConsistOf(hold))
+				cond := meta.FindStatusCondition(persisted.Status.Conditions, string(v1alpha1.HostConditionDeprovisionTemplateComplete))
+				if managementPending {
+					Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+				} else {
+					// No lifecycle run replaces the gate's waiting condition.
+					Expect(cond.Message).To(Equal("Recorded deprovision jobs finished"))
+				}
 			}
 		},
 		Entry("waits before management and inventory cleanup", opv1alpha1.JobStateSucceeded, true),
 		Entry("waits before retrying the newest failure", opv1alpha1.JobStateFailed, true),
 		Entry("waits when only the inventory finalizer remains", opv1alpha1.JobStateSucceeded, false),
 	)
+
+	It("records the newest deprovision job while waiting for an earlier one", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "gate-polls-newest-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		bmi.Status.ProvisioningJobs = []opv1alpha1.JobStatus{
+			{JobID: "earlier", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)), BlockDeletionOnFailure: true},
+			{JobID: "newest", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-time.Hour)), BlockDeletionOnFailure: true},
+		}
+		Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.APIReader = k8sClient
+		var polls []string
+		launches, releases := 0, 0
+		newestPolled := false
+		earlierRunning := true
+		reconciler.ProvisioningProvider = &mockProvisioningProvider{
+			getDeprovisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+				polls = append(polls, jobID)
+				switch jobID {
+				case "earlier":
+					if earlierRunning {
+						return provisioning.ProvisionStatus{State: opv1alpha1.JobStateRunning}, nil
+					}
+					return provisioning.ProvisionStatus{State: opv1alpha1.JobStateFailed}, nil
+				case "newest":
+					// Succeeded on the first observation; a later poll would
+					// only see a purged job with an unknown outcome.
+					if !newestPolled {
+						newestPolled = true
+						return provisioning.ProvisionStatus{State: opv1alpha1.JobStateSucceeded}, nil
+					}
+					return provisioning.ProvisionStatus{State: opv1alpha1.JobStateUnknown, Message: "purged"}, nil
+				}
+				return provisioning.ProvisionStatus{}, nil
+			},
+			triggerDeprovisionFunc: func(context.Context, client.Object, []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+				launches++
+				return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionTriggered, JobID: "retry"}, nil
+			},
+		}
+		mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+			releases++
+			return nil
+		}
+
+		req := ctrl.Request{NamespacedName: key}
+		_, err := reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		// The gate must observe the newest job too while it holds on the earlier one.
+		Expect(polls).To(Equal([]string{"earlier", "newest"}))
+		persisted := &v1alpha1.BareMetalInstance{}
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Status.ProvisioningJobs[1].State).To(Equal(opv1alpha1.JobStateSucceeded))
+		Expect(launches).To(BeZero())
+		Expect(releases).To(BeZero())
+
+		// The earlier job finishes: the recorded success lets the lifecycle
+		// finish without polling the now-purged newest job again.
+		earlierRunning = false
+		_, err = reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(polls).To(Equal([]string{"earlier", "newest", "earlier"}))
+		Expect(launches).To(BeZero())
+		Expect(releases).To(Equal(1))
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Finalizers).To(ConsistOf(hold))
+	})
 
 	Describe("reconcileInventory", func() {
 		BeforeEach(func() {

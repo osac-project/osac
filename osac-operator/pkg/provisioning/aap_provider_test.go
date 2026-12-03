@@ -930,6 +930,7 @@ var _ = Describe("AAPProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(status.JobID).To(Equal("888"))
 			Expect(status.State).To(Equal(v1alpha1.JobStateUnknown))
+			Expect(status.Message).To(ContainSubstring("returned 404"))
 			Expect(status.Message).To(ContainSubstring("outcome is unknown"))
 		})
 

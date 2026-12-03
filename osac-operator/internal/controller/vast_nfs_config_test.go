@@ -340,7 +340,7 @@ func TestResolveVASTNFSConfigRejectsInvalidSelection(t *testing.T) {
 		{"missing backend name", "acme", func(b *privatev1.StorageBackend) { b.GetMetadata().SetName("") }},
 		{"missing backend endpoint", "acme", func(b *privatev1.StorageBackend) { b.GetSpec().SetEndpoint("") }},
 		{"different provider", "acme", func(b *privatev1.StorageBackend) { b.GetSpec().SetProvider("pure") }},
-		{"CSP-managed backend", "acme", func(b *privatev1.StorageBackend) { b.GetSpec().SetCspManaged(true) }},
+		{"CSP-managed backend", "acme", func(b *privatev1.StorageBackend) { b.GetSpec().SetProvider(cspManagedProvider) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := vastNFSFixtureBackend()

@@ -293,7 +293,7 @@ func expectComputeStorageRecordAttributes(ctx context.Context, parent *privatev1
 		Expect(volume.GetMetadata().GetName()).To(Equal(name))
 		Expect(volume.GetSpec().GetStorageTier()).To(Equal(fixture.tierNames[index]))
 		Expect(volume.GetSpec().GetSizeGib()).To(Equal([]int64{30, 12}[index]))
-		Expect(volume.GetStatus().GetProvider()).To(Equal("netapp"))
+		Expect(volume.GetStatus().GetProvider()).To(Equal("csp-managed"))
 	}
 }
 

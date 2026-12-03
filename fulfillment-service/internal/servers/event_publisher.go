@@ -1160,20 +1160,21 @@ func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 			spec.SetKubeconfig(nil)
 		}
 	case event.HasStorageBackend():
-		spec := event.GetStorageBackend().GetSpec()
-		if spec == nil {
-			return
-		}
-		credentials := spec.GetCredentials()
-		if credentials == nil {
-			return
-		}
-		credentials.SetPassword("")
+		redactStorageBackendEvent(event.GetStorageBackend().GetSpec())
 	case event.HasUser():
 		spec := event.GetUser().GetSpec()
 		if spec != nil {
 			spec.ClearCredentials()
 		}
+	}
+}
+
+func redactStorageBackendEvent(spec *privatev1.StorageBackendSpec) {
+	if spec.GetProvider() == cspManagedProvider {
+		spec.SetEndpoint("")
+		spec.ClearCredentials()
+	} else if credentials := spec.GetCredentials(); credentials != nil {
+		credentials.SetPassword("")
 	}
 }
 

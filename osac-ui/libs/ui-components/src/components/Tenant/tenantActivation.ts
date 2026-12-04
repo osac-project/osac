@@ -1,7 +1,8 @@
 import { BillingProviderState, TenantState } from '@osac/types/private';
 
-import { tenantBillingState } from './tenantBilling';
+import { currentTenantAssignment, tenantBillingState } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
+import { isBillingProviderConfigured } from '../../api/v1/billing-provider';
 
 export type TenantActivationStatus = 'active' | 'pending' | 'failed' | 'loading';
 
@@ -10,8 +11,10 @@ export type TenantActivationBilling = Pick<
   | 'providerState'
   | 'providerStatusIsLoading'
   | 'providerStatusError'
-  | 'isLoading'
-  | 'listError'
+  | 'accountsIsLoading'
+  | 'accountsError'
+  | 'assignmentsIsLoading'
+  | 'assignmentsError'
   | 'accounts'
   | 'assignments'
 >;
@@ -29,24 +32,28 @@ export const deriveTenantActivationStatus = (
     return 'pending';
   }
 
-  if (billing.providerStatusIsLoading) {
+  if (billing.providerStatusIsLoading || billing.providerStatusError) {
     return 'loading';
   }
 
-  if (
-    billing.providerStatusError ||
-    billing.providerState !== BillingProviderState.AVAILABLE ||
-    billing.listError
-  ) {
+  if (billing.providerState === BillingProviderState.NOT_CONFIGURED) {
     return 'active';
   }
 
-  if (billing.isLoading) {
+  if (!isBillingProviderConfigured(billing.providerState)) {
     return 'loading';
   }
 
-  if (!billing.accounts || !billing.assignments) {
-    return 'active';
+  if (billing.assignmentsIsLoading || billing.assignmentsError || !billing.assignments) {
+    return 'loading';
+  }
+
+  if (!currentTenantAssignment(tenantId, billing.assignments)) {
+    return 'pending';
+  }
+
+  if (billing.accountsIsLoading || billing.accountsError || !billing.accounts) {
+    return 'loading';
   }
 
   return tenantBillingState(tenantId, billing).kind === 'connected' ? 'active' : 'pending';

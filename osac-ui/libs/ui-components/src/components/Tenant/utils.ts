@@ -38,7 +38,8 @@ export const getTenantSetupLabels = (t: TFunction): Record<TenantSetupFilterValu
   'needs-identity-provider': t('Needs identity provider'),
 });
 
-type TenantListFilterBilling = TenantActivationBilling & Pick<TenantBilling, 'configured'>;
+type TenantListFilterBilling = TenantActivationBilling &
+  Pick<TenantBilling, 'configured' | 'isLoading' | 'listError'>;
 
 interface BuildTenantListFilterOptions {
   statusFilters: readonly TenantStatusFilterValue[];

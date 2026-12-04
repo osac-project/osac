@@ -1,5 +1,7 @@
 # Explicit counterpart to the hub's disabled automatic import. The Hosted-mode
-# contract is documented by hypershift-addon-operator's local-cluster import guide.
+# contract is documented by hypershift-addon-operator's local-cluster import
+# guide. That ACM hub is the outer cluster, not the in-cluster vcluster, so
+# every Kubernetes call below carries the remote kubeconfig.
 - name: Require tenant ownership for explicit ACM registration
   ansible.builtin.assert:
     that:
@@ -13,6 +15,7 @@
 
 - name: Read existing ManagedCluster registration
   kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: cluster.open-cluster-management.io/v1
     kind: ManagedCluster
     name: "{{ hosted_cluster_name }}"
@@ -50,6 +53,7 @@
 
 - name: Discover optional ACM addon configuration
   kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: agent.open-cluster-management.io/v1
     kind: KlusterletAddonConfig
     name: "{{ hosted_cluster_name }}"
@@ -87,6 +91,7 @@
       import.open-cluster-management.io/klusterlet-deploy-mode: Hosted
       open-cluster-management/created-via: hypershift
   kubernetes.core.k8s:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     state: present
     definition:
       apiVersion: cluster.open-cluster-management.io/v1
@@ -107,6 +112,7 @@
 
 - name: Wait for ManagedCluster namespace before enabling ACM addons
   kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: v1
     kind: Namespace
     name: "{{ hosted_cluster_name }}"
@@ -118,6 +124,7 @@
 
 - name: Enable ACM addons for opted-in cluster
   kubernetes.core.k8s:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     state: present
     definition:
       apiVersion: agent.open-cluster-management.io/v1

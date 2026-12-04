@@ -22,6 +22,7 @@ TASK_FILES = {
     "service/roles/hosted_cluster/tasks/delete_hosted_cluster.yaml": {
         "Wait for baremetalworker to finish deleting workers",
     },
+    "service/roles/hosted_cluster/tasks/register_managed_cluster.yaml": set(),
     "service/roles/manage_agents/tasks/attach_and_approve_all_new_agents.yml": set(),
     "service/roles/manage_agents/tasks/detach_and_unlabel_all_removed_agents.yml": set(),
     "service/roles/manage_agents/tasks/select_and_label_new_agents.yml": set(),

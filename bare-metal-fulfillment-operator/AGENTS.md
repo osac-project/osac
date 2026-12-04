@@ -36,6 +36,7 @@ See [suite boundaries and coverage gaps](../docs/INTEGRATION-TESTING.md#bare-met
 | Touched area | Required validation | Command / follow-up |
 |---|---|---|
 | Pure inventory, selection, validation, or client logic | Unit | `make test` |
+| BareMetalPool admin aggregate RBAC | Contract and Kind component integration | `test/contract/aggregate_roles_test.go` in `make test`; `test/integration/aggregate_rbac_test.go` in `make integration-tests` checks the deployed admin ClusterRole aggregation. The Kind test does not exercise providers or hardware. |
 | Reconciliation, finalizers, allocation, or status transitions | Envtest | `make test` |
 | Controller deployment, CRDs, pool flows, or Kubernetes wiring | Component integration | Deploy current image/manifests, then `make integration-tests`; [installer alternative](../docs/INTEGRATION-TESTING.md#bare-metal-fulfillment-operator) |
 | Networking teardown ownership | Kind component integration | [Isolated installer boundary](../docs/INTEGRATION-TESTING.md#net-clean-08-deployed-bmf-ownership-boundary) |

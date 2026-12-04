@@ -475,7 +475,7 @@ var _ = Describe("User data secret validation", func() {
 		)).To(Succeed())
 	})
 
-	It("allows a BareMetal Secret reference to be assigned when no user data exists", func() {
+	It("rejects assigning a BareMetal Secret reference when no user data exists", func() {
 		server, err := NewPrivateBareMetalInstancesServer().SetLogger(logger).
 			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -497,8 +497,54 @@ var _ = Describe("User data secret validation", func() {
 		Expect(server.validateAndResolveUserDataSecret(ctx, request.GetObject().GetSpec(), false)).To(Succeed())
 		candidate := proto.Clone(created.GetObject()).(*privatev1.BareMetalInstance)
 		candidate.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Secret: request.GetObject().GetSpec().GetUserDataSource().GetSecret()}.Build())
-		Expect(validateBareMetalImmutability(
+		err = validateBareMetalImmutability(
 			created.GetObject(), candidate, request.GetUpdateMask(),
-		)).To(Succeed())
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("user_data_source is immutable after creation"))
+	})
+
+	It("rejects a BareMetal Secret reference when the stored source selects no branch", func() {
+		err := validateBareMetalUserDataImmutability(
+			privatev1.BareMetalInstanceSpec_builder{UserDataSource: privatev1.UserDataSource_builder{}.Build()}.Build(),
+			privatev1.BareMetalInstanceSpec_builder{UserDataSource: privatev1.UserDataSource_builder{
+				Secret: privatev1.SecretLocalReference_builder{Id: "secret-id", Name: "secret-name"}.Build(),
+			}.Build()}.Build(), true)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("cannot add spec.user_data_source.secret"))
+	})
+
+	It("rejects a prohibited BareMetal Secret addition before Secret resolution", func() {
+		server, err := NewPrivateBareMetalInstancesServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).ToNot(HaveOccurred())
+		vaultSecret, err := secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:   fmt.Sprintf("vault-userdata-%s", uuid.NewString()[:8]),
+				Tenant: testTenant,
+			}.Build(),
+			Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+			Type:    privatev1.SecretType_SECRET_TYPE_USER_DATA,
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		created, err := server.generic.dao.Create().SetObject(privatev1.BareMetalInstance_builder{
+			Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("bmi-%s", uuid.NewString()[:8]), Tenant: testTenant}.Build(),
+			Spec:     privatev1.BareMetalInstanceSpec_builder{}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+			Object: privatev1.BareMetalInstance_builder{
+				Id: created.GetObject().GetId(),
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					UserDataSource: privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: vaultSecret.GetObject().GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret"}},
+		}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("user_data_source is immutable after creation"))
 	})
 })

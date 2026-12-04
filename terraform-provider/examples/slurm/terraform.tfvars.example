@@ -1,0 +1,40 @@
+# Slurm cluster on OSAC bare metal instances, configured from the OSAC API.
+#
+# The nodes are completely isolated in their tenant network; each one gets
+# an external IP for the connectivity its setup and render units need. SSH
+# into the nodes works through the management interfaces of the lab hosts.
+#
+# Every node downloads the pinned osac CLI from quay.io, logs in against the
+# OSAC API with the service account credentials, and renders its Slurm
+# configuration from the API: the instances of the cluster are selected by
+# their labels, so nodes joining or leaving are picked up without
+# re-applying. The cloud-init — the service account credentials and the
+# munge key included — is stored in OSAC secrets and referenced from the
+# instances.
+
+workers_count      = 2
+
+tenant                 = "tenant1"
+cluster_name           = "slurm"
+subnet_name            = "default-ipv4"
+virtual_network_name   = "default"
+head_catalog_item      = "ci-bm-default"
+worker_catalog_item    = "ci-bm-default"
+head_instance_type     = "default"
+worker_instance_type   = "default"
+disk_image             = "test-infra-fedora-bmi-44"
+
+# An OSAC secret of type SERVICE_ACCOUNT_CREDENTIAL with client_id and
+# client_secret data entries. The nodes use it to query the API; it needs
+# list permissions on bare metal instances (the tenant-automation role on
+# the service account):
+service_account_secret = "osac-service-account-..."
+
+# An OSAC secret of type SSH_PUBLIC_KEY with a public_key data entry:
+ssh_public_key_secret  = "tenant1"
+
+api_url = "https://fulfillment-internal-api-osac-<cluster>.example.com"
+
+# PEM file with the API certificate authority, copied to the nodes. Empty
+# for a publicly signed API:
+api_ca_pem_file = "~/.config/osac/bundle.pem"

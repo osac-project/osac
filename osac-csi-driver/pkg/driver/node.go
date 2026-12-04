@@ -2,13 +2,10 @@ package driver
 
 import (
 	"context"
-	"math/rand/v2"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
@@ -27,22 +24,11 @@ const (
 	backendContextKey        = "osac.backend"
 	protocolContextKey       = "osac.protocol"
 	vendorVolumeIDContextKey = "osac.volume-id"
-	nfsProtocol              = "nfs"
-	vastBackend              = "vast"
 
-	// Volume context keys the VAST NFS controller sets for a mount through a
-	// VIP pool FQDN.
-	vipPoolFQDNContextKey      = "vip_pool_fqdn"
-	vipPoolFQDNRandomPrefixKey = "vip_pool_fqdn_random_prefix"
-
-	nfsPort                 = "2049"
-	vipReachabilityTimeout  = 5 * time.Second
-	vipRandomPrefixLength   = 4
-	vipRandomPrefixAlphabet = "abcdefghijklmnopqrstuvwxyz"
+	// defaultUnroutedUnmountRoot restricts local fallback unmounts during
+	// NodeUnpublishVolume to Kubernetes pod volume directories.
+	defaultUnroutedUnmountRoot = "/var/lib/kubelet/pods"
 )
-
-// reachabilityChecker reports whether a host:port can be reached.
-type reachabilityChecker func(ctx context.Context, hostPort string) error
 
 // mounter inspects and removes mounts on the node.
 type mounter interface {
@@ -51,18 +37,27 @@ type mounter interface {
 	Unmount(path string) error
 }
 
+// nodePublishHook runs backend- and protocol-specific checks before
+// NodePublishVolume forwards to a vendor plugin and cleanup after a failed
+// vendor publish.
+type nodePublishHook interface {
+	PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext map[string]string, m mounter) error
+	OnPublishError(targetPath string, m mounter)
+}
+
 // NodeServer implements the CSI Node service.
 // It routes node operations to the vendor CSI driver chosen by the backend
 // and protocol in the volume context, and records that route so calls that
 // carry no volume context can follow it.
 type NodeServer struct {
 	csi.UnimplementedNodeServer
-	nodeID         string
-	proxyMgr       *proxy.Manager
-	vendorSockets  map[string]string
-	routes         nodeRouteStore
-	checkReachable reachabilityChecker
-	mounter        mounter
+	nodeID        string
+	proxyMgr      *proxy.Manager
+	vendorSockets map[string]string
+	routes        nodeRouteStore
+	mounter       mounter
+	unmountRoot   string
+	publishHooks  map[string]nodePublishHook
 }
 
 // NodeOption configures a NodeServer.
@@ -73,13 +68,7 @@ func WithRouteStore(s nodeRouteStore) NodeOption {
 	return func(n *NodeServer) { n.routes = s }
 }
 
-// withReachabilityChecker replaces the VIP reachability check.
-func withReachabilityChecker(c reachabilityChecker) NodeOption {
-	return func(n *NodeServer) { n.checkReachable = c }
-}
-
-// withMounter replaces the mounter used to detect an existing publish and to
-// clean up after a failed one.
+// withMounter replaces the mounter used to inspect and clean up mounts.
 func withMounter(m mounter) NodeOption {
 	return func(n *NodeServer) { n.mounter = m }
 }
@@ -88,12 +77,13 @@ func withMounter(m mounter) NodeOption {
 // unless a store is set with WithRouteStore.
 func NewNodeServer(nodeID string, proxyMgr *proxy.Manager, vendorSockets map[string]string, opts ...NodeOption) *NodeServer {
 	n := &NodeServer{
-		nodeID:         nodeID,
-		proxyMgr:       proxyMgr,
-		vendorSockets:  normalizeVendorSockets(vendorSockets),
-		routes:         newMemoryRouteStore(),
-		checkReachable: dialReachable,
-		mounter:        systemMounter{},
+		nodeID:        nodeID,
+		proxyMgr:      proxyMgr,
+		vendorSockets: normalizeVendorSockets(vendorSockets),
+		routes:        newMemoryRouteStore(),
+		mounter:       systemMounter{},
+		unmountRoot:   defaultUnroutedUnmountRoot,
+		publishHooks:  defaultNodePublishHooks(),
 	}
 	for _, opt := range opts {
 		opt(n)
@@ -215,9 +205,11 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	if err != nil {
 		return nil, err
 	}
-	if err := n.checkVIPReachable(ctx, req.GetVolumeId(), req.GetTargetPath(), route.Protocol,
-		req.GetVolumeContext()); err != nil {
-		return nil, err
+	hook := n.publishHooks[route.Backend+"/"+route.Protocol]
+	if hook != nil {
+		if err := hook.PrePublish(ctx, req.GetVolumeId(), req.GetTargetPath(), req.GetVolumeContext(), n.mounter); err != nil {
+			return nil, err
+		}
 	}
 
 	vendorClient, err := n.vendorClient(socketPath)
@@ -236,8 +228,8 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	resp, err := vendorClient.NodePublishVolume(ctx, vendorReq)
 	if err != nil {
 		klog.Errorf("Vendor NodePublishVolume failed: %v", err)
-		if route.Backend == vastBackend && route.Protocol == nfsProtocol {
-			n.removePlaceholderMount(req.GetTargetPath())
+		if hook != nil {
+			hook.OnPublishError(req.GetTargetPath(), n.mounter)
 		}
 		return nil, err
 	}
@@ -315,6 +307,11 @@ func (n *NodeServer) unmountUnroutedTarget(volumeID, targetPath string) error {
 			}
 			return nil
 		}
+		if !isPathUnderRoot(targetPath, n.unmountRoot) {
+			return status.Errorf(codes.InvalidArgument,
+				"target path %q for volume %q is outside allowed unmount root %q",
+				targetPath, volumeID, n.unmountRoot)
+		}
 		if i == maxUnroutedUnmounts {
 			return status.Errorf(codes.Internal,
 				"%s is still mounted after %d unmounts for volume %q", targetPath, i, volumeID)
@@ -326,6 +323,18 @@ func (n *NodeServer) unmountUnroutedTarget(volumeID, targetPath string) error {
 				"unmounting %s for volume %q with no recorded route: %v", targetPath, volumeID, err)
 		}
 	}
+}
+
+// isPathUnderRoot reports whether cleanAbsPath is strictly beneath root.
+func isPathUnderRoot(cleanAbsPath, root string) bool {
+	if root == "" {
+		return true
+	}
+	rel, err := filepath.Rel(filepath.Clean(root), cleanAbsPath)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // NodeGetCapabilities returns the capabilities supported by this node plugin.
@@ -472,91 +481,6 @@ func resolveVendorVolumeID(volumeID string, volumeContext map[string]string) str
 		return vendorVolumeID
 	}
 	return volumeID
-}
-
-// checkVIPReachable dials the VIP pool of an NFS volume on the NFS port
-// before the vendor mounts it. An unreachable VIP otherwise surfaces only as
-// a vendor mount timeout. The log line carries no host name or dial error;
-// the error returned to the caller names the pool.
-//
-// The check is skipped when targetPath is already a mount point, so that an
-// identical retry of a completed publish does not fail on a VIP that went
-// down after the mount.
-func (n *NodeServer) checkVIPReachable(ctx context.Context, volumeID, targetPath, protocol string, volumeContext map[string]string) error {
-	fqdn := strings.TrimSpace(volumeContext[vipPoolFQDNContextKey])
-	if protocol != nfsProtocol || fqdn == "" {
-		return nil
-	}
-
-	// With the random prefix on, the vendor mounts "<random label>.<fqdn>", a
-	// new label on every publish. It then treats an existing mount as stale and
-	// remounts it, so a mounted target is probed too: a down VIP must stop the
-	// call before the vendor unmounts a working mount. Without the prefix the
-	// vendor leaves a mounted target alone, so the probe is skipped. The vendor
-	// turns the prefix on for any non-empty value, including "false".
-	randomPrefix := volumeContext[vipPoolFQDNRandomPrefixKey] != ""
-	if !randomPrefix {
-		mounted, err := n.mounter.IsMountPoint(targetPath)
-		if err != nil {
-			klog.Warningf("Checking whether %s is mounted: %v", targetPath, err)
-		} else if mounted {
-			klog.Infof("Target %s is already mounted, skipping the NFS VIP reachability check", targetPath)
-			return nil
-		}
-	}
-
-	// The pool's DNS need only cover "*.<fqdn>", so probe the shape the
-	// vendor mounts.
-	host := fqdn
-	if randomPrefix {
-		host = randomDNSLabel() + "." + fqdn
-	}
-
-	checkCtx, cancel := context.WithTimeout(ctx, vipReachabilityTimeout)
-	defer cancel()
-	if err := n.checkReachable(checkCtx, net.JoinHostPort(host, nfsPort)); err != nil {
-		klog.Errorf("NFS VIP reachability check failed on TCP %s for volume %s", nfsPort, volumeID)
-		return status.Errorf(codes.Unavailable,
-			"VAST VIP pool %s is not reachable on TCP %s from node %s; check tenant network routing and DNS",
-			fqdn, nfsPort, n.nodeID)
-	}
-	return nil
-}
-
-// removePlaceholderMount unmounts a tmpfs a vendor left at targetPath after
-// a failed publish. Failures are logged; the vendor's error is what the
-// caller returns.
-func (n *NodeServer) removePlaceholderMount(targetPath string) {
-	tmpfs, err := n.mounter.IsTmpfsMount(targetPath)
-	if err != nil {
-		klog.Warningf("Checking for a placeholder mount at %s: %v", targetPath, err)
-		return
-	}
-	if !tmpfs {
-		return
-	}
-	if err := n.mounter.Unmount(targetPath); err != nil {
-		klog.Warningf("Removing placeholder tmpfs at %s: %v", targetPath, err)
-		return
-	}
-	klog.Infof("Removed placeholder tmpfs at %s after a failed publish", targetPath)
-}
-
-func dialReachable(ctx context.Context, hostPort string) error {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", hostPort)
-	if err != nil {
-		return err
-	}
-	return conn.Close()
-}
-
-func randomDNSLabel() string {
-	b := make([]byte, vipRandomPrefixLength)
-	for i := range b {
-		b[i] = vipRandomPrefixAlphabet[rand.IntN(len(vipRandomPrefixAlphabet))]
-	}
-	return string(b)
 }
 
 func isUnimplemented(err error) bool {

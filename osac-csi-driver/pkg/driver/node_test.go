@@ -488,6 +488,24 @@ func TestNodeUnstageVolume(t *testing.T) {
 				err, plugin.unstageCalled)
 		}
 	})
+
+	t.Run("route delete error returns Internal", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		store := newFakeRouteStore()
+		ns := newTestNodeServer(t, "vendor-c", sock, WithRouteStore(store))
+		mustStage(t, ns, "vol-del-err", map[string]string{"osac.backend": "vendor-c", "osac.volume-id": "vendor-vol-del-err"})
+		store.deleteErr = errors.New("permission denied")
+
+		_, err := ns.NodeUnstageVolume(ctx, &csi.NodeUnstageVolumeRequest{
+			VolumeId:          "vol-del-err",
+			StagingTargetPath: "/staging/vol-del-err",
+		})
+		assertGRPCCode(t, err, codes.Internal)
+		if !plugin.unstageCalled {
+			t.Error("vendor NodeUnstageVolume was not called")
+		}
+	})
 }
 
 // --- NodePublishVolume ---
@@ -618,6 +636,28 @@ func TestNodeUnpublishVolume(t *testing.T) {
 			VolumeId: "vol-1",
 		})
 		assertGRPCCode(t, err, codes.InvalidArgument)
+	})
+
+	t.Run("vendor error propagated, route not forgotten", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		ns := newTestNodeServer(t, "vendor-a", sock)
+		mustPublish(t, ns, "vol-unpub-err", "/target/vol-unpub-err",
+			map[string]string{"osac.backend": "vendor-a", "osac.volume-id": "vendor-vol-unpub-err"})
+		plugin.unpublishErr = status.Error(codes.Internal, "umount failed")
+
+		_, err := ns.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{
+			VolumeId:   "vol-unpub-err",
+			TargetPath: "/target/vol-unpub-err",
+		})
+		assertGRPCCode(t, err, codes.Internal)
+
+		plugin.unpublishErr = nil
+		plugin.unpublishCalled = false
+		if err := unpublish(ns, "vol-unpub-err", "/target/vol-unpub-err"); err != nil || !plugin.unpublishCalled {
+			t.Errorf("route should be kept after vendor unpublish error: err=%v unpublishCalled=%v",
+				err, plugin.unpublishCalled)
+		}
 	})
 }
 
@@ -1112,12 +1152,23 @@ func (f *fakeMounter) IsMountPoint(string) (bool, error) {
 	return f.mounted || f.layers > 0, f.mountErr
 }
 
-// fakeRouteStore wraps a memory store and can fail Save.
+func (f *fakeMounter) Unmount(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unmounted = append(f.unmounted, path)
+	if f.unmountErr == nil && f.layers > 0 {
+		f.layers--
+	}
+	return f.unmountErr
+}
+
+// fakeRouteStore wraps a memory store and can fail Save or Delete.
 type fakeRouteStore struct {
 	nodeRouteStore
-	mu      sync.Mutex
-	saveErr error
-	saves   int
+	mu        sync.Mutex
+	saveErr   error
+	deleteErr error
+	saves     int
 }
 
 func newFakeRouteStore() *fakeRouteStore {
@@ -1133,6 +1184,16 @@ func (f *fakeRouteStore) Save(volumeID string, r nodeRoute) error {
 		return err
 	}
 	return f.nodeRouteStore.Save(volumeID, r)
+}
+
+func (f *fakeRouteStore) Delete(volumeID string) error {
+	f.mu.Lock()
+	err := f.deleteErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.nodeRouteStore.Delete(volumeID)
 }
 
 func TestNodeStageSavesRouteBeforeVendorCall(t *testing.T) {
@@ -1261,6 +1322,198 @@ func TestNodePublishSavesRouteOnlyWhenChanged(t *testing.T) {
 			t.Error("vendor NodePublishVolume was called although the route could not be saved")
 		}
 	})
+
+	t.Run("corrupt route file on disk is overwritten", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		dir := t.TempDir()
+		store := newFileRouteStore(dir)
+		fs := store.(*fileRouteStore)
+		if err := os.WriteFile(fs.path("vol-p"), []byte("{not-json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ns := newTestNodeServer(t, "vendor-a", sock, WithRouteStore(store))
+
+		if err := publish(ns); err != nil {
+			t.Fatalf("publish over corrupt route: %v", err)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+		if got, ok, err := store.Load("vol-p"); err != nil || !ok || got != same {
+			t.Errorf("stored route = %+v ok=%v err=%v, want %+v", got, ok, err, same)
+		}
+	})
+}
+
+func TestNodePublishChecksVIPReachability(t *testing.T) {
+	nfsContext := func(extra map[string]string) map[string]string {
+		m := map[string]string{"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	publish := func(ns *NodeServer, volumeContext map[string]string) error {
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(), VolumeContext: volumeContext,
+		})
+		return err
+	}
+
+	t.Run("unreachable VIP fails before the vendor call with storage-agnostic error", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		err := publish(ns, nfsContext(map[string]string{"vip_pool_fqdn": "pool.example"}))
+		assertGRPCCode(t, err, codes.Unavailable)
+		msg := status.Convert(err).Message()
+		if !strings.Contains(msg, "storage endpoint is not reachable") {
+			t.Errorf("error %q does not contain expected storage-agnostic message", msg)
+		}
+		lower := strings.ToLower(msg)
+		if strings.Contains(lower, "vast") || strings.Contains(lower, "pool.example") {
+			t.Errorf("error %q leaks vendor or VIP pool details", msg)
+		}
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("checked %v, want [pool.example:2049]", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although the VIP is unreachable")
+		}
+	})
+
+	t.Run("random prefix checks a label under the pool", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		err := publish(ns, nfsContext(map[string]string{
+			"vip_pool_fqdn": "pool.example", "vip_pool_fqdn_random_prefix": "true",
+		}))
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		pattern := regexp.MustCompile(`^[a-z]{4}\.pool\.example:2049$`)
+		if len(checker.checked) != 1 || !pattern.MatchString(checker.checked[0]) {
+			t.Errorf("checked %v, want one host matching %s", checker.checked, pattern)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+	})
+
+	t.Run("any non-empty random prefix value counts as on", func(t *testing.T) {
+		// The vendor tests the value for truthiness, so even "false" turns
+		// the random prefix on.
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		err := publish(ns, nfsContext(map[string]string{
+			"vip_pool_fqdn": "pool.example", "vip_pool_fqdn_random_prefix": "false",
+		}))
+		assertGRPCCode(t, err, codes.Unavailable)
+		pattern := regexp.MustCompile(`^[a-z]{4}\.pool\.example:2049$`)
+		if len(checker.checked) != 1 || !pattern.MatchString(checker.checked[0]) {
+			t.Errorf("probed %v, want one prefixed probe", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although the VIP is unreachable")
+		}
+	})
+
+	t.Run("reachable VIP calls the vendor", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		if err := publish(ns, nfsContext(map[string]string{"vip_pool_fqdn": "pool.example"})); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("checked %v, want [pool.example:2049]", checker.checked)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+	})
+
+	for name, volumeContext := range map[string]map[string]string{
+		"block skips the check": {
+			"osac.backend": "vast", "osac.protocol": "block", "osac.volume-id": "pvc-b",
+			"vip_pool_fqdn": "pool.example",
+		},
+		"nfs without vip_pool_fqdn skips the check": nfsContext(nil),
+		"non-VAST nfs skips the check": {
+			"osac.backend": "netapp", "osac.protocol": "nfs", "osac.volume-id": "pvc-na",
+			"vip_pool_fqdn": "pool.example",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sock, plugin, cleanup := startFakeNodePlugin(t)
+			defer cleanup()
+			checker := &fakeChecker{err: errors.New("must not be called")}
+			ns := newTestNodeServer(t, volumeContext["osac.backend"], sock, withReachabilityChecker(checker.check))
+
+			if err := publish(ns, volumeContext); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			if len(checker.checked) != 0 {
+				t.Errorf("checked %v, want no check", checker.checked)
+			}
+			if !plugin.publishCalled {
+				t.Error("vendor was not called")
+			}
+		})
+	}
+}
+
+func TestDialReachable(t *testing.T) {
+	t.Run("reachable listener succeeds", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		if err := dialReachable(context.Background(), ln.Addr().String()); err != nil {
+			t.Errorf("dialReachable on live listener failed: %v", err)
+		}
+	})
+
+	t.Run("closed listener fails", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+
+		if err := dialReachable(context.Background(), addr); err == nil {
+			t.Error("dialReachable on closed listener succeeded, want error")
+		}
+	})
+
+	t.Run("canceled context fails", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := dialReachable(ctx, ln.Addr().String()); err == nil {
+			t.Error("dialReachable with canceled context succeeded, want error")
+		}
+	})
 }
 
 func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
@@ -1270,7 +1523,7 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 	}
 	publish := func(ns *NodeServer) error {
 		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeId: "vol-n", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount",
 			VolumeCapability: blockCap(), VolumeContext: nfsContext,
 		})
 		return err
@@ -1295,8 +1548,6 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 	})
 
 	t.Run("mounted target with a random prefix is still probed", func(t *testing.T) {
-		// The vendor remounts a prefixed target on every publish, so a down
-		// VIP must stop the call before the vendor unmounts the working mount.
 		sock, plugin, cleanup := startFakeNodePlugin(t)
 		defer cleanup()
 		checker := &fakeChecker{err: errors.New("i/o timeout")}
@@ -1308,39 +1559,12 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 			prefixed[k] = v
 		}
 		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeId: "vol-n", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount",
 			VolumeCapability: blockCap(), VolumeContext: prefixed,
 		})
 		assertGRPCCode(t, err, codes.Unavailable)
 		if len(checker.checked) != 1 {
 			t.Errorf("probed %v, want one probe", checker.checked)
-		}
-		if plugin.publishCalled {
-			t.Error("vendor was called although the VIP is unreachable")
-		}
-	})
-
-	t.Run("any non-empty random prefix value counts as on", func(t *testing.T) {
-		// The vendor tests the value for truthiness, so even "false" turns
-		// the random prefix on.
-		sock, plugin, cleanup := startFakeNodePlugin(t)
-		defer cleanup()
-		checker := &fakeChecker{err: errors.New("i/o timeout")}
-		ns := newTestNodeServer(t, "vast", sock,
-			withReachabilityChecker(checker.check), withMounter(&fakeMounter{mounted: true}))
-
-		prefixed := map[string]string{}
-		for k, v := range nfsContext {
-			prefixed[k] = v
-		}
-		prefixed["vip_pool_fqdn_random_prefix"] = "false"
-		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-			VolumeId: "vol-n", TargetPath: "/target/vol-n",
-			VolumeCapability: blockCap(), VolumeContext: prefixed,
-		})
-		assertGRPCCode(t, err, codes.Unavailable)
-		if len(checker.checked) != 1 || !regexp.MustCompile(`^[a-z]{4}\.pool\.example:2049$`).MatchString(checker.checked[0]) {
-			t.Errorf("probed %v, want one prefixed probe", checker.checked)
 		}
 		if plugin.publishCalled {
 			t.Error("vendor was called although the VIP is unreachable")
@@ -1394,7 +1618,7 @@ func TestNodePublishKeepsMountsOfOtherBackends(t *testing.T) {
 			ns := newTestNodeServer(t, volumeContext["osac.backend"], sock, withMounter(mounter))
 
 			_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-				VolumeId: "vol-o", TargetPath: "/target/vol-o",
+				VolumeId: "vol-o", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-o/mount",
 				VolumeCapability: blockCap(), VolumeContext: volumeContext,
 			})
 			assertGRPCCode(t, err, codes.Internal)
@@ -1405,17 +1629,8 @@ func TestNodePublishKeepsMountsOfOtherBackends(t *testing.T) {
 	}
 }
 
-func (f *fakeMounter) Unmount(path string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.unmounted = append(f.unmounted, path)
-	if f.unmountErr == nil && f.layers > 0 {
-		f.layers--
-	}
-	return f.unmountErr
-}
-
 func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
+	const podTarget = "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-x/mount"
 	newServer := func(t *testing.T, m *fakeMounter) (*NodeServer, *fakeNodePlugin) {
 		sock, plugin, cleanup := startFakeNodePlugin(t)
 		t.Cleanup(cleanup)
@@ -1426,7 +1641,7 @@ func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
 		m := &fakeMounter{layers: 2}
 		ns, plugin := newServer(t, m)
 
-		if err := unpublish(ns, "vol-x", "/target/vol-x"); err != nil {
+		if err := unpublish(ns, "vol-x", podTarget); err != nil {
 			t.Fatalf("unpublish: %v", err)
 		}
 		if len(m.unmounted) != 2 || m.layers != 0 {
@@ -1441,7 +1656,7 @@ func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
 		m := &fakeMounter{}
 		ns, _ := newServer(t, m)
 
-		if err := unpublish(ns, "vol-x", "/target/vol-x"); err != nil {
+		if err := unpublish(ns, "vol-x", podTarget); err != nil {
 			t.Fatalf("unpublish: %v", err)
 		}
 		if len(m.unmounted) != 0 {
@@ -1449,123 +1664,43 @@ func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
 		}
 	})
 
+	t.Run("more stacked mounts than maxUnroutedUnmounts returns Internal", func(t *testing.T) {
+		m := &fakeMounter{layers: maxUnroutedUnmounts + 1}
+		ns, _ := newServer(t, m)
+
+		assertGRPCCode(t, unpublish(ns, "vol-x", podTarget), codes.Internal)
+		if len(m.unmounted) != maxUnroutedUnmounts {
+			t.Errorf("unmounted %d time(s), want %d", len(m.unmounted), maxUnroutedUnmounts)
+		}
+		if m.layers != 1 {
+			t.Errorf("%d layer(s) left, want 1", m.layers)
+		}
+	})
+
 	t.Run("an unmount failure is returned", func(t *testing.T) {
 		ns, _ := newServer(t, &fakeMounter{layers: 1, unmountErr: errors.New("device busy")})
-		assertGRPCCode(t, unpublish(ns, "vol-x", "/target/vol-x"), codes.Internal)
+		assertGRPCCode(t, unpublish(ns, "vol-x", podTarget), codes.Internal)
 	})
 
 	t.Run("a mount check failure is returned", func(t *testing.T) {
 		ns, _ := newServer(t, &fakeMounter{mountErr: errors.New("mountinfo unreadable")})
-		assertGRPCCode(t, unpublish(ns, "vol-x", "/target/vol-x"), codes.Internal)
+		assertGRPCCode(t, unpublish(ns, "vol-x", podTarget), codes.Internal)
 	})
 
-	for _, target := range []string{"/target/a/../b", "target/vol-x"} {
-		t.Run("an unsafe target path is rejected: "+target, func(t *testing.T) {
+	for _, target := range []string{
+		"/var/lib/kubelet/pods/p1/../p2/mount",
+		"var/lib/kubelet/pods/p1/mount",
+		"/",
+		"/var/lib/kubelet",
+		"/var/lib/kubelet/pods",
+		"/var/lib/kubelet/pods-other/p1/mount",
+	} {
+		t.Run("an unsafe or out-of-root target path is rejected: "+target, func(t *testing.T) {
 			m := &fakeMounter{layers: 1}
 			ns, _ := newServer(t, m)
 			assertGRPCCode(t, unpublish(ns, "vol-x", target), codes.InvalidArgument)
 			if len(m.unmounted) != 0 {
 				t.Errorf("unmounted %v, want none", m.unmounted)
-			}
-		})
-	}
-}
-
-func TestNodePublishChecksVIPReachability(t *testing.T) {
-	nfsContext := func(extra map[string]string) map[string]string {
-		m := map[string]string{"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
-		for k, v := range extra {
-			m[k] = v
-		}
-		return m
-	}
-	publish := func(ns *NodeServer, volumeContext map[string]string) error {
-		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-			VolumeId: "vol-n", TargetPath: "/target/vol-n",
-			VolumeCapability: blockCap(), VolumeContext: volumeContext,
-		})
-		return err
-	}
-
-	t.Run("unreachable VIP fails before the vendor call", func(t *testing.T) {
-		sock, plugin, cleanup := startFakeNodePlugin(t)
-		defer cleanup()
-		checker := &fakeChecker{err: errors.New("i/o timeout")}
-		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
-
-		err := publish(ns, nfsContext(map[string]string{"vip_pool_fqdn": "pool.example"}))
-		assertGRPCCode(t, err, codes.Unavailable)
-		msg := status.Convert(err).Message()
-		if !strings.Contains(msg, "pool.example") || !strings.Contains(msg, "2049") {
-			t.Errorf("error %q does not name the pool and port 2049", msg)
-		}
-		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
-			t.Errorf("checked %v, want [pool.example:2049]", checker.checked)
-		}
-		if plugin.publishCalled {
-			t.Error("vendor was called although the VIP is unreachable")
-		}
-	})
-
-	t.Run("random prefix checks a label under the pool", func(t *testing.T) {
-		sock, plugin, cleanup := startFakeNodePlugin(t)
-		defer cleanup()
-		checker := &fakeChecker{}
-		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
-
-		err := publish(ns, nfsContext(map[string]string{
-			"vip_pool_fqdn": "pool.example", "vip_pool_fqdn_random_prefix": "true",
-		}))
-		if err != nil {
-			t.Fatalf("publish: %v", err)
-		}
-		pattern := regexp.MustCompile(`^[a-z]{4}\.pool\.example:2049$`)
-		if len(checker.checked) != 1 || !pattern.MatchString(checker.checked[0]) {
-			t.Errorf("checked %v, want one host matching %s", checker.checked, pattern)
-		}
-		if !plugin.publishCalled {
-			t.Error("vendor was not called")
-		}
-	})
-
-	t.Run("reachable VIP calls the vendor", func(t *testing.T) {
-		sock, plugin, cleanup := startFakeNodePlugin(t)
-		defer cleanup()
-		checker := &fakeChecker{}
-		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
-
-		if err := publish(ns, nfsContext(map[string]string{"vip_pool_fqdn": "pool.example"})); err != nil {
-			t.Fatalf("publish: %v", err)
-		}
-		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
-			t.Errorf("checked %v, want [pool.example:2049]", checker.checked)
-		}
-		if !plugin.publishCalled {
-			t.Error("vendor was not called")
-		}
-	})
-
-	for name, volumeContext := range map[string]map[string]string{
-		"block skips the check": {
-			"osac.backend": "vast", "osac.protocol": "block", "osac.volume-id": "pvc-b",
-			"vip_pool_fqdn": "pool.example",
-		},
-		"nfs without vip_pool_fqdn skips the check": nfsContext(nil),
-	} {
-		t.Run(name, func(t *testing.T) {
-			sock, plugin, cleanup := startFakeNodePlugin(t)
-			defer cleanup()
-			checker := &fakeChecker{err: errors.New("must not be called")}
-			ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
-
-			if err := publish(ns, volumeContext); err != nil {
-				t.Fatalf("publish: %v", err)
-			}
-			if len(checker.checked) != 0 {
-				t.Errorf("checked %v, want no check", checker.checked)
-			}
-			if !plugin.publishCalled {
-				t.Error("vendor was not called")
 			}
 		})
 	}
@@ -1593,7 +1728,7 @@ func TestNodePublishCleansUpPlaceholderMount(t *testing.T) {
 			ns := newTestNodeServer(t, "vast", sock, withMounter(tt.mounter))
 
 			_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
-				VolumeId: "vol-n", TargetPath: "/target/vol-n",
+				VolumeId: "vol-n", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount",
 				VolumeCapability: blockCap(), VolumeContext: volumeContext,
 			})
 			assertGRPCCode(t, err, codes.DeadlineExceeded)
@@ -1604,8 +1739,8 @@ func TestNodePublishCleansUpPlaceholderMount(t *testing.T) {
 				t.Fatalf("unmounted %v, want %d call(s)", tt.mounter.unmounted, tt.wantUnmounted)
 			}
 			for _, path := range tt.mounter.unmounted {
-				if path != "/target/vol-n" {
-					t.Errorf("unmounted %q, want /target/vol-n", path)
+				if path != "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount" {
+					t.Errorf("unmounted %q, want pod mount path", path)
 				}
 			}
 		})

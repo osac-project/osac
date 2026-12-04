@@ -107,16 +107,15 @@ CSI release normally.
 
 Check the pod's events (`kubectl describe pod`) for the mount error.
 
-- An `Unavailable` error naming a VAST VIP pool ("VAST VIP pool `<fqdn>` is not
-  reachable on TCP 2049 from node `<node>`") means the worker node cannot reach
-  the VAST VIP on the NFS port. Check the tenant network's routing to the VIP
-  pool, and that DNS resolves the pool FQDN. When the volume uses a random FQDN
-  prefix, DNS must resolve the wildcard `*.<fqdn>`.
-- A vendor `target is busy` error is a possible symptom of a failed VIP mount
-  from an older driver version, not proof of a VIP failure. The vendor's mount
-  may have timed out and left the placeholder tmpfs it mounted first. On the
-  worker node, check the target mount first (`findmnt -t tmpfs | grep
-  <pod-uid>`), then check VIP routing and DNS as above.
+- An `Unavailable` error (`"storage endpoint is not reachable; check network
+  routing and DNS"`) means the worker node cannot reach the NFS storage
+  endpoint on TCP 2049. Check tenant network routing to the storage endpoint
+  and that DNS resolves it (including wildcard DNS `*.<fqdn>` when a random
+  FQDN prefix is configured).
+- A vendor `target is busy` error can also be a symptom of a timed-out NFS
+  mount where the vendor plugin left a placeholder mount at the pod's target
+  path. Check mounts on the worker node (`findmnt | grep <pod-uid>`) and
+  verify storage network routing and DNS as above.
 
 ## License
 

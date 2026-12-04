@@ -18,6 +18,7 @@ const vm = {
   status: {
     state: ComputeInstanceState.RUNNING,
     externalIpAddress: '203.0.113.1',
+    interfaces: [{ name: 'default', ipAddress: '10.0.0.5', macAddress: '' }],
   },
 } as ComputeInstance;
 

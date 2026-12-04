@@ -17,7 +17,6 @@ specific language governing permissions and limitations under the License.
 {{- $vaultKVMountPath := required "vault.kvMountPath is required" .Values.vault.kvMountPath }}
 {{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
 {{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
-{{- $vaultClientID := required "vault.keycloakClientId is required" .Values.vault.keycloakClientId }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
 {{- $billing := index $globalValues "billing" | default dict }}
@@ -257,10 +256,10 @@ spec:
         - --vault-ca-cert-file=/etc/fulfillment-grpc-server/vault-cas/bundle.pem
         {{- end }}
         - --vault-keycloak-issuer-url={{ $vaultIssuerURL }}
-        - --vault-keycloak-client-id={{ $vaultClientID }}
+        - {{ include "fulfillment-service.vaultClientIdArg" (dict "vault" .Values.vault "mount" "/etc/fulfillment-grpc-server/vault") | quote }}
         - --vault-keycloak-client-secret-file=/etc/fulfillment-grpc-server/vault/client-secret
         {{- if $billingProvider }}
-        # OSAC_BILLING_* contract: see docs/INTEGRATION-TESTING.md.
+        # OSAC_BILLING_* tuning environment variables.
         env:
         - name: OSAC_BILLING_PROVIDER
           value: {{ $billingProvider.key | quote }}

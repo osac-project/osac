@@ -232,6 +232,10 @@ hubAccess:
 
 # --- Metering ---
 metering:
+  # Bill a heartbeat round every 5s instead of the 60s default, so E2E
+  # assertions wait seconds for the next round, not minutes.
+  heartbeat:
+    interval: "5s"
   echoAdapter:
     enabled: true
     image:

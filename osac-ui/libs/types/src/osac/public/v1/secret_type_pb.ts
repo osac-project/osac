@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/secret_type.proto.
  */
 export const file_osac_public_v1_secret_type: GenFile = /*@__PURE__*/
-  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zZWNyZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEi4wEKBlNlY3JldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjwKBGRhdGEYAyADKAsyIC5vc2FjLnB1YmxpYy52MS5TZWNyZXQuRGF0YUVudHJ5Qgy6SAmaAQYiBHICEAESNgoEdHlwZRgGIAEoDjIaLm9zYWMucHVibGljLnYxLlNlY3JldFR5cGVCDOJBAQW6SAWCAQIQARorCglEYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4ASJMCg9TZWNyZXRSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnRlbmFudBgEIAEoCSIwChRTZWNyZXRMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKvgBCgpTZWNyZXRUeXBlEhsKF1NFQ1JFVF9UWVBFX1VOU1BFQ0lGSUVEEAASGwoXU0VDUkVUX1RZUEVfUFVMTF9TRUNSRVQQARIaChZTRUNSRVRfVFlQRV9LVUJFQ09ORklHEAISGQoVU0VDUkVUX1RZUEVfVVNFUl9EQVRBEAMSFgoSU0VDUkVUX1RZUEVfT1BBUVVFEAQSFQoRU0VDUkVUX1RZUEVfVkFMVUUQBRIeChpTRUNSRVRfVFlQRV9TU0hfUFVCTElDX0tFWRAGEioKJlNFQ1JFVF9UWVBFX1NFUlZJQ0VfQUNDT1VOVF9DUkVERU5USUFMEAdiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zZWNyZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEi4wEKBlNlY3JldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjwKBGRhdGEYAyADKAsyIC5vc2FjLnB1YmxpYy52MS5TZWNyZXQuRGF0YUVudHJ5Qgy6SAmaAQYiBHICEAESNgoEdHlwZRgGIAEoDjIaLm9zYWMucHVibGljLnYxLlNlY3JldFR5cGVCDOJBAQW6SAWCAQIQARorCglEYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4ASJcCg9TZWNyZXRSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkiMAoUU2VjcmV0TG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqbAgoKU2VjcmV0VHlwZRIbChdTRUNSRVRfVFlQRV9VTlNQRUNJRklFRBAAEhsKF1NFQ1JFVF9UWVBFX1BVTExfU0VDUkVUEAESGgoWU0VDUkVUX1RZUEVfS1VCRUNPTkZJRxACEhkKFVNFQ1JFVF9UWVBFX1VTRVJfREFUQRADEhYKElNFQ1JFVF9UWVBFX09QQVFVRRAEEhUKEVNFQ1JFVF9UWVBFX1ZBTFVFEAUSHgoaU0VDUkVUX1RZUEVfU1NIX1BVQkxJQ19LRVkQBhIqCiZTRUNSRVRfVFlQRV9TRVJWSUNFX0FDQ09VTlRfQ1JFREVOVElBTBAHEiEKHVNFQ1JFVF9UWVBFX1dJTkRPV1NfVVNFUl9EQVRBEAhiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a secret containing typed or opaque key-value data.
@@ -57,9 +57,10 @@ export type Secret = Message<"osac.public.v1.Secret"> & {
   metadata?: Metadata | undefined;
 
   /**
-   * Opaque key-value data. Each key identifies a named entry (for example, `crt` or `key`) and the
-   * corresponding value is the raw secret material. Populated in Get responses; omitted from List and
-   * mutating responses.
+   * Opaque key-value data. Each key identifies a named entry, and the value is
+   * the raw secret material. Populated in Get responses; omitted from List and
+   * mutating responses. Data is immutable after creation for USER_DATA and
+   * WINDOWS_USER_DATA Secrets.
    *
    * @generated from field: map<string, bytes> data = 3;
    */
@@ -102,9 +103,15 @@ export type SecretReference = Message<"osac.public.v1.SecretReference"> & {
   project: string;
 
   /**
-   * Tenant where the referenced object lives. If omitted, the owner tenant is used.
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
    *
-   * @generated from field: string tenant = 4;
+   * @generated from field: string tenant = 5;
    */
   tenant: string;
 };
@@ -168,7 +175,9 @@ export enum SecretType {
   KUBECONFIG = 2,
 
   /**
-   * Cloud-init or other instance user data. Requires a `userdata` data key.
+   * Instance user data, typically Linux cloud-init or a shell script. Requires
+   * a nonempty `userdata` data key; its format is not checked at Secret
+   * creation. Data is immutable after creation.
    *
    * @generated from enum value: SECRET_TYPE_USER_DATA = 3;
    */
@@ -202,6 +211,15 @@ export enum SecretType {
    * @generated from enum value: SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL = 7;
    */
   SERVICE_ACCOUNT_CREDENTIAL = 7,
+
+  /**
+   * Windows first-boot answer-file XML. Requires a nonempty `userdata` data
+   * key containing well-formed UTF-8 XML, at most 65,536 bytes.
+   * Data and type are immutable after creation.
+   *
+   * @generated from enum value: SECRET_TYPE_WINDOWS_USER_DATA = 8;
+   */
+  WINDOWS_USER_DATA = 8,
 }
 
 /**

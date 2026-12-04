@@ -122,6 +122,19 @@ message Event {
 
   reserved 10;
   reserved "host_type";
+
+  // Authenticated principal that initiated the object change, when available.
+  EventActor actor = 45 [(cleanapi.field).private = true];
+}
+
+// Scoped reference to the principal that initiated an event.
+message EventActor {
+  option (cleanapi.message).private = true;
+
+  oneof subject {
+    UserReference user = 1;
+    ServiceAccountReference service_account = 2;
+  }
 }
 
 enum EventType {

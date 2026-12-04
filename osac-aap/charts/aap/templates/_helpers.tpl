@@ -53,13 +53,6 @@ AAP EDA hostname
 {{- end }}
 
 {{/*
-AAP controller hostname
-*/}}
-{{- define "osac-aap.controllerHostname" -}}
-{{- printf "%s-controller-service" (include "osac-aap.instanceName" .) }}
-{{- end }}
-
-{{/*
 Shared wait-for-aap readiness script (bootstrap-job.yaml, create-api-token.yaml).
 Wall-clock-bounded (1500s epoch deadline, not iteration count) since each
 iteration can take up to ~65s worst case -- keep activeDeadlineSeconds above this.
@@ -94,8 +87,10 @@ READINESS_DEADLINE=$(( $(date +%s) + 1500 ))
 i=0
 while [ "$(date +%s)" -lt "${READINESS_DEADLINE}" ]; do
   i=$((i + 1))
+  # Use the same gateway route as the license module. The direct Controller
+  # Service can answer before the gateway has a healthy Controller upstream.
   curl -sf --connect-timeout 5 --max-time 15 \
-    "http://${AAP_CONTROLLER_GATEWAY_HOSTNAME}/api/v2/ping/" \
+    "http://${AAP_GATEWAY_HOSTNAME}/api/controller/v2/ping/" \
     | grep -q 'version'
   controller_ping="${?}"
 
@@ -204,8 +199,6 @@ env:
   value: /tmp
 - name: AAP_GATEWAY_HOSTNAME
   value: {{ include "osac-aap.gatewayHostname" . | quote }}
-- name: AAP_CONTROLLER_GATEWAY_HOSTNAME
-  value: {{ include "osac-aap.controllerHostname" . | quote }}
 - name: AAP_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -245,6 +238,189 @@ env:
 volumeMounts:
 - name: tmp
   mountPath: /tmp
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+{{- end }}
+
+{{/*
+Name of the ConfigMap recording the fingerprint of the inputs applied by the
+last successful bootstrap run.
+*/}}
+{{- define "osac-aap.bootstrapStateName" -}}
+{{- printf "%s-bootstrap-state" (include "osac-aap.fullname" .) }}
+{{- end }}
+
+{{/*
+Fingerprint of everything the config-as-code playbook reads, except the project
+content, which is only known at run time (see bootstrapIdentityScript): the
+rendered templates that become the config-as-code secrets and the instance
+groups, plus the images the run uses. Bump algorithm= whenever the inputs or the
+way they are folded in change, so existing markers stop matching.
+*/}}
+{{- define "osac-aap.bootstrapInputsHash" -}}
+{{- $config := printf "%s\n---\n%s\n---\n%s"
+  (include (print $.Template.BasePath "/config-as-code-secret.yaml") .)
+  (include (print $.Template.BasePath "/config-as-code-manifest.yaml") .)
+  (include (print $.Template.BasePath "/instance-groups.yaml") .) -}}
+{{- $images := printf "algorithm=v1\nbootstrap=%s\nee=%s\neePull=%s"
+  .Values.bootstrap.image
+  (.Values.configAsCode.eeImage | default "")
+  (.Values.configAsCode.eeImagePull | default "") -}}
+{{- printf "%s\n---\n%s" $config $images | sha256sum -}}
+{{- end }}
+
+{{/*
+Fingerprints the bootstrap inputs before the playbook runs and decides whether
+the run can be skipped. Writes the fingerprint to /state/identity for the
+bootstrap container, and /state/skip when the playbook can be skipped.
+*/}}
+{{- define "osac-aap.bootstrapIdentityScript" -}}
+set -eu
+FORCE_RUN=false
+if [ -n "${AAP_PROJECT_ARCHIVE_URI:-}" ]; then
+  # Log only the host: archive URIs can carry credentials in the userinfo
+  # portion, which must not end up in pod logs.
+  archive_host=$(printf '%s' "${AAP_PROJECT_ARCHIVE_URI:-}" | sed -E 's#^[a-zA-Z]+://([^/?#]+).*$#\1#')
+  archive_host=${archive_host##*@}
+  echo "Fingerprinting the project archive at host ${archive_host}"
+  archive_file=$(mktemp)
+  if ! curl -fsSL --max-time 300 --max-redirs 5 -o "${archive_file}" "${AAP_PROJECT_ARCHIVE_URI:-}"; then
+    echo "ERROR: failed to download the project archive; refusing to record an identity."
+    rm -f "${archive_file}"
+    exit 1
+  fi
+  if [ ! -s "${archive_file}" ]; then
+    echo "ERROR: the project archive at host ${archive_host} is empty; refusing to record an identity."
+    rm -f "${archive_file}"
+    exit 1
+  fi
+  project="archive:$(sha256sum "${archive_file}" | cut -d' ' -f1)"
+  rm -f "${archive_file}"
+else
+  # A git ref can move without any chart change, and this image carries no git
+  # client to resolve it, so a git project can never be proven unchanged.
+  echo "Project is a git ref, which cannot be fingerprinted: always running."
+  project="git:${AAP_PROJECT_GIT_URI:-default}:${AAP_PROJECT_GIT_BRANCH:-default}:$(date +%s%N)"
+fi
+# Fold the subscription manifest into the fingerprint: replacing license.zip
+# must invalidate the skip state, because the subscription playbook applies it.
+# If the manifest is unreadable the run cannot be proven unchanged, so it always
+# runs.
+manifest_listing=""
+if [ -d /var/secrets/config-as-code-manifest ]; then
+  # Secret volumes project keys as symlinks into a timestamped directory whose
+  # path changes per pod, so hash relative to the resolved ..data projection
+  # instead.
+  manifest_root=/var/secrets/config-as-code-manifest
+  if [ -d "${manifest_root}/..data" ]; then
+    manifest_root="${manifest_root}/..data"
+  fi
+  manifest_listing=$(cd "${manifest_root}" && find . -type f -exec sha256sum {} + 2>/dev/null | sort) || manifest_listing=""
+fi
+if [ -z "${manifest_listing}" ]; then
+  echo "The bootstrap manifest Secret is unreadable or empty: the playbook will always run."
+  manifest_fingerprint="unreadable"
+  FORCE_RUN=true
+else
+  manifest_fingerprint=$(printf '%s' "${manifest_listing}" | sha256sum | cut -d' ' -f1)
+fi
+identity=$(printf '%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" | sha256sum | cut -d' ' -f1)
+printf '%s' "${identity}" > /state/identity
+echo "Bootstrap identity ${identity}"
+if [ "${FORCE_RUN}" = "true" ]; then
+  echo "Cannot prove the subscription manifest is unchanged: running."
+  exit 0
+fi
+if [ "${BOOTSTRAP_SKIP_WHEN_UNCHANGED}" != "true" ]; then
+  echo "bootstrap.skipWhenUnchanged is off: running."
+  exit 0
+fi
+marker=""
+if [ -r /marker/identity ]; then
+  marker=$(cat /marker/identity)
+fi
+if [ -n "${marker}" ] && [ "${marker}" = "${identity}" ]; then
+  echo "Inputs unchanged since the last successful run ${marker}: skipping."
+  : > /state/skip
+  exit 0
+fi
+echo "Inputs changed since the last successful run ${marker:-none}: running."
+{{- end }}
+
+{{/*
+Bootstrap container entrypoint: honour the skip decision, clear the recorded
+identity (so a failed run cannot match the stale marker), run the playbook and
+record the fingerprint of what was applied. Recording after the playbook is
+what makes the next identical upgrade skippable.
+*/}}
+{{- define "osac-aap.bootstrapRunScript" -}}
+set -eu
+if [ -f /state/skip ]; then
+  echo "Bootstrap inputs unchanged: nothing to apply."
+  exit 0
+fi
+# Clear the recorded identity before applying: when this run fails, the next
+# upgrade must not match the stale marker and skip over a half-applied state.
+# set -e stops the job if the clear fails, before any change is applied.
+echo "Clearing the recorded bootstrap identity before applying."
+oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
+  --type=merge -p '{"data":{"identity":""}}'
+ansible-playbook osac.config_as_code.subscription osac.config_as_code.configure
+identity=$(cat /state/identity)
+echo "Recording bootstrap identity ${identity}"
+oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
+  --type=merge -p "{\"data\":{\"identity\":\"${identity}\"}}" ||
+  echo "WARNING: could not record the bootstrap identity; the next upgrade reruns."
+{{- end }}
+
+{{/* Shared bootstrap-state init container env/volumeMounts/resources/securityContext. */}}
+{{- define "osac-aap.bootstrapStateContainerSpec" -}}
+env:
+- name: HOME
+  value: /tmp
+# Both URIs can carry credentials in the userinfo portion, so read them from
+# the config-as-code Secret instead of inlining them in the pod spec. They are
+# optional: unset values are legitimately absent from the Secret.
+- name: AAP_PROJECT_ARCHIVE_URI
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.configAsCode.secret }}
+      key: AAP_PROJECT_ARCHIVE_URI
+      optional: true
+- name: AAP_PROJECT_GIT_URI
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.configAsCode.secret }}
+      key: AAP_PROJECT_GIT_URI
+      optional: true
+- name: AAP_PROJECT_GIT_BRANCH
+  value: {{ .Values.configAsCode.projectGitBranch | default "" | quote }}
+- name: BOOTSTRAP_SKIP_WHEN_UNCHANGED
+  value: {{ .Values.bootstrap.skipWhenUnchanged | quote }}
+volumeMounts:
+- name: tmp
+  mountPath: /tmp
+- name: bootstrap-state
+  mountPath: /state
+- name: bootstrap-state-marker
+  mountPath: /marker
+# The subscription manifest is folded into the fingerprint (see
+# bootstrapIdentityScript), so the init container needs the same read-only view
+# as the bootstrap container.
+- name: config-as-code-manifest-volume
+  mountPath: /var/secrets/config-as-code-manifest
+  readOnly: true
 resources:
   requests:
     cpu: 50m

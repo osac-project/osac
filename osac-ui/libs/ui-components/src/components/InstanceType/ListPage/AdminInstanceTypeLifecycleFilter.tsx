@@ -1,71 +1,41 @@
-import { useMemo, useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
-
+import MultiSelectFilter, {
+  FilterOption,
+} from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import {
-  ADMIN_INSTANCE_TYPE_LIFECYCLE_FILTERS,
   type AdminInstanceTypeLifecycleFilter,
   adminInstanceTypeLifecycleFilterLabel,
-  isAdminInstanceTypeLifecycleFilter,
+  lifecycleFilterValues,
 } from './admin-instance-type-list-filter';
 
 interface AdminInstanceTypeLifecycleFilterProps {
   lifecycleFilters: AdminInstanceTypeLifecycleFilter[];
   onToggle: (value: AdminInstanceTypeLifecycleFilter) => void;
+  onClear: () => void;
 }
 
 const AdminInstanceTypeLifecycleFilter = ({
   lifecycleFilters,
   onToggle,
+  onClear,
 }: AdminInstanceTypeLifecycleFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
 
-  const toggleLabel = useMemo(
-    () =>
-      lifecycleFilters.length === 0
-        ? t('All lifecycle states')
-        : lifecycleFilters
-            .map((value) => adminInstanceTypeLifecycleFilterLabel(value, t))
-            .join(', '),
-    [lifecycleFilters, t],
-  );
+  const stateOptions: FilterOption<lifecycleFilterValues>[] = [
+    { value: 'active', label: adminInstanceTypeLifecycleFilterLabel('active', t) },
+    { value: 'deprecated', label: adminInstanceTypeLifecycleFilterLabel('deprecated', t) },
+    { value: 'obsolete', label: adminInstanceTypeLifecycleFilterLabel('obsolete', t) },
+  ];
 
   return (
-    <Select
-      isOpen={isOpen}
-      onOpenChange={() => setIsOpen((open) => !open)}
-      onSelect={(_event, value) => {
-        if (typeof value === 'string' && isAdminInstanceTypeLifecycleFilter(value)) {
-          onToggle(value);
-        }
-      }}
-      shouldFocusToggleOnSelect
-      toggle={(toggleRef) => (
-        <MenuToggle
-          ref={toggleRef}
-          onClick={() => setIsOpen((open) => !open)}
-          isExpanded={isOpen}
-          aria-label={t('Filter instance types by lifecycle state')}
-        >
-          {toggleLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        {ADMIN_INSTANCE_TYPE_LIFECYCLE_FILTERS.map((option) => (
-          <SelectOption
-            key={option}
-            value={option}
-            hasCheckbox
-            isSelected={lifecycleFilters.includes(option)}
-          >
-            {adminInstanceTypeLifecycleFilterLabel(option, t)}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('Lifecycle state')}
+      options={stateOptions}
+      selected={lifecycleFilters}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

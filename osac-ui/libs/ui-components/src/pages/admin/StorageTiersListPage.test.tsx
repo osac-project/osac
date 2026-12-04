@@ -202,14 +202,11 @@ describe('StorageTiersListPage', () => {
 
     const { user } = renderWithProviders(<StorageTiersListPage />, {
       apiFixtures: { storageBackends: defaultBackends },
-      routerEntries: ['/admin/infrastructure/storage/tiers?search=fast'],
+      routerEntries: ['/admin/infrastructure/storage/tiers?search=notfound'],
       transportOverrides: {
         onStorageTierList: (request) => {
-          if (request.limit === 0) {
-            return { items: [], size: 0, total: defaultTiers.length };
-          }
-          if (request.filter?.includes('fast')) {
-            return { items: [singleBackendTier], size: 1, total: 1 };
+          if (request.filter?.includes('notfound')) {
+            return { items: [], size: 0, total: 0 };
           }
           return new Promise<StorageTierListResponse>((resolve) => {
             resolveUnfiltered = resolve;
@@ -219,7 +216,7 @@ describe('StorageTiersListPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('link', { name: 'fast' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: 'Clear all filters' }));

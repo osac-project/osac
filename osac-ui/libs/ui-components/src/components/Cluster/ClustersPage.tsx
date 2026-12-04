@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,27 +9,26 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
+  ToolbarToggleGroup,
 } from '@patternfly/react-core';
+import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
 import { type Cluster, type ClusterVersion, ClusterVersions, Clusters } from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
 import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
-import { buildClusterListFilter } from '@osac/ui-components/components/Cluster/ListPage/cluster-list-filter';
-import ClusterCard from '@osac/ui-components/components/Cluster/ListPage/ClusterCard';
-import ClusterStatusFilter from '@osac/ui-components/components/Cluster/ListPage/ClusterStatusFilter';
-import ClusterVersionFilter from '@osac/ui-components/components/Cluster/ListPage/ClusterVersionFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import {
   SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
@@ -39,8 +37,12 @@ import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { isClusterSpecFilterValue, isClusterStatusFilter } from './ListPage/clusterDisplay';
+import { buildClusterListFilter } from './ListPage/cluster-list-filter';
+import ClusterCard from './ListPage/ClusterCard';
+import { isClusterStatusFilter } from './ListPage/clusterDisplay';
 import { ClustersTable } from './ListPage/ClustersTable';
+import ClusterStatusFilter from './ListPage/ClusterStatusFilter';
+import ClusterVersionFilter from './ListPage/ClusterVersionFilter';
 
 const STATUS_FILTER_PARAM = 'status';
 const CLUSTER_VERSION_FILTER_PARAM = 'clusterVersion';
@@ -52,15 +54,13 @@ export const ClustersPage = () => {
   const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [statusFilterParam, setStatusFilterParam] = usePageFilter(STATUS_FILTER_PARAM);
-  const statusFilter = isClusterStatusFilter(statusFilterParam) ? statusFilterParam : undefined;
-  const [versionFilterParams, toggleVersionFilter, clearVersionFilter] = useArrayPageFilter(
-    CLUSTER_VERSION_FILTER_PARAM,
-    isClusterSpecFilterValue,
+  const [statusFilters, toggleStatusFilter, clearStatusFilters] = useArrayPageFilter(
+    STATUS_FILTER_PARAM,
+    isClusterStatusFilter,
   );
+
   const [viewType] = useViewType(CLUSTERS_LIST_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const hasVersionFilter = versionFilterParams.length > 0;
 
   const {
     data: clusterVersionReply,
@@ -68,6 +68,13 @@ export const ClustersPage = () => {
     isLoading: versionsLoading,
   } = useListAllResources(ClusterVersions, CLUSTER_VERSION_ALL_STATES_LIST_FILTER);
   const clusterVersions = useMemo(() => clusterVersionReply?.items ?? [], [clusterVersionReply]);
+
+  const [versionFilterParams, toggleVersionFilter, clearVersionFilter] = useArrayPageFilter(
+    CLUSTER_VERSION_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
+  const hasVersionFilter = versionFilterParams.length > 0;
+
   const observedVersions = useMemo(() => {
     if (!hasVersionFilter) {
       return undefined;
@@ -88,10 +95,10 @@ export const ClustersPage = () => {
     (): CelFilter<Cluster> | undefined =>
       buildClusterListFilter(projectFilter, {
         search,
-        status: statusFilter,
+        status: statusFilters,
         observedVersions,
       }),
-    [observedVersions, search, statusFilter, projectFilter],
+    [observedVersions, search, statusFilters, projectFilter],
   );
 
   const {
@@ -127,7 +134,9 @@ export const ClustersPage = () => {
     [clusterVersionBySemver],
   );
 
-  const isFiltered = Boolean(search || projects.length || statusFilter || hasVersionFilter);
+  const isFiltered = Boolean(
+    search.trim() || projects.length || statusFilters?.length || hasVersionFilter,
+  );
   const showEmptyState = !pageLoading && !pageError && clusters.length === 0;
 
   const clearAllFilters = () => {
@@ -155,10 +164,7 @@ export const ClustersPage = () => {
   ) : (
     <EmptyState titleText={t('No clusters match your filters')} headingLevel="h2">
       <EmptyStateBody>
-        {t('Try a different project, status, cluster version, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
+        {t('Try a different project, status, cluster version, or search term.')}
       </EmptyStateBody>
     </EmptyState>
   );
@@ -176,47 +182,49 @@ export const ClustersPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            collapseListedFiltersBreakpoint="md"
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
+            numberOfFiltersText={(count) => t('{{count}} applied filter', { count })}
           >
-            <Toolbar>
-              <ToolbarContent>
+            <ToolbarContent>
+              <ToolbarToggleGroup toggleIcon={<RhUiFilterFillIcon />} breakpoint="2xl">
+                <ProjectFilter />
+                <ClusterStatusFilter
+                  selected={statusFilters}
+                  onToggle={toggleStatusFilter}
+                  onClear={clearStatusFilters}
+                />
+                <ClusterVersionFilter
+                  clusterVersions={clusterVersions}
+                  selected={versionFilterParams}
+                  onToggle={toggleVersionFilter}
+                  onClear={clearVersionFilter}
+                  isLoading={versionsLoading}
+                  loadError={versionLoadError}
+                />
+              </ToolbarToggleGroup>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={setSearch}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter clusters by name')}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <ProjectFilter />
+                  <ViewSwitcher pageKey={CLUSTERS_LIST_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <ClusterStatusFilter
-                    selected={statusFilter}
-                    onChange={(value) => setStatusFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <ClusterVersionFilter
-                    clusterVersions={clusterVersions}
-                    selected={versionFilterParams}
-                    onToggle={toggleVersionFilter}
-                    onClear={clearVersionFilter}
-                    loadError={versionLoadError}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <DebounceSearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={setSearch}
-                    resetKey={searchResetKey}
-                    aria-label={t('Filter clusters by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={CLUSTERS_LIST_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={pageLoading} error={pageError}>

@@ -4,6 +4,8 @@ import { type Volume, VolumeState } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 
+export type stateFilterValues = 'creating' | 'available' | 'failed' | 'deleting' | 'deleted';
+
 export const STATE_FILTER_VALUES = [
   'creating',
   'available',

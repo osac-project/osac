@@ -30,8 +30,6 @@ export const roleBindingStatusFilterLabel = (
   }
 };
 
-export const isRoleBindingRoleFilter = (value: string): value is string => value.trim().length > 0;
-
 export type RoleBindingListFilterCriteria = {
   search?: string;
   statuses?: readonly RoleBindingStatusFilter[];

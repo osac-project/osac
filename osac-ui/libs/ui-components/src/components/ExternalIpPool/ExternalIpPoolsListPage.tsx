@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,6 +9,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,7 +18,6 @@ import { ExternalIPPools } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
@@ -48,10 +47,11 @@ export const ExternalIpPoolsListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<ExternalIpPoolStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isExternalIpPoolStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<ExternalIpPoolStateFilterValue>(
+      STATE_FILTER_PARAM,
+      isExternalIpPoolStateFilterValue,
+    );
   const [viewType] = useViewType(EXTERNAL_IP_POOLS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
@@ -97,12 +97,7 @@ export const ExternalIpPoolsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No external IP pools match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different state, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different state, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -119,35 +114,38 @@ export const ExternalIpPoolsListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ExternalIpPoolStateFilter
-                    stateFilters={stateFilters}
-                    onToggle={toggleStateFilter}
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ExternalIpPoolStateFilter
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search external IP pools')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search external IP pools')}
                   />
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search external IP pools')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search external IP pools')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={EXTERNAL_IP_POOLS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={EXTERNAL_IP_POOLS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

@@ -1,16 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  SearchInput,
   Stack,
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -22,6 +21,8 @@ import {
   ComputeInstanceCatalogItems,
   ServiceTier,
 } from '@osac/types';
+import { Tenants } from '@osac/types/private';
+import { useListResource } from '@osac/ui-components/api/use-resource';
 import { type CatalogListFilterCriteria } from '@osac/ui-components/api/v1/catalog-item-list-filter';
 import CatalogItemCard from '@osac/ui-components/components/catalog/CatalogItemCard';
 import {
@@ -36,11 +37,16 @@ import CatalogServiceTierFilter from '@osac/ui-components/components/catalog/Cat
 import CatalogTenantFilter from '@osac/ui-components/components/catalog/CatalogTenantFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import { useCatalogItems } from '@osac/ui-components/hooks/use-catalog-items';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter';
 import type { ServiceWithMethod } from '@osac/ui-components/hooks/use-permissions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -206,13 +212,31 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
   const location = useLocation();
   const [, setSearchParams] = useSearchParams();
   const [publishedFilterParam, setPublishedFilterParam] = usePageFilter(PUBLISHED_FILTER_PARAM);
-  const [tenantFilter, setTenantFilter] = usePageFilter(TENANT_FILTER_PARAM);
+
   const [searchFilter, setSearchFilter] = usePageFilter(SEARCH_PARAM);
   const publishedFilter = isCatalogPublishedFilter(publishedFilterParam)
     ? publishedFilterParam
     : undefined;
-  const isFiltered = Boolean(publishedFilter || tenantFilter || searchFilter);
+
+  const {
+    data: tenantsResponse,
+    isLoading: tenantsLoading,
+    error: tenantsError,
+  } = useListResource(Tenants);
+
+  const [tenantFiltersParam, toggleTenantFilter, clearTenantFilters] = useArrayPageFilter(
+    TENANT_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
+
+  const tenantFilters = useMemo(
+    () => (role === 'admin' ? tenantFiltersParam : []),
+    [role, tenantFiltersParam],
+  );
+
+  const isFiltered = Boolean(publishedFilter || tenantFilters.length || searchFilter.trim());
   const [viewType] = useViewType(CATALOG_ITEMS_VIEW_KEY);
+  const [searchResetKey, setSearchResetKey] = useState(0);
 
   const defaultKind = useMemo<CatalogItemKind | undefined>(() => {
     for (const tier of CATALOG_SERVICE_TIER_PRIORITY) {
@@ -232,9 +256,9 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
     () => ({
       search: searchFilter,
       published: publishedFilter,
-      tenant: tenantFilter,
+      tenants: tenantFilters,
     }),
-    [publishedFilter, searchFilter, tenantFilter],
+    [publishedFilter, searchFilter, tenantFilters],
   );
 
   const serviceTierFilter: ServiceTier[] = useMemo(
@@ -276,6 +300,7 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
   // each updater receives the render-captured params. Clear every filter in one
   // update so none of them is overwritten.
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -303,62 +328,63 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={!data.length ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
+            <ToolbarContent>
+              <ToolbarItem>
+                <CatalogServiceTierFilter
+                  selected={selectedServiceTier}
+                  typeCounts={typeCounts}
+                  onSelect={(tier) => {
+                    const kind = catalogKindForServiceTier(tier);
+                    if (kind) {
+                      const nextSearch = new URLSearchParams(location.search);
+                      const search = nextSearch.toString();
+                      navigate(`${catalogItemListPathForKind(kind)}${search ? `?${search}` : ''}`);
+                    }
+                  }}
+                />
+              </ToolbarItem>
+              {role === 'admin' || role === 'tenant-admin' ? (
+                <CatalogPublishedStatusFilter
+                  selected={publishedFilter}
+                  onChange={(value) => setPublishedFilterParam(value)}
+                  onClear={() => setPublishedFilterParam('')}
+                />
+              ) : null}
+              {role === 'admin' ? (
+                <CatalogTenantFilter
+                  selected={tenantFilters}
+                  tenants={tenantsResponse?.items ?? []}
+                  isLoading={tenantsLoading}
+                  loadError={tenantsError}
+                  onToggleTenant={toggleTenantFilter}
+                  onClearTenants={clearTenantFilters}
+                />
+              ) : null}
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={searchFilter ? [searchFilter] : undefined}
+                deleteLabel={() => setSearchFilter('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search catalog items')}
+                  value={searchFilter}
+                  onChange={setSearchFilter}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter catalog by keyword')}
+                  isDisabled={isLoading || !hasSuccessfulQuery}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <CatalogServiceTierFilter
-                    selected={selectedServiceTier}
-                    typeCounts={typeCounts}
-                    onSelect={(tier) => {
-                      const kind = catalogKindForServiceTier(tier);
-                      if (kind) {
-                        const nextSearch = new URLSearchParams(location.search);
-                        const search = nextSearch.toString();
-                        navigate(
-                          `${catalogItemListPathForKind(kind)}${search ? `?${search}` : ''}`,
-                        );
-                      }
-                    }}
-                  />
+                  <ViewSwitcher pageKey={CATALOG_ITEMS_VIEW_KEY} />
                 </ToolbarItem>
-                {role === 'admin' || role === 'tenant-admin' ? (
-                  <ToolbarItem>
-                    <CatalogPublishedStatusFilter
-                      selected={publishedFilter}
-                      onChange={(value) => setPublishedFilterParam(value ?? '')}
-                    />
-                  </ToolbarItem>
-                ) : null}
-                {role === 'admin' ? (
-                  <ToolbarItem>
-                    <CatalogTenantFilter
-                      selected={tenantFilter}
-                      onChange={(value) => setTenantFilter(value ?? '')}
-                    />
-                  </ToolbarItem>
-                ) : null}
-                <ToolbarItem>
-                  <SearchInput
-                    placeholder={t('Search catalog items')}
-                    value={searchFilter}
-                    onChange={(_event, value) => setSearchFilter(value)}
-                    onClear={() => setSearchFilter('')}
-                    aria-label={t('Filter catalog by keyword')}
-                    isDisabled={isLoading || !hasSuccessfulQuery}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={CATALOG_ITEMS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>
@@ -374,10 +400,9 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
               ) : (
                 <EmptyState titleText={t('No catalog items match your filters')} headingLevel="h2">
                   <EmptyStateBody>
-                    {t('Try a different service, publish status, tenant, or search term.')}{' '}
-                    <Button variant="link" isInline onClick={clearAllFilters}>
-                      {t('Clear all filters')}
-                    </Button>
+                    {role === 'admin'
+                      ? t('Try a different service, publish status, tenant, or search term.')
+                      : t('Try a different service, publish status, or search term.')}
                   </EmptyStateBody>
                 </EmptyState>
               )

@@ -1,16 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  SearchInput,
   Stack,
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -19,8 +18,8 @@ import { type Volume, Volumes } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import {
   STATE_FILTER_PARAM,
@@ -49,12 +48,11 @@ export const VolumesListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<VolumeStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isVolumeStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilters] =
+    useArrayPageFilter<VolumeStateFilterValue>(STATE_FILTER_PARAM, isVolumeStateFilterValue);
   const projectFilter = useProjectFilterQuery<Volume>();
   const [viewType] = useViewType(VOLUMES_VIEW_KEY);
+  const [searchResetKey, setSearchResetKey] = useState(0);
 
   const stateEnumValues = useMemo(
     () => stateFilters.map((value) => VOLUME_STATE_FILTER_TO_ENUM[value]),
@@ -81,6 +79,7 @@ export const VolumesListPage = () => {
   const showEmptyState = !isLoading && !error && items.length === 0;
 
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setProjects([]);
     requestAnimationFrame(() => {
       setSearchParams(
@@ -102,12 +101,7 @@ export const VolumesListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No volumes match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project, state, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project, state, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -121,35 +115,39 @@ export const VolumesListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ToolbarItem>
-                    <ProjectFilter />
-                  </ToolbarItem>
-                  <VolumeStateFilter stateFilters={stateFilters} onToggle={toggleStateFilter} />
-                  <ToolbarItem>
-                    <SearchInput
-                      placeholder={t('Search volumes')}
-                      value={search}
-                      onChange={(_e, v) => setSearch(v)}
-                      onClear={() => setSearch('')}
-                      aria-label={t('Search volumes')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={VOLUMES_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ProjectFilter />
+                <VolumeStateFilter
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilters}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search volumes')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search volumes')}
+                  />
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={VOLUMES_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

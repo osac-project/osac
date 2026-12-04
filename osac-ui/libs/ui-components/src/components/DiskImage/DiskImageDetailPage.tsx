@@ -22,10 +22,6 @@ import type { TFunction } from 'i18next';
 
 import { type DiskImage, DiskImageLifecycle, DiskImages, SourceType } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
-import {
-  architectureLabels,
-  guestOsFamilyLabels,
-} from '@osac/ui-components/components/DiskImage/utils';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
 import DiskImageDeleteConfirmModal from './DiskImageDeleteConfirmModal';
@@ -35,6 +31,7 @@ import {
   getDiskImageLifecycleActions,
   useDiskImageLifecycleAction,
 } from './useDiskImageLifecycleAction';
+import { architectureLabels, guestOsFamilyLabels } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue } from '../../utils/detailFormatters';
 import { Timestamp } from '../Primitives/Timestamp';

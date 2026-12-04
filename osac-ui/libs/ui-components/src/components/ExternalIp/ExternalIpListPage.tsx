@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
@@ -10,6 +9,7 @@ import {
   StackItem,
   Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -19,7 +19,6 @@ import { useListResource } from '@osac/ui-components/api/use-resource';
 import { externalIpPoolId, useExternalIpJoins } from '@osac/ui-components/api/v1/external-ip-data';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -53,10 +52,11 @@ const ExternalIpListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<ExternalIpStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isExternalIpStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<ExternalIpStateFilterValue>(
+      STATE_FILTER_PARAM,
+      isExternalIpStateFilterValue,
+    );
   const projectFilter = useProjectFilterQuery<ExternalIP>();
   const [viewType] = useViewType(EXTERNAL_IPS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
@@ -115,12 +115,7 @@ const ExternalIpListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No external IPs match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project, state, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project, state, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -142,35 +137,39 @@ const ExternalIpListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
+          <Toolbar
+            clearAllFilters={clearAllFilters}
+            clearFiltersButtonText={t('Clear all filters')}
           >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ToolbarItem>
-                    <ProjectFilter />
-                  </ToolbarItem>
-                  <ExternalIpStateFilter stateFilters={stateFilters} onToggle={toggleStateFilter} />
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search external IPs')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search external IPs')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={EXTERNAL_IPS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ProjectFilter />
+                <ExternalIpStateFilter
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search external IPs')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search external IPs')}
+                  />
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={EXTERNAL_IPS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
+          </Toolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={bodyLoading} error={bodyError}>

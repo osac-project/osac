@@ -2,6 +2,14 @@ import type { TFunction } from 'i18next';
 
 import { SecretType } from '@osac/types';
 
+export type SecretTypeFilterValue =
+  | 'kubeconfig'
+  | 'opaque'
+  | 'pullsecret'
+  | 'sshpublickey'
+  | 'userdata'
+  | 'value';
+
 export const TYPE_FILTER_VALUES = [
   'kubeconfig',
   'opaque',
@@ -13,10 +21,10 @@ export const TYPE_FILTER_VALUES = [
 export type TypeFilterValue = (typeof TYPE_FILTER_VALUES)[number];
 
 export const TYPE_PARAM = 'type';
-export const isTypeFilterValue = (value: string): value is TypeFilterValue =>
+export const isTypeFilterValue = (value: string): value is SecretTypeFilterValue =>
   TYPE_FILTER_VALUES.includes(value as TypeFilterValue);
 
-export const TYPE_FILTER_TO_ENUM: Record<TypeFilterValue, SecretType> = {
+export const TYPE_FILTER_TO_ENUM: Record<SecretTypeFilterValue, SecretType> = {
   kubeconfig: SecretType.KUBECONFIG,
   opaque: SecretType.OPAQUE,
   pullsecret: SecretType.PULL_SECRET,

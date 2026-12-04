@@ -186,7 +186,7 @@ describe('IdentityProviderListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 
@@ -194,7 +194,7 @@ describe('IdentityProviderListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All enablements' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Enablement' })).toBeInTheDocument();
     });
   });
 
@@ -232,7 +232,7 @@ describe('IdentityProviderListPage', () => {
 
       await screen.findByText('Corporate OIDC');
 
-      await user.click(screen.getByRole('button', { name: 'All states' }));
+      await user.click(screen.getByRole('button', { name: 'State' }));
       await user.click(screen.getByRole('checkbox', { name: 'Error' }));
 
       const expected = buildIdentityProviderListFilter(
@@ -251,7 +251,7 @@ describe('IdentityProviderListPage', () => {
 
       await screen.findByText('Corporate OIDC');
 
-      await user.click(screen.getByRole('button', { name: 'All enablements' }));
+      await user.click(screen.getByRole('button', { name: 'Enablement' }));
       await user.click(screen.getByRole('option', { name: 'Disabled' }));
 
       const expected = buildIdentityProviderListFilter([], false, '');
@@ -282,7 +282,7 @@ describe('IdentityProviderListPage', () => {
         expect(screen.getByRole('textbox', { name: 'Search identity providers' })).toHaveValue(
           'Corporate',
         );
-        expect(screen.getByRole('button', { name: 'Ready' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const expected = buildIdentityProviderListFilter(
@@ -300,7 +300,7 @@ describe('IdentityProviderListPage', () => {
       renderPage(['/?enabled=true']);
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'Enabled' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Enablement: Enabled' })).toBeInTheDocument();
       });
 
       const expected = buildIdentityProviderListFilter([], true, '');
@@ -317,8 +317,16 @@ describe('IdentityProviderListPage', () => {
         expect(screen.getByRole('textbox', { name: 'Search identity providers' })).toHaveValue(
           'no-such',
         );
-        expect(screen.getByRole('button', { name: 'Ready' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Disabled' })).toBeInTheDocument();
+      });
+
+      const expectedBeforeClear = buildIdentityProviderListFilter(
+        [IdentityProviderPhase.READY],
+        false,
+        'no-such',
+      );
+
+      await waitFor(() => {
+        expect(getIdentityProviderListFilter()).toBe(expectedBeforeClear);
       });
 
       const clearFiltersButtons = await screen.findAllByRole('button', {
@@ -333,8 +341,8 @@ describe('IdentityProviderListPage', () => {
         expect(getIdentityProviderListFilter()).toBeUndefined();
       });
 
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'All enablements' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Enablement' })).toBeInTheDocument();
     });
   });
 });

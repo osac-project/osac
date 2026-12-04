@@ -3,6 +3,8 @@ import type { TFunction } from 'i18next';
 import { InstanceTypeState, type InstanceType as PrivateInstanceType } from '@osac/types/private';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
+export type lifecycleFilterValues = 'active' | 'deprecated' | 'obsolete';
+
 export const ADMIN_INSTANCE_TYPE_LIFECYCLE_FILTERS = ['active', 'deprecated', 'obsolete'] as const;
 
 export type AdminInstanceTypeLifecycleFilter =

@@ -8083,8 +8083,10 @@ var _ = Describe("Private clusters server", func() {
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
 									Size: proto.Int32(3),
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-										Id: "acme-bmit-id", Shared: true,
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+										InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+											Id: "acme-bmit-id", Tenant: auth.SharedTenant,
+										}.Build(),
 									}.Build(),
 								}.Build(),
 							},

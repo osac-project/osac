@@ -9,9 +9,10 @@ authorization boundary.
 ## Supported resources
 
 `list_resources` supports the baseline compute and networking prerequisites,
-`project`, `secret_reference`, catalog item summaries for ComputeInstance,
-Cluster, and BareMetalInstance offerings, and template summaries for all three
-offering families.
+public exposure resources, the provider-managed `external_ip_pool`, `project`,
+`secret_reference`, catalog item summaries for ComputeInstance, Cluster, and
+BareMetalInstance offerings, and template summaries for all three offering
+families.
 
 `get_resource` accepts only:
 
@@ -28,6 +29,10 @@ offering families.
 - `virtual_network`
 - `subnet`
 - `security_group`
+- `external_ip`
+- `external_ip_pool`
+- `external_ip_attachment`
+- `nat_gateway`
 - `compute_instance`
 
 Secret references are list-only: MCP returns the reference's ID, name, and
@@ -50,9 +55,32 @@ page sizes are rejected before a public API call.
 
 List and Get results use the same narrow resource summary projection. A
 summary can contain only an ID, DNS-safe name, version, deterministic state,
-and, where applicable, a typed reference kind. It never returns free-text
-titles or descriptions, annotations, status messages, credentials, provider
-data, or raw protobuf JSON.
+and, where applicable, a typed reference kind or a template's owning tenant.
+It never returns free-text titles or descriptions, annotations, status messages,
+credentials, provider data, or raw protobuf JSON.
+
+## Write diagnostics
+
+Every supported write exchanges the signed-in caller's MCP token once for an
+osac-api token and forwards only that token to the public Fulfillment API.
+The MCP edge generates a fresh random `request_id` before dispatch and returns
+it in every success and error envelope. A successful result also includes the
+public resource ID when the API supplies one; a rejected or early-failed write
+does not invent a resource or provider outcome.
+
+Each write emits one sanitized structured diagnostic containing only the
+request ID, tool, action, timestamp, duration, and immediate gRPC code. MCP
+logs, traces, and metrics do not contain bearer tokens, raw or derived caller
+identities, tenant or resource IDs, Secret bytes, prompts, or unrestricted
+request and response bodies.
+
+Given the caller-facing request ID and resource ID, an authorized operator can
+inspect the matching MCP diagnostic and then follow the resource through
+existing Fulfillment status, reconciler, Kubernetes CR, and provider
+diagnostics. The immediate gRPC result records API acceptance or rejection,
+not provisioning readiness. MCP adds no durable write-history record, core
+Fulfillment audit API, or tenant-admin history view; `metadata.creator`
+remains create-only.
 
 ## Supported network writes
 
@@ -70,8 +98,22 @@ across `ingress_rules` and `egress_rules`, with the same per-direction schema
 limit.
 
 `delete_network_resource` deletes exactly one explicitly named eligible
-resource. It does not cascade: a parent with active dependents returns a
-conflict, and callers must delete dependents first.
+network resource: VirtualNetwork, Subnet, SecurityGroup, ExternalIP,
+ExternalIPAttachment, or NATGateway. It does not cascade: a parent with active
+dependents returns a conflict, and callers must delete dependents first.
+
+`expose_network_resource` creates exactly one `external_ip`,
+`external_ip_attachment`, or `nat_gateway` through the existing public Create
+API as the MCP caller. ExternalIP allocation selects an existing
+provider-managed ExternalIPPool discovered with the read-only public List/Get
+API; MCP does not create or edit pools. An
+ExternalIPAttachment is inbound DNAT and requires one ComputeInstance, Cluster,
+or BareMetalInstance target, with `api` or `ingress` required for Cluster
+targets. A NATGateway is outbound SNAT and requires a VirtualNetwork and an
+ExternalIP. The typed input rejects edit-shaped IDs, ambiguous targets, and
+fields from another resource variant before dispatch. Missing or inaccessible
+dependencies return a named safe prerequisite error, and the public API remains
+the authorization and dependency boundary.
 
 ## Registry extension contract
 
@@ -147,8 +189,10 @@ safe authorization error.
 `create_catalog_offering` supports only the `compute_instance`, `cluster`, and
 `bare_metal_instance` offering families through their public Create APIs. It
 accepts the offering `kind`, DNS-safe `name`, optional `title`, optional
-`description`, and immutable `template_id`; Fulfillment assigns tenant and
-Project scope from the signed-in caller. New offerings are always unpublished
+`description`, immutable `template_id`, and optional `template_tenant`;
+Fulfillment assigns offering tenant and Project scope from the signed-in
+caller. Omit `template_tenant` for a template in the caller's tenant, or set it
+to `shared` when using a shared template. New offerings are always unpublished
 so publication cannot be hidden inside Create.
 
 `update_catalog_offering` accepts only `title` and `description`. It sends an
@@ -162,10 +206,10 @@ catalog offering before retrying an update or publication after a stale-version
 conflict. These tools return only the offering ID, name, version, and
 publication state.
 
-Use `list_resources` or `get_resource` with `cluster_template` or
-`bare_metal_instance_template` to discover the immutable template ID required
-by the corresponding `create_catalog_offering` kind. These summaries return
-only the template ID, name, and version.
+Use `list_resources` or `get_resource` with `compute_instance_template`,
+`cluster_template`, or `bare_metal_instance_template` to discover a template
+before creating an offering. Pass the summary's `id` and `tenant` as
+`template_id` and `template_tenant` to `create_catalog_offering`.
 
 `publish_catalog_offering` is a separate destructive-hinted tool. It sends only
 the `published` field with the current version and `lock=true`; Fulfillment

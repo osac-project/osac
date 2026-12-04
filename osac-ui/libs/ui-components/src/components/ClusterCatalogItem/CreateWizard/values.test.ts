@@ -6,6 +6,28 @@ import { ClusterCatalogItemSchema } from '@osac/types';
 import { getClusterCatalogItemInitialValues } from './values';
 
 describe('getClusterCatalogItemInitialValues', () => {
+  it('reloads locked and editable operator lists from their policy arms', () => {
+    const reference = { id: 'operator-1', name: 'gpu', tenant: 'shared', project: 'platform' };
+    const locked = create(ClusterCatalogItemSchema, {
+      fields: { addOnOperators: { behavior: { case: 'locked', value: { items: [reference] } } } },
+    });
+    const editable = create(ClusterCatalogItemSchema, {
+      fields: {
+        addOnOperators: {
+          behavior: { case: 'editable', value: { defaultValue: { items: [reference] } } },
+        },
+      },
+    });
+
+    expect(getClusterCatalogItemInitialValues(locked).addOnOperators).toEqual({
+      value: [reference],
+      locked: true,
+    });
+    expect(getClusterCatalogItemInitialValues(editable).addOnOperators).toEqual({
+      value: [reference],
+      locked: false,
+    });
+  });
   it('uses the bare-metal instance-type name for catalog node sets', () => {
     const item = create(ClusterCatalogItemSchema, {
       fields: {

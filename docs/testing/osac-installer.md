@@ -12,7 +12,7 @@ Run `make help` to list the test targets.
 | Unit | `make kind-runtime-test` | Makefile/runtime routing and shell behavior | Container engines, Helm, host privilege changes and downloads are command stubs |
 | Unit | `make infra-ready-wait-test` | The readiness waits that end `make install-infra` fail the step naming a dependency that never becomes ready | Commands and time are mocked through a stub `kubectl`; no cluster is started |
 | Contract (Helm render) | `make mce-render-test`, `make fulfillment-trust-render-test`, `make helm-networking-test` | Production chart templates and their configuration contracts | No Kubernetes API, running hooks, MCE catalog, deployed TLS or provider calls |
-| Component integration | `make test` (suite selection in `make help`) | Current images and chart wiring in Kind | Depends on the selected suite; provider networking is disabled in the standard profile |
+| Component integration | `make test` (suite selection in `make help`) | Current images and chart wiring in Kind; `SUITE=bmf` also runs deployed BMF and OSAC controllers against captured AAP jobs | Depends on the selected suite; no real provider runs in the `SUITE=bmf` phase, and deployed automatic ExternalIP feedback remains a [follow-up gap](https://redhat.atlassian.net/browse/OSAC-7619) |
 
 The installer networking checks script under `scripts/` runs against the
 deployed installer release and its idempotent upgrade: Kubernetes/API
@@ -24,6 +24,18 @@ repository-root `.github/ci-tests.yml` for the current checks.
 Deployments, so infra dependencies can still be starting when
 `make install-osac` begins; the `infra-ready-wait-test` suite guards that
 gap.
+
+## MCE auto-import policy
+
+`make mce-render-test` also runs `scripts/test-mce-auto-import.py`. The
+command stubs check that the hook applies the policy after MCE becomes available,
+then waits for the configured agent Deployment to roll out with automatic
+import disabled. They also check bounded failure for an absent Deployment and
+immediate failure on a read error. The hook does not require `jq`. To check the hook image, pull `quay.io/openshift/origin-cli:4.20.0`
+and run `MCE_TEST_CONTAINER_IMAGE=quay.io/openshift/origin-cli:4.20.0 python3 scripts/test-mce-auto-import.py`
+(Podman by default; `CONTAINER_TOOL` overrides it). Neither check proves API
+merge semantics or live MCE rollout. See the
+[deployment policy](../guides/installation/helm-deployment-guide.md#caas-acm-registration-policy).
 
 ## Input validation gate (OSAC-7050)
 

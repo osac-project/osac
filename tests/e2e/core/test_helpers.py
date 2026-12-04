@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
@@ -14,6 +16,9 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas import networking_lifecycle_helpers
 from tests.e2e.vmaas.regression.lifecycle import test_vm_lifecycle
+from tests.e2e.vmaas.regression.ssh_key_registry import external_ssh
+from tests.e2e.vmaas.regression.ssh_key_registry import helpers as ssh_key_helpers
+from tests.e2e.vmaas.regression.ssh_key_registry import test_ssh_key_vm_lifecycle as ssh_key_lifecycle
 
 _AGENT_PROVIDER_ID = "agent://osac-order-agent/6b0b0c1e-0000-4000-8000-000000000000"
 # A credential an operator could echo back in the message of a failed condition.
@@ -159,6 +164,357 @@ def test_network_cleanup_waits_for_exact_id(
     grpc.list_virtual_network_ids.assert_not_called()
     grpc.list_subnet_ids.assert_not_called()
     grpc.list_security_group_ids.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["attachment_delete", "attachment_get", "ip_delete", "ip_get"])
+@pytest.mark.parametrize("returncode", [1, 69, 71])
+def test_external_ssh_cleanup_requires_grpc_not_found_exit_code(
+    monkeypatch: pytest.MonkeyPatch, phase: str, returncode: int
+) -> None:
+    grpc = Mock()
+    private_grpc = Mock()
+    k8s = Mock()
+    private_grpc.call.return_value = {"object": {"metadata": {}, "status": {"hub": "test-hub"}}}
+    private_grpc.list_external_ip_pool_ids.return_value = ["pool-id"]
+    private_grpc.get_external_ip_pool.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_POOL_STATE_READY", "hub": "test-hub", "available": 1}}
+    }
+    grpc.get_external_ip.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_STATE_ALLOCATED", "address": "192.0.2.1"}}
+    }
+    grpc.get_external_ip_attachment.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_ATTACHMENT_STATE_READY"}}
+    }
+    error = runner.CommandFailed(returncode, ["grpcurl"], stderr="Code: NotFound" if returncode != 69 else "")
+    gets = {"attachment_get": 0, "ip_get": 0}
+
+    def call_rpc(*, service: str, data: dict[str, object]) -> dict[str, object]:
+        if service.endswith("ExternalIPs/Create"):
+            return {"object": {"id": "ip-id"}}
+        if service.endswith("ExternalIPAttachments/Create"):
+            return {"object": {"id": "attachment-id"}}
+        if service.endswith("ExternalIPAttachments/Get"):
+            assert data == {"id": "attachment-id"}
+            gets["attachment_get"] += 1
+            if gets["attachment_get"] == 1 and (phase != "attachment_get" or returncode == 69):
+                return {"object": {"id": "attachment-id"}}
+            raise error if phase == "attachment_get" else runner.CommandFailed(69, ["grpcurl"], stderr="Code: NotFound")
+        if service.endswith("ExternalIPs/Get"):
+            assert data == {"id": "ip-id"}
+            gets["ip_get"] += 1
+            if gets["ip_get"] == 1 and (phase != "ip_get" or returncode == 69):
+                return {"object": {"id": "ip-id"}}
+            raise error if phase == "ip_get" else runner.CommandFailed(69, ["grpcurl"], stderr="Code: NotFound")
+        raise AssertionError(f"Unexpected RPC: {service}")
+
+    grpc.call.side_effect = call_rpc
+    if phase == "attachment_delete":
+        grpc.delete_external_ip_attachment.side_effect = error
+    if phase == "ip_delete":
+        grpc.delete_external_ip.side_effect = error
+    monkeypatch.setattr(external_ssh, "_verified_kubernetes_environment", Mock())
+    monkeypatch.setattr(external_ssh, "_labeled_crs", Mock(return_value=[]))
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+
+    def use_route() -> None:
+        with external_ssh.external_ssh_ip(grpc, private_grpc, k8s, "vm-id") as address:
+            assert address == "192.0.2.1"
+
+    if returncode == 69 or (returncode == 1 and phase == "attachment_delete"):
+        use_route()
+        grpc.delete_external_ip.assert_called_once_with(external_ip_id="ip-id")
+        assert external_ssh._labeled_crs.call_count == 2
+        assert gets == {"attachment_get": 2, "ip_get": 2}
+    else:
+        with pytest.raises(external_ssh.RouteCleanupError, match="preserve the VM") as exc_info:
+            use_route()
+        assert exc_info.value.__cause__ is error
+        if phase.startswith("attachment"):
+            grpc.delete_external_ip.assert_not_called()
+            external_ssh._labeled_crs.assert_not_called()
+        else:
+            assert external_ssh._labeled_crs.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "server,insecure,allowed",
+    [("http://cluster", False, False), ("https://cluster", True, False), ("https://cluster", False, True)],
+)
+def test_guest_tunnel_requires_verified_https(
+    monkeypatch: pytest.MonkeyPatch, server: str, insecure: bool, allowed: bool
+) -> None:
+    config = {
+        "current-context": "active",
+        "contexts": [{"name": "active", "context": {"cluster": "test"}}],
+        "clusters": [{"name": "test", "cluster": {"server": server, "insecure-skip-tls-verify": insecure}}],
+    }
+    monkeypatch.setattr(ssh_key_helpers.subprocess, "run", Mock(return_value=Mock(stdout=json.dumps(config))))
+    client = Mock(kubeconfig="/test/kubeconfig")
+    if allowed:
+        assert ssh_key_helpers._verified_kubernetes_environment(client)["KUBECONFIG"] == "/test/kubeconfig"
+    else:
+        with pytest.raises(pytest.skip.Exception):
+            ssh_key_helpers._verified_kubernetes_environment(client)
+
+
+def test_external_service_skips_pools_not_available_for_automatic_assignment(monkeypatch: pytest.MonkeyPatch) -> None:
+    k8s = Mock()
+    k8s.base_args.return_value = ["kubectl"]
+    k8s.list_json_all_namespaces.return_value = {"items": [{"spec": {"autoAssign": False}}]}
+    monkeypatch.setattr(external_ssh, "_verified_kubernetes_environment", Mock())
+    monkeypatch.setattr(external_ssh.subprocess, "run", Mock(return_value=Mock(stdout="ipaddresspools.metallb.io\n")))
+    with pytest.raises(pytest.skip.Exception), external_ssh.external_ssh_service(k8s, {}):
+        pytest.fail("a Service must not be created")
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_external_ip_capacity_rejection_checks_ownership_before_retry(
+    monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    grpc, private_grpc, k8s = Mock(), Mock(), Mock()
+    private_grpc.call.return_value = {"object": {"metadata": {}, "status": {"hub": "test-hub"}}}
+    private_grpc.list_external_ip_pool_ids.return_value = ["pool-a", "pool-b"]
+    private_grpc.get_external_ip_pool.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_POOL_STATE_READY", "hub": "test-hub", "available": 1}}
+    }
+    grpc.get_external_ip.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_STATE_ALLOCATED", "address": "192.0.2.1"}}
+    }
+    grpc.get_external_ip_attachment.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_ATTACHMENT_STATE_READY"}}
+    }
+    error = runner.CommandFailed(
+        73, ["grpcurl"], stderr="Code: FailedPrecondition\nMessage: pool has no available capacity"
+    )
+    created: list[str] = []
+    metadata: dict[str, object] = {}
+
+    def call_rpc(*, service: str, data: dict[str, object]) -> dict[str, object]:
+        if service.endswith("ExternalIPs/Create"):
+            obj = data["object"]
+            metadata.update(obj["metadata"])
+            pool = obj["spec"]["pool"]["id"]
+            created.append(pool)
+            if pool == "pool-a":
+                raise error
+            return {"object": {"id": "ip-id"}}
+        if service.endswith("ExternalIPs/List"):
+            return {"items": [{"id": "ip-id", "metadata": metadata}]} if committed else {"items": []}
+        if service.endswith("ExternalIPAttachments/Create"):
+            return {"object": {"id": "attachment-id"}}
+        if service.endswith(("ExternalIPs/Get", "ExternalIPAttachments/Get")):
+            raise runner.CommandFailed(69, ["grpcurl"])
+        raise AssertionError(f"Unexpected RPC: {service}")
+
+    grpc.call.side_effect = call_rpc
+    monkeypatch.setattr(external_ssh, "_verified_kubernetes_environment", Mock())
+    monkeypatch.setattr(external_ssh, "_labeled_crs", Mock(return_value=[]))
+    if committed:
+        with (
+            pytest.raises(runner.CommandFailed) as exc_info,
+            external_ssh.external_ssh_ip(grpc, private_grpc, k8s, "vm-id"),
+        ):
+            pytest.fail("must not use a partially created allocation")
+        assert exc_info.value is error
+        assert created == ["pool-a"]
+    else:
+        with external_ssh.external_ssh_ip(grpc, private_grpc, k8s, "vm-id") as address:
+            assert address == "192.0.2.1"
+        assert created == ["pool-a", "pool-b"]
+    grpc.delete_external_ip.assert_called_once_with(external_ip_id="ip-id")
+
+
+def test_external_attachment_precondition_rejection_cleans_owned_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc, private_grpc, k8s = Mock(), Mock(), Mock()
+    private_grpc.call.return_value = {"object": {"metadata": {}, "status": {"hub": "test-hub"}}}
+    private_grpc.list_external_ip_pool_ids.return_value = ["pool"]
+    private_grpc.get_external_ip_pool.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_POOL_STATE_READY", "hub": "test-hub", "available": 1}}
+    }
+    grpc.get_external_ip.return_value = {
+        "object": {"status": {"state": "EXTERNAL_IP_STATE_ALLOCATED", "address": "192.0.2.1"}}
+    }
+    error = runner.CommandFailed(73, ["grpcurl"], stderr="Code: FailedPrecondition\nMessage: target not ready")
+
+    def call_rpc(*, service: str, data: dict[str, object]) -> dict[str, object]:
+        if service.endswith("ExternalIPs/Create"):
+            return {"object": {"id": "ip-id"}}
+        if service.endswith("ExternalIPAttachments/Create"):
+            raise error
+        if service.endswith("ExternalIPs/Get"):
+            raise runner.CommandFailed(69, ["grpcurl"])
+        raise AssertionError(f"Unexpected RPC: {service}")
+
+    grpc.call.side_effect = call_rpc
+    monkeypatch.setattr(external_ssh, "_verified_kubernetes_environment", Mock())
+    monkeypatch.setattr(external_ssh, "_labeled_crs", Mock(return_value=[]))
+    with (
+        pytest.raises(runner.CommandFailed) as exc_info,
+        external_ssh.external_ssh_ip(grpc, private_grpc, k8s, "vm-id"),
+    ):
+        pytest.fail("a rejected attachment cannot yield an address")
+    assert exc_info.value is error
+    grpc.delete_external_ip.assert_called_once_with(external_ip_id="ip-id")
+
+
+def test_aap_hygiene_scans_only_recorded_vm_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    statuses = iter(["running", "successful", "failed"])
+
+    def request(*, controller_url: str, token: str, path: str) -> dict[str, object]:
+        calls.append(path)
+        if path in {"jobs/42/", "jobs/43/"}:
+            return {"status": next(statuses)}
+        if path in {"jobs/42/stdout/?format=json", "jobs/43/stdout/?format=json"}:
+            return {"content": "safe output"}
+        raise AssertionError(f"Unexpected or unrelated AAP request: {path}")
+
+    monkeypatch.setattr(ssh_key_lifecycle, "_controller_request", request)
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+    ssh_key_lifecycle._scan_aap_job_outputs(
+        controller_url="http://localhost", token="test-token", job_ids=["42", "43"], needles={"marker": [b"canary"]}
+    )
+    assert calls == ["jobs/42/", "jobs/42/", "jobs/42/stdout/?format=json", "jobs/43/", "jobs/43/stdout/?format=json"]
+
+
+def test_aap_hygiene_retries_transient_status_and_stdout_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def request(*, controller_url: str, token: str, path: str) -> dict[str, object]:
+        calls.append(path)
+        if calls.count(path) == 1:
+            raise ssh_key_lifecycle._RetryableControllerError("temporary")
+        return {"status": "successful"} if path == "jobs/42/" else {"content": "safe output"}
+
+    monkeypatch.setattr(ssh_key_lifecycle, "_controller_request", request)
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+    ssh_key_lifecycle._scan_aap_job_outputs(
+        controller_url="http://localhost", token="test-token", job_ids=["42"], needles={"marker": [b"canary"]}
+    )
+    assert calls == ["jobs/42/", "jobs/42/", "jobs/42/stdout/?format=json", "jobs/42/stdout/?format=json"]
+
+
+def test_aap_hygiene_does_not_retry_permanent_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = Mock(side_effect=RuntimeError("HTTP 403"))
+    monkeypatch.setattr(ssh_key_lifecycle, "_controller_request", request)
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        ssh_key_lifecycle._scan_aap_job_outputs(
+            controller_url="http://localhost", token="test-token", job_ids=["42"], needles={"marker": [b"canary"]}
+        )
+    assert request.call_count == 1
+
+
+def test_pod_hygiene_scans_previous_container_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    client.base_args.return_value = ["kubectl"]
+    pod = {"metadata": {"name": "core"}, "status": {"containerStatuses": [{"name": "server", "restartCount": 1}]}}
+    process = Mock(
+        side_effect=[Mock(returncode=0, stdout=b"safe", stderr=b""), Mock(returncode=0, stdout=b"canary", stderr=b"")]
+    )
+    monkeypatch.setattr(ssh_key_lifecycle.subprocess, "run", process)
+    with pytest.raises(AssertionError, match="Sensitive test material"):
+        ssh_key_lifecycle._scan_pod_log_streams(
+            client, "osac", pod, "2026-01-01T00:00:00Z", {"marker": [b"canary"]}, required=True
+        )
+    assert "--all-containers=true" in process.call_args_list[0].args[0]
+    assert process.call_args_list[1].args[0][-4:] == ["-c", "server", "--previous", "--since-time=2026-01-01T00:00:00Z"]
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_pod_hygiene_handles_stream_timeout_by_source(monkeypatch: pytest.MonkeyPatch, required: bool) -> None:
+    client = Mock()
+    client.base_args.return_value = ["kubectl"]
+    pod = {"metadata": {"name": "test"}, "status": {}}
+    monkeypatch.setattr(
+        ssh_key_lifecycle.subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("kubectl", 300))
+    )
+    if required:
+        with pytest.raises(RuntimeError, match=r"required.*timed out"):
+            ssh_key_lifecycle._scan_pod_log_streams(client, "osac", pod, "start", {}, required=True)
+    else:
+        assert ssh_key_lifecycle._scan_pod_log_streams(client, "osac", pod, "start", {}, required=False) == 1
+
+
+@pytest.mark.parametrize("result", ["missing", "empty", "leak"])
+def test_aap_hygiene_rejects_missing_or_sensitive_job_output(monkeypatch: pytest.MonkeyPatch, result: str) -> None:
+    def request(*, controller_url: str, token: str, path: str) -> dict[str, object]:
+        if path == "jobs/42/":
+            return {"status": "successful"}
+        if result == "missing":
+            raise RuntimeError("job output unavailable")
+        return {"content": "canary" if result == "leak" else ""}
+
+    monkeypatch.setattr(ssh_key_lifecycle, "_controller_request", request)
+    with pytest.raises(AssertionError if result == "leak" else RuntimeError):
+        ssh_key_lifecycle._scan_aap_job_outputs(
+            controller_url="http://localhost", token="test-token", job_ids=["42"], needles={"marker": [b"canary"]}
+        )
+
+
+@pytest.mark.parametrize("job_ids", [[], ["../99"], ["0"], ["42", "invalid"]])
+def test_aap_hygiene_rejects_missing_or_invalid_job_ids(monkeypatch: pytest.MonkeyPatch, job_ids: list[str]) -> None:
+    request = Mock()
+    monkeypatch.setattr(ssh_key_lifecycle, "_controller_request", request)
+    with pytest.raises(RuntimeError):
+        ssh_key_lifecycle._scan_aap_job_outputs(
+            controller_url="http://localhost", token="test-token", job_ids=job_ids, needles={"marker": [b"canary"]}
+        )
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("broken", [None, "cr", "secret", "secret-reference", "propagation"])
+def test_ssh_injection_checks_vm_secret_and_configdrive(broken: str | None) -> None:
+    expected = "ssh-ed25519 test-key"
+    cr = {
+        "metadata": {"name": "test-cr"},
+        "spec": {"sshKey": expected if broken != "cr" else "wrong"},
+        "status": {"virtualMachineReference": {"name": "test-vm", "namespace": "test-namespace"}},
+    }
+    key = expected if broken != "secret" else "wrong"
+    secret = {"data": {"ssh-public-key": base64.b64encode(key.encode()).decode()}}
+    secret_name = "wrong" if broken == "secret-reference" else "test-cr-ssh-public-key"
+    propagation = {"noCloud": {}} if broken == "propagation" else {"configDrive": {}}
+    vm = {
+        "spec": {
+            "template": {
+                "spec": {
+                    "accessCredentials": [
+                        {
+                            "sshPublicKey": {
+                                "source": {"secret": {"secretName": secret_name}},
+                                "propagationMethod": propagation,
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+    k8s = Mock()
+    k8s.get_json.side_effect = [secret, vm]
+    if broken:
+        with pytest.raises(AssertionError):
+            ssh_key_helpers._assert_vm_key_injected(cr, k8s, expected)
+    else:
+        ssh_key_helpers._assert_vm_key_injected(cr, k8s, expected)
+        assert k8s.get_json.call_args_list == [
+            call(resource="secret", name="test-cr-ssh-public-key", namespace="test-namespace"),
+            call(resource="virtualmachine", name="test-vm", namespace="test-namespace"),
+        ]
+
+
+def test_guest_key_check_validates_injection_before_ssh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    key = tmp_path / "key"
+    key.with_suffix(".pub").write_text("ssh-ed25519 test-key", encoding="utf-8")
+    injection = Mock(side_effect=AssertionError("injection failed"))
+    monkeypatch.setattr(ssh_key_helpers, "_assert_vm_key_injected", injection)
+    ssh = Mock()
+    monkeypatch.setattr(ssh_key_helpers.subprocess, "run", ssh)
+    k8s = Mock()
+    with pytest.raises(AssertionError, match="injection failed"):
+        ssh_key_helpers._assert_guest_key_access({}, key, tmp_path / "other", tmp_path, {}, k8s_virt_client=k8s)
+    injection.assert_called_once_with({}, k8s, "ssh-ed25519 test-key")
+    ssh.assert_not_called()
 
 
 def test_wait_for_cluster_ready_fails_immediately_on_failed_order(monkeypatch: pytest.MonkeyPatch) -> None:

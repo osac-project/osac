@@ -3881,6 +3881,50 @@ var _ = Describe("Storage Controller", func() {
 				"a catalog resolved from the cached snapshot must still launch the delete job")
 		})
 
+		It("retains the ClusterOrder finalizer for a failed blocking job while backend connections are unavailable", func() {
+			tenantName := "caas-blocked-deprovision-no-connections"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-blocked-deprovision-no-connections-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			co.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+				JobID:                  "failed-blocking-deprovision",
+				Type:                   v1alpha1.JobTypeDeprovision,
+				State:                  v1alpha1.JobStateFailed,
+				BlockDeletionOnFailure: true,
+				Timestamp:              metav1.NewTime(time.Now().Add(-time.Hour)),
+			}}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "blocked-deprov")
+
+			triggered := 0
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				triggerDeprovisionFunc: func(context.Context, client.Object, []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					triggered++
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "unexpected-retry-without-connections",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			result, err := r.handleCaaSDelete(ctx, &v1alpha1.Tenant{
+				ObjectMeta: metav1.ObjectMeta{Name: tenantName},
+			}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(triggered).To(BeZero(), "a replacement job must not run without its backend inputs")
+
+			updated := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updated.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updated.Status.ClusterStorageJobs[0].JobID).To(Equal("failed-blocking-deprovision"))
+		})
+
 		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
 			tenantName := "caas-finalizer-refresh-ready"
 			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")

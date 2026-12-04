@@ -18,6 +18,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -29,16 +31,30 @@ import (
 )
 
 const (
-	nfsBackend           = "tls-backend"
-	nfsPreparationName   = "tls-tenant--" + nfsBackend
-	nfsVolumeID          = "fixture-nfs-volume"
-	nfsUsername          = "fixture-nfs-user"
-	nfsCredential        = "nfs-fixture-value"
-	nfsEndpoint          = "vast.example.test"
-	nfsPreparationBundle = "schema_version: 1\nprovider: vast\nstorage_tenant: fixture-vast-tenant\n" +
-		"credentials:\n  username: " + nfsUsername + "\n  password: " + nfsCredential + "\n" +
-		"endpoints:\n  data: nfs.example.test\noptions:\n  root_export: /fixture\n  view_policy: fixture\n"
+	nfsBackend         = "tls-backend"
+	nfsPreparationName = "tls-tenant--" + nfsBackend
+	nfsVolumeID        = "fixture-nfs-volume"
+	nfsUsername        = "fixture-nfs-user"
+	nfsEndpoint        = "vast.example.test"
 )
+
+var (
+	nfsCredential        = newNFSFixtureCredential()
+	nfsPreparationBundle = fmt.Sprintf(
+		"schema_version: 1\nprovider: vast\nstorage_tenant: fixture-vast-tenant\n"+
+			"credentials:\n  username: %s\n  password: %s\n"+
+			"endpoints:\n  data: nfs.example.test\noptions:\n  root_export: /fixture\n  view_policy: fixture\n",
+		nfsUsername, nfsCredential,
+	)
+)
+
+func newNFSFixtureCredential() string {
+	credential := make([]byte, 32)
+	if _, err := rand.Read(credential); err != nil {
+		panic("generate NFS fixture credential")
+	}
+	return hex.EncodeToString(credential)
+}
 
 func nfsCatalog() FixtureState {
 	return FixtureState{

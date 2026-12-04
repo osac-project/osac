@@ -60,6 +60,8 @@ export * from './osac/public/v1/cluster_template_type_pb.js'
 export * from './osac/public/v1/cluster_templates_service_pb.js'
 export * from './osac/public/v1/cluster_version_type_pb.js'
 export * from './osac/public/v1/cluster_versions_service_pb.js'
+export * from './osac/public/v1/add_on_operator_type_pb.js'
+export * from './osac/public/v1/add_on_operators_service_pb.js'
 export * from './osac/public/v1/field_definition_type_pb.js'
 
 export * from './osac/public/v1/baremetal_instance_type_pb.js';

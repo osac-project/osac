@@ -110,7 +110,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Shared: true}.Build(), Size: 1,
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceType.GetId(), Shared: true}.Build()}.Build(), Size: 1,
 								}.Build(),
 							},
 						}.Build(),
@@ -122,7 +122,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build()
-			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			if hasFabric {
 				Expect(err).ToNot(HaveOccurred())
 			} else {
@@ -138,16 +138,16 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									Size: 2, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "missing-type"}.Build(),
+									Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "missing-type"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			err := validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err := validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err).To(MatchError(ContainSubstring("fields.node_sets.workers.baremetal_instance_type")))
+			Expect(err).To(MatchError(ContainSubstring("fields.node_sets.workers.bare_metal.instance_type")))
 		})
 
 		It("reports the policy field when a catalog hardware reference has been deleted", func() {
@@ -169,9 +169,9 @@ var _ = Describe("Private cluster catalog items server", func() {
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
 								"workers": privatev1.ClusterCatalogNodeSet_builder{
-									Size: 2, BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+									Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 										Id: instanceType.GetId(), Shared: true,
-									}.Build(),
+									}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -179,10 +179,10 @@ var _ = Describe("Private cluster catalog items server", func() {
 				}.Build(),
 			}.Build()
 
-			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)
+			err = validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(
-				"bare metal instance type 'deleted-policy-type' in fields.node_sets.workers.baremetal_instance_type has been deleted"))
+				"bare metal instance type 'deleted-policy-type' in fields.node_sets.workers.bare_metal.instance_type has been deleted"))
 		})
 
 		It("resolves name-only shared BMIT references for a tenant-owned catalog item", func() {
@@ -199,13 +199,13 @@ var _ = Describe("Private cluster catalog items server", func() {
 					NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
 						Locked: privatev1.ClusterNodeSetMap_builder{
 							Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BaremetalInstanceType: ref}.Build(),
+								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 							},
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-policy-type"))
 			Expect(ref.GetName()).To(Equal("shared-policy-type"))
 			Expect(ref.GetShared()).To(BeTrue())
@@ -225,13 +225,13 @@ var _ = Describe("Private cluster catalog items server", func() {
 					NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
 						Editable: privatev1.EditableClusterNodeSetMap_builder{
 							DefaultValue: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BaremetalInstanceType: ref}.Build(),
+								"workers": privatev1.ClusterCatalogNodeSet_builder{Size: 2, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
 							}}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 			Expect(ref.GetId()).To(Equal("shared-default-policy-type"))
 			Expect(ref.GetShared()).To(BeTrue())
 		})
@@ -247,7 +247,7 @@ var _ = Describe("Private cluster catalog items server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build()
-			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao)).To(Succeed())
+			Expect(validateClusterCatalogItemNodeSetPolicy(ctx, item, server.bareMetalInstanceTypesDao, server.instanceTypesDao)).To(Succeed())
 		})
 
 		It("Creates object", func() {
@@ -1350,7 +1350,7 @@ var _ = Describe("Cluster Catalog Item policy application", func() {
 		Expect(spec.GetNodeSets()).To(HaveLen(2))
 		Expect(spec.GetNodeSets()["workers"].GetSize()).To(Equal(workerSize))
 		Expect(spec.GetNodeSets()["empty"]).To(BeNil())
-		Expect(spec.GetNodeSets()["workers"].GetBaremetalInstanceType()).To(BeNil())
+		Expect(spec.GetNodeSets()["workers"].GetBareMetal().GetInstanceType()).To(BeNil())
 
 		spec.GetVersion().SetName("changed")
 		spec.GetNetworkAttachment().GetSubnet().SetName("changed")

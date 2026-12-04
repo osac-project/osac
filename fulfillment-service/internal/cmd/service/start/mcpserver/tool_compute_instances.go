@@ -84,6 +84,8 @@ type ComputeInstanceNetworkAttachmentInput struct {
 }
 
 type CreateComputeInstanceOutput struct {
+	writeResult
+
 	ID      string `json:"id"`
 	Version int32  `json:"version"`
 	State   string `json:"state"`
@@ -97,6 +99,8 @@ type UpdateComputeInstanceInput struct {
 }
 
 type UpdateComputeInstanceOutput struct {
+	writeResult
+
 	ID       string   `json:"id"`
 	Version  int32    `json:"version"`
 	State    string   `json:"state"`
@@ -110,6 +114,8 @@ type SetComputeInstancePowerInput struct {
 }
 
 type SetComputeInstancePowerOutput struct {
+	writeResult
+
 	ID          string `json:"id"`
 	Version     int32  `json:"version"`
 	State       string `json:"state"`
@@ -122,6 +128,8 @@ type RestartComputeInstanceInput struct {
 }
 
 type RestartComputeInstanceOutput struct {
+	writeResult
+
 	ID                 string `json:"id"`
 	Version            int32  `json:"version"`
 	State              string `json:"state"`
@@ -133,6 +141,8 @@ type DeleteComputeInstanceInput struct {
 }
 
 type DeleteComputeInstanceOutput struct {
+	writeResult
+
 	ID string `json:"id"`
 }
 
@@ -157,7 +167,7 @@ func handleCreateComputeInstance(
 		if err != nil {
 			return nil, CreateComputeInstanceOutput{}, err
 		}
-		project, err := preflightCreateComputeInstancePrerequisites(ctx, clients, input)
+		project, err := preflightCreateComputeInstancePrerequisites(ctx, clients, input, spec)
 		if err != nil {
 			return nil, CreateComputeInstanceOutput{}, err
 		}
@@ -184,13 +194,17 @@ func handleCreateComputeInstance(
 				if getErr == nil && verified != nil && verified.GetObject() != nil &&
 					verified.GetObject().GetId() == createID {
 					created := verified.GetObject()
-					return nil, CreateComputeInstanceOutput{
+					output := CreateComputeInstanceOutput{
 						ID:      created.GetId(),
 						Version: created.GetMetadata().GetVersion(),
 						State:   created.GetStatus().GetState().String(),
-					}, nil
+					}
+					output.setOriginalGRPCCode(status.Code(err).String())
+					return nil, output, nil
 				}
-				return nil, CreateComputeInstanceOutput{}, safeUnknownOutcomeError("ComputeInstance", createID)
+				unknownOutcome := safeUnknownOutcomeError("ComputeInstance", createID)
+				setOriginalGRPCCode(unknownOutcome, status.Code(err).String())
+				return nil, CreateComputeInstanceOutput{}, unknownOutcome
 			}
 			return nil, CreateComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}
@@ -221,8 +235,13 @@ func isDefiniteComputeInstanceCreateError(err error) bool {
 	}
 }
 
+// preflightCreateComputeInstancePrerequisites verifies the caller-visible resources and copies
+// their stored tenants into full references so ID lookups resolve in the selected scopes.
 func preflightCreateComputeInstancePrerequisites(
-	ctx context.Context, clients computeInstanceClients, input CreateComputeInstanceInput,
+	ctx context.Context,
+	clients computeInstanceClients,
+	input CreateComputeInstanceInput,
+	spec *publicv1.ComputeInstanceSpec,
 ) (*publicv1.Project, error) {
 	catalogResponse, err := clients.catalogItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{
 		Id: input.CatalogItem,
@@ -235,6 +254,7 @@ func preflightCreateComputeInstancePrerequisites(
 			"catalog item %s is not published", input.CatalogItem,
 		))
 	}
+	spec.GetCatalogItem().SetTenant(catalogResponse.GetObject().GetMetadata().GetTenant())
 
 	if input.DiskImageID != "" {
 		imageResponse, imageErr := clients.diskImages.Get(ctx, publicv1.DiskImagesGetRequest_builder{
@@ -248,6 +268,7 @@ func preflightCreateComputeInstancePrerequisites(
 				"disk image %s is obsolete", input.DiskImageID,
 			))
 		}
+		spec.GetDiskImage().SetTenant(imageResponse.GetObject().GetMetadata().GetTenant())
 	}
 
 	var selectedProject *publicv1.Project
@@ -274,12 +295,13 @@ func preflightCreateComputeInstancePrerequisites(
 	}
 
 	if input.InstanceTypeID != "" {
-		_, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+		instanceTypeResponse, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: input.InstanceTypeID,
 		}.Build())
 		if instanceTypeErr != nil {
 			return nil, safePrerequisiteError("instance type", input.InstanceTypeID, instanceTypeErr)
 		}
+		spec.GetInstanceType().SetTenant(instanceTypeResponse.GetObject().GetMetadata().GetTenant())
 	}
 	if input.BootDisk != nil && input.BootDisk.StorageTierID != "" {
 		_, storageTierErr := clients.storageTiers.Get(ctx, publicv1.StorageTiersGetRequest_builder{
@@ -491,8 +513,9 @@ func handleUpdateComputeInstance(
 			}
 		}
 
+		var instanceTypeTenant string
 		if input.InstanceTypeID != "" {
-			_, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+			instanceTypeResponse, instanceTypeErr := clients.instanceTypes.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 				Id: input.InstanceTypeID,
 			}.Build())
 			if instanceTypeErr != nil {
@@ -500,13 +523,16 @@ func handleUpdateComputeInstance(
 					"instance type", input.InstanceTypeID, instanceTypeErr,
 				)
 			}
+			instanceTypeTenant = instanceTypeResponse.GetObject().GetMetadata().GetTenant()
 		}
 		paths := make([]string, 0, 2)
 		metadata := publicv1.Metadata_builder{Version: input.Version}
 		spec := publicv1.ComputeInstanceSpec_builder{}
 		if input.InstanceTypeID != "" {
 			paths = append(paths, "spec.instance_type")
-			spec.InstanceType = publicv1.InstanceTypeReference_builder{Id: input.InstanceTypeID}.Build()
+			spec.InstanceType = publicv1.InstanceTypeReference_builder{
+				Id: input.InstanceTypeID, Tenant: instanceTypeTenant,
+			}.Build()
 		}
 		if input.RunStrategy != "" {
 			paths = append(paths, "spec.run_strategy")
@@ -837,14 +863,19 @@ func handleDeleteComputeInstance(
 		if err != nil {
 			return nil, DeleteComputeInstanceOutput{}, safeComputeInstanceWriteAPIError(err)
 		}
-		return nil, DeleteComputeInstanceOutput(input), nil
+		return nil, DeleteComputeInstanceOutput{ID: input.ID}, nil
 	}
 }
 
 // safeComputeInstanceWriteAPIError maps write errors to safe MCP envelopes.
 func safeComputeInstanceWriteAPIError(err error) error {
+	originalCode := status.Code(err).String()
 	if reference, ok := missingSecretReferenceFromAPIError(err); ok {
-		return safeMissingSecretReferenceError(reference)
+		safeError := safeMissingSecretReferenceError(reference)
+		setOriginalGRPCCode(safeError, originalCode)
+		return safeError
 	}
-	return safePublicAPIError(err)
+	safeError := safePublicAPIError(err)
+	setOriginalGRPCCode(safeError, originalCode)
+	return safeError
 }

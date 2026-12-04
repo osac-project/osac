@@ -20,6 +20,8 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 )
 
 // contextKey is the type used to store the authentication information in the context.
@@ -29,7 +31,10 @@ const (
 	subjectContextKey contextKey = iota
 	tokenContextKey
 	authenticationMethodContextKey
+	roleMutationDecisionContextKey
 )
+
+const aapSecretReaderClientID = "osac-aap-secret-reader"
 
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
@@ -62,6 +67,12 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
+// SubjectPresent extracts the subject from the context when present.
+func SubjectPresent(ctx context.Context) (*Subject, bool) {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	return subject, ok
+}
+
 // IsControllerServiceAccount reports whether the authenticated caller is the
 // fulfillment controller service account. This is intentionally narrower than
 // IsAdmin: it is used only for controller-owned lifecycle operations that must
@@ -70,6 +81,22 @@ func IsControllerServiceAccount(ctx context.Context) bool {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)
 	return ok && (subject.User == "service-account-osac-controller" ||
 		strings.HasSuffix(subject.User, ":service-account-osac-controller"))
+}
+
+// IsAAPSecretReader reports whether the authorized caller is the dedicated AAP Secret reader.
+func IsAAPSecretReader(ctx context.Context) bool {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	method, _ := ctx.Value(authenticationMethodContextKey).(string)
+	if !ok || subject == nil || subject.User != "service-account-"+aapSecretReaderClientID || method != "jwt" {
+		return false
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	// The policy admits this authorized party only through the issuer-bound reader grant.
+	claims, _ := token.Claims.(jwt.MapClaims)
+	return claims["azp"] == aapSecretReaderClientID
 }
 
 // IsTenantAdmin reports whether the authenticated JWT grants the tenant-admin realm role.
@@ -110,4 +137,21 @@ func TokenFromContext(ctx context.Context) *jwt.Token {
 		return nil
 	}
 	return token
+}
+
+// RoleMutationDecision records grants for a given subject when they make a request to mutate a role or rolebinding
+type RoleMutationDecision struct {
+	// Grants is a map of tenant name to assigned grants
+	Grants map[string]*authz.Grants
+}
+
+// ContextWithRoleMutationDecision attaches the request-local mutation decision.
+func ContextWithRoleMutationDecision(ctx context.Context, decision RoleMutationDecision) context.Context {
+	return context.WithValue(ctx, roleMutationDecisionContextKey, decision)
+}
+
+// RoleMutationDecisionFromContext reports the named-role mutation decision, when present.
+func RoleMutationDecisionFromContext(ctx context.Context) (RoleMutationDecision, bool) {
+	decision, ok := ctx.Value(roleMutationDecisionContextKey).(RoleMutationDecision)
+	return decision, ok
 }

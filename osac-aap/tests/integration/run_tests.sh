@@ -37,6 +37,17 @@ run_ansible_playbook() {
     "$@"
 }
 
+run_storage_provider_test() {
+  local storage_test="$1"
+  local diagnostics_file="$2"
+  if [[ "$storage_test" == netapp_storage_provider ]]; then
+    local -x ANSIBLE_STRATEGY_PLUGINS="${SCRIPT_DIR}/strategy_plugins"
+    local -x ANSIBLE_STRATEGY=netapp_tbc_diagnostics
+    local -x OSAC_NETAPP_TBC_DIAGNOSTICS="$diagnostics_file"
+  fi
+  run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v
+}
+
 run_config_as_code_playbook() {
   ANSIBLE_CONFIG="${SCRIPT_DIR}/ansible.cfg" \
   ANSIBLE_JINJA2_NATIVE=true \
@@ -383,8 +394,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
 
   for storage_test in "${STORAGE_TESTS[@]}"; do
     echo "  Running: $storage_test"
-    log_file="/tmp/osac_storage_test_${storage_test}.log"
-    if run_ansible_playbook "targets/${storage_test}/tasks/main.yml" -e "@common_vars.yml" -v > "${log_file}" 2>&1; then
+    log_file="${TMPDIR:-/tmp}/osac_storage_test_${storage_test}.log"
+    diagnostics_file=""
+    if [[ "$storage_test" == netapp_storage_provider ]]; then
+      diagnostics_file=$(mktemp) || echo "  Could not create NetApp TBC diagnostics file"
+    fi
+    if run_storage_provider_test "$storage_test" "$diagnostics_file" > "${log_file}" 2>&1; then
       echo "  ✓ ${storage_test} passed"
       PASSED+=("$storage_test:baseline")
     else
@@ -393,6 +408,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
       tail -60 "${log_file}" 2>/dev/null || true
       echo "  --- end ${storage_test} failure log ---"
       FAILED+=("$storage_test:baseline")
+    fi
+    if [[ -n "$diagnostics_file" ]]; then
+      # The strategy writes only allowlisted fields here. Read the complete
+      # sidecar independently of the bounded Ansible log excerpt above.
+      cat -- "$diagnostics_file" || true
+      rm -f -- "$diagnostics_file" || true
     fi
   done
 fi

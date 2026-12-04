@@ -129,6 +129,41 @@
             }
           },
           "additionalProperties": false
+        },
+        "hubOAuth": {
+          "type": "object",
+          "description": "Hub OpenShift OAuth servers federated to this realm (OSAC-8563).",
+          "properties": {
+            "callbackUrls": {
+              "type": "array",
+              "description": "Per-hub OAuth callback endpoints (https://oauth-openshift.apps.<hub>/oauth2callback/<idp>) accepted by the openshift-oauth-osac relying-party client.",
+              "items": { "type": "string" },
+              "default": []
+            }
+          },
+          "additionalProperties": false
+        },
+        "maas": {
+          "type": "object",
+          "description": "MaaS tenant client (maas-osac) configuration (ai-grid-cluster-gitops#353).",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Browser-facing MaaS base URL (scheme://host[:port], no path). Same scheme rules as keycloak.uiUrl.",
+              "default": ""
+            },
+            "orgId": {
+              "type": "string",
+              "description": "Organization id stamped into tokens via the org_id mapper; empty drops the mapper.",
+              "default": ""
+            },
+            "group": {
+              "type": "string",
+              "description": "Group name stamped into the groups claim; empty drops the mapper.",
+              "default": ""
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": true

@@ -54,6 +54,25 @@ keycloak:
   # The default matches the kind dev-full UI HTTPRoute; on OpenShift
   # `make install-infra` overrides it with the osac-ui Route URL.
   uiUrl: "http://ui.osac.localhost:8080"
+  # hubOAuth lists the OpenShift OAuth callback URLs of hub clusters whose
+  # OAuth federates to this realm (OSAC-8563). Each hub's OIDC identity
+  # provider uses the openshift-oauth-osac relying-party client; every entry
+  # must be that hub's https://oauth-openshift.apps.<hub>/oauth2callback/<idp>
+  # endpoint, which Keycloak validates the authorization-code redirect_uri
+  # against. Leave empty when no hub is federated.
+  hubOAuth:
+    callbackUrls: []
+  # maas configures the maas-osac client for a MaaS tenant federated to this
+  # realm (ai-grid-cluster-gitops#353). url is the browser-facing MaaS base
+  # URL (same scheme rules as uiUrl); its /oauth2/callback is added to the
+  # client's redirect URIs next to the MaaS CLI loopback callback. orgId and
+  # group stamp the tenant's organization id and a groups claim into tokens;
+  # when unset the corresponding mappers are dropped from the realm, so a
+  # stock install ships a clean client.
+  maas:
+    url: ""
+    orgId: ""
+    group: ""
   adminUsername: admin
   adminPassword: admin
   defaultUserPassword: foobar

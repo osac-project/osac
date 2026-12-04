@@ -420,6 +420,15 @@ spec:
           value: /realm/realm.json
         - name: OSAC_UI_URL
           value: {{ .Values.keycloak.uiUrl | quote }}
+        {{- /* OSAC-8563: hub OpenShift OAuth callbacks + MaaS tenant wiring for the federated clients in the realm. default list / default "" keep rendering working when keycloak.hubOAuth or keycloak.maas is nulled out by an overlay. */}}
+        - name: OSAC_HUB_OAUTH_CALLBACK_URLS
+          value: {{ join "," (.Values.keycloak.hubOAuth.callbackUrls | default list) | quote }}
+        - name: OSAC_MAAS_URL
+          value: {{ .Values.keycloak.maas.url | default "" | quote }}
+        - name: OSAC_MAAS_ORG_ID
+          value: {{ .Values.keycloak.maas.orgId | default "" | quote }}
+        - name: OSAC_MAAS_GROUP
+          value: {{ .Values.keycloak.maas.group | default "" | quote }}
         - name: REALM_ADMIN_USERNAME
           valueFrom:
             secretKeyRef:

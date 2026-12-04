@@ -50,7 +50,7 @@ cliff==4.13.2
     #   osc-lib
     #   python-ironicclient
     #   python-openstackclient
-cmd2==3.4.0
+cmd2==4.4.4
     # via cliff
 cryptography==50.0.2
     # via

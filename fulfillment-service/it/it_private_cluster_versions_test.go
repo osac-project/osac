@@ -30,8 +30,11 @@ import (
 
 var cvVersionCounter atomic.Int64
 
+// nextCVVersion returns a cluster version unique across parallel suite processes: the
+// counter restarts in every process, so the version also embeds the process number. The
+// database allows only one cluster version per version string and tenant.
 func nextCVVersion() string {
-	return fmt.Sprintf("100.0.%d", cvVersionCounter.Add(1))
+	return fmt.Sprintf("100.%d.%d", GinkgoParallelProcess(), cvVersionCounter.Add(1))
 }
 
 var _ = Describe("Private cluster versions", func() {

@@ -32,7 +32,10 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
+// The specs create cluster versions with fixed version strings in the shared tenant, and
+// the database allows only one cluster version per version string there, so they must not
+// overlap each other or the Catalog Item CLI specs.
+var _ = Describe("Cluster Catalog Items", Label("catalog-items"), Serial, func() {
 	Context("Provisioning and field governance", func() {
 		It("resolves typed fields and atomic node maps from the request or catalog policy", func(ctx context.Context) {
 			By("authoring a tenant offering with network and node-set policies")

@@ -141,7 +141,9 @@ var _ = Describe("Public storage tiers", func() {
 		Expect(response.GetItems()).To(HaveLen(1))
 		Expect(response.GetItems()[0].GetId()).To(Equal(id1))
 
-		nameFilter := "this.metadata.name.contains('filter')"
+		// Match only this spec's fixtures: sibling specs create tiers whose names also
+		// contain "filter", and the specs of this suite can run in parallel.
+		nameFilter := "this.metadata.name.contains('it-pub-st-filter')"
 		response, err = publicClient.List(ctx, publicv1.StorageTiersListRequest_builder{
 			Filter: &nameFilter,
 		}.Build())

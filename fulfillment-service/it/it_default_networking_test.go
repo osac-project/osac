@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -994,7 +995,9 @@ func cleanupDefaultNetworkingForAllTenants(context.Context, string) error {
 	return nil
 }
 
-var _ = Describe("Canonical networking Hub resolution", func() {
+// These specs create additional active Hubs, and NetworkClass reconciliation requires
+// exactly one active hub, so while they run nothing else may depend on hub resolution.
+var _ = Describe("Canonical networking Hub resolution", Serial, func() {
 	var (
 		ctx                   context.Context
 		networkClassesClient  privatev1.NetworkClassesClient

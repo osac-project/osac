@@ -23,6 +23,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -34,7 +35,10 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP authorized discovery", func() {
+// This spec temporarily grants the shared 'adam' and 'ben' users Keycloak's tenant-admin
+// realm role, which the SelfSubjectAccessReview specs' authorization assertions on those
+// users must not overlap.
+var _ = Describe("MCP authorized discovery", Serial, func() {
 	var ctx context.Context
 
 	BeforeEach(func() {

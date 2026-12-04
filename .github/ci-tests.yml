@@ -77,7 +77,7 @@
 - id: Integration test (fulfillment-service)
   group: integration
   kind: it-fulfillment-service
-  timeout: 120  # Kind setup, image builds, four serial test phases, and log collection.
+  timeout: 120  # Kind setup, image builds, four sequential test phases with parallel Ginkgo specs, and log collection.
   # Five executions of the same commit in parallel on a pull request, so a test that fails once in a while is caught
   # before it merges instead of being retested until it passes. One failure fails CI. The merge queue and every other
   # caller of tests.yml keep one execution.

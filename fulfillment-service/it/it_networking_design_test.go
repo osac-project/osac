@@ -209,7 +209,9 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 			Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse(), "NetworkClass: %s", ndText(current))
 		})
 
-	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
+	// This spec holds the deployment NetworkClass singleton PENDING while other specs'
+	// fixtures normalize the singleton back to READY, so it runs alone, at the end.
+	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY", Serial,
 		func(ctx context.Context) {
 			DeferCleanup(func(cleanupCtx context.Context) {
 				By("restoring the NetworkClass to READY")
@@ -856,7 +858,10 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), func() {
+// Every spec records the deployment NetworkClass singleton's security_group_icmp
+// capability and clears it on cleanup. The icmp Networking CLI specs flip the same
+// capability to a different value, so these specs must never overlap them.
+var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), Serial, func() {
 	var (
 		c  ndClients
 		vn *privatev1.VirtualNetwork

@@ -166,6 +166,7 @@
 
 - name: Read ManagedCluster registration before teardown
   kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     api_version: cluster.open-cluster-management.io/v1
     kind: ManagedCluster
     name: "{{ hosted_cluster_name }}"

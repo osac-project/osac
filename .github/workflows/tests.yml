@@ -958,6 +958,10 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      - name: Test MCP Keycloak reconciliation
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: uv run --project .. make mcp-keycloak-test
 
       # --- integration test: osac-installer install preflight on Kind. Helm 3.18.0 is the oldest Helm that prints a
       # failed hook's log (helm.sh/hook-output-log-policy); 4.2.2 is the Helm 4 line.

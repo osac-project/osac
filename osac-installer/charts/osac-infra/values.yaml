@@ -69,6 +69,10 @@ keycloak:
   route:
     hostname: ""
     publicIngress: false
+  # Canonical MCP resource URL ending in /. When set, the no-fixtures scope
+  # hook configures the matching exchange client and synchronizes the
+  # installer-managed exchange secret. Empty skips MCP-specific reconciliation.
+  mcpResourceURL: ""
   # devFixtures seeds known, non-random passwords for the realm's built-in
   # tenant/test users (admin, user, tenant1_admin, ...). Must stay disabled
   # outside Kind/CI -- this chart is also used for real installs.

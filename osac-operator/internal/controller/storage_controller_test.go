@@ -3926,13 +3926,19 @@ var _ = Describe("Storage Controller", func() {
 			createReadyTenantForStorage(ctx, tenantName, testNamespace)
 			createCaaSTierHubSecret(tenantName)
 			co := createReadyClusterOrderFor(tenantName, "caas-nosc-co-trigger")
+			createCaaSKubeconfig(co, "caas-nosc-trigger")
 
 			r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
 			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
 			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
 
-			expectCaaSTriggered(co)
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updatedCO.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updatedCO.Status.ClusterStorageJobs[0].ConfigVersion).NotTo(BeEmpty(),
+				"CaaS provision jobs must record the resolved tier catalog version")
 		})
 
 		It("should trigger CaaS provisioning when VMaaS StorageClasses are ambiguous", func() {
@@ -7081,5 +7087,20 @@ var _ = Describe("Storage Controller", func() {
 				}))
 			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		})
+	})
+})
+
+var _ = Describe("CaaS deprovisioning without backend connections", func() {
+	It("continues polling an active deprovision job", func() {
+		jobs := []v1alpha1.JobStatus{{
+			JobID: "cluster-storage-deprovision",
+			Type:  v1alpha1.JobTypeDeprovision,
+			State: v1alpha1.JobStateRunning,
+		}}
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), jobs)).To(BeFalse())
+	})
+
+	It("skips deprovisioning when no job is active", func() {
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), nil)).To(BeTrue())
 	})
 })

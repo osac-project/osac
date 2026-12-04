@@ -856,6 +856,50 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(mockProv.CreateCallCount()).To(Equal(int64(1)))
 	})
 
+	It("fails a VAST NFS Volume on a credentialed backend instead of retrying forever", func() {
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		stamped := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, stamped)).To(Succeed())
+		stamped.Status.Provider = "vast"
+		stamped.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		Expect(k8sClient.Status().Update(testCtx, stamped)).To(Succeed())
+
+		tier := privatev1.StorageTier_builder{
+			Metadata: privatev1.Metadata_builder{Name: "gold", Tenant: "shared"}.Build(),
+			Spec: privatev1.StorageTierSpec_builder{
+				Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
+				Backends: []*privatev1.BackendAssociation{
+					privatev1.BackendAssociation_builder{BackendId: "backend-a"}.Build(),
+				},
+			}.Build(),
+		}.Build()
+		backend := endpointOnlyVASTBackend("backend-a", "vast-east")
+		backend.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{
+			Username: "legacy-admin",
+			Password: fixtureLegacyBackendPassword,
+		}.Build())
+		reconciler.TiersClient = &preparationTestTiers{items: []*privatev1.StorageTier{tier}}
+		reconciler.BackendsClient = &preparationTestBackends{
+			items: map[string]*privatev1.StorageBackend{"backend-a": backend},
+			calls: make(map[string]int),
+		}
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{"vast": mockProv}
+
+		_, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseFailed))
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Message).To(ContainSubstring("OSAC-managed VAST backend"))
+		Expect(mockProv.CreateCallCount()).To(BeZero())
+	})
+
 	It("retries an uncertain VAST NFS create using the current tier backend", func() {
 		vol.Annotations = map[string]string{osacTenantKey: "acme"}
 		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())

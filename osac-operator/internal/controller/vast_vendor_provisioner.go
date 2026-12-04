@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc"
@@ -39,6 +40,10 @@ const bytesPerGiB = 1024 * 1024 * 1024
 // maxCapacityGiB is the largest requested capacity that can be converted to
 // bytes without overflowing the signed CSI capacity field.
 const maxCapacityGiB = (1<<63 - 1) / bytesPerGiB
+
+// vastNFSCSIRPCTimeout bounds NFS controller RPCs so a stalled backend cannot
+// hold a reconcile worker until Envoy's much longer connection idle timeout.
+const vastNFSCSIRPCTimeout = 2 * time.Minute
 
 // Hub Secret keys (Secret "vast-tenant-config-<tenant>"), populated during VAST
 // tenant onboarding. Kept in sync with the reader in osac-aap's vast_storage
@@ -292,7 +297,9 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 		params["qos_policy"] = nfsParams.QoSPolicy
 	}
 
-	resp, err := cli.CreateVolume(ctx, &csi.CreateVolumeRequest{
+	nfsCtx, cancel := context.WithTimeout(ctx, vastNFSCSIRPCTimeout)
+	defer cancel()
+	resp, err := cli.CreateVolume(nfsCtx, &csi.CreateVolumeRequest{
 		Name:               req.Name,
 		CapacityRange:      &csi.CapacityRange{RequiredBytes: req.SizeGiB * bytesPerGiB},
 		VolumeCapabilities: []*csi.VolumeCapability{mountVolumeCapability(req.AccessMode)},
@@ -312,6 +319,12 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 		if value, ok := vol.GetVolumeContext()[key]; ok {
 			vendorContext[key] = value
 		}
+	}
+	// VAST CSI v2.6.8 omits this key from volume_context when the requested
+	// value is false. Its node plugin defaults a missing key to true, so preserve
+	// the explicit setting that was sent with CreateVolume.
+	if nfsParams.VipPoolFQDN != "" {
+		vendorContext["vip_pool_fqdn_random_prefix"] = "false"
 	}
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
@@ -413,7 +426,13 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 	}
 	defer closeVendorConnection(ctx, closeConn)
 
-	_, err = cli.DeleteVolume(ctx, &csi.DeleteVolumeRequest{
+	deleteCtx := ctx
+	if protocol == v1alpha1.VolumeProtocolNFS {
+		var cancel context.CancelFunc
+		deleteCtx, cancel = context.WithTimeout(ctx, vastNFSCSIRPCTimeout)
+		defer cancel()
+	}
+	_, err = cli.DeleteVolume(deleteCtx, &csi.DeleteVolumeRequest{
 		VolumeId: req.VendorVolumeID,
 		Secrets:  csiSecrets,
 	})

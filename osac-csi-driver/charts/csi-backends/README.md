@@ -84,6 +84,12 @@ matching Services: `vast=vast-csi-controller.osac-csi-backends.svc:50051` and
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.
 
+The previous `vast.config.plugin: csi` NFS setting cannot be translated silently:
+NFS now uses a separate TLS Service and the operator needs its `vast/nfs` route.
+The chart fails with migration guidance when it sees the old NFS setting. Enable
+`vast.protocols.nfs.enabled` and configure the operator route before upgrading
+an NFS deployment.
+
 #### VAST NFS CSI TLS
 
 The NFS Service accepts TLS gRPC on its configured Service port. Envoy presents

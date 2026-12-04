@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strconv"
 
@@ -32,6 +33,8 @@ const (
 	storageProviderVAST = "vast"
 	storageProtocolNFS  = "nfs"
 )
+
+var errVASTNFSUnsupportedBackendMode = errors.New("VAST NFS requires an OSAC-managed VAST backend")
 
 // VASTNFSSecretsClient is the SecretsService surface used by VAST NFS
 // reconciliation and Volume operations.
@@ -178,7 +181,7 @@ func resolveVASTNFSVolumeConfig(
 	}
 	backend := backendResponse.GetObject()
 	if !isOSACManagedVASTNFSBackend(backend) {
-		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume requires an OSAC-managed VAST backend")
+		return backendID, VASTNFSConfig{}, errVASTNFSUnsupportedBackendMode
 	}
 	config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 	if err != nil {

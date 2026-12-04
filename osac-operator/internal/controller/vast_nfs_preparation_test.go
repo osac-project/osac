@@ -267,6 +267,38 @@ func TestResolveVASTNFSVolumeConfigSelectsAndPinsBackend(t *testing.T) {
 	}
 }
 
+func TestResolveVASTNFSVolumeConfigRejectsCredentialedBackend(t *testing.T) {
+	tier := privatev1.StorageTier_builder{
+		Metadata: privatev1.Metadata_builder{Name: "gold", Tenant: "shared"}.Build(),
+		Spec: privatev1.StorageTierSpec_builder{
+			Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
+			Backends: []*privatev1.BackendAssociation{
+				privatev1.BackendAssociation_builder{BackendId: "backend-a"}.Build(),
+			},
+		}.Build(),
+	}.Build()
+	backend := endpointOnlyVASTBackend("backend-a", "vast-east")
+	backend.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{
+		Username: "legacy-admin",
+		Password: fixtureLegacyBackendPassword,
+	}.Build())
+
+	_, _, err := resolveVASTNFSVolumeConfig(
+		context.Background(),
+		&preparationTestTiers{items: []*privatev1.StorageTier{tier}},
+		&preparationTestBackends{
+			items: map[string]*privatev1.StorageBackend{"backend-a": backend},
+			calls: make(map[string]int),
+		},
+		nil,
+		"acme",
+		"gold",
+	)
+	if !errors.Is(err, errVASTNFSUnsupportedBackendMode) {
+		t.Fatalf("credentialed backend error = %v, want unsupported backend mode", err)
+	}
+}
+
 func TestResolveVASTNFSVolumeConfigRejectsVIPPoolNameOnly(t *testing.T) {
 	tier := privatev1.StorageTier_builder{
 		Metadata: privatev1.Metadata_builder{Name: "gold", Tenant: "shared"}.Build(),

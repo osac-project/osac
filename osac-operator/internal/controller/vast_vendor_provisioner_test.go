@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc"
@@ -36,21 +37,25 @@ const fixtureVendorPreparedPassword = "prepared-password"
 
 // fakeCSIClient records the last request and returns canned responses/errors.
 type fakeCSIClient struct {
-	createReq  *csi.CreateVolumeRequest
-	createResp *csi.CreateVolumeResponse
-	createErr  error
+	createReq      *csi.CreateVolumeRequest
+	createResp     *csi.CreateVolumeResponse
+	createErr      error
+	createDeadline time.Time
 
-	deleteReq *csi.DeleteVolumeRequest
-	deleteErr error
+	deleteReq      *csi.DeleteVolumeRequest
+	deleteErr      error
+	deleteDeadline time.Time
 }
 
-func (f *fakeCSIClient) CreateVolume(_ context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
+func (f *fakeCSIClient) CreateVolume(ctx context.Context, in *csi.CreateVolumeRequest, _ ...grpc.CallOption) (*csi.CreateVolumeResponse, error) {
 	f.createReq = in
+	f.createDeadline, _ = ctx.Deadline()
 	return f.createResp, f.createErr
 }
 
-func (f *fakeCSIClient) DeleteVolume(_ context.Context, in *csi.DeleteVolumeRequest, _ ...grpc.CallOption) (*csi.DeleteVolumeResponse, error) {
+func (f *fakeCSIClient) DeleteVolume(ctx context.Context, in *csi.DeleteVolumeRequest, _ ...grpc.CallOption) (*csi.DeleteVolumeResponse, error) {
 	f.deleteReq = in
+	f.deleteDeadline, _ = ctx.Deadline()
 	if f.deleteErr != nil {
 		return nil, f.deleteErr
 	}
@@ -255,6 +260,21 @@ func TestNewVastVendorProvisionerFailFast(t *testing.T) {
 	}
 }
 
+func TestVastVendorProvisionerEndpointForPrefersScopedBlockRoute(t *testing.T) {
+	provisioner := &VastVendorProvisioner{endpoints: map[string]string{
+		"vast":       "vast-default.svc:50051",
+		"vast/block": "vast-block.svc:50051",
+	}}
+
+	endpoint, err := provisioner.endpointFor("vast", v1alpha1.VolumeProtocolBlock)
+	if err != nil {
+		t.Fatalf("resolve VAST block endpoint: %v", err)
+	}
+	if endpoint != "vast-block.svc:50051" {
+		t.Fatalf("endpoint = %q, want scoped block endpoint", endpoint)
+	}
+}
+
 func TestVastVendorProvisionerNFSUsesResolvedPreparation(t *testing.T) {
 	csiClient := &fakeCSIClient{createResp: vastNFSPreparedVendorResponse()}
 	provisioner, _ := newProvisioner(t, csiClient, nil)
@@ -288,6 +308,13 @@ func TestVastVendorProvisionerNFSUsesResolvedPreparation(t *testing.T) {
 	}
 	if _, exists := csiClient.createReq.Parameters["vip_pool_name"]; exists {
 		t.Fatal("MVP NFS request must use the configured FQDN, not a VIP pool name")
+	}
+	if csiClient.createDeadline.IsZero() || !csiClient.createDeadline.After(time.Now()) ||
+		time.Until(csiClient.createDeadline) > vastNFSCSIRPCTimeout {
+		t.Fatalf("NFS CreateVolume deadline = %v, want a deadline within %s", csiClient.createDeadline, vastNFSCSIRPCTimeout)
+	}
+	if response.VendorContext["vip_pool_fqdn_random_prefix"] != "false" {
+		t.Fatalf("node volume context random-prefix flag = %q, want explicit false", response.VendorContext["vip_pool_fqdn_random_prefix"])
 	}
 	wantSecrets := map[string]string{
 		"username": "prepared-user",
@@ -331,6 +358,10 @@ func TestVastVendorProvisionerNFSDeleteUsesResolvedPreparation(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("DeleteVolume with resolved preparation: %v", err)
+	}
+	if csiClient.deleteDeadline.IsZero() || !csiClient.deleteDeadline.After(time.Now()) ||
+		time.Until(csiClient.deleteDeadline) > vastNFSCSIRPCTimeout {
+		t.Fatalf("NFS DeleteVolume deadline = %v, want a deadline within %s", csiClient.deleteDeadline, vastNFSCSIRPCTimeout)
 	}
 	if csiClient.deleteReq == nil || csiClient.deleteReq.GetVolumeId() != "vast-volume-1" {
 		t.Fatal("expected DeleteVolume to use the persisted vendor volume ID")

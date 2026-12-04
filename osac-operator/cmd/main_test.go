@@ -599,15 +599,23 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 
 	It("passes protocol-specific VAST endpoints to its provisioner", func() {
 		endpoints := map[string]string{
-			"vast":     "vast-block.svc:50051",
-			"vast/nfs": "vast-nfs.svc:50052",
-			"pure":     "pure.svc:50053",
+			"vast":       "vast-block.svc:50051",
+			"vast/block": "vast-block-scoped.svc:50051",
+			"vast/nfs":   "vast-nfs.svc:50052",
+			"pure":       "pure.svc:50053",
 		}
 
 		Expect(vastVendorControllerEndpoints(endpoints)).To(Equal(map[string]string{
-			"vast":     "vast-block.svc:50051",
-			"vast/nfs": "vast-nfs.svc:50052",
+			"vast":       "vast-block.svc:50051",
+			"vast/block": "vast-block-scoped.svc:50051",
+			"vast/nfs":   "vast-nfs.svc:50052",
 		}))
+	})
+
+	It("preserves a VAST block-only scoped route", func() {
+		Expect(vastVendorControllerEndpoints(map[string]string{
+			"vast/block": "vast-block.svc:50051",
+		})).To(Equal(map[string]string{"vast/block": "vast-block.svc:50051"}))
 	})
 
 	It("registers VAST when only a protocol-specific controller endpoint is configured", func() {

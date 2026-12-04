@@ -390,6 +390,9 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			vol.Spec.StorageTier,
 		)
 		if resolveErr != nil {
+			if errors.Is(resolveErr, errVASTNFSUnsupportedBackendMode) {
+				return r.failProvisioning(vol, "VAST NFS volumes require an OSAC-managed VAST backend")
+			}
 			setVASTNFSPreparationNotReady(vol)
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
@@ -595,6 +598,11 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 				vol.Spec.StorageTier,
 			)
 			if resolveErr != nil {
+				if errors.Is(resolveErr, errVASTNFSUnsupportedBackendMode) {
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonCleanupBlocked, "VAST NFS cleanup cannot resolve credentials for the current backend mode; restore the supported backend configuration before retrying deletion.")
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
 				setVASTNFSPreparationNotReady(vol)
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}

@@ -1,4 +1,8 @@
 {{- if .Values.vast.enabled }}
+{{- $legacyPlugin := .Values.vast.config.plugin | default "" }}
+{{- if or (eq $legacyPlugin "csi") (eq $legacyPlugin "nfs") }}
+{{- fail "vast.config.plugin no longer selects NFS. Migrate to vast.protocols.nfs.enabled=true and configure the operator's TLS vendorControllers.vast/nfs route." }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

@@ -486,6 +486,14 @@ _LIB_OPEN_SCHEMA_MAPS=(
     # netbox (an osac-infra dependency): its pepper version keys reach the
     # subchart-relative path of a schema failure.
     apiTokenPeppers
+    # AAP controller sizing: requests and limits map resource names to
+    # quantities, so an invalid quantity echoes the resource key.
+    aap.aap.instance.controller.postgres_resource_requirements.limits
+    aap.aap.instance.controller.postgres_resource_requirements.requests
+    aap.aap.instance.controller.task_resource_requirements.limits
+    aap.aap.instance.controller.task_resource_requirements.requests
+    aap.aap.instance.controller.web_resource_requirements.limits
+    aap.aap.instance.controller.web_resource_requirements.requests
     aap.instanceGroups.networkFulfillment.config
     aap.instanceGroups.networkFulfillment.secret
     metering.prometheusRule.labels

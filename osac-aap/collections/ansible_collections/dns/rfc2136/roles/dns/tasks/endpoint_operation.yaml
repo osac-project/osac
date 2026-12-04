@@ -61,6 +61,10 @@
           publication_verification: >-
             Could not verify the published A RRset.
             Check the endpoint address and the primary's TTL policy.
+          cleanup_verification: >-
+            Could not verify DNS cleanup.
+            Check the marker, managed A RRsets and authoritative query policy
+            on the primary.
           transport: >-
             Check DNS_RFC2136_SERVER reachability with the configured transport.
           invalid_response: >-

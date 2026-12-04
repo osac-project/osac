@@ -36,6 +36,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // PrivateEventsServerBuilder configures and creates a PrivateEventsServer.
@@ -525,6 +526,12 @@ func (s *privateEventsServerSubscription) processMessage(message *sarama.Consume
 			"failed to unmarshal event from Kafka topic '%s' partition %d offset %d: %w",
 			message.Topic, message.Partition, message.Offset, err,
 		)
+	}
+	if spec := event.GetStorageBackend().GetSpec(); spec != nil {
+		if storagebackend.StripRetiredOwnershipField(spec) {
+			spec.SetProvider(storagebackend.ProviderCSPManaged)
+		}
+		redactStorageBackendEvent(spec)
 	}
 	accepted := true
 	if s.filterPrg != nil {

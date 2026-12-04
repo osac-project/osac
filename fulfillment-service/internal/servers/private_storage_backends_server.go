@@ -27,6 +27,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 type PrivateStorageBackendsServerBuilder struct {
@@ -161,6 +162,9 @@ func (s *PrivateStorageBackendsServer) Create(ctx context.Context,
 
 func (s *PrivateStorageBackendsServer) Update(ctx context.Context,
 	request *privatev1.StorageBackendsUpdateRequest) (response *privatev1.StorageBackendsUpdateResponse, err error) {
+	if storagebackend.HasRetiredOwnershipField(request.GetObject().GetSpec()) {
+		return nil, retiredStorageBackendOwnershipError()
+	}
 	id := request.GetObject().GetId()
 	if id == "" {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
@@ -188,25 +192,29 @@ func (s *PrivateStorageBackendsServer) validateStorageBackendCreate(ctx context.
 	if sb.GetMetadata() == nil || sb.GetMetadata().GetName() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'metadata.name' is required")
 	}
+	if storagebackend.HasRetiredOwnershipField(sb.GetSpec()) {
+		return retiredStorageBackendOwnershipError()
+	}
 	return s.validateStorageBackendCredentials(ctx, sb.GetSpec())
+}
+
+func retiredStorageBackendOwnershipError() error {
+	return grpcstatus.Error(grpccodes.InvalidArgument,
+		"the storage backend ownership field has been removed; use provider 'csp-managed' for externally managed storage")
 }
 
 func (s *PrivateStorageBackendsServer) validateStorageBackendUpdate(ctx context.Context,
 	candidate, current *privatev1.StorageBackend) error {
-	if candidate.GetSpec().GetProvider() != "" && candidate.GetSpec().GetProvider() != current.GetSpec().GetProvider() {
+	if candidate.GetSpec().GetProvider() != current.GetSpec().GetProvider() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.provider' is immutable and cannot be changed from '%s' to '%s'",
 			current.GetSpec().GetProvider(), candidate.GetSpec().GetProvider())
-	}
-	if candidate.GetSpec().GetCspManaged() != current.GetSpec().GetCspManaged() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.csp_managed' is immutable and cannot be changed")
 	}
 	spec := candidate.GetSpec()
 	if err := s.validateStorageBackendCredentials(ctx, spec); err != nil {
 		return err
 	}
-	if spec.GetProvider() == "vast" && !spec.GetCspManaged() &&
+	if spec.GetProvider() == "vast" &&
 		spec.HasCredentials() != current.GetSpec().HasCredentials() {
 		return s.checkVastBackendUnused(ctx, current.GetId())
 	}
@@ -238,8 +246,11 @@ func (s *PrivateStorageBackendsServer) checkVastBackendUnused(ctx context.Contex
 
 func (s *PrivateStorageBackendsServer) validateStorageBackendCredentials(ctx context.Context,
 	spec *privatev1.StorageBackendSpec) error {
+	if spec.GetProvider() == storagebackend.ProviderCSPManaged {
+		return nil
+	}
 	creds := spec.GetCredentials()
-	if creds != nil || (!spec.GetCspManaged() && spec.GetProvider() != "vast") {
+	if creds != nil || spec.GetProvider() != "vast" {
 		if err := s.validatePasswordExactlyOne(creds); err != nil {
 			return err
 		}

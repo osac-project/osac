@@ -41,6 +41,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/work"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // EventPublisherBuilder contains the data and logic needed to create an EventPublisher that drains the changes table
@@ -1160,20 +1161,21 @@ func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 			spec.SetKubeconfig(nil)
 		}
 	case event.HasStorageBackend():
-		spec := event.GetStorageBackend().GetSpec()
-		if spec == nil {
-			return
-		}
-		credentials := spec.GetCredentials()
-		if credentials == nil {
-			return
-		}
-		credentials.SetPassword("")
+		redactStorageBackendEvent(event.GetStorageBackend().GetSpec())
 	case event.HasUser():
 		spec := event.GetUser().GetSpec()
 		if spec != nil {
 			spec.ClearCredentials()
 		}
+	}
+}
+
+func redactStorageBackendEvent(spec *privatev1.StorageBackendSpec) {
+	if spec.GetProvider() == storagebackend.ProviderCSPManaged {
+		spec.SetEndpoint("")
+		spec.ClearCredentials()
+	} else if credentials := spec.GetCredentials(); credentials != nil {
+		credentials.SetPassword("")
 	}
 }
 

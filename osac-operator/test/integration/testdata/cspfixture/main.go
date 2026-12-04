@@ -66,7 +66,6 @@ type FixtureBackend struct {
 	ID                     string `json:"id"`
 	Name                   string `json:"name"`
 	Provider               string `json:"provider"`
-	CspManaged             bool   `json:"cspManaged"`
 	Endpoint               string `json:"endpoint"`
 	Username               string `json:"username"`
 	InlineCredentialMarker string `json:"inlineCredentialMarker"`
@@ -194,7 +193,6 @@ func buildProtoBackend(b FixtureBackend) *privatev1.StorageBackend {
 		Metadata: privatev1.Metadata_builder{Name: name}.Build(),
 		Spec: privatev1.StorageBackendSpec_builder{
 			Provider:    b.Provider,
-			CspManaged:  b.CspManaged,
 			Endpoint:    b.Endpoint,
 			Credentials: creds,
 		}.Build(),

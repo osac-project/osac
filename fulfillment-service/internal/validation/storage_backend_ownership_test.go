@@ -15,6 +15,8 @@ package validation
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -58,27 +60,23 @@ var _ = Describe("Storage backend ownership validation", func() {
 			Expect(called).To(BeTrue())
 			Expect(response).To(Equal("accepted"))
 		},
-		Entry("CSP-managed NetApp without endpoint or credentials",
-			`{"provider":"netapp","cspManaged":true}`, ""),
-		Entry("OSAC-managed NetApp with valid connection details",
-			`{"provider":"netapp","cspManaged":false,"endpoint":"https://storage.example.com","credentials":{"username":"admin","password":"fixture-password"}}`, "OSAC-managed NetApp storage is not supported; set cspManaged to true"),
-		Entry("NetApp with omitted ownership and valid connection details",
-			`{"provider":"netapp","endpoint":"https://storage.example.com","credentials":{"username":"admin","password":"fixture-password"}}`, "OSAC-managed NetApp storage is not supported; set cspManaged to true"),
-		Entry("CSP-managed VAST without endpoint or credentials",
-			`{"provider":"vast","cspManaged":true}`, ""),
-		Entry("accepts the protobuf field spelling",
-			`{"provider":"netapp","csp_managed":true}`, ""),
-		Entry("omitted ownership preserves OSAC-managed configuration",
-			`{"provider":"vast","endpoint":"https://storage.example.com","credentials":{"username":"admin","password":"fixture-password"}}`, ""),
-		Entry("OSAC-managed Pure remains supported",
-			`{"provider":"pure","cspManaged":false,"endpoint":"https://storage.example.com","credentials":{"username":"admin","password":"fixture-password"}}`, ""),
-		Entry("OSAC-managed VAST with a Secret reference remains supported",
-			`{"provider":"vast","cspManaged":false,"endpoint":"https://storage.example.com","credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, ""),
-		Entry("OSAC-managed endpoint remains required",
-			`{"provider":"vast","credentials":{"username":"admin","password":"fixture-password"}}`, "endpoint"),
+		Entry("CSP-managed without endpoint or credentials", `{"provider":"csp-managed"}`, ""),
+		Entry("OSAC-managed NetApp", `{"provider":"netapp"}`, "use provider 'csp-managed'"),
+		Entry("CSP-managed rejects an endpoint",
+			`{"provider":"csp-managed","endpoint":"https://storage.example.com"}`, "do not accept an endpoint or credentials"),
+		Entry("CSP-managed rejects inline credentials",
+			fmt.Sprintf(`{"provider":"csp-managed","credentials":{"username":"admin","password":%q}}`, rand.Text()), "do not accept an endpoint or credentials"),
+		Entry("CSP-managed rejects a password Secret reference",
+			`{"provider":"csp-managed","credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, "do not accept an endpoint or credentials"),
+		Entry("OSAC-managed Pure with valid credentials",
+			fmt.Sprintf(`{"provider":"pure","endpoint":"https://storage.example.com","credentials":{"username":"admin","password":%q}}`, rand.Text()), ""),
+		Entry("OSAC-managed Pure requires credentials",
+			`{"provider":"pure","endpoint":"https://storage.example.com"}`, "credentials"),
+		Entry("OSAC-managed VAST accepts a Secret reference",
+			`{"provider":"vast","endpoint":"https://storage.example.com","credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, ""),
+		Entry("OSAC-managed VAST still requires an endpoint",
+			fmt.Sprintf(`{"provider":"vast","credentials":{"username":"admin","password":%q}}`, rand.Text()), "endpoint"),
 		Entry("OSAC-managed VAST with endpoint only",
-			`{"provider":"vast","cspManaged":false,"endpoint":"https://storage.example.com"}`, ""),
-		Entry("VAST with endpoint and default ownership",
 			`{"provider":"vast","endpoint":"https://storage.example.com"}`, ""),
 		Entry("OSAC-managed LVMS still requires credentials",
 			`{"provider":"lvms","endpoint":"https://storage.example.com"}`, "credentials"),
@@ -86,25 +84,22 @@ var _ = Describe("Storage backend ownership validation", func() {
 			`{"provider":"vast","endpoint":"https://storage.example.com","credentials":{}}`, "username"),
 		Entry("VAST rejects credentials missing a password source",
 			`{"provider":"vast","endpoint":"https://storage.example.com","credentials":{"username":"admin"}}`, "exactly one"),
-		Entry("CSP-managed provider remains required",
-			`{"cspManaged":true}`, "provider"),
-		Entry("CSP-managed supplied inline credentials are accepted",
-			`{"provider":"netapp","cspManaged":true,"credentials":{"username":"admin","password":"fixture-password"}}`, ""),
-		Entry("CSP-managed supplied Secret reference is accepted",
-			`{"provider":"netapp","cspManaged":true,"credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, ""),
-		Entry("CSP-managed supplied credentials still require username",
-			`{"provider":"netapp","cspManaged":true,"credentials":{"password":"fixture-password"}}`, "username"),
-		Entry("CSP-managed supplied credentials still require a password source",
-			`{"provider":"netapp","cspManaged":true,"credentials":{"username":"admin"}}`, "exactly one"),
-		Entry("CSP-managed supplied credentials reject two password sources",
-			`{"provider":"netapp","cspManaged":true,"credentials":{"username":"admin","password":"fixture-password","password_secret":{"id":"fixture-secret"}}}`, "exactly one"),
+		Entry("requires a provider", `{}`, "provider"),
 	)
 
-	It("uses cspManaged as its JSON field name", func() {
+	It("preserves the provider wire type and reserves the retired ownership field", func() {
 		spec := &privatev1.StorageBackendSpec{}
-		Expect(protojson.Unmarshal([]byte(`{"provider":"netapp","cspManaged":true}`), spec)).To(Succeed())
+		Expect(protojson.Unmarshal([]byte(`{"provider":"csp-managed"}`), spec)).To(Succeed())
 		data, err := protojson.Marshal(spec)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(data)).To(ContainSubstring(`"cspManaged":true`))
+		Expect(data).To(MatchJSON(`{"provider":"csp-managed"}`))
+
+		descriptor := spec.ProtoReflect().Descriptor()
+		Expect(descriptor.Fields().ByName("provider").Number()).To(BeEquivalentTo(1))
+		Expect(descriptor.ReservedRanges().Has(5)).To(BeTrue())
+		Expect(descriptor.ReservedNames().Has("csp_managed")).To(BeTrue())
+		for _, field := range []string{"cspManaged", "csp_managed"} {
+			Expect(protojson.Unmarshal([]byte(`{"`+field+`":true}`), spec)).To(MatchError(ContainSubstring("unknown field")))
+		}
 	})
 })

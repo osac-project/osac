@@ -59,10 +59,10 @@ The OSAC platform relies on five core components to deliver governed self-servic
    template logic required for provisioning.
 
 5. **Bare Metal Fulfillment Operator:**
-   Kubernetes operator for managing bare-metal host pools. It watches **BareMetalPool**
-   custom resources and reconciles them to their desired state by provisioning pools of
-   bare-metal hosts organized by host type (e.g., GPU nodes, worker nodes). Uses profile
-   templates to configure workflows and apply configuration parameters to selected hosts.
+   Kubernetes operator for managing bare-metal hosts. It watches **BareMetalInstance**
+   custom resources and reconciles them to their desired state by claiming hosts
+   directly from the inventory backends (Metal3, OpenStack, NetBox, BCM) via
+   label-based host selectors.
    It also contains a Kubernetes controller that manages bare-metal hosts via OpenStack
    Ironic. It watches **BareMetalInstance** CRs (defined by the Bare Metal Fulfillment Operator)
    and reconciles power state with Ironic.

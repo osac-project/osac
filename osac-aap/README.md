@@ -278,7 +278,7 @@ Plus MetalLB-based ExternalIPPool / ExternalIP management (`metallb_l2`).
 
 - **`bm_host_agent_provisioning` / `bm_host_agent_deprovisioning`** — Agent-based
   bare-metal host lifecycle.
-- **`bm_private_network` / `bm_host_private_network`** — Private network
+- **`bm_host_private_network`** — Private network
   attachment for bare-metal hosts.
 - Host lease management and bare-metal provisioning integrations.
 

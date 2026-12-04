@@ -32,9 +32,6 @@ secrets:
   netboxToken: "osac-netbox-token"
   netboxCA: "osac-netbox-ca"
 
-configMaps:
-  profiles: "osac-profiles"
-
 env:
   aapUrl: ""
   aapTokenSecretName: "osac-aap-api-token"

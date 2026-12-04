@@ -99,12 +99,20 @@ namespace) used by the fulfillment service.
 fulfillment-service
 {{- end }}
 
+{{- define "osac.auditKafkaUserName" -}}
+fulfillment-audit-consumer
+{{- end }}
+
 {{/*
 Name of the Secret in the release namespace that holds the fulfillment Kafka
 connection properties (brokers, user, and password).
 */}}
 {{- define "osac.fulfillmentKafkaSecretName" -}}
 fulfillment-service-kafka
+{{- end }}
+
+{{- define "osac.auditKafkaSecretName" -}}
+fulfillment-audit-consumer-kafka
 {{- end }}
 
 {{/*

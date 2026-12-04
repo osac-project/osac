@@ -1,0 +1,118 @@
+{{/*
+Copyright (c) 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the
+License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+language governing permissions and limitations under the License.
+*/}}
+
+{{- if .Values.audit.consumer.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: fulfillment-audit-consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fulfillment-audit-consumer
+  template:
+    metadata:
+      labels:
+        app: fulfillment-audit-consumer
+    spec:
+      volumes:
+      - name: ca-bundle
+        configMap:
+          name: {{ required "certs.caBundle.configMap is required" .Values.certs.caBundle.configMap }}
+      - name: database
+        projected:
+          sources:
+          {{- range .Values.audit.consumer.database.connection }}
+          {{- if .secret }}
+          - secret:
+              name: {{ .secret.name }}
+              items:
+              {{- range .secret.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          - secret:
+              name: {{ $.Values.audit.consumer.database.clientCertSecret }}
+              items:
+              - key: tls.crt
+                path: sslcert
+              - key: tls.key
+                path: sslkey
+              - key: ca.crt
+                path: sslrootcert
+          {{- if .configMap }}
+          - configMap:
+              name: {{ .configMap.name }}
+              items:
+              {{- range .configMap.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          {{- end }}
+      - name: kafka
+        projected:
+          sources:
+          {{- range .Values.audit.consumer.kafka.connection }}
+          {{- if .secret }}
+          - secret:
+              name: {{ .secret.name }}
+              items:
+              {{- range .secret.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          {{- if .configMap }}
+          - configMap:
+              name: {{ .configMap.name }}
+              items:
+              {{- range .configMap.items }}
+              - key: {{ .key }}
+                path: {{ .param }}
+              {{- end }}
+          {{- end }}
+          {{- end }}
+      containers:
+      - name: audit-consumer
+        image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
+        imagePullPolicy: {{ .Values.images.service.pullPolicy }}
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: database
+          mountPath: /etc/fulfillment-audit-consumer/db
+          readOnly: true
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
+        - name: kafka
+          mountPath: /etc/fulfillment-audit-consumer/kafka
+          readOnly: true
+        command:
+        - /usr/local/bin/fulfillment-service
+        - start
+        - audit-consumer
+        - --db-url-file=/etc/fulfillment-audit-consumer/db
+        - --kafka-properties-file=/etc/fulfillment-audit-consumer/kafka
+        - --ca-file=/etc/ca-bundle/bundle.pem
+        - --log-level={{ .Values.log.level }}
+{{- end }}

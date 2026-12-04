@@ -82,6 +82,20 @@ func (mr *MockClientInterfaceMockRecorder) AssignClientRolesToUser(ctx, tenantNa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AssignClientRolesToUser", reflect.TypeOf((*MockClientInterface)(nil).AssignClientRolesToUser), ctx, tenantName, userID, clientID, roles)
 }
 
+// AssignCloudProviderIdpManagerPermissions mocks base method.
+func (m *MockClientInterface) AssignCloudProviderIdpManagerPermissions(ctx context.Context, userID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AssignCloudProviderIdpManagerPermissions", ctx, userID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AssignCloudProviderIdpManagerPermissions indicates an expected call of AssignCloudProviderIdpManagerPermissions.
+func (mr *MockClientInterfaceMockRecorder) AssignCloudProviderIdpManagerPermissions(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AssignCloudProviderIdpManagerPermissions", reflect.TypeOf((*MockClientInterface)(nil).AssignCloudProviderIdpManagerPermissions), ctx, userID)
+}
+
 // AssignIdpManagerPermissions mocks base method.
 func (m *MockClientInterface) AssignIdpManagerPermissions(ctx context.Context, userID string) error {
 	m.ctrl.T.Helper()

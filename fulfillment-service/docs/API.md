@@ -146,6 +146,18 @@ For detailed workflows, annotation reference, and troubleshooting, see [CLEANAPI
 
 ### ComputeInstance provisioning failure status
 
+Active retry is identified by the existing `Provisioned` condition being
+`False` with reason `RetryScheduled` (backoff) or `RetryRunning` (running retry
+with a durable failure checkpoint). Do not infer retry from failure presence:
+terminal `ProvisioningFailed` status retains a failure too. The condition
+uses fixed lifecycle messages and does not expose provider job text.
+
+Legacy backoff entries without a checkpoint report `RetryScheduled` with no
+failure object. Legacy running entries without a checkpoint retain ordinary
+progress regardless of attempt count. Reconciliation preserves the original
+failure observation time through controller restart and status-write conflicts;
+persisted success also replays removal after a failed clearing write.
+
 `ComputeInstance.status.last_provisioning_failure` is an optional, system-owned
 object returned to callers who can read the instance through Get or List.
 It contains the latest failure's `reason`, fixed public `message`, `attempt`,
@@ -286,6 +298,7 @@ to the existing name.
 | Update attempts to change name on an update-capable service | `InvalidArgument` | `field 'metadata.name' is immutable` |
 | Update attempt on a public networking service without update support | `Unimplemented` | The public service has no `Update` method |
 | Singleton or single-default invariant (for example a second non-deleted `NetworkClass`) | `FailedPrecondition` | `only one NetworkClass per deployment is allowed (existing NetworkClass id '...')` |
+| Request would take a scope over a quota limit | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
 
 Not every unique-index violation is `AlreadyExists`. Ordinary per-object name uniqueness stays
 `AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant
@@ -293,6 +306,18 @@ Not every unique-index violation is `AlreadyExists`. Ordinary per-object name un
 `FailedPrecondition`: the slot is occupied, and a retry may succeed once the conflicting object
 is gone. Consumers must match on the gRPC status code rather than assuming every uniqueness
 conflict is `AlreadyExists`.
+
+A quota refusal is also `FailedPrecondition`, with an `ErrorInfo` whose reason is
+`QUOTA_EXCEEDED` and a `QuotaFailure` detail that names the limit, the usage and what the request
+adds, as the [Quota Foundation design](https://redhat.atlassian.net/browse/OSAC-4500) describes.
+`FailedPrecondition` tells clients the request can pass only after a delete, a higher limit,
+or a shrink that frees the room it needs.
+The reason is not `RESOURCE_EXHAUSTED`, which maps to HTTP 429 and tells clients to retry soon,
+when only a delete, a higher limit or a shrink can help.
+
+A create that quota refuses reports `AlreadyExists` instead when a live object still holds the
+request's name in the tenant and project. The first create landed, and the retry sees the
+conflict it left, so a client that retries a lost response recovers.
 
 <a id="administrator-only-metadata"></a>
 ### Labels and annotations
@@ -415,6 +440,8 @@ appropriate gRPC errors with descriptive messages:
 - `AlreadyExists` for ordinary per-object uniqueness (the same name already exists in scope)
 - `FailedPrecondition` for singleton or "single default" invariants (another object already
   occupies the unique slot; a retry may succeed once that object is gone)
+- `FailedPrecondition` with an `ErrorInfo` reason `QUOTA_EXCEEDED` for a request that would take
+  a scope over a quota limit (see the [Quota Foundation design](https://redhat.atlassian.net/browse/OSAC-4500))
 - `InvalidArgument` for other constraint failures
 
 Match on the gRPC status code, not on message text. Do not assume every uniqueness violation is
@@ -631,6 +658,27 @@ see [Replacing maps, masks, and locks](../../docs/guides/admin/metadata.md#repla
 The REST gateway normally builds the update mask from fields present in the JSON body.
 Unmasked-update behavior otherwise remains object-type-specific; an explicit metadata map path
 makes the intended replacement or clear explicit where that object type supports the path.
+
+For mutable Vault-backed Secrets, a `data.a` mask updates only key `a`. If the
+request's data map omits `a`, the stored key is deleted, even if it was the last key,
+provided the resulting map passes type validation.
+Per-key masks require a nonempty key without dots or whitespace; unsupported
+paths such as `data.`, `data..dockerconfigjson`, and `data.tls.crt` return
+`InvalidArgument`. To update keys such as `.dockerconfigjson` or `tls.crt`, send
+an exact `data` mask with the complete desired map, including keys to retain.
+An exact `data` or omitted RPC mask replaces
+Vault data only when the supplied map is nonempty; empty maps skip the write,
+subject to type validation. REST-inferred masks select the whole map.
+A successful Secret update that writes Vault data advances `metadata.version`.
+Vault data writes made by Secret Update use atomic compare-and-set against the
+version read while preparing the update, even when `lock` is false. Version
+conflicts return `Aborted`; re-read the Secret before retrying.
+
+Vault and PostgreSQL updates are not atomic: a Vault write can take effect before
+PostgreSQL commits, and a PostgreSQL rollback does not undo it. If the connection
+is lost during commit, the PostgreSQL outcome can be unknown. An `Aborted` response
+can also follow a successful Vault write if its response was lost and an automatic
+retry encountered a version conflict.
 
 ### Delete
 

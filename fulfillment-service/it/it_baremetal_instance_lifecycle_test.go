@@ -106,6 +106,24 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 								Type:  "Ethernet",
 								Speed: "25Gbps",
 							}.Build(),
+							privatev1.BareMetalNetworkPortSpec_builder{
+								Name:  "management-0",
+								Role:  "management",
+								Type:  "Ethernet",
+								Speed: "1Gbps",
+							}.Build(),
+							privatev1.BareMetalNetworkPortSpec_builder{
+								Name:  "storage-0",
+								Role:  "storage",
+								Type:  "Ethernet",
+								Speed: "25Gbps",
+							}.Build(),
+							privatev1.BareMetalNetworkPortSpec_builder{
+								Name:  "lifecycle-0",
+								Role:  "lifecycle",
+								Type:  "Ethernet",
+								Speed: "1Gbps",
+							}.Build(),
 						},
 					}.Build(),
 					HostLabelSelector: privatev1.BareMetalLabelSelector_builder{
@@ -138,8 +156,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-template-%s", uuid.New()[24:32]),
 				}.Build(),
 				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-					Id:     instanceTypeId,
-					Shared: true,
+					Id: instanceTypeId, Tenant: "shared",
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -184,7 +201,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-catalog-item-%s", uuid.New()[24:32]),
 				}.Build(),
 				Title:     "Test BMI Catalog Item",
-				Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateId}.Build(),
+				Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 				Published: true,
 			}.Build(),
 		}.Build())
@@ -211,10 +228,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -292,7 +309,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
 					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
 				}.Build(),
@@ -382,6 +399,63 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 		Expect(fresh.GetStatusCondition(bmfov1alpha1.HostConditionNetworkAttachmentsReady).Message).
 			To(Equal(diagnostic), "the internal diagnostic should remain on the hub CR")
 
+		By("projecting a terminal power-cycle handoff failure with a curated message")
+		setBMFStatus(bmfov1alpha1.BareMetalInstancePhaseFailed, []metav1.Condition{
+			{
+				Type:               string(bmfov1alpha1.HostConditionNetworkAttachmentsReady),
+				Status:             metav1.ConditionTrue,
+				Reason:             "Succeeded",
+				Message:            "Fabric apply completed",
+				LastTransitionTime: metav1.Now(),
+			},
+			{
+				Type:               string(bmfov1alpha1.HostConditionNetworkHandoffComplete),
+				Status:             metav1.ConditionFalse,
+				Reason:             bmfov1alpha1.HostConditionReasonNetworkHandoffFailed,
+				Message:            "private management diagnostic; job id 9403",
+				LastTransitionTime: metav1.Now(),
+			},
+		})
+		Eventually(func(g Gomega) {
+			response, getErr := bareMetalInstancesClient.Get(ctx,
+				publicv1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build())
+			g.Expect(getErr).NotTo(HaveOccurred())
+			condition := findBareMetalInstanceCondition(response.GetObject().GetStatus().GetConditions(),
+				publicv1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY)
+			g.Expect(condition).NotTo(BeNil())
+			g.Expect(condition.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_FALSE))
+			g.Expect(condition.GetReason()).To(Equal("NetworkHandoffFailed"))
+			g.Expect(condition.GetMessage()).To(Equal("Network handoff did not complete."))
+			g.Expect(condition.GetMessage()).NotTo(ContainSubstring("private management diagnostic"))
+		}, time.Minute, time.Second).Should(Succeed())
+
+		By("reporting disabled networking as NETWORK_READY=True with a stable reason")
+		setBMFStatus(bmfov1alpha1.BareMetalInstancePhaseReady, []metav1.Condition{
+			{
+				Type: string(bmfov1alpha1.HostConditionNetworkAttachmentsReady), Status: metav1.ConditionTrue,
+				Reason: "Skipped", Message: "Networking provisioning disabled", LastTransitionTime: metav1.Now(),
+			},
+			{
+				Type: string(bmfov1alpha1.HostConditionNetworkHandoffComplete), Status: metav1.ConditionTrue,
+				Reason: "Skipped", Message: "Networking provisioning disabled", LastTransitionTime: metav1.Now(),
+			},
+			{
+				Type: string(bmfov1alpha1.HostConditionIPDiscoveryComplete), Status: metav1.ConditionTrue,
+				Reason: "Skipped", Message: "Networking provisioning disabled", LastTransitionTime: metav1.Now(),
+			},
+		})
+		Eventually(func(g Gomega) {
+			response, getErr := bareMetalInstancesClient.Get(ctx,
+				publicv1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build())
+			g.Expect(getErr).NotTo(HaveOccurred())
+			condition := findBareMetalInstanceCondition(response.GetObject().GetStatus().GetConditions(),
+				publicv1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY)
+			g.Expect(condition).NotTo(BeNil())
+			g.Expect(condition.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_TRUE))
+			g.Expect(condition.GetReason()).To(Equal("ProvisioningDisabled"))
+			g.Expect(condition.GetMessage()).To(Equal("Provider networking is disabled; this operation was skipped."))
+		}, time.Minute, time.Second).Should(Succeed())
+
 		By("leaving NETWORK_READY unset when provisioning fails before networking")
 		setBMFStatus(bmfov1alpha1.BareMetalInstancePhaseFailed, nil)
 		Eventually(func(g Gomega) {
@@ -446,6 +520,53 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 		Eventually(expectCleanupStatus, time.Minute, time.Second).Should(Succeed())
 	})
 
+	It("creates and deletes a BareMetalInstance without allocating an automatic ExternalIP when networking is disabled", func(ctx context.Context) {
+		ndSkipIfProviderNetworkingEnabled(ctx, "automatic ExternalIP suppression for a BareMetalInstance")
+
+		name := fmt.Sprintf("test-bmi-disabled-auto-eip-%s", uuid.New()[24:32])
+		created, err := bareMetalInstancesClient.Create(ctx, publicv1.BareMetalInstancesCreateRequest_builder{
+			Object: publicv1.BareMetalInstance_builder{
+				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+				Spec: publicv1.BareMetalInstanceSpec_builder{
+					CatalogItem:              publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+					InstanceType:             publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
+					UserDataSource:           publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+					DiskImage:                publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					AutoExternalIpAttachment: new(true),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		bmiID := created.GetObject().GetId()
+		DeferCleanup(func(cleanupCtx context.Context) {
+			_, deleteErr := privateBareMetalInstancesClient.Delete(cleanupCtx,
+				privatev1.BareMetalInstancesDeleteRequest_builder{Id: bmiID}.Build())
+			if grpcstatus.Code(deleteErr) != grpccodes.NotFound {
+				Expect(deleteErr).NotTo(HaveOccurred())
+			}
+			Eventually(func(g Gomega) {
+				_, getErr := privateBareMetalInstancesClient.Get(cleanupCtx,
+					privatev1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build())
+				g.Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
+			}, 2*time.Minute, time.Second).Should(Succeed())
+		})
+
+		persisted, err := privateBareMetalInstancesClient.Get(ctx,
+			privatev1.BareMetalInstancesGetRequest_builder{Id: bmiID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(persisted.GetObject().GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
+
+		externalIPsClient := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
+		filter := fmt.Sprintf("this.metadata.labels['osac.openshift.io/auto-created-for'] == %q && this.metadata.labels['osac.openshift.io/auto-created'] == 'true'", bmiID)
+		Consistently(func(g Gomega) {
+			response, listErr := externalIPsClient.List(ctx, privatev1.ExternalIPsListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			g.Expect(listErr).NotTo(HaveOccurred())
+			g.Expect(response.GetItems()).To(BeEmpty(), "disabled networking must not allocate an automatic ExternalIP")
+		}, 3*time.Second, time.Second).Should(Succeed())
+	})
+
 	It("waits for automatic ExternalIP cleanup before deleting the BMFO CR", func(ctx context.Context) {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "Automatic ExternalIPs of a BareMetalInstance")
 		// Keep an automatically created ExternalIP terminating so this test can
@@ -499,10 +620,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-auto-eip-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:              publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:             publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:              publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:             publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource:           publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:                publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:                publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 					AutoExternalIpAttachment: new(true),
 				}.Build(),
 			}.Build(),
@@ -626,7 +747,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
 					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: "non-existent-catalog-item"}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 				}.Build(),
 			}.Build(),
@@ -647,10 +768,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource:     publicv1.UserDataSource_builder{Inline: new("#cloud-config\nssh_pwauth: true")}.Build(),
-					DiskImage:          publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:          publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 					NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{network.bareMetalInstanceAttachment()},
 				}.Build(),
 			}.Build(),
@@ -673,25 +794,84 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 		})
 
 		originalAttachment := proto.Clone(object.GetSpec().GetNetworkAttachments()[0]).(*publicv1.BareMetalNetworkAttachment)
-		changed := proto.Clone(originalAttachment).(*publicv1.BareMetalNetworkAttachment)
-		changed.SetSecurityGroups(nil)
-		candidate := proto.Clone(object).(*publicv1.BareMetalInstance)
-		candidate.GetSpec().SetNetworkAttachments([]*publicv1.BareMetalNetworkAttachment{changed})
 		mask := catalogItemUpdateMask("spec.network_attachments")
-		_, err = bareMetalInstancesClient.Update(ctx, publicv1.BareMetalInstancesUpdateRequest_builder{
-			Object: candidate, UpdateMask: mask,
-		}.Build())
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		mutations := []struct {
+			name   string
+			mutate func(*publicv1.BareMetalNetworkAttachment)
+		}{
+			{name: "subnet", mutate: func(a *publicv1.BareMetalNetworkAttachment) {
+				a.SetSubnet(publicv1.SubnetLocalReference_builder{Id: "different-subnet"}.Build())
+			}},
+			{name: "interface", mutate: func(a *publicv1.BareMetalNetworkAttachment) { a.SetInterface("management-0") }},
+			{name: "primary", mutate: func(a *publicv1.BareMetalNetworkAttachment) { a.SetPrimary(false) }},
+			{name: "security groups", mutate: func(a *publicv1.BareMetalNetworkAttachment) { a.SetSecurityGroups(nil) }},
+		}
+		for _, mutation := range mutations {
+			By("rejecting a change to the immutable " + mutation.name + " field")
+			changed := proto.Clone(originalAttachment).(*publicv1.BareMetalNetworkAttachment)
+			mutation.mutate(changed)
+			candidate := proto.Clone(object).(*publicv1.BareMetalInstance)
+			candidate.GetSpec().SetNetworkAttachments([]*publicv1.BareMetalNetworkAttachment{changed})
+			_, err = bareMetalInstancesClient.Update(ctx, publicv1.BareMetalInstancesUpdateRequest_builder{
+				Object: candidate, UpdateMask: mask,
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument), mutation.name)
+
+			persisted, getErr := bareMetalInstancesClient.Get(ctx,
+				publicv1.BareMetalInstancesGetRequest_builder{Id: bareMetalInstanceId}.Build())
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(proto.Equal(persisted.GetObject().GetSpec().GetNetworkAttachments()[0], originalAttachment)).
+				To(BeTrue(), "rejected %s update must not change persisted network configuration", mutation.name)
+		}
 
 		persisted, err := bareMetalInstancesClient.Get(ctx, publicv1.BareMetalInstancesGetRequest_builder{Id: bareMetalInstanceId}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(proto.Equal(persisted.GetObject().GetSpec().GetNetworkAttachments()[0], originalAttachment)).To(BeTrue())
 
 		_, err = bareMetalInstancesClient.Update(ctx, publicv1.BareMetalInstancesUpdateRequest_builder{
 			Object:     persisted.GetObject(),
 			UpdateMask: mask,
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("rejects non-fabric interfaces and primary false before persisting a BareMetalInstance", func(ctx context.Context) {
+		cases := []struct {
+			name    string
+			iface   string
+			primary *bool
+		}{
+			{name: "management", iface: "management-0"},
+			{name: "storage", iface: "storage-0"},
+			{name: "lifecycle", iface: "lifecycle-0"},
+			{name: "primary-false", iface: "data-0", primary: new(false)},
+		}
+		for _, tc := range cases {
+			name := fmt.Sprintf("test-bmi-invalid-network-%s-%s", tc.name, uuid.New()[24:32])
+			attachment := defaultNetworkingFixture.bareMetalInstanceAttachment()
+			attachment.SetInterface(tc.iface)
+			if tc.primary != nil {
+				attachment.SetPrimary(*tc.primary)
+			}
+			_, err := bareMetalInstancesClient.Create(ctx, publicv1.BareMetalInstancesCreateRequest_builder{
+				Object: publicv1.BareMetalInstance_builder{
+					Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+					Spec: publicv1.BareMetalInstanceSpec_builder{
+						CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+						InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
+						UserDataSource:     publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						DiskImage:          publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+						NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{attachment},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument), tc.name)
+
+			filter := fmt.Sprintf("this.metadata.name == %q", name)
+			listed, listErr := bareMetalInstancesClient.List(ctx,
+				publicv1.BareMetalInstancesListRequest_builder{Filter: &filter}.Build())
+			Expect(listErr).NotTo(HaveOccurred())
+			Expect(listed.GetItems()).To(BeEmpty(), "rejected %s request must not persist", tc.name)
+		}
 	})
 
 	It("Creates BareMetalInstance with disk_image and persists it", func(ctx context.Context) {
@@ -725,10 +905,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:      publicv1.DiskImageReference_builder{Id: diskImageId}.Build(),
+					DiskImage:      publicv1.DiskImageReference_builder{Id: diskImageId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -809,8 +989,8 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 				}.Build(),
 			}.Build(),
@@ -826,10 +1006,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -890,8 +1070,8 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: name,
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					RestartTrigger: 1,
 				}.Build(),
 			}.Build(),
@@ -923,8 +1103,8 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-					Template:    publicv1.BareMetalInstanceTemplateReference_builder{Id: templateId}.Build(),
+					CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+					Template:    publicv1.BareMetalInstanceTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -942,9 +1122,9 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -1008,7 +1188,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: name,
 				}.Build(),
 				Spec: privatev1.BareMetalInstanceSpec_builder{
-					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: otherTemplateId}.Build(),
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: otherTemplateId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{
@@ -1029,7 +1209,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 			privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 				Object: privatev1.BareMetalInstanceCatalogItem_builder{
 					Metadata:  privatev1.Metadata_builder{Name: catName}.Build(),
-					Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateId}.Build(),
+					Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					Published: true,
 				}.Build(),
 			}.Build())
@@ -1050,11 +1230,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					}.Build(),
 					Spec: publicv1.BareMetalInstanceSpec_builder{
 						CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{
-							Name:   catName,
-							Shared: true,
+							Name: catName, Tenant: "shared",
 						}.Build(),
 						UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-						DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+						DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1082,8 +1261,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 			"persisted catalog item reference should contain the resolved ID")
 		Expect(object.GetSpec().GetCatalogItem().GetName()).To(Equal(catName),
 			"persisted catalog item reference should preserve the name")
-		Expect(object.GetSpec().GetCatalogItem().GetShared()).To(BeTrue(),
-			"persisted catalog item reference should preserve shared scope")
+		Expect(object.GetSpec().GetCatalogItem().GetTenant()).To(Equal("shared"), "persisted catalog item reference should preserve shared scope")
 		Expect(object.GetSpec().GetTemplate()).ToNot(BeNil(),
 			"spec.template should be materialized when catalog item is referenced by name")
 		Expect(object.GetSpec().GetTemplate().GetId()).To(Equal(templateId),
@@ -1148,10 +1326,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 						Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 					}.Build(),
 					Spec: publicv1.BareMetalInstanceSpec_builder{
-						Template:       publicv1.BareMetalInstanceTemplateReference_builder{Id: directTemplateId}.Build(),
-						InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
+						Template:       publicv1.BareMetalInstanceTemplateReference_builder{Id: directTemplateId, Tenant: "shared"}.Build(),
+						InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 						UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-						DiskImage:      publicv1.DiskImageReference_builder{Id: diskImageId}.Build(),
+						DiskImage:      publicv1.DiskImageReference_builder{Id: diskImageId, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1297,9 +1475,9 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 							Name: fmt.Sprintf("test-bmi-%s", uuid.New()[24:32]),
 						}.Build(),
 						Spec: publicv1.BareMetalInstanceSpec_builder{
-							CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
-							InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Shared: true}.Build(),
-							DiskImage:    publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+							CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
+							InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
+							DiskImage:    publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 							SshKey:       sshKey,
 						}.Build(),
 					}.Build(),
@@ -1316,7 +1494,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 				Expect(sshKey.GetId()).To(Equal(secretID))
 				Expect(sshKey.GetName()).To(Equal(secretName))
 				Expect(sshKey.GetProject()).To(BeEmpty())
-				Expect(sshKey.GetShared()).To(BeFalse())
+				Expect(sshKey.GetTenant()).ToNot(Equal("shared"))
 			})
 
 			It("rejects an unregistered SSH-key Secret name", func(ctx context.Context) {
@@ -1366,7 +1544,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Object: publicv1.BareMetalInstance_builder{
 						Id: response.GetObject().GetId(),
 						Spec: publicv1.BareMetalInstanceSpec_builder{
-							CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+							CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
 							SshKey:      replacementRef,
 						}.Build(),
 					}.Build(),
@@ -1394,6 +1572,7 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					"--catalog-item", catalogItemId,
 					"--disk-image", defaultDiskImageName,
 					"--ssh-key", secretName,
+					"--set", "disk_image.tenant=shared",
 				)
 				Expect(exitCode).To(Equal(0), "create failed: %s%s", output, stderr)
 

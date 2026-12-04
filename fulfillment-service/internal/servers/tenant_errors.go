@@ -24,6 +24,12 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 )
 
+// tenantNotFoundError reports that a tenant the request depends on doesn't exist. The message names the tenant,
+// because that is what the caller needs to correct, and the code matches the other tenant lookups in this package.
+func tenantNotFoundError(tenant string) error {
+	return grpcstatus.Errorf(grpccodes.InvalidArgument, "tenant '%s' doesn't exist", tenant)
+}
+
 // convertTenantErrorToGRPC converts tenant determination errors to gRPC status errors with
 // appropriate logging. This ensures consistent error handling across GenericServer and
 // SelfSubjectAccessReview servers.

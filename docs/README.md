@@ -36,6 +36,9 @@ for account administration, access grants, credential rotation, and workload aut
 - [NetBox inventory backend](guides/admin/netbox-backend.md): preparing the device
   pool, configuring BMC credentials and the installer, managing allocation and
   release, draining, and recovery.
+- [Running the OSAC conformance suite](guides/conformance/running-the-conformance-suite.md):
+  when to run the suite, how to configure it, how to read the verdict, and what
+  the report means for support.
 
 This directory also contains concise, hand-maintained guidance for
 architecture and conventions that span component or repository boundaries

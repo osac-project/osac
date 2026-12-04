@@ -20,6 +20,11 @@ in `osac-aap/Makefile`.
 
 ## Focused harness boundaries
 
+- HostedCluster creation without MCE addon APIs, opt-in ACM registration,
+  ownership validation and teardown attribution: run `uv run --group development pytest tests/unit/test_hosted_cluster_acm_workflow.py tests/unit/test_hosted_cluster_acm_registration.py tests/unit/test_hosted_cluster_delete_order.py`.
+  The tests run Ansible with recording Kubernetes modules and check task wiring;
+  they do not exercise a Kubernetes API or a live import controller. See the
+  [CaaS validation boundary](e2e.md#caas-acm-registration).
 - `compute_instance_create` (see its
   [README](../../osac-aap/tests/integration/targets/compute_instance_create/README.md)):
   real Kind StorageClasses, Secrets, VM and DataVolume task execution. The VM
@@ -44,6 +49,13 @@ in `osac-aap/Makefile`.
   Trident operator, ONTAP cluster, FC/iSCSI data plane or osac-operator payload
   is run ([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) /
   [OSAC-4845](https://redhat.atlassian.net/browse/OSAC-4845)).
+- `storage_provider_csi_namespace_defaults` runs without Kubernetes access and
+  verifies that `NETAPP_CSI_OPERATOR_NAMESPACE` selects the Trident operand
+  namespace while `VAST_CSI_OPERATOR_NAMESPACE` selects the VAST operator
+  namespace. The default values are `trident` and `vast-csi-system`.
+- The local integration harness sets `OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES`
+  to substitute test installers for external OLM operations. The playbooks
+  default this gate to false, so extra vars alone cannot select roles.
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):
   Netris is a stateful in-process fake; CUDN/VTEP CRDs are minimal schemas
   with fixture-supplied readiness — no OVN, real CRD validation, data plane or

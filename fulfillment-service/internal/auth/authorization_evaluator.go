@@ -14,6 +14,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
@@ -30,6 +31,7 @@ var authzPolicy string
 type EvaluatorBuilder struct {
 	emergencyServiceAccounts []string
 	serviceAccountResolver   ManagedServiceAccountResolver
+	aapSecretReaderIssuer    string
 }
 
 // ManagedServiceAccountResolver loads current Fulfillment authorization state
@@ -48,12 +50,21 @@ type AuthzDecision struct {
 	SubjectTenant         string   // The home tenant extracted from OPA policy output (subject_tenant)
 	SubjectTenants        []string // The tenants extracted from OPA policy output (subject_tenant_result)
 	ManagedServiceAccount bool
+	// TenantGrants is the named-role evaluator's snapshot of grants by binding tenant.
+	// Named-role evaluations use a non-nil map and set SubjectTenants to the tenants
+	// authorized for this RPC. The legacy Rego evaluator leaves TenantGrants nil.
+	TenantGrants map[string]*authz.Grants
 }
 
 // AuthContext holds the complete identity claims extracted from a JWT token.
 // This structure preserves all claims needed for OPA policy evaluation, ensuring
 // identical authorization decisions for both actual operations and permission checks.
 type AuthContext struct {
+	Issuer          string
+	AuthorizedParty string
+	ClientID        string
+	Audiences       []string
+
 	// AuthMethod indicates the authentication method: "jwt" or "serviceaccount"
 	AuthMethod string
 
@@ -168,6 +179,41 @@ func (b *EvaluatorBuilder) SetManagedServiceAccountResolver(
 	return b
 }
 
+func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuilder {
+	b.aapSecretReaderIssuer = value
+	return b
+}
+
+// ResolveAAPSecretReaderIssuer selects a configured OIDC issuer for the reader
+// grant. An empty result disables the grant when there is no unique default.
+func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	issuers := make(map[string]struct{}, len(trustedIssuers))
+	for _, issuer := range trustedIssuers {
+		normalized, err := normalizeIssuerURL(issuer)
+		if err != nil {
+			return "", fmt.Errorf("invalid trusted token issuer: %w", err)
+		}
+		issuers[normalized] = struct{}{}
+	}
+	if configuredIssuer == "" {
+		if len(issuers) == 1 {
+			for issuer := range issuers {
+				return issuer, nil
+			}
+		}
+		return "", nil
+	}
+
+	issuer, err := normalizeIssuerURL(configuredIssuer)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := issuers[issuer]; !ok {
+		return "", errors.New("AAP Secret reader issuer must be one of the trusted token issuers")
+	}
+	return issuer, nil
+}
+
 // Build creates an OPAAuthorizationEvaluator with the embedded authz.rego policy.
 func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
 	emergencyServiceAccounts, err := buildEmergencyServiceAccounts(b.emergencyServiceAccounts)
@@ -176,7 +222,10 @@ func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
 	}
 
 	policyData := inmem.NewFromObject(map[string]any{
-		"emergency_service_accounts": emergencyServiceAccounts,
+		"emergency_service_accounts":  emergencyServiceAccounts,
+		"aap_secret_reader_audience":  Audience,
+		"aap_secret_reader_client_id": aapSecretReaderClientID,
+		"aap_secret_reader_issuer":    b.aapSecretReaderIssuer,
 	})
 
 	query, err := rego.New(
@@ -358,6 +407,12 @@ func constructOPAInput(authContext *AuthContext, method string) map[string]any {
 		identity["user"] = user
 	} else {
 		// For JWT tokens, include username at top level and conditionally include claims
+		identity["iss"] = authContext.Issuer
+		identity["azp"] = authContext.AuthorizedParty
+		identity["client_id"] = authContext.ClientID
+		if len(authContext.Audiences) > 0 {
+			identity["aud"] = authContext.Audiences
+		}
 		if authContext.Username != "" {
 			identity["username"] = authContext.Username
 		}

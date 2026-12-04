@@ -5,7 +5,7 @@ import pytest
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.vmaas.sanity.external_ip.helpers import pool_status
 
-pytestmark = pytest.mark.sanity
+pytestmark = [pytest.mark.sanity, pytest.mark.conformance_networking]
 
 
 class TestPoolCapacity:

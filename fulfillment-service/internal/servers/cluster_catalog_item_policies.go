@@ -216,7 +216,7 @@ func validateClusterCatalogItemVersionPolicy(
 		if ref == nil {
 			return nil, nil
 		}
-		resolved, resolveErr := resolveLockedFullResourceReference(ctx, clusterVersionsDao, scope, ref,
+		resolved, resolveErr := resolveLockedCatalogItemReference(ctx, clusterVersionsDao, scope, ref,
 			"cluster version", " in fields.version", grpccodes.InvalidArgument)
 		if resolveErr != nil {
 			return nil, resolveErr
@@ -410,7 +410,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 		if node.HasVirtualMachine() {
 			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
 			ref := node.GetVirtualMachine().GetInstanceType()
-			resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
+			resolved, err := resolveLockedCatalogItemReference(ctx, instanceTypes, catalogItemScope(item), ref,
 				"instance type", " in "+field, grpccodes.InvalidArgument)
 			if err != nil {
 				return err
@@ -423,7 +423,7 @@ func validateClusterCatalogItemNodeSetPolicy(
 		}
 		field := "fields.node_sets." + name + ".bare_metal.instance_type"
 		ref := node.GetBareMetal().GetInstanceType()
-		resolved, err := resolveLockedFullResourceReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
+		resolved, err := resolveLockedCatalogItemReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
 			"bare metal instance type", " in "+field, grpccodes.InvalidArgument)
 		if err != nil {
 			return err

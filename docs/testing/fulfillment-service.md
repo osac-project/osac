@@ -118,8 +118,12 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   `SUITE=fulfillment` deployment, which disables that feature; this run does
   not establish provider lifecycle coverage. Its ExternalIPAttachment request
   uses missing dependencies and verifies rejection without persistence. Real
-  address
-  reachability and NAT behavior belong to [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+  address reachability and NAT behavior belong to
+  [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+- MCP network replacement is covered only at the DEV boundary in
+  [OSAC-5855](https://redhat.atlassian.net/browse/OSAC-5855); provider-backed
+  replacement and cleanup remain QE coverage in
+  [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
 - VM power and restart coverage
   ([OSAC-5850](https://redhat.atlassian.net/browse/OSAC-5850)) uses
   `it_mcp_server_test.go` through the deployed Fulfillment and PostgreSQL
@@ -261,6 +265,16 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   serially restart and restore the grpc-server. Secret mounts are patched by
   the fixture, not rendered by the installer, so this does not verify chart
   wiring. Real-provider and cross-component E2E are outside this boundary.
+- Catalog pricing inventory, rate resolution, and provider rate cards
+  ([OSAC-6873](https://redhat.atlassian.net/browse/OSAC-6873),
+  [OSAC-6889](https://redhat.atlassian.net/browse/OSAC-6889),
+  [OSAC-6890](https://redhat.atlassian.net/browse/OSAC-6890),
+  [OSAC-6891](https://redhat.atlassian.net/browse/OSAC-6891)): pricing and
+  rate-card handlers run in process with `internal/testing/billingfake` and
+  real PostgreSQL, and regular-user denials run against the deployed public
+  and private APIs. The configured-provider read paths use
+  `internal/testing/billingstub` over HTTPS in the existing fulfillment CI
+  leg. No real M360 provider is contacted.
 
 - **StorageTier/Volume reference guard ([OSAC-7049](https://redhat.atlassian.net/browse/OSAC-7049), DEV):** `internal/cmd/service/start/grpcserver`, `internal/servers` and `internal/database/migrations` exercise production DAOs and in-process handlers against temporary PostgreSQL, including concurrent access. Tenancy and attribution are controlled; deployed service, operator and provider behavior is not covered.
 

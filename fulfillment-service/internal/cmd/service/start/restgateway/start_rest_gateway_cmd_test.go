@@ -117,6 +117,8 @@ var sharedHandlers = []string{
 	"private/v1.RegisterBillingAccountsHandler",
 	"private/v1.RegisterBillingProviderStatusesHandler",
 	"private/v1.RegisterTenantBillingAssignmentsHandler",
+	"private/v1.RegisterCatalogPricingInputsHandler",
+	"private/v1.RegisterProviderRateCardItemsHandler",
 	"private/v1.RegisterEventsHandler",
 	"private/v1.RegisterHubsHandler",
 	"private/v1.RegisterNetworkClassesHandler",

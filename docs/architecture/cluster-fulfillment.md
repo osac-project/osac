@@ -276,9 +276,6 @@ When worker nodes are provisioned on bare metal:
 3. Network isolation is applied (L2/L3 networking, VLANs, etc.)
 4. Nodes are joined to the hosted control plane
 
-The independent BareMetalPool API still uses `hostSets[].hostType`; only the AAP pool adapter
-translates the selected instance type into that field.
-
 **Virtual Machine Workers**:
 This workflow is still being created.
 

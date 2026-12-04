@@ -88,12 +88,33 @@ var _ = Describe("Repeated enum filter translation", func() {
 				Expect(sql).To(BeEmpty())
 				Expect(args).To(BeEmpty())
 			},
-				Entry("zero", `0 in this.spec.architecture`, "does not support zero values stored as null"),
-				Entry("unknown", `99 in this.spec.architecture`, "unknown enum value 99"),
-				Entry("out of int32 range", `2147483648 in this.spec.architecture`, "unknown enum value 2147483648"),
-				Entry("wrong type", `'ARCHITECTURE_AMD64' in this.spec.architecture`, "no matching overload"),
-				Entry("nonliteral", `(1 + 1) in this.spec.architecture`, "requires a literal integer value"),
-				Entry("error after a bound argument", `1 in this.spec.architecture && this.spec.source_type == 99`, "unknown enum value 99"),
+				Entry(
+					"zero", `0 in this.spec.architecture`,
+					"invalid enum value 0 for field 'spec.architecture'; valid values are "+
+						"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+				Entry(
+					"unknown", `99 in this.spec.architecture`,
+					"invalid enum value 99 for field 'spec.architecture'; valid values are "+
+						"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+				Entry(
+					"out of int32 range", `2147483648 in this.spec.architecture`,
+					"invalid enum value 2147483648 for field 'spec.architecture'; valid values are "+
+						"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+				Entry(
+					"wrong type", `'ARCHITECTURE_AMD64' in this.spec.architecture`,
+					"filter field 'spec.architecture' requires an integer enum value, not \"ARCHITECTURE_AMD64\"; valid values are "+
+						"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+				Entry(
+					"wrong type in conjunction", "this.id == 'image' && "+
+						"'ARCHITECTURE_AMD64' in this.spec.architecture",
+					"filter field 'spec.architecture' requires an integer enum value, not \"ARCHITECTURE_AMD64\"; valid values are "+
+						"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+				Entry(
+					"nonliteral", `(1 + 1) in this.spec.architecture`,
+					"membership of enum field 'spec.architecture' requires a literal integer value"),
+				Entry(
+					"error after a bound argument", `1 in this.spec.architecture && this.spec.source_type == 99`,
+					"invalid enum value 99 for field 'spec.source_type'"),
 			)
 
 			It("isolates arguments across concurrent translations", func(ctx context.Context) {

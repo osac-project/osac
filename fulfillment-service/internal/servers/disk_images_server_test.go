@@ -181,10 +181,26 @@ var _ = Describe("Disk images server", func() {
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 			Expect(err.Error()).To(ContainSubstring(message))
 		},
-			Entry("zero enum", `0 in this.spec.architecture`, "does not support zero values stored as null"),
-			Entry("unknown enum", `99 in this.spec.architecture`, "unknown enum value 99"),
-			Entry("wrong type", `'ARCHITECTURE_AMD64' in this.spec.architecture`, "no matching overload"),
-			Entry("nonliteral", `(1 + 1) in this.spec.architecture`, "requires a literal integer value"),
+			Entry(
+				"zero enum", `0 in this.spec.architecture`,
+				"invalid enum value 0 for field 'spec.architecture'; valid values are "+
+					"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+			Entry(
+				"unknown enum", `99 in this.spec.architecture`,
+				"invalid enum value 99 for field 'spec.architecture'; valid values are "+
+					"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+			Entry(
+				"wrong type", `'ARCHITECTURE_AMD64' in this.spec.architecture`,
+				"filter field 'spec.architecture' requires an integer enum value, not \"ARCHITECTURE_AMD64\"; valid values are "+
+					"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+			Entry(
+				"wrong type in conjunction", "this.id == 'image' && "+
+					"'ARCHITECTURE_AMD64' in this.spec.architecture",
+				"filter field 'spec.architecture' requires an integer enum value, not \"ARCHITECTURE_AMD64\"; valid values are "+
+					"1 (ARCHITECTURE_AMD64), 2 (ARCHITECTURE_ARM64), 3 (ARCHITECTURE_S390X)"),
+			Entry(
+				"nonliteral", `(1 + 1) in this.spec.architecture`,
+				"membership of enum field 'spec.architecture' requires a literal integer value"),
 		)
 
 		It("Excludes OBSOLETE from default list", func() {

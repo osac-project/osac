@@ -540,6 +540,8 @@ var _ = Describe("Storage Controller", func() {
 			tier := newTestStorageTier("gold", "backend-vast")
 			tier.GetSpec().SetProtocol(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
 			secrets := &preparationTestSecrets{}
+			backendLookupErr := status.Error(codes.Unavailable, "fulfillment service down")
+			backendLookupCalls := 0
 			r := NewStorageReconciler(
 				testMcManager, testNamespace, mcmanager.LocalCluster,
 				nil, nil, pollInterval, provisioning.DefaultMaxJobHistory,
@@ -551,6 +553,12 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					backendLookupCalls++
+					// Tier resolution must first succeed so the separate preparation
+					// lookup can report its own transient failure distinctly.
+					if backendLookupErr != nil && backendLookupCalls == 2 {
+						return nil, backendLookupErr
+					}
 					return privatev1.StorageBackendsGetResponse_builder{
 						Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
 					}.Build(), nil
@@ -570,13 +578,21 @@ var _ = Describe("Storage Controller", func() {
 			Expect(condition.Status).To(Equal(metav1.ConditionFalse))
 			Expect(condition.Reason).To(Equal(tenantReasonVASTNFSPreparationNotReady))
 			Expect(condition.Message).To(ContainSubstring("Storage preparation readiness by backend"))
-			Expect(tenant.Status.StorageBackends).To(ConsistOf(HaveField("Message", ContainSubstring("is missing or invalid"))))
+			Expect(tenant.Status.StorageBackends).To(ConsistOf(HaveField("Message", ContainSubstring("backend lookup unavailable"))))
+			Expect(tenant.Status.StorageBackends[0].Message).NotTo(ContainSubstring("missing or invalid"))
 
 			Eventually(func(g Gomega) {
 				cachedTenant := &v1alpha1.Tenant{}
 				g.Expect(indexedClient.Get(ctx, nn, cachedTenant)).To(Succeed())
 				g.Expect(cachedTenant.Finalizers).To(ContainElement(storageFinalizer))
 			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			backendLookupErr = nil
+			result, err = r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			Expect(tenant.Status.StorageBackends).To(ConsistOf(HaveField("Message", ContainSubstring("is missing or invalid"))))
 
 			secrets.items = []*privatev1.Secret{{
 				Id:       "vast-preparation",

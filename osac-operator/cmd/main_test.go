@@ -598,14 +598,16 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 
 	It("passes protocol-specific VAST endpoints to its provisioner", func() {
 		endpoints := map[string]string{
-			"vast":     "vast-block.svc:50051",
-			"vast/nfs": "vast-nfs.svc:50052",
-			"pure":     "pure.svc:50053",
+			"vast":       "vast-block.svc:50051",
+			"vast/block": "vast-block-specific.svc:50051",
+			"vast/nfs":   "vast-nfs.svc:50052",
+			"pure":       "pure.svc:50053",
 		}
 
 		Expect(vastVendorControllerEndpoints(endpoints)).To(Equal(map[string]string{
-			"vast":     "vast-block.svc:50051",
-			"vast/nfs": "vast-nfs.svc:50052",
+			"vast":       "vast-block.svc:50051",
+			"vast/block": "vast-block-specific.svc:50051",
+			"vast/nfs":   "vast-nfs.svc:50052",
 		}))
 	})
 
@@ -616,6 +618,20 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/nfs": "vast-nfs.svc:50051"},
+		)
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(registry).To(HaveLen(1))
+		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
+	})
+
+	It("registers VAST when only the explicit block controller endpoint is configured", func() {
+		client := fake.NewClientBuilder().Build()
+		registry, err := newVendorProvisionerRegistry(
+			client,
+			client,
+			"osac-system",
+			map[string]string{"vast/block": "vast-block.svc:50051"},
 		)
 
 		Expect(err).ToNot(HaveOccurred())

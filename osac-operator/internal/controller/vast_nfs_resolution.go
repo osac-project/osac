@@ -48,6 +48,9 @@ type tenantVASTNFSPreparationResolution struct {
 	// serving at least one NFS tier. They do not use the legacy hub Secret.
 	DelegatedBackends map[string]struct{}
 	UnreadyBackends   map[string]struct{}
+	// BackendLookupUnavailable distinguishes a failed Fulfillment backend lookup
+	// from a missing or invalid tenant preparation Secret.
+	BackendLookupUnavailable map[string]struct{}
 }
 
 // resolveTenantVASTNFSPreparations resolves VAST NFS preparation once per
@@ -61,9 +64,10 @@ func resolveTenantVASTNFSPreparations(
 	secrets VASTNFSSecretsClient,
 ) *tenantVASTNFSPreparationResolution {
 	result := &tenantVASTNFSPreparationResolution{
-		Configs:           make(map[string]VASTNFSConfig),
-		DelegatedBackends: make(map[string]struct{}),
-		UnreadyBackends:   make(map[string]struct{}),
+		Configs:                  make(map[string]VASTNFSConfig),
+		DelegatedBackends:        make(map[string]struct{}),
+		UnreadyBackends:          make(map[string]struct{}),
+		BackendLookupUnavailable: make(map[string]struct{}),
 	}
 
 	backendIDs := make(map[string]struct{})
@@ -85,6 +89,7 @@ func resolveTenantVASTNFSPreparations(
 	for _, id := range ids {
 		if backends == nil {
 			result.UnreadyBackends[id] = struct{}{}
+			result.BackendLookupUnavailable[id] = struct{}{}
 			continue
 		}
 		response, err := backends.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: id}.Build())
@@ -94,6 +99,7 @@ func resolveTenantVASTNFSPreparations(
 			// upstream error text in readiness messages.
 			result.DelegatedBackends[id] = struct{}{}
 			result.UnreadyBackends[id] = struct{}{}
+			result.BackendLookupUnavailable[id] = struct{}{}
 			continue
 		}
 		backend := response.GetObject()

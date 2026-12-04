@@ -25,11 +25,13 @@ import (
 
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,11 +51,15 @@ import (
 // it can deprovision the backend volume before the CR is deleted. It is owned
 // by this controller only, so it lives here rather than in volume_names.go
 // (which holds identifiers shared with the feedback controller).
-const osacVolumeFinalizer = "osac.openshift.io/volume-finalizer"
+const (
+	osacVolumeFinalizer  = "osac.openshift.io/volume-finalizer"
+	volumeControllerName = "volume-controller"
+)
 
 const (
-	vastNFSReasonCleanupBlocked       = "CleanupBlocked"
-	vastNFSReasonCreateOutcomeUnknown = "CreateOutcomeUnknown"
+	vastNFSReasonCleanupBlocked                 = "CleanupBlocked"
+	vastNFSReasonCreateOutcomeUnknown           = "CreateOutcomeUnknown"
+	vastNFSReasonPreparationMissingDuringDelete = "PreparationMissingDuringDelete"
 )
 
 // statusStampPollInterval is the requeue delay when provider/protocol have not
@@ -180,6 +186,7 @@ type VolumeReconciler struct {
 	mgr                mcmanager.Manager
 	VolumeNamespace    string
 	VendorProvisioners VendorProvisionerRegistry
+	Recorder           events.EventRecorder
 	TiersClient        StorageTiersLister
 	BackendsClient     StorageBackendsClient
 	SecretsClient      VASTNFSSecretsClient
@@ -378,6 +385,18 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 
 	var vastNFSConfig *VASTNFSConfig
 	if isVASTNFSVolume(vol) {
+		apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
+		if routeValidator, ok := provisioner.(vendorRouteValidator); ok {
+			if routeErr := routeValidator.ValidateRoute(provider, vol.Status.Protocol); routeErr != nil {
+				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+				if !vastNFSCreateMayHaveReachedVendor(vol) {
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						"VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry.")
+				}
+				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+			}
+		}
+
 		_, config, resolveErr := resolveVASTNFSVolumeConfig(
 			ctx,
 			r.TiersClient,
@@ -392,17 +411,6 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 
-		apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
-		if routeValidator, ok := provisioner.(vendorRouteValidator); ok {
-			if routeErr := routeValidator.ValidateRoute(provider, vol.Status.Protocol); routeErr != nil {
-				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-				if !vastNFSCreateMayHaveReachedVendor(vol) {
-					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						"VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry.")
-				}
-				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
-			}
-		}
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
 			// Checkpoint intent in the existing VendorProvisioned condition before
 			// the CSI request. No new Volume status field is needed to make an
@@ -582,7 +590,11 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 				vol.Spec.StorageTier,
 			)
 			if resolveErr != nil {
-				setVASTNFSPreparationNotReady(vol)
+				if isVASTNFSPreparationSecretNotFound(resolveErr) {
+					r.setVASTNFSPreparationMissingDuringDelete(vol)
+				} else {
+					setVASTNFSPreparationNotReady(vol)
+				}
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			vastNFSConfig = &config
@@ -633,13 +645,30 @@ func isVASTNFSVolume(vol *v1alpha1.Volume) bool {
 }
 
 func setVASTNFSPreparationNotReady(vol *v1alpha1.Volume) {
+	setVASTNFSPreparationCondition(vol, "PreparationNotReady",
+		"Waiting for valid VAST NFS tenant preparation for the selected backend.")
+}
+
+func setVASTNFSPreparationCondition(vol *v1alpha1.Volume, reason, message string) {
 	apimeta.SetStatusCondition(&vol.Status.Conditions, metav1.Condition{
 		Type:               string(v1alpha1.VolumeConditionVASTNFSPreparationReady),
 		Status:             metav1.ConditionFalse,
-		Reason:             "PreparationNotReady",
-		Message:            "Waiting for valid VAST NFS tenant preparation for the selected backend.",
+		Reason:             reason,
+		Message:            message,
 		ObservedGeneration: vol.Generation,
 	})
+}
+
+func (r *VolumeReconciler) setVASTNFSPreparationMissingDuringDelete(vol *v1alpha1.Volume) {
+	const message = "The VAST NFS preparation Secret is missing while deleting this volume. Recreate the tenant/backend Secret to allow cleanup to retry."
+	condition := apimeta.FindStatusCondition(
+		vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady),
+	)
+	setVASTNFSPreparationCondition(vol, vastNFSReasonPreparationMissingDuringDelete, message)
+	if r.Recorder != nil && (condition == nil || condition.Reason != vastNFSReasonPreparationMissingDuringDelete) {
+		r.Recorder.Eventf(vol, nil, corev1.EventTypeWarning,
+			vastNFSReasonPreparationMissingDuringDelete, "Delete", message)
+	}
 }
 
 func vastNFSCreateMayHaveReachedVendor(vol *v1alpha1.Volume) bool {
@@ -713,6 +742,9 @@ func VolumeNamespacePredicate(namespace string) predicate.Predicate {
 // LVMS provisioner is configured. TopoLVM is optional, so registering that
 // watch without LVMS would make manager startup depend on an absent CRD.
 func (r *VolumeReconciler) SetupWithManager(mgr mcmanager.Manager) error {
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetLocalManager().GetEventRecorder(volumeControllerName)
+	}
 	builder := mcbuilder.ControllerManagedBy(mgr).
 		For(&v1alpha1.Volume{},
 			mcbuilder.WithPredicates(VolumeNamespacePredicate(r.VolumeNamespace)),

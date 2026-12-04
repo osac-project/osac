@@ -62,12 +62,14 @@ func (f *preparationTestBackends) List(context.Context, *privatev1.StorageBacken
 }
 
 type preparationTestSecrets struct {
-	items   []*privatev1.Secret
-	payload string
-	gets    int
+	items     []*privatev1.Secret
+	payload   string
+	listCalls int
+	gets      int
 }
 
 func (f *preparationTestSecrets) List(_ context.Context, in *privatev1.SecretsListRequest, _ ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	f.listCalls++
 	if in.GetFilter() == "" || in.GetLimit() != 2 {
 		return nil, status.Error(codes.InvalidArgument, "expected bounded exact lookup")
 	}

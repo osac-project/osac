@@ -959,8 +959,8 @@ func newVendorProvisionerRegistry(
 }
 
 func vastVendorControllerEndpoints(endpoints map[string]string) map[string]string {
-	result := make(map[string]string, 2)
-	for _, key := range []string{"vast", "vast/nfs"} {
+	result := make(map[string]string, 3)
+	for _, key := range []string{"vast", "vast/block", "vast/nfs"} {
 		if endpoint, ok := endpoints[key]; ok {
 			result[key] = endpoint
 		}

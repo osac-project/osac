@@ -1429,10 +1429,12 @@ func (r *StorageReconciler) storageBackendReadiness(
 		if tier.BackendID != "" && tier.Provider != "" {
 			backendProviders[tier.BackendID] = tier.Provider
 			delegated := false
+			backendLookupUnavailable := false
 			if preparations != nil {
 				_, delegated = preparations.DelegatedBackends[tier.BackendID]
+				_, backendLookupUnavailable = preparations.BackendLookupUnavailable[tier.BackendID]
 			}
-			if delegated && tier.Provider == storageProviderVAST && tier.Protocol == storageProtocolNFS {
+			if backendLookupUnavailable || (delegated && tier.Provider == storageProviderVAST && tier.Protocol == storageProtocolNFS) {
 				backendNeedsVASTNFSPreparation[tier.BackendID] = true
 			} else {
 				backendNeedsHubSecret[tier.BackendID] = true
@@ -1464,6 +1466,10 @@ func (r *StorageReconciler) storageBackendReadiness(
 		provider := backendProviders[backendID]
 		needsHubSecret := backendNeedsHubSecret[backendID]
 		needsPreparation := backendNeedsVASTNFSPreparation[backendID]
+		backendLookupUnavailable := false
+		if preparations != nil {
+			_, backendLookupUnavailable = preparations.BackendLookupUnavailable[backendID]
+		}
 		preparationReady := !needsPreparation
 		if needsPreparation && preparations != nil {
 			_, preparationReady = preparations.Configs[backendID]
@@ -1472,21 +1478,23 @@ func (r *StorageReconciler) storageBackendReadiness(
 		if !hubSecretReady {
 			hubSecretsReady = false
 		}
-		ready := hubSecretReady && preparationReady
+		ready := hubSecretReady && preparationReady && !backendLookupUnavailable
 		if !ready {
 			allReady = false
 		}
 
 		var message string
+		preparationState := "missing or invalid"
+		if backendLookupUnavailable {
+			preparationState = "backend lookup unavailable"
+		} else if preparationReady {
+			preparationState = "ready"
+		}
 		switch {
 		case needsHubSecret && needsPreparation:
 			hubSecretState := "not found"
 			if backendSecrets[backendID] {
 				hubSecretState = "exists"
-			}
-			preparationState := "missing or invalid"
-			if preparationReady {
-				preparationState = "ready"
 			}
 			message = fmt.Sprintf("Hub Secret for backend %q (provider %q, tenant %q) %s; VAST NFS preparation is %s",
 				backendID, provider, tenantName, hubSecretState, preparationState)
@@ -1497,10 +1505,6 @@ func (r *StorageReconciler) storageBackendReadiness(
 				message = fmt.Sprintf("Hub Secret for backend %q (provider %q, tenant %q) not found", backendID, provider, tenantName)
 			}
 		case needsPreparation:
-			preparationState := "missing or invalid"
-			if preparationReady {
-				preparationState = "ready"
-			}
 			message = fmt.Sprintf("VAST NFS preparation for backend %q (provider %q, tenant %q) is %s",
 				backendID, provider, tenantName, preparationState)
 		}

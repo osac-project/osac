@@ -1434,6 +1434,11 @@ func (r *StorageReconciler) handleCSPStorageOnboarding(
 	if err != nil {
 		return nil, false, err
 	}
+	tenantResult, err := getTenantCSPStorageClasses(ctx, targetClient, tenantName, cspTiers)
+	if err != nil {
+		return nil, false, err
+	}
+	cspResult = mergeCSPStorageClassScopes(cspResult, tenantResult)
 
 	for _, msg := range cspResult.duplicateMessages {
 		r.Recorder.Eventf(tenant, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)

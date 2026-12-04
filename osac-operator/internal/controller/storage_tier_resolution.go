@@ -79,6 +79,12 @@ func groupByTier(scList []storagev1.StorageClass) map[string][]storagev1.Storage
 	return groups
 }
 
+// resolvedStorageClassMessage renders the condition message for one resolved
+// StorageClass, naming the scope it was resolved in.
+func resolvedStorageClassMessage(sc v1alpha1.ResolvedStorageClass, scope string) string {
+	return fmt.Sprintf("tier %q: StorageClass %q (%s)", sc.Tier, sc.Name, scope)
+}
+
 func resolveLabeledStorageClasses(
 	ctx context.Context,
 	targetClient client.Client,
@@ -109,13 +115,13 @@ func resolveLabeledStorageClasses(
 	for _, tier := range sortedTiers {
 		scs := byTier[tier]
 		if len(scs) == 1 {
-			scName := scs[0].GetName()
-			result.resolved = append(result.resolved, v1alpha1.ResolvedStorageClass{
-				Name: scName,
+			resolved := v1alpha1.ResolvedStorageClass{
+				Name: scs[0].GetName(),
 				Tier: tier,
-			})
-			msg := fmt.Sprintf("tier %q: StorageClass %q (%s)", tier, scName, resolvedScope)
-			result.resolvedMessages = append(result.resolvedMessages, msg)
+			}
+			result.resolved = append(result.resolved, resolved)
+			result.resolvedMessages = append(result.resolvedMessages,
+				resolvedStorageClassMessage(resolved, resolvedScope))
 		} else {
 			joined, names := joinStorageClassNames(scs)
 			msg := fmt.Sprintf("tier %q: multiple %s StorageClasses [%s]", tier, duplicateScope, joined)
@@ -159,4 +165,67 @@ func getCSPStorageClasses(
 	cspTiers []provisioning.TierDefinition,
 ) (tierResolutionResult, error) {
 	return resolveLabeledStorageClasses(ctx, targetClient, cspManagedTenantValue, cspManagedTenantValue, cspManagedTenantValue, tierNameSet(cspTiers))
+}
+
+// getTenantCSPStorageClasses resolves StorageClasses labeled
+// osac.openshift.io/tenant=<tenant-name> for the configured CSP-managed
+// storage tiers of that one tenant.
+func getTenantCSPStorageClasses(
+	ctx context.Context,
+	targetClient client.Client,
+	tenantName string,
+	cspTiers []provisioning.TierDefinition,
+) (tierResolutionResult, error) {
+	return resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", tierNameSet(cspTiers))
+}
+
+// mergeCSPStorageClassScopes merges the shared-scope (osac.openshift.io/tenant=csp-managed)
+// and tenant-scope resolution results for one tenant's CSP-managed tiers. A tier resolved in
+// both scopes keeps the tenant-specific StorageClass, shadowing the shared one; duplicate and
+// ambiguous reporting from either scope is preserved.
+func mergeCSPStorageClassScopes(shared, tenantSpecific tierResolutionResult) tierResolutionResult {
+	if len(tenantSpecific.resolved) == 0 && len(tenantSpecific.duplicateMessages) == 0 &&
+		len(tenantSpecific.errorMessages) == 0 {
+		return shared
+	}
+
+	shadowed := make(map[string]struct{}, len(tenantSpecific.resolved))
+	for _, sc := range tenantSpecific.resolved {
+		shadowed[sc.Tier] = struct{}{}
+	}
+
+	// scopes tracks the resolution scope of each merged entry so
+	// resolvedMessages can be regenerated in lockstep after sorting.
+	scopes := make(map[string]string, len(tenantSpecific.resolved)+len(shared.resolved))
+	merged := tierResolutionResult{
+		resolved: make([]v1alpha1.ResolvedStorageClass, 0, len(tenantSpecific.resolved)+len(shared.resolved)),
+	}
+	for _, sc := range tenantSpecific.resolved {
+		merged.resolved = append(merged.resolved, sc)
+		scopes[sc.Tier] = "tenant-specific"
+	}
+	for _, sc := range shared.resolved {
+		if _, ok := shadowed[sc.Tier]; ok {
+			continue
+		}
+		merged.resolved = append(merged.resolved, sc)
+		scopes[sc.Tier] = cspManagedTenantValue
+	}
+
+	sort.Slice(merged.resolved, func(i, j int) bool {
+		return merged.resolved[i].Tier < merged.resolved[j].Tier
+	})
+	for _, sc := range merged.resolved {
+		merged.resolvedMessages = append(merged.resolvedMessages,
+			resolvedStorageClassMessage(sc, scopes[sc.Tier]))
+	}
+
+	merged.errorMessages = append(merged.errorMessages, shared.errorMessages...)
+	merged.errorMessages = append(merged.errorMessages, tenantSpecific.errorMessages...)
+	merged.duplicateMessages = append(merged.duplicateMessages, shared.duplicateMessages...)
+	merged.duplicateMessages = append(merged.duplicateMessages, tenantSpecific.duplicateMessages...)
+	merged.ambiguousTiers = append(merged.ambiguousTiers, shared.ambiguousTiers...)
+	merged.ambiguousTiers = append(merged.ambiguousTiers, tenantSpecific.ambiguousTiers...)
+
+	return merged
 }

@@ -37,6 +37,30 @@ provisioner: csi.trident.netapp.io
 # ...driver-specific parameters
 ```
 
+### Per-tenant CSP-managed classes
+
+A CSP-managed tier can also be served by a class dedicated to one tenant:
+label the StorageClass with that tenant's name instead of the shared
+`csp-managed` value. The tenant-specific class is visible only to that
+tenant and shadows the shared `csp-managed` class for the same tier, so one
+tenant can use a dedicated pool while the others keep the shared class.
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ontap-gold-acme
+  labels:
+    osac.openshift.io/tenant: acme
+    osac.openshift.io/storage-tier: gold
+provisioner: csi.trident.netapp.io
+# ...driver-specific parameters
+```
+
+CSP-managed classes, shared or tenant-specific, carry no OSAC managed-by
+label and are never deleted by OSAC tenant teardown; see
+[ownership/csp-managed.md](../ownership/csp-managed.md).
+
 ## Resolution rules
 
 During tenant onboarding and workload provisioning, OSAC lists the

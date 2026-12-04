@@ -5249,6 +5249,141 @@ var _ = Describe("Storage Controller", func() {
 		})
 	})
 
+	Context("CSP-managed storage (tenant-specific classes)", func() {
+		newTenantSpecificCSPReconciler := func(backendTriggers, clusterTriggers *int) *StorageReconciler {
+			backendProvider := &mockProvisioningProvider{
+				name: "backend-mock",
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					*backendTriggers++
+					return &provisioning.ProvisionResult{JobID: "unexpected-be", InitialState: v1alpha1.JobStateRunning}, nil
+				},
+			}
+			clusterProvider := &mockProvisioningProvider{
+				name: "cluster-mock",
+				triggerProvisionFunc: func(context.Context, client.Object) (*provisioning.ProvisionResult, error) {
+					*clusterTriggers++
+					return &provisioning.ProvisionResult{JobID: "unexpected-cs", InitialState: v1alpha1.JobStateRunning}, nil
+				},
+			}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				backendProvider, clusterProvider, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.Client = k8sClient
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					return privatev1.StorageTiersListResponse_builder{
+						Items: []*privatev1.StorageTier{
+							newTestStorageTier("csp-tenant-gold", "backend-csp"),
+						},
+					}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				listFunc: func(context.Context, *privatev1.StorageBackendsListRequest, ...grpc.CallOption) (*privatev1.StorageBackendsListResponse, error) {
+					return privatev1.StorageBackendsListResponse_builder{
+						Total: 1,
+						Items: []*privatev1.StorageBackend{
+							privatev1.StorageBackend_builder{
+								Spec: privatev1.StorageBackendSpec_builder{
+									Provider: cspManagedProvider,
+								}.Build(),
+							}.Build(),
+						},
+					}.Build(), nil
+				},
+				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					if in.GetId() == "backend-csp" {
+						return newTestCSPManagedBackendGetResponse(), nil
+					}
+					return nil, status.Error(codes.NotFound, "not found")
+				},
+			}
+			return r
+		}
+
+		It("resolves tenant-specific csp-managed StorageClasses for a single tenant", func() {
+			nameA := "csp-tenant-specific-a"
+			nameB := "csp-tenant-specific-b"
+			createReadyTenantForStorage(ctx, nameA, testNamespace)
+			createReadyTenantForStorage(ctx, nameB, testNamespace)
+
+			// Only a class labeled with tenant A's name exists for the tier;
+			// no shared (tenant=csp-managed) class does.
+			createLabeledStorageClass(ctx, "csp-tenant-a-gold-sc", nameA, "csp-tenant-gold")
+			waitForStorageClassInCache("csp-tenant-a-gold-sc")
+
+			backendTriggers := 0
+			clusterTriggers := 0
+			r := newTenantSpecificCSPReconciler(&backendTriggers, &clusterTriggers)
+
+			nnA := types.NamespacedName{Name: nameA, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nnA))
+			Expect(err).NotTo(HaveOccurred())
+
+			tenantA := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nnA, tenantA)).To(Succeed())
+			cspCond := tenantA.GetStatusCondition(v1alpha1.TenantConditionStorageReady)
+			Expect(cspCond).NotTo(BeNil())
+			Expect(cspCond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cspCond.Reason).To(Equal(v1alpha1.TenantReasonFound))
+			Expect(cspCond.Message).To(ContainSubstring(`tier "csp-tenant-gold": StorageClass "csp-tenant-a-gold-sc" (tenant-specific)`))
+			Expect(tenantA.Status.StorageClasses).To(Equal([]v1alpha1.ResolvedStorageClass{
+				{Name: "csp-tenant-a-gold-sc", Tier: "csp-tenant-gold"},
+			}))
+
+			By("not leaking tenant A's class to tenant B")
+			nnB := types.NamespacedName{Name: nameB, Namespace: testNamespace}
+			_, err = r.Reconcile(ctx, storageReconcileRequest(nnB))
+			Expect(err).NotTo(HaveOccurred())
+
+			tenantB := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nnB, tenantB)).To(Succeed())
+			cspCondB := tenantB.GetStatusCondition(v1alpha1.TenantConditionStorageReady)
+			Expect(cspCondB).NotTo(BeNil())
+			Expect(cspCondB.Status).To(Equal(metav1.ConditionFalse))
+			Expect(cspCondB.Message).To(ContainSubstring(`no csp-managed StorageClass found for tenant "csp-tenant-specific-b"`))
+			Expect(tenantB.Status.StorageClasses).To(BeNil())
+
+			Expect(backendTriggers).To(BeZero())
+			Expect(clusterTriggers).To(BeZero())
+		})
+
+		It("shadows a shared csp-managed StorageClass with a tenant-specific one", func() {
+			name := "csp-tenant-shadow"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+
+			createLabeledStorageClass(ctx, "csp-shadow-shared-sc", cspManagedTenantValue, "csp-tenant-gold")
+			createLabeledStorageClass(ctx, "csp-shadow-tenant-sc", name, "csp-tenant-gold")
+			waitForStorageClassInCache("csp-shadow-shared-sc")
+			waitForStorageClassInCache("csp-shadow-tenant-sc")
+
+			backendTriggers := 0
+			clusterTriggers := 0
+			r := newTenantSpecificCSPReconciler(&backendTriggers, &clusterTriggers)
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			tenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			Expect(tenant.Status.StorageClasses).To(Equal([]v1alpha1.ResolvedStorageClass{
+				{Name: "csp-shadow-tenant-sc", Tier: "csp-tenant-gold"},
+			}))
+			cspCond := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageReady)
+			Expect(cspCond).NotTo(BeNil())
+			Expect(cspCond.Status).To(Equal(metav1.ConditionTrue))
+			Expect(cspCond.Reason).To(Equal(v1alpha1.TenantReasonFound))
+			Expect(cspCond.Message).To(ContainSubstring(`tier "csp-tenant-gold": StorageClass "csp-shadow-tenant-sc" (tenant-specific)`))
+			Expect(cspCond.Message).NotTo(ContainSubstring("csp-shadow-shared-sc"))
+
+			Expect(backendTriggers).To(BeZero())
+			Expect(clusterTriggers).To(BeZero())
+		})
+	})
+
 	Context("Comingled storage (cspManaged + OSAC-managed tiers)", func() {
 		configureComingledClients := func(r *StorageReconciler, cspTierName, osacTierName string) {
 			r.TiersClient = &mockStorageTiersLister{

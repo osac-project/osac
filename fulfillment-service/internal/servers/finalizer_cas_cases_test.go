@@ -27,6 +27,21 @@ import (
 
 // Parents are seeded directly through DAOs, bypassing the typed servers' create gates.
 
+// These descriptors advertise Delete, but the real servers deliberately do not implement a deletable lifecycle.
+// Each case must prove that boundary before either inventory counts it; implementing Delete requires full CAS cases.
+func descriptorOnlyFinalizerCases() []struct {
+	service string
+	verify  func()
+} {
+	return []struct {
+		service string
+		verify  func()
+	}{
+		{privatev1.BillingAccounts_ServiceDesc.ServiceName, verifyBillingAccountUpdateUnsupported},
+		{privatev1.TenantBillingAssignments_ServiceDesc.ServiceName, verifyAssignmentDeleteUnsupported},
+	}
+}
+
 // finalizerPlatformCases returns the cases for platform-wide private resources.
 func finalizerPlatformCases() []finalizerCase {
 	return []finalizerCase{
@@ -308,6 +323,23 @@ func finalizerTenantCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant, auth.SystemTenant)
 			},
 		),
+		newFinalizerCase(privatev1.Notifications_ServiceDesc,
+			func() *privatev1.Notification {
+				return privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("notif")}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "finalizer CAS",
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.Notification]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
 		newFinalizerCase(privatev1.Secrets_ServiceDesc,
 			func() *privatev1.Secret {
 				return privatev1.Secret_builder{
@@ -417,10 +449,24 @@ func finalizerTenantCases() []finalizerCase {
 					Title:    "Cluster test template",
 				}.Build()).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
+				typeID := templateID + "-worker"
+				_, err = fixtureDAO[*privatev1.BareMetalInstanceType]().Create().SetObject(privatev1.BareMetalInstanceType_builder{
+					Id:       typeID,
+					Metadata: privatev1.Metadata_builder{Name: typeID, Tenant: auth.SharedTenant}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				return privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("cluster")}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+						NodeSets: map[string]*privatev1.ClusterNodeSet{
+							"workers": privatev1.ClusterNodeSet_builder{
+								Size: new(int32(1)),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+									InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID, Name: typeID, Shared: true}.Build(),
+								}.Build(),
+							}.Build(),
+						},
 					}.Build(),
 				}.Build()
 			},

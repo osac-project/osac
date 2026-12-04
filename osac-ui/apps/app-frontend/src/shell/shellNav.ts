@@ -80,6 +80,13 @@ const getAdminNav = (t: TFunction): NavRow[] => [
     children: [
       {
         kind: 'link',
+        id: 'add-on-operators',
+        label: t('Add-on operators'),
+        path: '/admin/infrastructure/add-on-operators',
+        service: ServiceTier.CAAS,
+      },
+      {
+        kind: 'link',
         id: 'instance-types',
         label: t('Instance types'),
         path: '/admin/infrastructure/instance-types',
@@ -193,6 +200,12 @@ const getNetworkNav = (t: TFunction): NavRow => ({
       id: 'virtual-networks',
       label: t('Virtual networks'),
       path: '/networking/virtual-networks',
+    },
+    {
+      kind: 'link',
+      id: 'subnets',
+      label: t('Subnets'),
+      path: '/networking/subnets',
     },
     {
       kind: 'link',

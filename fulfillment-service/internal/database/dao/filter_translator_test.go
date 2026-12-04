@@ -28,6 +28,35 @@ import (
 )
 
 var _ = Describe("Filter translator", func() {
+	Describe("Shared query contract", func() {
+		var translator *FilterTranslator
+
+		BeforeEach(func() {
+			var err error
+			translator, err = NewFilterTranslator().SetLogger(logger).
+				SetDescriptor((*testsv1.Object)(nil).ProtoReflect().Descriptor()).Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		DescribeTable("Rejects statically non-Boolean filters",
+			func(ctx context.Context, filter string) {
+				actual, args, err := translator.Translate(ctx, filter, 0)
+				Expect(err).To(BeAssignableToTypeOf(&ErrValidation{}))
+				Expect(err.Error()).To(ContainSubstring("filter must return a Boolean"))
+				Expect(actual).To(BeEmpty())
+				Expect(args).To(BeEmpty())
+			},
+			Entry("string that PostgreSQL could parse as true", `"true"`),
+			Entry("string field", `this.id`),
+			Entry("arithmetic", `this.my_int32 + 1`),
+			Entry("array length", `this.my_string_list.size()`),
+			Entry("timestamp", `now`),
+			Entry("map entry", `this.metadata.labels['team']`),
+			Entry("message", `this.status`),
+			Entry("null", `null`),
+		)
+	})
+
 	Describe("Construction", func() {
 		It("Fails without a descriptor", func() {
 			_, err := NewFilterTranslator().
@@ -65,7 +94,7 @@ var _ = Describe("Filter translator", func() {
 
 		DescribeTable("Rejects explicit references to reserved metadata keys",
 			func(ctx context.Context, filter string) {
-				_, err := publicTranslator.Translate(ctx, filter)
+				_, _, err := publicTranslator.Translate(ctx, filter, 0)
 				Expect(err).To(MatchError(ContainSubstring("reserved metadata key")))
 			},
 			Entry("reserved label index", `this.metadata.labels['admin.osac.openshift.io/managed'] == 'system'`),
@@ -77,7 +106,7 @@ var _ = Describe("Filter translator", func() {
 
 		It("Keeps private metadata filtering and ordinary public keys available", func(ctx context.Context) {
 			filter := `this.metadata.labels['admin.osac.openshift.io/managed'] == 'system'`
-			translated, err := privateTranslator.Translate(ctx, filter)
+			translated, _, err := privateTranslator.Translate(ctx, filter, 0)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(translated).To(Equal(`labels @> '{"admin.osac.openshift.io/managed":"system"}'`))
 
@@ -87,7 +116,7 @@ var _ = Describe("Filter translator", func() {
 				`osac.openshift.io/tenant`,
 				`osac.openshift.io/owner-reference`,
 			} {
-				translated, err = publicTranslator.Translate(ctx, "this.metadata.labels['"+key+"'] == 'value'")
+				translated, _, err = publicTranslator.Translate(ctx, "this.metadata.labels['"+key+"'] == 'value'", 0)
 				Expect(err).ToNot(HaveOccurred(), "key %q should remain filterable", key)
 				Expect(translated).To(ContainSubstring(`labels @>`))
 			}
@@ -114,14 +143,14 @@ var _ = Describe("Filter translator", func() {
 				SetDescriptor((*testsv1.Status)(nil).ProtoReflect().Descriptor()).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
-			_, err = restricted.Translate(ctx, "this.my_bool")
+			_, _, err = restricted.Translate(ctx, "this.my_bool", 0)
 			Expect(err).To(HaveOccurred())
 		})
 
 		DescribeTable(
 			"Object translation",
 			func(ctx context.Context, filter, expected string) {
-				actual, err := translator.Translate(ctx, filter)
+				actual, _, err := translator.Translate(ctx, filter, 0)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(actual).To(Equal(expected))
 			},
@@ -298,7 +327,12 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"Check presence of nested boolean field",
 				`has(this.spec.spec_bool)`,
-				`data->'spec' ? 'spec_bool'`,
+				`coalesce(data->'spec' ? 'spec_bool', false)`,
+			),
+			Entry(
+				"Check presence of deeply nested field",
+				`has(this.spec.spec_msg.my_string)`,
+				`coalesce(data->'spec'->'spec_msg' ? 'my_string', false)`,
 			),
 			Entry(
 				"String starts with",
@@ -343,6 +377,11 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"Translates 'in' with empty list into false",
 				"this.id in []",
+				"false",
+			),
+			Entry(
+				"Translates list in empty list into false",
+				"[] in []",
 				"false",
 			),
 			Entry(
@@ -403,7 +442,22 @@ var _ = Describe("Filter translator", func() {
 			Entry(
 				"Double-quoted string with backslash from %q",
 				`this.id == "path\\to\\thing"`,
-				`id = 'path\\to\\thing'`,
+				`id = e'path\\to\\thing'`,
+			),
+			Entry(
+				"LIKE backslash and wildcards retain both escape layers",
+				`this.my_string.startsWith("path\\%_tail")`,
+				`data->>'my_string' like e'path\\\\\\%\\_tail%'`,
+			),
+			Entry(
+				"LIKE wildcards stay literal when a quote requires SQL escapes",
+				`this.my_string.contains("it's%_tail")`,
+				`data->>'my_string' like e'%it\'s\\%\\_tail%'`,
+			),
+			Entry(
+				"LIKE non-ASCII characters are escaped",
+				`this.my_string.contains("café")`,
+				`data->>'my_string' like e'%caf\u00e9%'`,
 			),
 			Entry(
 				"Double-quoted string with CEL injection attempt from %q",
@@ -485,7 +539,7 @@ var _ = Describe("Filter translator", func() {
 		DescribeTable(
 			"Enum translation errors",
 			func(ctx context.Context, filter string) {
-				_, err := translator.Translate(ctx, filter)
+				_, _, err := translator.Translate(ctx, filter, 0)
 				Expect(err).To(HaveOccurred())
 			},
 			Entry(
@@ -514,7 +568,7 @@ var _ = Describe("Filter translator", func() {
 		DescribeTable(
 			"'in' operator: unsupported target kind errors",
 			func(ctx context.Context, filter string) {
-				_, err := translator.Translate(ctx, filter)
+				_, _, err := translator.Translate(ctx, filter, 0)
 				Expect(err).To(HaveOccurred())
 			},
 			Entry(
@@ -528,7 +582,7 @@ var _ = Describe("Filter translator", func() {
 		)
 
 		It("Does not leak the JSON operand path in the unsupported-field-kind error", func(ctx context.Context) {
-			_, err := translator.Translate(ctx, `this.spec.spec_bytes == this.spec.spec_bytes`)
+			_, _, err := translator.Translate(ctx, `this.spec.spec_bytes == this.spec.spec_bytes`, 0)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(Equal(
 				"select of JSON field 'spec_bytes' of type 'osac.tests.v1.Spec' of kind 'bytes' isn't supported",
@@ -561,7 +615,7 @@ var _ = Describe("Filter translator", func() {
 				DescribeTable(
 					"Project translation",
 					func(ctx context.Context, filter, expected string) {
-						actual, err := translator.Translate(ctx, filter)
+						actual, _, err := translator.Translate(ctx, filter, 0)
 						Expect(err).ToNot(HaveOccurred())
 						Expect(actual).To(Equal(expected))
 					},

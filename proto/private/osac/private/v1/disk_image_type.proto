@@ -114,8 +114,8 @@ message DiskImage {
 // Defines the desired configuration for a DiskImage.
 //
 // The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
-// and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, and `deprecation`
-// fields may be updated.
+// and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, `deprecation`,
+// and `uefi_secure_boot_compatible` fields may be updated.
 message DiskImageSpec {
   // Type of source reference. Immutable after creation.
   SourceType source_type = 1 [(buf.validate.field).enum.defined_only = true];
@@ -140,6 +140,9 @@ message DiskImageSpec {
 
   // Deprecation details. Only meaningful when lifecycle is DEPRECATED or OBSOLETE.
   DiskImageDeprecation deprecation = 6;
+
+  // Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.
+  optional bool uefi_secure_boot_compatible = 7;
 }
 
 // Contains the system-provided status of a DiskImage.

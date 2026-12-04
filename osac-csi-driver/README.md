@@ -60,7 +60,9 @@ credentials Secret; fulfillment trust is not used. Its `csi-provisioner` and
 `controller.guestKubeconfigSecret`, issued for `osac-csi-hub-controller`, and
 hold their leader-election leases in `controller.guestNamespace`. The deployer
 task that installs both releases creates that kubeconfig Secret.
-`hubController` also requires `controller.tenant` and fails when
+`hubController` also requires `controller.tenant` and `controller.clusterID`
+(the fulfillment Cluster id the controller records as each volume's owner),
+and fails when
 `controller.fulfillment.allowStub` is true. To verify fulfillment and its token
 issuer against a private CA, set `controller.fulfillment.tls.useCABundle: true`
 with `controller.fulfillment.tls.caBundle.configMap` and `key` naming a

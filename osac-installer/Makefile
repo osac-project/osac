@@ -1842,6 +1842,18 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		assert_helm_failure 'namespace.*must be one of' \
 			helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--set namespace=not-osac-csi; \
+		hub_values="--set namespace=osac-csi --set mode=hubController \
+			--set controller.tenant=ci-tenant \
+			--set controller.guestKubeconfigSecret=ci-guest-kubeconfig \
+			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
+			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
+			--set controller.fulfillment.allowStub=false"; \
+		assert_helm_failure 'controller.clusterID is required when mode is hubController' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values; \
+		hub_render="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values \
+			--show-only templates/controller-deployment.yaml \
+			--set controller.clusterID=ci-cluster-id)"; \
+		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
 		echo 'CSI render checks passed.'
 
 .PHONY: fulfillment-trust-render-test

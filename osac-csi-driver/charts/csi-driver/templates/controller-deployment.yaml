@@ -12,6 +12,7 @@
 {{- if $hub -}}
 {{- $_ := required "controller.guestKubeconfigSecret is required when mode is hubController" .Values.controller.guestKubeconfigSecret -}}
 {{- $_ = required "controller.tenant is required when mode is hubController" .Values.controller.tenant -}}
+{{- $_ = required "controller.clusterID is required when mode is hubController" .Values.controller.clusterID -}}
 {{- if not (or $configMapName $endpoint $issuerURL) -}}
 {{- fail "controller.fulfillment.configMap.name, or endpoint and issuerUrl, is required when mode is hubController" -}}
 {{- end -}}

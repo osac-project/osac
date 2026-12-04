@@ -266,6 +266,39 @@ var _ = Describe("Public volumes server", func() {
 				publicv1.VolumeState_VOLUME_STATE_CREATING))
 		})
 
+		It("rejects standalone Volume Create on a CSP-managed block tier without recording a volume", func() {
+			resolver := func(_ context.Context, _ string) (*TierResolution, error) {
+				return &TierResolution{
+					Provider: "csp-managed",
+					Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+				}, nil
+			}
+			server, err := NewVolumesServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetTierResolver(resolver).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			response, err := server.Create(ctx, publicv1.VolumesCreateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Metadata: publicv1.Metadata_builder{Name: "standalone-volume"}.Build(),
+					Spec: publicv1.VolumeSpec_builder{
+						StorageTier: "standard-block",
+						SizeGib:     100,
+						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(And(ContainSubstring(`"standard-block"`), ContainSubstring("choose an OSAC-managed tier")))
+			listed, err := server.List(ctx, &publicv1.VolumesListRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(listed.GetItems()).To(BeEmpty())
+		})
+
 		// TC-C1a: Create carrying a spoofed status stores no fabricated fact.
 		It("Drops a caller-supplied status on create", func() {
 			// The insert is not checked by the metering source contract, so a caller-supplied

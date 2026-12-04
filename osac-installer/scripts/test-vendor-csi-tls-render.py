@@ -87,6 +87,13 @@ def check_vendor() -> None:
 
     legacy_block = render(BACKENDS, "vast.enabled=true", "vast.protocols=null")
     assert legacy_block == block_only
+    try:
+        render(BACKENDS, "vast.enabled=true", "vast.config.plugin=csi")
+    except subprocess.CalledProcessError as error:
+        assert "vast.protocols.nfs.enabled=true" in error.stderr
+        assert "vendorControllers.vast/nfs" in error.stderr
+    else:
+        raise AssertionError("legacy VAST NFS plugin must fail with migration instructions")
     legacy_nfs = render(
         BACKENDS, "vast.enabled=true", "vast.protocols.nfs.enabled=true",
         "vast.protocols.nfs.tls=null", "vast.protocols.nfs.envoy=null",

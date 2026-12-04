@@ -1,7 +1,7 @@
 {{- if .Values.vast.enabled }}
 {{- $config := .Values.vast.config | default dict }}
 {{- if hasKey $config "plugin" }}
-{{- fail "vast.config.plugin is no longer supported: set vast.protocols.block.enabled and/or vast.protocols.nfs.enabled instead" }}
+{{- fail "vast.config.plugin is no longer supported: set vast.protocols.block.enabled=true and/or vast.protocols.nfs.enabled=true. For NFS, configure the operator's TLS vendorControllers.vast/nfs route." }}
 {{- end }}
 {{- $protocols := .Values.vast.protocols | default dict }}
 {{- $supportedProtocols := list "block" "nfs" }}

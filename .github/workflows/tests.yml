@@ -235,6 +235,7 @@ jobs:
           LOG_LEVEL: debug
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          KEYCLOAK_HELM_ARGS: "--set-string keycloak.adminPassword=admin --set-string keycloak.defaultUserPassword=password"
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
@@ -314,6 +315,7 @@ jobs:
         if: inputs.kind == 'it-fulfillment-service'
         env:
           CONTAINER_TOOL: docker
+          KEYCLOAK_HELM_ARGS: "--set-string keycloak.adminPassword=admin --set-string keycloak.defaultUserPassword=password"
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-fulfillment-service'
@@ -756,10 +758,13 @@ jobs:
         if: inputs.kind == 'it-osac-installer'
         working-directory: osac-installer
         run: |
-          helm template osac-deps charts/osac-deps/ --values values/dev/infra.yaml
-          helm template osac-infra charts/osac-infra/ --values values/dev/infra.yaml \
-            --set trustManager.upstream.enabled=true
-          helm template osac charts/osac/ --values values/dev/kind-instance.yaml \
+          # Keep rendered Secrets and value-bearing Helm errors out of CI logs.
+          source scripts/lib.sh
+          render_chart_offline osac-deps charts/osac-deps/ --values values/dev/infra.yaml
+          render_chart_offline osac-infra charts/osac-infra/ --values values/dev/infra.yaml \
+            --set trustManager.upstream.enabled=true \
+            --set keycloak.devFixtures.enabled=true
+          render_chart_offline osac charts/osac/ --values values/dev/kind-instance.yaml \
             --set-string global.osacDeploymentId=ci/osac
 
       # Same real command (and cluster: `make install-infra` creates its own

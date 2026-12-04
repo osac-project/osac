@@ -1418,7 +1418,8 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		node_render="$$(mktemp)"; \
 		infra_render="$$(mktemp)"; \
 		error_render="$$(mktemp)"; \
-		trap 'rm -f "$$caas_render" "$$vmaas_render" "$$default_operator_render" "$$full_render" "$$custom_render" "$$node_render" "$$infra_render" "$$error_render"' EXIT; \
+		controller_render="$$(mktemp)"; \
+		trap 'rm -f "$$caas_render" "$$vmaas_render" "$$default_operator_render" "$$full_render" "$$custom_render" "$$node_render" "$$infra_render" "$$error_render" "$$controller_render"' EXIT; \
 		assert_helm_failure() { \
 			expected="$$1"; shift; \
 			if "$$@" >/dev/null 2>"$$error_render"; then \
@@ -1479,6 +1480,9 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		rg -Fq -- '--fulfillment-client-id=$$(FULFILLMENT_CLIENT_ID)' "$$node_render"; \
 		rg -q 'name: osac-csi-fulfillment-config' "$$node_render"; \
 		rg -q 'secretName: osac-csi-driver-credentials' "$$node_render"; \
+		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
+			--show-only templates/controller-deployment.yaml > "$$controller_render"; \
+		python3 -c 'import sys,yaml; docs=[d for d in yaml.safe_load_all(open(sys.argv[1])) if d]; dep=next(d for d in docs if d.get("kind")=="Deployment"); container=next(c for c in dep["spec"]["template"]["spec"]["containers"] if c.get("name")=="osac-csi-driver"); assert container.get("securityContext",{}).get("runAsNonRoot") is True, "CSI controller must enforce its image non-root user"' "$$controller_render"; \
 		helm template osac-infra $(INFRA_CHART) \
 			--values values/caas-ci/infra.yaml > "$$infra_render"; \
 		! rg -q 'osac-infra-create-csi-creds|osac-csi-driver-credentials' "$$infra_render"; \

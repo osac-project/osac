@@ -561,27 +561,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		result = ctrl.Result{RequeueAfter: provision.RequeueAfter}
 	}
 
-	if kv != nil {
-		r.handleKubeVirtVM(ctx, instance, kv)
-		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, kv, instance.Status.Phase))
-	} else {
-		// No KubeVirt VM exists yet: infrastructure is being provisioned.
-		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
-		if !provision.Failed() {
-			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
-		}
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
-	}
-	if provision.Failed() {
-		// A failed provision job is final until the spec changes: a new spec runs the job again
-		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
-		// Create step 5).
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
-			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
-		if kv == nil {
-			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
-		}
-	}
+	r.reconcileVMStatus(ctx, instance, kv, provision)
 
 	requeue, err := r.reconcileNetworkStatus(ctx, instance, na, kv)
 	if err != nil {
@@ -611,6 +591,34 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	}
 	updateComputeInstanceProvisioningStatus(instance, provision)
 	return result, nil
+}
+
+// reconcileVMStatus records the ComputeInstance phase and the Provisioned and
+// RestartRequired conditions from the KubeVirt VM, when it exists, and from
+// the outcome of this pass's provisioning job.
+func (r *ComputeInstanceReconciler) reconcileVMStatus(ctx context.Context, instance *v1alpha1.ComputeInstance,
+	kv *kubevirtv1.VirtualMachine, provision networktask.Outcome) {
+	if kv != nil {
+		r.handleKubeVirtVM(ctx, instance, kv)
+		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, kv, instance.Status.Phase))
+	} else {
+		// No KubeVirt VM exists yet: infrastructure is being provisioned.
+		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
+		if !provision.Failed() {
+			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
+		}
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
+	}
+	if provision.Failed() {
+		// A failed provision job is final until the spec changes: a new spec runs the job again
+		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
+		// Create step 5).
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
+		if kv == nil {
+			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
+		}
+	}
 }
 
 func formatTenantNotReadyMessage(tenant *v1alpha1.Tenant) string {

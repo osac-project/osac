@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -511,7 +512,8 @@ def _verified_kubernetes_environment(client: K8sClient) -> dict[str, str]:
     )
     active = next(context for context in config["contexts"] if context["name"] == config["current-context"])
     cluster = next(item for item in config["clusters"] if item["name"] == active["context"]["cluster"])
-    if cluster["cluster"].get("insecure-skip-tls-verify"):
+    settings = cluster["cluster"]
+    if urlparse(settings.get("server", "")).scheme.lower() != "https" or settings.get("insecure-skip-tls-verify"):
         pytest.skip("This test requires a Kubernetes API connection with TLS certificate verification")
     return environment
 

@@ -20,6 +20,7 @@ from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _definite_create_rejection,
+    _rpc_status,
     _verified_kubernetes_environment,
 )
 
@@ -52,7 +53,11 @@ def external_ssh_service(k8s: K8sClient, cr: dict[str, object]) -> Iterator[str]
     ).stdout.splitlines()
     if "ipaddresspools.metallb.io" not in discovery:
         pytest.skip("External SSH requires an existing MetalLB address pool")
-    pools = k8s.list_json_all_namespaces(resource="ipaddresspools.metallb.io").get("items", [])
+    pools = [
+        pool
+        for pool in k8s.list_json_all_namespaces(resource="ipaddresspools.metallb.io").get("items", [])
+        if pool.get("spec", {}).get("autoAssign", True) is not False
+    ]
     if not pools:
         pytest.skip("External SSH requires an existing MetalLB address pool")
     reference = cr["status"]["virtualMachineReference"]
@@ -306,9 +311,19 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
             and item.get("metadata", {}).get("labels", {}).get("e2e-owner") == owner
         ]
 
-    def definite_rejection(exc: subprocess.CalledProcessError) -> bool:
+    def definite_rejection(exc: subprocess.CalledProcessError, *, attachment: bool = False) -> bool:
         detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-        return _definite_create_rejection(detail)
+        return _definite_create_rejection(detail) or (
+            attachment and exc.returncode == 73 and _rpc_status(detail) == "failedprecondition"
+        )
+
+    def capacity_rejection(exc: subprocess.CalledProcessError) -> bool:
+        detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
+        return (
+            exc.returncode == 73
+            and _rpc_status(detail) == "failedprecondition"
+            and "has no available capacity" in detail
+        )
 
     def absent(kind: str, resource_id: str) -> bool:
         try:
@@ -320,21 +335,34 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
         return False
 
     try:
-        uncertain_ip = True
-        try:
-            response = grpc.call(
-                service=f"{PUBLIC_API}.ExternalIPs/Create",
-                data={
-                    "object": {
-                        "metadata": {"name": ip_name, "project": project, "labels": {"e2e-owner": owner}},
-                        "spec": {"pool": {"id": available[0]}},
-                    }
-                },
-            )
-        except subprocess.CalledProcessError as exc:
-            if definite_rejection(exc):
-                uncertain_ip = False
-            raise
+        for index, pool_id in enumerate(available):
+            uncertain_ip = True
+            try:
+                response = grpc.call(
+                    service=f"{PUBLIC_API}.ExternalIPs/Create",
+                    data={
+                        "object": {
+                            "metadata": {"name": ip_name, "project": project, "labels": {"e2e-owner": owner}},
+                            "spec": {"pool": {"id": pool_id}},
+                        }
+                    },
+                )
+            except subprocess.CalledProcessError as exc:
+                if capacity_rejection(exc):
+                    matches = owned("ExternalIPs", ip_name)
+                    if len(matches) > 1:
+                        raise RuntimeError("ExternalIP ownership is ambiguous") from exc
+                    if matches:
+                        ip_id = matches[0]
+                        uncertain_ip = False
+                        raise
+                    uncertain_ip = False
+                    if index + 1 < len(available):
+                        continue
+                elif definite_rejection(exc):
+                    uncertain_ip = False
+                raise
+            break
         ip_id = response["object"]["id"]
         uncertain_ip = False
 
@@ -365,7 +393,7 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
                 },
             )
         except subprocess.CalledProcessError as exc:
-            if definite_rejection(exc):
+            if definite_rejection(exc, attachment=True):
                 uncertain_attachment = False
             raise
         attachment_id = response["object"]["id"]
@@ -403,8 +431,10 @@ def external_ssh_ip(grpc: GRPCClient, private_grpc: GRPCClient, k8s: K8sClient, 
                 try:
                     grpc.delete_external_ip_attachment(attachment_id=attachment_id)
                 except subprocess.CalledProcessError as exc:
-                    if exc.returncode != _GRPCURL_NOT_FOUND_EXIT_CODE:
+                    if exc.returncode not in {_GRPCURL_NOT_FOUND_EXIT_CODE, 1, 68, 78}:
                         raise
+                except subprocess.TimeoutExpired:
+                    pass
                 poll_until(
                     fn=lambda: absent("ExternalIPAttachments", attachment_id),
                     until=bool,

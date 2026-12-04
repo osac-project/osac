@@ -486,7 +486,7 @@ def test_initialize_or_activation_wins_after_cleanup_selects_prerequisite(tmp_pa
     assert_cleanup_update(update, MARKER, API_OWNERS, generation, f"active:{generation}")
 
 
-def test_stale_cleanup_cannot_touch_replacement(tmp_path, server):
+def test_stale_cleanup_and_publication_cannot_touch_replacement(tmp_path, server):
     state = server.state
     state.seed(MARKER, "TXT", '"active:1"')
     seed_api_records(state)
@@ -498,6 +498,40 @@ def test_stale_cleanup_cannot_touch_replacement(tmp_path, server):
     invoke(tmp_path, server, "revoke_and_remove", success=False)
     assert len(state.updates) == start
     assert state.records == replacement
+
+    applied_before = len(state.applied_updates)
+    output = invoke(tmp_path, server, "publish", success=False, dns_address=ADDRESS)
+    assert "DNS prerequisite failed" in output
+    replay, = state.updates[start:]
+    assert replay.had_tsig
+    assert shape(replay.prerequisite[0]) == (MARKER, dns.rdatatype.TXT, None, 0, {'"active:1"'})
+    assert len(state.applied_updates) == applied_before
+    assert state.records == replacement
+
+
+def test_in_flight_cleanup_retry_cannot_touch_replacement(tmp_path, server):
+    state = server.state
+    state.seed(MARKER, "TXT", '"revoked:1"')
+    replacement_address = "192.0.2.22"
+
+    def publish_replacement(_):
+        state.before_update = None
+        state.seed(MARKER, "TXT", '"active:2"')
+        for owner in API_OWNERS:
+            state.seed(owner, "A", replacement_address)
+
+    # The retry reads revoked:1, but generation 2 wins before the primary
+    # evaluates the retry's signed prerequisite.
+    state.before_update = publish_replacement
+    output = invoke(tmp_path, server, "revoke_and_remove", success=False)
+    assert "DNS prerequisite failed" in output
+    update, = state.updates
+    assert_cleanup_update(update, MARKER, API_OWNERS, 1, "revoked:1")
+    assert not state.applied_updates
+    assert state.records == {
+        (dns.name.from_text(MARKER), dns.rdatatype.TXT): (1800, {'"active:2"'}),
+        **{(dns.name.from_text(owner), dns.rdatatype.A): (1800, {replacement_address}) for owner in API_OWNERS},
+    }
 
 
 @pytest.mark.parametrize("marker", [(), ('"revoked:1"',), ('"active:2"', '"other"'), ('"active:2" "extra"',)])

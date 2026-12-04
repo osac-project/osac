@@ -19,7 +19,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"maps"
 	"testing"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
@@ -296,9 +295,7 @@ func TestVastVendorProvisionerNFSUsesResolvedPreparation(t *testing.T) {
 		"endpoint": "https://vast-manager.example.com",
 		"tenant":   "acme-on-vast",
 	}
-	if !maps.Equal(csiClient.createReq.Secrets, wantSecrets) {
-		t.Fatalf("CSI secrets = %#v, want the resolved tenant credentials", csiClient.createReq.Secrets)
-	}
+	assertCSISecretsMatch(t, csiClient.createReq.Secrets, wantSecrets)
 }
 
 func vastNFSPreparedVendorResponse() *csi.CreateVolumeResponse {
@@ -344,8 +341,25 @@ func TestVastVendorProvisionerNFSDeleteUsesResolvedPreparation(t *testing.T) {
 		"endpoint": "https://vast-manager.example.com",
 		"tenant":   "acme-on-vast",
 	}
-	if !maps.Equal(csiClient.deleteReq.Secrets, wantSecrets) {
-		t.Fatalf("CSI secrets = %#v, want the freshly resolved tenant credentials", csiClient.deleteReq.Secrets)
+	assertCSISecretsMatch(t, csiClient.deleteReq.Secrets, wantSecrets)
+}
+
+func assertCSISecretsMatch(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	for key, wantValue := range want {
+		gotValue, exists := got[key]
+		if !exists {
+			t.Errorf("CSI secret key %q is missing", key)
+			continue
+		}
+		if gotValue != wantValue {
+			t.Errorf("CSI secret %q does not match the expected value", key)
+		}
+	}
+	for key := range got {
+		if _, exists := want[key]; !exists {
+			t.Errorf("unexpected CSI secret key %q", key)
+		}
 	}
 }
 

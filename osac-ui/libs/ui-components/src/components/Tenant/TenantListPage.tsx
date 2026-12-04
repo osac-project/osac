@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -31,15 +31,22 @@ import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import TenantCard from './TenantCard';
+import TenantSetupFilter from './TenantSetupFilter';
 import TenantStateFilter from './TenantStateFilter';
 import TenantTable from './TenantTable';
+import { useTenantBilling } from './useTenantBilling';
 import {
-  STATE_FILTER_PARAM,
-  TENANT_STATE_FILTER_TO_ENUM,
-  type TenantStateFilterValue,
+  SETUP_FILTER_PARAM,
+  STATUS_FILTER_PARAM,
+  type TenantSetupFilterValue,
+  type TenantStatusFilterValue,
   buildTenantListFilter,
-  isTenantStateFilterValue,
+  getTenantSetupLabels,
+  getTenantStatusLabels,
+  isTenantSetupFilterValue,
+  isTenantStatusFilterValue,
 } from './utils';
+import BillingProviderUnavailableAlert from '../Billing/BillingProviderUnavailableAlert';
 
 const TENANTS_VIEW_KEY = 'tenants';
 
@@ -47,22 +54,31 @@ const TenantListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<TenantStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isTenantStateFilterValue,
+  const [statusFilters, toggleStatusFilter] = useArrayPageFilter<TenantStatusFilterValue>(
+    STATUS_FILTER_PARAM,
+    isTenantStatusFilterValue,
+  );
+  const [setupFilters, toggleSetupFilter] = useArrayPageFilter<TenantSetupFilterValue>(
+    SETUP_FILTER_PARAM,
+    isTenantSetupFilterValue,
   );
   const [viewType] = useViewType(TENANTS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
+  const billing = useTenantBilling();
+  const statusLabels = getTenantStatusLabels(t);
+  const setupLabels = getTenantSetupLabels(t);
+  const activeFilterLabels = [
+    ...statusFilters.map((value) => statusLabels[value]),
+    ...setupFilters.map((value) => setupLabels[value]),
+    ...(search.trim() ? [`${t('Search tenants')}: ${search.trim()}`] : []),
+  ];
 
-  const stateEnumValues = useMemo(
-    () => stateFilters.map((value) => TENANT_STATE_FILTER_TO_ENUM[value]),
-    [stateFilters],
-  );
-
-  const filter = useMemo(
-    () => buildTenantListFilter(stateEnumValues, search.trim()),
-    [stateEnumValues, search],
-  );
+  const filter = buildTenantListFilter({
+    statusFilters,
+    setupFilters,
+    nameSearch: search.trim(),
+    billing,
+  });
 
   const {
     data,
@@ -74,7 +90,7 @@ const TenantListPage = () => {
   const items = data?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
 
-  const isFiltered = Boolean(search || stateEnumValues.length);
+  const isFiltered = Boolean(search || statusFilters.length || setupFilters.length);
 
   const showEmptyState = !isLoading && !error && items.length === 0;
 
@@ -85,7 +101,8 @@ const TenantListPage = () => {
         (prev) => {
           const next = new URLSearchParams(prev);
           next.delete(SEARCH_PARAM);
-          next.delete(STATE_FILTER_PARAM);
+          next.delete(STATUS_FILTER_PARAM);
+          next.delete(SETUP_FILTER_PARAM);
           return next;
         },
         { replace: true },
@@ -100,10 +117,15 @@ const TenantListPage = () => {
   ) : (
     <EmptyState titleText={t('No tenants match your filters')} headingLevel="h2">
       <EmptyStateBody>
-        {t('Try a different state or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
+        <Stack hasGutter>
+          <StackItem>{t('Try a different status, setup state, or search term.')}</StackItem>
+          {activeFilterLabels.length > 0 && <StackItem>{activeFilterLabels.join(', ')}</StackItem>}
+          <StackItem>
+            <Button variant="link" isInline onClick={clearAllFilters}>
+              {t('Clear all filters')}
+            </Button>
+          </StackItem>
+        </Stack>
       </EmptyStateBody>
     </EmptyState>
   );
@@ -128,7 +150,13 @@ const TenantListPage = () => {
             <Toolbar>
               <ToolbarContent>
                 <ToolbarGroup>
-                  <TenantStateFilter stateFilters={stateFilters} onToggle={toggleStateFilter} />
+                  <TenantStateFilter statusFilters={statusFilters} onToggle={toggleStatusFilter} />
+                  <TenantSetupFilter
+                    setupFilters={setupFilters}
+                    onToggle={toggleSetupFilter}
+                    showBillingOption={billing.configured}
+                    isBillingOptionDisabled={billing.providerStatusIsLoading || billing.isLoading}
+                  />
                   <ToolbarItem>
                     <DebounceSearchInput
                       placeholder={t('Search tenants')}
@@ -148,6 +176,11 @@ const TenantListPage = () => {
             </Toolbar>
           </ListPageToolbar>
         </StackItem>
+        {billing.isProviderUnavailable && (
+          <StackItem>
+            <BillingProviderUnavailableAlert />
+          </StackItem>
+        )}
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>
             {showEmptyState ? (
@@ -156,12 +189,12 @@ const TenantListPage = () => {
               <Gallery hasGutter minWidths={{ default: '300px' }} maxWidths={{ default: '1fr' }}>
                 {items.map((tenant) => (
                   <GalleryItem key={tenant.id}>
-                    <TenantCard tenant={tenant} />
+                    <TenantCard tenant={tenant} billing={billing} />
                   </GalleryItem>
                 ))}
               </Gallery>
             ) : (
-              <TenantTable tenants={items} />
+              <TenantTable tenants={items} billing={billing} />
             )}
           </ListPageBody>
         </StackItem>

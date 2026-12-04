@@ -1,0 +1,378 @@
+import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  BillingAccountSchema,
+  BillingAccountState,
+  BillingAccounts,
+  BillingProviderState,
+  BillingProviderStatusSchema,
+  TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentSchema,
+  TenantBillingAssignments,
+  TenantSchema,
+  TenantState,
+} from '@osac/types/private';
+import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
+import {
+  type MockTransportOverrides,
+  createMockConnectTransport,
+} from '@osac/ui-components/test-utils/createMockConnectTransport';
+
+import TenantListPage from './TenantListPage';
+import { renderWithProviders } from '../../test-utils/TestProviders';
+
+const EXTERNAL_ID = 'ext-id-list-7f3a9c21';
+const LEGACY_ID = 'LEGACY-ID-123';
+const UNLINKED_ID = 'UNLINKED-ID-789';
+const CONNECTED_LABEL = 'Linked M360 billing account: Production account';
+
+vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+  window.setTimeout(() => callback(0), 0),
+);
+
+const accounts = [
+  create(BillingAccountSchema, {
+    id: 'acct-prod',
+    status: {
+      displayName: 'Production account',
+      baseCurrency: 'USD',
+      state: BillingAccountState.ACTIVE,
+      externalBillingAccountId: EXTERNAL_ID,
+    },
+  }),
+  create(BillingAccountSchema, {
+    id: 'acct-legacy',
+    status: {
+      displayName: 'Legacy account',
+      baseCurrency: 'EUR',
+      state: BillingAccountState.INACTIVE,
+    },
+  }),
+];
+
+const assignment = (
+  id: string,
+  tenant: string,
+  accountId: string,
+  connectionState: TenantBillingAssignmentConnectionState,
+) =>
+  create(TenantBillingAssignmentSchema, {
+    id,
+    metadata: { name: `billing-${tenant}`, tenant },
+    spec: { billingAccount: { id: accountId } },
+    status: { connectionState },
+  });
+
+const tenantFixtures = [
+  create(TenantSchema, {
+    id: 'tenant-connected',
+    metadata: { name: 'connected-tenant' },
+    spec: { domains: ['connected.example.com'], externalBillingId: LEGACY_ID },
+  }),
+  create(TenantSchema, {
+    id: 'tenant-pending',
+    metadata: { name: 'pending-tenant' },
+    spec: { domains: ['pending.example.com'] },
+  }),
+  create(TenantSchema, {
+    id: 'tenant-none',
+    metadata: { name: 'unlinked-tenant' },
+    spec: { domains: ['unlinked.example.com'], externalBillingId: UNLINKED_ID },
+  }),
+  create(TenantSchema, {
+    id: 'tenant-failed',
+    metadata: { name: 'failed-tenant' },
+    spec: { domains: ['failed.example.com'] },
+  }),
+  create(TenantSchema, {
+    id: 'tenant-inactive',
+    metadata: { name: 'inactive-tenant' },
+    spec: { domains: ['inactive.example.com'] },
+  }),
+];
+
+const assignmentFixtures = [
+  assignment(
+    'a-connected',
+    'tenant-connected',
+    'acct-prod',
+    TenantBillingAssignmentConnectionState.CONNECTED,
+  ),
+  assignment(
+    'a-pending',
+    'tenant-pending',
+    'acct-prod',
+    TenantBillingAssignmentConnectionState.PENDING,
+  ),
+  assignment(
+    'a-failed',
+    'tenant-failed',
+    'acct-prod',
+    TenantBillingAssignmentConnectionState.FAILED,
+  ),
+  assignment(
+    'a-inactive',
+    'tenant-inactive',
+    'acct-legacy',
+    TenantBillingAssignmentConnectionState.CONNECTED,
+  ),
+];
+
+const providerStatus = (state: BillingProviderState) =>
+  create(BillingProviderStatusSchema, { state, providerKey: 'm360' });
+
+const renderTenantList = (
+  status: BillingProviderState = BillingProviderState.AVAILABLE,
+  accountsOverride?: MockTransportOverrides['onBillingAccountsList'],
+) => {
+  const calls = { accounts: 0, assignments: 0 };
+  const tenantListFilters: Array<string | undefined> = [];
+  const transport = createMockConnectTransport(
+    { tenants: tenantFixtures },
+    {
+      onTenantList: (req) => {
+        tenantListFilters.push(req.filter);
+        return { items: tenantFixtures };
+      },
+      onBillingProviderStatusGet: () => ({ object: providerStatus(status) }),
+      onBillingAccountsList: (req) => {
+        calls.accounts += 1;
+        return accountsOverride?.(req) ?? { items: accounts };
+      },
+      onTenantBillingAssignmentsList: () => {
+        calls.assignments += 1;
+        return { items: assignmentFixtures };
+      },
+    },
+  );
+  const rpcSpy = vi.spyOn(transport, 'unary');
+  const rendered = renderWithProviders(<TenantListPage />, { transport });
+  return { calls, rpcSpy, tenantListFilters, user: rendered.user };
+};
+
+const billingRpcMethods = (
+  rpcSpy: ReturnType<typeof renderTenantList>['rpcSpy'],
+  services: Array<{ typeName: string }>,
+) =>
+  rpcSpy.mock.calls
+    .map(([method]) => `${method.parent.typeName}.${method.name.toLowerCase()}`)
+    .filter((method) => services.some((service) => method.startsWith(`${service.typeName}.`)));
+
+const rowFor = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+
+const billingCellFor = (name: string) =>
+  rowFor(name).querySelector<HTMLElement>('td[data-label="Billing account"]');
+
+const SETUP_HREF = (tenantId: string) => `/admin/tenants/${tenantId}/edit?step=billing`;
+
+describe('TenantListPage with billing off', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(getViewTypePrefKey('tenants'), 'list');
+  });
+
+  it('keeps the free-text external billing ID and sends no billing account or assignment requests', async () => {
+    const { calls, rpcSpy } = renderTenantList(BillingProviderState.NOT_CONFIGURED);
+
+    expect(await screen.findByText(LEGACY_ID)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'External billing ID' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Billing account' })).not.toBeInTheDocument();
+    expect(document.querySelector('.pf-m-warning')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Edit external billing ID for unlinked-tenant' }),
+    ).toBeInTheDocument();
+    expect(calls).toEqual({ accounts: 0, assignments: 0 });
+    expect(billingRpcMethods(rpcSpy, [BillingAccounts, TenantBillingAssignments])).toEqual([]);
+  });
+
+  it('sends the pending activation filter in the Tenants.List request', async () => {
+    const { tenantListFilters, user } = renderTenantList(BillingProviderState.NOT_CONFIGURED);
+
+    expect(await screen.findByText('connected-tenant')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All statuses' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Pending activation' }));
+
+    await waitFor(() => {
+      expect(tenantListFilters.at(-1)).toBe(
+        `(this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+      );
+    });
+  });
+
+  it('keeps the free-text view and sends no billing list requests when provider status is denied', async () => {
+    const accountCalls = { count: 0 };
+    const transport = createMockConnectTransport(
+      { tenants: tenantFixtures },
+      {
+        onBillingProviderStatusGet: () => {
+          throw new ConnectError('denied', Code.PermissionDenied);
+        },
+        onBillingAccountsList: () => {
+          accountCalls.count += 1;
+          return { items: accounts };
+        },
+      },
+    );
+    renderWithProviders(<TenantListPage />, { transport });
+
+    expect(await screen.findByText(LEGACY_ID)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'External billing ID' })).toBeInTheDocument();
+    expect(accountCalls.count).toBe(0);
+  });
+});
+
+describe('TenantListPage with billing configured', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(getViewTypePrefKey('tenants'), 'list');
+  });
+
+  it('shows each tenant billing state as text with one assignment and one account request', async () => {
+    const { calls, rpcSpy } = renderTenantList();
+
+    expect(await screen.findByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(within(rowFor('connected-tenant')).getByText(CONNECTED_LABEL)).toBeInTheDocument();
+    expect(billingCellFor('pending-tenant')).toHaveTextContent('Billing pending');
+    expect(
+      within(rowFor('unlinked-tenant')).getByText('Billing not linked yet'),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor('failed-tenant')).getByText('Billing account not linked'),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor('inactive-tenant')).getByText('Billing account inactive'),
+    ).toBeInTheDocument();
+
+    expect(screen.getByRole('columnheader', { name: 'Billing account' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('columnheader', { name: 'External billing ID' }),
+    ).not.toBeInTheDocument();
+    expect(calls).toEqual({ accounts: 1, assignments: 1 });
+    expect(
+      billingRpcMethods(rpcSpy, [BillingAccounts, TenantBillingAssignments]).filter(
+        (method) => method.endsWith('.get') || method.endsWith('.delete'),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['pending-tenant', 'Billing pending'],
+    ['unlinked-tenant', 'Billing not linked yet'],
+    ['failed-tenant', 'Billing account not linked'],
+    ['inactive-tenant', 'Billing account inactive'],
+  ])('adds a decorative warning icon before the %s billing state', async (tenantName, label) => {
+    renderTenantList();
+
+    await screen.findByText(CONNECTED_LABEL);
+    const cell = billingCellFor(tenantName);
+    expect(cell).toHaveTextContent(label);
+    expect(cell?.querySelector('.pf-m-warning svg')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('shows no warning icon for a connected tenant', async () => {
+    renderTenantList();
+
+    await screen.findByText(CONNECTED_LABEL);
+    expect(billingCellFor('connected-tenant')?.querySelector('svg')).toBeNull();
+  });
+
+  it('shows no warning icon while the billing accounts are still loading', async () => {
+    renderTenantList(BillingProviderState.AVAILABLE, () => new Promise<never>(() => undefined));
+
+    await waitFor(() => {
+      expect(billingCellFor('pending-tenant')).toHaveTextContent('Checking billing status…');
+    });
+    expect(billingCellFor('pending-tenant')?.querySelector('svg')).toBeNull();
+  });
+
+  it('links the pending and inactive billing signals to the billing step of the tenant', async () => {
+    renderTenantList();
+
+    await screen.findByText(CONNECTED_LABEL);
+    expect(
+      within(rowFor('pending-tenant')).getByRole('link', { name: 'Billing pending' }),
+    ).toHaveAttribute('href', SETUP_HREF('tenant-pending'));
+    expect(
+      within(rowFor('inactive-tenant')).getByRole('link', { name: 'Billing pending' }),
+    ).toHaveAttribute('href', SETUP_HREF('tenant-inactive'));
+    expect(
+      within(rowFor('unlinked-tenant')).queryByRole('link', { name: 'Billing pending' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(rowFor('failed-tenant')).queryByRole('link', { name: 'Billing pending' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(rowFor('connected-tenant')).queryByRole('link', { name: 'Billing pending' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('never shows the external billing account ID or the stored free-text ID', async () => {
+    renderTenantList();
+
+    await screen.findByText(CONNECTED_LABEL);
+
+    expect(document.body.textContent).not.toContain(EXTERNAL_ID);
+    expect(document.body.textContent).not.toContain('acct-prod');
+    expect(document.body.textContent).not.toContain(LEGACY_ID);
+    expect(
+      within(rowFor('connected-tenant')).queryByRole('button', { name: /billing ID for/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the not-linked state and the free-text ID for a tenant without an assignment', async () => {
+    renderTenantList();
+
+    expect(await screen.findByText(UNLINKED_ID)).toBeInTheDocument();
+    expect(
+      within(rowFor('unlinked-tenant')).getByText('Billing not linked yet'),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor('unlinked-tenant')).getByRole('button', {
+        name: 'Edit external billing ID for unlinked-tenant',
+      }),
+    ).toBeInTheDocument();
+    expect(within(rowFor('pending-tenant')).queryByText(UNLINKED_ID)).not.toBeInTheDocument();
+  });
+
+  it('shows the same billing states in the card view', async () => {
+    localStorage.setItem(getViewTypePrefKey('tenants'), 'cards');
+    renderTenantList();
+
+    expect(await screen.findByText('Billing not linked yet')).toBeInTheDocument();
+    expect(screen.getByText(UNLINKED_ID)).toBeInTheDocument();
+    const setupHrefs = screen
+      .getAllByRole('link', { name: 'Billing pending' })
+      .map((link) => link.getAttribute('href'));
+    expect(setupHrefs).toEqual([SETUP_HREF('tenant-pending'), SETUP_HREF('tenant-inactive')]);
+    expect(document.body.textContent).not.toContain(EXTERNAL_ID);
+  });
+
+  it('shows a safe note with the states when the provider is unavailable', async () => {
+    renderTenantList(BillingProviderState.UNAVAILABLE);
+
+    expect(await screen.findByText('Billing provider unavailable')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'The billing provider did not answer the last check. Account status may be out of date.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(billingCellFor('pending-tenant')).toHaveTextContent('Billing pending');
+    });
+  });
+
+  it('explains permission denied for billing data without showing any account data', async () => {
+    renderTenantList(BillingProviderState.AVAILABLE, () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    });
+
+    expect(
+      await screen.findAllByText('You do not have permission to view billing accounts.'),
+    ).not.toHaveLength(0);
+    expect(screen.queryByText(/Linked M360/)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(EXTERNAL_ID);
+  });
+});

@@ -3,35 +3,173 @@ import type { TFunction } from 'i18next';
 import { type Tenant, TenantState } from '@osac/types/private';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
-export const STATE_FILTER_VALUES = ['synced', 'pending', 'failed'] as const;
+import { type TenantActivationBilling, deriveTenantActivationStatus } from './tenantActivation';
+import { getTenantSetupStatus, getTenantSetupSteps } from './tenantSetupSteps';
+import type { TenantBilling } from './useTenantBilling';
 
-export type TenantStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
+export const TENANT_STATUS_FILTER_VALUES = ['active', 'pending'] as const;
+export type TenantStatusFilterValue = (typeof TENANT_STATUS_FILTER_VALUES)[number];
 
-export const STATE_FILTER_PARAM = 'state';
+export const TENANT_SETUP_FILTER_VALUES = [
+  'ready',
+  'needs-billing',
+  'needs-identity-provider',
+] as const;
+export type TenantSetupFilterValue = (typeof TENANT_SETUP_FILTER_VALUES)[number];
 
-export const isTenantStateFilterValue = (value: string): value is TenantStateFilterValue =>
-  STATE_FILTER_VALUES.includes(value as TenantStateFilterValue);
+// Keep the existing lifecycle query parameter for bookmarked tenant lists.
+export const STATUS_FILTER_PARAM = 'state';
+export const SETUP_FILTER_PARAM = 'setup';
 
-export const TENANT_STATE_FILTER_TO_ENUM: Record<TenantStateFilterValue, TenantState> = {
-  synced: TenantState.SYNCED,
-  pending: TenantState.PENDING,
-  failed: TenantState.FAILED,
-};
+export const isTenantStatusFilterValue = (value: string): value is TenantStatusFilterValue =>
+  TENANT_STATUS_FILTER_VALUES.includes(value as TenantStatusFilterValue);
 
-export const getTenantStateLabels = (t: TFunction): Record<TenantState, string> => ({
-  [TenantState.UNSPECIFIED]: t('Unspecified'),
-  [TenantState.PENDING]: t('Pending'),
-  [TenantState.SYNCED]: t('Synced'),
-  [TenantState.FAILED]: t('Failed'),
+export const isTenantSetupFilterValue = (value: string): value is TenantSetupFilterValue =>
+  TENANT_SETUP_FILTER_VALUES.includes(value as TenantSetupFilterValue);
+
+export const getTenantStatusLabels = (t: TFunction): Record<TenantStatusFilterValue, string> => ({
+  active: t('Active'),
+  pending: t('Pending activation'),
 });
 
-export const buildTenantListFilter = (
-  stateFilters: TenantState[],
-  nameSearch: string,
-): CelFilter<Tenant> | undefined =>
-  cel<Tenant>((b) =>
-    b.and(
-      stateFilters.length > 0 ? b.field('status.state').isIn(stateFilters) : undefined,
-      nameSearch ? b.field('metadata.name').contains(nameSearch) : undefined,
+export const getTenantSetupLabels = (t: TFunction): Record<TenantSetupFilterValue, string> => ({
+  ready: t('Ready for provisioning'),
+  'needs-billing': t('Needs billing setup'),
+  'needs-identity-provider': t('Needs identity provider'),
+});
+
+type TenantListFilterBilling = TenantActivationBilling & Pick<TenantBilling, 'configured'>;
+
+interface BuildTenantListFilterOptions {
+  statusFilters: readonly TenantStatusFilterValue[];
+  setupFilters: readonly TenantSetupFilterValue[];
+  nameSearch: string;
+  billing: TenantListFilterBilling;
+}
+
+const MAX_BILLING_FILTER_TENANT_IDS = 100;
+
+const getAssignmentTenantIds = (billing: TenantListFilterBilling): string[] => {
+  // TenantBillingAssignments is loaded through its default list page, capped at 100 (OSAC-8148).
+  return [
+    ...new Set(
+      (billing.assignments ?? [])
+        .map((assignment) => assignment.metadata?.tenant)
+        .filter((tenantId): tenantId is string => Boolean(tenantId)),
     ),
-  );
+  ].sort();
+};
+
+// Keep CEL literals bounded to the assignment list page limit.
+const capTenantIdsForFilter = (tenantIds: string[]): string[] =>
+  tenantIds.slice(0, MAX_BILLING_FILTER_TENANT_IDS);
+
+const getSetupStatusForTenant = (
+  tenantId: string,
+  state: TenantState,
+  billing: TenantListFilterBilling,
+) => {
+  const tenant = { id: tenantId, status: { state } } as Tenant;
+  return getTenantSetupStatus(getTenantSetupSteps(tenant, billing), billing);
+};
+
+export const buildTenantListFilter = ({
+  statusFilters,
+  setupFilters,
+  nameSearch,
+  billing,
+}: BuildTenantListFilterOptions) =>
+  cel<Tenant>((b) => {
+    const statusState = b.field('status.state');
+    const synced = statusState.equals(TenantState.SYNCED);
+    const pendingState = b.or(
+      statusState.isIn([TenantState.UNSPECIFIED, TenantState.PENDING]),
+      '!has(this.status.state)' as CelFilter<Tenant>,
+    );
+    const needsIdentityProvider = b.or(
+      statusState.isIn([TenantState.UNSPECIFIED, TenantState.PENDING, TenantState.FAILED]),
+      '!has(this.status.state)' as CelFilter<Tenant>,
+    );
+
+    const assignmentTenantIds = getAssignmentTenantIds(billing);
+    const syncedActivationWithoutAssignment = deriveTenantActivationStatus(
+      '',
+      TenantState.SYNCED,
+      billing,
+    );
+    const activeTenantIds = capTenantIdsForFilter(
+      assignmentTenantIds.filter(
+        (tenantId) =>
+          deriveTenantActivationStatus(tenantId, TenantState.SYNCED, billing) === 'active',
+      ),
+    );
+
+    const statusPredicates = statusFilters.map((filter) => {
+      if (filter === 'active') {
+        if (syncedActivationWithoutAssignment === 'active') {
+          return synced;
+        }
+        if (syncedActivationWithoutAssignment === 'pending') {
+          return b.and(synced, b.field('id').isIn(activeTenantIds));
+        }
+        return b.or();
+      }
+
+      if (syncedActivationWithoutAssignment === 'pending') {
+        const syncedWithoutConnectedAssignment = b.and(
+          synced,
+          ...activeTenantIds.map((tenantId) => b.field('id').notEquals(tenantId)),
+        );
+        return b.or(pendingState, syncedWithoutConnectedAssignment);
+      }
+      return pendingState;
+    });
+
+    const defaultSetupStatus = getSetupStatusForTenant('', TenantState.SYNCED, billing);
+    const readyTenantIds =
+      defaultSetupStatus === 'needs-billing'
+        ? capTenantIdsForFilter(
+            assignmentTenantIds.filter(
+              (tenantId) =>
+                getSetupStatusForTenant(tenantId, TenantState.SYNCED, billing) === 'ready',
+            ),
+          )
+        : [];
+
+    const setupPredicates = setupFilters.map((filter) => {
+      switch (filter) {
+        case 'ready':
+          if (defaultSetupStatus === 'ready') {
+            return synced;
+          }
+          if (defaultSetupStatus === 'needs-billing') {
+            return b.and(synced, b.field('id').isIn(readyTenantIds));
+          }
+          return b.or();
+        case 'needs-billing':
+          if (!billing.configured || defaultSetupStatus !== 'needs-billing') {
+            return b.or();
+          }
+          return b.and(
+            synced,
+            ...readyTenantIds.map((tenantId) => b.field('id').notEquals(tenantId)),
+          );
+        case 'needs-identity-provider':
+          return needsIdentityProvider;
+      }
+    });
+
+    return b.and(
+      statusPredicates.length === 1
+        ? statusPredicates[0]
+        : statusPredicates.length > 1
+          ? b.or(...statusPredicates)
+          : undefined,
+      setupPredicates.length === 1
+        ? setupPredicates[0]
+        : setupPredicates.length > 1
+          ? b.or(...setupPredicates)
+          : undefined,
+      nameSearch ? b.field('metadata.name').contains(nameSearch) : undefined,
+    );
+  });

@@ -168,7 +168,7 @@ describe('buildTenantListFilter', () => {
     expect(emittedIds.at(-1)).toBe('tenant-099');
   });
 
-  it('uses IDP-only activation while billing is unavailable or its lists are loading', () => {
+  it('uses current assignments for activation while billing is unavailable and waits for loading lists', () => {
     const unavailableBilling = makeBilling({
       configured: true,
       providerState: BillingProviderState.UNAVAILABLE,
@@ -180,14 +180,16 @@ describe('buildTenantListFilter', () => {
       providerState: BillingProviderState.AVAILABLE,
       accounts: undefined,
       assignments: undefined,
+      accountsIsLoading: true,
+      assignmentsIsLoading: true,
       isLoading: true,
     });
 
     expect(filter(['active'], [], '', unavailableBilling)).toBe(
-      `this.status.state == ${TenantState.SYNCED}`,
+      `this.status.state == ${TenantState.SYNCED} && this.id in []`,
     );
     expect(filter(['pending'], [], '', unavailableBilling)).toBe(
-      `(this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+      `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED})`,
     );
     expect(filter(['active'], [], '', loadingBilling)).toBe('false');
     expect(filter(['pending'], [], '', loadingBilling)).toBe(

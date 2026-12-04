@@ -179,6 +179,10 @@ describe('TenantListPage', () => {
     ['list', BillingProviderState.AVAILABLE, [activeAccount], [], 'Pending activation'],
     ['cards', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
     ['list', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
+    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Pending activation'],
+    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Pending activation'],
+    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
+    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
   ])(
     'shows %s as %s for billing provider %s',
     async (view, providerState, accounts, assignments, expected) => {

@@ -88,3 +88,34 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 	require.Equal(t, stored.GetSpec(), fulfillmentClient.update.GetObject().GetSpec())
 	require.Equal(t, 1, fulfillmentClient.signalCall)
 }
+
+func TestWorkloadClusterFeedbackPreservesStoredStatusWhenProjectedCRHasNoObservation(t *testing.T) {
+	cr := &v1alpha1.WorkloadCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "registration-id", Namespace: "osac",
+			Labels: map[string]string{workloadClusterIDLabel: "registration-id"},
+		},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).Build()
+	stored := privatev1.WorkloadCluster_builder{
+		Id: "registration-id",
+		Status: privatev1.WorkloadClusterStatus_builder{
+			ManagedClusterIdentity: "identity-pinned",
+			Conditions: []*privatev1.WorkloadClusterCondition{{
+				Type: "Available", Status: "False", Reason: "ManagedClusterNotFound",
+			}},
+		}.Build(),
+	}.Build()
+	fulfillmentClient := &workloadClusterFeedbackTestClient{object: stored}
+	reconciler := newWorkloadClusterFeedbackReconciler(kubeClient, fulfillmentClient, "osac")
+
+	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{
+		Namespace: "osac", Name: "registration-id",
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, fulfillmentClient.update)
+	require.Equal(t, "identity-pinned", fulfillmentClient.update.GetObject().GetStatus().GetManagedClusterIdentity())
+	require.Equal(t, "ManagedClusterNotFound", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
+}

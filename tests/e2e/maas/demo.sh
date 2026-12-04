@@ -123,7 +123,7 @@ EOF
   fi
   show_run kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" patch managedcluster "$name" \
     --subresource=status --type=merge \
-    --patch '{"status":{"conditions":[{"type":"ManagedClusterConditionAvailable","status":"True","reason":"Joined","message":"ManagedCluster is available."}]}}'
+    --patch "{\"status\":{\"clusterClaims\":[{\"name\":\"id.k8s.io\",\"value\":\"demo-${name}\"}],\"conditions\":[{\"type\":\"HubAcceptedManagedCluster\",\"status\":\"True\",\"reason\":\"HubClusterAdminAccepted\",\"message\":\"Accepted by hub cluster admin.\"},{\"type\":\"ManagedClusterConditionAvailable\",\"status\":\"True\",\"reason\":\"Joined\",\"message\":\"ManagedCluster is available.\"}]}}"
 }
 
 wait_for_projected_workloadcluster() {
@@ -260,7 +260,7 @@ update_managedcluster() {
     ai-grid/role=ingress ai-grid/region=demo --overwrite
   show_run kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" patch managedcluster "$SECOND_MANAGED_CLUSTER" \
     --subresource=status --type=merge \
-    --patch '{"status":{"conditions":[{"type":"ManagedClusterConditionAvailable","status":"False","reason":"DemoUnavailable","message":"Set unavailable for the demo."}]}}'
+    --patch "{\"status\":{\"clusterClaims\":[{\"name\":\"id.k8s.io\",\"value\":\"demo-${SECOND_MANAGED_CLUSTER}\"}],\"conditions\":[{\"type\":\"HubAcceptedManagedCluster\",\"status\":\"True\",\"reason\":\"HubClusterAdminAccepted\",\"message\":\"Accepted by hub cluster admin.\"},{\"type\":\"ManagedClusterConditionAvailable\",\"status\":\"False\",\"reason\":\"DemoUnavailable\",\"message\":\"Set unavailable for the demo.\"}]}}"
   wait_for_registration "$SECOND_MANAGED_CLUSTER" False "$SECOND_MANAGED_CLUSTER" ingress
   show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER"
 }

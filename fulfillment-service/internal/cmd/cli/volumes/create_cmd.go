@@ -62,12 +62,6 @@ func createCmd() *cobra.Command {
 		"ReadWriteOnce",
 		createAccessModeFlagHelp,
 	)
-	flags.StringVar(
-		&runner.project,
-		"project",
-		"",
-		createProjectFlagHelp,
-	)
 	return result
 }
 
@@ -77,7 +71,6 @@ type createRunner struct {
 	storageTier string
 	sizeGib     int64
 	accessMode  string
-	project     string
 }
 
 func (c *createRunner) run(cmd *cobra.Command, args []string) (err error) {
@@ -121,10 +114,8 @@ func (c *createRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	// Build metadata:
 	metadataBuilder := publicv1.Metadata_builder{
-		Name: c.name,
-	}
-	if c.project != "" {
-		metadataBuilder.Project = c.project
+		Name:    c.name,
+		Project: config.ProjectFromContext(ctx),
 	}
 
 	// Build volume:
@@ -191,18 +182,6 @@ To create a volume:
   --size-gib 100 \
   --access-mode ReadWriteOnce
 {{ bt 3 }}
-
-To create a volume in a specific project:
-
-{{ bt 3 }}shell
-{{ binary }} volumes create \
-  --name my-volume \
-  --storage-tier gold \
-  --size-gib 100 \
-  --access-mode ReadWriteOnce \
-  --project team-a.frontend
-{{ bt 3 }}
-
 Required fields: name, storage-tier, size-gib
 
 Access modes follow Kubernetes conventions:
@@ -228,8 +207,4 @@ const createAccessModeFlagHelp = `
 _MODE_ - Kubernetes access mode for the volume. One of {{ bt }}ReadWriteOnce{{ bt }} ({{ bt }}RWO{{ bt }}),
 {{ bt }}ReadOnlyMany{{ bt }} ({{ bt }}ROX{{ bt }}), {{ bt }}ReadWriteMany{{ bt }} ({{ bt }}RWX{{ bt }}),
 {{ bt }}ReadWriteOncePod{{ bt }} ({{ bt }}RWOP{{ bt }}). Defaults to {{ bt }}ReadWriteOnce{{ bt }}.
-`
-
-const createProjectFlagHelp = `
-_PROJECT_ - Project to assign the volume to.
 `

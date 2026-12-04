@@ -205,6 +205,58 @@ endif
 endif
 endif
 
+# Ingress driver for the OSAC release (OSAC-7866). envoy (default) deploys
+# the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift
+# CIO-managed Gateway API and the installer-managed bridge
+# (scripts/gateway-bridge.sh). The gatewayapi driver is experimental:
+# replacing a gateway Pod can leave the bridge EndpointSlices pointing at
+# old addresses until the installer is re-run (manual recovery).
+INGRESS_DRIVER ?= envoy
+GATEWAY_NAMESPACE ?= openshift-ingress
+# Release-qualified by default: gateway-namespace objects are shared between
+# releases and must not collide (the chart computes the same default).
+# The CIO names the Gateway Service "<name>-<GatewayClass>"; the bridge
+# selects it by the kubernetes.io/service-name label (63-char value cap).
+# The recipe checks the derived length after NS validation; namespaces
+# longer than 32 chars need an explicit, shorter GATEWAY_NAME.
+GATEWAY_NAME ?= osac-gateway-$(NS)
+GATEWAY_CLASS_NAME ?= openshift-default
+# One source of truth shared by install-osac, install-dry-run and the
+# input-validation gate: the driver is ALWAYS passed so an instance-values
+# overlay cannot silently select a different one than the installer acts on
+# (the bridge only runs for INGRESS_DRIVER=gatewayapi). The Gateway identity
+# is set together with a gatewayapi selection, from these variables only.
+INGRESS_DRIVER_HELM_ARGS := --set service.ingress.driver=$(INGRESS_DRIVER) $(if $(filter gatewayapi,$(INGRESS_DRIVER)),--set service.ingress.gatewayapi.gatewayName=$(GATEWAY_NAME) --set service.ingress.gatewayapi.gatewayNamespace=$(GATEWAY_NAMESPACE) --set service.ingress.gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME))
+# Exact comparison, not filter: filter of an empty value returns an empty
+# string that compares equal to it, and a multiword value matches both
+# words, so both slipped through to --set service.ingress.driver=.
+ifneq ($(INGRESS_DRIVER),envoy)
+ifneq ($(INGRESS_DRIVER),gatewayapi)
+$(error INGRESS_DRIVER must be envoy or gatewayapi)
+endif
+endif
+# findstring, not filter: an override can hide inside a comma-joined
+# --set value, where make word-splitting never sees it as a word. The
+# searches run on a copy with quote characters removed, so a quoted key
+# (--set-string "service.ingress.driver"=gatewayapi) is caught too.
+EXTRA_HELM_ARGS_PLAIN := $(subst ",,$(subst ',,$(EXTRA_HELM_ARGS)))
+ifneq (,$(findstring service.ingress.driver=,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error set the ingress driver with INGRESS_DRIVER=, not EXTRA_HELM_ARGS --set service.ingress.driver)
+endif
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+ifneq ($(PLATFORM),)
+ifneq ($(PLATFORM),openshift)
+$(error INGRESS_DRIVER=gatewayapi requires PLATFORM=openshift (the CIO-managed Gateway API))
+endif
+endif
+ifneq (,$(findstring service.ingress.gatewayapi.gatewayAddress=,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error gatewayAddress (chart-managed static slices) cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+ifneq (,$(findstring service.ingress.gatewayapi.,$(EXTRA_HELM_ARGS_PLAIN)))
+$(error configure the gatewayapi driver with GATEWAY_NAME/GATEWAY_NAMESPACE/GATEWAY_CLASS_NAME, not EXTRA_HELM_ARGS service.ingress.gatewayapi.*)
+endif
+endif
+
 ifneq ($(filter install-multicluster,$(MAKECMDGOALS)),)
 ifneq ($(PLATFORM),openshift)
 $(error install-multicluster requires PLATFORM=openshift)
@@ -380,6 +432,51 @@ override INFRA_VALUES_EXTRA := $(value INFRA_VALUES_EXTRA)
 export INFRA_VALUES_EXTRA
 override INSTANCE_VALUES_EXTRA := $(value INSTANCE_VALUES_EXTRA)
 export INSTANCE_VALUES_EXTRA
+
+# A static gatewayAddress can also arrive through the instance values files
+# (or -f overlays in INSTANCE_VALUES_EXTRA), which the EXTRA_HELM_ARGS
+# findstring above never sees. The check runs here, after the profile
+# selection and the freeze above, so it sees the same effective file list
+# the install recipes pass to Helm; the chart's static slices and the
+# installer bridge use identical slice names, so a release that later
+# clears the value makes Helm delete the slices the bridge applied. An
+# empty value ("") stays allowed.
+#
+# The list is never interpolated into the shell command: scripts/
+# check-gateway-address.py reads INSTANCE_VALUES and INSTANCE_VALUES_EXTRA
+# from the exported environment, so a file name stays data even when it
+# carries shell metacharacters. The check parses each file with a real
+# YAML parser (uv run --script with a pinned pyyaml), so every valid
+# spelling of the setting counts. A failed check run - including a
+# missing uv - must fail the install rather than read as "no
+# gatewayAddress anywhere", so the sentinel turns a nonzero script exit
+# into an error too. Teardown goals skip the check: an operator with a
+# stale driver setting or a rejected overlay must still be able to
+# uninstall.
+ifeq ($(INGRESS_DRIVER),gatewayapi)
+ifeq ($(filter uninstall%,$(MAKECMDGOALS)),)
+# GNU Make only passes exported variables to $(shell ...) calls from 4.4
+# on, and the .FEATURES list carries shell-export exactly then. Testing
+# the feature here, inside Make, cannot be spoofed through the launching
+# environment the way an exported MAKE_VERSION could - on 4.3 the shell
+# would inherit that environment's stale MAKE_VERSION instead.
+ifeq ($(filter shell-export,$(.FEATURES)),)
+$(error INGRESS_DRIVER=gatewayapi requires GNU Make 4.4+ (this make is $(MAKE_VERSION) and does not pass exported variables to $$(shell) calls, so the values check would see no files))
+endif
+export INSTANCE_VALUES
+GATEWAYADDR_VALUES_RAW := $(shell uv run -q --script scripts/check-gateway-address.py || echo GATEWAYADDR_CHECK_FAILED)
+ifneq (,$(findstring GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW)))
+$(error the gatewayAddress values check could not run; uv and its scripts/check-gateway-address.py dependencies must be available, and the values files must be readable YAML)
+endif
+ifneq (,$(findstring values-url:,$(GATEWAYADDR_VALUES_RAW)))
+$(error values URLs cannot be checked for a static gatewayAddress ($(filter values-url:%,$(GATEWAYADDR_VALUES_RAW))); with INGRESS_DRIVER=gatewayapi, download the overlay and pass the local file in INSTANCE_VALUES_EXTRA)
+endif
+GATEWAYADDR_VALUES_HIT := $(filter-out GATEWAYADDR_CHECK_FAILED,$(GATEWAYADDR_VALUES_RAW))
+ifneq (,$(GATEWAYADDR_VALUES_HIT))
+$(error gatewayAddress (chart-managed static slices) is set in $(GATEWAYADDR_VALUES_HIT) and cannot be combined with INGRESS_DRIVER=gatewayapi (installer-managed bridge); leave gatewayAddress empty)
+endif
+endif
+endif
 
 # Kind cluster create/delete routing. dev-full needs a rootful runtime (KubeVirt
 # chowns /dev/kvm), so it goes through the cross-platform wrapper. Apple Silicon
@@ -667,6 +764,7 @@ else
 		--values $(INFRA_VALUES) $${INFRA_VALUES_EXTRA} \
 		--set osacNamespace=$(NS) \
 		--set lvms.channel=stable-$(OCP_VERSION) \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		--set keycloak.hostname=https://keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
@@ -857,6 +955,7 @@ ifeq ($(PLATFORM),kind)
 		--namespace $(NS) \
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for the osac chart; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -894,6 +993,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DOMAIN) \
 		--set keycloak.uiUrl=https://$(UI_HOSTNAME) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(OIDC_IDP_CA_HELM_ARGS) \
 		$(INFRA_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for osac-infra; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -919,6 +1019,7 @@ else
 		--set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DOMAIN)/realms/osac \
 		--set ui.externalHostname=$(UI_HOSTNAME) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS) \
 	|| { echo "ERROR: invalid installer inputs for the osac chart; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
@@ -976,17 +1077,176 @@ endif
 		validate_remote_kubeconfig_secret "$${REMOTE_KUBECONFIG_SECRET_NAME}" "$${REMOTE_KUBECONFIG_SECRET_KEY}"; \
 	fi; \
 	split_argv EXTRA_HELM_ARGS "$${EXTRA_HELM_ARGS}"; \
+	bridge_pid=""; \
+	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
+		# A release switching from gatewayapi to envoy leaves the installer's \
+		# bridge EndpointSlices in place (helm never owned them); consumers \
+		# would keep splitting traffic to the gateway next to the new Envoy. \
+		# The cleanup runs AFTER helm (see cleanup_bridge_slices below): \
+		# deleting before helm runs leaves the still-selectorless Services \
+		# with no endpoints at all if the upgrade fails before restoring \
+		# their Envoy selectors, and in-cluster callers (UI, operator, CLI \
+		# pods) lose the APIs until a later install succeeds. Deleting each \
+		# Service's bridge slice only once its selector is back keeps the \
+		# bridge serving through the Envoy rollout and still ends the \
+		# split-traffic state. \
+		cluster_cli() { \
+			if [ "$(PLATFORM)" = "kind" ]; then kubectl $(KIND_KUBECTL_TARGET) "$$@"; else oc "$$@"; fi; \
+		}; \
+		envoy_endpoint_ready() { \
+			listing=$$(cluster_cli get endpointslices -n $(NS) -l "kubernetes.io/service-name=$$1" \
+				-o jsonpath='{range .items[*]}{.metadata.name}{","}{.endpoints[*].conditions.ready}{"\n"}{end}' 2>/dev/null || true); \
+			printf '%s\n' "$$listing" | awk -F, '$$1 !~ /-gateway$$/ && $$2 ~ /true/ {f=1} END{exit f?0:1}'; \
+		}; \
+		cleanup_bridge_slices() { \
+			for svc in fulfillment-api fulfillment-internal-api; do \
+				sel=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+				[ -n "$$sel" ] || continue; \
+				# A restored selector alone is not enough: helm can fail (or \
+				# leave --wait) before any Envoy endpoint is ready, and \
+				# deleting the bridge then leaves the Service with no ready \
+				# endpoints. Keep the bridge until a non-bridge slice reports \
+				# a ready endpoint, so Envoy can actually serve the traffic. \
+				deleted=""; \
+				for attempt in 1 2 3; do \
+					if envoy_endpoint_ready "$$svc"; then \
+						cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+						deleted=1; \
+						break; \
+					fi; \
+					sleep 5; \
+				done; \
+				if [ -z "$$deleted" ]; then \
+					echo "WARNING: Envoy has no ready endpoint for $$svc yet; keeping its bridge slice (in-cluster callers keep the gateway path) and watching for Envoy readiness; the next install-osac reconciles the slice either way" >&2; \
+					# Readiness can also arrive after the retry window above \
+					# (a failed helm leaves the Envoy rollout running). A \
+					# detached watcher keeps checking - bounded, silent, \
+					# surviving this make - and removes the bridge slice as \
+					# soon as Envoy can serve, so traffic does not split \
+					# between the gateway and Envoy indefinitely. Any later \
+					# install-osac reconciles the state too: the envoy path \
+					# re-runs this cleanup, the gatewayapi path's bridge \
+					# removes leftover Envoy slices. \
+					( w=0; \
+					while [ "$$w" -lt "$${ENVOY_CLEANUP_WATCH_ATTEMPTS:-60}" ]; do \
+						w=$$((w + 1)); \
+						sleep "$${ENVOY_CLEANUP_WATCH_INTERVAL:-30}"; \
+						if envoy_endpoint_ready "$$svc"; then \
+							# Fence: delete only while the Service still \
+							# belongs to Envoy. A later switch back to \
+							# gatewayapi makes it selectorless again and \
+							# applies a new bridge; a stale watcher must \
+							# not remove that bridge. \
+							sel_now=$$(cluster_cli get service -n $(NS) $$svc -o jsonpath='{.spec.selector}' 2>/dev/null || true); \
+							if [ -n "$$sel_now" ]; then \
+								cluster_cli delete endpointslice -n $(NS) $$svc-gateway --ignore-not-found; \
+							fi; \
+							break; \
+						fi; \
+					done ) >/dev/null 2>&1 & \
+				fi; \
+			done; \
+		}; \
+	fi; \
+	if [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		gw_svc_name="$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)"; \
+		if [ "$${#gw_svc_name}" -gt 63 ]; then \
+			echo "ERROR: the Gateway Service name '$${gw_svc_name}' is $${#gw_svc_name} characters (label values cap at 63). Set a shorter GATEWAY_NAME; the default needs a namespace of at most 32 characters." >&2; \
+			exit 1; \
+		fi; \
+		gwclass_err=$$(oc get gatewayclass "$(GATEWAY_CLASS_NAME)" 2>&1 >/dev/null) || { \
+			case "$$gwclass_err" in *"(NotFound)"*) \
+				echo "ERROR: GatewayClass $(GATEWAY_CLASS_NAME) not found. The gatewayapi driver needs the CIO-managed Gateway API; run install-infra with gatewayapi.enabled=true first." >&2 ;; \
+			*) \
+				echo "ERROR: could not check GatewayClass $(GATEWAY_CLASS_NAME) (permissions or connection): $$gwclass_err" >&2 ;; \
+			esac; \
+			exit 1; }; \
+		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" & bridge_pid=$$!; \
+	fi; \
+	rc=0; \
 	helm upgrade --install osac "$${OSAC_CHART_OCI_REF:-$(OSAC_CHART)}" $${OSAC_CHART_OCI_VERSION:+--version "$${OSAC_CHART_OCI_VERSION}"} \
 		-f $(INSTANCE_VALUES) $${INSTANCE_VALUES_EXTRA} \
 		--namespace $(NS) --create-namespace \
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(if $(DOMAIN),--set service.externalHostname=fulfillment-api-$(NS).$(DOMAIN) --set service.internalHostname=fulfillment-internal-api-$(NS).$(DOMAIN) --set global.clusterDomain=$(DOMAIN) --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DOMAIN)/realms/osac --set ui.externalHostname=$(UI_HOSTNAME)) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} $(OSAC_HELM_FORCE_CONFLICTS) $(REMOTE_CLUSTER_HELM_ARGS) \
-		$(INSTALL_HELM_TARGET) --wait --timeout 40m
+		$(INSTALL_HELM_TARGET) --wait --timeout 40m & helm_pid=$$!; \
+	# Watchdog: a bridge that fails early must stop helm instead of letting \
+	# --wait burn its 40m timeout; a bridge that succeeds early is fine. \
+	while kill -0 $${helm_pid} 2>/dev/null; do \
+		if [ -n "$${bridge_pid}" ] && ! kill -0 $${bridge_pid} 2>/dev/null; then \
+			if wait $${bridge_pid}; then \
+				bridge_pid=""; \
+			else \
+				echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; \
+				kill $${helm_pid} 2>/dev/null || true; \
+				rc=1; \
+				bridge_pid=""; \
+			fi; \
+		fi; \
+		sleep 10; \
+	done; \
+	wait $${helm_pid} || rc=$$?; \
+	# Mirror of the watchdog above: helm failing early must stop the bridge \
+	# instead of letting its discovery loop retry until its own 1800s deadline. \
+	if [ -n "$${bridge_pid}" ] && [ "$${rc}" -ne 0 ]; then \
+		kill $${bridge_pid} 2>/dev/null || true; \
+		echo "ERROR: helm failed; stopping the gateway bridge discovery loop" >&2; \
+		wait $${bridge_pid} 2>/dev/null || true; \
+		bridge_pid=""; \
+	fi; \
+	if [ -n "$${bridge_pid}" ]; then \
+		wait $${bridge_pid} || { echo "ERROR: the gateway bridge failed; in-cluster callers cannot reach the APIs through the selectorless Services" >&2; rc=1; }; \
+	fi; \
+	# Envoy-path bridge cleanup, after helm: per Service, only once its \
+	# selector is back. Runs regardless of helm's result - a failed helm \
+	# that already restored a Service's selector must not leave its bridge \
+	# slice splitting traffic, and a failed helm that touched nothing \
+	# leaves every selector empty so the cleanup is a no-op and the bridge \
+	# keeps serving the selectorless Services. \
+	if [ "$(INGRESS_DRIVER)" != "gatewayapi" ]; then \
+		cleanup_bridge_slices; \
+	fi; \
+	# A release change can remove the chart-managed -gateway slices (same \
+	# names the bridge uses) after the bridge applied its own; nothing else \
+	# reconciles them. Re-run the bridge once after a successful helm so the \
+	# slices exist and carry the current gateway addresses. Short timeout: \
+	# the gateway is known ready at this point. \
+	if [ "$$rc" -eq 0 ] && [ "$(INGRESS_DRIVER)" = "gatewayapi" ] && [ "$(PLATFORM)" != "kind" ]; then \
+		bash scripts/gateway-bridge.sh "$(NS)" "$(GATEWAY_NAMESPACE)" "$(GATEWAY_NAME)-$(GATEWAY_CLASS_NAME)" 300 \
+		|| { echo "ERROR: the post-helm bridge refresh failed; the bridge EndpointSlices may be missing" >&2; rc=1; }; \
+	fi; \
+	exit $$rc
 .PHONY: uninstall-osac
 uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= required)
-	helm uninstall osac --namespace $(NS) --ignore-not-found
+# The gateway bridge EndpointSlices of a gatewayapi install are applied by
+# scripts/gateway-bridge.sh with the installer's credentials, not by helm, so
+# they survive the release uninstall and must be removed explicitly or a
+# stale bridge breaks the next install. Read the driver from the release
+# BEFORE uninstalling (the release is gone afterwards), keep the default
+# envoy/kind path free of any oc dependency, and fail loudly instead of
+# silently skipping when gatewayapi cleanup is required but oc is missing.
+	@values_out=""; values_rc=0; \
+	values_out=$$(helm get values osac --namespace $(NS) -o json 2>&1) || values_rc=$$?; \
+	if [ $$values_rc -eq 0 ]; then \
+		if echo "$$values_out" | grep -q '"driver":"gatewayapi"'; then driver=gatewayapi; else driver=; fi; \
+	elif echo "$$values_out" | grep -qi 'no release\|not found'; then \
+		driver=; \
+	else \
+		echo "ERROR: could not read the osac release values; not uninstalling blind: $$values_out" >&2; exit 1; \
+	fi; \
+	helm uninstall osac --namespace $(NS) --ignore-not-found; \
+	if [ "$$driver" = "gatewayapi" ]; then \
+		if command -v oc >/dev/null 2>&1; then \
+			oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway --ignore-not-found; \
+		else \
+			echo "ERROR: the release used the gatewayapi driver but oc is not available; remove the bridge EndpointSlices manually:" >&2; \
+			echo "  oc delete endpointslice -n $(NS) fulfillment-api-gateway fulfillment-internal-api-gateway" >&2; \
+			exit 1; \
+		fi; \
+	fi
 
 ##@ Entity: Dev Stack (kind PROFILE=dev-full only)
 
@@ -1132,6 +1392,7 @@ else
 		--set keycloak.route.hostname=keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set keycloak.uiUrl=https://osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) \
 		--set "bundledVault.keycloakIssuerUrl=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac" \
+		--set gatewayapi.gatewayClassName=$(GATEWAY_CLASS_NAME) \
 		$(INFRA_HELM_ARGS) \
 		$(OIDC_IDP_CA_HELM_ARGS)
 endif
@@ -1142,6 +1403,7 @@ endif
 		--set-string global.osacDeploymentId=$(NS)/osac \
 		$(if $(filter openshift,$(PLATFORM)),--set service.externalHostname=fulfillment-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set service.internalHostname=fulfillment-internal-api-$(NS).$(DRY_RUN_CLUSTER_DOMAIN) --set global.clusterDomain=$(DRY_RUN_CLUSTER_DOMAIN) --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.$(DRY_RUN_CLUSTER_DOMAIN)/realms/osac --set ui.externalHostname=osac-ui-$(NS).$(DRY_RUN_CLUSTER_DOMAIN)) \
 		$(INSTANCE_HELM_ARGS) \
+		$(INGRESS_DRIVER_HELM_ARGS) \
 		$${ARGV[@]+"$${ARGV[@]}"} \
 		$(REMOTE_CLUSTER_HELM_ARGS)
 ifeq ($(PROFILE),dev-full)

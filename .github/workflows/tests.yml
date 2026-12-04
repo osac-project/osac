@@ -934,7 +934,19 @@ jobs:
       - name: Build chart dependencies
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
-        run: helm dependency build charts/osac/
+        run: |
+          make helm-infra-deps
+          helm dependency build charts/osac/
+      - name: Test ingress driver installer wiring
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: scripts/test-ingress-driver-offline.sh
+      - name: Run chart unit tests
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v0.8.2
+          helm unittest charts/osac -f 'tests/*_test.yaml'
       - name: Test metering reader rendering
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

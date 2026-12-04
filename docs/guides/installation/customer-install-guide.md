@@ -973,9 +973,11 @@ bmf:
     aapInsecureSkipVerify: "false"
 ```
 
-Before installation, create `osac-aap-api-token` in the OSAC release namespace
-with the external AAP API token under the `token` key. For example, store the
-token in a protected local file and create the Secret with:
+**Externally managed AAP only:** before installation, create
+`osac-aap-api-token` in the OSAC release namespace with the external AAP API
+token under the `token` key. With chart-managed AAP, skip this step: the
+`create-api-token` hook creates the Secret. For example, store the token in a
+protected local file and create the Secret with:
 
 ```console
 oc create secret generic osac-aap-api-token \

@@ -128,7 +128,9 @@ Networking controllers launch one job template per network manager task:
   (optional).
 - `OSAC_COMPUTE_INSTANCE_NAMESPACE` — namespace for ComputeInstance resources
   (optional).
-- `OSAC_TENANT_NAMESPACE` — namespace for Tenant resources (optional).
+- `OSAC_TENANT_NAMESPACE` — namespace containing Fulfillment-projected
+  WorkloadCluster CRs; required when the MaaS WorkloadCluster controller is
+  enabled.
 - `OSAC_NETWORKING_NAMESPACE` — namespace for networking resources
   (VirtualNetwork, Subnet, SecurityGroup) (optional).
 

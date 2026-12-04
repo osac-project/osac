@@ -81,4 +81,42 @@ var _ = Describe("TestStore", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result).To(Equal(intent.Failed))
 	})
+
+	It("increments attempts for pending intents", func() {
+		store := intent.NewTestStore()
+		ctx := context.Background()
+		_, err := store.AcceptIntent(ctx, sampleAccepted())
+		Expect(err).ToNot(HaveOccurred())
+
+		attempts, err := store.RecordAttempt(ctx, "acme", "osac-fulfillment", "evt-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(attempts).To(Equal(1))
+
+		attempts, err = store.RecordAttempt(ctx, "acme", "osac-fulfillment", "evt-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(attempts).To(Equal(2))
+
+		pending, err := store.ListPending(ctx, 10)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pending).To(HaveLen(1))
+		Expect(pending[0].Attempts).To(Equal(2))
+	})
+
+	It("loads a stored intent by identity", func() {
+		store := intent.NewTestStore()
+		ctx := context.Background()
+		accepted := sampleAccepted()
+		_, err := store.AcceptIntent(ctx, accepted)
+		Expect(err).ToNot(HaveOccurred())
+
+		rec, err := store.Get(ctx, "acme", "osac-fulfillment", "evt-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rec.Tenant).To(Equal("acme"))
+		Expect(rec.Source).To(Equal("osac-fulfillment"))
+		Expect(rec.ID).To(Equal("evt-1"))
+		Expect(string(rec.Payload)).To(Equal(string(accepted.Payload)))
+
+		_, err = store.Get(ctx, "acme", "osac-fulfillment", "missing")
+		Expect(err).To(MatchError(intent.ErrNotFound))
+	})
 })

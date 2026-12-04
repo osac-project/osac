@@ -15,8 +15,12 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/dlq"
@@ -83,6 +87,18 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 	// Step 2: Accept the CE (intent) request.
 	result, err := i.intents.AcceptIntent(ctx, accepted)
 	if err != nil {
+		if permanentInputError(err) {
+			i.logger.InfoContext(ctx, "Rejected notification intent with permanent input error",
+				slog.String("tenant", accepted.Tenant),
+				slog.String("source", accepted.Source),
+				slog.String("id", accepted.ID),
+				slog.Any("error", err),
+			)
+			if dlqErr := i.dlq.Publish(ctx, accepted.Tenant, body, err.Error()); dlqErr != nil {
+				return 0, fmt.Errorf("dlq permanent input reject: %w", dlqErr)
+			}
+			return Rejected, nil
+		}
 		return 0, fmt.Errorf("store intent: %w", err)
 	}
 	if result == intent.Completed || result == intent.Failed {
@@ -96,6 +112,34 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 	}
 
 	// Step 3: Process fanout for notification inbox.
-	// Step 4: On success mark intent completed (handled inside Processor.Intent).
+	if result == intent.Pending {
+		rec, err := i.intents.Get(ctx, accepted.Tenant, accepted.Source, accepted.ID)
+		if err != nil {
+			return 0, fmt.Errorf("load pending intent: %w", err)
+		}
+		stored, err := rec.ToAccepted()
+		if err != nil {
+			return 0, fmt.Errorf("rebuild pending intent: %w", err)
+		}
+		return Accepted, i.processor.Intent(ctx, i.intents, stored, rec.Payload)
+	}
+
 	return Accepted, i.processor.Intent(ctx, i.intents, accepted, body)
+}
+
+// permanentInputError detects non-retryable Postgres/input errors from AcceptIntent.
+func permanentInputError(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Prefer SQLSTATE class 22 (data exception), e.g. 22003 numeric overflow on JSONB.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && len(pgErr.Code) >= 2 && pgErr.Code[:2] == "22" {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unsupported unicode") ||
+		strings.Contains(msg, "invalid input") ||
+		strings.Contains(msg, "cannot convert") ||
+		strings.Contains(msg, "numeric value out of range")
 }

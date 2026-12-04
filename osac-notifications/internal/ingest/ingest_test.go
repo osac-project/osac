@@ -17,15 +17,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/dlq"
 	"github.com/osac-project/osac/osac-notifications/internal/fanout"
 	"github.com/osac-project/osac/osac-notifications/internal/grant"
@@ -34,14 +37,36 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type fakeClient struct {
-	n   int
+// acceptErrStore returns a fixed AcceptIntent error; other Intents methods use TestStore.
+type acceptErrStore struct {
+	*intent.TestStore
 	err error
 }
 
-func (f *fakeClient) Create(context.Context, *privatev1.NotificationsCreateRequest,
-	...grpc.CallOption) (*privatev1.NotificationsCreateResponse, error) {
+func (s *acceptErrStore) AcceptIntent(context.Context, *cevent.Accepted) (intent.Result, error) {
+	return 0, s.err
+}
+
+type fakeClient struct {
+	n          int
+	err        error
+	recipients []string
+	failTimes  int
+}
+
+func (f *fakeClient) Create(_ context.Context, req *privatev1.NotificationsCreateRequest,
+	_ ...grpc.CallOption) (*privatev1.NotificationsCreateResponse, error) {
 	f.n++
+	if req != nil && req.GetObject() != nil && req.GetObject().GetSpec() != nil {
+		f.recipients = append(f.recipients, req.GetObject().GetSpec().GetRecipientId())
+	}
+	if f.failTimes > 0 {
+		f.failTimes--
+		if f.err != nil {
+			return nil, f.err
+		}
+		return nil, errors.New("unavailable")
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -70,7 +95,7 @@ func (r *recordingDLQ) len() int {
 	return len(r.calls)
 }
 
-func body() []byte {
+func bodyWithRecipient(recipientID string) []byte {
 	b, err := json.Marshal(map[string]any{
 		"specversion":     "1.0",
 		"id":              "evt-1",
@@ -84,12 +109,16 @@ func body() []byte {
 		"data": map[string]any{
 			"title": "Ready",
 			"recipients": []map[string]any{
-				{"type": "user", "id": "u1"},
+				{"type": "user", "id": recipientID},
 			},
 		},
 	})
 	Expect(err).ToNot(HaveOccurred())
 	return b
+}
+
+func body() []byte {
+	return bodyWithRecipient("u1")
 }
 
 func newPipeline(store intent.Intents, client *fakeClient, deadLetter dlq.Publisher) *ingest.Ingest {
@@ -172,6 +201,33 @@ var _ = Describe("Ingest", func() {
 		Expect(outcome).To(Equal(ingest.Rejected))
 		Expect(client.n).To(BeZero())
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(BeEmpty())
+		Expect(dead.len()).To(Equal(1))
+	})
+
+	It("fails to DLQ after three transient fan-out attempts", func() {
+		store := intent.NewTestStore()
+		client := &fakeClient{err: errors.New("unavailable")}
+		dead := &recordingDLQ{}
+		pipeline := newPipeline(store, client, dead)
+		for i := 0; i < 3; i++ {
+			outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(outcome).To(Equal(ingest.Accepted))
+		}
+		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(Equal(intent.StatusFailed))
+		Expect(dead.len()).To(Equal(1))
+	})
+
+	It("DLQs permanent Postgres data exceptions from AcceptIntent", func() {
+		pgErr := &pgconn.PgError{Code: "22003", Message: "numeric value out of range"}
+		store := &acceptErrStore{TestStore: intent.NewTestStore(), err: fmt.Errorf("insert notification_intent: %w", pgErr)}
+		client := &fakeClient{}
+		dead := &recordingDLQ{}
+		pipeline := newPipeline(store, client, dead)
+		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(outcome).To(Equal(ingest.Rejected))
+		Expect(client.n).To(BeZero())
 		Expect(dead.len()).To(Equal(1))
 	})
 })

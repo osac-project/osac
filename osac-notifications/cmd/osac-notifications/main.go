@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,13 +40,22 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/grant"
 	"github.com/osac-project/osac/osac-notifications/internal/ingest"
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
+	"github.com/osac-project/osac/osac-notifications/internal/kafka"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 func main() {
 	var (
-		kafkaBrokers    = flag.String("kafka-brokers", envOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka brokers")
-		kafkaGroup      = flag.String("kafka-group", envOr("KAFKA_CONSUMER_GROUP", consumer.GroupID), "Kafka consumer group")
+		kafkaBrokers = flag.String("kafka-brokers", envOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka brokers")
+		kafkaGroup   = flag.String("kafka-group", envOr("KAFKA_CONSUMER_GROUP", consumer.GroupID), "Kafka consumer group")
+		kafkaTLS     = flag.Bool("kafka-tls", envOr("KAFKA_TLS_ENABLED", "true") != "false",
+			"Enable TLS for Kafka (default true; set KAFKA_TLS_ENABLED=false for local plaintext)")
+		kafkaTLSCACert = flag.String("kafka-tls-ca-cert", envOr("KAFKA_TLS_CA_CERT", ""),
+			"Path to Kafka CA certificate (empty = system CAs)")
+		kafkaSASLUser = flag.String("kafka-sasl-username", envOr("KAFKA_SASL_USERNAME", ""),
+			"SASL/SCRAM-SHA-512 username")
+		kafkaSASLPassFile = flag.String("kafka-sasl-password-file", envOr("KAFKA_SASL_PASSWORD_FILE", ""),
+			"Path to file containing the SASL password")
 		dbURL           = flag.String("db-url", os.Getenv("DATABASE_URL"), "Postgres URL for notification_intent")
 		grpcAddr        = flag.String("fulfillment-grpc", envOr("FULFILLMENT_GRPC", "localhost:8000"), "Private fulfillment gRPC address")
 		grpcPlaintext   = flag.Bool("fulfillment-grpc-plaintext", envOr("FULFILLMENT_GRPC_PLAINTEXT", "false") == "true", "Use insecure gRPC")
@@ -91,6 +101,17 @@ func main() {
 	saramaConfig.Producer.Return.Successes = true
 	saramaConfig.Producer.RequiredAcks = sarama.WaitForAll
 
+	kafkaCfg := kafka.Config{
+		TLSEnabled:   *kafkaTLS,
+		TLSCACert:    *kafkaTLSCACert,
+		SASLUser:     *kafkaSASLUser,
+		SASLPassFile: *kafkaSASLPassFile,
+	}
+	if err := kafkaCfg.ApplyTo(saramaConfig); err != nil {
+		logger.Error("kafka TLS/SASL config", slog.Any("error", err))
+		os.Exit(1)
+	}
+
 	brokers := splitCSV(*kafkaBrokers)
 	client, err := sarama.NewClient(brokers, saramaConfig)
 	if err != nil {
@@ -126,10 +147,19 @@ func main() {
 		slog.Int("broker_count", len(brokers)),
 	)
 
-	go intentDrain.Run(ctx)
+	// Run drain and consumer, then wait for both before deferred Close of the
+	// producer/client — otherwise a late SendMessage can panic on a closed channel.
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		intentDrain.Run(ctx)
+	}()
 
 	errCh := make(chan error, 1)
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		errCh <- consumer.RunSessions(ctx, logger, group, handler, func(context.Context) ([]string, error) {
 			return consumer.DiscoverIngestTopics(client)
 		}, *sessionInterval)
@@ -141,9 +171,12 @@ func main() {
 	case err := <-errCh:
 		if err != nil && ctx.Err() == nil {
 			logger.Error("consumer stopped", slog.Any("error", err))
+			stop()
+			workers.Wait()
 			os.Exit(1)
 		}
 	}
+	workers.Wait()
 }
 
 func dialFulfillment(ctx context.Context, addr string, plaintext bool, token string) (*grpc.ClientConn, error) {

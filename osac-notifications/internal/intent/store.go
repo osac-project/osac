@@ -66,6 +66,7 @@ type Record struct {
 	Severity string
 	Topic    string
 	Payload  []byte
+	Attempts int
 }
 
 // ToAccepted rebuilds an Accepted event from stored columns + payload for fan-out.
@@ -98,7 +99,9 @@ func (r Record) ToAccepted() (*cevent.Accepted, error) {
 // Intents is the outbox API used by ingest and drain.
 type Intents interface {
 	AcceptIntent(ctx context.Context, accepted *cevent.Accepted) (Result, error)
+	Get(ctx context.Context, tenant, source, id string) (Record, error)
 	MarkStatus(ctx context.Context, tenant, source, id, status string) error
+	RecordAttempt(ctx context.Context, tenant, source, id string) (int, error)
 	ListPending(ctx context.Context, limit int) ([]Record, error)
 	ClaimPending(ctx context.Context, limit int, fn func(ctx context.Context, store Intents, recs []Record) error) error
 }
@@ -154,6 +157,29 @@ func (s *Store) AcceptIntent(ctx context.Context, accepted *cevent.Accepted) (Re
 	}
 }
 
+// Get loads a stored intent.
+func (s *Store) Get(ctx context.Context, tenant, source, id string) (Record, error) {
+	if s == nil || s.db == nil {
+		return Record{}, fmt.Errorf("intent store is not configured")
+	}
+	var rec Record
+	err := s.db.QueryRow(ctx, `
+		select tenant, source, id, kind, type, severity, topic, payload, attempts
+		from notification_intent
+		where tenant = $1 and source = $2 and id = $3
+	`, tenant, source, id).Scan(
+		&rec.Tenant, &rec.Source, &rec.ID, &rec.Kind, &rec.Type, &rec.Severity, &rec.Topic, &rec.Payload,
+		&rec.Attempts,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Record{}, fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotFound)
+		}
+		return Record{}, fmt.Errorf("load notification_intent: %w", err)
+	}
+	return rec, nil
+}
+
 // MarkStatus updates a pending intent to completed or failed.
 func (s *Store) MarkStatus(ctx context.Context, tenant, source, id, status string) error {
 	if s == nil || s.db == nil {
@@ -171,6 +197,27 @@ func (s *Store) MarkStatus(ctx context.Context, tenant, source, id, status strin
 		return fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotPending)
 	}
 	return nil
+}
+
+// RecordAttempt increments attempts for a pending intent and returns the new value.
+func (s *Store) RecordAttempt(ctx context.Context, tenant, source, id string) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("intent store is not configured")
+	}
+	var attempts int
+	err := s.db.QueryRow(ctx, `
+		update notification_intent
+		set attempts = attempts + 1
+		where tenant = $1 and source = $2 and id = $3 and status = $4
+		returning attempts
+	`, tenant, source, id, StatusPending).Scan(&attempts)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotPending)
+		}
+		return 0, fmt.Errorf("record notification_intent attempt: %w", err)
+	}
+	return attempts, nil
 }
 
 // ListPending returns the oldest pending intents up to limit.
@@ -219,7 +266,7 @@ func (s *Store) listPending(ctx context.Context, limit int, forUpdate bool) ([]R
 		limit = 100
 	}
 	query := `
-		select tenant, source, id, kind, type, severity, topic, payload
+		select tenant, source, id, kind, type, severity, topic, payload, attempts
 		from notification_intent
 		where status = $1
 		order by creation_timestamp
@@ -227,7 +274,7 @@ func (s *Store) listPending(ctx context.Context, limit int, forUpdate bool) ([]R
 	`
 	if forUpdate {
 		query = `
-			select tenant, source, id, kind, type, severity, topic, payload
+			select tenant, source, id, kind, type, severity, topic, payload, attempts
 			from notification_intent
 			where status = $1
 			order by creation_timestamp
@@ -246,6 +293,7 @@ func (s *Store) listPending(ctx context.Context, limit int, forUpdate bool) ([]R
 		var rec Record
 		if err := rows.Scan(
 			&rec.Tenant, &rec.Source, &rec.ID, &rec.Kind, &rec.Type, &rec.Severity, &rec.Topic, &rec.Payload,
+			&rec.Attempts,
 		); err != nil {
 			return nil, fmt.Errorf("scan notification_intent: %w", err)
 		}
@@ -256,6 +304,9 @@ func (s *Store) listPending(ctx context.Context, limit int, forUpdate bool) ([]R
 	}
 	return out, nil
 }
+
+// ErrNotFound is returned when Get finds no matching intent row.
+var ErrNotFound = errors.New("notification_intent not found")
 
 // ErrNotPending is returned when MarkStatus finds no matching pending row.
 var ErrNotPending = errors.New("notification_intent is not pending")

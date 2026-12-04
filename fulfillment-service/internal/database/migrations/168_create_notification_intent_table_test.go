@@ -37,10 +37,12 @@ var _ = DescribeMigration("Create notification_intent table", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		var status string
-		Expect(conn.QueryRow(ctx, `select status from notification_intent
+		var attempts int
+		Expect(conn.QueryRow(ctx, `select status, attempts from notification_intent
             where tenant = 'acme' and source = 'osac-fulfillment' and id = 'evt-1'`).
-			Scan(&status)).To(Succeed())
+			Scan(&status, &attempts)).To(Succeed())
 		Expect(status).To(Equal("pending"))
+		Expect(attempts).To(Equal(0))
 
 		_, err = conn.Exec(ctx, `insert into notification_intent
             (tenant, source, id, kind, type, severity, topic, payload)

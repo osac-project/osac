@@ -27,6 +27,7 @@ create table notification_intent (
   topic text not null,
   payload jsonb not null,
   status text not null default 'pending',
+  attempts int not null default 0,
   creation_timestamp timestamp with time zone not null default now(),
   primary key (tenant, source, id),
   constraint notification_intent_status_check check (status in ('pending', 'completed', 'failed'))

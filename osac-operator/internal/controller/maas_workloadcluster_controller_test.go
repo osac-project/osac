@@ -118,6 +118,28 @@ func TestManagedClusterAvailability(t *testing.T) {
 	require.Equal(t, "probe failed", message)
 }
 
+func TestManagedClusterAcceptanceRequiresHubAcceptedCondition(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		conditions []any
+		accepted   bool
+		reason     string
+	}{
+		{name: "accepted", conditions: []any{map[string]any{"type": "HubAcceptedManagedCluster", "status": "True"}}, accepted: true, reason: "HubAccepted"},
+		{name: "denied", conditions: []any{map[string]any{"type": "HubAcceptedManagedCluster", "status": "False", "reason": "HubClusterAdminDenied"}}, reason: "HubClusterAdminDenied"},
+		{name: "missing", conditions: []any{map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True"}}, reason: "ManagedClusterAcceptanceMissing"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			managedCluster := &unstructured.Unstructured{Object: map[string]any{
+				"status": map[string]any{"conditions": test.conditions},
+			}}
+			accepted, reason, _ := managedClusterAcceptance(managedCluster)
+			require.Equal(t, test.accepted, accepted)
+			require.Equal(t, test.reason, reason)
+		})
+	}
+}
+
 func TestManagedClusterIdentityReadsIDClaim(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -145,13 +167,25 @@ func TestManagedClusterIdentityReadsIDClaim(t *testing.T) {
 func TestUpdateRegistrationObservationBindsIdentityAndAppliesDesiredLabels(t *testing.T) {
 	registration := testMaaSSpokeRegistration("spoke-id", "")
 	managedCluster := testIdentityManagedCluster("cluster-identity-1", map[string]any{"owner": "acm"})
+	managedCluster.SetResourceVersion("7")
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	}, managedCluster)
+	var patchBody []byte
+	remote.PrependReactor("patch", "managedclusters", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		patchBody = action.(k8stesting.PatchAction).GetPatch()
+		return false, nil, nil
+	})
 	kubeClient := projectedSpokeTestClient(t, registration.GetId())
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
 
 	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	var patchObject map[string]any
+	require.NoError(t, json.Unmarshal(patchBody, &patchObject))
+	metadataPatch, found, err := unstructured.NestedMap(patchObject, "metadata")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "7", metadataPatch["resourceVersion"], "label changes are bound to the identity-checked ManagedCluster version")
 	stored := &v1alpha1.WorkloadCluster{}
 	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Equal(t, "cluster-identity-1", stored.Status.ManagedClusterIdentity)
@@ -206,6 +240,33 @@ func TestUpdateRegistrationObservationWithoutIdentityDoesNotBindOrApplyLabels(t 
 	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
 	require.Empty(t, stored.Status.ManagedClusterIdentity)
 	require.Equal(t, "ManagedClusterIdentityUnavailable", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
+	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
+}
+
+func TestUpdateRegistrationObservationDoesNotReportUnacceptedManagedClusterAvailable(t *testing.T) {
+	registration := testMaaSSpokeRegistration("spoke-id", "pinned-identity")
+	managedCluster := testIdentityManagedCluster("replacement-identity", map[string]any{"owner": "acm"})
+	conditions, _, err := unstructured.NestedSlice(managedCluster.Object, "status", "conditions")
+	require.NoError(t, err)
+	conditions[0].(map[string]any)["status"] = "False"
+	conditions[0].(map[string]any)["reason"] = "HubClusterAdminDenied"
+	conditions[0].(map[string]any)["message"] = "Rejected by hub administrator."
+	require.NoError(t, unstructured.SetNestedSlice(managedCluster.Object, conditions, "status", "conditions"))
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	}, managedCluster)
+	kubeClient := projectedSpokeTestClientWithIdentity(t, registration.GetId(), "pinned-identity")
+	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, namespace: "osac"}
+
+	require.NoError(t, reconciler.updateRegistrationObservation(context.Background(), registration, remote, managedCluster))
+	stored := &v1alpha1.WorkloadCluster{}
+	require.NoError(t, kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, stored))
+	require.Equal(t, "pinned-identity", stored.Status.ManagedClusterIdentity)
+	require.Equal(t, "HubClusterAdminDenied", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
+	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status)
+	require.Equal(t, metav1.ConditionFalse, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "LabelsReconciled").Status)
 	updated, err := remote.Resource(managedClusterGVR).Get(context.Background(), managedCluster.GetName(), metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"owner": "acm"}, updated.GetLabels())
@@ -276,7 +337,10 @@ func testIdentityManagedCluster(identity string, labels map[string]any) *unstruc
 		"apiVersion": "cluster.open-cluster-management.io/v1",
 		"kind":       "ManagedCluster",
 		"metadata":   map[string]any{"name": "registered-spoke", "labels": labels},
-		"status":     map[string]any{"clusterClaims": claims, "conditions": []any{map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined", "message": "available"}}},
+		"status": map[string]any{"clusterClaims": claims, "conditions": []any{
+			map[string]any{"type": "HubAcceptedManagedCluster", "status": "True", "reason": "HubClusterAdminAccepted"},
+			map[string]any{"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined", "message": "available"},
+		}},
 	}}
 }
 
@@ -293,6 +357,11 @@ func TestManagedClusterLabelsPatchReconcilesDesiredKeysAndPreservesUnmanagedKeys
 	require.False(t, isMaaSManagedLabel("owner"))
 	require.True(t, isMaaSManagedLabel("ai-grid/unmanaged-by-another-component"))
 	require.True(t, isMaaSManagedLabel("location"))
+}
+
+func TestManagedClusterLabelsPatchAppliesRequestedEmptyValueToAbsentKey(t *testing.T) {
+	patch := managedClusterLabelsPatch(map[string]string{"owner": "provider"}, map[string]string{"location": ""})
+	require.Equal(t, map[string]any{"location": ""}, patch)
 }
 
 func TestDiscoverySeedsDesiredLabelsFromExistingManagedCluster(t *testing.T) {
@@ -508,21 +577,35 @@ func TestReconcileRejectsMismatchedFulfillmentProjection(t *testing.T) {
 func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T) {
 	var apiAvailable atomic.Bool
 	var watchAvailable atomic.Bool
+	var watchRequests atomic.Uint64
+	var healthyWatchRequests atomic.Uint64
 	var managedClusterMu sync.Mutex
-	watchRequests := make(chan struct{}, 10)
 	managedCluster := map[string]any{
 		"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
-		"metadata": map[string]any{"name": "spoke-cluster", "labels": map[string]any{
+		"metadata": map[string]any{"name": "spoke-cluster", "resourceVersion": "1", "labels": map[string]any{
 			"owner": "acm", "ai-grid/enabled": "true", "ai-grid/role": "ingress",
 			"ai-grid/stale": "remove-me", "location": "old",
 		}},
 		"status": map[string]any{
 			"clusterClaims": []any{map[string]any{"name": managedClusterIdentityClaim, "value": "spoke-cluster-identity"}},
 			"conditions": []any{map[string]any{
+				"type": "HubAcceptedManagedCluster", "status": "True", "reason": "HubClusterAdminAccepted",
+			}, map[string]any{
 				"type": "ManagedClusterConditionAvailable", "status": "True", "reason": "Joined",
 				"message": "ManagedCluster is available.",
 			}},
 		},
+	}
+	jsonWriteErrors := make(chan error, 4)
+	writeJSON := func(w http.ResponseWriter, object any) {
+		body, err := json.Marshal(object)
+		if err != nil {
+			jsonWriteErrors <- err
+			return
+		}
+		if _, err := w.Write(append(body, '\n')); err != nil {
+			jsonWriteErrors <- err
+		}
 	}
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		managedClustersPath := "/apis/cluster.open-cluster-management.io/v1/managedclusters"
@@ -532,10 +615,7 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			return
 		}
 		if r.URL.Query().Get("watch") == "true" {
-			select {
-			case watchRequests <- struct{}{}:
-			default:
-			}
+			watchRequests.Add(1)
 			if !apiAvailable.Load() {
 				http.Error(w, "MaaS API unavailable", http.StatusServiceUnavailable)
 				return
@@ -544,13 +624,13 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 				http.Error(w, "MaaS watch forbidden", http.StatusForbidden)
 				return
 			}
+			healthyWatchRequests.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			encoder := json.NewEncoder(w)
 			managedClusterMu.Lock()
-			_ = encoder.Encode(map[string]any{"type": "ADDED", "object": managedCluster})
+			writeJSON(w, map[string]any{"type": "ADDED", "object": managedCluster})
 			managedClusterMu.Unlock()
-			_ = encoder.Encode(map[string]any{"type": "BOOKMARK", "object": map[string]any{
+			writeJSON(w, map[string]any{"type": "BOOKMARK", "object": map[string]any{
 				"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedCluster",
 				"metadata": map[string]any{
 					"resourceVersion": "1",
@@ -575,7 +655,8 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			}
 			var patch struct {
 				Metadata struct {
-					Labels map[string]*string `json:"labels"`
+					ResourceVersion string             `json:"resourceVersion"`
+					Labels          map[string]*string `json:"labels"`
 				} `json:"metadata"`
 			}
 			if err := json.Unmarshal(body, &patch); err != nil {
@@ -584,6 +665,11 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			}
 			managedClusterMu.Lock()
 			metadata := managedCluster["metadata"].(map[string]any)
+			if patch.Metadata.ResourceVersion == "" || patch.Metadata.ResourceVersion != metadata["resourceVersion"] {
+				managedClusterMu.Unlock()
+				http.Error(w, "ManagedCluster resourceVersion precondition failed", http.StatusConflict)
+				return
+			}
 			labels, _ := metadata["labels"].(map[string]any)
 			if labels == nil {
 				labels = make(map[string]any)
@@ -599,20 +685,20 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			managedClusterMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			managedClusterMu.Lock()
-			_ = json.NewEncoder(w).Encode(managedCluster)
+			writeJSON(w, managedCluster)
 			managedClusterMu.Unlock()
 			return
 		}
 		if r.URL.Path == managedClusterPath {
 			w.Header().Set("Content-Type", "application/json")
 			managedClusterMu.Lock()
-			_ = json.NewEncoder(w).Encode(managedCluster)
+			writeJSON(w, managedCluster)
 			managedClusterMu.Unlock()
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		managedClusterMu.Lock()
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"apiVersion": "cluster.open-cluster-management.io/v1", "kind": "ManagedClusterList",
 			"metadata": map[string]string{"resourceVersion": "1"}, "items": []any{managedCluster},
 		})
@@ -712,11 +798,12 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 	request := ctrl.Request{NamespacedName: types.NamespacedName{Name: hub.Name, Namespace: hub.Namespace}}
 	apiAvailable.Store(true)
 	watchAvailable.Store(false)
+	watchRequestsBeforeReconcile := watchRequests.Load()
 	_, err = r.Reconcile(context.Background(), request)
 	require.NoError(t, err)
-	waitForMaaSWatch(t, watchRequests)
+	waitForMaaSWatch(t, &watchRequests, watchRequestsBeforeReconcile)
 	require.Contains(t, r.watchers, hub.Name)
-	assertMaaSWatchFailureAndRecovery(t, client, hubRegistration.GetId(), spokeRegistration.GetId(), &watchAvailable, watchRequests)
+	assertMaaSWatchFailureAndRecovery(t, client, hubRegistration.GetId(), spokeRegistration.GetId(), &watchAvailable, &healthyWatchRequests)
 	managedClusterMu.Lock()
 	labels, _, _ := unstructured.NestedStringMap(managedCluster, "metadata", "labels")
 	managedClusterMu.Unlock()
@@ -729,9 +816,10 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 	require.NoError(t, err)
 	require.NotContains(t, r.watchers, hub.Name, "credential lookup failure must invalidate the informer")
 	secrets.err = nil
+	healthyWatchesBeforeRecovery := healthyWatchRequests.Load()
 	_, err = r.Reconcile(context.Background(), request)
 	require.NoError(t, err)
-	waitForMaaSWatch(t, watchRequests)
+	waitForMaaSWatch(t, &healthyWatchRequests, healthyWatchesBeforeRecovery)
 	require.Contains(t, r.watchers, hub.Name)
 
 	apiAvailable.Store(false)
@@ -744,9 +832,10 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 	require.Equal(t, "True", projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Unreachable"))
 
 	apiAvailable.Store(true)
+	healthyWatchesBeforeRecovery = healthyWatchRequests.Load()
 	_, err = r.Reconcile(context.Background(), request)
 	require.NoError(t, err)
-	waitForMaaSWatch(t, watchRequests)
+	waitForMaaSWatch(t, &healthyWatchRequests, healthyWatchesBeforeRecovery)
 	require.Contains(t, r.watchers, hub.Name)
 	require.Eventually(t, func() bool {
 		return projectedMaaSTestConditionStatus(t, client, "osac", hubRegistration.GetId(), "Available") == "True" &&
@@ -754,10 +843,16 @@ func TestHubOutageMarksSpokesUnavailableAndRecoveryRestartsWatcher(t *testing.T)
 			projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Available") == "True" &&
 			projectedMaaSTestConditionStatus(t, client, "osac", spokeRegistration.GetId(), "Unreachable") == "False"
 	}, 5*time.Second, 10*time.Millisecond, "informer should restore the spoke observation after hub recovery")
+	select {
+	case err := <-jsonWriteErrors:
+		require.NoError(t, err, "test API server should write valid JSON responses")
+	default:
+	}
 }
 
 func assertMaaSWatchFailureAndRecovery(
-	t *testing.T, client clnt.Client, hubID, spokeID string, watchAvailable *atomic.Bool, watchRequests <-chan struct{},
+	t *testing.T, client clnt.Client, hubID, spokeID string, watchAvailable *atomic.Bool,
+	healthyWatchRequests *atomic.Uint64,
 ) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -775,8 +870,9 @@ func assertMaaSWatchFailureAndRecovery(
 			string(labels.Status) == string(metav1.ConditionUnknown) && labels.Reason == maasHubWatchUnavailableReason
 	}, 5*time.Second, 10*time.Millisecond, "spokes should be unavailable while the MaaS Hub watch is rejected")
 
+	healthyWatchesBeforeRecovery := healthyWatchRequests.Load()
 	watchAvailable.Store(true)
-	waitForMaaSWatch(t, watchRequests)
+	waitForMaaSWatch(t, healthyWatchRequests, healthyWatchesBeforeRecovery)
 	require.Eventually(t, func() bool {
 		return projectedMaaSTestConditionStatus(t, client, "osac", hubID, "Available") == "True" &&
 			projectedMaaSTestConditionStatus(t, client, "osac", hubID, "Unreachable") == "False" &&
@@ -806,6 +902,7 @@ type maasTestWorkloadClustersClient struct {
 	createRequest *privatev1.WorkloadClustersCreateRequest
 	updateErr     error
 	deleteErr     error
+	deleteCalls   int
 	getCalls      int
 	updateCalls   int
 	signalCalls   int
@@ -866,6 +963,7 @@ func (c *maasTestWorkloadClustersClient) Signal(context.Context, *privatev1.Work
 func (c *maasTestWorkloadClustersClient) Delete(_ context.Context, request *privatev1.WorkloadClustersDeleteRequest, _ ...grpc.CallOption) (*privatev1.WorkloadClustersDeleteResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.deleteCalls++
 	if c.deleteErr != nil {
 		return nil, c.deleteErr
 	}
@@ -873,7 +971,7 @@ func (c *maasTestWorkloadClustersClient) Delete(_ context.Context, request *priv
 	return privatev1.WorkloadClustersDeleteResponse_builder{}.Build(), nil
 }
 
-func TestReconcileSnapshotCleansMissingSpokes(t *testing.T) {
+func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T) {
 	manualName := "missing-manual-cluster"
 	manual := privatev1.WorkloadCluster_builder{
 		Id: "manual-id", Metadata: privatev1.Metadata_builder{Name: manualName, Tenant: sharedTenant}.Build(),
@@ -893,26 +991,44 @@ func TestReconcileSnapshotCleansMissingSpokes(t *testing.T) {
 	client := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{
 		manual.GetId(): manual, auto.GetId(): auto,
 	}}
-	kubeClient := projectedSpokeTestClient(t, manual.GetId())
+	kubeClient := projectedSpokeTestClientWithIDs(t, manual.GetId(), auto.GetId())
+	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"}}
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	})
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
 
-	require.NoError(t, reconciler.reconcileSpokeSnapshot(context.Background(), "hub-id", nil))
+	require.NoError(t, reconciler.reconcileSpokeSnapshot(context.Background(), hub, remote, nil))
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", manual.GetId(), "Available").Reason)
-	require.NotContains(t, client.registrations, auto.GetId())
+	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available").Reason)
+	require.Contains(t, client.registrations, manual.GetId())
+	require.Contains(t, client.registrations, auto.GetId())
+	require.Zero(t, client.deleteCalls)
 }
 
-func TestDeletedManagedClusterMarksManualRegistrationUnavailableInProjectedCR(t *testing.T) {
+func TestDeletedManagedClusterKeepsRegistrationsAndMarksThemUnavailable(t *testing.T) {
 	registration := privatev1.WorkloadCluster_builder{
 		Id: "manual-id", Metadata: privatev1.Metadata_builder{Name: "manual-cluster", Tenant: sharedTenant}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
 			MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: "hub-id"}.Build(),
 		}.Build()}.Build(),
 	}.Build()
-	client := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{registration.GetId(): registration}}
-	kubeClient := projectedSpokeTestClient(t, registration.GetId())
+	auto := proto.Clone(registration).(*privatev1.WorkloadCluster)
+	auto.SetId("auto-id")
+	auto.GetMetadata().SetName("auto-managed-cluster")
+	auto.GetSpec().GetMaasSpokeConfig().SetManagedClusterName("manual-cluster")
+	auto.GetSpec().GetMaasSpokeConfig().SetAutoDiscovered(true)
+	client := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{
+		registration.GetId(): registration, auto.GetId(): auto,
+	}}
+	kubeClient := projectedSpokeTestClientWithIDs(t, registration.GetId(), auto.GetId())
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
 	require.NoError(t, reconciler.reconcileDeletedManagedCluster(context.Background(), "hub-id", "manual-cluster"))
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
+	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available").Reason)
+	require.Contains(t, client.registrations, registration.GetId())
+	require.Contains(t, client.registrations, auto.GetId())
+	require.Zero(t, client.deleteCalls)
 }
 
 func TestMaaSStatusUpdatesProjectedCRWithoutWritingFulfillment(t *testing.T) {
@@ -930,6 +1046,17 @@ func TestMaaSStatusUpdatesProjectedCRWithoutWritingFulfillment(t *testing.T) {
 
 func projectedSpokeTestClient(t *testing.T, id string) clnt.Client {
 	return projectedSpokeTestClientWithIdentity(t, id, "")
+}
+
+func projectedSpokeTestClientWithIDs(t *testing.T, ids ...string) clnt.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	objects := make([]clnt.Object, 0, len(ids))
+	for _, id := range ids {
+		objects = append(objects, &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: "osac"}})
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(objects...).Build()
 }
 
 func projectedSpokeTestClientWithIdentity(t *testing.T, id, identity string) clnt.Client {
@@ -977,11 +1104,8 @@ func projectedMaaSTestConditionStatus(t *testing.T, client clnt.Client, namespac
 	return ""
 }
 
-func waitForMaaSWatch(t *testing.T, watchRequests <-chan struct{}) {
+func waitForMaaSWatch(t *testing.T, watchRequests *atomic.Uint64, previous uint64) {
 	t.Helper()
-	select {
-	case <-watchRequests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the MaaS ManagedCluster informer to start watching")
-	}
+	require.Eventually(t, func() bool { return watchRequests.Load() > previous }, 5*time.Second, 10*time.Millisecond,
+		"timed out waiting for the MaaS ManagedCluster informer to start watching")
 }

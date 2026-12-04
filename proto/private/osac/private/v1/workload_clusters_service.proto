@@ -104,6 +104,7 @@ service WorkloadClusters {
     };
   }
 
+  // WorkloadCluster deletion is not implemented and returns Unimplemented.
   rpc Delete(WorkloadClustersDeleteRequest) returns (WorkloadClustersDeleteResponse) {
     option (google.api.http) = {delete: "/api/private/v1/workload_clusters/{id}"};
   }

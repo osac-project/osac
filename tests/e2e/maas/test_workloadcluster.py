@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -19,8 +20,20 @@ _MANAGED_CLUSTER_API = "cluster.open-cluster-management.io/v1"
 
 
 def _workloadclusters(client: GRPCClient) -> list[dict[str, Any]]:
-    response = client.call(service=f"{PRIVATE_API}.WorkloadClusters/List")
-    return response.get("items", [])
+    items: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        response = client.call(
+            service=f"{PRIVATE_API}.WorkloadClusters/List",
+            data={"offset": offset, "limit": 100},
+        )
+        page = response.get("items", [])
+        if not page:
+            return items
+        items.extend(page)
+        offset += len(page)
+        if offset >= response.get("total", offset):
+            return items
 
 
 def _find_registration(client: GRPCClient, name: str) -> dict[str, Any] | None:
@@ -32,7 +45,7 @@ def _condition(registration: dict[str, Any], condition_type: str) -> dict[str, A
         (
             condition
             for condition in registration.get("status", {}).get("conditions", [])
-            if condition["type"] == condition_type
+            if condition.get("type") == condition_type
         ),
         None,
     )
@@ -70,6 +83,12 @@ def _apply_managedcluster(
     status = {
         "clusterClaims": [{"name": "id.k8s.io", "value": identity or f"test-{name}"}],
         "conditions": [
+            {
+                "type": "HubAcceptedManagedCluster",
+                "status": "True",
+                "reason": "HubClusterAdminAccepted",
+                "message": "Accepted by hub cluster admin.",
+            },
             {
                 "type": "ManagedClusterConditionAvailable",
                 "status": "True" if available else "False",
@@ -128,7 +147,7 @@ def _assert_manual_spoke_role_can_change_without_auto_discovered(kubeconfig: str
         "metadata": {"name": name, "namespace": namespace},
         "spec": {
             "sourceHub": "source-hub-id",
-            "clusterTypes": ["MAAS_SPOKE"],
+            "clusterTypes": ["MAAS_SPOKE", "VMAAS"],
             "maasSpokeConfig": {"maasHub": "maas-hub-id", "role": "INFERENCE"},
         },
     }
@@ -164,10 +183,6 @@ def _assert_manual_spoke_role_can_change_without_auto_discovered(kubeconfig: str
         )
 
 
-def _delete_by_id(client: GRPCClient, service: str, resource_id: str) -> None:
-    client.call(service=f"{PRIVATE_API}.{service}/Delete", data={"id": resource_id})
-
-
 def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
     private_cli: OsacCLI, private_grpc: GRPCClient, k8s_hub_client: K8sClient, namespace: str
 ) -> None:
@@ -182,14 +197,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
     manual_spoke_name = manual_managedcluster_name
     discovered_managedcluster_name = unique_name("maas-e2e-discovered-mc")
     discovered_spoke_name = ""
-    created_ids: dict[str, str] = {}
-    created_names = {
-        "secret": secret_name,
-        "workloadcluster_hub": hub_name,
-        "manual_spoke": manual_spoke_name,
-        "discovered_spoke": discovered_managedcluster_name,
-    }
-
     try:
         _assert_crd_rejects_dual_maas_role(osac_host_kubeconfig, namespace)
         _assert_manual_spoke_role_can_change_without_auto_discovered(osac_host_kubeconfig, namespace)
@@ -218,9 +225,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "--from-file",
             f"kubeconfig={maas_kubeconfig}",
         )
-        secrets = private_grpc.call(service=f"{PRIVATE_API}.Secrets/List").get("items", [])
-        secret = next(item for item in secrets if item.get("metadata", {}).get("name") == secret_name)
-        created_ids["secret"] = secret["id"]
 
         private_cli._run(
             "create",
@@ -236,9 +240,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "--namespace",
             "ai-grid",
         )
-        created_hub = _find_registration(private_grpc, hub_name)
-        if created_hub is not None:
-            created_ids["workloadcluster_hub"] = created_hub["id"]
         hub = _wait_for_registration(
             private_grpc,
             hub_name,
@@ -246,7 +247,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             and _condition(item, "Available")["status"] == "True",
             "MaaS Hub WorkloadCluster",
         )
-        created_ids["workloadcluster_hub"] = hub["id"]
 
         projected_hub = poll_until(
             fn=lambda: _get_projected_workloadcluster(k8s_hub_client, hub["id"], namespace),
@@ -280,9 +280,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "--managed-cluster-label",
             "location=west",
         )
-        created_manual_spoke = _find_registration(private_grpc, manual_spoke_name)
-        if created_manual_spoke is not None:
-            created_ids["manual_spoke"] = created_manual_spoke["id"]
         manual_spoke = _wait_for_registration(
             private_grpc,
             manual_spoke_name,
@@ -292,7 +289,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             and _condition(item, "LabelsReconciled")["status"] == "True",
             "manually registered MaaS spoke",
         )
-        created_ids["manual_spoke"] = manual_spoke["id"]
         assert manual_spoke["spec"]["maasSpokeConfig"]["maasHub"]["id"] == hub["id"]
         assert not manual_spoke["spec"]["maasSpokeConfig"].get("autoDiscovered", False)
         assert "secret" not in manual_spoke["spec"]
@@ -364,7 +360,6 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             resource_id=discovered_managedcluster_name,
         )
         discovered_spoke_name = discovered["metadata"]["name"]
-        created_ids["discovered_spoke"] = discovered["id"]
         assert discovered["spec"]["maasSpokeConfig"]["autoDiscovered"] is True
         assert discovered["spec"]["maasSpokeConfig"]["role"] == "AI_GRID_ROLE_INFERENCE"
         assert discovered["spec"]["maasSpokeConfig"]["managedClusterLabels"] == {"ai-grid/enabled": "true"}
@@ -443,41 +438,26 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             resource_id=discovered_spoke_name,
         )
         run("kubectl", "--kubeconfig", maas_host_kubeconfig, "delete", "managedcluster", discovered_managedcluster_name)
-        poll_until(
-            fn=lambda: _find_discovered_spoke(private_grpc, hub["id"], discovered_managedcluster_name),
-            until=lambda item: item is None,
-            retries=60,
-            delay=3,
-            description="remove auto-discovered registration after ACM ManagedCluster deletion",
-            retry_on_error=True,
-            resource_kind=WaitResourceKind.WORKLOAD_CLUSTER,
-            resource_id=discovered_managedcluster_name,
+        missing_spoke = _wait_for_registration(
+            private_grpc,
+            discovered_spoke_name,
+            lambda item: _condition(item, "Available") is not None
+            and _condition(item, "Available")["status"] == "False"
+            and _condition(item, "Available")["reason"] == "ManagedClusterNotFound",
+            "retained auto-discovered spoke with missing ManagedCluster condition",
         )
-        created_ids.pop("discovered_spoke", None)
+        assert missing_spoke["id"] == discovered["id"]
+        assert _condition(missing_spoke, "LabelsReconciled")["status"] == "False"
+        assert _condition(missing_spoke, "Available")["reason"] == "ManagedClusterNotFound"
         assert _find_registration(private_grpc, manual_spoke_name) is not None
     finally:
-        for key in ("discovered_spoke", "manual_spoke", "workloadcluster_hub"):
-            resource_id = created_ids.get(key)
-            if resource_id is None:
-                registration = (
-                    _find_discovered_spoke(private_grpc, created_ids.get("workloadcluster_hub", ""), created_names[key])
-                    if key == "discovered_spoke"
-                    else _find_registration(private_grpc, created_names[key])
-                )
-                if registration is not None:
-                    resource_id = registration["id"]
-            if resource_id:
-                _delete_by_id(private_grpc, "WorkloadClusters", resource_id)
-        secret_id = created_ids.get("secret")
-        if secret_id is None:
-            secrets = private_grpc.call(service=f"{PRIVATE_API}.Secrets/List").get("items", [])
-            secret = next((item for item in secrets if item.get("metadata", {}).get("name") == secret_name), None)
-            if secret is not None:
-                secret_id = secret["id"]
-        if secret_id:
-            _delete_by_id(private_grpc, "Secrets", secret_id)
+        # WorkloadCluster disconnect is intentionally unimplemented. This E2E
+        # runs in a disposable environment, which removes its registrations
+        # and referenced Secret at environment teardown.
+        active_exception = sys.exc_info()[1]
+        cleanup_errors = []
         for managed_cluster_name in (manual_managedcluster_name, discovered_managedcluster_name):
-            run_unchecked(
+            output, return_code = run_unchecked(
                 "kubectl",
                 "--kubeconfig",
                 maas_host_kubeconfig,
@@ -486,6 +466,14 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
                 managed_cluster_name,
                 "--ignore-not-found=true",
             )
+            if return_code != 0:
+                cleanup_errors.append(f"{managed_cluster_name}: {output}")
+        if cleanup_errors:
+            message = "Failed to clean up ACM ManagedCluster fixtures: " + "; ".join(cleanup_errors)
+            if active_exception is not None:
+                active_exception.add_note(message)
+            else:
+                raise RuntimeError(message)
 
 
 def _find_discovered_spoke(client: GRPCClient, hub_id: str, managed_cluster_name: str) -> dict[str, Any] | None:

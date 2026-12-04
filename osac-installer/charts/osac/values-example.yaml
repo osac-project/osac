@@ -446,8 +446,6 @@ bmf:
     tokenValue: ""
     # [OPTIONAL] PEM CA certificate stored in a dedicated Secret and mounted read-only.
     caCert: ""
-    # HTTP endpoints are disabled unless this explicit opt-in is true.
-    clientAllowInsecureHTTP: false
 
 # ---------------------
 # BMF Secret API client

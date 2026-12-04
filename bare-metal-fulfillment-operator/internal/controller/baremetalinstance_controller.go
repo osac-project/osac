@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Package controller implements the controller logic
 package controller
 
 import (
@@ -128,7 +129,7 @@ func NewBareMetalInstanceReconciler(
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=networkclasses,verbs=get;list;watch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the pool closer to the desired state.
+// move the current state of the instance closer to the desired state.
 func (r *BareMetalInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	log.Info("BareMetalInstance reconcile start")
@@ -345,10 +346,6 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
 	}
 
-	if poolID, ok := bareMetalInstance.GetPoolID(); ok {
-		combinedLabels[shared.OsacBareMetalPoolIDLabel] = poolID
-	}
-
 	inventoryHost, err := r.InventoryClient.AssignHost(
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
@@ -446,13 +443,10 @@ func networkAttachmentStatusFor(
 func inventoryLabelsToRemove(bmi *v1alpha1.BareMetalInstance) []string {
 	var labels []string
 	if bmi.Spec.InventoryLabels != nil {
-		labels = make([]string, 0, len(bmi.Spec.InventoryLabels)+1)
+		labels = make([]string, 0, len(bmi.Spec.InventoryLabels))
 		for key := range bmi.Spec.InventoryLabels {
 			labels = append(labels, key)
 		}
-	}
-	if _, ok := bmi.GetPoolID(); ok {
-		labels = append(labels, shared.OsacBareMetalPoolIDLabel)
 	}
 	return labels
 }

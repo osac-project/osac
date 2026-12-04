@@ -603,8 +603,6 @@ jobs:
             kubectl get deployments -n osac
             echo "=== BMF operator logs ==="
             kubectl logs -n osac -l app.kubernetes.io/name=bmf --tail=100
-            echo "=== BareMetalPools ==="
-            kubectl get baremetalpools -n osac -o yaml
             echo "=== BareMetalInstances ==="
             kubectl get baremetalinstances -n osac -o yaml
             echo "=== BareMetalHosts ==="

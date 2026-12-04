@@ -2461,7 +2461,7 @@ configure endpoint routes and DNS outside OSAC.
   oc get baremetalhosts -A
   ```
 
-- Create a `BareMetalPool` or `BareMetalInstance` custom resource and confirm
+- Create a `BareMetalInstance` custom resource and confirm
   that the Bare Metal Fulfillment Operator reconciles it.
 
 ---

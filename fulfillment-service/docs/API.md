@@ -726,11 +726,14 @@ All methods of all services must have `google.api.http` options that define the 
 ### URL paths
 
 For each object type there is a URL path derived from the type name, converted to `snake_case` and
-pluralized. For example, the `BareMetalInstance` type maps to `baremetal_instances`.
+pluralized. For example, the `BareMetalInstance` type maps to `bare_metal_instances`.
 
-The full URL for the public collection is `/api/fulfillment/v1/baremetal_instances`. Individual
+The full URL for the public collection is `/api/fulfillment/v1/bare_metal_instances`. Individual
 objects are identified by appending the `id`:
-`/api/fulfillment/v1/baremetal_instances/{id}`.
+`/api/fulfillment/v1/bare_metal_instances/{id}`.
+
+During the migration, both API prefixes also accept the previous `baremetal_` paths for instances,
+instance catalog items, and instance templates.
 
 ### Flat URL space
 

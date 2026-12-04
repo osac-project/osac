@@ -297,6 +297,13 @@ Single-node VMaaS development/CI deployments can opt in with
 `false`, preserving direct TopoLVM classes; ClusterOrder/CaaS stays on its
 legacy storage path.
 
+This flag creates StorageClasses; it does not install the driver.
+`csi_driver_install_enabled` separately controls the AAP Helm installation and
+also defaults to `false`. The role installs the driver only when a supported
+provider (`vast`, `netapp`, or `pure`) is dispatched; an LVMS-only dispatch does
+not install it. The infrastructure LVMS settings are described in the
+[Helm deployment guide](../docs/guides/installation/helm-deployment-guide.md#storage-class).
+
 The selector does not migrate existing classes or volumes. If a same-name
 class already exists with incompatible provisioner, parameters, reclaim policy
 or binding mode, the role fails before modifying any local classes and explains
@@ -388,9 +395,10 @@ export ANSIBLE_GALAXY_SERVER_DEFAULT_URL=https://galaxy.ansible.com/
 export ANSIBLE_GALAXY_SERVER_AUTOMATION_HUB_TOKEN=<Get your token from https://console.redhat.com/ansible/automation-hub/token>
 ```
 
-Then re-vendor the collections:
+Then re-vendor the collections and apply OSAC's reviewed dependency floors,
+unused upstream test-dependency exclusions, targeted test/example corrections,
+and credential-example sanitization:
 
 ```
-rm -rf vendor
-ansible-galaxy collection install -r collections/requirements.yml
+make vendor-collections
 ```

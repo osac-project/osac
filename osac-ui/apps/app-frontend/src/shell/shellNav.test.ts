@@ -122,6 +122,12 @@ describe('navRowsForRole', () => {
         },
         {
           kind: 'link',
+          id: 'subnets',
+          label: 'Subnets',
+          path: '/networking/subnets',
+        },
+        {
+          kind: 'link',
           id: 'security-groups',
           label: 'Security groups',
           path: '/networking/security-groups',
@@ -167,6 +173,13 @@ describe('navRowsForRole', () => {
       id: 'nav-infrastructure',
       label: 'Infrastructure',
       children: [
+        {
+          kind: 'link',
+          id: 'add-on-operators',
+          label: 'Add-on operators',
+          path: '/admin/infrastructure/add-on-operators',
+          service: ServiceTier.CAAS,
+        },
         {
           kind: 'link',
           id: 'instance-types',

@@ -134,15 +134,21 @@ func (r *Reconciler) resolveWorkerCreationInputs(
 // unrelated event. A prerequisite wait/error is reported without created so the
 // caller can still converge teardown, Agents and NodePool replicas.
 func (r *Reconciler) reconcileWorkerCreation(
-	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster, observed *workerObservation, infra infraEnvEvidence,
+	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster, observed *workerObservation, infra infraEnvEvidence, infraWait ctrl.Result,
 ) (bool, ctrl.Result, error) {
 	if _, prev := selectDueSlot(co, time.Now()); prev == nil && !workerCreationDue(co) {
 		res, err := r.refreshWorkerReadiness(ctx, co, infra)
 		if err != nil || !res.IsZero() {
 			return false, res, err
 		}
-		res, err = r.reconcileDueWorkerCreation(ctx, co, cluster, workerCreationInputs{}, observed)
-		return false, res, err
+		// A retry becoming due during refresh needs a fresh pass to resolve its inputs.
+		if err := r.reconcileIdleWorkerCapacity(ctx, co); err != nil {
+			return false, ctrl.Result{}, err
+		}
+		return false, infraWait, nil
+	}
+	if !infraWait.IsZero() {
+		return false, infraWait, nil
 	}
 	expected := co.DeepCopy()
 	inputs, res, err := r.resolveWorkerCreationInputs(ctx, co, infra)
@@ -209,34 +215,21 @@ func (r *Reconciler) reconcileDueWorkerCapacity(
 	}
 	nr, prev := selectDueSlot(co, time.Now())
 	if prev == nil {
-		res, err := r.reconcileDueWorkerCreation(ctx, co, cluster, inputs, observed)
-		return false, res, err
+		return false, ctrl.Result{}, r.reconcileIdleWorkerCapacity(ctx, co)
 	}
 	res, err := r.createSelectedWorker(ctx, co, cluster, nr, prev, inputs, observed)
 	return true, res, err
 }
 
-// reconcileDueWorkerCreation selects the due slot and creates it with already
-// resolved inputs. Without a due slot it only revalidates the capacity plan and
-// clears a recovered fulfillment-service condition.
-func (r *Reconciler) reconcileDueWorkerCreation(
-	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
-	inputs workerCreationInputs, observed *workerObservation,
-) (ctrl.Result, error) {
-	nr, prev := selectDueSlot(co, time.Now())
-	if prev == nil {
-		if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
-			return ctrl.Result{}, err
-		}
-		if apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionFulfillmentServiceUnavailable) {
-			if err := r.setFulfillmentServiceUnavailable(ctx, co, metav1.ConditionFalse,
-				reasonFulfillmentAvailable, "fulfillment service recovered"); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
+func (r *Reconciler) reconcileIdleWorkerCapacity(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
+		return err
 	}
-	return r.createSelectedWorker(ctx, co, cluster, nr, prev, inputs, observed)
+	if apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionFulfillmentServiceUnavailable) {
+		return r.setFulfillmentServiceUnavailable(ctx, co, metav1.ConditionFalse,
+			reasonFulfillmentAvailable, "fulfillment service recovered")
+	}
+	return nil
 }
 
 // selectDueSlot returns the first slot that may create or retry a BMI in
@@ -273,7 +266,7 @@ func (r *Reconciler) createSelectedWorker(
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
-	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" && nr.FabricInterface == "" {
+	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" && nr.BareMetal.FabricInterface == "" {
 		return ctrl.Result{}, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nr.NodeSet)
 	}
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)

@@ -38,19 +38,11 @@ func listCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  runner.run,
 	}
-	flags := result.Flags()
-	flags.StringVar(
-		&runner.project,
-		"project",
-		"",
-		listProjectFlagHelp,
-	)
 	return result
 }
 
 type listRunner struct {
 	console *terminal.Console
-	project string
 }
 
 func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
@@ -75,9 +67,10 @@ func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	client := publicv1.NewVolumesClient(conn)
 
+	project := config.ProjectFromContext(ctx)
 	var filter *string
-	if c.project != "" {
-		f := fmt.Sprintf("this.metadata.project == %s", strconv.Quote(c.project))
+	if project != "" {
+		f := fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project))
 		filter = &f
 	}
 
@@ -150,21 +143,10 @@ func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 const listShortHelp = `List volumes`
 
 const listLongHelp = `
-List all volumes visible to the current tenant.
+List volumes visible to the current tenant.
 
 To list all volumes:
 
 {{ bt 3 }}shell
 {{ binary }} volumes list
-{{ bt 3 }}
-
-To list volumes in a specific project:
-
-{{ bt 3 }}shell
-{{ binary }} volumes list --project team-a.frontend
-{{ bt 3 }}
-`
-
-const listProjectFlagHelp = `
-_PROJECT_ - Filter volumes by project name.
-`
+{{ bt 3 }}`

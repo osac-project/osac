@@ -29,6 +29,8 @@ var _ = DescribeMigration("Migrate CSP-managed storage backends", func() {
 				"credentials":{"username":"fixture","password_secret":{"id":"fixture-secret"}}}}`
 			oldOSACFormat = `{"spec":{"provider":"pure","csp_managed":false,"endpoint":"array.example.com",
 				"credentials":{"username":"fixture","password":%q}}}`
+			newOSACFormat = `{"spec":{"provider":"pure","endpoint":"array.example.com",
+				"credentials":{"username":"fixture","password":%q}}}`
 			newCSP = `{"spec":{"provider":"csp-managed","description":"shared storage"},
 				"status":{"state":"STORAGE_BACKEND_STATE_READY"}}`
 		)
@@ -79,8 +81,8 @@ var _ = DescribeMigration("Migrate CSP-managed storage backends", func() {
 			err = conn.QueryRow(ctx, `select data::text, version from storage_backends where id = 'osac-backend'`).
 				Scan(&data, &version)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(data).To(MatchJSON(oldOSAC))
-			Expect(version).To(Equal(3))
+			Expect(data).To(MatchJSON(fmt.Sprintf(newOSACFormat, password)))
+			Expect(version).To(Equal(4))
 
 			err = conn.QueryRow(ctx, `select data::text from archived_storage_backends where id = 'archived-backend'`).Scan(&data)
 			Expect(err).NotTo(HaveOccurred())
@@ -115,5 +117,117 @@ var _ = DescribeMigration("Migrate CSP-managed storage backends", func() {
 		_, err = conn.Exec(ctx, string(migration))
 		Expect(err).NotTo(HaveOccurred())
 		assertMigrated()
+	})
+
+	It("cleans only retired boolean flags in live, archived, and queued backend data", func(ctx context.Context) {
+		fixtures := []struct {
+			id     string
+			before string
+			after  string
+		}{
+			{"camel-false",
+				`{"provider":"pure","cspManaged":false,"endpoint":"array.example.com","credentials":{"password_secret":{"id":"fixture-secret"}},"description":"retain"}`,
+				`{"provider":"pure","endpoint":"array.example.com","credentials":{"password_secret":{"id":"fixture-secret"}},"description":"retain"}`},
+			{"both-false",
+				`{"provider":"vast","csp_managed":false,"cspManaged":false,"endpoint":"array.example.com"}`,
+				`{"provider":"vast","endpoint":"array.example.com"}`},
+			{"snake-true-wins",
+				`{"provider":"netapp","csp_managed":true,"cspManaged":false,"endpoint":"array.example.com","credentials":{"password_secret":{"id":"fixture-secret"}}}`,
+				`{"provider":"csp-managed"}`},
+			{"camel-true-wins",
+				`{"provider":"vast","csp_managed":false,"cspManaged":true,"endpoint":"array.example.com","description":"retain"}`,
+				`{"provider":"csp-managed","description":"retain"}`},
+			{"keep-camel-string",
+				`{"provider":"vast","csp_managed":false,"cspManaged":"true","endpoint":"array.example.com"}`,
+				`{"provider":"vast","cspManaged":"true","endpoint":"array.example.com"}`},
+			{"keep-snake-null",
+				`{"provider":"unrecognized","csp_managed":null,"cspManaged":false,"options":{"cspManaged":false}}`,
+				`{"provider":"unrecognized","csp_managed":null,"options":{"cspManaged":false}}`},
+			{"non-boolean-flags", `{"provider":"vast","csp_managed":"false","cspManaged":{"legacy":false}}`, ""},
+			{"no-flags", `{"provider":"vast"}`, ""},
+			{"malformed-spec", `[{"csp_managed":false,"cspManaged":true}]`, ""},
+		}
+		backendData := func(spec string) string {
+			return fmt.Sprintf(`{"spec":%s,"status":{"state":"STORAGE_BACKEND_STATE_READY"}}`, spec)
+		}
+		events := func(table, id string) string {
+			GinkgoHelper()
+			var data string
+			err := conn.QueryRow(ctx, `
+				select coalesce(jsonb_agg(jsonb_build_object('op', op, 'version', data->'version', 'data', data->'data')
+				                           order by op, id), '[]')::text
+				from changes where "table" = $1 and data->>'id' = $2`, table, id).Scan(&data)
+			Expect(err).NotTo(HaveOccurred())
+			return data
+		}
+		event := func(op string, version int, data string) string {
+			return fmt.Sprintf(`{"op":%q,"version":%d,"data":%s}`, op, version, data)
+		}
+
+		_, err := conn.Exec(ctx, `
+			insert into secrets (id, name, tenant, data)
+			values ('fixture-secret', 'fixture-secret', 'shared', '{"spec":{"type":"SECRET_TYPE_VALUE"}}')`)
+		Expect(err).NotTo(HaveOccurred())
+		for _, fixture := range fixtures {
+			data := backendData(fixture.before)
+			_, err := conn.Exec(ctx, `
+				insert into storage_backends (id, name, tenant, version, data)
+				values ($1, $1, 'shared', 7, $2)`, fixture.id, data)
+			Expect(err).NotTo(HaveOccurred(), fixture.id)
+			_, err = conn.Exec(ctx, `
+				insert into archived_storage_backends (id, tenant, version, creation_timestamp, deletion_timestamp, data)
+				values ($1, 'shared', 11, '2020-01-01 UTC', '2020-01-02 UTC', $2)`, fixture.id, data)
+			Expect(err).NotTo(HaveOccurred(), fixture.id)
+			Expect(events("storage_backends", fixture.id)).To(MatchJSON("["+event("INSERT", 7, data)+"]"), fixture.id)
+		}
+		unrelatedData := backendData(fixtures[0].before)
+		_, err = conn.Exec(ctx, `
+			insert into changes ("table", op, data)
+			values ('storage_tiers', 'INSERT', jsonb_build_object('id', $1::text, 'version', 7, 'data', $2::jsonb))`,
+			fixtures[0].id, unrelatedData)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(tool.Migrate(ctx, 167)).To(Succeed())
+		for _, fixture := range fixtures {
+			wantData, wantVersion := backendData(fixture.before), 7
+			if fixture.after != "" {
+				wantData = backendData(fixture.after)
+				wantVersion++
+			}
+			var live, archived string
+			var liveVersion, archiveVersion int
+			Expect(conn.QueryRow(ctx, `select data::text, version from storage_backends where id = $1`, fixture.id).
+				Scan(&live, &liveVersion)).To(Succeed(), fixture.id)
+			Expect(conn.QueryRow(ctx, `select data::text, version from archived_storage_backends where id = $1`, fixture.id).
+				Scan(&archived, &archiveVersion)).To(Succeed(), fixture.id)
+			Expect(live).To(MatchJSON(wantData), fixture.id)
+			Expect(archived).To(MatchJSON(wantData), fixture.id)
+			Expect(liveVersion).To(Equal(wantVersion), fixture.id)
+			Expect(archiveVersion).To(Equal(11), fixture.id)
+
+			wantEvents := event("INSERT", 7, wantData)
+			if fixture.after != "" {
+				wantEvents += "," + event("UPDATE", 8, wantData)
+			}
+			Expect(events("storage_backends", fixture.id)).To(MatchJSON("["+wantEvents+"]"), fixture.id)
+		}
+		Expect(events("storage_tiers", fixtures[0].id)).To(MatchJSON("[" + event("INSERT", 7, unrelatedData) + "]"))
+
+		// PostgreSQL assigns a new tuple location even to an update that leaves values identical.
+		tupleLocations := func() string {
+			GinkgoHelper()
+			var locations string
+			Expect(conn.QueryRow(ctx, `select jsonb_build_array(
+				(select jsonb_agg(ctid::text order by id) from storage_backends),
+				(select jsonb_agg(ctid::text order by id) from archived_storage_backends),
+				(select jsonb_agg(ctid::text order by id) from changes))::text`).Scan(&locations)).To(Succeed())
+			return locations
+		}
+		beforeReplay := tupleLocations()
+		migration, err := os.ReadFile("167_migrate_csp_managed_storage_backends.up.sql")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, string(migration))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tupleLocations()).To(Equal(beforeReplay))
 	})
 })

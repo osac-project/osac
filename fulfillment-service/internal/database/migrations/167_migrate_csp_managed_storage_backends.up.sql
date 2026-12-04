@@ -18,6 +18,12 @@ language sql immutable strict as $$
     when 'true'::jsonb in (spec->'csp_managed', spec->'cspManaged')
     then (spec - 'csp_managed' - 'cspManaged' - 'endpoint' - 'credentials')
       || '{"provider":"csp-managed"}'::jsonb
+    -- Remove false keys independently so non-boolean values of the other alias survive.
+    when 'false'::jsonb in (spec->'csp_managed', spec->'cspManaged')
+    then spec - array_remove(array[
+      case when spec->'csp_managed' = 'false'::jsonb then 'csp_managed' end,
+      case when spec->'cspManaged' = 'false'::jsonb then 'cspManaged' end
+    ], null)
   end
 $$;
 

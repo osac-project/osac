@@ -194,7 +194,8 @@ func TestResolveTenantVASTNFSPreparationsPreservesCredentialedPath(t *testing.T)
 		t.Fatal("credentialed backend must stay on the existing path")
 	}
 	if len(got.UnreadyBackends) != 0 || len(got.Configs) != 0 {
-		t.Fatalf("credentialed path unexpectedly resolved a delegated preparation: %#v", got)
+		t.Fatalf("credentialed path unexpectedly resolved a delegated preparation (configs=%d, unready backends=%d)",
+			len(got.Configs), len(got.UnreadyBackends))
 	}
 	if secrets.gets != 0 {
 		t.Fatalf("Secret service gets = %d, want 0", secrets.gets)
@@ -255,8 +256,11 @@ func TestResolveVASTNFSVolumeConfigSelectsAndPinsBackend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve volume config: %v", err)
 	}
-	if backendID != "backend-a" || config.NFSAddress != "acme-nfs.example.com" {
-		t.Fatalf("resolved backend/config = %q/%#v", backendID, config)
+	if backendID != "backend-a" {
+		t.Fatalf("resolved backend ID = %q, want backend-a", backendID)
+	}
+	if config.NFSAddress != "acme-nfs.example.com" {
+		t.Fatal("resolved NFS address did not match the expected fixture value")
 	}
 	if len(tiers.listCalls) != 1 {
 		t.Fatalf("tier List calls = %d, want 1 on each resolution", len(tiers.listCalls))

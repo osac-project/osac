@@ -21,20 +21,23 @@ and the guides for administering and consuming storage.
 
 ## How to read these documents
 
-A storage deployment is described by three independent choices:
+A storage profile describes the storage vendor, ownership, and tenancy:
 
-```
-A storage setup  =  PROVIDER   x   OWNERSHIP        x   TENANCY
-                    (netapp)       (csp-managed)       (shared)
-                    (vast)         (osac-managed)      (dedicated)
+```text
+Storage vendor   Ownership      Tenancy
+NetApp           CSP-managed    Shared
+VAST Data        OSAC-managed   Dedicated
 ```
 
-- **Provider**: which storage vendor and CSI integration is used
+- **Storage vendor**: which storage system and CSI integration is used
   ([providers/](providers/))
 - **Ownership**: who operates the storage: the cloud provider or OSAC
   ([ownership/](ownership/))
 - **Tenancy**: how OSAC tenants map to storage-side tenancy
   ([tenancy/](tenancy/))
+
+The [StorageBackend](concepts/storagebackend.md) `spec.provider` field selects
+how OSAC routes the backend. For the shared NetApp profile, use `csp-managed`.
 
 The concepts underneath (backend, tier, StorageClass, volume, file) are the
 same regardless of these choices ([concepts/](concepts/)). A concrete

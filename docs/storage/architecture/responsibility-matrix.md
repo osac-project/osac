@@ -11,8 +11,8 @@ the platform (Fulfillment API, operator, automation provider).
 | Storage system (array, SVMs, pools) | CSP-owned; OSAC provisions tenants on it via API | CSP-owned; OSAC never touches it |
 | Vendor CSI driver | Provider-dependent: installed by the provider automation for VAST, otherwise prepared externally | Installed and operated by the CSP |
 | CSI backend config (e.g., TBC) | Per-tenant, provisioned by OSAC | Shared, configured by the CSP |
-| StorageBackend record | Created by CSP admin; includes endpoint + credentials | Created by CSP admin; `cspManaged: true`, endpoint/credentials optional |
-| Management credentials | Required; used by OSAC; rotated through OSAC | Optional; never used by OSAC; rotated outside OSAC |
+| StorageBackend record | CSP admin sets the provider and endpoint, plus credentials where required | CSP admin sets `spec.provider` to `csp-managed` and omits endpoint and credentials |
+| Management credentials | Used and rotated through OSAC; backend-wide login is optional for VAST NFS | Managed and rotated outside OSAC |
 | Hub Secret (tenant storage credentials) | Created by OSAC | Not required |
 | StorageClasses on target | Created and deleted by OSAC, per tenant | Created and managed by the CSP; read-only for OSAC |
 | StorageTier records | Created by CSP admin | Created by CSP admin |
@@ -22,7 +22,7 @@ the platform (Fulfillment API, operator, automation provider).
 
 | Phase | OSAC-managed | CSP-managed |
 |---|---|---|
-| **Setup** | CSP admin registers backend (endpoint + credentials) and tiers; CSP prepares the array | CSP prepares array, CSI driver, backend config, and labeled classes; CSP admin registers backend (`cspManaged: true`) and tiers |
+| **Setup** | CSP prepares the array and registers the backend and tiers | CSP prepares the array, CSI driver, backend config, and labeled classes, then registers the backend with `csp-managed` and adds tiers |
 | **Tenant onboarding** | OSAC provisions tenant credentials (Secret), creates tenant classes, verifies classes | OSAC lists the shared classes, verifies one per tier, sets `StorageReady` |
 | **Workload provisioning** | OSAC resolves the requested tier's class; JIT provisioning may run through provider automation | OSAC resolves the requested tier's class from the CSP-provided classes; no provider dispatch |
 | **Credential rotation** | Update the backend or Secret through OSAC; next reconciliation uses the new value | Entirely outside OSAC |

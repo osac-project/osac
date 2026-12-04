@@ -1,7 +1,8 @@
 # OSAC-managed storage
 
-> **Status: GA.** This is the default ownership model. Omitting `cspManaged`
-> (or setting it to `false`) selects it.
+> **Status: GA.** Select an OSAC-managed backend with `spec.provider` set to
+> `vast` or `pure`. The `lvms` key is reserved for deployment-managed local
+> storage.
 
 In the OSAC-managed model, OSAC provisions and manages the storage resources
 that tenants consume. The Cloud Provider Admin registers the storage system
@@ -28,6 +29,9 @@ operator dispatches the backend and tier definitions to provider roles.
 - Every OSAC-managed backend requires a management `endpoint`. For VAST
   CLaaS NFS, the endpoint alone is sufficient for catalog registration.
   See the [StorageBackend registration rules](../concepts/storagebackend.md).
+- Pure and deployment-managed LVMS require backend-wide credentials at
+  registration. VAST block tiers require backend-wide credentials when
+  they reference a VAST backend.
 - The management endpoint must be reachable from the management cluster's
   automation infrastructure.
 - The credentials must have sufficient rights on the storage system to

@@ -301,10 +301,10 @@ or API tokens — these 4 resources use `ansible.builtin.uri` directly. Per-tena
 credentials are stored in a hub-cluster Secret and used in CSI Secrets. Password
 rotation requires teardown + re-provisioning.
 
-**NetApp provider specifics (`netapp_storage`):** The `netapp_storage` role serves
-OSAC-managed NetApp ONTAP block tiers on VMaaS through NetApp Trident (`ontap-san`
-driver). It never calls the ONTAP API itself: Trident on the target cluster does,
-and Trident must already be installed there. The role writes no hub Secret.
+**NetApp provider specifics (`netapp_storage`):** The `netapp_storage` role
+implements automation for NetApp ONTAP block tiers on VMaaS through NetApp
+Trident (`ontap-san` driver). Trident must already be installed on the target
+cluster and handles calls to the ONTAP API. The role writes no hub Secret.
 
 The role does not prepare worker nodes. Before any workload attaches a volume, the
 target cluster's workers must be prepared for the SAN transport in
@@ -319,10 +319,12 @@ attaches a disk. The
 has the failure messages, an example MachineConfig for the multipath
 configuration, and the per-node check.
 
-No OSAC workflow calls this role yet. Three separate changes gate it: the service
-dispatcher routes the `netapp` product key to `osac_csi_storage`, osac-operator does
-not send `tenant_preparation` or `provider_config`, and the API accepts a `netapp`
-StorageBackend only with `cspManaged: true` (`netapp_requires_csp_managed`).
+No OSAC workflow calls this role yet. The AAP service dispatcher routes the
+`netapp` product key to `osac_csi_storage`, and osac-operator omits
+`tenant_preparation` and `provider_config`. The private API rejects `netapp`
+as a StorageBackend provider. Register shared NetApp storage with
+`spec.provider: csp-managed`. The operator resolves the CSP-provided
+StorageClasses without dispatching provider automation.
 
 Each dispatched `backend_id` uses exactly one of two modes, selected by its
 `storage_provider_backend_connections` entry:

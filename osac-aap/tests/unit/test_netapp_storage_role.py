@@ -15,6 +15,7 @@ from ansible.parsing.dataloader import DataLoader  # type: ignore[import-not-fou
 from ansible.template import Templar  # type: ignore[import-not-found]
 
 from ansible_collections.osac.templates.plugins.filter.netapp_tbc_status import (
+    _decode_bytes_repr,
     write_error_status,
 )
 
@@ -812,6 +813,24 @@ def _tbc_error(operation, status, encoding="whitespace-json"):
     return {"msg": f"Failed to {operation} object: {body}"}
 
 
+def test_netapp_tbc_bytes_wrapper_decodes_repr_escapes():
+    text = "'\"\\\t\n\r café"
+    assert _decode_bytes_repr(repr(text.encode())) == text
+    assert _decode_bytes_repr(r'''b"\'\"\\\t\n\r caf\xc3\xa9"''') == text
+
+    apostrophe = "worker's café"
+    assert _decode_bytes_repr(repr(apostrophe.encode())) == apostrophe
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["b'word", "b'it's'", r"b'\q'", r"b'\x7'", r"b'\x7F'", "b'café'"],
+)
+def test_netapp_tbc_bytes_wrapper_rejects_invalid_grammar(body):
+    with pytest.raises(ValueError):
+        _decode_bytes_repr(body)
+
+
 @pytest.mark.parametrize("operation", ["apply", "patch"])
 def test_netapp_tbc_status_rejects_malformed_and_ambiguous_messages(operation):
     prefix = f"Failed to {operation} object: "
@@ -837,6 +856,7 @@ def test_netapp_tbc_status_rejects_malformed_and_ambiguous_messages(operation):
         prefix + compact.replace('"apiVersion":"v1"', '"apiVersion":"v2"'),
         prefix + compact.replace('"kind":"Status"', '"kind":"Other"'),
         prefix + compact.replace('"code":409', '"code":NaN'),
+        prefix + repr(compact.encode())[:-1],
         prefix + repr(compact.encode()) + " + b''",
         prefix + repr(compact.encode()) + " b''",
         prefix + repr(b"\xff"),

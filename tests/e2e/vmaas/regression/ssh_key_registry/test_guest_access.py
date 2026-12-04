@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import unique_name, wait_for_cr, wait_for_provision, wait_for_running
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import run
+from tests.e2e.core.runner import poll_until, run
+from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.regression.ssh_key_registry.external_ssh import (
     RouteCleanupError,
     assert_external_guest_key_access,
@@ -108,6 +109,25 @@ def test_registered_key_authenticates_to_guest(
                 for rule in grpc.get_security_group(sg_id=group_id)["object"].get("spec", {}).get("ingress", [])
             ):
                 raise RuntimeError("The test VM's security group does not allow the external SSH probe")
+            poll_until(
+                fn=lambda: private_grpc.call(service=f"{PRIVATE_API}.ComputeInstances/Get", data={"id": instance_id})[
+                    "object"
+                ].get("status", {}),
+                until=lambda status: (
+                    status.get("state") == "COMPUTE_INSTANCE_STATE_RUNNING"
+                    and any(
+                        condition.get("type") == "COMPUTE_INSTANCE_CONDITION_TYPE_READY"
+                        and condition.get("status") == "CONDITION_STATUS_TRUE"
+                        for condition in status.get("conditions", [])
+                    )
+                    and bool((status.get("computeNetworkAttachmentStatuses") or [{}])[0].get("ipAddress"))
+                ),
+                retries=120,
+                delay=5,
+                description="ComputeInstance API network readiness for external SSH",
+                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+                resource_id=instance_id,
+            )
             route = external_ssh_ip(grpc, private_grpc, k8s_hub_client, instance_id)
         else:
             route = external_ssh_service(k8s_virt_client, cr)

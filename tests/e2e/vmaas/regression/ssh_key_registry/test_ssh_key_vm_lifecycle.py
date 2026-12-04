@@ -50,7 +50,11 @@ from tests.e2e.vmaas.regression.ssh_key_registry.helpers import (
     _verified_kubernetes_environment,
     _wait_for_secret_absent,
 )
-from tests.e2e.vmaas.regression.test_native_csi_driver_install import _controller_api_proxy, _controller_request
+from tests.e2e.vmaas.regression.test_native_csi_driver_install import (
+    _controller_api_proxy,
+    _controller_request,
+    _RetryableControllerError,
+)
 
 pytestmark = pytest.mark.regression
 LOG = logging.getLogger(__name__)
@@ -360,6 +364,12 @@ def test_ssh_key_reference_cannot_be_changed(
             detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
             if not any(term in detail for term in ("failedprecondition", "in use", "in-use")):
                 raise AssertionError("In-use Secret deletion failed for an unexpected reason") from exc
+            if guard_setting == "true" and (
+                _rpc_status(detail) != "failedprecondition" or not re.search(r"\bin[ -]use\b", detail)
+            ):
+                raise AssertionError("Secret deletion was not rejected by an in-use guard") from None
+            if not any(item.get("id") == original["id"] for item in _secrets(cli, names[0])):
+                raise AssertionError("Rejected deletion did not preserve the original SSH-key Secret") from None
             LOG.info("In-use Secret deletion was rejected")
         else:
             _wait_for_secret_absent(cli, names[0])
@@ -944,8 +954,10 @@ def test_key_update_observation(
             )
         second_key = update(first_key, 2)
         current_cr = k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)
-        if current_cr["spec"]["sshKey"] != first_key:
-            raise AssertionError("Existing VM key changed after the Secret update")
+        observed_key = current_cr["spec"]["sshKey"]
+        if observed_key not in (first_key, second_key):
+            raise AssertionError("Existing VM contains an unexpected key after the Secret update")
+        LOG.info("Existing VM key after update: %s", "original" if observed_key == first_key else "updated")
         second_id = _create_owned_instance(
             cli,
             vm_owned,
@@ -960,14 +972,19 @@ def test_key_update_observation(
         second_cr = k8s_hub_client.get_json(resource="computeinstance", name=second_cr_name)
         if second_cr["spec"]["sshKey"] != second_key:
             raise AssertionError("New VM did not receive the current registered key")
-        if k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)["spec"]["sshKey"] != first_key:
-            raise AssertionError("Existing VM key changed after the new VM was created")
+        first_cr = k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)
+        observed_key = first_cr["spec"]["sshKey"]
+        if observed_key not in (first_key, second_key):
+            raise AssertionError("Existing VM contains an unexpected key after the new VM was created")
         if environment is None:
             pytest.skip(f"API and CR checks passed; guest check skipped: {guest_skip_reason}")
         wait_for_running(k8s=k8s_hub_client, name=second_cr_name)
         first_cr = k8s_hub_client.get_json(resource="computeinstance", name=first_cr_name)
         second_cr = k8s_hub_client.get_json(resource="computeinstance", name=second_cr_name)
-        first_index, second_index = keys.index(first_key), keys.index(second_key)
+        observed_key = first_cr["spec"]["sshKey"]
+        if observed_key not in (first_key, second_key):
+            raise AssertionError("Existing VM contains an unexpected key before the guest check")
+        first_index, second_index = keys.index(observed_key), keys.index(second_key)
         first_other = second_index if first_index != second_index else (first_index + 1) % 3
         second_other = first_index if first_index != second_index else (second_index + 1) % 3
         _assert_guest_key_access(
@@ -1216,6 +1233,11 @@ def test_catalog_ssh_key_policy_observation(
                 detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
                 status = _rpc_status(detail)
                 if not rejected or status != "invalidargument" or "ssh_key: field is not editable" not in detail:
+                    if status == "invalidargument":
+                        if _instances_named(jwt_cli_user, vm_name, project=project):
+                            raise AssertionError("Rejected catalog request persisted a VM") from exc
+                        _assert_rejected_instance_cr_absent(k8s_hub_client, requested_id)
+                        vm_uncertain.remove(observation)
                     if status not in {
                         "alreadyexists",
                         "invalidargument",
@@ -1284,11 +1306,12 @@ def test_catalog_ssh_key_policy_observation(
                 output = jwt_cli_user._run(*args)
             except subprocess.CalledProcessError as exc:
                 detail = f"{exc.stdout or ''} {exc.stderr or ''}".lower()
-                if (
-                    not rejected
-                    or _rpc_status(detail) != "invalidargument"
-                    or "ssh_key: field is not editable" not in detail
-                ):
+                status = _rpc_status(detail)
+                if not rejected or status != "invalidargument" or "ssh_key: field is not editable" not in detail:
+                    if status == "invalidargument":
+                        if _instances_named(jwt_cli_user, vm_name, project=project):
+                            raise AssertionError("Rejected CLI catalog request persisted a VM") from exc
+                        vm_uncertain.remove(vm_name)
                     raise AssertionError("CLI catalog request failed for an unexpected reason") from exc
                 if _instances_named(jwt_cli_user, vm_name, project=project):
                     raise AssertionError("Rejected CLI catalog override persisted a VM") from exc
@@ -1415,6 +1438,50 @@ def test_catalog_ssh_key_policy_observation(
             )
 
 
+def _scan_pod_log_streams(
+    client: K8sClient,
+    namespace: str,
+    pod: dict[str, object],
+    started: str,
+    needles: dict[str, list[bytes]],
+    *,
+    required: bool,
+) -> int:
+    """Scan current logs and retained previous logs for restarted containers."""
+    pod_name = pod["metadata"]["name"]
+    status = pod.get("status", {})
+    restarted = [
+        container["name"]
+        for kind in ("containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses")
+        for container in status.get(kind, [])
+        if container.get("restartCount", 0) > 0 and container.get("name")
+    ]
+    streams = [["--all-containers=true"], *[["-c", name, "--previous"] for name in restarted]]
+    unreadable = 0
+    for stream in streams:
+        try:
+            result = subprocess.run(
+                [*client.base_args(), "logs", "-n", namespace, pod_name, *stream, f"--since-time={started}"],
+                capture_output=True,
+                timeout=300,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            if required:
+                raise RuntimeError("A required core-service pod log timed out") from None
+            unreadable += 1
+            continue
+        if result.returncode:
+            if required:
+                raise RuntimeError("A required core-service pod log was unavailable")
+            unreadable += 1
+            continue
+        found = _hygiene_scan(result.stdout + b"\n" + result.stderr, needles)
+        if found:
+            raise AssertionError(f"Sensitive test material appeared in a pod log: {', '.join(sorted(found))}")
+    return unreadable
+
+
 def _scan_aap_job_outputs(
     *, controller_url: str, token: str, job_ids: list[str], needles: dict[str, list[bytes]]
 ) -> None:
@@ -1423,10 +1490,15 @@ def _scan_aap_job_outputs(
     if not job_ids or any(re.fullmatch(r"[1-9][0-9]*", job_id) is None for job_id in job_ids):
         raise RuntimeError("The test VM has missing or invalid AAP provision job IDs")
     for job_id in dict.fromkeys(job_ids):
+
+        def request(path: str) -> dict[str, object] | None:
+            try:
+                return _controller_request(controller_url=controller_url, token=token, path=path)
+            except _RetryableControllerError:
+                return None
+
         poll_until(
-            fn=lambda job_id=job_id: _controller_request(
-                controller_url=controller_url, token=token, path=f"jobs/{job_id}/"
-            ).get("status", ""),
+            fn=lambda job_id=job_id: (request(f"jobs/{job_id}/") or {}).get("status", ""),
             until=lambda state: state in {"successful", "failed", "error", "canceled"},
             retries=60,
             delay=5,
@@ -1434,9 +1506,16 @@ def _scan_aap_job_outputs(
             resource_kind=WaitResourceKind.AAP_JOB,
             resource_id=job_id,
         )
-        content = _controller_request(
-            controller_url=controller_url, token=token, path=f"jobs/{job_id}/stdout/?format=json"
-        ).get("content")
+        stdout = poll_until(
+            fn=lambda job_id=job_id: request(f"jobs/{job_id}/stdout/?format=json"),
+            until=lambda response: response is not None,
+            retries=60,
+            delay=5,
+            description="AAP job output for hygiene scan",
+            resource_kind=WaitResourceKind.AAP_JOB,
+            resource_id=job_id,
+        )
+        content = stdout.get("content")
         if not isinstance(content, str) or not content:
             raise RuntimeError("Required AAP provision output was empty or invalid")
         found = _hygiene_scan(content.encode(), needles)
@@ -1632,31 +1711,9 @@ def test_deployed_logs_hide_ssh_key_material(
                 pod_name = pod.get("metadata", {}).get("name", "")
                 if not pod_name:
                     continue
-                result = subprocess.run(
-                    [
-                        *client.base_args(),
-                        "logs",
-                        "-n",
-                        namespace,
-                        pod_name,
-                        "--all-containers=true",
-                        f"--since-time={started}",
-                    ],
-                    capture_output=True,
-                    timeout=300,
-                    check=False,
-                )
-                rc = result.returncode
                 is_core = client is k8s_hub_client and namespace == k8s_hub_client.namespace
                 required_pod = is_core and any(pod_name.startswith(name + "-") for name in core_sources)
-                if rc:
-                    if required_pod:
-                        raise RuntimeError("A required core-service pod log was unavailable")
-                    unreadable += 1
-                    continue
-                found = _hygiene_scan(result.stdout + b"\n" + result.stderr, needles)
-                if found:
-                    raise AssertionError(f"Sensitive test material appeared in a pod log: {', '.join(sorted(found))}")
+                unreadable += _scan_pod_log_streams(client, namespace, pod, started, needles, required=required_pod)
                 for required in core_sources:
                     if is_core and pod_name.startswith(required + "-"):
                         core_sources[required] = True

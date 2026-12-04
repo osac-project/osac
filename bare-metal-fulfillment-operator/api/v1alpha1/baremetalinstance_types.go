@@ -70,6 +70,7 @@ type BareMetalNetworkAttachment struct {
 
 // BareMetalInstanceSpec defines the desired state of BareMetalInstance.
 // +kubebuilder:validation:XValidation:rule="has(self.networkAttachments) == has(oldSelf.networkAttachments) && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)",message="networkAttachments are immutable after creation"
+// +kubebuilder:validation:XValidation:rule="has(self.templateParameters) == has(oldSelf.templateParameters) && (!has(self.templateParameters) || self.templateParameters == oldSelf.templateParameters)",message="templateParameters are immutable after creation"
 type BareMetalInstanceSpec struct {
 	// ExternalHostID is the host ID from external inventory (used by Host Management Operator as node identifier).
 	// +kubebuilder:validation:Required
@@ -103,6 +104,8 @@ type BareMetalInstanceSpec struct {
 	TemplateID string `json:"templateID"`
 	// TemplateParameters is a JSON-encoded map of the parameter values for the
 	// selected host template.
+	// The complete value is immutable after creation; change it by recreating
+	// the instance.
 	// +kubebuilder:validation:Optional
 	TemplateParameters string `json:"templateParameters,omitempty"`
 	// RunStrategy controls the desired power state of the instance.

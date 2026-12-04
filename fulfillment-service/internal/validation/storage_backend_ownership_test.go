@@ -15,6 +15,8 @@ package validation
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -63,17 +65,17 @@ var _ = Describe("Storage backend ownership validation", func() {
 		Entry("CSP-managed rejects an endpoint",
 			`{"provider":"csp-managed","endpoint":"https://storage.example.com"}`, "do not accept an endpoint or credentials"),
 		Entry("CSP-managed rejects inline credentials",
-			`{"provider":"csp-managed","credentials":{"username":"admin","password":"fixture-password"}}`, "do not accept an endpoint or credentials"),
+			fmt.Sprintf(`{"provider":"csp-managed","credentials":{"username":"admin","password":%q}}`, rand.Text()), "do not accept an endpoint or credentials"),
 		Entry("CSP-managed rejects a password Secret reference",
 			`{"provider":"csp-managed","credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, "do not accept an endpoint or credentials"),
 		Entry("OSAC-managed Pure with valid credentials",
-			`{"provider":"pure","endpoint":"https://storage.example.com","credentials":{"username":"admin","password":"fixture-password"}}`, ""),
+			fmt.Sprintf(`{"provider":"pure","endpoint":"https://storage.example.com","credentials":{"username":"admin","password":%q}}`, rand.Text()), ""),
 		Entry("OSAC-managed Pure requires credentials",
 			`{"provider":"pure","endpoint":"https://storage.example.com"}`, "credentials"),
 		Entry("OSAC-managed VAST accepts a Secret reference",
 			`{"provider":"vast","endpoint":"https://storage.example.com","credentials":{"username":"admin","password_secret":{"id":"fixture-secret"}}}`, ""),
 		Entry("OSAC-managed VAST still requires an endpoint",
-			`{"provider":"vast","credentials":{"username":"admin","password":"fixture-password"}}`, "endpoint"),
+			fmt.Sprintf(`{"provider":"vast","credentials":{"username":"admin","password":%q}}`, rand.Text()), "endpoint"),
 		Entry("OSAC-managed VAST with endpoint only",
 			`{"provider":"vast","endpoint":"https://storage.example.com"}`, ""),
 		Entry("OSAC-managed LVMS still requires credentials",

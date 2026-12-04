@@ -11,6 +11,8 @@ package migrations
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 	"os"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -20,16 +22,19 @@ import (
 var _ = DescribeMigration("Migrate CSP-managed storage backends", func() {
 	It("preserves backend identities, tier references and unrelated backends across repeated runs", func(ctx context.Context) {
 		const (
-			oldCSP = `{"spec":{"provider":"netapp","csp_managed":true,"endpoint":"array.example.com",
-				"credentials":{"username":"fixture","password":"fixture-password"},"description":"shared storage"},
+			oldCSPFormat = `{"spec":{"provider":"netapp","csp_managed":true,"endpoint":"array.example.com",
+				"credentials":{"username":"fixture","password":%q},"description":"shared storage"},
 				"status":{"state":"STORAGE_BACKEND_STATE_READY"}}`
 			oldArchived = `{"spec":{"provider":"vast","cspManaged":true,"endpoint":"array.example.com",
 				"credentials":{"username":"fixture","password_secret":{"id":"fixture-secret"}}}}`
-			oldOSAC = `{"spec":{"provider":"pure","csp_managed":false,"endpoint":"array.example.com",
-				"credentials":{"username":"fixture","password":"fixture-password"}}}`
+			oldOSACFormat = `{"spec":{"provider":"pure","csp_managed":false,"endpoint":"array.example.com",
+				"credentials":{"username":"fixture","password":%q}}}`
 			newCSP = `{"spec":{"provider":"csp-managed","description":"shared storage"},
 				"status":{"state":"STORAGE_BACKEND_STATE_READY"}}`
 		)
+		password := rand.Text()
+		oldCSP := fmt.Sprintf(oldCSPFormat, password)
+		oldOSAC := fmt.Sprintf(oldOSACFormat, password)
 
 		_, err := conn.Exec(ctx, `
 			insert into storage_backends (id, name, tenant, version, data, labels, annotations, creation_timestamp)

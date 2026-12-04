@@ -15,6 +15,7 @@ package storagebackend
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
 	"log/slog"
 
@@ -60,7 +61,13 @@ var _ = Describe("Create storage backend", func() {
 			cmd.SetContext(ctx)
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
-			cmd.SetArgs(append([]string{"--name", "customer-storage", "--provider", provider}, flags...))
+			args := append([]string{"--name", "customer-storage", "--provider", provider}, flags...)
+			var password string
+			if len(flags) > 0 && flags[len(flags)-1] == "--password" {
+				password = rand.Text()
+				args = append(args, password)
+			}
+			cmd.SetArgs(args)
 			err = cmd.Execute()
 			if expectedError != "" {
 				Expect(err).To(MatchError(ContainSubstring(expectedError)))
@@ -73,7 +80,7 @@ var _ = Describe("Create storage backend", func() {
 			Expect(spec.GetProvider()).To(Equal(provider))
 			if credentials {
 				Expect(spec.GetCredentials().GetUsername()).To(Equal("admin"))
-				Expect(spec.GetCredentials().GetPassword()).To(Equal("fixture-password"))
+				Expect(spec.GetCredentials().GetPassword()).To(Equal(password))
 			} else {
 				Expect(spec.GetCredentials()).To(BeNil())
 			}
@@ -85,14 +92,14 @@ var _ = Describe("Create storage backend", func() {
 		Entry("OSAC-managed NetApp", "netapp", nil, "use provider 'csp-managed'", false),
 		Entry("Pure requires endpoint", "pure", nil, "endpoint is required", false),
 		Entry("Pure requires password", "pure", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false),
-		Entry("Pure sends valid credentials", "pure", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", true),
+		Entry("Pure sends valid credentials", "pure", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password"}, "", true),
 		Entry("VAST endpoint only", "vast", []string{"--endpoint", "https://storage.example.com"}, "", false),
 		Entry("VAST still requires endpoint", "vast", []string{}, "endpoint is required", false),
 		Entry("VAST explicitly empty login", "vast", []string{"--endpoint", "https://storage.example.com", "--username=", "--password="}, "username is required", false),
 		Entry("VAST explicitly empty password alone", "vast", []string{"--endpoint", "https://storage.example.com", "--password="}, "username is required", false),
 		Entry("VAST supplied username requires password", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false),
-		Entry("VAST supplied password requires username", "vast", []string{"--endpoint", "https://storage.example.com", "--password", "fixture-password"}, "username is required", false),
-		Entry("VAST can send backend credentials", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", true),
+		Entry("VAST supplied password requires username", "vast", []string{"--endpoint", "https://storage.example.com", "--password"}, "username is required", false),
+		Entry("VAST can send backend credentials", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password"}, "", true),
 		Entry("Pure still requires credentials", "pure", []string{"--endpoint", "https://storage.example.com"}, "username is required", false),
 	)
 })

@@ -21,7 +21,7 @@ import (
 	"net/http"
 	"time"
 
-	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -211,5 +211,37 @@ var _ = Describe("REST gateway", func() {
 		body, err := io.ReadAll(response.Body)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(body)).To(ContainSubstring("token expired"))
+	})
+
+	// Billing is private-only, so the public routes do not exist and return 404. The dev deployment configures no
+	// billing provider, so the private billing routes carry the disabled-mode error: FAILED_PRECONDITION over gRPC
+	// maps to HTTP 400 here.
+	It("Should return 404 for public billing routes and 400 for private ones when billing is not configured", Label("billing"), func() {
+		for _, path := range []string{
+			"/api/fulfillment/v1/billing/accounts",
+			"/api/fulfillment/v1/billing/tenant_billing_assignments",
+		} {
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			Expect(err).ToNot(HaveOccurred())
+			response, err := tool.ExternalView().AdminClient().Do(request)
+			Expect(err).ToNot(HaveOccurred())
+			response.Body.Close()
+			Expect(response.StatusCode).To(Equal(http.StatusNotFound), path)
+		}
+		private := map[string]func(*http.Request) (*http.Response, error){
+			"/api/private/v1/billing/accounts":                   tool.InternalView().AdminClient().Do,
+			"/api/private/v1/billing/tenant_billing_assignments": tool.InternalView().AdminClient().Do,
+		}
+		for path, do := range private {
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			Expect(err).ToNot(HaveOccurred())
+			response, err := do(request)
+			Expect(err).ToNot(HaveOccurred())
+			data, err := io.ReadAll(response.Body)
+			response.Body.Close()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.StatusCode).To(Equal(http.StatusBadRequest), path)
+			Expect(string(data)).To(ContainSubstring("billing is not configured"), path)
+		}
 	})
 })

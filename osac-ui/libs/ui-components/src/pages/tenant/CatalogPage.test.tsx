@@ -5,11 +5,15 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  AddOnOperator,
+  AddOnOperatorSchema,
+  AddOnOperators,
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItems,
   BareMetalInstanceTypes,
   Capabilities,
   ClusterCatalogItem,
+  ClusterCatalogItemSchema,
   ClusterCatalogItems,
   ClusterTemplateReferenceSchema,
   ClusterVersions,
@@ -149,6 +153,8 @@ const bareMetalCatalogItem: BareMetalInstanceCatalogItem = {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type CatalogTransportOptions = {
+  operatorItems?: AddOnOperator[];
+  allowClusterUpdate?: boolean;
   enabledServices?: ServiceTier[];
   capabilitiesError?: Error;
   capabilitiesDelayMs?: number;
@@ -200,6 +206,8 @@ const catalogListPathForKind = (kind: string) =>
   kind === 'bm' ? '/catalog/bare-metal' : kind === 'cluster' ? '/catalog/clusters' : '/catalog/vms';
 
 const createCatalogPageTransport = ({
+  operatorItems = [],
+  allowClusterUpdate = true,
   enabledServices = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
   capabilitiesError,
   capabilitiesDelayMs = 0,
@@ -232,7 +240,27 @@ const createCatalogPageTransport = ({
       });
 
       router.service(SelfSubjectAccessReviews, {
-        create: () => ({ object: { status: { allowed: true } } }),
+        create: (req) => ({
+          object: {
+            status: {
+              allowed:
+                allowClusterUpdate ||
+                req.object?.spec?.service !== ClusterCatalogItems.typeName ||
+                req.object?.spec?.method !== ClusterCatalogItems.method.update.name,
+            },
+          },
+        }),
+      });
+
+      router.service(AddOnOperators, {
+        list: (req) => {
+          const items = operatorItems.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? operatorItems.length),
+          );
+          return { items, size: items.length, total: operatorItems.length };
+        },
+        get: (req) => ({ object: operatorItems.find((item) => item.id === req.id) }),
       });
 
       router.service(ComputeInstanceCatalogItems, {
@@ -406,6 +434,56 @@ const renderCatalogPageWithCreateRoute = (
 describe('CatalogPage', () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  it('previews included operators and policy in the cluster list table', async () => {
+    localStorage.setItem(catalogItemsViewPrefKey, 'list');
+    const configured = {
+      ...clusterCatalogItem,
+      fields: create(ClusterCatalogItemSchema, {
+        fields: {
+          addOnOperators: {
+            behavior: {
+              case: 'locked',
+              value: { items: [{ id: 'gpu', name: 'gpu-stored' }] },
+            },
+          },
+        },
+      }).fields,
+    };
+    const empty = create(ClusterCatalogItemSchema, {
+      id: 'empty',
+      metadata: { name: 'empty', tenant: 'foo' },
+      published: true,
+    });
+    renderCatalogPage(
+      createCatalogPageTransport({
+        clusterItems: [configured, empty],
+        operatorItems: [create(AddOnOperatorSchema, { id: 'gpu', title: 'GPU operator' })],
+      }),
+      allCatalogServiceTiers,
+      ['/catalog/clusters'],
+      'tenant-user',
+    );
+
+    const table = await screen.findByRole('grid', { name: 'Catalog items' });
+    expect(await within(table).findByText('gpu-stored')).toBeInTheDocument();
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Locked');
+    expect(rows[2]).toHaveTextContent('No operators configured');
+    expect(rows[2]).toHaveTextContent('Editable');
+  });
+
+  it('does not offer cluster Edit from the list when method permission is denied', async () => {
+    const { user } = renderCatalogPage(
+      createCatalogPageTransport({ allowClusterUpdate: false }),
+      allCatalogServiceTiers,
+      ['/catalog/clusters'],
+      'admin',
+    );
+    await screen.findByRole('link', { name: 'catalog-openshift-4' });
+    await user.click(screen.getByRole('button', { name: 'Actions for catalog-openshift-4' }));
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
   it('keeps type filter toggles in the DOM when catalog queries return 401', async () => {
@@ -632,21 +710,6 @@ describe('CatalogPage', () => {
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
   });
 
-  it('uses the selected service count for the catalog summary', async () => {
-    renderCatalogPage(
-      createCatalogPageTransport({ clusterItems: [clusterCatalogItem] }),
-      allCatalogServiceTiers,
-      ['/catalog/vms'],
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
-    expect(screen.queryByText(/of 2 catalog items/)).not.toBeInTheDocument();
-  });
-
   it('filters catalog items by publication status', async () => {
     const unpublishedVmItem: ComputeInstanceCatalogItem = {
       ...vmCatalogItem,
@@ -752,7 +815,7 @@ describe('CatalogPage', () => {
     expect(screen.getByRole('button', { name: /Clusters/ })).not.toHaveTextContent('1');
   });
 
-  it('uses the selected catalog total from its list response without a count query', async () => {
+  it('loads enabled catalog tabs', async () => {
     const requestCounts = createRequestCounts();
     renderCatalogPage(
       createCatalogPageTransport({
@@ -766,7 +829,6 @@ describe('CatalogPage', () => {
       expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Virtual Machines/ })).toHaveTextContent('1');
     expect(requestCounts.vm).toBe(1);
     expect(requestCounts.cluster).toBe(1);

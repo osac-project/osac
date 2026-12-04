@@ -6,6 +6,12 @@ Open Sovereign AI Cloud provides self-service sovereign AI infrastructure.
 Read applicable `AGENTS.md` files from root to target, including every affected
 component for cross-component work. Consider downstream consumers.
 
+## Design template
+
+- The design template is `enhancement-proposals/guidelines/design_template.md`.
+  It is the only one. If it is missing, stop and report it rather than falling
+  back to another layout.
+
 ## Architecture and components
 
 Clients reach fulfillment's tenant-scoped public API, which wraps private
@@ -102,6 +108,11 @@ for control-loop boundaries and cross-component dependencies.
 - Follow the [testing policy](docs/INTEGRATION-TESTING.md). Add meaningful
   behavior or regression coverage where needed, preferably in an existing suite;
   do not add tests or harnesses merely because a file changed.
+- Avoid low-value tests that merely restate the edit without independently
+  checking meaningful behavior or a documented external contract—for example,
+  asserting that a newly added exclusion string appears in YAML. Prefer existing
+  coverage or proportionate behavioral validation; do not add a test solely
+  because a file changed.
 - Keep PR summaries concise: changes, checks performed and relevant limitations.
   Detailed test plans belong to design work that needs them.
 - Check staged changes for secrets. `pre-commit run --all-files` is not a full

@@ -19,7 +19,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -452,6 +454,10 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		return ctrl.Result{}, err
 	}
 
+	if err := r.handleDesiredConfigVersion(ctx, instance); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// If the tenant is not ready, requeue
 	if tenant.Status.Phase != v1alpha1.TenantPhaseReady {
 		msg := formatTenantNotReadyMessage(tenant)
@@ -489,10 +495,6 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 			networktask.MessageNetworkingDisabled, v1alpha1.ReasonProvisioningDisabled)
 	}
 
-	if err := r.handleDesiredConfigVersion(ctx, instance); err != nil {
-		return ctrl.Result{}, err
-	}
-
 	// The VM recorded in status. A job launched below cannot have created it
 	// yet: the VM watch reconciles again when it appears.
 	var kv *kubevirtv1.VirtualMachine
@@ -506,7 +508,9 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	// Capture the persisted reason of the condition that records a storage
 	// readiness gate before this reconcile overwrites it, so the TenantNotReady
 	// event fires only when the gate is first hit.
-	priorGateReason := conditionReason(instance, storageGateCondition(kv))
+	entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
+	gateCondition := storageGateCondition(kv, entry != nil && entry.State == v1alpha1.NetworkJobStateRetrying)
+	priorGateReason := conditionReason(instance, gateCondition)
 
 	// Decided once for the pass: only a pass that may launch resolves the
 	// storage context, and only such a pass launches (see handleProvisioning).
@@ -519,7 +523,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		}
 	}
 
-	// A gated pass starts no job and leaves status.jobs as it is; the status
+	// A gated pass starts no job and preserves job state and retry timing; the status
 	// steps below still run, with the zero Outcome: the job they would report
 	// on is the one that waits, not a failed one.
 	var provision networktask.Outcome
@@ -548,7 +552,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
 		// Create step 5).
 		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
-			provision.Entry.Message, v1alpha1.ReasonProvisioningFailed)
+			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
 		if kv == nil {
 			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
 		}
@@ -569,12 +573,18 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 
 	recordRunningConfig(instance)
 
-	// Written last: the status steps above set Provisioned ("VirtualMachine not
-	// yet created") and ConfigurationApplied ("Applying configuration"), and
-	// neither may replace the reason the job is waiting.
+	// Record the gate after ordinary progress writers so the next pass can
+	// distinguish a continuing storage wait from a new transition.
 	if gateMessage != "" {
-		r.deferProvisioningForStorage(ctx, instance, tenant, kv, priorGateReason, gateMessage)
+		r.deferProvisioningForStorage(ctx, instance, tenant, gateCondition, priorGateReason, gateMessage)
 	}
+	if provision.Entry.Task == "" {
+		if entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone); entry != nil {
+			provision.Entry = *entry
+			provision.LastFailure = entry.LastFailure
+		}
+	}
+	updateComputeInstanceProvisioningStatus(instance, provision)
 	return result, nil
 }
 
@@ -815,6 +825,7 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 	}
 
 	entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
+
 	if provisionRerunDue(instance, entry) {
 		log.Info("configuration changed after the provision job ended; running it again",
 			"state", entry.State,
@@ -863,21 +874,23 @@ func computeInstanceConfigApplied(instance *v1alpha1.ComputeInstance) bool {
 		instance.Status.ProvisionConfigVersion == instance.Status.DesiredConfigVersion
 }
 
-// reconcileNetworkStatus discovers the VM address and sets NetworkReady
+// reconcileNetworkStatus discovers the VM's MAC and IP addresses and sets NetworkReady
 // (VMaaS design, Network status and address discovery).
 func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, instance *v1alpha1.ComputeInstance,
 	na *v1alpha1.NetworkAttachment, kv *kubevirtv1.VirtualMachine) (ctrl.Result, error) {
-	enabled := r.provisioningEnabled()
-	failed := na != nil && networkAttachmentFailed(na)
-	oldAddress := instance.Status.IPAddress
-
 	vmi, err := r.runningVMI(ctx, instance, kv)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	enabled := r.provisioningEnabled()
+	failed := na != nil && networkAttachmentFailed(na)
 	if vmi == nil {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		instance.SetIPAddress("")
+		name := vmNetworkDefault
+		if enabled {
+			name = vmNetworkTenant
+		}
+		instance.Status.Interfaces = configuredVMInterfaces(kv, name)
 		if enabled && !failed {
 			r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonVMNotRunning, "the VM is not running")
 		}
@@ -886,7 +899,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 
 	if !enabled {
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		instance.SetIPAddress(firstIPv4OfInterface(vmi, vmNetworkDefault, nil))
+		instance.Status.Interfaces, _ = observedVMIInterfaces(vmi, vmNetworkDefault, nil)
 		return ctrl.Result{}, nil
 	}
 
@@ -899,18 +912,20 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	address := ""
-	if len(overlay) > 0 {
-		address = firstIPv4OfInterface(vmi, vmNetworkTenant, overlay)
+	oldAddress := validatedAttachmentAddress(instance, subnetID)
+	interfaces, address := observedVMIInterfaces(vmi, vmNetworkTenant, func(name string, ip netip.Addr) bool {
+		if len(overlay) == 0 {
+			return name == vmNetworkTenant && ip.String() == oldAddress
+		}
+		return addressInCIDRs(ip, overlay)
+	})
+	instance.Status.Interfaces = interfaces
+	if len(overlay) == 0 && address != "" {
+		// The range went away, but the primary NIC still reports its last validated address.
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 	}
 	if address == "" {
-		if len(overlay) == 0 && keepsValidatedAddress(instance, vmi, subnetID) {
-			// The range went away under a VM whose address was validated against it and is
-			// still reported: keep the address and the condition. Only new addresses wait.
-			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
-		}
 		instance.Status.ComputeNetworkAttachmentStatuses = nil
-		instance.SetIPAddress("")
 		if len(overlay) == 0 {
 			if !failed {
 				r.setNetworkReady(instance, metav1.ConditionFalse, v1alpha1.ComputeInstanceReasonWaitingForIPAddress,
@@ -929,7 +944,6 @@ func (r *ComputeInstanceReconciler) reconcileNetworkStatus(ctx context.Context, 
 		SubnetRef: subnetID,
 		IPAddress: address,
 	}}
-	instance.SetIPAddress(address)
 	if bound := boundIPv4Address(na); address != oldAddress && bound != "" && address != bound {
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, eventReasonIPAddressChanged, eventActionReconcile,
 			"the VM address changed from %s to %s; the network attachment keeps %s", bound, address, bound)
@@ -965,7 +979,7 @@ func (r *ComputeInstanceReconciler) reconcileReadyCondition(instance *v1alpha1.C
 		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionReady, metav1.ConditionTrue, "", v1alpha1.ReasonAsExpected)
 		if oldReadyStatus != metav1.ConditionTrue {
 			r.Recorder.Eventf(instance, nil, corev1.EventTypeNormal, eventReasonReady, eventActionReconcile,
-				"VirtualMachine is ready, IP: %s", instance.Status.IPAddress)
+				"VirtualMachine is ready, IP: %s", instance.GetIPAddress())
 		}
 		return
 	}
@@ -998,15 +1012,13 @@ func (r *ComputeInstanceReconciler) runningVMI(ctx context.Context, instance *v1
 	return vmi, nil
 }
 
-// keepsValidatedAddress reports whether the published address was validated against the Subnet
-// with this ID and the VM still reports it.
-func keepsValidatedAddress(instance *v1alpha1.ComputeInstance, vmi *kubevirtv1.VirtualMachineInstance, subnetID string) bool {
+// validatedAttachmentAddress returns the address previously accepted for this Subnet.
+func validatedAttachmentAddress(instance *v1alpha1.ComputeInstance, subnetID string) string {
 	statuses := instance.Status.ComputeNetworkAttachmentStatuses
-	if len(statuses) != 1 || statuses[0].SubnetRef != subnetID || statuses[0].IPAddress == "" {
-		return false
+	if len(statuses) != 1 || statuses[0].SubnetRef != subnetID {
+		return ""
 	}
-	previous := statuses[0].IPAddress
-	return firstIPv4OfInterface(vmi, vmNetworkTenant, []string{previous + "/32"}) == previous
+	return statuses[0].IPAddress
 }
 
 // subnetOverlayCIDRs returns the overlay range of the Subnet with the given
@@ -1027,26 +1039,83 @@ func (r *ComputeInstanceReconciler) subnetOverlayCIDRs(ctx context.Context, subn
 	return list.Items[0].Status.IPAM.OverlayIPv4CIDRs, nil
 }
 
-// firstIPv4OfInterface returns the first canonical IPv4 address of the VMI
-// interface with the given name; with cidrs, only an address inside one of
-// them. Other interfaces (including guest-only ones) are ignored.
-func firstIPv4OfInterface(vmi *kubevirtv1.VirtualMachineInstance, name string, cidrs []string) string {
+// configuredVMInterfaces reports a MAC explicitly present in the VM template when
+// there is no running VMI. A previous VMI's dynamically assigned MAC is not authoritative.
+func configuredVMInterfaces(vm *kubevirtv1.VirtualMachine, primary string) []v1alpha1.ComputeInstanceInterfaceStatus {
+	if vm == nil || vm.Spec.Template == nil || !vm.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	var statuses []v1alpha1.ComputeInstanceInterfaceStatus
+	for _, iface := range vm.Spec.Template.Spec.Domain.Devices.Interfaces {
+		if mac := canonicalInterfaceMAC(iface.MacAddress); iface.Name != "" && mac != "" {
+			status := v1alpha1.ComputeInstanceInterfaceStatus{Name: iface.Name, MACAddress: mac}
+			if iface.Name == primary {
+				statuses = slices.Insert(statuses, 0, status)
+			} else {
+				statuses = append(statuses, status)
+			}
+		}
+	}
+	return statuses
+}
+
+// observedVMIInterfaces projects named NICs declared in the VMI spec (including the
+// OSAC-provisioned primary NIC). Each IP and MAC come from the same VMI status entry.
+// The primary IP is also returned separately for attachment reconciliation.
+func observedVMIInterfaces(vmi *kubevirtv1.VirtualMachineInstance, primary string,
+	acceptIP func(string, netip.Addr) bool) ([]v1alpha1.ComputeInstanceInterfaceStatus, string) {
+	configured := map[string]bool{primary: true}
+	for _, iface := range vmi.Spec.Domain.Devices.Interfaces {
+		if iface.Name != "" {
+			configured[iface.Name] = true
+		}
+	}
+	var statuses []v1alpha1.ComputeInstanceInterfaceStatus
+	var primaryIP string
 	for _, iface := range vmi.Status.Interfaces {
-		if iface.Name != name {
+		if !configured[iface.Name] {
 			continue
 		}
-		candidates := append([]string{}, iface.IPs...)
-		if iface.IP != "" {
-			candidates = append(candidates, iface.IP)
+		status := v1alpha1.ComputeInstanceInterfaceStatus{
+			Name:       iface.Name,
+			IPAddress:  firstIPv4OfInterface(iface, acceptIP),
+			MACAddress: canonicalInterfaceMAC(iface.MAC),
 		}
-		for _, candidate := range candidates {
-			address, err := netip.ParseAddr(candidate)
-			if err != nil || !address.Is4() || address.String() != candidate {
-				continue
-			}
-			if cidrs == nil || addressInCIDRs(address, cidrs) {
-				return candidate
-			}
+		if status.IPAddress == "" && status.MACAddress == "" {
+			continue
+		}
+		delete(configured, iface.Name)
+		if iface.Name == primary {
+			primaryIP = status.IPAddress
+			statuses = slices.Insert(statuses, 0, status)
+			continue
+		}
+		statuses = append(statuses, status)
+	}
+	if !vmi.DeletionTimestamp.IsZero() {
+		return nil, primaryIP
+	}
+	return statuses, primaryIP
+}
+
+func canonicalInterfaceMAC(value string) string {
+	mac, err := net.ParseMAC(value)
+	if err != nil || len(mac) != 6 {
+		return ""
+	}
+	return mac.String()
+}
+
+// firstIPv4OfInterface selects one canonical IPv4 address, trying the VMI's
+// address list first and its scalar IP as a fallback.
+func firstIPv4OfInterface(iface kubevirtv1.VirtualMachineInstanceNetworkInterface, acceptIP func(string, netip.Addr) bool) string {
+	for _, candidate := range append(slices.Clone(iface.IPs), iface.IP) {
+		address, err := netip.ParseAddr(candidate)
+		if err != nil || !address.Is4() || address.String() != candidate {
+			continue
+		}
+		if acceptIP == nil || acceptIP(iface.Name, address) {
+			return candidate
 		}
 	}
 	return ""
@@ -1111,6 +1180,9 @@ func (r *ComputeInstanceReconciler) handleDelete(ctx context.Context, _ reconcil
 	log.Info("deleting compute instance")
 
 	setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseDeleting)
+	instance.Status.LastProvisioningFailure = nil
+	instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+		"ComputeInstance is being deleted", v1alpha1.ReasonDeleting)
 	instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionReady, metav1.ConditionFalse,
 		"ComputeInstance is being deleted", v1alpha1.ReasonDeleting)
 
@@ -1422,13 +1494,31 @@ func (r *ComputeInstanceReconciler) handleKubeVirtVM(ctx context.Context, instan
 	}
 }
 
-// handleDesiredConfigVersion sets status.desiredConfigVersion to the hash of spec.
-func (r *ComputeInstanceReconciler) handleDesiredConfigVersion(_ context.Context, instance *v1alpha1.ComputeInstance) error {
+// handleDesiredConfigVersion records the spec hash and invalidates failure data
+// from an earlier configuration before readiness gates can defer provisioning.
+func (r *ComputeInstanceReconciler) handleDesiredConfigVersion(ctx context.Context, instance *v1alpha1.ComputeInstance) error {
 	version, err := provisioning.ComputeDesiredConfigVersion(instance.Spec)
 	if err != nil {
 		return err
 	}
 	instance.Status.DesiredConfigVersion = version
+	if instance.Annotations[osacComputeInstanceManagementStateAnnotation] == ManagementStateManual {
+		return nil
+	}
+	entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
+	if instance.Status.ProvisionConfigVersion != version ||
+		(entry != nil && entry.State == v1alpha1.NetworkJobStateSucceeded) {
+		instance.Status.LastProvisioningFailure = nil
+	}
+	if entry != nil && (entry.State == v1alpha1.NetworkJobStateRetrying ||
+		entry.State == v1alpha1.NetworkJobStateCancelled || entry.State == v1alpha1.NetworkJobStateFailed) &&
+		instance.Status.ProvisionConfigVersion != version && entry.LastFailure != nil {
+		// Keep the job state and retry tracking; only the old failure is stale.
+		entry.LastFailure = nil
+		if err := r.Status().Update(ctx, instance); err != nil {
+			return fmt.Errorf("clear previous provision configuration failure: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -1841,12 +1931,10 @@ func (r *ComputeInstanceReconciler) willTriggerProvisioning(
 		r.Engine.LaunchDue(instance, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
 }
 
-// storageGateCondition returns the ComputeInstance condition that records a
-// storage readiness gate: Provisioned before the KubeVirt VM exists, and
-// ConfigurationApplied for a day-2 job on an existing VM, so the Provisioned
-// and Ready conditions keep reporting the running VM while the job waits.
-func storageGateCondition(kv *kubevirtv1.VirtualMachine) v1alpha1.ComputeInstanceConditionType {
-	if kv == nil {
+// Retry progress owns Provisioned during backoff, so its storage gate uses
+// ConfigurationApplied, as for a day-2 job, to retain the gate transition.
+func storageGateCondition(kv *kubevirtv1.VirtualMachine, retrying bool) v1alpha1.ComputeInstanceConditionType {
+	if kv == nil && !retrying {
 		return v1alpha1.ComputeInstanceConditionProvisioned
 	}
 	return v1alpha1.ComputeInstanceConditionConfigurationApplied
@@ -1859,14 +1947,14 @@ func (r *ComputeInstanceReconciler) deferProvisioningForStorage(
 	ctx context.Context,
 	instance *v1alpha1.ComputeInstance,
 	tenant *v1alpha1.Tenant,
-	kv *kubevirtv1.VirtualMachine,
+	gateCondition v1alpha1.ComputeInstanceConditionType,
 	priorGateReason, msg string,
 ) {
-	instance.SetStatusCondition(storageGateCondition(kv), metav1.ConditionFalse, msg, v1alpha1.ReasonTenantNotReady)
+	instance.SetStatusCondition(gateCondition, metav1.ConditionFalse, msg, v1alpha1.ReasonTenantNotReady)
 	if priorGateReason != v1alpha1.ReasonTenantNotReady {
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeNormal, eventReasonTenantNotReady, eventActionReconcile, "%s", msg)
+		ctrllog.FromContext(ctx).Info("tenant storage is not ready for requested tiers, deferring provisioning", "tenant", tenant.GetName(), "reason", msg)
 	}
-	ctrllog.FromContext(ctx).Info("tenant storage is not ready for requested tiers, deferring provisioning", "tenant", tenant.GetName(), "reason", msg)
 }
 
 // storageClassesCoverRequestedTiers reports whether every requested tier
@@ -2027,4 +2115,33 @@ func filterStorageClassesToRequestedTiers(
 		}
 	}
 	return filtered
+}
+
+func updateComputeInstanceProvisioningStatus(instance *v1alpha1.ComputeInstance, provision networktask.Outcome) {
+	manual := instance.Annotations[osacComputeInstanceManagementStateAnnotation] == ManagementStateManual
+	if !manual {
+		instance.Status.LastProvisioningFailure = nil
+	}
+	if failure := provision.LastFailure; failure != nil && instance.Status.ProvisionConfigVersion == instance.Status.DesiredConfigVersion {
+		instance.Status.LastProvisioningFailure = &v1alpha1.ComputeInstanceProvisioningFailure{
+			Reason: failure.Reason, Message: failure.Message, Attempt: failure.Attempt,
+			ObservedAt: failure.ObservedAt.DeepCopy(),
+		}
+	}
+	reason, message := "", ""
+	switch {
+	case !manual && provision.Retrying():
+		reason, message = "RetryScheduled", "A provisioning attempt failed; another attempt is scheduled."
+	case !manual && provision.Entry.State == v1alpha1.NetworkJobStateRunning && instance.Status.LastProvisioningFailure != nil:
+		reason, message = "RetryRunning", "A provisioning retry is running."
+	case provision.Failed() && instance.Status.ProvisionConfigVersion == instance.Status.DesiredConfigVersion:
+		reason, message = v1alpha1.ReasonProvisioningFailed, "Provisioning failed; no retry is scheduled."
+	}
+	if reason != "" {
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, message, reason)
+	} else if current := instance.GetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned); current != nil &&
+		(current.Reason == "RetryScheduled" || current.Reason == "RetryRunning") {
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+			"VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
+	}
 }

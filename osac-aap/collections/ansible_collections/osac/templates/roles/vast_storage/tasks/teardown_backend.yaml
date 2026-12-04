@@ -144,22 +144,29 @@
           when:
             - _vast_teardown_alias_survivor is defined
             - _vast_teardown_alias_survivor.resources | default([]) | length > 0
+          # The payload is derived from a task-level var rather than from a sibling
+          # fact set below: set_fact templates its keys in sorted order, so a key
+          # that reads a sibling key from the same call sees the *previous*
+          # (initialized, empty) value and hands the alias over with no data.
+          vars:
+            _vast_teardown_alias_survivor_config: >-
+              {{ _vast_teardown_alias_survivor.resources[0].data | default({}) }}
           ansible.builtin.set_fact:
             _vast_teardown_alias_survivor_id: >-
               {{ _vast_teardown_alias_survivor.resources[0].metadata.labels
                  ['osac.openshift.io/storage-backend-id'] | default('') }}
             _vast_teardown_alias_survivor_raw: >-
-              {{ _vast_teardown_alias_survivor.resources[0].data | default({}) }}
+              {{ _vast_teardown_alias_survivor_config }}
             # Normalize the endpoint the read path normalizes: an older Secret can
             # still carry a scheme, and the vendor driver prepends https://.
             _vast_teardown_alias_survivor_data: >-
-              {{ (_vast_teardown_alias_survivor_raw
+              {{ (_vast_teardown_alias_survivor_config
                   | combine({'vast_endpoint':
-                       ((_vast_teardown_alias_survivor_raw.vast_endpoint | b64decode)
+                       ((_vast_teardown_alias_survivor_config.vast_endpoint | b64decode)
                         | regex_replace('^https?://', '')
                         | regex_replace('/+$', '')) | b64encode}))
-                 if _vast_teardown_alias_survivor_raw.vast_endpoint is defined
-                 else _vast_teardown_alias_survivor_raw }}
+                 if _vast_teardown_alias_survivor_config.vast_endpoint is defined
+                 else _vast_teardown_alias_survivor_config }}
           no_log: true
 
         - name: Hand the operator alias over to the surviving backend

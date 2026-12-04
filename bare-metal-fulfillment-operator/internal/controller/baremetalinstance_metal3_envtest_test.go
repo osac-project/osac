@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/discovery"
@@ -217,6 +218,98 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 		err := k8sClient.Patch(ctx, instance, client.RawPatch(types.JSONPatchType, []byte(`[{"op":"remove","path":"/spec"}]`)))
 		Expect(apierrors.IsInvalid(err)).To(BeTrue())
 		Expect(err).To(MatchError(ContainSubstring("spec presence is immutable after creation")))
+	})
+
+	It("rejects changes to spec.templateParameters after creation", func() {
+		cases := []struct {
+			name       string
+			parameters string
+			mutate     func(*v1alpha1.BareMetalInstance)
+		}{
+			{
+				name:       "change-value",
+				parameters: `{"os_version":"rhel9.4"}`,
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = `{"os_version":"rhel10"}`
+				},
+			},
+			{
+				name: "add-parameters",
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = `{"os_version":"rhel9.4"}`
+				},
+			},
+			{
+				name:       "remove-parameters",
+				parameters: `{"os_version":"rhel9.4"}`,
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = ""
+				},
+			},
+		}
+
+		for _, testCase := range cases {
+			name := "template-params-contract-" + testCase.name
+			instance := &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
+					TemplateID:         shared.OsacNoopTemplate,
+					TemplateParameters: testCase.parameters,
+				},
+			}
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed(), testCase.name)
+			DeferCleanup(func() { cleanupBMI(name) })
+
+			instance = getBMI(name)
+			testCase.mutate(instance)
+			err := k8sClient.Update(ctx, instance)
+			Expect(err).To(HaveOccurred(), testCase.name)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), testCase.name)
+			Expect(err).To(MatchError(ContainSubstring("templateParameters are immutable after creation")), testCase.name)
+		}
+	})
+
+	It("allows updates that leave spec.templateParameters unchanged", func() {
+		const name = "template-params-contract-unchanged"
+		instance := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
+				TemplateID:         shared.OsacNoopTemplate,
+				TemplateParameters: `{"os_version":"rhel9.4"}`,
+			},
+		}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		DeferCleanup(func() { cleanupBMI(name) })
+
+		instance = getBMI(name)
+		instance.Spec.TemplateParameters = `{"os_version":"rhel9.4"}`
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+	})
+
+	It("allows typed updates after an explicitly empty value is created through the raw API", func() {
+		const name = "template-params-contract-explicit-empty"
+		raw := &unstructured.Unstructured{}
+		raw.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("BareMetalInstance"))
+		raw.SetName(name)
+		raw.SetNamespace(metal3TestNS)
+		raw.Object["spec"] = map[string]any{
+			"externalHostID":     "",
+			"selector":           map[string]any{"hostSelector": map[string]any{"type": "network-contract"}},
+			"templateID":         shared.OsacNoopTemplate,
+			"templateParameters": "",
+		}
+		Expect(k8sClient.Create(ctx, raw)).To(Succeed())
+		DeferCleanup(func() { cleanupBMI(name) })
+
+		// A typed read cannot distinguish an explicitly empty string from an
+		// absent field, and omitempty drops it on the next typed update (as the
+		// controller's finalizer update does). Both must be treated as absent,
+		// matching the gRPC contract where nil and empty parameter maps are equal.
+		instance := getBMI(name)
+		Expect(controllerutil.AddFinalizer(instance, "test.osac.io/finalizer")).To(BeTrue())
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
 	})
 
 	It("rejects two attachments and allows lifecycle, status, and metadata updates", func() {

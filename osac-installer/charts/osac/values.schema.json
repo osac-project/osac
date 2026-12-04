@@ -1752,6 +1752,47 @@
           },
           "additionalProperties": false
         },
+        "grids": {
+          "type": "object",
+          "description": "Per-grid hub single login (OSAC-8173). Passed through to the osac-ui chart.",
+          "properties": {
+            "config": {
+              "type": "object",
+              "description": "Inline grid entries rendered into a Secret by the osac-ui chart.",
+              "properties": {
+                "grids": {
+                  "type": "array",
+                  "description": "Grid entries (id, hubURL, oauthURL, clientID, optional clientSecret, idp).",
+                  "items": { "type": "object" },
+                  "default": []
+                }
+              },
+              "additionalProperties": false
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing Secret with a grids.json key, managed out-of-band. Mutually exclusive with config.grids.",
+              "default": ""
+            },
+            "certs": {
+              "type": "object",
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "ConfigMap name containing the CA bundle for grid hubs; empty trusts the image CA bundle"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "log": {
           "type": "object",
           "description": "Logging configuration",

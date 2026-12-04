@@ -18,9 +18,11 @@
 
 ## Aim
 
-Mirror VM disk images (containerdisks) required by OSAC's VMaaS (Virtual
-Machine as a Service) into a disconnected mirror registry using the
-`additionalImages` section of the `oc-mirror` v2 `ImageSetConfiguration`.
+Mirror the VM disk images (containerdisks) used by your VMaaS (Virtual
+Machine as a Service) deployment into a disconnected mirror registry using
+the `additionalImages` section of the `oc-mirror` v2
+`ImageSetConfiguration`. OSAC does not ship predefined `DiskImage` resources,
+so the inventory is deployment-specific.
 
 > **Relationship to the main guide**: this document covers VMaaS-specific
 > images that extend the base `ImageSetConfiguration` from
@@ -57,9 +59,10 @@ for node image pulls on the cluster.
 
 ### Image Reference
 
-The following containerdisk images are required (exact images depend on
-the `DiskImage` resources offered in your deployment; version tags are
-specified in the ImageSetConfiguration below):
+The following containerdisk images are examples, not a required list. OSAC
+ships no predefined `DiskImage` resources; use the images referenced by your
+deployment's `DiskImage` catalog, or create and maintain your own images and
+register those instead. The version tags below are illustrative.
 
 | Image | Registry | Purpose |
 | ------ | ---------- | --------- |
@@ -83,22 +86,32 @@ Example containerdisk entries (extend the base ISC):
 
 ### How to determine which containerdisks to mirror
 
+OSAC does not ship predefined `DiskImage` resources. Admins may mirror
+publicly available containerdisks and register them under their public name
+and tag, or create and maintain their own images and register those instead.
+Nothing in this category is mandatory for a deployment that does not offer
+prebuilt VM images; the inventory process is a utility for the images your
+deployment chooses to offer.
+
 OSAC tracks containerdisk references as `DiskImage` resources, not in
-`DataVolume` or `DataSource` objects.  Tenant-facing VM templates
-(`ComputeInstanceTemplate`) and catalog items reference a `DiskImage`,
-and each `DiskImage` carries the containerdisk's OCI artifact URL in its
-`spec.source_ref` field (`spec.source_type` is always `registry`).  The
-provisioning pipeline copies that URL onto the `ComputeInstance` CR
-(`spec.image.sourceRef`) and generates the `DataVolume` from it only at
-provisioning time, so the `DiskImage` catalog is the source of truth for
-what to mirror.
+`DataVolume` or `DataSource` objects. Each `DiskImage` carries the
+containerdisk's OCI artifact URL in its `spec.source_ref` field
+(`spec.source_type` is always `registry`). Catalog items reference a
+`DiskImage`. A `ComputeInstanceTemplate` may also carry a `DiskImage`
+reference, but the template registration flow registers the `DiskImage`
+first; treat that reference as an optional legacy convenience rather than a
+required input. The provisioning pipeline copies that URL onto the
+`ComputeInstance` CR (`spec.image.sourceRef`) and generates the `DataVolume`
+from it only at provisioning time, so the `DiskImage` catalog is the source
+of truth for what to mirror.
 The CLI accepts `registry` as the source-type input; the stored
 resource uses the protobuf enum `SOURCE_TYPE_REGISTRY`, which is
 the value used in programmatic jq filters.
 
 Before mirroring, obtain a complete deployment-specific inventory of
 upstream image references, including full tags or digests, from an
-upstream-backed catalog or the approved deployment configuration. A fresh
+upstream-backed catalog or the approved deployment configuration. If the
+deployment does not offer prebuilt VM images, skip this category. A fresh
 installation does not require a running OSAC API. A catalog already using
 mirror URLs is not an upstream inventory: retain the original upstream
 references alongside their mirror destinations. Add every selected

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   Button,
   EmptyState,
@@ -23,7 +24,7 @@ export interface QueryErrorStateProps {
   mode?: 'inline' | 'page';
   headingLevel?: EmptyStateProps['headingLevel'];
   title?: string;
-  body?: string;
+  body?: ReactNode;
   status?: EmptyStateProps['status'];
   icon?: EmptyStateProps['icon'];
   onRetry?: () => void;
@@ -49,7 +50,7 @@ const QueryErrorState = ({
 
   return (
     <EmptyState icon={icon} titleText={title} headingLevel={headingLevel} status={status}>
-      <EmptyStateBody>{message}</EmptyStateBody>
+      {typeof message === 'string' ? <EmptyStateBody>{message}</EmptyStateBody> : message}
       {(onRetry || secondaryAction) && (
         <EmptyStateFooter>
           <EmptyStateActions>

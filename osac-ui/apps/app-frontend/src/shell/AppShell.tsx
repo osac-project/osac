@@ -23,6 +23,7 @@ import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { BillingPage } from '@osac/ui-components/pages/admin/BillingPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
@@ -217,6 +218,14 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <TenantRoutes />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/billing"
+          element={
+            <ShellRoute>
+              <BillingPage />
             </ShellRoute>
           }
         />

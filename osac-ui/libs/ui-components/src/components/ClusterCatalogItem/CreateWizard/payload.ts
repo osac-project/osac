@@ -30,10 +30,15 @@ const toNodeSetMap = (value: ClusterNodeSetRow[]) => {
         value.map((row) => [
           row.name,
           {
-            baremetalInstanceType: {
-              id: row.hostType.id,
-              name: row.hostType.name,
-              tenant: 'shared',
+            worker: {
+              case: 'bareMetal' as const,
+              value: {
+                instanceType: {
+                  id: row.hostType.id,
+                  name: row.hostType.name,
+                  tenant: 'shared',
+                },
+              },
             },
             size: row.size,
           },

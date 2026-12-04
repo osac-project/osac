@@ -32,7 +32,10 @@ export const buildClusterCreatePayload = (
     spec.nodeSets = Object.fromEntries(
       values.spec.nodeSetRows.value.map((row) => [
         row.name,
-        { baremetalInstanceType: { id: row.hostType.id }, size: row.size },
+        {
+          worker: { case: 'bareMetal', value: { instanceType: { id: row.hostType.id } } },
+          size: row.size,
+        },
       ]),
     );
   }

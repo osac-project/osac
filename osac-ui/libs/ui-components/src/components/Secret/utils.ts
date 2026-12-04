@@ -36,6 +36,7 @@ export const getSecretType = (t: TFunction): Record<SecretType, string> => {
     [SecretType.SSH_PUBLIC_KEY]: t('SSH public key'),
     [SecretType.SERVICE_ACCOUNT_CREDENTIAL]: t('Service account credential'),
     [SecretType.WINDOWS_USER_DATA]: t('Windows user data'),
+    [SecretType.BREAKGLASS_CREDENTIAL]: t('Breakglass credential'),
   };
 };
 

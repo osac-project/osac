@@ -61,7 +61,10 @@ describe('buildClusterCreatePayload', () => {
         pullSecretSecret: { name: 'pull-secret' },
         version: { name: '4-17-0' },
         nodeSets: {
-          production: { baremetalInstanceType: { id: 'acme_1tb' }, size: 3 },
+          production: {
+            worker: { case: 'bareMetal', value: { instanceType: { id: 'acme_1tb' } } },
+            size: 3,
+          },
         },
         network: {
           podCidr: '10.128.0.0/14',
@@ -120,7 +123,7 @@ describe('buildClusterCreatePayload', () => {
     const nodeSets = buildClusterCreatePayload(values).spec?.nodeSets;
     expect(Object.keys(nodeSets ?? {})).toContain('__proto__');
     expect(nodeSets?.['__proto__']).toEqual({
-      baremetalInstanceType: { id: 'acme_1tb' },
+      worker: { case: 'bareMetal', value: { instanceType: { id: 'acme_1tb' } } },
       size: 3,
     });
   });

@@ -124,15 +124,24 @@ const clusterItem = create(ClusterCatalogItemSchema, {
             items: {
               'control-plane': {
                 size: 3,
-                baremetalInstanceType: { name: 'bm-cpu-64c' },
+                worker: {
+                  case: 'bareMetal',
+                  value: { instanceType: { name: 'bm-cpu-64c' } },
+                },
               },
               workers: {
                 size: 5,
-                baremetalInstanceType: { name: 'bm-cpu-32c' },
+                worker: {
+                  case: 'bareMetal',
+                  value: { instanceType: { name: 'bm-cpu-32c' } },
+                },
               },
               'gpu-workers': {
                 size: 2,
-                baremetalInstanceType: { name: 'bm-gpu-h100' },
+                worker: {
+                  case: 'bareMetal',
+                  value: { instanceType: { name: 'bm-gpu-h100' } },
+                },
               },
             },
           },

@@ -46,6 +46,11 @@ const ClusterCatalogItemResources = ({
   const nodeSetsPolicyBehavior = catalogFieldPolicyBehavior(nodeSetsPolicy);
 
   const { clusterVersions } = resourceLookups;
+  const primaryWorker = primaryNodeSet?.nodeSet.worker;
+  const hostTypeLabel =
+    primaryWorker?.case === 'bareMetal' || primaryWorker?.case === 'virtualMachine'
+      ? primaryWorker.value.instanceType?.name
+      : undefined;
 
   const clusterVersion = useMemo(
     () => findClusterVersionForReference(clusterVersions, versionReference),
@@ -55,7 +60,6 @@ const ClusterCatalogItemResources = ({
   const versionLabel = formatClusterCatalogVersionRow(fields, clusterVersion, versionReference);
   const showClusterVersionIcon = Boolean(versionReference || clusterVersion);
   const nodeSetLabel = formatClusterCatalogNodeSetRow(nodeSetsPolicy, primaryNodeSet);
-  const hostTypeLabel = primaryNodeSet?.nodeSet.baremetalInstanceType?.name;
 
   return (
     <DescriptionList isHorizontal isCompact>

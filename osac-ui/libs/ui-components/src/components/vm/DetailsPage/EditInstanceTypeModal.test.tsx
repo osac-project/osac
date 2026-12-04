@@ -78,7 +78,7 @@ const vm = (state: ComputeInstanceState, instanceTypeId: string): ComputeInstanc
     metadata: { name: 'web-01' },
     status: {
       state,
-      internalIpAddress: '10.0.0.5',
+      interfaces: [{ name: 'default', ipAddress: '10.0.0.5', macAddress: '' }],
       computeNetworkAttachmentStatuses: [{ subnetRef: 'subnet-1', ipAddress: '10.0.0.5' }],
     },
     spec: {

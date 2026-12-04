@@ -258,7 +258,10 @@ describe('ClusterConfigurationStep', () => {
               items: {
                 workers: {
                   size: 2,
-                  baremetalInstanceType: { id: 'bmit-worker', name: 'worker' },
+                  worker: {
+                    case: 'bareMetal',
+                    value: { instanceType: { id: 'bmit-worker', name: 'worker' } },
+                  },
                 },
               },
             },
@@ -306,7 +309,10 @@ describe('ClusterConfigurationStep', () => {
                 items: {
                   workers: {
                     size: 3,
-                    baremetalInstanceType: { id: 'bmit-gpu', name: 'gpu-host' },
+                    worker: {
+                      case: 'bareMetal',
+                      value: { instanceType: { id: 'bmit-gpu', name: 'gpu-host' } },
+                    },
                   },
                 },
               },

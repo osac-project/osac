@@ -39,7 +39,10 @@ describe('getClusterCatalogItemInitialValues', () => {
                 items: {
                   workers: {
                     size: 2,
-                    baremetalInstanceType: { id: 'bmit-1', name: 'worker' },
+                    worker: {
+                      case: 'bareMetal',
+                      value: { instanceType: { id: 'bmit-1', name: 'worker' } },
+                    },
                   },
                 },
               },
@@ -69,7 +72,10 @@ describe('getClusterCatalogItemInitialValues', () => {
                 items: {
                   workers: {
                     size: 2,
-                    baremetalInstanceType: { id: 'bmit-1' },
+                    worker: {
+                      case: 'bareMetal',
+                      value: { instanceType: { id: 'bmit-1' } },
+                    },
                   },
                 },
               },

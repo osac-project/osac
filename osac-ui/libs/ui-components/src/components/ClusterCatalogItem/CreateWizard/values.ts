@@ -55,7 +55,11 @@ export const getClusterCatalogItemInitialValues = (
   const nodeSetRows = Object.entries(nodeSetItems ?? {}).map(([name, nodeSet]) => ({
     ...createEmptyNodeSetRow(),
     name,
-    hostType: resourceSelectValueFromReference(nodeSet.baremetalInstanceType),
+    hostType: resourceSelectValueFromReference(
+      nodeSet.worker.case === 'bareMetal' || nodeSet.worker.case === 'virtualMachine'
+        ? nodeSet.worker.value.instanceType
+        : undefined,
+    ),
     size: nodeSet.size,
   }));
   const version = getFieldFromCatalogItemPolicy<ClusterVersionReference | undefined>(

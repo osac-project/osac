@@ -148,7 +148,10 @@ const nodeSetRowsFromPolicy = (
   const rows = Object.entries(items ?? {}).map(([name, nodeSet]) => ({
     rowId: createNodeSetRowId(),
     name,
-    hostType: nodeSet.baremetalInstanceType ?? emptyResourceSelectValue(),
+    hostType:
+      nodeSet.worker.case === 'bareMetal'
+        ? (nodeSet.worker.value.instanceType ?? emptyResourceSelectValue())
+        : emptyResourceSelectValue(),
     size: nodeSet.size,
   }));
 

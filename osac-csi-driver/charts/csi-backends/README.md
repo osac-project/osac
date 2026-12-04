@@ -76,10 +76,12 @@ vast:
 The VAST driver serves a **single plugin per process**, so the chart runs one
 controller per enabled protocol: `vast-csi-controller` (Deployment and Service)
 for block and `vast-csi-controller-nfs` for NFS. The plugin name is the protocol
-key; the image accepts only `block`, `nfs` and `cosi`. Block is enabled by
-default and NFS is not. Point the operator's vendor controller endpoints at the
-matching Services: `vast=vast-csi-controller.osac-csi-backends.svc:50051` and
-`vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051`. Use
+key; this chart supports `block` and `nfs` (the image also accepts `cosi`). Both
+protocols are disabled by default; enabling `vast` requires enabling at least
+one protocol. The Services listen on port 50051
+(`vast-csi-controller.osac-csi-backends.svc:50051` for block and
+`vast-csi-controller-nfs.osac-csi-backends.svc:50051` for NFS; operator endpoint
+keys `vast` and `vast/nfs`). Use
 `mode: controller` for the vendor path: the operator issues only controller
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.

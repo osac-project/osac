@@ -38,8 +38,10 @@ jobs:
           # fulfillment-service's chart guards most values with
           # `required "..." .Values.X` (auth/certs/idp config), so it needs its
           # CI-only charts/service/ci-values.yaml passed via -f to lint and
-          # template cleanly. osac-operator's and osac-aap's charts have no such
-          # guards and lint fine bare.
+          # template cleanly. csi-backends disables all vendors by default, so
+          # its ci-values.yaml enables VAST block and NFS to exercise rendering.
+          # osac-operator's and osac-aap's charts have no such guards and lint
+          # fine bare.
           lint='[
             {"component": "osac-operator", "chart": "operator-crds"},
             {"component": "osac-operator", "chart": "operator"},
@@ -48,7 +50,7 @@ jobs:
             {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
             {"component": "osac-aap", "chart": "aap"},
             {"component": "osac-csi-driver", "chart": "csi-driver"},
-            {"component": "osac-csi-driver", "chart": "csi-backends"},
+            {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
             {"component": "osac-metering", "chart": "osac-metering"}
           ]'
           pick() {

@@ -230,6 +230,17 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateRoleBindingScope(role, tenant); err != nil {
 		return err
 	}
+	subject, authenticated := auth.SubjectPresent(ctx)
+	platformAdmin := authenticated && !subject.Tenants.Finite()
+	if !platformAdmin && role.GetMetadata().GetName() == auth.CloudProviderAdminRole {
+		return status.Error(codes.PermissionDenied, "only platform administrators may delegate cloud-provider-admin")
+	}
+	// The controller synchronizes user bindings by realm role name. Tenant-defined
+	// Role names cannot authorize a tenant caller to assign an existing realm role.
+	if auth.TokenFromContext(ctx) != nil && !platformAdmin && role.GetMetadata().GetTenant() != auth.SharedTenant &&
+		len(candidate.GetSpec().GetUsers()) != 0 {
+		return status.Error(codes.PermissionDenied, "only platform administrators may bind a tenant-defined Role to users")
+	}
 	if grants != nil {
 		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
 			return err
@@ -328,10 +339,14 @@ func (s *PrivateRoleBindingsServer) resolveRoleReference(ctx context.Context,
 func validateRoleBindingScope(role *privatev1.Role, bindingTenant string) error {
 	roleName := role.GetMetadata().GetName()
 	roleTenant := role.GetMetadata().GetTenant()
+	if auth.IsBuiltInHumanRoleName(roleName) && roleTenant != auth.SharedTenant {
+		return status.Error(codes.InvalidArgument, "built-in human role names must refer to shared Roles")
+	}
 	if roleTenant != bindingTenant && roleTenant != auth.SharedTenant {
 		return status.Error(codes.InvalidArgument, "role reference does not identify an allowed Role")
 	}
-	if roleTenant == auth.SystemTenant && (roleName != "osac-csi-driver" || bindingTenant != auth.SystemTenant) {
+	if (roleTenant == auth.SystemTenant || roleName == "osac-csi-driver") &&
+		(roleName != "osac-csi-driver" || roleTenant != auth.SystemTenant || bindingTenant != auth.SystemTenant) {
 		return status.Error(codes.InvalidArgument, "system Roles may only be bound in the system tenant")
 	}
 	return nil

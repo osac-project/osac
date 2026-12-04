@@ -37,11 +37,13 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"k8s.io/klog/v2"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -525,10 +527,26 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create default tenancy logic: %w", err)
 	}
 
+	// Prepare the transactions manager:
+	c.logger.InfoContext(ctx, "Creating transactions manager")
+	txManager, err := database.NewTxManager().
+		SetLogger(c.logger).
+		SetPool(dbPool).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create transactions manager: %w", err)
+	}
+
+	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+	if err != nil {
+		return fmt.Errorf("failed to create permission catalog: %w", err)
+	}
+
 	// Create the authorization evaluator:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
+		SetHumanRolePermissions(dao.GrantStore{}.LoadHumanRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
 	if err != nil {
@@ -536,16 +554,17 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 
 	// Prepare the authorization interceptor:
-	c.logger.InfoContext(ctx, "Creating Rego authorization interceptor")
+	c.logger.InfoContext(ctx, "Creating authorization interceptor")
 	authzInterceptor, err := auth.NewGrpcAuthzInterceptor().
 		SetLogger(c.logger).
 		AddAnonymousMethodRegex(anonymousMethodsRegex).
 		SetMetadataFetcher(metadataFetcher).
 		SetProjectMembershipMetadataFetcher(pmMetadataFetcher).
 		SetEvaluator(evaluator).
+		SetStreamTxManager(txManager).
 		Build()
 	if err != nil {
-		return fmt.Errorf("failed to create Rego authorization interceptor: %w", err)
+		return fmt.Errorf("failed to create authorization interceptor: %w", err)
 	}
 
 	// Create the private attribution logic:
@@ -619,16 +638,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		billingProvider,
 		billingAssignmentMethods()...,
 	)
-
-	// Prepare the transactions manager:
-	c.logger.InfoContext(ctx, "Creating transactions manager")
-	txManager, err := database.NewTxManager().
-		SetLogger(c.logger).
-		SetPool(dbPool).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create transactions manager: %w", err)
-	}
 
 	// Prepare the panic interceptor:
 	c.logger.InfoContext(ctx, "Creating panic interceptor")
@@ -869,6 +878,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SecretStore:              secretStore,
 		TierResolver:             tierResolver,
 		PrivateUsersServer:       privateUsersServer,
+		PermissionCatalog:        permissionCatalog,
 		Services:                 c.args.services,
 		NetworkingSettings:       networkingSettings,
 		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,

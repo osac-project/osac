@@ -160,6 +160,7 @@ func availableVolume(id, name string) *fulfillment.VolumeInfo {
 		VendorVolumeID: "vendor-" + id,
 		Protocol:       "nfs",
 		CapacityBytes:  1024,
+		OwnerClusterID: "test-cluster",
 	}
 }
 
@@ -424,6 +425,70 @@ func TestCreateVolume_AlreadyExists(t *testing.T) {
 	}
 	if resp.Volume.VolumeId != "existing-vol" {
 		t.Errorf("expected volume ID 'existing-vol', got %q", resp.Volume.VolumeId)
+	}
+}
+
+// existingVolumeController returns a controller for clusterID whose fulfillment
+// client reports AlreadyExists on create and then lists existing.
+func existingVolumeController(clusterID string, existing *fulfillment.VolumeInfo) *ControllerServer {
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return nil, status.Error(codes.AlreadyExists, "already exists")
+		},
+		listVolumesFn: func(_ context.Context, _ fulfillment.ListVolumesParams) ([]*fulfillment.VolumeInfo, error) {
+			return []*fulfillment.VolumeInfo{existing}, nil
+		},
+	}
+	cs := NewControllerServer(vc, proxy.NewManager(nil), nil, clusterID)
+	cs.pollInitialInterval = 1 * time.Millisecond
+	cs.pollMaxInterval = 5 * time.Millisecond
+	return cs
+}
+
+func TestCreateVolume_AlreadyExistsOwnerComparison(t *testing.T) {
+	tests := []struct {
+		name          string
+		configured    string
+		stored        string
+		wantAdopted   bool
+		wantInMessage []string
+	}{
+		{name: "same owner adopts", configured: "cluster-a", stored: "cluster-a", wantAdopted: true},
+		{name: "different owner refused", configured: "cluster-a", stored: "cluster-b",
+			wantInMessage: []string{`"cluster-a"`, `"cluster-b"`}},
+		{name: "stored without owner refused when a cluster is configured", configured: "cluster-a", stored: "",
+			wantInMessage: []string{`"cluster-a"`, `""`}},
+		{name: "stored owner refused when no cluster is configured", configured: "", stored: "cluster-b",
+			wantInMessage: []string{`""`, `"cluster-b"`}},
+		{name: "both without owner adopts", configured: "", stored: "", wantAdopted: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := availableVolume("existing-vol", "pvc-123")
+			existing.OwnerClusterID = tc.stored
+			cs := existingVolumeController(tc.configured, existing)
+
+			resp, err := cs.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"tier": "gold"},
+			})
+			if tc.wantAdopted {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if resp.Volume.VolumeId != "existing-vol" {
+					t.Errorf("expected volume ID 'existing-vol', got %q", resp.Volume.VolumeId)
+				}
+				return
+			}
+			assertCode(t, err, codes.AlreadyExists)
+			for _, want := range tc.wantInMessage {
+				if !strings.Contains(status.Convert(err).Message(), want) {
+					t.Errorf("message %q does not name owner %s", status.Convert(err).Message(), want)
+				}
+			}
+		})
 	}
 }
 

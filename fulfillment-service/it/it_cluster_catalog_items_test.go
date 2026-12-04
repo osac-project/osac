@@ -1137,9 +1137,9 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 
 var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog-items"), func() {
 	It("returns a shared operator policy and applies locked references to the cluster spec", func(ctx context.Context) {
-		// The catalog item sets no network attachment, so the Cluster resolves
-		// the tenant defaults, and Create requires them to be READY.
-		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
+		// This spec covers add-on operator policies, so supply networking
+		// explicitly instead of relying on tenant defaults.
+		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
 		operator := createCatalogItemAddOnOperatorFixture(ctx, catalogItemFixtureName())
 		bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 		version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
@@ -1191,7 +1191,8 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 		Expect(listedReference.GetName()).To(Equal(operator.GetMetadata().GetName()))
 
 		created, err := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-			CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+			CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+			NetworkAttachment: network.clusterAttachment(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		clusters := publicv1.NewClustersClient(tool.ExternalView().UserConn())

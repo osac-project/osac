@@ -63,7 +63,9 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 		normalUserReviewClient = publicv1.NewSelfSubjectAccessReviewsClient(normalUserConn)
 
 		tenantName = "engineering"
-		tenantNetwork = ensureTenantDefaultNetworkingFixture(ctx, tenantName, "")
+		// Explicit READY networking so auth-success Creates do not race mutable
+		// tenant DefaultNetworkingReady (OSAC-7261 / OSAC-7224 pattern).
+		tenantNetwork = createCatalogItemNetworkFixture(ctx, tenantName, "")
 
 		// Create a bare metal instance type for the explicit cluster node sets.
 		templateClient := privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())

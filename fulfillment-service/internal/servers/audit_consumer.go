@@ -79,13 +79,13 @@ func NewAuditConsumer(
 	case pool == nil:
 		return nil, errors.New("database connection pool is mandatory")
 	case config == nil:
-		return nil, errors.New("Kafka configuration is mandatory")
+		return nil, errors.New("kafka configuration is mandatory")
 	case len(brokers) == 0:
-		return nil, errors.New("Kafka brokers are mandatory")
+		return nil, errors.New("kafka brokers are mandatory")
 	case topicPrefix == "":
 		return nil, errors.New("audit topic prefix is mandatory")
 	case groupID == "":
-		return nil, errors.New("Kafka consumer group ID is mandatory")
+		return nil, errors.New("kafka consumer group ID is mandatory")
 	case topicDiscoveryBackoff <= 0:
 		return nil, errors.New("topic discovery backoff must be positive")
 	case sessionLimit <= 0:

@@ -77,6 +77,15 @@ _WORKER_INSTALL_RETRIES = 300
 _WORKER_INSTALL_DELAY = 10
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
+# 2026-12-04: the VM operation budgets were widened ~1.5x for the loaded
+# 9-slot vcluster lab (up to 3-4 vmaas suites x 4 pytest workers at once).
+# Under that load healthy-but-slow operations landed just past the previous
+# budgets and failed their waits: VM Running ~955s (budget was ~900s), VM
+# deletion ~715-763s and VM Provisioned ~676s (both budgets were ~600s).
+# Only these three VM budgets move; unrelated waits keep their values.
+_VM_PROVISIONED_RETRIES = 180
+_VM_RUNNING_RETRIES = 135
+_VM_DELETION_RETRIES = 180
 # Stall diagnostics run only on an already-failing test, so every one of
 # their reads carries this short timeout instead of run()'s default.
 _STALL_READ_TIMEOUT_S = 15
@@ -244,7 +253,7 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_condition_status(name=name, condition_type="Provisioned", checked=False),
         until=lambda v: v == "True",
-        retries=120,
+        retries=_VM_PROVISIONED_RETRIES,
         delay=5,
         description=f"{name} Provisioned condition",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -256,7 +265,7 @@ def wait_for_running(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=_VM_RUNNING_RETRIES,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -311,7 +320,7 @@ def wait_for_deletion(*, k8s: K8sClient, name: str) -> None:
         until=lambda v: v is True,
         # Gone only on an exact NotFound; a failed read is retried, never taken as gone.
         retry_on_error=True,
-        retries=120,
+        retries=_VM_DELETION_RETRIES,
         delay=5,
         description=f"{name} deletion",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,

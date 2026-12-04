@@ -8,7 +8,8 @@
 --
 
 -- This migration has no downgrade. The old provider and connection fields are
--- discarded. Rolling back requires restoring a database backup from before 166.
+-- discarded. Rolling back requires restoring a database backup taken before
+-- applying migration 167.
 
 -- The DAO stores protobuf field names. Accept the JSON alias for legacy imports too.
 create function pg_temp.csp_managed_backend_spec(spec jsonb) returns jsonb

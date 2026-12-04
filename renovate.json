@@ -1,10 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency PRs from Konflux MintMaker, Monday to Friday 6 PM to 2 AM Eastern, none on weekends.",
+  "description": "Dependency PRs from Konflux MintMaker: every night 6 PM to 2 AM Eastern, and all day on weekends.",
   "timezone": "America/New_York",
   "schedule": [
-    "* 18-23 * * 1-5",
-    "* 0-1 * * 2-5"
+    "* 18-23 * * *",
+    "* 0-1 * * *",
+    "* * * * 0,6"
   ],
   "updateNotScheduled": false,
   "packageRules": [
@@ -12,8 +13,9 @@
       "description": "MintMaker schedules lock file maintenance itself (every day 0-4); keep it in the same window.",
       "matchUpdateTypes": ["lockFileMaintenance"],
       "schedule": [
-        "* 18-23 * * 1-5",
-        "* 0-1 * * 2-5"
+        "* 18-23 * * *",
+        "* 0-1 * * *",
+        "* * * * 0,6"
       ]
     }
   ]

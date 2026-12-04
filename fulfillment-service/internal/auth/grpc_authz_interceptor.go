@@ -29,7 +29,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
-	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -54,6 +54,7 @@ type GrpcAuthzInterceptorBuilder struct {
 	metadataFetcher                  MetadataFetcher
 	projectMembershipMetadataFetcher MetadataFetcher
 	evaluator                        AuthorizationEvaluator
+	streamTxManager                  database.TxManager
 }
 
 // GrpcAuthzInterceptor is a gRPC interceptor that evaluates an embedded Rego policy for authorization. It reads the
@@ -65,6 +66,7 @@ type GrpcAuthzInterceptor struct {
 	anonymousMethods                 []*regexp.Regexp
 	inputCallback                    func(ctx context.Context, input map[string]any) error
 	evaluator                        AuthorizationEvaluator
+	streamTxManager                  database.TxManager
 	metadataFetcher                  MetadataFetcher
 	projectMembershipMetadataFetcher MetadataFetcher
 }
@@ -122,6 +124,12 @@ func (b *GrpcAuthzInterceptorBuilder) SetEvaluator(value AuthorizationEvaluator)
 	return b
 }
 
+// SetStreamTxManager supplies the short transaction used to authorize streaming RPCs.
+func (b *GrpcAuthzInterceptorBuilder) SetStreamTxManager(value database.TxManager) *GrpcAuthzInterceptorBuilder {
+	b.streamTxManager = value
+	return b
+}
+
 // Build uses the data stored in the builder to create and configure a new interceptor.
 func (b *GrpcAuthzInterceptorBuilder) Build() (result *GrpcAuthzInterceptor, err error) {
 	if b.logger == nil {
@@ -152,6 +160,7 @@ func (b *GrpcAuthzInterceptorBuilder) Build() (result *GrpcAuthzInterceptor, err
 		projectMembershipMetadataFetcher: b.projectMembershipMetadataFetcher,
 		inputCallback:                    b.inputCallback,
 		evaluator:                        b.evaluator,
+		streamTxManager:                  b.streamTxManager,
 	}
 	return
 }
@@ -169,7 +178,11 @@ func (i *GrpcAuthzInterceptor) UnaryServer(ctx context.Context, request any,
 // StreamServer is the stream server interceptor function.
 func (i *GrpcAuthzInterceptor) StreamServer(server any, stream grpc.ServerStream,
 	info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	ctx, err := i.authorize(stream.Context(), info.FullMethod, nil)
+	ctx := stream.Context()
+	if i.streamTxManager != nil {
+		ctx = database.TxManagerIntoContext(ctx, i.streamTxManager)
+	}
+	ctx, err := i.authorize(ctx, info.FullMethod, nil)
 	if err != nil {
 		return err
 	}
@@ -268,7 +281,7 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 	}
 
 	// Evaluate the authorization policy using the shared evaluator
-	decision, err := i.evaluator.Evaluate(ctx, authContext, method)
+	decision, err := i.evaluate(ctx, authContext, method)
 	if err != nil {
 		logger.ErrorContext(
 			ctx,
@@ -309,6 +322,30 @@ func (i *GrpcAuthzInterceptor) authorizeWithToken(ctx context.Context, method st
 		slog.String("user", subject.User),
 	)
 	return
+}
+
+// evaluate ensures the evaluator has a transaction for Role permission reads from
+// PostgreSQL.
+//
+// Single requests reuse the transaction that the tx interceptor opened earlier in
+// the chain, so authorization sees the same snapshot as the handler.
+//
+// Streaming requests cannot hold a transaction open for their whole lifetime,
+// so the tx interceptor does not provide one; instead, StreamServer injects a
+// transaction manager into the context, and the evaluation opens a short
+// transaction from it, scoped to the authorization read.
+//
+// With neither present (tests, embeddings without a manager), the evaluator
+// runs directly: the database is only read for Role permissions.
+func (i *GrpcAuthzInterceptor) evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error) {
+	if _, err := database.TxFromContext(ctx); err != nil {
+		if _, err := database.TxManagerFromContext(ctx); err == nil {
+			return database.WithNewTx(ctx, func(txCtx context.Context) (*AuthzDecision, error) {
+				return i.evaluator.Evaluate(txCtx, authContext, method)
+			})
+		}
+	}
+	return i.evaluator.Evaluate(ctx, authContext, method)
 }
 
 var roleMutationMethods = collections.NewSet(
@@ -406,10 +443,12 @@ func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authC
 			}
 		}
 
-		// For project membership Create, extract the project name from the request body.
-		// The OPA policy iterates over the user's tenants to check manager group membership.
-		if method == "/osac.public.v1.ProjectMemberships/Create" {
-			authContext.Project = i.extractProjectFromRequest(request)
+		if method == publicv1.ProjectMemberships_Create_FullMethodName {
+			if req, ok := request.(*publicv1.ProjectMembershipsCreateRequest); ok {
+				metadata := req.GetObject().GetMetadata()
+				authContext.Project = metadata.GetProject()
+				authContext.Tenant = metadata.GetTenant()
+			}
 		}
 	}
 }
@@ -436,19 +475,6 @@ func (i *GrpcAuthzInterceptor) shouldFetchProjectMembershipMetadata(method strin
 		method == "/osac.public.v1.ProjectMemberships/Delete" ||
 		method == "/osac.public.v1.ProjectMemberships/Update"
 }
-
-// extractProjectFromRequest extracts the project name from the request's embedded object metadata using proto
-// reflection. This navigates object -> metadata -> project.
-func (i *GrpcAuthzInterceptor) extractProjectFromRequest(request any) string {
-	message, ok := request.(proto.Message)
-	if !ok {
-		return ""
-	}
-	return reflection.ResolveFieldPathOr(message, "object.metadata.project", "")
-}
-
-// claimAsAnySlice extracts a claim value and returns it as []any, which is the type that JSON-decoded arrays produce
-// and what OPA expects.
 
 // buildSubjectFromDecision constructs a Subject from an AuthzDecision.
 func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision) (result *Subject, err error) {

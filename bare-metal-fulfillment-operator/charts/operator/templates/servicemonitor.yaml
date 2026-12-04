@@ -1,0 +1,48 @@
+{{- if and .Values.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+{{- /*
+Scraping for the controller-manager metrics endpoint, which cmd/main.go serves
+over HTTPS with authentication and authorization. insecureSkipVerify is
+required because controller-runtime self-signs its certificate when no CertDir
+is configured, as is the case here; the connection is still authenticated in
+the direction that matters, since the operator rejects any caller whose token
+fails a TokenReview and a SubjectAccessReview for GET /metrics. The token comes
+from the Secret in templates/metrics-scraper.yaml rather than bearerTokenFile,
+which OpenShift's user-workload Prometheus rejects. Rendered only where the
+ServiceMonitor CRD exists, so a Kind install without a Prometheus operator
+still applies the chart.
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "bare-metal-fulfillment-operator.fullname" . }}-controller-manager-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+    - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "bare-metal-fulfillment-operator.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+  - port: https
+    scheme: https
+    path: /metrics
+    {{- /* Quoted: the CRD types interval as a string, and an unquoted 0 --
+    a valid Prometheus duration meaning "use the global interval" -- is a YAML
+    integer, which the API server rejects. */}}
+    interval: {{ .Values.serviceMonitor.interval | quote }}
+    authorization:
+      type: Bearer
+      credentials:
+        name: {{ include "bare-metal-fulfillment-operator.fullname" . }}-metrics-scraper-token
+        key: token
+    tlsConfig:
+      insecureSkipVerify: true
+{{- end }}

@@ -95,7 +95,7 @@ IMAGES = [
         id="opensuse-leap-16-cloud-init",
     ),
     pytest.param(
-        "quay.io/fedora/fedora-coreos-kubevirt@sha256:21c2597f6d11e62696ee7f6013d1bc0d4cd1b4307fa2a5c9cc4aa44216927e30",
+        "quay.io/fedora/fedora-coreos-kubevirt@sha256:2caef8c34c4630fdae654f7c93d778207169426c05f3b13a72a714acf8cc2cd8",
         ignition_config,
         id="fedora-coreos-ignition",
     ),

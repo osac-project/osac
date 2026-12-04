@@ -831,6 +831,10 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
+		desiredConfigVersion, err := provisioning.ComputeDesiredConfigVersion(caasTiers)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("compute desired storage config version for ClusterOrder %s: %w", co.Name, err)
+		}
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{
@@ -1513,8 +1517,7 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 			// without attempting cleanup (OSAC-4340).
 			log.Info("no cluster storage provider configured, skipping CaaS cluster-side cleanup",
 				"clusterOrder", co.Name, "tenant", tenantName)
-		} else if len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 &&
-			!canDeprovisionConnectionlessVASTNFS(ctx) {
+		} else if shouldSkipCaaSDeprovisioningWithoutConnections(ctx, co.Status.ClusterStorageJobs) {
 			// Backend connections are unavailable (fulfillment service down,
 			// tier resolution failed, or clients not configured). The AAP
 			// deprovisioning job would receive no credentials and fail, and
@@ -1572,6 +1575,11 @@ func canDeprovisionConnectionlessVASTNFS(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+func shouldSkipCaaSDeprovisioningWithoutConnections(ctx context.Context, jobs []v1alpha1.JobStatus) bool {
+	return len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 &&
+		!canDeprovisionConnectionlessVASTNFS(ctx) && !hasActiveDeprovisionJob(jobs)
 }
 
 func (r *StorageReconciler) removeTenantClusterStorageEntry(tenant *v1alpha1.Tenant, clusterName string) {

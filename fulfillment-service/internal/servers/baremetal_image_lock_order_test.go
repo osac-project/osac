@@ -33,8 +33,6 @@ import (
 
 var _ = Describe("Bare metal image request ordering", func() {
 	It("allows VM creation, catalog creation, and template updates to finish together", func(specCtx SpecContext) {
-		raceCtx, cancel := context.WithTimeout(specCtx, 30*time.Second)
-		defer cancel()
 		fixture := newComputeImageRaceFixture()
 		otherImage := imageRaceID + "-z"
 		images := fixtureDAO[*privatev1.DiskImage]()
@@ -75,6 +73,8 @@ var _ = Describe("Bare metal image request ordering", func() {
 		Expect(err).NotTo(HaveOccurred())
 		commitImageRaceFixture()
 
+		raceCtx, cancel := context.WithTimeout(specCtx, 30*time.Second)
+		defer cancel()
 		managerCtx := database.TxManagerIntoContext(raceCtx, tm)
 		var catalogRequest, templateRequest concurrentRequest
 		vmID, err := database.WithNewTx(managerCtx, func(gateCtx context.Context) (string, error) {

@@ -136,19 +136,25 @@ type concurrentResult struct {
 	err error
 }
 
+type concurrentStart struct {
+	pid int
+	err error
+}
+
 type concurrentRequest struct {
-	pid    <-chan int
+	start  <-chan concurrentStart
 	result <-chan concurrentResult
 }
 
 func startConcurrentRequest(ctx context.Context, request func(context.Context) (string, error)) concurrentRequest {
-	pid := make(chan int, 1)
+	start := make(chan concurrentStart, 1)
 	result := make(chan concurrentResult, 1)
 	done := make(chan struct{})
 	DeferCleanup(func() { Eventually(done).WithTimeout(5 * time.Second).Should(BeClosed()) })
 	go func() {
 		defer close(done)
 		var id string
+		started := false
 		err := tm.Run(ctx, func(requestCtx context.Context) error {
 			tx, err := database.TxFromContext(requestCtx)
 			if err != nil {
@@ -158,19 +164,25 @@ func startConcurrentRequest(ctx context.Context, request func(context.Context) (
 			if err := tx.QueryRow(requestCtx, `select pg_backend_pid()`).Scan(&backendPID); err != nil {
 				return err
 			}
-			pid <- backendPID
+			start <- concurrentStart{pid: backendPID}
+			started = true
 			id, err = request(requestCtx)
 			return err
 		})
+		if !started {
+			start <- concurrentStart{err: err}
+		}
 		result <- concurrentResult{id: id, err: err}
 	}()
-	return concurrentRequest{pid: pid, result: result}
+	return concurrentRequest{start: start, result: result}
 }
 
 func receiveConcurrentPID(ctx context.Context, request concurrentRequest) int {
-	var pid int
-	Eventually(request.pid).WithContext(ctx).WithTimeout(10 * time.Second).Should(Receive(&pid))
-	return pid
+	var start concurrentStart
+	Eventually(request.start).WithContext(ctx).WithTimeout(10 * time.Second).Should(Receive(&start))
+	Expect(start.err).NotTo(HaveOccurred(), "starting concurrent request")
+	Expect(start.pid).NotTo(BeZero(), "concurrent request has no backend PID")
+	return start.pid
 }
 
 func receiveConcurrentResult(ctx context.Context, request concurrentRequest) concurrentResult {
@@ -217,6 +229,23 @@ func commitImageRaceFixture() {
 }
 
 var _ = Describe("ComputeInstance DiskImage concurrency", func() {
+	It("reports worker startup failure without waiting for a PID", func(specCtx SpecContext) {
+		canceledCtx, cancel := context.WithCancel(specCtx)
+		cancel()
+		called := make(chan struct{}, 1)
+		request := startConcurrentRequest(canceledCtx, func(context.Context) (string, error) {
+			called <- struct{}{}
+			return "", nil
+		})
+		var start concurrentStart
+		Eventually(request.start).WithContext(specCtx).WithTimeout(5 * time.Second).Should(Receive(&start))
+		Expect(start.pid).To(BeZero())
+		Expect(errors.Is(start.err, context.Canceled)).To(BeTrue(), "%v", start.err)
+		result := receiveConcurrentResult(specCtx, request)
+		Expect(errors.Is(result.err, context.Canceled)).To(BeTrue(), "%v", result.err)
+		Consistently(called).ShouldNot(Receive())
+	})
+
 	DescribeTable("serializes VM creation and image deletion", func(specCtx SpecContext, deleteFirst, retainImage, byName bool) {
 		fixture := newComputeImageRaceFixture()
 		if retainImage {

@@ -64,15 +64,15 @@ const TenantListPage = () => {
     [stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(Tenants, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(Tenants, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(Tenants, { filter });
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search || stateEnumValues.length);
 
@@ -93,30 +93,20 @@ const TenantListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No tenants found')} headingLevel="h2">
-        <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No tenants match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} tenant', { count: totalItems })
-      : t('{{shown}} of {{total}} tenants', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No tenants found')} headingLevel="h2">
+      <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No tenants match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different state or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -132,9 +122,8 @@ const TenantListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

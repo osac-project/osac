@@ -286,8 +286,27 @@ type TenantReferenceType struct {
 	Namespace string `json:"namespace"`
 }
 
+// ComputeInstanceProvisioningFailure is the latest tenant-safe provisioning failure.
+type ComputeInstanceProvisioningFailure struct {
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Enum=ProviderReported;ResultRejected;TimedOut;JobLost;JobNotStarted;InvalidResult;ProviderError
+	Reason string `json:"reason,omitempty"`
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	Message string `json:"message,omitempty"`
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Minimum=1
+	Attempt int32 `json:"attempt,omitempty"`
+	// +kubebuilder:validation:Required
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
+}
+
 // ComputeInstanceStatus defines the observed state of ComputeInstance.
 type ComputeInstanceStatus struct {
+	// LastProvisioningFailure retains the latest failure until success, deletion or a new configuration.
+	// +kubebuilder:validation:Optional
+	LastProvisioningFailure *ComputeInstanceProvisioningFailure `json:"lastProvisioningFailure,omitempty"`
+
 	// Phase provides a single-value overview of the state of the ComputeInstance
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Type=string
@@ -379,15 +398,29 @@ type ComputeInstanceStatus struct {
 	// +kubebuilder:validation:Optional
 	ComputeNetworkAttachmentStatuses []ComputeNetworkAttachmentStatus `json:"computeNetworkAttachmentStatuses,omitempty"`
 
-	// IPAddress is the primary IP address of the running instance, taken from the KubeVirt VirtualMachineInstance.
-	// Populated when the instance is ready (phase Running).
+	// Interfaces reports addresses of OSAC-managed interfaces, independent of attachment readiness.
+	// Without a running VMI, only MACs configured in the VM template are reported.
 	// +kubebuilder:validation:Optional
-	IPAddress string `json:"ipAddress,omitempty"`
+	Interfaces []ComputeInstanceInterfaceStatus `json:"interfaces,omitempty"`
 
 	// ExternalIPAddress is the external IP address attached to this instance via an ExternalIPAttachment.
 	// Populated when an ExternalIPAttachment in state "Ready" references this ComputeInstance.
 	// +kubebuilder:validation:Optional
 	ExternalIPAddress string `json:"externalIPAddress,omitempty"`
+}
+
+// ComputeInstanceInterfaceStatus reports addresses of one guest-facing VM interface.
+type ComputeInstanceInterfaceStatus struct {
+	// Name is the interface name from the VMI network definition.
+	Name string `json:"name"`
+
+	// IPAddress is the IPv4 address accepted by the ComputeInstance controller, if known.
+	// +kubebuilder:validation:Optional
+	IPAddress string `json:"ipAddress,omitempty"`
+
+	// MACAddress is the canonical guest-facing MAC reported by the VMI or configured in the VM template.
+	// +kubebuilder:validation:Optional
+	MACAddress string `json:"macAddress,omitempty"`
 }
 
 // ComputeNetworkAttachmentStatus contains the discovered Subnet ID and IP address for one network attachment.
@@ -409,7 +442,7 @@ type ComputeNetworkAttachmentStatus struct {
 // +kubebuilder:printcolumn:name="OS",type=string,JSONPath=`.spec.guestOSFamily`
 // +kubebuilder:printcolumn:name="RunStrategy",type=string,JSONPath=`.spec.runStrategy`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
-// +kubebuilder:printcolumn:name="IP",type=string,JSONPath=`.status.ipAddress`
+// +kubebuilder:printcolumn:name="IP",type=string,JSONPath=`.status.interfaces[0].ipAddress`
 // +kubebuilder:printcolumn:name="ExternalIP",type=string,JSONPath=`.status.externalIPAddress`,priority=1
 
 // ComputeInstance is the Schema for the computeinstances API

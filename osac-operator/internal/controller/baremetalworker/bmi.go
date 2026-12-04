@@ -103,6 +103,9 @@ func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrde
 		// List snapshot. Verify this incarnation's current ownership/liveness.
 		id := bmi.GetId()
 		bmi, err = r.fulfillment.GetBareMetalInstance(ctx, id)
+		if status.Code(err) == codes.NotFound {
+			return nil, fmt.Errorf("%w: BMI %s vanished during verification", errWorkerRecoveryPending, name)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("verifying recovered BMI %s: %w", name, err)
 		}
@@ -115,7 +118,7 @@ func (r *Reconciler) findBMIByName(ctx context.Context, co *v1alpha1.ClusterOrde
 		}
 		return bmi, nil
 	}
-	return nil, fmt.Errorf("BMI %s returned AlreadyExists but not found in re-list", name)
+	return nil, fmt.Errorf("%w: BMI %s returned AlreadyExists but not found in re-list", errWorkerRecoveryPending, name)
 }
 
 func (r *Reconciler) buildBMICreateRequest(
@@ -127,10 +130,10 @@ func (r *Reconciler) buildBMICreateRequest(
 
 	var netAttachments []*privatev1.BareMetalNetworkAttachment
 	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" {
-		if nodeSet.FabricInterface == "" {
+		if nodeSet.BareMetal.FabricInterface == "" {
 			return nil, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nodeSet.NodeSet)
 		}
-		fabricInterface := nodeSet.FabricInterface
+		fabricInterface := nodeSet.BareMetal.FabricInterface
 		sgRefs := make([]*privatev1.SecurityGroupLocalReference, 0, len(na.SecurityGroupRefs))
 		for _, sg := range na.SecurityGroupRefs {
 			sgRefs = append(sgRefs, privatev1.SecurityGroupLocalReference_builder{Name: sg}.Build())
@@ -149,13 +152,13 @@ func (r *Reconciler) buildBMICreateRequest(
 	var instanceType *privatev1.BareMetalInstanceTypeReference
 	if nodeSet.BareMetal.InstanceType != "" {
 		instanceType = privatev1.BareMetalInstanceTypeReference_builder{
-			Name: nodeSet.BareMetal.InstanceType, Tenant: "shared", Shared: true,
+			Name: nodeSet.BareMetal.InstanceType, Tenant: "shared",
 		}.Build()
 	}
 
 	specBuilder := privatev1.BareMetalInstanceSpec_builder{
 		Template: privatev1.BareMetalInstanceTemplateReference_builder{
-			Id: systemBMITemplateID, Tenant: "shared", Shared: true,
+			Id: systemBMITemplateID, Tenant: "shared",
 		}.Build(),
 		DiskImage:          image,
 		UserDataSource:     privatev1.UserDataSource_builder{Inline: &ignitionRaw}.Build(),
@@ -208,7 +211,7 @@ func (r *Reconciler) resolveNodeSetInstanceType(
 // recorded IDs and finalization still need to observe deleting resources.
 func checkBMIRecoveryCandidate(bmi *privatev1.BareMetalInstance) error {
 	if bmiDeleting(bmi) {
-		return fmt.Errorf("BMI %s is deleting; cannot recover a created worker", bmi.GetId())
+		return fmt.Errorf("%w: BMI %s is deleting; cannot recover a created worker", errWorkerRecoveryPending, bmi.GetId())
 	}
 	return nil
 }

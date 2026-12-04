@@ -13,6 +13,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -31,6 +32,7 @@ import (
 const (
 	workloadClusterIDLabel           = "osac.openshift.io/workload-cluster-id"
 	workloadClusterFeedbackFinalizer = "osac.openshift.io/workloadcluster-feedback"
+	workloadClusterFeedbackTimeout   = 30 * time.Second
 )
 
 // WorkloadClusterFeedbackReconciler reports projected WorkloadCluster CR
@@ -107,12 +109,17 @@ func (r *WorkloadClusterFeedbackReconciler) SetupWithManager(mgr mcmanager.Manag
 }
 
 func (r *WorkloadClusterFeedbackReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, workloadClusterFeedbackTimeout)
+	defer cancel()
 	return r.bridge.Reconcile(ctx, request)
 }
 
 func syncWorkloadClusterStatus(
 	_ context.Context, object *v1alpha1.WorkloadCluster, remote *privatev1.WorkloadCluster,
 ) error {
+	if len(object.Status.Conditions) == 0 && object.Status.ManagedClusterIdentity == "" {
+		return nil
+	}
 	status := remote.GetStatus()
 	conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
 	for _, condition := range object.Status.Conditions {

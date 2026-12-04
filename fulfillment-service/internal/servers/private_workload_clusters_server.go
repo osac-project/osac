@@ -139,6 +139,9 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 	if object.GetMetadata() == nil {
 		object.SetMetadata(privatev1.Metadata_builder{}.Build())
 	}
+	if err := validateMaaSWorkloadCluster(object); err != nil {
+		return nil, err
+	}
 	if err := validateManagedClusterLabels(object.GetSpec().GetMaasSpokeConfig()); err != nil {
 		return nil, err
 	}
@@ -156,6 +159,9 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 	var response *privatev1.WorkloadClustersUpdateResponse
 	err := s.generic.UpdateWithValidation(ctx, request, &response, func(ctx context.Context, candidate, current *privatev1.WorkloadCluster) error {
 		candidateSpoke, currentSpoke := candidate.GetSpec().GetMaasSpokeConfig(), current.GetSpec().GetMaasSpokeConfig()
+		if err := validateMaaSWorkloadCluster(candidate); err != nil {
+			return err
+		}
 		if err := validateManagedClusterLabels(candidateSpoke); err != nil {
 			return err
 		}
@@ -199,7 +205,32 @@ func validateManagedClusterLabels(spoke *privatev1.MaasSpokeConfig) error {
 	return nil
 }
 
-func sameWorkloadClusterReference(current, candidate interface {
+func validateMaaSWorkloadCluster(object *privatev1.WorkloadCluster) error {
+	spec := object.GetSpec()
+	hasHubType := slices.Contains(spec.GetClusterTypes(), privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB)
+	hasSpokeType := slices.Contains(spec.GetClusterTypes(), privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE)
+	if hasHubType && hasSpokeType {
+		return status.Error(codes.InvalidArgument, "a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke")
+	}
+	if hasHubType != (spec.GetMaasHubConfig() != nil) {
+		return status.Error(codes.InvalidArgument, "maas_hub_config is required exactly for the MaaS Hub type")
+	}
+	if hasSpokeType != (spec.GetMaasSpokeConfig() != nil) {
+		return status.Error(codes.InvalidArgument, "maas_spoke_config is required exactly for the MaaS spoke type")
+	}
+	if hasHubType != (spec.GetSecret() != nil) {
+		return status.Error(codes.InvalidArgument, "a Secret reference is required exactly for the MaaS Hub type")
+	}
+	if hasSpokeType {
+		hub := spec.GetMaasSpokeConfig().GetMaasHub()
+		if hub == nil || (hub.GetId() == "" && hub.GetName() == "") {
+			return status.Error(codes.InvalidArgument, "a MaaS spoke must reference its MaaS Hub WorkloadCluster")
+		}
+	}
+	return nil
+}
+
+func sameWorkloadClusterReference(candidate, current interface {
 	proto.Message
 	GetId() string
 	GetName() string
@@ -208,16 +239,18 @@ func sameWorkloadClusterReference(current, candidate interface {
 	if !currentValid || !candidateValid {
 		return currentValid == candidateValid
 	}
-	if current.GetId() != "" && candidate.GetId() != "" {
-		return current.GetId() == candidate.GetId()
+	if candidate.GetId() != "" && current.GetId() != "" && candidate.GetId() != current.GetId() {
+		return false
 	}
-	return current.GetName() != "" && current.GetName() == candidate.GetName()
+	if candidate.GetName() != "" && current.GetName() != "" && candidate.GetName() != current.GetName() {
+		return false
+	}
+	return candidate.GetId() != "" && current.GetId() != "" ||
+		candidate.GetName() != "" && current.GetName() != ""
 }
 
 func (s *PrivateWorkloadClustersServer) Delete(ctx context.Context, request *privatev1.WorkloadClustersDeleteRequest) (*privatev1.WorkloadClustersDeleteResponse, error) {
-	var response *privatev1.WorkloadClustersDeleteResponse
-	err := s.generic.Delete(ctx, request, &response)
-	return response, err
+	return nil, status.Error(codes.Unimplemented, "WorkloadCluster deletion is not implemented")
 }
 
 func (s *PrivateWorkloadClustersServer) Signal(ctx context.Context, request *privatev1.WorkloadClustersSignalRequest) (*privatev1.WorkloadClustersSignalResponse, error) {

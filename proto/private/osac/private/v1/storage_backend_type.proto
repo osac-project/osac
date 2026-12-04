@@ -66,20 +66,21 @@ message StorageBackendSpec {
   reserved 5;
   reserved "csp_managed";
 
+  // Keep NetApp in the string allowlist so this rule supplies the rejection hint.
   option (buf.validate.message).cel = {
-    id: "netapp_requires_csp_managed"
+    id: "netapp_unsupported"
     message: "OSAC-managed NetApp storage is not supported; use provider 'csp-managed'"
     expression: "this.provider != 'netapp'"
   };
   option (buf.validate.message).cel = {
     id: "osac_managed_endpoint_required"
     message: "endpoint is required for OSAC-managed storage backends"
-    expression: "this.provider in ['csp-managed', 'netapp'] || this.endpoint != ''"
+    expression: "!(this.provider in ['vast', 'pure', 'lvms']) || this.endpoint != ''"
   };
   option (buf.validate.message).cel = {
     id: "osac_managed_credentials_required"
     message: "credentials are required for OSAC-managed storage backends other than VAST"
-    expression: "this.provider in ['csp-managed', 'netapp'] || this.provider == 'vast' || has(this.credentials)"
+    expression: "!(this.provider in ['pure', 'lvms']) || has(this.credentials)"
   };
 
   option (buf.validate.message).cel = {

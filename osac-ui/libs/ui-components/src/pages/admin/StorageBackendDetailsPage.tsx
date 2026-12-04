@@ -24,10 +24,7 @@ import StorageBackendDetailsActionButtons from '../../components/Storage/Storage
 import StorageBackendStatusLabel from '../../components/Storage/StorageBackendStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue } from '../../utils/detailFormatters';
-import {
-  CSP_MANAGED_PROVIDER,
-  getStorageBackendProviderLabel,
-} from '../../utils/storageBackendProvider';
+import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
 
 const BACKENDS_LIST_PATH = '/admin/infrastructure/storage/backends';
 
@@ -114,14 +111,18 @@ export const StorageBackendDetailsPage = () => {
                   {displayValue(getStorageBackendProviderLabel(backend.spec?.provider ?? '', t))}
                 </DescriptionListDescription>
               </DescriptionListGroup>
-              {backend.spec?.provider !== CSP_MANAGED_PROVIDER && (
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Endpoint')}</DescriptionListTerm>
-                  <DescriptionListDescription>
-                    {displayValue(backend.spec?.endpoint)}
-                  </DescriptionListDescription>
-                </DescriptionListGroup>
-              )}
+              <DescriptionListGroup>
+                <DescriptionListTerm>{t('Ownership mode')}</DescriptionListTerm>
+                <DescriptionListDescription>
+                  {backend.spec?.cspManaged ? t('CSP-managed') : t('OSAC-managed')}
+                </DescriptionListDescription>
+              </DescriptionListGroup>
+              <DescriptionListGroup>
+                <DescriptionListTerm>{t('Endpoint')}</DescriptionListTerm>
+                <DescriptionListDescription>
+                  {displayValue(backend.spec?.endpoint)}
+                </DescriptionListDescription>
+              </DescriptionListGroup>
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Description')}</DescriptionListTerm>
                 <DescriptionListDescription>

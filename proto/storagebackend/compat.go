@@ -43,6 +43,7 @@ func StripRetiredOwnershipField(spec *privatev1.StorageBackendSpec) bool {
 	for len(raw) > 0 {
 		number, wireType, size := protowire.ConsumeField(raw)
 		if size < 0 {
+			// Watch passes decoded events. Leave malformed bytes intact for legacy-field checks.
 			return false
 		}
 		if number != retiredOwnershipFieldNumber {

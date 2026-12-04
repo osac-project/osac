@@ -634,6 +634,9 @@ func isHandlerOwnedReferenceUse(use referenceUse) bool {
 	}
 
 	switch use.typeName {
+	case "osac.private.v1.HubLocalReference", "osac.private.v1.WorkloadClusterLocalReference":
+		return slices.Contains(workloadClusterReferenceMethods(), use.method) &&
+			(use.path == "object.spec.source_hub" || use.path == "object.spec.maas_spoke_config.maas_hub")
 	case "osac.private.v1.SecretReference", "osac.public.v1.SecretReference":
 		if slices.Contains(computeInstanceSSHKeyMethods(), use.method) && use.path == "object.spec.ssh_key" {
 			return true

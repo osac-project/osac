@@ -63,6 +63,8 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(tenantDefaultRoleMethods(), "object.spec.default_role").
 		SetExcludedReferencePaths(bareMetalInstanceSSHKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
+		SetExcludedReferencePaths(workloadClusterReferenceMethods(),
+			"object.spec.maas_spoke_config.maas_hub", "object.spec.source_hub").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
 		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
 		Build()
@@ -106,6 +108,13 @@ func tenantDefaultRoleMethods() []string {
 	return []string{
 		privatev1.Tenants_Create_FullMethodName,
 		privatev1.Tenants_Update_FullMethodName,
+	}
+}
+
+func workloadClusterReferenceMethods() []string {
+	return []string{
+		privatev1.WorkloadClusters_Create_FullMethodName,
+		privatev1.WorkloadClusters_Update_FullMethodName,
 	}
 }
 

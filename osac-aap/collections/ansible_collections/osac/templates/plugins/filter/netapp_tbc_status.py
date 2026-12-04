@@ -1,8 +1,6 @@
 """Validate Kubernetes Status bodies in kubernetes.core write errors."""
 
-import codecs
 import json
-import re
 
 
 _WRITE_ERROR_PREFIXES = {
@@ -10,11 +8,46 @@ _WRITE_ERROR_PREFIXES = {
     "patch": "Failed to patch object: ",
 }
 _MAX_BODY_LENGTH = 16 * 1024
-# The Python client's body can be bytes. Accept only the escapes emitted by
-# bytes.__repr__, then decode the quoted contents directly as bytes.
-_BYTES_REPR = re.compile(
-    r"""b(['"])(?:(?!\1|\\)[ -~]|\\(?:[\\'"tnr]|x[0-9a-f]{2}))*\1"""
-)
+_BYTE_ESCAPES = {
+    "\\": ord("\\"),
+    "'": ord("'"),
+    '"': ord('"'),
+    "t": ord("\t"),
+    "n": ord("\n"),
+    "r": ord("\r"),
+}
+_LOWER_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _decode_bytes_repr(body):
+    """Decode a bounded body starting with a bytes prefix and opening quote."""
+    if len(body) < 3 or body[-1] != body[1]:
+        raise ValueError("Incomplete bytes wrapper")
+
+    # Consume each character once. Escapes consume a fixed number of characters
+    # and the closing delimiter is kept outside the iterator.
+    quote = body[1]
+    chars = iter(body[2:-1])
+    decoded = bytearray()
+    for char in chars:
+        if char != "\\":
+            if char == quote or not " " <= char <= "~":
+                raise ValueError("Invalid bytes wrapper character")
+            decoded.append(ord(char))
+            continue
+
+        escape = next(chars, None)
+        if escape == "x":
+            high, low = next(chars, None), next(chars, None)
+            if high not in _LOWER_HEX_DIGITS or low not in _LOWER_HEX_DIGITS:
+                raise ValueError("Invalid bytes hex escape")
+            decoded.append(int(high + low, 16))
+        else:
+            byte = _BYTE_ESCAPES.get(escape)
+            if byte is None:
+                raise ValueError("Invalid bytes escape")
+            decoded.append(byte)
+    return decoded.decode("utf-8")
 
 
 def _unique_object(pairs):
@@ -34,14 +67,13 @@ def write_error_status(message, operation):
     if prefix is None or not isinstance(message, str) or not message.startswith(prefix):
         return None, None
 
-    body = message[len(prefix) :]
-    if len(body) > _MAX_BODY_LENGTH:
+    if len(message) - len(prefix) > _MAX_BODY_LENGTH:
         return None, None
 
-    body = body.strip(" \t\r\n")
+    body = message[len(prefix) :].strip(" \t\r\n")
     try:
-        if _BYTES_REPR.fullmatch(body):
-            body = codecs.escape_decode(body[2:-1].encode("ascii"))[0].decode("utf-8")
+        if body.startswith(("b'", 'b"')):
+            body = _decode_bytes_repr(body)
         status = json.loads(
             body, object_pairs_hook=_unique_object, parse_constant=_invalid_constant
         )

@@ -1,0 +1,103 @@
+import {
+  Button,
+  EmptyState,
+  EmptyStateBody,
+  Stack,
+  StackItem,
+  Title,
+} from '@patternfly/react-core';
+
+import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
+
+import { hasPendingRemediation } from './billingAssignment';
+import BillingAssignmentsTable from './BillingAssignmentsTable';
+import BillingErrorState from './BillingErrorState';
+import PendingBillingAssignmentPanel from './PendingBillingAssignmentPanel';
+import { useTranslation } from '../../hooks/useTranslation';
+import ListPageBody from '../Page/ListPageBody';
+
+interface BillingLinkedTenantsSectionProps {
+  assignments: TenantBillingAssignment[];
+  assignmentsError: unknown;
+  assignmentsLoading: boolean;
+  accountsById: ReadonlyMap<string, BillingAccount>;
+  tenantNames: ReadonlyMap<string, string>;
+  isSubmitting: boolean;
+  resubmittingAssignmentId: string;
+  onRefresh: () => void;
+  onResubmit: (assignment: TenantBillingAssignment) => void;
+}
+
+const BillingLinkedTenantsSection = ({
+  assignments,
+  assignmentsError,
+  assignmentsLoading,
+  accountsById,
+  tenantNames,
+  isSubmitting,
+  resubmittingAssignmentId,
+  onRefresh,
+  onResubmit,
+}: BillingLinkedTenantsSectionProps) => {
+  const { t } = useTranslation();
+
+  const renderContent = () => {
+    if (assignmentsError) {
+      return (
+        <BillingErrorState
+          title={t('Could not load linked OSAC tenants')}
+          error={assignmentsError}
+        />
+      );
+    }
+    if (assignmentsLoading) {
+      return <ListPageBody isLoading />;
+    }
+    if (assignments.length === 0) {
+      return (
+        <EmptyState titleText={t('No OSAC tenants are linked')} headingLevel="h3">
+          <EmptyStateBody>{t('No tenant has a billing account assigned yet.')}</EmptyStateBody>
+        </EmptyState>
+      );
+    }
+    return (
+      <Stack hasGutter>
+        <StackItem>
+          <BillingAssignmentsTable
+            assignments={assignments}
+            accountsById={accountsById}
+            tenantNames={tenantNames}
+          />
+        </StackItem>
+        {assignments.filter(hasPendingRemediation).map((assignment) => (
+          <StackItem key={`remediation-${assignment.id}`}>
+            <PendingBillingAssignmentPanel
+              assignment={assignment}
+              account={accountsById.get(assignment.spec?.billingAccount?.id ?? '')}
+              isSubmitting={isSubmitting && resubmittingAssignmentId === assignment.id}
+              onResubmit={onResubmit}
+            />
+          </StackItem>
+        ))}
+      </Stack>
+    );
+  };
+
+  return (
+    <Stack hasGutter>
+      <StackItem>
+        <Title headingLevel="h2" size="xl">
+          {t('Linked OSAC tenants')}
+        </Title>
+      </StackItem>
+      <StackItem>
+        <Button variant="secondary" onClick={onRefresh} isDisabled={isSubmitting}>
+          {t('Refresh')}
+        </Button>
+      </StackItem>
+      <StackItem>{renderContent()}</StackItem>
+    </Stack>
+  );
+};
+
+export default BillingLinkedTenantsSection;

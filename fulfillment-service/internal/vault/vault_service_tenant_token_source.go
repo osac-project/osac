@@ -25,12 +25,12 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
 
 type ServiceTenantTokenSourceBuilder struct {
+	workloadTokenFile        string
 	logger                   *slog.Logger
 	vaultAddress             string
 	parentNamespace          string
@@ -42,11 +42,12 @@ type ServiceTenantTokenSourceBuilder struct {
 }
 
 type ServiceTenantTokenSource struct {
-	logger           *slog.Logger
-	vaultAddress     string
-	parentNamespace  string
-	oauthTokenSource *oauth.TokenSource
-	httpClient       *http.Client
+	logger          *slog.Logger
+	vaultAddress    string
+	parentNamespace string
+	jwt             loginJWT
+	workload        bool
+	httpClient      *http.Client
 
 	mu           sync.Mutex
 	tenantTokens map[string]cachedToken
@@ -121,55 +122,24 @@ func (b *ServiceTenantTokenSourceBuilder) Build() (result *ServiceTenantTokenSou
 		err = errors.New("parent namespace is mandatory")
 		return
 	}
-	if b.keycloakIssuerURL == "" {
-		err = errors.New("keycloak issuer URL is mandatory")
-		return
-	}
-	if err = b.keycloakClientID.Validate("keycloak client ID"); err != nil {
-		return
-	}
-	if b.keycloakClientSecretFile == "" {
-		err = errors.New("keycloak client secret file is mandatory")
-		return
-	}
-
-	tokenStore, err := auth.NewMemoryTokenStore().
-		SetLogger(b.logger).
-		Build()
+	jwt, err := newLoginJWT(b.logger, b.workloadTokenFile, b.keycloakIssuerURL, b.keycloakClientID, b.keycloakClientSecretFile, b.keycloakAudience, b.caPool)
 	if err != nil {
-		err = fmt.Errorf("failed to create token store: %w", err)
-		return
+		return nil, err
 	}
-
-	oauthTokenSource, oauthErr := oauth.NewTokenSource().
-		SetLogger(b.logger).
-		SetFlow(oauth.CredentialsFlow).
-		SetIssuer(b.keycloakIssuerURL).
-		SetClientId(b.keycloakClientID.Value).
-		SetClientIdFile(b.keycloakClientID.File).
-		SetClientSecretFile(b.keycloakClientSecretFile).
-		SetAudience(b.keycloakAudience).
-		SetCaPool(b.caPool).
-		SetStore(tokenStore).
-		Build()
-	if oauthErr != nil {
-		err = fmt.Errorf("failed to create keycloak token source: %w", oauthErr)
-		return
-	}
-
-	httpClient, httpErr := newHTTPClient(b.caPool)
+	httpClient, httpErr := newHTTPClient(b.caPool, b.workloadTokenFile != "")
 	if httpErr != nil {
 		err = httpErr
 		return
 	}
 
 	result = &ServiceTenantTokenSource{
-		logger:           b.logger,
-		vaultAddress:     b.vaultAddress,
-		parentNamespace:  b.parentNamespace,
-		oauthTokenSource: oauthTokenSource,
-		httpClient:       httpClient,
-		tenantTokens:     make(map[string]cachedToken),
+		logger:          b.logger,
+		vaultAddress:    b.vaultAddress,
+		parentNamespace: b.parentNamespace,
+		jwt:             jwt,
+		workload:        b.workloadTokenFile != "",
+		httpClient:      httpClient,
+		tenantTokens:    make(map[string]cachedToken),
 	}
 	return
 }
@@ -179,6 +149,9 @@ func (s *ServiceTenantTokenSource) VaultToken(ctx context.Context, tenant string
 		return "", errors.New("tenant is required for service vault authentication")
 	}
 
+	if err := validatePathComponent(tenant, "tenant"); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	if cached, ok := s.tenantTokens[tenant]; ok && time.Until(cached.expiry) > 30*time.Second {
 		token := cached.token
@@ -188,28 +161,32 @@ func (s *ServiceTenantTokenSource) VaultToken(ctx context.Context, tenant string
 	s.mu.Unlock()
 
 	result, err, _ := s.sfGroup.Do(tenant, func() (any, error) {
-		keycloakToken, kcErr := s.oauthTokenSource.Token(ctx)
-		if kcErr != nil {
-			return "", fmt.Errorf("failed to obtain keycloak token: %w", kcErr)
+		jwt, err := s.jwt(ctx)
+		if err != nil {
+			return "", err
 		}
 
+		mount := TenantAuthMountPath
+		if s.workload {
+			mount = workloadMount
+		}
 		namespace := path.Join(s.parentNamespace, tenant)
 		vaultToken, leaseDuration, loginErr := loginToVault(
 			ctx,
 			s.httpClient,
 			s.vaultAddress,
 			namespace,
-			TenantAuthMountPath,
+			mount,
 			ServiceAuthRole,
-			keycloakToken.Access,
+			jwt,
 		)
 		if loginErr != nil {
 			return "", fmt.Errorf("failed to login to vault for tenant %q: %w", tenant, loginErr)
 		}
 
 		ttl := time.Duration(leaseDuration) * time.Second
-		if ttl <= 0 {
-			ttl = 5 * time.Minute
+		if leaseDuration <= 0 || (s.workload && leaseDuration > workloadLeaseSeconds) {
+			return "", errors.New("invalid Vault token lease duration")
 		}
 
 		s.mu.Lock()

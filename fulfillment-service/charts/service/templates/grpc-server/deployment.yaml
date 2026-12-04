@@ -15,8 +15,11 @@ specific language governing permissions and limitations under the License.
 {{- $vaultEndpoint := tpl (required "vault.endpoint is required" .Values.vault.endpoint) . }}
 {{- $vaultNamespace := required "vault.namespace is required" .Values.vault.namespace }}
 {{- $vaultKVMountPath := required "vault.kvMountPath is required" .Values.vault.kvMountPath }}
-{{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
-{{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
+{{- $mode := .Values.vault.authMode }}
+{{- $workload := or (eq $mode "workload") (and (eq $mode "prepare") (eq .Values.vault.prepareGrpcAuthMode "workload")) }}
+{{- if and (eq $mode "workload") (or .Values.vault.credentials .Values.vault.keycloakClientId) }}
+{{- fail "remove vault.credentials and vault.keycloakClientId in workload mode" }}
+{{- end }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
 {{- $billing := index $globalValues "billing" | default dict }}
@@ -50,6 +53,9 @@ spec:
       labels:
         app: fulfillment-grpc-server
     spec:
+      {{- if $workload }}
+      serviceAccountName: fulfillment-vault-grpc
+      {{- end }}
       volumes:
       - name: cas
         configMap:
@@ -66,10 +72,19 @@ spec:
           items:
           - key: tls.crt
             path: tls.crt
+      {{- if $workload }}
+      - name: vault-identity
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: osac-vault
+              expirationSeconds: 600
+              path: jwt
+      {{- else }}
       - name: vault-credentials
         projected:
           sources:
-          {{- range $vaultCredentials }}
+          {{- range (required "vault.credentials is required" .Values.vault.credentials) }}
           {{- if .configMap }}
           - configMap:
               name: {{ .configMap.name }}
@@ -89,6 +104,7 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
+      {{- end }}
       {{- if and .Values.vault.endpoint .Values.vault.caBundle.configMap }}
       - name: vault-cas
         configMap:
@@ -179,9 +195,15 @@ spec:
         volumeMounts:
         - name: cas
           mountPath: /etc/fulfillment-grpc-server/tls/cas
+        {{- if $workload }}
+        - name: vault-identity
+          mountPath: /var/run/osac/vault-identity
+          readOnly: true
+        {{- else }}
         - name: vault-credentials
           mountPath: /etc/fulfillment-grpc-server/vault
           readOnly: true
+        {{- end }}
         {{- if and .Values.vault.endpoint .Values.vault.caBundle.configMap }}
         - name: vault-cas
           mountPath: /etc/fulfillment-grpc-server/vault-cas
@@ -255,9 +277,14 @@ spec:
         {{- if .Values.vault.caBundle.configMap }}
         - --vault-ca-cert-file=/etc/fulfillment-grpc-server/vault-cas/bundle.pem
         {{- end }}
-        - --vault-keycloak-issuer-url={{ $vaultIssuerURL }}
+        {{- if $workload }}
+        - --vault-workload-token-file=/var/run/osac/vault-identity/jwt
+        - --vault-auth-mode=workload
+        {{- else }}
+        - --vault-keycloak-issuer-url={{ tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
         - {{ include "fulfillment-service.vaultClientIdArg" (dict "vault" .Values.vault "mount" "/etc/fulfillment-grpc-server/vault") | quote }}
         - --vault-keycloak-client-secret-file=/etc/fulfillment-grpc-server/vault/client-secret
+        {{- end }}
         {{- if $billingProvider }}
         # OSAC_BILLING_* tuning environment variables.
         env:

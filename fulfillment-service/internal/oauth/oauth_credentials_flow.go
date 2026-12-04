@@ -19,6 +19,7 @@ import (
 	"log/slog"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/credentialfile"
 )
 
 type credentialsFlow struct {
@@ -64,7 +65,7 @@ func (f *credentialsFlow) run(ctx context.Context) (result *auth.Token, err erro
 	}
 	secret := f.source.clientSecret
 	if f.source.clientSecretFile != "" {
-		secret, err = credentialFile(f.source.clientSecretFile).read("client secret")
+		secret, err = credentialfile.Read(f.source.clientSecretFile, "client secret")
 		if err != nil {
 			return nil, err
 		}

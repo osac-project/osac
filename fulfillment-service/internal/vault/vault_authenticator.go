@@ -24,12 +24,12 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
 
 type AuthenticatorBuilder struct {
+	workloadTokenFile        string
 	logger                   *slog.Logger
 	vaultAddress             string
 	vaultNamespace           string
@@ -48,7 +48,8 @@ type Authenticator struct {
 	vaultNamespace     string
 	vaultAuthMountPath string
 	vaultRole          string
-	oauthTokenSource   *oauth.TokenSource
+	jwt                loginJWT
+	workload           bool
 	httpClient         *http.Client
 
 	mu          sync.Mutex
@@ -135,50 +136,14 @@ func (b *AuthenticatorBuilder) Build() (result *Authenticator, err error) {
 		err = errors.New("vault role is mandatory")
 		return
 	}
-	if b.keycloakIssuerURL == "" {
-		err = errors.New("keycloak issuer URL is mandatory")
-		return
-	}
-	if err = b.keycloakClientID.Validate("keycloak client ID"); err != nil {
-		return
-	}
-	if b.keycloakClientSecretFile == "" {
-		err = errors.New("keycloak client secret file is mandatory")
-		return
-	}
 	if err = validatePathComponent(b.vaultAuthMountPath, "vault auth mount path"); err != nil {
 		return
 	}
-
-	tokenStore, err := auth.NewMemoryTokenStore().
-		SetLogger(b.logger).
-		Build()
+	jwt, err := newLoginJWT(b.logger, b.workloadTokenFile, b.keycloakIssuerURL, b.keycloakClientID, b.keycloakClientSecretFile, b.keycloakAudience, b.caPool)
 	if err != nil {
-		err = fmt.Errorf("failed to create token store: %w", err)
-		return
+		return nil, err
 	}
-
-	tokenSourceBuilder := oauth.NewTokenSource().
-		SetLogger(b.logger).
-		SetFlow(oauth.CredentialsFlow).
-		SetIssuer(b.keycloakIssuerURL).
-		SetClientId(b.keycloakClientID.Value).
-		SetClientIdFile(b.keycloakClientID.File).
-		SetClientSecretFile(b.keycloakClientSecretFile).
-		SetCaPool(b.caPool).
-		SetStore(tokenStore)
-
-	if b.keycloakAudience != "" {
-		tokenSourceBuilder.SetAudience(b.keycloakAudience)
-	}
-
-	oauthTokenSource, oauthErr := tokenSourceBuilder.Build()
-	if oauthErr != nil {
-		err = fmt.Errorf("failed to create keycloak token source: %w", oauthErr)
-		return
-	}
-
-	httpClient, httpErr := newHTTPClient(b.caPool)
+	httpClient, httpErr := newHTTPClient(b.caPool, b.workloadTokenFile != "")
 	if httpErr != nil {
 		err = httpErr
 		return
@@ -190,7 +155,8 @@ func (b *AuthenticatorBuilder) Build() (result *Authenticator, err error) {
 		vaultNamespace:     b.vaultNamespace,
 		vaultAuthMountPath: b.vaultAuthMountPath,
 		vaultRole:          b.vaultRole,
-		oauthTokenSource:   oauthTokenSource,
+		jwt:                jwt,
+		workload:           b.workloadTokenFile != "",
 		httpClient:         httpClient,
 	}
 	return
@@ -206,22 +172,25 @@ func (a *Authenticator) VaultToken(ctx context.Context) (string, error) {
 	a.mu.Unlock()
 
 	result, err, _ := a.sfGroup.Do("vault-lifecycle-token", func() (any, error) {
-		keycloakToken, kcErr := a.oauthTokenSource.Token(ctx)
-		if kcErr != nil {
-			return "", fmt.Errorf("failed to obtain keycloak token: %w", kcErr)
+		jwt, err := a.jwt(ctx)
+		if err != nil {
+			return "", err
 		}
 
-		vaultToken, leaseDuration, err := a.loginToVault(ctx, keycloakToken.Access)
+		vaultToken, leaseDuration, err := a.loginToVault(ctx, jwt)
 		if err != nil {
 			return "", fmt.Errorf("failed to login to vault with JWT: %w", err)
 		}
 
+		if leaseDuration <= 0 || (a.workload && leaseDuration > workloadLeaseSeconds) {
+			return "", errors.New("invalid Vault token lease duration")
+		}
 		a.mu.Lock()
 		a.cachedToken = vaultToken
 		a.tokenExpiry = time.Now().Add(time.Duration(leaseDuration) * time.Second)
 		a.mu.Unlock()
 
-		a.logger.InfoContext(ctx, "Authenticated to vault via keycloak")
+		a.logger.InfoContext(ctx, "Authenticated to vault")
 
 		return vaultToken, nil
 	})

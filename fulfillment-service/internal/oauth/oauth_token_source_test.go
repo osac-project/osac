@@ -545,6 +545,7 @@ var _ = Describe("Token source", func() {
 			Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 			Expect(os.Remove(path)).To(Succeed())
 
+			const maxCredentialFileSize = 1 << 20
 			const oversized = maxCredentialFileSize + 42
 			Expect(os.WriteFile(path, make([]byte, oversized), 0o600)).To(Succeed())
 			_, err = source.Token(ctx)

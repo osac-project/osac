@@ -22,6 +22,8 @@ import (
 // BaseConfig holds the vault connection settings shared by all service configurations
 // that interact with Vault
 type BaseConfig struct {
+	AuthMode                 string
+	WorkloadTokenFile        string
 	Endpoint                 string
 	Namespace                string
 	KVMountPath              string
@@ -36,6 +38,7 @@ type BaseConfig struct {
 // LifecycleConfig holds the additional settings needed for tenant
 // namespace lifecycle management in Vault.
 type LifecycleConfig struct {
+	Workload         WorkloadTrust
 	Role             string
 	MountPath        string
 	TransitMountPath string
@@ -51,6 +54,8 @@ func getString(flags *pflag.FlagSet, name string) (string, error) {
 
 // AddBaseFlags registers shared vault flags among all clients/callers.
 func AddBaseFlags(flags *pflag.FlagSet) {
+	flags.String("vault-auth-mode", "keycloak", "Vault authentication: keycloak, prepare (dual tenant roles), or workload.")
+	flags.String("vault-workload-token-file", "", "Path to the projected Vault-audience service account JWT.")
 	_ = flags.String(
 		endpointFlagName,
 		"",
@@ -97,6 +102,10 @@ func AddBaseFlags(flags *pflag.FlagSet) {
 // AddLifecycleFlags registers the vault flags needed for tenant namespace
 // lifecycle management. Call AddBaseFlags first; these extend the base set.
 func AddLifecycleFlags(flags *pflag.FlagSet) {
+	flags.String("vault-workload-issuer", "", "Expected Kubernetes service account issuer.")
+	flags.String("vault-workload-jwks-url", "", "Optional trusted HTTPS JWKS URL instead of issuer discovery.")
+	flags.String("vault-workload-namespace", "", "Kubernetes namespace containing the Fulfillment workloads.")
+	flags.String("vault-workload-issuer-ca-file", "", "CA trusted by Vault for issuer discovery or JWKS.")
 	_ = flags.String(transitMountPathFlagName, "transit", transitMountPathFlagHelp)
 	_ = flags.String(
 		lifecycleRoleFlagName,
@@ -112,6 +121,14 @@ func AddLifecycleFlags(flags *pflag.FlagSet) {
 
 // BaseConfigFromFlags reads the base vault flags and returns a populated BaseConfig.
 func BaseConfigFromFlags(flags *pflag.FlagSet) (BaseConfig, error) {
+	mode, err := getString(flags, "vault-auth-mode")
+	if err != nil {
+		return BaseConfig{}, err
+	}
+	file, err := getString(flags, "vault-workload-token-file")
+	if err != nil {
+		return BaseConfig{}, err
+	}
 	endpoint, err := getString(flags, endpointFlagName)
 	if err != nil {
 		return BaseConfig{}, err
@@ -149,6 +166,8 @@ func BaseConfigFromFlags(flags *pflag.FlagSet) (BaseConfig, error) {
 		return BaseConfig{}, err
 	}
 	return BaseConfig{
+		AuthMode:                 mode,
+		WorkloadTokenFile:        file,
 		Endpoint:                 endpoint,
 		Namespace:                namespace,
 		KVMountPath:              kvMountPath,
@@ -163,6 +182,14 @@ func BaseConfigFromFlags(flags *pflag.FlagSet) (BaseConfig, error) {
 
 // LifecycleConfigFromFlags reads the lifecycle vault flags and returns a populated LifecycleConfig.
 func LifecycleConfigFromFlags(flags *pflag.FlagSet) (LifecycleConfig, error) {
+	var w WorkloadTrust
+	for name, dest := range map[string]*string{"vault-workload-issuer": &w.Issuer, "vault-workload-jwks-url": &w.JWKSURL, "vault-workload-namespace": &w.Namespace, "vault-workload-issuer-ca-file": &w.CAFile} {
+		v, err := getString(flags, name)
+		if err != nil {
+			return LifecycleConfig{}, err
+		}
+		*dest = v
+	}
 	role, err := getString(flags, lifecycleRoleFlagName)
 	if err != nil {
 		return LifecycleConfig{}, err
@@ -177,6 +204,7 @@ func LifecycleConfigFromFlags(flags *pflag.FlagSet) (LifecycleConfig, error) {
 	}
 
 	return LifecycleConfig{
+		Workload:         w,
 		Role:             role,
 		MountPath:        mountPath,
 		TransitMountPath: transitMountPath,
@@ -216,7 +244,23 @@ func ValidateBaseConfig(cfg BaseConfig) error {
 	if cfg.KVMountPath == "" {
 		return fmt.Errorf("flag '--%s' is required", kvMountPathFlagName)
 	}
-	return ValidateBaseKeycloakConfig(cfg)
+	switch cfg.AuthMode {
+	case workloadMode:
+		if !validHTTPS(cfg.Endpoint) || cfg.WorkloadTokenFile == "" {
+			return fmt.Errorf("workload authentication requires an HTTPS Vault endpoint and a projected token file")
+		}
+		if cfg.KeycloakClientID != "" || cfg.KeycloakClientIDFile != "" || cfg.KeycloakClientSecretFile != "" || cfg.KeycloakIssuerURL != "" {
+			return fmt.Errorf("keycloak settings are not allowed with workload authentication")
+		}
+		return nil
+	case "", "keycloak", prepareMode:
+		if cfg.WorkloadTokenFile != "" {
+			return fmt.Errorf("workload token file requires workload authentication")
+		}
+		return ValidateBaseKeycloakConfig(cfg)
+	default:
+		return fmt.Errorf("unknown vault authentication mode %q", cfg.AuthMode)
+	}
 }
 
 func ValidateLifecycleConfig(cfg LifecycleConfig) error {

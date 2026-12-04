@@ -24,10 +24,8 @@ import (
 )
 
 // NewLifecycleClientFromConfig creates a fully wired LifecycleClient from the
-// base and lifecycle configuration. The Vault authenticator reads the Keycloak
-// secret file only when requesting a client credentials grant.
-// The caller provides the CA pool (which should already
-// include any vault-specific CA certificates).
+// base and lifecycle configuration. The caller provides the CA pool for Vault
+// connections. Workload issuer trust is configured separately for tenant mounts.
 func NewLifecycleClientFromConfig(
 	logger *slog.Logger,
 	base BaseConfig,
@@ -41,6 +39,20 @@ func NewLifecycleClientFromConfig(
 		return nil, err
 	}
 
+	if base.AuthMode == workloadMode || base.AuthMode == prepareMode {
+		if err := lifecycle.Workload.validate(); err != nil {
+			return nil, err
+		}
+		if base.AuthMode == workloadMode && (lifecycle.MountPath != workloadMount || lifecycle.Role != "lifecycle") {
+			return nil, fmt.Errorf("workload lifecycle login requires mount osac-workload and role lifecycle")
+		}
+		if base.AuthMode == prepareMode && lifecycle.MountPath == workloadMount {
+			return nil, fmt.Errorf("prepare mode needs a separate legacy mount")
+		}
+	} else if lifecycle.Workload != (WorkloadTrust{}) {
+		return nil, fmt.Errorf("workload trust settings require prepare or workload mode")
+	}
+
 	logger.Info("Creating vault authenticator",
 		slog.String("endpoint", base.Endpoint),
 		slog.String("namespace", base.Namespace),
@@ -48,7 +60,7 @@ func NewLifecycleClientFromConfig(
 		slog.String("mount_path", lifecycle.MountPath),
 	)
 
-	authenticator, err := NewAuthenticator().
+	authBuilder := NewAuthenticator().
 		SetLogger(logger).
 		SetVaultAddress(base.Endpoint).
 		SetVaultNamespace(base.Namespace).
@@ -59,8 +71,9 @@ func NewLifecycleClientFromConfig(
 		SetKeycloakClientIDFile(base.KeycloakClientIDFile).
 		SetKeycloakClientSecretFile(base.KeycloakClientSecretFile).
 		SetKeycloakAudience(base.KeycloakAudience).
-		SetCaPool(caPool).
-		Build()
+		SetCaPool(caPool)
+	authBuilder.workloadTokenFile = base.WorkloadTokenFile
+	authenticator, err := authBuilder.Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create vault authenticator: %w", err)
 	}
@@ -82,6 +95,16 @@ func NewLifecycleClientFromConfig(
 		SetServiceClientID(base.KeycloakClientID).
 		SetServiceClientIDFile(base.KeycloakClientIDFile).
 		SetCaPool(caPool)
+	builder.mode = base.AuthMode
+	builder.workload = lifecycle.Workload
+	if lifecycle.Workload.CAFile != "" {
+		pem, err := readTrimmedFile(lifecycle.Workload.CAFile)
+		if err != nil || pem == "" {
+			return nil, fmt.Errorf("cannot load workload issuer CA")
+		}
+		builder.workloadCA = pem
+	}
+
 	if base.CaCertFile != "" {
 		caPEM, readErr := readTrimmedFile(base.CaCertFile)
 		if readErr != nil {

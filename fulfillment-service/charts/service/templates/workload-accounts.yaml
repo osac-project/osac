@@ -1,0 +1,14 @@
+{{- if ne .Values.vault.authMode "keycloak" }}
+{{- range $name := list "fulfillment-vault-controller" "fulfillment-vault-grpc" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: {{ $.Release.Namespace }}
+  name: {{ $name }}
+  {{- if eq $name "fulfillment-vault-controller" }}
+  annotations:
+    osac.openshift.io/vault-lifecycle-bound-subject: {{ printf "system:serviceaccount:%s:%s" $.Release.Namespace $name | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

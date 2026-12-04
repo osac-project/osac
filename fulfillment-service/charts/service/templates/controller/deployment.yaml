@@ -23,9 +23,11 @@ specific language governing permissions and limitations under the License.
 {{- if eq $vaultTransitMountPath $vaultKVMountPath }}
 {{- fail "vault.transitMountPath must differ from vault.kvMountPath" }}
 {{- end }}
-{{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
-{{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
-{{- $vaultLifecycleRole := required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
+{{- $mode := .Values.vault.authMode }}
+{{- $workload := eq $mode "workload" }}
+{{- if and $workload (or .Values.vault.credentials .Values.vault.keycloakClientId) }}
+{{- fail "remove vault.credentials and vault.keycloakClientId in workload mode" }}
+{{- end }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
 
@@ -46,7 +48,15 @@ spec:
       labels:
         app: fulfillment-controller
     spec:
+      {{- if $workload }}
+      serviceAccountName: fulfillment-vault-controller
+      {{- end }}
       volumes:
+      {{- if and (ne $mode "keycloak") .Values.vault.workloadIssuerCAConfigMap }}
+      - name: vault-issuer-ca
+        configMap:
+          name: {{ .Values.vault.workloadIssuerCAConfigMap | quote }}
+      {{- end }}
       - name: cas
         configMap:
           name: {{ $caBundleConfigMap }}
@@ -99,10 +109,19 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
+      {{- if $workload }}
+      - name: vault-identity
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: osac-vault
+              expirationSeconds: 600
+              path: jwt
+      {{- else }}
       - name: vault-credentials
         projected:
           sources:
-          {{- range $vaultCredentials }}
+          {{- range (required "vault.credentials is required" .Values.vault.credentials) }}
           {{- if .configMap }}
           - configMap:
               name: {{ .configMap.name }}
@@ -122,6 +141,7 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
+      {{- end }}
       {{- if and .Values.vault.endpoint .Values.vault.caBundle.configMap }}
       - name: vault-cas
         configMap:
@@ -132,6 +152,11 @@ spec:
         image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         volumeMounts:
+        {{- if and (ne $mode "keycloak") .Values.vault.workloadIssuerCAConfigMap }}
+        - name: vault-issuer-ca
+          mountPath: /etc/vault-issuer-ca
+          readOnly: true
+        {{- end }}
         - name: cas
           mountPath: /etc/fulfillment-controller/tls/cas
         {{- if and .Values.vault.endpoint .Values.vault.caBundle.configMap }}
@@ -147,9 +172,15 @@ spec:
         - name: idp-credentials
           mountPath: /etc/fulfillment-controller/idp
           readOnly: true
+        {{- if $workload }}
+        - name: vault-identity
+          mountPath: /var/run/osac/vault-identity
+          readOnly: true
+        {{- else }}
         - name: vault-credentials
           mountPath: /etc/fulfillment-controller/vault
           readOnly: true
+        {{- end }}
         command:
         {{ if .Values.debug }}
         - dlv
@@ -189,12 +220,29 @@ spec:
         - --vault-namespace={{ $vaultNamespace }}
         - --vault-kv-mount-path={{ $vaultKVMountPath }}
         - --vault-transit-mount-path={{ $vaultTransitMountPath }}
-        - --vault-lifecycle-role={{ $vaultLifecycleRole }}
+        {{- if ne $mode "keycloak" }}
+        - --vault-auth-mode={{ $mode }}
+        - {{ printf "--vault-workload-issuer=%s" (required "vault.workloadIssuer is required" .Values.vault.workloadIssuer) | quote }}
+        - --vault-workload-namespace={{ .Release.Namespace }}
+        {{- with .Values.vault.workloadJWKSURL }}
+        - {{ printf "--vault-workload-jwks-url=%s" . | quote }}
+        {{- end }}
+        {{- if .Values.vault.workloadIssuerCAConfigMap }}
+        - --vault-workload-issuer-ca-file=/etc/vault-issuer-ca/ca.crt
+        {{- end }}
+        {{- end }}
+        {{- if $workload }}
+        - --vault-workload-token-file=/var/run/osac/vault-identity/jwt
+        - --vault-lifecycle-mount-path=osac-workload
+        - --vault-lifecycle-role=lifecycle
+        {{- else }}
+        - --vault-lifecycle-role={{ required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
         - --vault-lifecycle-mount-path={{ .Values.vault.lifecycleMountPath }}
         - {{ include "fulfillment-service.vaultClientIdArg" (dict "vault" .Values.vault "mount" "/etc/fulfillment-controller/vault") | quote }}
         - --vault-keycloak-client-secret-file=/etc/fulfillment-controller/vault/client-secret
-        - --vault-keycloak-issuer-url={{ $vaultIssuerURL }}
+        - --vault-keycloak-issuer-url={{ tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
         - --vault-keycloak-audience={{ .Values.vault.keycloakAudience }}
+        {{- end }}
         {{- if .Values.vault.caBundle.configMap }}
         - --vault-ca-cert-file=/etc/fulfillment-controller/vault-cas/bundle.pem
         {{- end }}

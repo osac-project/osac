@@ -51,6 +51,9 @@ type LifecycleClient interface {
 }
 
 type VaultLifecycleClientBuilder struct {
+	mode              string
+	workload          WorkloadTrust
+	workloadCA        string
 	logger            *slog.Logger
 	address           string
 	tokenSource       TokenSource
@@ -65,6 +68,9 @@ type VaultLifecycleClientBuilder struct {
 }
 
 type VaultLifecycleClient struct {
+	mode              string
+	workload          WorkloadTrust
+	workloadCA        string
 	logger            *slog.Logger
 	client            *vaultapi.Client
 	tokenSource       TokenSource
@@ -162,12 +168,14 @@ func (b *VaultLifecycleClientBuilder) Build() (result *VaultLifecycleClient, err
 		err = errors.New("parent namespace is mandatory")
 		return
 	}
-	if b.keycloakIssuerURL == "" {
-		err = errors.New("keycloak issuer URL is mandatory")
-		return
-	}
-	if err = b.serviceClientID.Validate("service client ID"); err != nil {
-		return
+	if b.mode != workloadMode {
+		if b.keycloakIssuerURL == "" {
+			err = errors.New("keycloak issuer URL is mandatory")
+			return
+		}
+		if err = b.serviceClientID.Validate("service client ID"); err != nil {
+			return
+		}
 	}
 	if err = validatePathComponent(b.kvMountPath, "KV mount path"); err != nil {
 		return
@@ -202,6 +210,9 @@ func (b *VaultLifecycleClientBuilder) Build() (result *VaultLifecycleClient, err
 
 	result = &VaultLifecycleClient{
 		logger:            b.logger,
+		mode:              b.mode,
+		workload:          b.workload,
+		workloadCA:        b.workloadCA,
 		client:            client,
 		tokenSource:       b.tokenSource,
 		parentNamespace:   b.parentNamespace,
@@ -220,11 +231,14 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 		return err
 	}
 
-	serviceID, err := c.serviceClientID.Resolve()
-	if err != nil {
-		return fmt.Errorf("resolve client ID for tenant Vault role: %w", err)
+	var serviceID string
+	if c.mode != workloadMode {
+		id, err := c.serviceClientID.Resolve()
+		if err != nil {
+			return fmt.Errorf("resolve client ID for tenant Vault role: %w", err)
+		}
+		serviceID = id
 	}
-
 	parentClient, err := c.parentClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
@@ -246,24 +260,41 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 			return err
 		}
 	}
-	if err := c.enableJWTAuth(ctx, tenantClient, tenantName); err != nil {
-		return err
-	}
-	if err := c.configureJWTAuth(ctx, tenantClient, tenantName); err != nil {
-		return err
+	if c.mode != workloadMode {
+		if err := c.enableJWTAuth(ctx, tenantClient, tenantName, TenantAuthMountPath); err != nil {
+			return err
+		}
+		if err := c.configureJWTAuth(ctx, tenantClient, tenantName); err != nil {
+			return err
+		}
 	}
 	if err := c.createPolicy(ctx, tenantClient, tenantName); err != nil {
 		return err
 	}
-	if err := c.createRole(ctx, tenantClient, tenantName, serviceID); err != nil {
-		return err
+	if c.mode != workloadMode {
+		if err := c.createRole(ctx, tenantClient, tenantName, serviceID); err != nil {
+			return err
+		}
+		// The identifier is not a secret, and recording it shows which identity a
+		// re-bind picked up.
+		c.logger.DebugContext(ctx, "Tenant Vault role bound to client ID",
+			slog.String("tenant", tenantName),
+			slog.String("client_id", serviceID),
+		)
 	}
-	// The identifier is not a secret, and recording it shows which identity a
-	// re-bind picked up.
-	c.logger.DebugContext(ctx, "Tenant Vault role bound to client ID",
-		slog.String("tenant", tenantName),
-		slog.String("client_id", serviceID),
-	)
+	if c.mode == workloadMode || c.mode == prepareMode {
+		if err := c.enableJWTAuth(ctx, tenantClient, tenantName, workloadMount); err != nil {
+			return err
+		}
+		for _, step := range []struct {
+			path string
+			data map[string]any
+		}{{"config", c.workload.config(c.workloadCA)}, {"role/" + ServiceAuthRole, c.workload.role()}} {
+			if _, err := tenantClient.Logical().WriteWithContext(ctx, "auth/"+workloadMount+"/"+step.path, step.data); err != nil {
+				return mountProvisioningError("configure", "workload JWT "+step.path, tenantName, err)
+			}
+		}
+	}
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace provisioned",
 		slog.String("tenant", tenantName),
@@ -356,12 +387,23 @@ func mountProvisioningError(operation, engine, tenantName string, err error) err
 }
 
 func (c *VaultLifecycleClient) enableJWTAuth(ctx context.Context, client *vaultapi.Client,
-	tenantName string) error {
-	err := client.Sys().EnableAuthWithOptionsWithContext(ctx, TenantAuthMountPath, &vaultapi.EnableAuthOptions{
+	tenantName, mount string) error {
+	err := client.Sys().EnableAuthWithOptionsWithContext(ctx, mount, &vaultapi.EnableAuthOptions{
 		Type: "jwt",
 	})
-	if err != nil && !isAlreadyExistsError(err) {
-		return fmt.Errorf("failed to enable JWT auth for tenant %q: %w", tenantName, err)
+	if err != nil {
+		if !isAlreadyExistsError(err) {
+			return mountProvisioningError("enable", "JWT auth", tenantName, err)
+		}
+		if mount == workloadMount {
+			existing, readErr := client.Sys().GetAuthWithContext(ctx, mount)
+			if readErr != nil {
+				return mountProvisioningError("inspect", "workload auth mount", tenantName, readErr)
+			}
+			if existing == nil || existing.Type != "jwt" {
+				return fmt.Errorf("workload auth mount for tenant %q is not JWT", tenantName)
+			}
+		}
 	}
 	return nil
 }

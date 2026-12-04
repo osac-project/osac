@@ -1,8 +1,11 @@
 {{- if .Values.bundledVault.enabled }}
+{{- $mode := .Values.bundledVault.authMode }}
+{{- if ne $mode "workload" }}
 {{- $_ := required (print "bundledVault.keycloakIssuerUrl must be set when "
     "bundledVault is enabled. It must match the issuer (iss) claim in your "
     "Keycloak tokens, e.g. https://keycloak.apps.<domain>/realms/osac")
     .Values.bundledVault.keycloakIssuerUrl }}
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -133,8 +136,10 @@ data:
     echo "Creating parent namespace '{{ .Values.bundledVault.vaultNamespace | default "osac" }}'..."
     bao namespace create {{ .Values.bundledVault.vaultNamespace | default "osac" }} 2>/dev/null || echo "Namespace '{{ .Values.bundledVault.vaultNamespace | default "osac" }}' already exists."
 
+    {{- if ne $mode "workload" }}
     echo "Enabling JWT auth in osac namespace..."
     bao auth enable -namespace={{ .Values.bundledVault.vaultNamespace | default "osac" }} -path=jwt jwt 2>/dev/null || echo "JWT auth already enabled."
+    {{- end }}
 
     echo "Writing lifecycle policy..."
     bao policy write -namespace={{ .Values.bundledVault.vaultNamespace | default "osac" }} lifecycle - <<'POLICY'
@@ -161,7 +166,7 @@ data:
     }
     POLICY
 
-    {{- if .Values.bundledVault.keycloakIssuerUrl }}
+    {{- if ne $mode "workload" }}
     echo "Configuring JWT auth with Keycloak OIDC discovery..."
     attempts=0
     max_attempts=30
@@ -196,12 +201,29 @@ data:
         policies="lifecycle" \
         token_ttl="1h"
     fi
-    {{- else }}
-    echo "ERROR: bundledVault.keycloakIssuerUrl is not set."
-    echo "JWT auth cannot be configured and fulfillment will fail."
-    echo "Set bundledVault.keycloakIssuerUrl to your Keycloak issuer URL"
-    echo "(e.g. https://keycloak.apps.<domain>/realms/osac)."
-    exit 1
+    {{- end }}
+    {{- if ne $mode "keycloak" }}
+    # A distinct mount allows legacy clients to keep logging in during cutover.
+    if ! bao auth enable -namespace="$VAULT_PARENT" -path=osac-workload jwt; then
+      test "$(bao read -namespace="$VAULT_PARENT" -field=type sys/auth/osac-workload)" = jwt
+    fi
+    if [ -n "$WORKLOAD_JWKS_URL" ]; then
+      set -- "jwks_url=$WORKLOAD_JWKS_URL"
+      {{- if .Values.bundledVault.workloadIssuerCAConfigMap }}
+      set -- "$@" jwks_ca_pem=@/vault/issuer-ca/ca.crt
+      {{- end }}
+    else
+      set -- "oidc_discovery_url=$WORKLOAD_ISSUER"
+      {{- if .Values.bundledVault.workloadIssuerCAConfigMap }}
+      set -- "$@" oidc_discovery_ca_pem=@/vault/issuer-ca/ca.crt
+      {{- end }}
+    fi
+    bao write -namespace="$VAULT_PARENT" auth/osac-workload/config "$@" \
+      bound_issuer="$WORKLOAD_ISSUER" jwt_supported_algs=RS256
+    bao write -namespace="$VAULT_PARENT" auth/osac-workload/role/lifecycle \
+      role_type=jwt user_claim=sub bound_subject="$WORKLOAD_SUBJECT" \
+      bound_audiences=osac-vault token_policies=lifecycle token_ttl=600 token_explicit_max_ttl=600 \
+      clock_skew_leeway=-1 expiration_leeway=-1 not_before_leeway=-1
     {{- end }}
 
     echo "OpenBao bootstrap complete."
@@ -260,6 +282,8 @@ spec:
       app: openbao
   template:
     metadata:
+      annotations:
+        osac.openshift.io/vault-auth-mode: {{ $mode | quote }}
       labels:
         app: openbao
         {{- include "osac-infra.labels" . | nindent 8 }}
@@ -277,6 +301,11 @@ spec:
           type: RuntimeDefault
         {{- end }}
       volumes:
+      {{- if and (ne $mode "keycloak") .Values.bundledVault.workloadIssuerCAConfigMap }}
+      - name: workload-issuer-ca
+        configMap:
+          name: {{ .Values.bundledVault.workloadIssuerCAConfigMap | quote }}
+      {{- end }}
       - name: server-cert
         secret:
           secretName: openbao-server-cert
@@ -399,15 +428,32 @@ spec:
           {{- else }}
           value: "/vault/tls/ca.crt"
           {{- end }}
+        {{- if ne $mode "keycloak" }}
+        - name: VAULT_PARENT
+          value: {{ .Values.bundledVault.vaultNamespace | default "osac" | quote }}
+        - name: WORKLOAD_ISSUER
+          value: {{ required "bundledVault.workloadIssuer is required" .Values.bundledVault.workloadIssuer | quote }}
+        - name: WORKLOAD_JWKS_URL
+          value: {{ .Values.bundledVault.workloadJWKSURL | quote }}
+        - name: WORKLOAD_SUBJECT
+          value: {{ printf "system:serviceaccount:%s:fulfillment-vault-controller" .Values.osacNamespace | quote }}
+        {{- end }}
+        {{- if ne $mode "workload" }}
         - name: KEYCLOAK_ISSUER_URL
           value: {{ tpl (.Values.bundledVault.keycloakIssuerUrl | default "") . | quote }}
         - name: KEYCLOAK_AUDIENCE
           value: {{ .Values.bundledVault.keycloakAudience | default "" | quote }}
+        {{- end }}
         # HOME=/tmp: ensures HOME-relative writes (e.g. bao CLI token cache) land
         # on the mounted /tmp emptyDir rather than the read-only root filesystem.
         - name: HOME
           value: "/tmp"
         volumeMounts:
+        {{- if and (ne $mode "keycloak") .Values.bundledVault.workloadIssuerCAConfigMap }}
+        - name: workload-issuer-ca
+          mountPath: /vault/issuer-ca
+          readOnly: true
+        {{- end }}
         - name: init-script
           mountPath: /scripts
         - name: server-cert

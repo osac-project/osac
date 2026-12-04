@@ -33,7 +33,7 @@ const (
 	contentTypeHeader    = "Content-Type"
 )
 
-func newHTTPClient(caPool *trust.CertPool) (*http.Client, error) {
+func newHTTPClient(caPool *trust.CertPool, workload bool) (*http.Client, error) {
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("unexpected default transport type")
@@ -44,10 +44,12 @@ func newHTTPClient(caPool *trust.CertPool) (*http.Client, error) {
 		tlsConfig.RootCAs = caPool.Pool()
 	}
 	cloned.TLSClientConfig = tlsConfig
-	return &http.Client{
-		Timeout:   30 * time.Second,
-		Transport: cloned,
-	}, nil
+	client := &http.Client{Timeout: 30 * time.Second, Transport: cloned}
+	if workload {
+		// Do not replay a projected workload token to a redirect target.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return client, nil
 }
 
 type vaultLoginResponse struct {
@@ -90,24 +92,20 @@ func loginToVault(
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("vault login request failed: %w", err)
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+		return "", 0, errors.New("vault login request failed before receiving a response")
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", 0, fmt.Errorf("failed to read vault response: %w", err)
-	}
-
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("vault login returned status %d: %s", resp.StatusCode, string(respBody))
+		return "", 0, fmt.Errorf("vault login returned status %d", resp.StatusCode)
 	}
-
 	var loginResp vaultLoginResponse
-	if err := json.Unmarshal(respBody, &loginResp); err != nil {
-		return "", 0, fmt.Errorf("failed to decode vault login response: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&loginResp); err != nil {
+		return "", 0, errors.New("invalid Vault login response")
 	}
-
 	if loginResp.Auth == nil || loginResp.Auth.ClientToken == "" {
 		return "", 0, errors.New("vault login response missing auth token")
 	}

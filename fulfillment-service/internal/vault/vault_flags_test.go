@@ -41,11 +41,13 @@ var _ = Describe("Vault flags", func() {
 			AddBaseFlags(flags)
 			Expect(flags.Set("vault-endpoint", "https://vault.example.com")).To(Succeed())
 			Expect(flags.Set("vault-namespace", "custom")).To(Succeed())
+			Expect(flags.Set("vault-keycloak-client-id-file", "/mount/client-id")).To(Succeed())
 
 			cfg, err := BaseConfigFromFlags(flags)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(cfg.Endpoint).To(Equal("https://vault.example.com"))
 			Expect(cfg.Namespace).To(Equal("custom"))
+			Expect(cfg.KeycloakClientIDFile).To(Equal("/mount/client-id"))
 		})
 	})
 
@@ -120,6 +122,10 @@ var _ = Describe("Vault flags", func() {
 				KeycloakClientSecretFile: "/etc/secret",
 			}
 			Expect(ValidateBaseKeycloakConfig(cfg)).To(HaveOccurred())
+			cfg.KeycloakClientIDFile = "/mount/client-id"
+			Expect(ValidateBaseKeycloakConfig(cfg)).To(Succeed())
+			cfg.KeycloakClientID = "conflicting"
+			Expect(ValidateBaseKeycloakConfig(cfg)).To(MatchError(ContainSubstring("exactly one")))
 		})
 
 		It("returns error when client secret file is missing", func() {

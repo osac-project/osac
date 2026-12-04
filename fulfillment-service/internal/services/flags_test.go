@@ -83,11 +83,14 @@ var _ = Describe("Service flags", func() {
 			Entry("CaaS with MaaS but no VMaaS or BMaaS is invalid",
 				Flags{CaaS: true, MaaS: true}, false, "CaaS requires at least one of VMaaS or BMaaS",
 			),
-			Entry("MaaS without CaaS is invalid",
-				Flags{MaaS: true, VMaaS: true}, false, "MaaS requires CaaS",
+			Entry("MaaS with VMaaS and without CaaS is valid",
+				Flags{MaaS: true, VMaaS: true}, true, "",
 			),
-			Entry("MaaS alone is invalid",
-				Flags{MaaS: true}, false, "",
+			Entry("MaaS with BMaaS and without CaaS is valid",
+				Flags{MaaS: true, BMaaS: true}, true, "",
+			),
+			Entry("MaaS only is valid",
+				Flags{MaaS: true}, true, "",
 			),
 		)
 

@@ -56,6 +56,7 @@ func NewLifecycleClientFromConfig(
 		SetVaultRole(lifecycle.Role).
 		SetKeycloakIssuerURL(base.KeycloakIssuerURL).
 		SetKeycloakClientID(base.KeycloakClientID).
+		SetKeycloakClientIDFile(base.KeycloakClientIDFile).
 		SetKeycloakClientSecretFile(base.KeycloakClientSecretFile).
 		SetKeycloakAudience(base.KeycloakAudience).
 		SetCaPool(caPool).
@@ -79,6 +80,7 @@ func NewLifecycleClientFromConfig(
 		SetKeycloakIssuerURL(base.KeycloakIssuerURL).
 		SetKeycloakAudience(base.KeycloakAudience).
 		SetServiceClientID(base.KeycloakClientID).
+		SetServiceClientIDFile(base.KeycloakClientIDFile).
 		SetCaPool(caPool)
 	if base.CaCertFile != "" {
 		caPEM, readErr := readTrimmedFile(base.CaCertFile)

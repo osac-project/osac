@@ -3,6 +3,8 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Page, SkipToContent } from '@patternfly/react-core';
 
 import { ServiceTier } from '@osac/types';
+import AddOnOperatorDetailsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorDetailsPage';
+import AddOnOperatorsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorsPage';
 import BareMetalCatalogLaunchPage from '@osac/ui-components/components/BareMetalInstance/CreateWizard/BareMetalCatalogLaunchPage';
 import BareMetalInstanceCatalogItemDetailPage from '@osac/ui-components/components/BareMetalInstanceCatalogItem/Details/BareMetalInstanceCatalogItemDetailPage';
 import { CatalogItemCreatePage } from '@osac/ui-components/components/CatalogItem/CatalogItemCreatePage';
@@ -22,9 +24,13 @@ import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogIte
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
+import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
+import { SecurityGroupEditRulesPage } from '@osac/ui-components/pages/networking/SecurityGroupEditRulesPage';
 import { SecurityGroupsListPage } from '@osac/ui-components/pages/networking/SecurityGroupsListPage';
+import { SubnetCreatePage } from '@osac/ui-components/pages/networking/SubnetCreatePage';
 import { SubnetDetailPage } from '@osac/ui-components/pages/networking/SubnetDetailPage';
+import { SubnetsListPage } from '@osac/ui-components/pages/networking/SubnetsListPage';
 import { VirtualNetworkDetailPage } from '@osac/ui-components/pages/networking/VirtualNetworkDetailPage';
 import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/VirtualNetworksListPage';
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
@@ -223,6 +229,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           }
         />
         <Route
+          path="/admin/infrastructure/add-on-operators"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorsPage />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/infrastructure/add-on-operators/:operatorId"
+          element={
+            <ShellRoute>
+              <ServiceRoute service={ServiceTier.CAAS}>
+                <AddOnOperatorDetailsPage />
+              </ServiceRoute>
+            </ShellRoute>
+          }
+        />
+        <Route
           path="/admin/infrastructure/instance-types/*"
           element={
             <ShellRoute>
@@ -343,6 +369,22 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           }
         />
         <Route
+          path="/networking/subnets"
+          element={
+            <ShellRoute>
+              <SubnetsListPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/subnets/create"
+          element={
+            <ShellRoute>
+              <SubnetCreatePage />
+            </ShellRoute>
+          }
+        />
+        <Route
           path="/networking/subnets/:id"
           element={
             <ShellRoute>
@@ -355,6 +397,22 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <SecurityGroupsListPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/security-groups/create"
+          element={
+            <ShellRoute>
+              <SecurityGroupCreatePage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/networking/security-groups/:id/edit-rules"
+          element={
+            <ShellRoute>
+              <SecurityGroupEditRulesPage />
             </ShellRoute>
           }
         />

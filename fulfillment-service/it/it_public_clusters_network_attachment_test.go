@@ -16,6 +16,8 @@ package it
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -203,7 +205,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -458,24 +460,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 				Expect(cleanupSubnetFixture(cleanupCtx, subnets, id)).To(Succeed())
 			})
 			if state == "deleting" {
-				response, err := subnets.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: id}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				metadata := response.GetObject().GetMetadata()
-				hasHoldFinalizer := false
-				for _, finalizer := range metadata.GetFinalizers() {
-					if finalizer == "test.osac.openshift.io/hold" {
-						hasHoldFinalizer = true
-						break
-					}
-				}
-				if !hasHoldFinalizer {
-					metadata.SetFinalizers(append(metadata.GetFinalizers(), "test.osac.openshift.io/hold"))
-					_, err = subnets.Update(ctx, privatev1.SubnetsUpdateRequest_builder{
-						Object:     response.GetObject(),
-						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
-					}.Build())
-					Expect(err).NotTo(HaveOccurred())
-				}
+				Expect(holdSubnetFixtureForDeletion(ctx, subnets, id)).To(Succeed())
 			}
 			switch state {
 			case "ready":
@@ -573,24 +558,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 				Expect(cleanupSecurityGroupFixture(cleanupCtx, groups, id)).To(Succeed())
 			})
 			if state == "deleting" {
-				response, err := groups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: id}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				metadata := response.GetObject().GetMetadata()
-				hasHoldFinalizer := false
-				for _, finalizer := range metadata.GetFinalizers() {
-					if finalizer == "test.osac.openshift.io/hold" {
-						hasHoldFinalizer = true
-						break
-					}
-				}
-				if !hasHoldFinalizer {
-					metadata.SetFinalizers(append(metadata.GetFinalizers(), "test.osac.openshift.io/hold"))
-					_, err = groups.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
-						Object:     response.GetObject(),
-						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
-					}.Build())
-					Expect(err).NotTo(HaveOccurred())
-				}
+				Expect(holdSecurityGroupFixtureForDeletion(ctx, groups, id)).To(Succeed())
 			}
 			switch state {
 			case "ready":
@@ -639,7 +607,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 						Project: project,
 					}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Shared: true}.Build(),
+						Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 						NodeSets: testClusterNodeSets(bmitName, 3),
 					}.Build(),
 				}.Build(),
@@ -744,7 +712,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 				var err error
 				createResponse, err = clustersClient.Create(ctx, newProjectClusterRequest(project, clusterId))
 				if err != nil && (grpcstatus.Code(err) != grpccodes.FailedPrecondition ||
-					grpcstatus.Convert(err).Message() != "tenant default networking is not ready") {
+					!strings.HasPrefix(grpcstatus.Convert(err).Message(), "tenant default networking is not ready")) {
 					return StopTrying("Cluster Create failed for a reason other than Tenant readiness").Wrap(err)
 				}
 				return err
@@ -847,7 +815,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: pendingSubnetId}.Build(),
@@ -869,7 +837,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: "nonexistent-subnet-id"}.Build(),
@@ -935,7 +903,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -986,7 +954,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -1011,7 +979,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: object.GetMetadata().GetName(),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: otherSubnetId}.Build(),
@@ -1057,7 +1025,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -1085,7 +1053,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: object.GetMetadata().GetName(),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -1113,3 +1081,65 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 	})
 
 })
+
+func holdSubnetFixtureForDeletion(ctx context.Context, client privatev1.SubnetsClient, id string) error {
+	return addClusterNetworkFixtureHoldFinalizer(ctx, id,
+		func(ctx context.Context) (*privatev1.Subnet, error) {
+			response, err := client.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: id}.Build())
+			return response.GetObject(), err
+		},
+		func(ctx context.Context, subnet *privatev1.Subnet, mask *fieldmaskpb.FieldMask) error {
+			_, err := client.Update(ctx, privatev1.SubnetsUpdateRequest_builder{Object: subnet, UpdateMask: mask}.Build())
+			return err
+		},
+	)
+}
+
+func holdSecurityGroupFixtureForDeletion(ctx context.Context, client privatev1.SecurityGroupsClient, id string) error {
+	return addClusterNetworkFixtureHoldFinalizer(ctx, id,
+		func(ctx context.Context) (*privatev1.SecurityGroup, error) {
+			response, err := client.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: id}.Build())
+			return response.GetObject(), err
+		},
+		func(ctx context.Context, group *privatev1.SecurityGroup, mask *fieldmaskpb.FieldMask) error {
+			_, err := client.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{Object: group, UpdateMask: mask}.Build())
+			return err
+		},
+	)
+}
+
+func addClusterNetworkFixtureHoldFinalizer[O interface{ GetMetadata() *privatev1.Metadata }](
+	ctx context.Context,
+	id string,
+	get func(context.Context) (O, error),
+	update func(context.Context, O, *fieldmaskpb.FieldMask) error,
+) error {
+	const holdFinalizer = "test.osac.openshift.io/hold"
+	const maxAttempts = 5
+	var err error
+	for attempt := range maxAttempts {
+		// OSAC-8265: A controller can change the version and finalizers between Get and Update.
+		object, getErr := get(ctx)
+		if getErr != nil {
+			return getErr
+		}
+		metadata := object.GetMetadata()
+		finalizers := metadata.GetFinalizers()
+		if slices.Contains(finalizers, holdFinalizer) {
+			return nil
+		}
+		metadata.SetFinalizers(append(finalizers, holdFinalizer))
+		err = update(ctx, object, &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}})
+		if grpcstatus.Code(err) != grpccodes.Aborted {
+			return err
+		}
+		if attempt < maxAttempts-1 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+	return fmt.Errorf("add hold finalizer to %q after %d version conflicts: %w", id, maxAttempts, err)
+}

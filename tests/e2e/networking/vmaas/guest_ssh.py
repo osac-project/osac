@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 _HTTP_STATUS_SENTINEL = "__OSAC_HTTP_STATUS__"
 _HTTP_STATUS_RE = re.compile(rf"(?m)^{_HTTP_STATUS_SENTINEL}(\d{{3}})$")
+_CURL_TLS_ERROR_RE = re.compile(r"(?i)(?:SSL|TLS|certificate)")
+_CURL_CONNECTION_EXIT_CODES = {6, 7, 28}
 _TCP_RE = re.compile(r"(?m)^__OSAC_TCP__=(open|refused|blocked)$")
 _DNS_RE = re.compile(r"(?m)^__OSAC_DNS__=(\d+) (\d+) (\S*)$")
 _ED25519_HOST_KEY_RE = re.compile(r"^ssh-ed25519 ([A-Za-z0-9+/]+={0,2})(?:\s+.*)?$")
@@ -119,11 +121,9 @@ def ping(vm_namespace: str, vm_name: str, identity_file: str, target_ip: str, co
 
 
 def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int) -> tuple[str, int]:
-    # "; true" keeps curl's own failure out of the exit status, so a non-zero status from the transport means
-    # the transport failed, while curl still prints 000 through -w when it could not connect.
     command = (
         f"curl -sS -o /dev/null -w '\\n{_HTTP_STATUS_SENTINEL}%{{http_code}}\\n' "
-        f"--connect-timeout {timeout} --max-time {timeout * 2} https://quay.io; true"
+        f"--connect-timeout {timeout} --max-time {timeout * 2} https://quay.io"
     )
     return ssh_guest_unchecked(
         vm_namespace=vm_namespace,
@@ -135,13 +135,13 @@ def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int)
 
 
 def curl_status(vm_namespace: str, vm_name: str, identity_file: str, timeout: int = 15) -> int:
-    """HTTP status of https://quay.io from the guest; 0 when curl could not connect or SSH returned a failure.
+    """HTTP status of https://quay.io from the guest; 0 when curl returned no HTTP status.
 
     A helper Pod that is unusable or an exec timeout raises instead (HelperPodError, RuntimeError).
     """
-    output, ssh_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
-    if ssh_rc != 0:
-        log.warning("VM guest curl via %s/%s exited %d", vm_namespace, vm_name, ssh_rc)
+    output, curl_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
+    if curl_rc != 0:
+        log.warning("VM guest curl via %s/%s exited %d", vm_namespace, vm_name, curl_rc)
         return 0
     matches = _HTTP_STATUS_RE.findall(output)
     if len(matches) != 1:
@@ -151,12 +151,17 @@ def curl_status(vm_namespace: str, vm_name: str, identity_file: str, timeout: in
 
 
 def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, timeout: int = 15) -> int:
-    """Like curl_status, but a transport failure raises, so 0 (curl printed 000) means the guest tried and failed."""
-    output, ssh_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
+    """Like curl_status, but only a curl connection failure returns 0.
+
+    SSH failures, malformed results, and TLS or other post-connection failures raise instead.
+    """
+    output, curl_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     ids = {"vm": vm_name, "vm_namespace": vm_namespace}
-    if ssh_rc != 0:
+    if curl_rc == _SSH_TRANSPORT_STATUS:
         raise tagged(
-            RuntimeError(f"SSH to {vm_namespace}/{vm_name} failed (rc={ssh_rc}): {output!r}"), Kind.TEST_SSH_FAILED, ids
+            RuntimeError(f"SSH to {vm_namespace}/{vm_name} failed (rc={curl_rc}): {output!r}"),
+            Kind.TEST_SSH_FAILED,
+            ids,
         )
     matches = _HTTP_STATUS_RE.findall(output)
     if len(matches) != 1:
@@ -165,7 +170,18 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
             Kind.TEST_SSH_FAILED,
             ids,
         )
-    return int(matches[0])
+    status = int(matches[0])
+    if status != 0:
+        return status
+    if curl_rc in _CURL_CONNECTION_EXIT_CODES and not _CURL_TLS_ERROR_RE.search(output):
+        return 0
+    raise tagged(
+        RuntimeError(
+            f"guest curl on {vm_namespace}/{vm_name} did not establish an HTTP response (curl rc={curl_rc}): {output!r}"
+        ),
+        Kind.TEST_SSH_FAILED,
+        ids,
+    )
 
 
 def guest_host_key(vm_namespace: str, vm_name: str, identity_file: str) -> str:

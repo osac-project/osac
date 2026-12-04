@@ -575,6 +575,13 @@ replacing `<cluster-domain>` with the actual cluster domain. For external
 Keycloak, use the realm issuer URL configured in `service.auth.issuerUrl`. See
 the [customer install guide](customer-install-guide.md#42-configuring-the-helm-values).
 
+For an evaluation install with bundled OpenBao, also set the required
+`service.vault` values from
+[Instance chart (`osac`) values](#instance-chart-osac-values): a
+`keycloakClientId`, a `lifecycleRole`, the matching `keycloakIssuerUrl`, and
+the `fulfillment-controller-credentials` reference. The chart fails at render
+while `keycloakClientId` or `lifecycleRole` is empty.
+
 In-place upgrades are supported only between patch releases within the same
 OSAC minor version. Do not use this command for a minor-version change; follow
 the customer install guide's
@@ -1324,6 +1331,7 @@ service:
   vault:
     keycloakIssuerUrl: https://keycloak-keycloak.<cluster-domain>/realms/osac
     keycloakClientId: osac-controller
+    lifecycleRole: lifecycle
     credentials:
       - secret:
           name: fulfillment-controller-credentials
@@ -1332,12 +1340,14 @@ service:
               param: client-secret
 ```
 
-The `osac` chart defaults `service.vault.keycloakClientId` to empty. The
-evaluation installation provides the `osac-controller` Keycloak client and its
-`fulfillment-controller-credentials` Secret; set the client ID and Secret
-reference in the `osac` values file. The reference maps the Secret's
-`client-secret` key to the Vault `client-secret` parameter without putting the
-credential value in the values file.
+The `osac` chart defaults `service.vault.keycloakClientId` and
+`service.vault.lifecycleRole` to empty, and the service templates fail at
+render while either one stays empty. The evaluation installation provides the
+`osac-controller` Keycloak client, its `fulfillment-controller-credentials`
+Secret, and a bundled OpenBao that accepts the `lifecycle` role; set the client
+ID, role, and Secret reference in the `osac` values file. The reference maps
+the Secret's `client-secret` key to the Vault `client-secret` parameter without
+putting the credential value in the values file.
 
 ## Infrastructure Configuration
 

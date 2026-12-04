@@ -149,6 +149,9 @@ func (r *BareMetalInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		if latest.UID != bareMetalInstance.UID {
 			return ctrl.Result{}, nil
 		}
+		// Direct API reads leave TypeMeta empty, but the AAP provider derives
+		// deprovision template names from the Kind.
+		latest.TypeMeta = bareMetalInstance.TypeMeta
 		bareMetalInstance = latest
 	}
 

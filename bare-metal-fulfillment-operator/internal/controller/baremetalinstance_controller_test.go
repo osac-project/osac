@@ -148,6 +148,22 @@ type staleBMIReadClient struct {
 	snapshot *v1alpha1.BareMetalInstance
 }
 
+// gvkRestoringClient mimics the informer cache reader, which restores TypeMeta
+// on Get; direct API reads leave it empty.
+type gvkRestoringClient struct {
+	client.Client
+}
+
+func (c *gvkRestoringClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if bmi, ok := obj.(*v1alpha1.BareMetalInstance); ok {
+		bmi.TypeMeta = metav1.TypeMeta{Kind: "BareMetalInstance", APIVersion: v1alpha1.GroupVersion.String()}
+	}
+	return nil
+}
+
 func (c *staleBMIReadClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	if bmi, ok := obj.(*v1alpha1.BareMetalInstance); ok && c.snapshot != nil && key == client.ObjectKeyFromObject(c.snapshot) {
 		c.snapshot.DeepCopyInto(bmi)
@@ -808,6 +824,47 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
 		Expect(cond.Message).To(Equal("Deprovision job completed successfully"))
 		Expect(persisted.Finalizers).To(ConsistOf(hold))
+	})
+
+	It("keeps the resource Kind when refreshing a deleting BareMetalInstance", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "deletion-kind-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.Client = &gvkRestoringClient{Client: k8sClient}
+		reconciler.APIReader = k8sClient
+		var capturedKind string
+		reconciler.ProvisioningProvider = &mockProvisioningProvider{
+			triggerDeprovisionFunc: func(_ context.Context, resource client.Object, _ []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+				capturedKind = resource.GetObjectKind().GroupVersionKind().Kind
+				return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionTriggered, JobID: "102"}, nil
+			},
+		}
+
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		// The AAP provider derives the deprovision template name from the
+		// Kind; the uncached deletion re-read must not lose it.
+		Expect(capturedKind).To(Equal("BareMetalInstance"))
 	})
 
 	Describe("reconcileInventory", func() {

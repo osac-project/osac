@@ -37,6 +37,11 @@
   dir: osac-metering/schema
   cmd: ginkgo run -r .
   filters: [code, unit-tests-osac-metering-schema]
+# Plain go test for the osac-observability module.
+- id: Unit tests (osac-observability)
+  group: unit
+  kind: observability-unit
+  filters: [code, unit-tests-osac-observability]
 # The generated contract reference and checkable schema file, plus the release gate that a
 # published schema file never changes. Not gated on `code`: a hand-edited file under
 # docs/contract/ is Markdown and must still fail.

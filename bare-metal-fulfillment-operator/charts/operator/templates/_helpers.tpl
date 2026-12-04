@@ -40,6 +40,37 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Whether the metrics ServiceMonitor and its scraper identity render. The
+umbrella chart drives this through global.observability; there is no
+standalone override because the scraper Secret and CA ConfigMap are
+installer-created observability resources. Identical helpers exist in sibling
+charts because Helm subcharts cannot call each other's templates.
+*/}}
+{{- define "bare-metal-fulfillment-operator.serviceMonitorEnabled" -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- if $globalObservability.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
+Scrape interval: serviceMonitor.interval, else the control-plane collection
+interval. Failing here keeps a missing interval from rendering an invalid
+ServiceMonitor.
+*/}}
+{{- define "bare-metal-fulfillment-operator.serviceMonitorInterval" -}}
+{{- $serviceMonitor := .Values.serviceMonitor | default dict -}}
+{{- $globalObservability := (.Values.global | default dict).observability | default dict -}}
+{{- $collection := $globalObservability.collection | default dict -}}
+{{- $interval := $serviceMonitor.interval | default "" | toString -}}
+{{- if not $interval -}}
+{{- $interval = $collection.osacControlPlane | default "" | toString -}}
+{{- end -}}
+{{- if not $interval -}}
+{{- fail "serviceMonitor.interval or global.observability.collection.osacControlPlane must be set" -}}
+{{- end -}}
+{{- $interval -}}
+{{- end }}
+
+{{/*
 Service account name
 */}}
 {{- define "bare-metal-fulfillment-operator.serviceAccountName" -}}

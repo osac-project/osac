@@ -18,8 +18,9 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
+          Which tests: go-unit, observability-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          it-fulfillment-service, it-osac-operator, it-bare-metal-fulfillment-operator,
+          it-osac-aap, it-osac-installer, helm-unit, python-unit or
           it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
@@ -129,6 +130,22 @@ jobs:
         if: inputs.kind == 'metering-contract'
         working-directory: osac-metering
         run: make contract-check schemas-unchanged-test rules-render-test rules-unchanged-test
+      # --- Go tests and chart unit tests of osac-observability
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'observability-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        if: inputs.kind == 'observability-unit'
+        with:
+          working-directory: osac-observability
+      # go test is the only accepted command for the ginkgo go-unit kind, and
+      # osac-observability uses the standard library's testing package.
+      - name: Run Go tests
+        if: inputs.kind == 'observability-unit'
+        working-directory: osac-observability
+        run: go test ./...
       # --- unit tests of osac-ui
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'ui-unit'

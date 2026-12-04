@@ -29,6 +29,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -148,6 +149,20 @@ func ndExpectCode(err error, code grpccodes.Code, fragments ...string) {
 	for _, fragment := range fragments {
 		Expect(status.Message()).To(ContainSubstring(fragment), "the error message doesn't name %q", fragment)
 	}
+}
+
+// ndSecurityGroupICMPUnsupportedReason is the stable ErrorInfo reason of an ICMP rule rejection.
+const ndSecurityGroupICMPUnsupportedReason = "SECURITY_GROUP_ICMP_UNSUPPORTED"
+
+// ndErrorInfoReason returns the ErrorInfo reason of err, or an empty string when err has no ErrorInfo detail.
+func ndErrorInfoReason(err error) string {
+	GinkgoHelper()
+	for _, detail := range grpcstatus.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok {
+			return info.GetReason()
+		}
+	}
+	return ""
 }
 
 // ndProviderNetworkingEnabled returns the global.networking.provisioningEnabled value that the deployed fulfillment

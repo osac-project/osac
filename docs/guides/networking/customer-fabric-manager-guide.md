@@ -2154,7 +2154,7 @@ With `cudn_evpn`, ICMP rules are never accepted, so your task does not get an `i
 - A NetworkPolicy cannot match ICMP, so `cudn_evpn` does not declare the registration capability `security_group_icmp`.
 - `cudn_evpn` fails an `icmp` rule as a final safety net.
 - OSAC accepts `PROTOCOL_ICMP` only when every manager of the NetworkClass declares `security_group_icmp`. With `cudn_evpn` that never holds, whatever your registration says.
-- The fulfillment API then rejects the create or update with `InvalidArgument`: `<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; use protocol all, which includes ICMP`.
+- The fulfillment API then rejects the create or update with `InvalidArgument`: `<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic`. The status carries `ErrorInfo` reason `SECURITY_GROUP_ICMP_UNSUPPORTED` (domain `osac`).
 - The CLI and the UI do not offer ICMP.
 
 Declare `security_group_icmp` only if your `create_security_group` handles `icmp` rules, or if it is a documented no-op. A manager that cannot enforce ICMP exactly leaves the capability out.

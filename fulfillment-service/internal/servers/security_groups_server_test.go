@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -687,9 +688,9 @@ var _ = Describe("SecurityGroups server", func() {
 	})
 	Describe("ICMP rule gate", func() {
 		const ingressMessage = "ingress rule at index 1: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 		const egressMessage = "egress rule at index 0: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 		var (
 			server  *SecurityGroupsServer
@@ -776,6 +777,32 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = groups.Update().SetObject(object).Do(ctx)
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
+		// errorInfo returns the ErrorInfo detail of err, or nil when there is none.
+		errorInfo := func(err error) *errdetails.ErrorInfo {
+			for _, detail := range grpcstatus.Convert(err).Details() {
+				if info, ok := detail.(*errdetails.ErrorInfo); ok {
+					return info
+				}
+			}
+			return nil
+		}
+		expectICMPRejection := func(err error) {
+			GinkgoHelper()
+			info := errorInfo(err)
+			ExpectWithOffset(1, info).ToNot(BeNil())
+			ExpectWithOffset(1, info.GetReason()).To(Equal(securityGroupICMPUnsupportedReason))
+			ExpectWithOffset(1, info.GetDomain()).To(Equal("osac"))
+		}
+		expectNoErrorInfo := func(err error) {
+			GinkgoHelper()
+			ExpectWithOffset(1, errorInfo(err)).To(BeNil())
+		}
+		icmpWithPorts := func() *publicv1.SecurityRule {
+			return publicv1.SecurityRule_builder{
+				Protocol: publicv1.Protocol_PROTOCOL_ICMP, PortFrom: new(int32(1)), PortTo: new(int32(1)),
+				Ipv4Cidr: new("10.0.0.0/8"),
+			}.Build()
+		}
 
 		BeforeEach(func() {
 			var err error
@@ -810,6 +837,7 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{tcp(), icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(ingressMessage))
+			expectICMPRejection(err)
 		})
 
 		It("rejects an egress icmp rule on create", func() {
@@ -818,6 +846,7 @@ var _ = Describe("SecurityGroups server", func() {
 				[]*publicv1.SecurityRule{icmp()})
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(egressMessage))
+			expectICMPRejection(err)
 		})
 
 		It("rejects through the private Create", func() {
@@ -835,6 +864,7 @@ var _ = Describe("SecurityGroups server", func() {
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(egressMessage))
+			expectICMPRejection(err)
 		})
 
 		It("creates an icmp rule when the capability is true", func() {
@@ -849,6 +879,7 @@ var _ = Describe("SecurityGroups server", func() {
 			setCapability(nil)
 			_, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			expectICMPRejection(err)
 		})
 
 		It("stores icmp rules with provider networking disabled", func() {
@@ -877,6 +908,7 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err := publicCreate(server, "missing-network", []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("does not exist"))
+			expectNoErrorInfo(err)
 		})
 
 		It("fails with FailedPrecondition without a NetworkClass", func() {
@@ -885,6 +917,7 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal("no NetworkClass is configured"))
+			expectNoErrorInfo(err)
 		})
 
 		It("rejects a rule update adding icmp and leaves the group unchanged", func() {
@@ -898,6 +931,7 @@ var _ = Describe("SecurityGroups server", func() {
 			err = publicUpdate(id, []*publicv1.SecurityRule{all(), icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(Equal(ingressMessage))
+			expectICMPRejection(err)
 
 			after := stored(id)
 			Expect(proto.Equal(after.GetSpec(), before.GetSpec())).To(BeTrue())
@@ -915,7 +949,36 @@ var _ = Describe("SecurityGroups server", func() {
 
 			err = publicUpdate(id, []*publicv1.SecurityRule{icmp()}, nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			expectICMPRejection(err)
 			Expect(stored(id).GetStatus().GetState()).To(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
+		})
+
+		It("does not attach the ICMP reason to a rule-shape error", func() {
+			setCapability(new(false))
+			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{all()}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+			markSecurityGroupReady(id)
+			before := stored(id)
+
+			err = publicUpdate(id, []*publicv1.SecurityRule{icmpWithPorts()}, nil)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("port"))
+			expectNoErrorInfo(err)
+			Expect(proto.Equal(stored(id).GetSpec(), before.GetSpec())).To(BeTrue())
+		})
+
+		It("does not attach the ICMP reason when the group is not editable", func() {
+			setCapability(new(true))
+			created, err := publicCreate(server, virtualNetworkID, []*publicv1.SecurityRule{icmp()}, nil)
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+			setCapability(new(false))
+
+			err = publicUpdate(id, []*publicv1.SecurityRule{icmp()}, nil)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("being created or updated"))
+			expectNoErrorInfo(err)
 		})
 
 		It("accepts an update replacing a stored icmp rule with all", func() {

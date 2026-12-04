@@ -299,6 +299,13 @@ to the existing name.
 | Update attempt on a public networking service without update support | `Unimplemented` | The public service has no `Update` method |
 | Singleton or single-default invariant (for example a second non-deleted `NetworkClass`) | `FailedPrecondition` | `only one NetworkClass per deployment is allowed (existing NetworkClass id '...')` |
 | Request would take a scope over a quota limit | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
+| SecurityGroup create or rule update with an `ICMP` rule when the NetworkClass lacks `security_group_icmp` | `InvalidArgument` | `<ingress\|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic`, with an `ErrorInfo` whose reason is `SECURITY_GROUP_ICMP_UNSUPPORTED` (domain `osac`) |
+
+An ICMP rule rejection carries the stable reason `SECURITY_GROUP_ICMP_UNSUPPORTED` on both
+create and rule update. The message names the first offending rule and tells the client how to
+proceed. The server never removes or widens the rule: the request is rejected and nothing is
+stored. Replacing it with protocol `all` succeeds, but `all` also allows TCP and UDP. Protocol
+`all` itself is never gated.
 
 Not every unique-index violation is `AlreadyExists`. Ordinary per-object name uniqueness stays
 `AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant

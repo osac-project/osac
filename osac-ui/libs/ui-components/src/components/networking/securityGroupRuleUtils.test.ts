@@ -1,13 +1,22 @@
+import { create, toBinary } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { describe, expect, it } from 'vitest';
 
-import { Protocol, type SecurityGroup, SecurityGroupState, type SecurityRule } from '@osac/types';
+import {
+  ErrorInfoSchema,
+  Protocol,
+  type SecurityGroup,
+  SecurityGroupState,
+  type SecurityRule,
+} from '@osac/types';
 
 import {
+  SECURITY_GROUP_ICMP_UNSUPPORTED_REASON,
   buildRulesValidationSchema,
   emptyRuleFormValues,
   formValuesToRule,
   formValuesToRules,
-  isIcmpRejectionMessage,
+  isIcmpRejection,
   protocolOptions,
   protocolToString,
   ruleToFormValues,
@@ -294,14 +303,46 @@ describe('securityGroupRuleUtils', () => {
     });
   });
 
-  describe('ICMP rejection message', () => {
-    it('recognises an ICMP rejection message case-insensitively', () => {
-      expect(isIcmpRejectionMessage('protocol ICMP is not supported by this network manager')).toBe(
-        true,
-      );
-      expect(isIcmpRejectionMessage('Kubernetes Manager: icmp rejected')).toBe(true);
-      expect(isIcmpRejectionMessage('network manager unavailable')).toBe(false);
-      expect(isIcmpRejectionMessage(undefined)).toBe(false);
+  describe('ICMP rejection', () => {
+    it('recognises the stable ICMP rejection reason', () => {
+      const error = new ConnectError('rejected', Code.InvalidArgument, undefined, [
+        { desc: ErrorInfoSchema, value: { reason: SECURITY_GROUP_ICMP_UNSUPPORTED_REASON } },
+      ]);
+
+      expect(isIcmpRejection(error)).toBe(true);
+    });
+
+    it('recognises an incoming ErrorInfo detail from the wire', () => {
+      const error = new ConnectError('rejected', Code.InvalidArgument);
+      error.details = [
+        {
+          type: ErrorInfoSchema.typeName,
+          value: toBinary(
+            ErrorInfoSchema,
+            create(ErrorInfoSchema, { reason: SECURITY_GROUP_ICMP_UNSUPPORTED_REASON }),
+          ),
+        },
+      ];
+
+      expect(isIcmpRejection(error)).toBe(true);
+    });
+
+    it('does not match another reason', () => {
+      const error = new ConnectError('rejected', Code.InvalidArgument, undefined, [
+        { desc: ErrorInfoSchema, value: { reason: 'SOMETHING_ELSE' } },
+      ]);
+
+      expect(isIcmpRejection(error)).toBe(false);
+    });
+
+    it('does not match an ICMP message without the reason', () => {
+      expect(
+        isIcmpRejection(
+          new ConnectError('Kubernetes Manager: icmp rejected', Code.InvalidArgument),
+        ),
+      ).toBe(false);
+      expect(isIcmpRejection(new Error('protocol ICMP is not supported'))).toBe(false);
+      expect(isIcmpRejection(undefined)).toBe(false);
     });
   });
 });

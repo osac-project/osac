@@ -110,7 +110,11 @@ def assert_acm_registration(
     *, k8s: K8sClient, hosted_cluster_name: str, hosted_cluster_ns: str, cluster_template: str
 ) -> None:
     """Check regular-cluster absence or opted-in AI MaaS Joined/Available state."""
-    assert_auto_import_disabled(k8s=k8s)
+    # The ACM objects (AddOnDeploymentConfig, the addon-agent Deployments,
+    # the ManagedCluster) live on the outer cluster; only the HostedCluster
+    # is synced into the hub. Same routing as the session fixture's check.
+    outer = k8s.target_client()
+    assert_auto_import_disabled(k8s=outer)
     expect_registered = cluster_template == "ocp-4-20-ai-maas"
     hosted_cluster = k8s.get_json(
         resource="hostedclusters.hypershift.openshift.io", name=hosted_cluster_name, namespace=hosted_cluster_ns
@@ -125,7 +129,7 @@ def assert_acm_registration(
     def observe_absence() -> int:
         """Fail as soon as the ManagedCluster exists; count observations otherwise."""
         nonlocal observations
-        if not k8s.is_absent(resource=_MANAGED_CLUSTER, name=hosted_cluster_name):
+        if not outer.is_absent(resource=_MANAGED_CLUSTER, name=hosted_cluster_name):
             raise E2EFailure(
                 Kind.ASSERTION,
                 f"ManagedCluster {hosted_cluster_name} exists for an ACM-disabled CaaS template",
@@ -137,7 +141,7 @@ def assert_acm_registration(
     try:
         if expect_registered:
             poll_until(
-                fn=lambda: _registration_ready(k8s, hosted_cluster_name),
+                fn=lambda: _registration_ready(outer, hosted_cluster_name),
                 until=bool,
                 retries=_REGISTRATION_RETRIES,
                 delay=5,
@@ -159,4 +163,4 @@ def assert_acm_registration(
         raise E2EFailure(
             Kind.STUCK_STATE, f"ACM registration policy check timed out for {hosted_cluster_name}", ids=ids
         ) from None
-    assert_auto_import_disabled(k8s=k8s)
+    assert_auto_import_disabled(k8s=outer)

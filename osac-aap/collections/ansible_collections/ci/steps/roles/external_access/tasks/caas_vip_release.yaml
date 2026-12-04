@@ -50,6 +50,11 @@
 
 - name: Release the guest ingress VIP
   ci.steps.ingress_vip_claim:
+    # One shared registry on the outer cluster: without the kubeconfig each
+    # run's claims lived inside its own vcluster, so concurrent CaaS runs
+    # all claimed the same lowest-free VIP and their guest MetalLB fought
+    # over it (2026-12-05).
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     state: absent
     registry_namespace: "{{ external_access_vip_registry_namespace }}"
     registry_name: "{{ external_access_vip_registry_name }}"

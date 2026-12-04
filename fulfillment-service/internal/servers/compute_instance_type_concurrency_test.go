@@ -28,7 +28,142 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+const (
+	localRaceTypeID  = "same-type-local-id"
+	sharedRaceTypeID = "same-type-shared-id"
+	raceTypeName     = "same-type-name"
+)
+
+func newSameTypeRaceFixture(storedByName bool) (*computeImageRaceFixture, string) {
+	fixture := newComputeImageRaceFixture()
+	for _, item := range []struct{ id, tenant string }{
+		{localRaceTypeID, testTenant}, {sharedRaceTypeID, auth.SharedTenant},
+	} {
+		_, err := fixtureDAO[*privatev1.InstanceType]().Create().SetObject(privatev1.InstanceType_builder{
+			Id: item.id, Metadata: privatev1.Metadata_builder{Name: raceTypeName, Tenant: item.tenant}.Build(),
+			Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 4, MemoryGib: 16, State: privatev1.InstanceTypeState_INSTANCE_TYPE_STATE_ACTIVE}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	vmID, err := fixture.createVM(ctx, "same-type-vm", false)
+	Expect(err).NotTo(HaveOccurred())
+	stored, err := fixture.instances.generic.dao.Get().SetId(vmID).Do(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	ref := privatev1.InstanceTypeReference_builder{Id: localRaceTypeID, Name: raceTypeName, Tenant: testTenant}.Build()
+	if storedByName {
+		ref = privatev1.InstanceTypeReference_builder{Name: raceTypeName}.Build()
+	}
+	stored.GetObject().GetSpec().SetInstanceType(ref)
+	_, err = fixture.instances.generic.dao.Update().SetObject(stored.GetObject()).Do(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	return fixture, vmID
+}
+
 var _ = Describe("Compute instance type deletion concurrency", func() {
+	DescribeTable("locks a same-type update only when its stored reference lacks an ID", func(specCtx SpecContext, storedByName, targetByName, targetShared bool) {
+		fixture, vmID := newSameTypeRaceFixture(storedByName)
+		commitImageRaceFixture()
+
+		targetID := localRaceTypeID
+		if targetShared {
+			targetID = sharedRaceTypeID
+		}
+		writer, err := testPool.Begin(specCtx)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = writer.Rollback(context.Background()) }()
+		var lockedID string
+		Expect(writer.QueryRow(specCtx, `select id from instance_types where id = $1 for update`, targetID).Scan(&lockedID)).To(Succeed())
+
+		target := privatev1.InstanceTypeReference_builder{Id: targetID}.Build()
+		if targetByName {
+			target = privatev1.InstanceTypeReference_builder{Name: raceTypeName, Shared: targetShared}.Build()
+		}
+		request := startConcurrentRequest(specCtx, func(requestCtx context.Context) (string, error) {
+			response, updateErr := fixture.instances.Update(requestCtx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{Id: vmID, Spec: privatev1.ComputeInstanceSpec_builder{
+					InstanceType: target,
+				}.Build()}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type"}},
+			}.Build())
+			if updateErr != nil {
+				return "", updateErr
+			}
+			return response.GetObject().GetSpec().GetInstanceType().GetId(), nil
+		})
+		pid := receiveConcurrentPID(specCtx, request)
+		mustBlock := storedByName || targetShared
+		if mustBlock {
+			waitForPostgresBlocker(specCtx, pid, int(writer.Conn().PgConn().PID()), "")
+			Expect(writer.Commit(specCtx)).To(Succeed())
+		}
+		result := receiveConcurrentResult(specCtx, request)
+		Expect(result.err).NotTo(HaveOccurred())
+		Expect(result.id).To(Equal(targetID))
+		if !mustBlock {
+			Expect(writer.Commit(specCtx)).To(Succeed())
+		}
+	},
+		Entry("stored ID and target ID", false, false, false),
+		Entry("stored ID and target name", false, true, false),
+		Entry("stored name and target ID", true, false, false),
+		Entry("stored name and target name", true, true, false),
+		Entry("same name in shared scope selects and locks another type", false, true, true),
+	)
+
+	DescribeTable("serializes legacy name-only VM updates with type deletion", func(specCtx SpecContext, deleteFirst bool) {
+		fixture, vmID := newSameTypeRaceFixture(true)
+		types, err := NewPrivateInstanceTypesServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		commitImageRaceFixture()
+
+		update := func(requestCtx context.Context) error {
+			_, updateErr := fixture.instances.Update(requestCtx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{Id: vmID, Spec: privatev1.ComputeInstanceSpec_builder{
+					InstanceType: privatev1.InstanceTypeReference_builder{Id: localRaceTypeID}.Build(),
+				}.Build()}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.instance_type"}},
+			}.Build())
+			return updateErr
+		}
+		deleteType := func(requestCtx context.Context) error {
+			_, deleteErr := types.Delete(requestCtx, privatev1.InstanceTypesDeleteRequest_builder{Id: localRaceTypeID}.Build())
+			return deleteErr
+		}
+		first, second := update, deleteType
+		wantCode := codes.FailedPrecondition
+		if deleteFirst {
+			first, second = deleteType, update
+			wantCode = codes.InvalidArgument
+		}
+		secondErr := runRequestsWithLockContention(specCtx, first, second)
+		Expect(status.Code(secondErr)).To(Equal(wantCode), "%v", secondErr)
+
+		readCtx := database.TxManagerIntoContext(specCtx, tm)
+		_, err = database.WithNewTx(readCtx, func(checkCtx context.Context) (struct{}, error) {
+			vm, getErr := fixture.instances.Get(checkCtx, privatev1.ComputeInstancesGetRequest_builder{Id: vmID}.Build())
+			Expect(getErr).NotTo(HaveOccurred())
+			ref := vm.GetObject().GetSpec().GetInstanceType()
+			if deleteFirst {
+				Expect(ref.GetId()).To(BeEmpty())
+				Expect(ref.GetName()).To(Equal(raceTypeName))
+			} else {
+				Expect(ref.GetId()).To(Equal(localRaceTypeID))
+			}
+			_, typeErr := types.Get(checkCtx, privatev1.InstanceTypesGetRequest_builder{Id: localRaceTypeID}.Build())
+			if deleteFirst {
+				Expect(status.Code(typeErr)).To(Equal(codes.NotFound))
+			} else {
+				Expect(typeErr).NotTo(HaveOccurred())
+			}
+			return struct{}{}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+	},
+		Entry("update commits before delete", false),
+		Entry("delete commits before update", true),
+	)
+
 	DescribeTable("serializes VM writes with type deletion", func(specCtx SpecContext, resize, deleteFirst, retainType bool) {
 		network := seedReadyDefaultNetworking(testTenant, 0)
 		instances, err := NewPrivateComputeInstancesServer().SetLogger(logger).

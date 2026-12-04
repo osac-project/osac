@@ -69,7 +69,7 @@ class NetBoxSettings:
     url: str
     token: str
     ca_pem: str | None
-    # OSAC_NETBOX_INSECURE only: the deployed allowInsecureHTTP setting is
+    # OSAC_NETBOX_INSECURE only: the deployed clientAllowInsecureHTTP setting is
     # http://-scheme permission, not a TLS-verification switch (the operator's
     # netboxclient keeps certificate verification enabled either way).
     skip_tls_verify: bool
@@ -419,10 +419,10 @@ def netbox_settings_from_bmf(*, k8s: K8sClient, namespace: str) -> NetBoxSetting
         # config's explicit opt-in (the BMF chart and the operator's
         # netboxclient enforce the same). Env-override URLs are the
         # tester's explicit choice and are not constrained here.
-        if url.startswith("http://") and not bool(options.get("allowInsecureHTTP", False)):
+        if url.startswith("http://") and not bool(options.get("clientAllowInsecureHTTP", False)):
             raise RuntimeError(
                 f"NetBox URL {url!r} uses http:// but Secret {_INVENTORY_CONFIG_SECRET} "
-                f"(key {_INVENTORY_CONFIG_KEY}) does not set allowInsecureHTTP"
+                f"(key {_INVENTORY_CONFIG_KEY}) does not set clientAllowInsecureHTTP"
             )
     if not token:
         if not url_from_secret:

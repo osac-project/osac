@@ -39,6 +39,27 @@ const (
 	RunStrategyHalted BareMetalInstanceRunStrategy = "Halted"
 )
 
+// BareMetalInstanceSecureBoot is the Secure Boot mode for the instance.
+// Empty preserves legacy behavior (ordinary UEFI).
+// +kubebuilder:validation:Enum=Disabled;Preferred;Required;""
+type BareMetalInstanceSecureBoot string
+
+const (
+	// SecureBootUnspecified preserves legacy CR behavior.
+	SecureBootUnspecified BareMetalInstanceSecureBoot = ""
+
+	// SecureBootDisabled requests ordinary UEFI without Secure Boot.
+	SecureBootDisabled BareMetalInstanceSecureBoot = "Disabled"
+
+	// SecureBootPreferred requests Secure Boot without a
+	// guarantee; a provider that cannot enforce it may still boot the host.
+	SecureBootPreferred BareMetalInstanceSecureBoot = "Preferred"
+
+	// SecureBootRequired demands fail-closed Secure Boot
+	// enforcement; provisioning fails rather than booting without it.
+	SecureBootRequired BareMetalInstanceSecureBoot = "Required"
+)
+
 // BareMetalNetworkAttachment defines one NIC: a Subnet reference, optional SecurityGroup
 // references, a physical interface binding, and primary gateway designation.
 type BareMetalNetworkAttachment struct {
@@ -70,6 +91,7 @@ type BareMetalNetworkAttachment struct {
 
 // BareMetalInstanceSpec defines the desired state of BareMetalInstance.
 // +kubebuilder:validation:XValidation:rule="has(self.networkAttachments) == has(oldSelf.networkAttachments) && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)",message="networkAttachments are immutable after creation"
+// +kubebuilder:validation:XValidation:rule="(has(self.secureBoot) ? self.secureBoot : \"\") == (has(oldSelf.secureBoot) ? oldSelf.secureBoot : \"\")",message="secureBoot is immutable"
 type BareMetalInstanceSpec struct {
 	// ExternalHostID is the host ID from external inventory (used by Host Management Operator as node identifier).
 	// +kubebuilder:validation:Required
@@ -111,6 +133,11 @@ type BareMetalInstanceSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Enum=Always;Halted
 	RunStrategy BareMetalInstanceRunStrategy `json:"runStrategy,omitempty"`
+	// SecureBoot is the Secure Boot mode for the instance.
+	// It is immutable after creation; an empty value and absence are
+	// equivalent and preserve legacy CR behavior.
+	// +kubebuilder:validation:Optional
+	SecureBoot BareMetalInstanceSecureBoot `json:"secureBoot,omitempty"`
 	// RestartTrigger is used to trigger a restart of the physical machine.
 	// Change it to any value to trigger the restart.
 	// The value itself is not important; only the change matters.
@@ -245,6 +272,15 @@ const (
 	HostConditionReasonPowerOffFailed       = "PowerOffFailed"
 	HostConditionReasonNetworkDetaching     = "NetworkDetaching"
 	HostConditionReasonProvisioningDisabled = "ProvisioningDisabled"
+
+	// HostConditionReasonSecureBootEnforcementUnsupported indicates a required
+	// Secure Boot request was rejected because the provider can request but
+	// not enforce Secure Boot.
+	HostConditionReasonSecureBootEnforcementUnsupported = "SecureBootEnforcementUnsupported"
+
+	// HostConditionReasonSecureBootUnsupported indicates a Secure Boot policy
+	// was rejected because the provider cannot issue Secure Boot requests.
+	HostConditionReasonSecureBootUnsupported = "SecureBootUnsupported"
 )
 
 // HostSelectorSpec defines host selection constraints.
@@ -301,6 +337,10 @@ type BareMetalNetworkAttachmentStatus struct {
 
 // BareMetalInstanceStatus defines the observed state of BareMetalInstance.
 type BareMetalInstanceStatus struct {
+	// SecureBootRequested is the persisted provider Secure Boot request.
+	// False is distinct from absence; absence means no decision was stored.
+	// +kubebuilder:validation:Optional
+	SecureBootRequested *bool `json:"secureBootRequested,omitempty"`
 	// Phase provides a single-value overview of the state of the BareMetalInstance
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Type=string

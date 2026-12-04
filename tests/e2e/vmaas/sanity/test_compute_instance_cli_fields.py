@@ -10,8 +10,8 @@ from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     assert_no_network_attachment,
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
-    wait_for_deletion,
     wait_for_provision,
     wait_for_running,
 )
@@ -48,8 +48,7 @@ def test_compute_instance_cli_explicit_fields(
 
     def cleanup() -> None:
         cli.delete_compute_instance(uuid=uuid)
-        if ci_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=uuid, name=ci_name)
 
     try:
         assert uuid in grpc.list_compute_instance_ids()

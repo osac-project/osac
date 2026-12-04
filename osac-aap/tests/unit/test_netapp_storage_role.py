@@ -9,11 +9,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml  # type: ignore[import-untyped]
 from ansible.parsing.dataloader import DataLoader  # type: ignore[import-not-found]
 from ansible.template import Templar  # type: ignore[import-not-found]
 
+from ansible_collections.osac.templates.plugins.filter.netapp_tbc_status import (
+    write_error_status,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
+INTEGRATION_DIR = REPO_ROOT / "tests" / "integration"
 
 
 class _Redacted(str):
@@ -571,41 +577,9 @@ def test_netapp_tbc_write_keeps_pools_of_tiers_not_in_the_dispatch():
     updated_with_ca = _render(update_expr, {"_tbc_definition": definition_with_ca, **present})
     assert updated_with_ca["spec"]["trustedCACertificate"] == "Q0E="
 
-    # Only a write rejected because another writer got there first is tolerated;
-    # every other failure fails the task.
-    stale_msg = (
-        'Failed to patch object: b\'{"kind":"Status","apiVersion":"v1","status":"Failure",'
-        '"message":"Operation cannot be fulfilled on tridentbackendconfigs.trident.netapp.io '
-        '\\"netapp-0000000000000001\\": the object has been modified; please apply your '
-        'changes to the latest version and try again","reason":"Conflict","code":409}\''
-    )
-    owned_msg = (
-        'Failed to apply object: b\'{"kind":"Status","apiVersion":"v1","status":"Failure",'
-        '"message":"Apply failed with 1 conflict: conflict with \\"osac-aap-netapp-0a\\": '
-        '.spec.storage","reason":"Conflict","code":409}\''
-    )
-    forbidden_msg = (
-        'Failed to patch object: b\'{"kind":"Status","apiVersion":"v1","status":"Failure",'
-        '"message":"tridentbackendconfigs.trident.netapp.io is forbidden",'
-        '"reason":"Forbidden","code":403}\''
-    )
-    applied_result = {"metadata": {"name": tbc_name}, "spec": {"storage": [gold, silver]}}
     for task, register in ((create_task, "_tbc_create"), (update_task, "_tbc_update")):
         assert task["register"] == register
         assert task.get("no_log") is True
-        failed_when = task["failed_when"]
-        for conflict in (
-            {"failed": True, "msg": stale_msg},
-            {"failed": True, "msg": owned_msg},
-            {"failed": True, "reason": "Conflict", "msg": "Failed to patch object"},
-        ):
-            assert _render_when(failed_when, {register: conflict}) is False
-        assert _render_when(failed_when, {register: {"failed": True, "msg": forbidden_msg}}) is True
-        assert _render_when(failed_when, {register: {"failed": True}}) is True
-        assert (
-            _render_when(failed_when, {register: {"changed": True, "result": applied_result}})
-            is False
-        )
 
     # The attempt counts as written only when a write returned the object. A
     # rejected write returns no object, and neither does a patch of an object
@@ -618,15 +592,23 @@ def test_netapp_tbc_write_keeps_pools_of_tiers_not_in_the_dispatch():
     def _written(create_result: dict, update_result: dict):
         return _render(
             written_expr,
-            {"_tbc_name": tbc_name, "_tbc_create": create_result, "_tbc_update": update_result},
+            {
+                "_tbc_name": tbc_name,
+                "_tbc_create": create_result,
+                "_tbc_update": update_result,
+            },
         )
 
+    applied_result = {
+        "metadata": {"name": tbc_name},
+        "spec": {"storage": [gold, silver]},
+    }
     assert _written({"changed": True, "result": applied_result}, skipped) is True
     assert _written({"changed": False, "result": applied_result}, skipped) is True
     assert _written(skipped, {"changed": True, "result": applied_result}) is True
     assert _written(skipped, {"changed": False, "result": applied_result}) is True
-    assert _written({"failed": False, "msg": owned_msg}, skipped) is False
-    assert _written(skipped, {"failed": False, "msg": stale_msg}) is False
+    assert _written({"failed": False, "reason": "Conflict"}, skipped) is False
+    assert _written(skipped, {"failed": False, "reason": "Conflict"}) is False
     assert _written(skipped, {"changed": False, "result": {}}) is False
 
     # Attempts after a successful write do nothing, and only retries wait.
@@ -747,6 +729,7 @@ module = AnsibleModule(argument_spec={
     "state": {"type": "str"},
     "apply": {"type": "bool", "default": False},
     "server_side_apply": {"type": "dict"},
+    "merge_type": {"type": "list", "elements": "str"},
     "definition": {"type": "dict"},
 })
 state = load()
@@ -754,15 +737,22 @@ definition = module.params["definition"]
 apply_options = module.params["server_side_apply"] or {}
 current = state["object"]
 sent_version = definition["metadata"].get("resourceVersion")
-write = {"state": module.params["state"], "resourceVersion": sent_version, "accepted": False}
+write = {
+    "state": module.params["state"], "resourceVersion": sent_version, "accepted": False,
+    "merge_type": module.params["merge_type"],
+}
 state["writes"].append(write)
+
+if state["terminal_error"]:
+    save(state)
+    module.fail_json(**state["terminal_error"])
 
 if module.params["state"] == "patched":
     if current is None:
         save(state)
         module.exit_json(changed=False, result={})
     rejected = sent_version is not None and sent_version != current["metadata"]["resourceVersion"]
-    message = "the object has been modified"
+    operation = "patch"
 else:
     rejected = (
         current is not None
@@ -771,11 +761,11 @@ else:
         and current["spec"].get("storage") != definition["spec"].get("storage")
         and state["storage_manager"] != apply_options.get("field_manager")
     )
-    message = "Apply failed with 1 conflict: .spec.storage"
+    operation = "apply"
 
 if rejected:
     save(state)
-    module.fail_json(msg="Failed to write object: " + message, reason="Conflict", status=409)
+    module.fail_json(**state["conflicts"][operation])
 
 if current is None:
     state["object"] = {"metadata": {}, "spec": {}}
@@ -790,27 +780,108 @@ module.exit_json(changed=True, result=state["object"])
 
 _TBC_STAND_IN_NAME = "netapp-0000000000000001"
 _TBC_WRITE_FAIL_TASK = "Fail when the TridentBackendConfig could not be written"
+_TBC_PHASE_FAIL_TASK = "Fail when TridentBackendConfig phase is Failed"
+_TBC_KEEP_POOLS_CASE = (
+    "ONTAP Storage Provider - Ensure keeps pools across calls with different tiers"
+)
+_TBC_FAILED_PHASE_CASE = "ONTAP Storage Provider - Ensure fails fast on Failed TBC"
+_TBC_TARGET = INTEGRATION_DIR / "targets" / "netapp_storage_provider" / "tasks"
+_SYNTHETIC_DETAIL = "synthetic object and response details"
+
+
+def _tbc_status(code=409, reason="Conflict"):
+    return {
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "code": code,
+        "reason": reason,
+        "message": _SYNTHETIC_DETAIL + " ' \" \\ é",
+    }
+
+
+def _tbc_error(operation, status, encoding="whitespace-json"):
+    if encoding == "structured":
+        return {"reason": "Conflict", "msg": "synthetic structured error"}
+    if encoding.startswith("compact"):
+        body = json.dumps(status, separators=(",", ":"), ensure_ascii=False)
+    else:
+        body = " \n" + json.dumps(status, indent=2, ensure_ascii=False) + "\n"
+    if encoding.endswith("bytes"):
+        body = repr(body.encode("utf-8"))
+    return {"msg": f"Failed to {operation} object: {body}"}
+
+
+@pytest.mark.parametrize("operation", ["apply", "patch"])
+def test_netapp_tbc_status_rejects_malformed_and_ambiguous_messages(operation):
+    prefix = f"Failed to {operation} object: "
+    for encoding in ("whitespace-json", "whitespace-bytes"):
+        message = _tbc_error(operation, _tbc_status(), encoding)["msg"]
+        assert '"reason":"Conflict"' not in message  # Former substring matcher.
+        assert write_error_status(message, operation) == (409, "Conflict")
+
+    status = _tbc_status()
+    compact = json.dumps(status, separators=(",", ":"))
+    wrong_operation = "patch" if operation == "apply" else "apply"
+    for message in (
+        f"Failed to {wrong_operation} object: {compact}",
+        f"Unrecognized wrapper: {compact}",
+        prefix + compact[:-1],
+        prefix + compact + " trailing text",
+        prefix + compact.replace('"code":409', '"code":403,"code":409'),
+        prefix
+        + compact.replace(
+            '"reason":"Conflict"', '"reason":"Forbidden","reason":"Conflict"'
+        ),
+        prefix + compact.replace('"status":"Failure"', '"status":"Success"'),
+        prefix + compact.replace('"apiVersion":"v1"', '"apiVersion":"v2"'),
+        prefix + compact.replace('"kind":"Status"', '"kind":"Other"'),
+        prefix + compact.replace('"code":409', '"code":NaN'),
+        prefix + repr(compact.encode()) + " + b''",
+        prefix + repr(compact.encode()) + " b''",
+        prefix + repr(b"\xff"),
+        prefix + "[" + compact + "]",
+        prefix + " " * (16 * 1024) + compact,
+    ):
+        assert write_error_status(message, operation) == (None, None)
+    for code in ("409", 409.0, True, None):
+        assert write_error_status(
+            _tbc_error(operation, _tbc_status(code))["msg"], operation
+        ) == (None, "Conflict")
 
 
 def _tbc_stand_in_pool(tier: str) -> dict:
-    """Return the virtual pool the role builds for an unencrypted tier without QoS."""
+    """Return the virtual pool for an unencrypted tier without QoS."""
     return {
         "labels": {"osac_backend": _TBC_STAND_IN_NAME, "tier": tier},
         "defaults": {"encryption": "false"},
     }
 
 
-def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier):
-    """Run the role's TridentBackendConfig write tasks with ansible-playbook
-    against the stand-in modules. Return the finished process and the stand-in's
-    final state."""
-    modules = tmp_path / "ansible_collections" / "kubernetes" / "core" / "plugins" / "modules"
+def _run_tbc_write(
+    tmp_path,
+    current_storage,
+    competing_writes,
+    dispatched_tier,
+    *,
+    encoding="structured",
+    terminal_error=None,
+    check_failed_phase=False,
+):
+    """Run real role tasks and strategy with Ansible and file-backed API stand-ins."""
+    modules = (
+        tmp_path / "ansible_collections" / "kubernetes" / "core" / "plugins" / "modules"
+    )
     modules.mkdir(parents=True)
     (modules / "k8s_info.py").write_text(_TBC_STAND_IN_STATE + _TBC_STAND_IN_READ)
     (modules / "k8s.py").write_text(_TBC_STAND_IN_STATE + _TBC_STAND_IN_WRITE)
 
+    templates = tmp_path / "ansible_collections" / "osac" / "templates"
+    tasks = templates / "roles" / "netapp_storage" / "tasks"
+    tasks.mkdir(parents=True)
+    (templates / "plugins").symlink_to(NETAPP_ROLE_DIR.parents[1] / "plugins")
     role_tasks = NETAPP_ROLE_DIR / "tasks"
-    (tmp_path / "_write_backend_config.yaml").write_text(
+    (tasks / "_write_backend_config.yaml").write_text(
         (role_tasks / "_write_backend_config.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
@@ -818,12 +889,45 @@ def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier)
         _load_yaml(role_tasks / "_ensure_storage_class_backend.yaml"),
         "Provision CSI Secret, TridentBackendConfig, and StorageClasses for dispatched backend",
     )["block"]
+    task_names = [
+        "Mark the TridentBackendConfig as not yet written",
+        "Write the TridentBackendConfig, retrying when another writer changes it first",
+        _TBC_WRITE_FAIL_TASK,
+    ]
+    play_tasks = [
+        {
+            "name": "Exercise the real NetApp TBC write tasks",
+            "ansible.builtin.include_role": {
+                "name": "osac.templates.netapp_storage",
+                "tasks_from": "ensure_storage_class",
+            },
+        }
+    ]
+    case = _TBC_KEEP_POOLS_CASE
+    if check_failed_phase:
+        case = _TBC_FAILED_PHASE_CASE
+        task_names += [
+            "Wait for the TridentBackendConfig to become Bound",
+            _TBC_PHASE_FAIL_TASK,
+        ]
+        negative = _find_task(_load_yaml(_TBC_TARGET / "main.yml"), case)["tasks"]
+        play_tasks = [
+            _find_task(negative, "Attempt ensure_storage_class against the Failed TBC"),
+            _find_task(negative, "Assert the role failed fast on a Failed TBC"),
+        ]
+        (tmp_path / "dispatch.yaml").write_text(
+            (_TBC_TARGET / "dispatch.yaml").read_text()
+        )
+
+    (tasks / "ensure_storage_class.yaml").write_text(
+        json.dumps([_find_task(backend_block, name) for name in task_names])
+    )
     playbook = tmp_path / "write.json"
     playbook.write_text(
         json.dumps(
             [
                 {
-                    "name": "Write the TridentBackendConfig while another run writes it",
+                    "name": case,
                     "hosts": "localhost",
                     "gather_facts": False,
                     "vars": {
@@ -840,16 +944,9 @@ def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier)
                         "_trusted_ca_b64": "",
                         "_backend_tiers": [{"name": dispatched_tier}],
                         "_netapp_qos_policies": {},
+                        "storage_provider_tiers": [],
                     },
-                    "tasks": [
-                        _find_task(backend_block, name)
-                        for name in (
-                            "Mark the TridentBackendConfig as not yet written",
-                            "Write the TridentBackendConfig, retrying when another writer"
-                            " changes it first",
-                            _TBC_WRITE_FAIL_TASK,
-                        )
-                    ],
+                    "tasks": play_tasks,
                 }
             ]
         )
@@ -867,6 +964,8 @@ def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier)
             },
             "spec": {"backendName": _TBC_STAND_IN_NAME, "storage": current_storage},
         }
+        if check_failed_phase:
+            current["status"] = {"phase": "Failed"}
     state_path = tmp_path / "state.json"
     state_path.write_text(
         json.dumps(
@@ -875,21 +974,29 @@ def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier)
                 "version": 1 if current else 0,
                 "storage_manager": "earlier-run" if current else None,
                 "competing_writes": competing_writes,
+                "terminal_error": terminal_error,
+                "conflicts": {
+                    operation: _tbc_error(operation, _tbc_status(), encoding)
+                    for operation in ("apply", "patch")
+                },
                 "writes": [],
             }
         )
     )
+    diagnostics = tmp_path / "diagnostics.log"
     result = subprocess.run(
         ["ansible-playbook", "-i", "localhost,", str(playbook)],
         cwd=REPO_ROOT,
         env={
             **os.environ,
             "ANSIBLE_CONFIG": str(REPO_ROOT / "ansible.cfg"),
-            "ANSIBLE_COLLECTIONS_PATH": (
-                f"{tmp_path}:{REPO_ROOT / 'collections'}:{REPO_ROOT / 'vendor'}"
-            ),
+            "ANSIBLE_COLLECTIONS_PATH": str(tmp_path),
             "ANSIBLE_FORCE_COLOR": "false",
             "ANSIBLE_STDOUT_CALLBACK": "default",
+            "ANSIBLE_STRATEGY": "netapp_tbc_diagnostics",
+            "ANSIBLE_STRATEGY_PLUGINS": str(INTEGRATION_DIR / "strategy_plugins"),
+            "KUBECONFIG": str(tmp_path / "unused-kubeconfig"),
+            "OSAC_NETAPP_TBC_DIAGNOSTICS": str(diagnostics),
             "OSAC_TBC_STAND_IN_STATE": str(state_path),
         },
         stdin=subprocess.DEVNULL,
@@ -898,51 +1005,195 @@ def _run_tbc_write(tmp_path, current_storage, competing_writes, dispatched_tier)
         timeout=120,
         check=False,
     )
-    return result, json.loads(state_path.read_text())
+    return (
+        result,
+        json.loads(state_path.read_text()),
+        (diagnostics.read_text() if diagnostics.exists() else ""),
+    )
 
 
 def _tbc_writes(state: dict) -> list[tuple]:
-    """Return (state, resourceVersion sent, accepted) for each write the role made."""
     return [
-        (write["state"], write["resourceVersion"], write["accepted"]) for write in state["writes"]
+        (
+            write["state"],
+            write["resourceVersion"],
+            write["accepted"],
+            write["merge_type"],
+        )
+        for write in state["writes"]
     ]
 
 
-def test_netapp_tbc_write_retries_when_the_object_changed_after_the_read(tmp_path):
-    """Another run adds a pool after this run read the object. The patch that
-    carries the outdated resourceVersion is rejected, and the next attempt reads
-    the object again and adds its pool to the other run's list."""
-    gold, silver, bronze = (_tbc_stand_in_pool(tier) for tier in ("gold", "silver", "bronze"))
-    result, state = _run_tbc_write(tmp_path, [gold], [{"storage": [gold, bronze]}], "silver")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert _tbc_writes(state) == [("patched", "1", False), ("patched", "2", True)]
-    assert state["object"]["spec"]["storage"] == [gold, bronze, silver]
-    assert state["competing_writes"] == []
+def _terminal_summary(case, operation, attempt, code, reason):
+    return (
+        f"NetApp TBC write failed (test case={case}, operation={operation}, attempt={attempt}, "
+        f"HTTP status={code}, Kubernetes reason={reason})\n"
+    )
 
 
-def test_netapp_tbc_write_retries_when_the_object_was_created_after_the_read(tmp_path):
-    """Another run creates the object after this run found none. The server-side
-    apply is rejected because the other run owns spec.storage, and the next
-    attempt reads the object and adds its pool to the other run's list."""
-    gold, silver = (_tbc_stand_in_pool(tier) for tier in ("gold", "silver"))
-    result, state = _run_tbc_write(tmp_path, None, [{"storage": [silver]}], "gold")
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        "structured",
+        "compact-json",
+        "whitespace-json",
+        "compact-bytes",
+        "whitespace-bytes",
+    ],
+)
+@pytest.mark.parametrize("initially_present", [True, False], ids=["patch", "apply"])
+def test_netapp_tbc_write_retries_with_fresh_version_and_concurrent_pools(
+    tmp_path, initially_present, encoding
+):
+    gold, silver, bronze = (
+        _tbc_stand_in_pool(tier) for tier in ("gold", "silver", "bronze")
+    )
+    current = [gold] if initially_present else None
+    concurrent = [gold, bronze] if initially_present else [bronze]
+    result, state, diagnostics = _run_tbc_write(
+        tmp_path, current, [{"storage": concurrent}], "silver", encoding=encoding
+    )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _tbc_writes(state) == [("present", None, False), ("patched", "1", True)]
-    assert state["object"]["spec"]["storage"] == [silver, gold]
+    attempts = (
+        [("patched", "1", False, ["merge"]), ("patched", "2", True, ["merge"])]
+        if initially_present
+        else [("present", None, False, None), ("patched", "1", True, ["merge"])]
+    )
+    assert _tbc_writes(state) == attempts
+    assert state["object"]["spec"]["storage"] == [*concurrent, silver]
     assert state["object"]["spec"]["backendName"] == _TBC_STAND_IN_NAME
     assert state["competing_writes"] == []
+    assert not diagnostics
+    assert _SYNTHETIC_DETAIL not in result.stdout + result.stderr
 
 
 def test_netapp_tbc_write_fails_when_every_attempt_is_rejected(tmp_path):
-    """Another writer changes the object after every read. Every patch is
-    rejected, the pool list stays as it was, and the run fails."""
     gold = _tbc_stand_in_pool("gold")
-    result, state = _run_tbc_write(tmp_path, [gold], [{} for _ in range(5)], "silver")
+    result, state, diagnostics = _run_tbc_write(
+        tmp_path, [gold], [{} for _ in range(5)], "silver", encoding="whitespace-bytes"
+    )
     assert result.returncode == 2, result.stdout + result.stderr
-    assert _tbc_writes(state) == [("patched", str(sent), False) for sent in range(1, 6)]
+    assert _tbc_writes(state) == [
+        ("patched", str(sent), False, ["merge"]) for sent in range(1, 6)
+    ]
     assert state["object"]["spec"]["storage"] == [gold]
     failed_task = result.stdout.rsplit("fatal:", 1)[0].rsplit("TASK [", 1)[1]
-    assert failed_task.startswith(_TBC_WRITE_FAIL_TASK + "]"), result.stdout
+    assert failed_task.startswith(
+        f"osac.templates.netapp_storage : {_TBC_WRITE_FAIL_TASK}]"
+    )
+    assert diagnostics == _terminal_summary(
+        _TBC_KEEP_POOLS_CASE, "update/patch", 5, 409, "Conflict"
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "status", "code", "reason"),
+    [
+        ("patch", _tbc_status(403, "Forbidden"), 403, "Forbidden"),
+        ("apply", _tbc_status(422, "Invalid"), 422, "Invalid"),
+        ("patch", None, "unavailable", "unavailable"),
+        ("apply", _tbc_status(409, _SYNTHETIC_DETAIL), 409, "unavailable"),
+        ("patch", _tbc_status("409"), "unavailable", "Conflict"),
+    ],
+    ids=["403", "422", "malformed", "unknown-reason", "noninteger-code"],
+)
+def test_netapp_tbc_write_fails_on_first_nonconflict(
+    tmp_path, operation, status, code, reason
+):
+    existing = operation == "patch"
+    error = (
+        _tbc_error(operation, status, "whitespace-bytes")
+        if status is not None
+        else {"msg": 'Failed to patch object: invalid {"reason":"Conflict"}'}
+    )
+    result, state, diagnostics = _run_tbc_write(
+        tmp_path, [] if existing else None, [], "silver", terminal_error=error
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    if existing:
+        assert _tbc_writes(state) == [("patched", "1", False, ["merge"])]
+    else:
+        assert _tbc_writes(state) == [("present", None, False, None)]
+    label = "update/patch" if existing else "create/apply"
+    assert diagnostics == _terminal_summary(
+        _TBC_KEEP_POOLS_CASE, label, 1, code, reason
+    )
+    assert _SYNTHETIC_DETAIL not in result.stdout + result.stderr + diagnostics
+
+
+@pytest.mark.parametrize(
+    "patch_error", [False, True], ids=["phase-failed", "patch-error"]
+)
+def test_netapp_failed_phase_case_accepts_only_the_role_phase_failure(
+    tmp_path, patch_error
+):
+    error = _tbc_error("patch", _tbc_status(403, "Forbidden")) if patch_error else None
+    result, state, diagnostics = _run_tbc_write(
+        tmp_path, [], [], "gold", terminal_error=error, check_failed_phase=True
+    )
+    assert result.returncode == (2 if patch_error else 0), result.stdout + result.stderr
+    assert _tbc_writes(state) == [("patched", "1", not patch_error, ["merge"])]
+    expected = _terminal_summary(
+        _TBC_FAILED_PHASE_CASE, "update/patch", 1, 403, "Forbidden"
+    )
+    assert diagnostics == (expected if patch_error else "")
+    assert _SYNTHETIC_DETAIL not in result.stdout + result.stderr + diagnostics
+
+
+def test_netapp_integration_runner_reports_sanitized_failure_outside_log_tail(tmp_path):
+    runner = tmp_path / "run_tests.sh"
+    runner.write_bytes((INTEGRATION_DIR / runner.name).read_bytes())
+    (tmp_path / "run_storage_target_routing_tests.sh").write_text("exit 0\n")
+    for command in ("kubectl", "curl"):
+        stub = tmp_path / command
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o700)
+
+    summary = _terminal_summary(
+        _TBC_KEEP_POOLS_CASE, "update/patch", 5, 409, "Conflict"
+    )
+    uv = tmp_path / "uv"
+    uv.write_text(
+        f"""#!/bin/sh
+case "$*" in
+  *targets/netapp_storage_provider/tasks/main.yml*)
+    [ "$ANSIBLE_STRATEGY" = netapp_tbc_diagnostics ] || exit 90
+    [ "$ANSIBLE_STRATEGY_PLUGINS" = "{tmp_path}/strategy_plugins" ] || exit 91
+    cat > "$OSAC_NETAPP_TBC_DIAGNOSTICS" <<'SUMMARY'
+{summary.rstrip()}
+SUMMARY
+    echo '{_SYNTHETIC_DETAIL}'
+    seq 61
+    exit 2
+    ;;
+  *)
+    [ -z "$OSAC_NETAPP_TBC_DIAGNOSTICS" ] || exit 92
+    echo 'ok=1'
+    ;;
+esac
+"""
+    )
+    uv.chmod(0o700)
+    result = subprocess.run(
+        ["bash", str(runner)],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.defpath}",
+            "STORAGE_TESTS_ENABLED": "true",
+            "TMPDIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout.count(summary) == 1
+    assert (
+        "--- end netapp_storage_provider failure log ---\n" + summary in result.stdout
+    )
+    assert "Failed: 1" in result.stdout
+    assert _SYNTHETIC_DETAIL not in result.stdout + result.stderr
 
 
 def test_netapp_dual_mode_validation_and_shared_tbc_contracts():

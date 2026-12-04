@@ -29,10 +29,6 @@ TASK_FILES = {
     "service/roles/manage_agents/tasks/unbind_agents_for_reclaim.yml": set(),
     "service/roles/manage_agents/tasks/wait_for_agents_to_be_removed.yml": set(),
     "service/roles/retrieve_kubeconfig/tasks/main.yaml": set(),
-    "steps/roles/cluster_infra/tasks/create.yaml": {
-        "Step - Create BareMetalPool",
-        "Wait for BareMetalInstances to be allocated",
-    },
     "templates/roles/bm_host_provisioning/tasks/create_metal3.yaml": {"Fetch userDataSecret"},
     "templates/roles/bm_host_provisioning/tasks/delete_metal3.yaml": set(),
 }

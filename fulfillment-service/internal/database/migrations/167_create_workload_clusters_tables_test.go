@@ -19,7 +19,7 @@ import (
 
 var _ = DescribeMigration("Create WorkloadCluster tables", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 166)).To(Succeed())
+		Expect(tool.Migrate(ctx, 167)).To(Succeed())
 	})
 
 	It("persists active registrations and materializes their ids", func(ctx context.Context) {

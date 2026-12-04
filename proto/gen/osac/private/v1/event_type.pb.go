@@ -159,7 +159,9 @@ type Event struct {
 	//	*Event_QuotaDefaultLimit
 	//	*Event_QuotaThreshold
 	//	*Event_QuotaLimitRequest
-	Payload       isEvent_Payload `protobuf_oneof:"payload"`
+	Payload isEvent_Payload `protobuf_oneof:"payload"`
+	// Authenticated principal that initiated the object change, when available.
+	Actor         *EventActor `protobuf:"bytes,45,opt,name=actor,proto3" json:"actor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -575,6 +577,13 @@ func (x *Event) GetQuotaLimitRequest() *QuotaLimitRequest {
 	return nil
 }
 
+func (x *Event) GetActor() *EventActor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
 func (x *Event) SetId(v string) {
 	x.Id = v
 }
@@ -901,6 +910,10 @@ func (x *Event) SetQuotaLimitRequest(v *QuotaLimitRequest) {
 		return
 	}
 	x.Payload = &Event_QuotaLimitRequest{v}
+}
+
+func (x *Event) SetActor(v *EventActor) {
+	x.Actor = v
 }
 
 func (x *Event) HasTimestamp() bool {
@@ -1236,6 +1249,13 @@ func (x *Event) HasQuotaLimitRequest() bool {
 	return ok
 }
 
+func (x *Event) HasActor() bool {
+	if x == nil {
+		return false
+	}
+	return x.Actor != nil
+}
+
 func (x *Event) ClearTimestamp() {
 	x.Timestamp = nil
 }
@@ -1482,6 +1502,10 @@ func (x *Event) ClearQuotaLimitRequest() {
 	}
 }
 
+func (x *Event) ClearActor() {
+	x.Actor = nil
+}
+
 const Event_Payload_not_set_case case_Event_Payload = 0
 const Event_BareMetalInstance_case case_Event_Payload = 3
 const Event_Cluster_case case_Event_Payload = 4
@@ -1670,6 +1694,8 @@ type Event_builder struct {
 	QuotaThreshold               *QuotaThreshold
 	QuotaLimitRequest            *QuotaLimitRequest
 	// -- end of Payload
+	// Authenticated principal that initiated the object change, when available.
+	Actor *EventActor
 }
 
 func (b0 Event_builder) Build() *Event {
@@ -1797,6 +1823,7 @@ func (b0 Event_builder) Build() *Event {
 	if b.QuotaLimitRequest != nil {
 		x.Payload = &Event_QuotaLimitRequest{b.QuotaLimitRequest}
 	}
+	x.Actor = b.Actor
 	return m0
 }
 
@@ -2048,6 +2075,189 @@ func (*Event_QuotaThreshold) isEvent_Payload() {}
 
 func (*Event_QuotaLimitRequest) isEvent_Payload() {}
 
+// Scoped reference to the principal that initiated an event.
+type EventActor struct {
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// Types that are valid to be assigned to Subject:
+	//
+	//	*EventActor_User
+	//	*EventActor_ServiceAccount
+	Subject       isEventActor_Subject `protobuf_oneof:"subject"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventActor) Reset() {
+	*x = EventActor{}
+	mi := &file_osac_private_v1_event_type_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventActor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventActor) ProtoMessage() {}
+
+func (x *EventActor) ProtoReflect() protoreflect.Message {
+	mi := &file_osac_private_v1_event_type_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *EventActor) GetSubject() isEventActor_Subject {
+	if x != nil {
+		return x.Subject
+	}
+	return nil
+}
+
+func (x *EventActor) GetUser() *UserReference {
+	if x != nil {
+		if x, ok := x.Subject.(*EventActor_User); ok {
+			return x.User
+		}
+	}
+	return nil
+}
+
+func (x *EventActor) GetServiceAccount() *ServiceAccountReference {
+	if x != nil {
+		if x, ok := x.Subject.(*EventActor_ServiceAccount); ok {
+			return x.ServiceAccount
+		}
+	}
+	return nil
+}
+
+func (x *EventActor) SetUser(v *UserReference) {
+	if v == nil {
+		x.Subject = nil
+		return
+	}
+	x.Subject = &EventActor_User{v}
+}
+
+func (x *EventActor) SetServiceAccount(v *ServiceAccountReference) {
+	if v == nil {
+		x.Subject = nil
+		return
+	}
+	x.Subject = &EventActor_ServiceAccount{v}
+}
+
+func (x *EventActor) HasSubject() bool {
+	if x == nil {
+		return false
+	}
+	return x.Subject != nil
+}
+
+func (x *EventActor) HasUser() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.Subject.(*EventActor_User)
+	return ok
+}
+
+func (x *EventActor) HasServiceAccount() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.Subject.(*EventActor_ServiceAccount)
+	return ok
+}
+
+func (x *EventActor) ClearSubject() {
+	x.Subject = nil
+}
+
+func (x *EventActor) ClearUser() {
+	if _, ok := x.Subject.(*EventActor_User); ok {
+		x.Subject = nil
+	}
+}
+
+func (x *EventActor) ClearServiceAccount() {
+	if _, ok := x.Subject.(*EventActor_ServiceAccount); ok {
+		x.Subject = nil
+	}
+}
+
+const EventActor_Subject_not_set_case case_EventActor_Subject = 0
+const EventActor_User_case case_EventActor_Subject = 1
+const EventActor_ServiceAccount_case case_EventActor_Subject = 2
+
+func (x *EventActor) WhichSubject() case_EventActor_Subject {
+	if x == nil {
+		return EventActor_Subject_not_set_case
+	}
+	switch x.Subject.(type) {
+	case *EventActor_User:
+		return EventActor_User_case
+	case *EventActor_ServiceAccount:
+		return EventActor_ServiceAccount_case
+	default:
+		return EventActor_Subject_not_set_case
+	}
+}
+
+type EventActor_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Fields of oneof Subject:
+	User           *UserReference
+	ServiceAccount *ServiceAccountReference
+	// -- end of Subject
+}
+
+func (b0 EventActor_builder) Build() *EventActor {
+	m0 := &EventActor{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.User != nil {
+		x.Subject = &EventActor_User{b.User}
+	}
+	if b.ServiceAccount != nil {
+		x.Subject = &EventActor_ServiceAccount{b.ServiceAccount}
+	}
+	return m0
+}
+
+type case_EventActor_Subject protoreflect.FieldNumber
+
+func (x case_EventActor_Subject) String() string {
+	md := file_osac_private_v1_event_type_proto_msgTypes[1].Descriptor()
+	if x == 0 {
+		return "not set"
+	}
+	return protoimpl.X.MessageFieldStringOf(md, protoreflect.FieldNumber(x))
+}
+
+type isEventActor_Subject interface {
+	isEventActor_Subject()
+}
+
+type EventActor_User struct {
+	User *UserReference `protobuf:"bytes,1,opt,name=user,proto3,oneof"`
+}
+
+type EventActor_ServiceAccount struct {
+	ServiceAccount *ServiceAccountReference `protobuf:"bytes,2,opt,name=service_account,json=serviceAccount,proto3,oneof"`
+}
+
+func (*EventActor_User) isEventActor_Subject() {}
+
+func (*EventActor_ServiceAccount) isEventActor_Subject() {}
+
 var File_osac_private_v1_event_type_proto protoreflect.FileDescriptor
 
 var file_osac_private_v1_event_type_proto_rawDesc = string([]byte{
@@ -2160,7 +2370,7 @@ var file_osac_private_v1_event_type_proto_rawDesc = string([]byte{
 	0x72, 0x6b, 0x5f, 0x74, 0x79, 0x70, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x1a, 0x21, 0x6f,
 	0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2f, 0x76, 0x31, 0x2f, 0x76,
 	0x6f, 0x6c, 0x75, 0x6d, 0x65, 0x5f, 0x74, 0x79, 0x70, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f,
-	0x22, 0xf0, 0x19, 0x0a, 0x05, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64,
+	0x22, 0xab, 0x1a, 0x0a, 0x05, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64,
 	0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x69, 0x64, 0x12, 0x2e, 0x0a, 0x04, 0x74, 0x79,
 	0x70, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x1a, 0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e,
 	0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74,
@@ -2363,131 +2573,151 @@ var file_osac_private_v1_event_type_proto_rawDesc = string([]byte{
 	0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31,
 	0x2e, 0x51, 0x75, 0x6f, 0x74, 0x61, 0x4c, 0x69, 0x6d, 0x69, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65,
 	0x73, 0x74, 0x42, 0x06, 0x8a, 0xb5, 0x18, 0x02, 0x08, 0x01, 0x48, 0x00, 0x52, 0x11, 0x71, 0x75,
-	0x6f, 0x74, 0x61, 0x4c, 0x69, 0x6d, 0x69, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x42,
-	0x09, 0x0a, 0x07, 0x70, 0x61, 0x79, 0x6c, 0x6f, 0x61, 0x64, 0x42, 0x16, 0x0a, 0x14, 0x5f, 0x65,
-	0x78, 0x74, 0x65, 0x72, 0x6e, 0x61, 0x6c, 0x5f, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x5f,
-	0x69, 0x64, 0x4a, 0x04, 0x08, 0x0a, 0x10, 0x0b, 0x52, 0x09, 0x68, 0x6f, 0x73, 0x74, 0x5f, 0x74,
-	0x79, 0x70, 0x65, 0x2a, 0xac, 0x01, 0x0a, 0x09, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70,
-	0x65, 0x12, 0x1a, 0x0a, 0x16, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f,
-	0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x1d, 0x0a,
-	0x19, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45,
-	0x43, 0x54, 0x5f, 0x43, 0x52, 0x45, 0x41, 0x54, 0x45, 0x44, 0x10, 0x01, 0x12, 0x1d, 0x0a, 0x19,
-	0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43,
-	0x54, 0x5f, 0x55, 0x50, 0x44, 0x41, 0x54, 0x45, 0x44, 0x10, 0x02, 0x12, 0x1d, 0x0a, 0x19, 0x45,
-	0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54,
-	0x5f, 0x44, 0x45, 0x4c, 0x45, 0x54, 0x45, 0x44, 0x10, 0x03, 0x12, 0x26, 0x0a, 0x1a, 0x45, 0x56,
-	0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54, 0x5f,
-	0x53, 0x49, 0x47, 0x4e, 0x41, 0x4c, 0x45, 0x44, 0x10, 0x04, 0x1a, 0x06, 0x8a, 0xb5, 0x18, 0x02,
-	0x08, 0x01, 0x42, 0xdb, 0x01, 0x8a, 0xb5, 0x18, 0x10, 0x12, 0x0e, 0x6f, 0x73, 0x61, 0x63, 0x2e,
-	0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2e, 0x76, 0x31, 0x0a, 0x13, 0x63, 0x6f, 0x6d, 0x2e, 0x6f,
-	0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x42, 0x0e,
-	0x45, 0x76, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70, 0x65, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01,
-	0x5a, 0x40, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x6f, 0x73, 0x61,
-	0x63, 0x2d, 0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70,
-	0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x67, 0x65, 0x6e, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72,
-	0x69, 0x76, 0x61, 0x74, 0x65, 0x2f, 0x76, 0x31, 0x3b, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65,
-	0x76, 0x31, 0xa2, 0x02, 0x03, 0x4f, 0x50, 0x58, 0xaa, 0x02, 0x0f, 0x4f, 0x73, 0x61, 0x63, 0x2e,
-	0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x56, 0x31, 0xca, 0x02, 0x10, 0x4f, 0x73, 0x61,
-	0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31, 0xe2, 0x02, 0x1c,
-	0x4f, 0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31,
-	0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74, 0x61, 0xea, 0x02, 0x11, 0x4f,
-	0x73, 0x61, 0x63, 0x3a, 0x3a, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x3a, 0x3a, 0x56, 0x31,
-	0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x6f, 0x74, 0x61, 0x4c, 0x69, 0x6d, 0x69, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12,
+	0x39, 0x0a, 0x05, 0x61, 0x63, 0x74, 0x6f, 0x72, 0x18, 0x2d, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1b,
+	0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31,
+	0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x41, 0x63, 0x74, 0x6f, 0x72, 0x42, 0x06, 0x8a, 0xb5, 0x18,
+	0x02, 0x08, 0x01, 0x52, 0x05, 0x61, 0x63, 0x74, 0x6f, 0x72, 0x42, 0x09, 0x0a, 0x07, 0x70, 0x61,
+	0x79, 0x6c, 0x6f, 0x61, 0x64, 0x42, 0x16, 0x0a, 0x14, 0x5f, 0x65, 0x78, 0x74, 0x65, 0x72, 0x6e,
+	0x61, 0x6c, 0x5f, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x5f, 0x69, 0x64, 0x4a, 0x04, 0x08,
+	0x0a, 0x10, 0x0b, 0x52, 0x09, 0x68, 0x6f, 0x73, 0x74, 0x5f, 0x74, 0x79, 0x70, 0x65, 0x22, 0xaa,
+	0x01, 0x0a, 0x0a, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x41, 0x63, 0x74, 0x6f, 0x72, 0x12, 0x34, 0x0a,
+	0x04, 0x75, 0x73, 0x65, 0x72, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1e, 0x2e, 0x6f, 0x73,
+	0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x2e, 0x55, 0x73,
+	0x65, 0x72, 0x52, 0x65, 0x66, 0x65, 0x72, 0x65, 0x6e, 0x63, 0x65, 0x48, 0x00, 0x52, 0x04, 0x75,
+	0x73, 0x65, 0x72, 0x12, 0x53, 0x0a, 0x0f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x5f, 0x61,
+	0x63, 0x63, 0x6f, 0x75, 0x6e, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x28, 0x2e, 0x6f,
+	0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x2e, 0x53,
+	0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x41, 0x63, 0x63, 0x6f, 0x75, 0x6e, 0x74, 0x52, 0x65, 0x66,
+	0x65, 0x72, 0x65, 0x6e, 0x63, 0x65, 0x48, 0x00, 0x52, 0x0e, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63,
+	0x65, 0x41, 0x63, 0x63, 0x6f, 0x75, 0x6e, 0x74, 0x3a, 0x06, 0x8a, 0xb5, 0x18, 0x02, 0x08, 0x01,
+	0x42, 0x09, 0x0a, 0x07, 0x73, 0x75, 0x62, 0x6a, 0x65, 0x63, 0x74, 0x2a, 0xac, 0x01, 0x0a, 0x09,
+	0x45, 0x76, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70, 0x65, 0x12, 0x1a, 0x0a, 0x16, 0x45, 0x56, 0x45,
+	0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46,
+	0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x1d, 0x0a, 0x19, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54,
+	0x59, 0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54, 0x5f, 0x43, 0x52, 0x45, 0x41, 0x54,
+	0x45, 0x44, 0x10, 0x01, 0x12, 0x1d, 0x0a, 0x19, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59,
+	0x50, 0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54, 0x5f, 0x55, 0x50, 0x44, 0x41, 0x54, 0x45,
+	0x44, 0x10, 0x02, 0x12, 0x1d, 0x0a, 0x19, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50,
+	0x45, 0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54, 0x5f, 0x44, 0x45, 0x4c, 0x45, 0x54, 0x45, 0x44,
+	0x10, 0x03, 0x12, 0x26, 0x0a, 0x1a, 0x45, 0x56, 0x45, 0x4e, 0x54, 0x5f, 0x54, 0x59, 0x50, 0x45,
+	0x5f, 0x4f, 0x42, 0x4a, 0x45, 0x43, 0x54, 0x5f, 0x53, 0x49, 0x47, 0x4e, 0x41, 0x4c, 0x45, 0x44,
+	0x10, 0x04, 0x1a, 0x06, 0x8a, 0xb5, 0x18, 0x02, 0x08, 0x01, 0x42, 0xdb, 0x01, 0x8a, 0xb5, 0x18,
+	0x10, 0x12, 0x0e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2e, 0x76,
+	0x31, 0x0a, 0x13, 0x63, 0x6f, 0x6d, 0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76,
+	0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x42, 0x0e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70,
+	0x65, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a, 0x40, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62,
+	0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2d, 0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63,
+	0x74, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x67, 0x65, 0x6e,
+	0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2f, 0x76, 0x31,
+	0x3b, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x76, 0x31, 0xa2, 0x02, 0x03, 0x4f, 0x50, 0x58,
+	0xaa, 0x02, 0x0f, 0x4f, 0x73, 0x61, 0x63, 0x2e, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e,
+	0x56, 0x31, 0xca, 0x02, 0x10, 0x4f, 0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74,
+	0x65, 0x5f, 0x5c, 0x56, 0x31, 0xe2, 0x02, 0x1c, 0x4f, 0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69,
+	0x76, 0x61, 0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61,
+	0x64, 0x61, 0x74, 0x61, 0xea, 0x02, 0x11, 0x4f, 0x73, 0x61, 0x63, 0x3a, 0x3a, 0x50, 0x72, 0x69,
+	0x76, 0x61, 0x74, 0x65, 0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 })
 
 var file_osac_private_v1_event_type_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_osac_private_v1_event_type_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_osac_private_v1_event_type_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_osac_private_v1_event_type_proto_goTypes = []any{
 	(EventType)(0),                       // 0: osac.private.v1.EventType
 	(*Event)(nil),                        // 1: osac.private.v1.Event
-	(*timestamppb.Timestamp)(nil),        // 2: google.protobuf.Timestamp
-	(*BareMetalInstance)(nil),            // 3: osac.private.v1.BareMetalInstance
-	(*Cluster)(nil),                      // 4: osac.private.v1.Cluster
-	(*ClusterTemplate)(nil),              // 5: osac.private.v1.ClusterTemplate
-	(*ClusterVersion)(nil),               // 6: osac.private.v1.ClusterVersion
-	(*ComputeInstance)(nil),              // 7: osac.private.v1.ComputeInstance
-	(*ComputeInstanceTemplate)(nil),      // 8: osac.private.v1.ComputeInstanceTemplate
-	(*DiskImage)(nil),                    // 9: osac.private.v1.DiskImage
-	(*InstanceType)(nil),                 // 10: osac.private.v1.InstanceType
-	(*Project)(nil),                      // 11: osac.private.v1.Project
-	(*Role)(nil),                         // 12: osac.private.v1.Role
-	(*RoleBinding)(nil),                  // 13: osac.private.v1.RoleBinding
-	(*Secret)(nil),                       // 14: osac.private.v1.Secret
-	(*Tenant)(nil),                       // 15: osac.private.v1.Tenant
-	(*Hub)(nil),                          // 16: osac.private.v1.Hub
-	(*NetworkClass)(nil),                 // 17: osac.private.v1.NetworkClass
-	(*Subnet)(nil),                       // 18: osac.private.v1.Subnet
-	(*VirtualNetwork)(nil),               // 19: osac.private.v1.VirtualNetwork
-	(*SecurityGroup)(nil),                // 20: osac.private.v1.SecurityGroup
-	(*User)(nil),                         // 21: osac.private.v1.User
-	(*ClusterCatalogItem)(nil),           // 22: osac.private.v1.ClusterCatalogItem
-	(*ComputeInstanceCatalogItem)(nil),   // 23: osac.private.v1.ComputeInstanceCatalogItem
-	(*BareMetalInstanceTemplate)(nil),    // 24: osac.private.v1.BareMetalInstanceTemplate
-	(*BareMetalInstanceCatalogItem)(nil), // 25: osac.private.v1.BareMetalInstanceCatalogItem
-	(*StorageBackend)(nil),               // 26: osac.private.v1.StorageBackend
-	(*IdentityProvider)(nil),             // 27: osac.private.v1.IdentityProvider
-	(*ProjectMembership)(nil),            // 28: osac.private.v1.ProjectMembership
-	(*ExternalIPPool)(nil),               // 29: osac.private.v1.ExternalIPPool
-	(*ExternalIP)(nil),                   // 30: osac.private.v1.ExternalIP
-	(*ExternalIPAttachment)(nil),         // 31: osac.private.v1.ExternalIPAttachment
-	(*NATGateway)(nil),                   // 32: osac.private.v1.NATGateway
-	(*StorageTier)(nil),                  // 33: osac.private.v1.StorageTier
-	(*Volume)(nil),                       // 34: osac.private.v1.Volume
-	(*AddOnOperator)(nil),                // 35: osac.private.v1.AddOnOperator
-	(*FabricDomain)(nil),                 // 36: osac.private.v1.FabricDomain
-	(*ServiceAccount)(nil),               // 37: osac.private.v1.ServiceAccount
-	(*QuotaLimit)(nil),                   // 38: osac.private.v1.QuotaLimit
-	(*QuotaDefaultLimit)(nil),            // 39: osac.private.v1.QuotaDefaultLimit
-	(*QuotaThreshold)(nil),               // 40: osac.private.v1.QuotaThreshold
-	(*QuotaLimitRequest)(nil),            // 41: osac.private.v1.QuotaLimitRequest
+	(*EventActor)(nil),                   // 2: osac.private.v1.EventActor
+	(*timestamppb.Timestamp)(nil),        // 3: google.protobuf.Timestamp
+	(*BareMetalInstance)(nil),            // 4: osac.private.v1.BareMetalInstance
+	(*Cluster)(nil),                      // 5: osac.private.v1.Cluster
+	(*ClusterTemplate)(nil),              // 6: osac.private.v1.ClusterTemplate
+	(*ClusterVersion)(nil),               // 7: osac.private.v1.ClusterVersion
+	(*ComputeInstance)(nil),              // 8: osac.private.v1.ComputeInstance
+	(*ComputeInstanceTemplate)(nil),      // 9: osac.private.v1.ComputeInstanceTemplate
+	(*DiskImage)(nil),                    // 10: osac.private.v1.DiskImage
+	(*InstanceType)(nil),                 // 11: osac.private.v1.InstanceType
+	(*Project)(nil),                      // 12: osac.private.v1.Project
+	(*Role)(nil),                         // 13: osac.private.v1.Role
+	(*RoleBinding)(nil),                  // 14: osac.private.v1.RoleBinding
+	(*Secret)(nil),                       // 15: osac.private.v1.Secret
+	(*Tenant)(nil),                       // 16: osac.private.v1.Tenant
+	(*Hub)(nil),                          // 17: osac.private.v1.Hub
+	(*NetworkClass)(nil),                 // 18: osac.private.v1.NetworkClass
+	(*Subnet)(nil),                       // 19: osac.private.v1.Subnet
+	(*VirtualNetwork)(nil),               // 20: osac.private.v1.VirtualNetwork
+	(*SecurityGroup)(nil),                // 21: osac.private.v1.SecurityGroup
+	(*User)(nil),                         // 22: osac.private.v1.User
+	(*ClusterCatalogItem)(nil),           // 23: osac.private.v1.ClusterCatalogItem
+	(*ComputeInstanceCatalogItem)(nil),   // 24: osac.private.v1.ComputeInstanceCatalogItem
+	(*BareMetalInstanceTemplate)(nil),    // 25: osac.private.v1.BareMetalInstanceTemplate
+	(*BareMetalInstanceCatalogItem)(nil), // 26: osac.private.v1.BareMetalInstanceCatalogItem
+	(*StorageBackend)(nil),               // 27: osac.private.v1.StorageBackend
+	(*IdentityProvider)(nil),             // 28: osac.private.v1.IdentityProvider
+	(*ProjectMembership)(nil),            // 29: osac.private.v1.ProjectMembership
+	(*ExternalIPPool)(nil),               // 30: osac.private.v1.ExternalIPPool
+	(*ExternalIP)(nil),                   // 31: osac.private.v1.ExternalIP
+	(*ExternalIPAttachment)(nil),         // 32: osac.private.v1.ExternalIPAttachment
+	(*NATGateway)(nil),                   // 33: osac.private.v1.NATGateway
+	(*StorageTier)(nil),                  // 34: osac.private.v1.StorageTier
+	(*Volume)(nil),                       // 35: osac.private.v1.Volume
+	(*AddOnOperator)(nil),                // 36: osac.private.v1.AddOnOperator
+	(*FabricDomain)(nil),                 // 37: osac.private.v1.FabricDomain
+	(*ServiceAccount)(nil),               // 38: osac.private.v1.ServiceAccount
+	(*QuotaLimit)(nil),                   // 39: osac.private.v1.QuotaLimit
+	(*QuotaDefaultLimit)(nil),            // 40: osac.private.v1.QuotaDefaultLimit
+	(*QuotaThreshold)(nil),               // 41: osac.private.v1.QuotaThreshold
+	(*QuotaLimitRequest)(nil),            // 42: osac.private.v1.QuotaLimitRequest
+	(*UserReference)(nil),                // 43: osac.private.v1.UserReference
+	(*ServiceAccountReference)(nil),      // 44: osac.private.v1.ServiceAccountReference
 }
 var file_osac_private_v1_event_type_proto_depIdxs = []int32{
 	0,  // 0: osac.private.v1.Event.type:type_name -> osac.private.v1.EventType
-	2,  // 1: osac.private.v1.Event.timestamp:type_name -> google.protobuf.Timestamp
-	3,  // 2: osac.private.v1.Event.bare_metal_instance:type_name -> osac.private.v1.BareMetalInstance
-	4,  // 3: osac.private.v1.Event.cluster:type_name -> osac.private.v1.Cluster
-	5,  // 4: osac.private.v1.Event.cluster_template:type_name -> osac.private.v1.ClusterTemplate
-	6,  // 5: osac.private.v1.Event.cluster_version:type_name -> osac.private.v1.ClusterVersion
-	7,  // 6: osac.private.v1.Event.compute_instance:type_name -> osac.private.v1.ComputeInstance
-	8,  // 7: osac.private.v1.Event.compute_instance_template:type_name -> osac.private.v1.ComputeInstanceTemplate
-	9,  // 8: osac.private.v1.Event.disk_image:type_name -> osac.private.v1.DiskImage
-	10, // 9: osac.private.v1.Event.instance_type:type_name -> osac.private.v1.InstanceType
-	11, // 10: osac.private.v1.Event.project:type_name -> osac.private.v1.Project
-	12, // 11: osac.private.v1.Event.role:type_name -> osac.private.v1.Role
-	13, // 12: osac.private.v1.Event.role_binding:type_name -> osac.private.v1.RoleBinding
-	14, // 13: osac.private.v1.Event.secret:type_name -> osac.private.v1.Secret
-	15, // 14: osac.private.v1.Event.tenant:type_name -> osac.private.v1.Tenant
-	16, // 15: osac.private.v1.Event.hub:type_name -> osac.private.v1.Hub
-	17, // 16: osac.private.v1.Event.network_class:type_name -> osac.private.v1.NetworkClass
-	18, // 17: osac.private.v1.Event.subnet:type_name -> osac.private.v1.Subnet
-	19, // 18: osac.private.v1.Event.virtual_network:type_name -> osac.private.v1.VirtualNetwork
-	20, // 19: osac.private.v1.Event.security_group:type_name -> osac.private.v1.SecurityGroup
-	21, // 20: osac.private.v1.Event.user:type_name -> osac.private.v1.User
-	22, // 21: osac.private.v1.Event.cluster_catalog_item:type_name -> osac.private.v1.ClusterCatalogItem
-	23, // 22: osac.private.v1.Event.compute_instance_catalog_item:type_name -> osac.private.v1.ComputeInstanceCatalogItem
-	24, // 23: osac.private.v1.Event.bare_metal_instance_template:type_name -> osac.private.v1.BareMetalInstanceTemplate
-	25, // 24: osac.private.v1.Event.bare_metal_instance_catalog_item:type_name -> osac.private.v1.BareMetalInstanceCatalogItem
-	26, // 25: osac.private.v1.Event.storage_backend:type_name -> osac.private.v1.StorageBackend
-	27, // 26: osac.private.v1.Event.identity_provider:type_name -> osac.private.v1.IdentityProvider
-	28, // 27: osac.private.v1.Event.project_membership:type_name -> osac.private.v1.ProjectMembership
-	29, // 28: osac.private.v1.Event.external_ip_pool:type_name -> osac.private.v1.ExternalIPPool
-	30, // 29: osac.private.v1.Event.external_ip:type_name -> osac.private.v1.ExternalIP
-	31, // 30: osac.private.v1.Event.external_ip_attachment:type_name -> osac.private.v1.ExternalIPAttachment
-	32, // 31: osac.private.v1.Event.nat_gateway:type_name -> osac.private.v1.NATGateway
-	33, // 32: osac.private.v1.Event.storage_tier:type_name -> osac.private.v1.StorageTier
-	34, // 33: osac.private.v1.Event.volume:type_name -> osac.private.v1.Volume
-	35, // 34: osac.private.v1.Event.add_on_operator:type_name -> osac.private.v1.AddOnOperator
-	36, // 35: osac.private.v1.Event.fabric_domain:type_name -> osac.private.v1.FabricDomain
-	37, // 36: osac.private.v1.Event.service_account:type_name -> osac.private.v1.ServiceAccount
-	38, // 37: osac.private.v1.Event.quota_limit:type_name -> osac.private.v1.QuotaLimit
-	39, // 38: osac.private.v1.Event.quota_default_limit:type_name -> osac.private.v1.QuotaDefaultLimit
-	40, // 39: osac.private.v1.Event.quota_threshold:type_name -> osac.private.v1.QuotaThreshold
-	41, // 40: osac.private.v1.Event.quota_limit_request:type_name -> osac.private.v1.QuotaLimitRequest
-	41, // [41:41] is the sub-list for method output_type
-	41, // [41:41] is the sub-list for method input_type
-	41, // [41:41] is the sub-list for extension type_name
-	41, // [41:41] is the sub-list for extension extendee
-	0,  // [0:41] is the sub-list for field type_name
+	3,  // 1: osac.private.v1.Event.timestamp:type_name -> google.protobuf.Timestamp
+	4,  // 2: osac.private.v1.Event.bare_metal_instance:type_name -> osac.private.v1.BareMetalInstance
+	5,  // 3: osac.private.v1.Event.cluster:type_name -> osac.private.v1.Cluster
+	6,  // 4: osac.private.v1.Event.cluster_template:type_name -> osac.private.v1.ClusterTemplate
+	7,  // 5: osac.private.v1.Event.cluster_version:type_name -> osac.private.v1.ClusterVersion
+	8,  // 6: osac.private.v1.Event.compute_instance:type_name -> osac.private.v1.ComputeInstance
+	9,  // 7: osac.private.v1.Event.compute_instance_template:type_name -> osac.private.v1.ComputeInstanceTemplate
+	10, // 8: osac.private.v1.Event.disk_image:type_name -> osac.private.v1.DiskImage
+	11, // 9: osac.private.v1.Event.instance_type:type_name -> osac.private.v1.InstanceType
+	12, // 10: osac.private.v1.Event.project:type_name -> osac.private.v1.Project
+	13, // 11: osac.private.v1.Event.role:type_name -> osac.private.v1.Role
+	14, // 12: osac.private.v1.Event.role_binding:type_name -> osac.private.v1.RoleBinding
+	15, // 13: osac.private.v1.Event.secret:type_name -> osac.private.v1.Secret
+	16, // 14: osac.private.v1.Event.tenant:type_name -> osac.private.v1.Tenant
+	17, // 15: osac.private.v1.Event.hub:type_name -> osac.private.v1.Hub
+	18, // 16: osac.private.v1.Event.network_class:type_name -> osac.private.v1.NetworkClass
+	19, // 17: osac.private.v1.Event.subnet:type_name -> osac.private.v1.Subnet
+	20, // 18: osac.private.v1.Event.virtual_network:type_name -> osac.private.v1.VirtualNetwork
+	21, // 19: osac.private.v1.Event.security_group:type_name -> osac.private.v1.SecurityGroup
+	22, // 20: osac.private.v1.Event.user:type_name -> osac.private.v1.User
+	23, // 21: osac.private.v1.Event.cluster_catalog_item:type_name -> osac.private.v1.ClusterCatalogItem
+	24, // 22: osac.private.v1.Event.compute_instance_catalog_item:type_name -> osac.private.v1.ComputeInstanceCatalogItem
+	25, // 23: osac.private.v1.Event.bare_metal_instance_template:type_name -> osac.private.v1.BareMetalInstanceTemplate
+	26, // 24: osac.private.v1.Event.bare_metal_instance_catalog_item:type_name -> osac.private.v1.BareMetalInstanceCatalogItem
+	27, // 25: osac.private.v1.Event.storage_backend:type_name -> osac.private.v1.StorageBackend
+	28, // 26: osac.private.v1.Event.identity_provider:type_name -> osac.private.v1.IdentityProvider
+	29, // 27: osac.private.v1.Event.project_membership:type_name -> osac.private.v1.ProjectMembership
+	30, // 28: osac.private.v1.Event.external_ip_pool:type_name -> osac.private.v1.ExternalIPPool
+	31, // 29: osac.private.v1.Event.external_ip:type_name -> osac.private.v1.ExternalIP
+	32, // 30: osac.private.v1.Event.external_ip_attachment:type_name -> osac.private.v1.ExternalIPAttachment
+	33, // 31: osac.private.v1.Event.nat_gateway:type_name -> osac.private.v1.NATGateway
+	34, // 32: osac.private.v1.Event.storage_tier:type_name -> osac.private.v1.StorageTier
+	35, // 33: osac.private.v1.Event.volume:type_name -> osac.private.v1.Volume
+	36, // 34: osac.private.v1.Event.add_on_operator:type_name -> osac.private.v1.AddOnOperator
+	37, // 35: osac.private.v1.Event.fabric_domain:type_name -> osac.private.v1.FabricDomain
+	38, // 36: osac.private.v1.Event.service_account:type_name -> osac.private.v1.ServiceAccount
+	39, // 37: osac.private.v1.Event.quota_limit:type_name -> osac.private.v1.QuotaLimit
+	40, // 38: osac.private.v1.Event.quota_default_limit:type_name -> osac.private.v1.QuotaDefaultLimit
+	41, // 39: osac.private.v1.Event.quota_threshold:type_name -> osac.private.v1.QuotaThreshold
+	42, // 40: osac.private.v1.Event.quota_limit_request:type_name -> osac.private.v1.QuotaLimitRequest
+	2,  // 41: osac.private.v1.Event.actor:type_name -> osac.private.v1.EventActor
+	43, // 42: osac.private.v1.EventActor.user:type_name -> osac.private.v1.UserReference
+	44, // 43: osac.private.v1.EventActor.service_account:type_name -> osac.private.v1.ServiceAccountReference
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_osac_private_v1_event_type_proto_init() }
@@ -2574,13 +2804,17 @@ func file_osac_private_v1_event_type_proto_init() {
 		(*Event_QuotaThreshold)(nil),
 		(*Event_QuotaLimitRequest)(nil),
 	}
+	file_osac_private_v1_event_type_proto_msgTypes[1].OneofWrappers = []any{
+		(*EventActor_User)(nil),
+		(*EventActor_ServiceAccount)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osac_private_v1_event_type_proto_rawDesc), len(file_osac_private_v1_event_type_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   1,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

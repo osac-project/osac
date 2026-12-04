@@ -69,6 +69,37 @@ func (mr *MockSecretStoreMockRecorder) Fetch(ctx, tenant, project, name any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fetch", reflect.TypeOf((*MockSecretStore)(nil).Fetch), ctx, tenant, project, name)
 }
 
+// FetchVersion mocks base method.
+func (m *MockSecretStore) FetchVersion(ctx context.Context, tenant, project, name string) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchVersion", ctx, tenant, project, name)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchVersion indicates an expected call of FetchVersion.
+func (mr *MockSecretStoreMockRecorder) FetchVersion(ctx, tenant, project, name any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchVersion", reflect.TypeOf((*MockSecretStore)(nil).FetchVersion), ctx, tenant, project, name)
+}
+
+// FetchWithVersion mocks base method.
+func (m *MockSecretStore) FetchWithVersion(ctx context.Context, tenant, project, name string) (map[string][]byte, int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchWithVersion", ctx, tenant, project, name)
+	ret0, _ := ret[0].(map[string][]byte)
+	ret1, _ := ret[1].(int)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// FetchWithVersion indicates an expected call of FetchWithVersion.
+func (mr *MockSecretStoreMockRecorder) FetchWithVersion(ctx, tenant, project, name any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchWithVersion", reflect.TypeOf((*MockSecretStore)(nil).FetchWithVersion), ctx, tenant, project, name)
+}
+
 // Store mocks base method.
 func (m *MockSecretStore) Store(ctx context.Context, tenant, project, name string, data map[string][]byte) error {
 	m.ctrl.T.Helper()
@@ -81,4 +112,18 @@ func (m *MockSecretStore) Store(ctx context.Context, tenant, project, name strin
 func (mr *MockSecretStoreMockRecorder) Store(ctx, tenant, project, name, data any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Store", reflect.TypeOf((*MockSecretStore)(nil).Store), ctx, tenant, project, name, data)
+}
+
+// StoreCAS mocks base method.
+func (m *MockSecretStore) StoreCAS(ctx context.Context, tenant, project, name string, data map[string][]byte, version int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StoreCAS", ctx, tenant, project, name, data, version)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// StoreCAS indicates an expected call of StoreCAS.
+func (mr *MockSecretStoreMockRecorder) StoreCAS(ctx, tenant, project, name, data, version any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StoreCAS", reflect.TypeOf((*MockSecretStore)(nil).StoreCAS), ctx, tenant, project, name, data, version)
 }

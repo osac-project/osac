@@ -8,9 +8,23 @@ import {
   buildClusterCatalogItemUpdatePayload,
   buildClusterCatalogItemUpdateRequest,
 } from './payload';
-import { emptyClusterCatalogItemValues } from './values';
+import { emptyClusterCatalogItemValues, getClusterCatalogItemInitialValues } from './values';
 
 describe('buildClusterCatalogItemCreatePayload', () => {
+  it('saves the whole operator list as locked or editable defaults with its stored scope', () => {
+    const values = emptyClusterCatalogItemValues();
+    const operator = { id: 'operator-1', name: 'gpu', tenant: 'shared', project: 'platform' };
+    values.addOnOperators = { value: [operator], locked: true };
+
+    expect(buildClusterCatalogItemCreatePayload(values).fields?.addOnOperators).toEqual({
+      behavior: { case: 'locked', value: { items: [operator] } },
+    });
+
+    values.addOnOperators.locked = false;
+    expect(buildClusterCatalogItemCreatePayload(values).fields?.addOnOperators).toEqual({
+      behavior: { case: 'editable', value: { defaultValue: { items: [operator] } } },
+    });
+  });
   it('omits editable fields with empty values and creates an unpublished item', () => {
     const values = emptyClusterCatalogItemValues();
     values.metadata.name = 'my-cluster-item';
@@ -135,6 +149,34 @@ describe('buildClusterCatalogItemCreatePayload', () => {
 });
 
 describe('buildClusterCatalogItemUpdatePayload', () => {
+  it('updates operator policy without touching unrelated catalog scope or policies', () => {
+    const item = create(ClusterCatalogItemSchema, {
+      id: 'item-1',
+      metadata: { tenant: 'tenant-a', project: 'project-a' },
+      fields: {
+        version: {
+          behavior: { case: 'locked', value: { id: 'version-1', name: '4-17-0' } },
+        },
+        addOnOperators: {
+          behavior: { case: 'editable', value: { defaultValue: { items: [] } } },
+        },
+      },
+    });
+    const values = getClusterCatalogItemInitialValues(item);
+    values.addOnOperators = {
+      value: [{ id: 'operator-1', name: 'gpu', tenant: 'shared', project: 'platform' }],
+      locked: true,
+    };
+
+    const request = buildClusterCatalogItemUpdateRequest(item, values);
+    expect(request.object.metadata).toBeUndefined();
+    expect(request.object.fields?.version).toMatchObject({
+      behavior: { case: 'locked', value: { id: 'version-1', name: '4-17-0' } },
+    });
+    expect(request.object.fields?.addOnOperators).toEqual({
+      behavior: { case: 'locked', value: { items: values.addOnOperators.value } },
+    });
+  });
   it('omits immutable general fields and template from updates', () => {
     const values = emptyClusterCatalogItemValues();
     values.metadata.name = 'unchanged-name';

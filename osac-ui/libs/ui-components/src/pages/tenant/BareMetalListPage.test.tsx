@@ -157,7 +157,7 @@ describe('BareMetalListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Disk image filter by All disk images' }));
     await user.click(screen.getByRole('option', { name: 'RHEL 9.4' }));
 
-    const expected = buildBareMetalListFilter({ diskImage: 'RHEL 9.4' });
+    const expected = buildBareMetalListFilter(undefined, { diskImage: 'RHEL 9.4' });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -178,7 +178,7 @@ describe('BareMetalListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Filter bare metal by instance type' }));
     await user.click(screen.getByRole('option', { name: 'gpu-large' }));
 
-    const expected = buildBareMetalListFilter({ instanceType: 'gpu-large' });
+    const expected = buildBareMetalListFilter(undefined, { instanceType: 'gpu-large' });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -199,7 +199,7 @@ describe('BareMetalListPage', () => {
     await user.click(screen.getByRole('button', { name: 'Filter bare metal by power state' }));
     await user.click(screen.getByRole('option', { name: 'Stopped' }));
 
-    const expected = buildBareMetalListFilter({ powerState: 'stopped' });
+    const expected = buildBareMetalListFilter(undefined, { powerState: 'stopped' });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);
@@ -222,7 +222,7 @@ describe('BareMetalListPage', () => {
     });
     await user.type(searchInput, 'worker-02');
 
-    const expected = buildBareMetalListFilter({ search: 'worker-02' });
+    const expected = buildBareMetalListFilter(undefined, { search: 'worker-02' });
 
     await waitFor(() => {
       expect(getInstanceListFilter()).toBe(expected);

@@ -1,5 +1,11 @@
-import type { ClusterCatalogItem, ClusterNodeSetMap, ClusterVersionReference } from '@osac/types';
+import type {
+  AddOnOperatorReference,
+  ClusterCatalogItem,
+  ClusterNodeSetMap,
+  ClusterVersionReference,
+} from '@osac/types';
 
+import type { OperatorReferenceValue } from '../../AddOnOperator/operatorSelection';
 import {
   type CatalogGeneralValues,
   catalogGeneralValues,
@@ -17,6 +23,7 @@ import {
   provisioningFieldValue,
 } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 export interface ClusterCatalogItemValues extends CatalogGeneralValues {
+  addOnOperators: ProvisioningFieldValue<OperatorReferenceValue[]>;
   version: ProvisioningFieldValue<ResourceSelectValue>;
   nodeSets: ProvisioningFieldValue<ClusterNodeSetRow[]>;
   podCidr: ProvisioningFieldValue<string>;
@@ -25,6 +32,7 @@ export interface ClusterCatalogItemValues extends CatalogGeneralValues {
 
 export const emptyClusterCatalogItemValues = (): ClusterCatalogItemValues => ({
   ...catalogGeneralValues(),
+  addOnOperators: provisioningFieldValue([]),
   version: provisioningFieldValue(emptyResourceSelectValue()),
   nodeSets: provisioningFieldValue([]),
   podCidr: provisioningFieldValue(''),
@@ -62,9 +70,21 @@ export const getClusterCatalogItemInitialValues = (
     fields?.network?.serviceCidr,
     undefined,
   );
+  const addOnOperators = getFieldFromCatalogItemPolicy<
+    { items: AddOnOperatorReference[] } | undefined
+  >(fields?.addOnOperators, undefined);
 
   return {
     ...catalogGeneralValuesFromItem(item),
+    addOnOperators: provisioningFieldValue(
+      (addOnOperators.value?.items ?? []).map(({ id, name, project, tenant }) => ({
+        id,
+        name,
+        project,
+        tenant,
+      })),
+      addOnOperators.locked,
+    ),
     version: provisioningFieldValue(
       resourceSelectValueFromReference(version.value),
       version.locked,

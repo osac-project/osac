@@ -28,6 +28,7 @@ type BaseConfig struct {
 	CaCertFile               string
 	KeycloakIssuerURL        string
 	KeycloakClientID         string
+	KeycloakClientIDFile     string
 	KeycloakClientSecretFile string
 	KeycloakAudience         string
 }
@@ -80,6 +81,7 @@ func AddBaseFlags(flags *pflag.FlagSet) {
 		"",
 		keycloakClientIDFlagHelp,
 	)
+	_ = flags.String(keycloakClientIDFileFlagName, "", "File containing the Keycloak client identifier. Use instead of --vault-keycloak-client-id.")
 	_ = flags.String(
 		keycloakClientSecretFileFlagName,
 		"",
@@ -134,6 +136,10 @@ func BaseConfigFromFlags(flags *pflag.FlagSet) (BaseConfig, error) {
 	if err != nil {
 		return BaseConfig{}, err
 	}
+	clientIDFile, err := getString(flags, keycloakClientIDFileFlagName)
+	if err != nil {
+		return BaseConfig{}, err
+	}
 	clientSecretFile, err := getString(flags, keycloakClientSecretFileFlagName)
 	if err != nil {
 		return BaseConfig{}, err
@@ -149,6 +155,7 @@ func BaseConfigFromFlags(flags *pflag.FlagSet) (BaseConfig, error) {
 		CaCertFile:               caCertFile,
 		KeycloakIssuerURL:        issuerURL,
 		KeycloakClientID:         clientID,
+		KeycloakClientIDFile:     clientIDFile,
 		KeycloakClientSecretFile: clientSecretFile,
 		KeycloakAudience:         audience,
 	}, nil
@@ -185,11 +192,9 @@ func ValidateBaseKeycloakConfig(cfg BaseConfig) error {
 			keycloakIssuerURLFlagName, endpointFlagName,
 		)
 	}
-	if cfg.KeycloakClientID == "" {
-		return fmt.Errorf(
-			"flag '--%s' is required when '--%s' is set",
-			keycloakClientIDFlagName, endpointFlagName,
-		)
+	if (cfg.KeycloakClientID == "") == (cfg.KeycloakClientIDFile == "") {
+		return fmt.Errorf("set exactly one of '--%s' and '--%s' when '--%s' is set",
+			keycloakClientIDFlagName, keycloakClientIDFileFlagName, endpointFlagName)
 	}
 	if cfg.KeycloakClientSecretFile == "" {
 		return fmt.Errorf(
@@ -235,6 +240,7 @@ const (
 	keycloakIssuerURLFlagName        = "vault-keycloak-issuer-url"
 	keycloakAudienceFlagName         = "vault-keycloak-audience"
 	keycloakClientIDFlagName         = "vault-keycloak-client-id"
+	keycloakClientIDFileFlagName     = "vault-keycloak-client-id-file"
 	keycloakClientSecretFileFlagName = "vault-keycloak-client-secret-file"
 	caCertFileFlagName               = "vault-ca-cert-file"
 )

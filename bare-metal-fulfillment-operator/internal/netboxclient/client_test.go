@@ -615,8 +615,10 @@ var _ = Describe("NetBox client", func() {
 			var calls atomic.Int32
 			server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				calls.Add(1)
+				body := fmt.Sprintf("private response body; token=%s", testToken)
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 				w.WriteHeader(statusCode)
-				_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+				_, _ = io.WriteString(w, body)
 			}))
 
 			_, err := client.GetDevice(context.Background(), "42")

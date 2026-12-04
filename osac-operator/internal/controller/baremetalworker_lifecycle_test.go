@@ -132,9 +132,8 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   2,
-					FabricInterface: "data-0",
-					BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard"},
+					NumberOfNodes: 2,
+					BareMetal:     &osacv1alpha1.BareMetalNodeSpec{InstanceType: "bm-standard", FabricInterface: "data-0"},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{
 					SubnetRef:         "my-subnet",
@@ -324,10 +323,10 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 				TemplateID: "test",
 				PullSecret: "{\"auths\":{}}",
 				NodeRequests: []osacv1alpha1.NodeRequest{{NodeSet: "bm-standard",
-					NumberOfNodes:   2,
-					FabricInterface: "data-0",
+					NumberOfNodes: 2,
 					BareMetal: &osacv1alpha1.BareMetalNodeSpec{
-						InstanceType: "bm-standard",
+						InstanceType:    "bm-standard",
+						FabricInterface: "data-0",
 					},
 				}},
 				NetworkAttachment: &osacv1alpha1.ClusterNetworkAttachment{

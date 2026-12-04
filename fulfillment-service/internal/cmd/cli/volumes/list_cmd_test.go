@@ -103,13 +103,6 @@ var _ = Describe("volumes list", func() {
 			Expect(cmd.Use).To(Equal("list"))
 		})
 
-		It("should register --project flag", func() {
-			cmd := listCmd()
-			flag := cmd.Flags().Lookup("project")
-			Expect(flag).NotTo(BeNil())
-			Expect(flag.Usage).To(ContainSubstring("PROJECT"))
-		})
-
 		It("should have proper short help", func() {
 			cmd := listCmd()
 			Expect(cmd.Short).To(Equal("List volumes"))

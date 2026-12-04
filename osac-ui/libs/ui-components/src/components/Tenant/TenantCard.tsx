@@ -1,11 +1,13 @@
 import {
   CardBody,
+  CardFooter,
   Content,
   ContentVariants,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  Divider,
 } from '@patternfly/react-core';
 
 import type { Tenant } from '@osac/types/private';
@@ -13,19 +15,24 @@ import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 
 import { tenantDetailsPath } from './routes';
 import TenantActionsMenu from './TenantActionsMenu';
-import TenantExternalBillingId from './TenantExternalBillingId';
+import { showsTenantBillingSetupLink, tenantBillingFieldLabel } from './tenantBilling';
+import TenantBillingField from './TenantBillingField';
+import TenantBillingSetupLink from './TenantBillingSetupLink';
 import TenantStatusLabel from './TenantStatusLabel';
+import type { TenantBilling } from './useTenantBilling';
 import { useTranslation } from '../../hooks/useTranslation';
 import { Timestamp } from '../Primitives/Timestamp';
 import ResourceNameField from '../Resource/ResourceNameField';
 
 interface TenantCardProps {
   tenant: Tenant;
+  billing: TenantBilling;
 }
 
-const TenantCard = ({ tenant }: TenantCardProps) => {
+const TenantCard = ({ tenant, billing }: TenantCardProps) => {
   const { t } = useTranslation();
   const tenantName = tenant.metadata?.name ?? tenant.id;
+  const showsSetupLink = showsTenantBillingSetupLink(tenant.id, billing);
 
   return (
     <ListPageCard
@@ -37,7 +44,9 @@ const TenantCard = ({ tenant }: TenantCardProps) => {
         />
       }
       icon={<Content component={ContentVariants.h1}>{tenantName[0].toUpperCase()}</Content>}
-      statusLabel={<TenantStatusLabel state={tenant.status?.state} />}
+      statusLabel={
+        <TenantStatusLabel tenantId={tenant.id} state={tenant.status?.state} billing={billing} />
+      }
       actionMenu={<TenantActionsMenu tenant={tenant} />}
     >
       <CardBody>
@@ -49,9 +58,11 @@ const TenantCard = ({ tenant }: TenantCardProps) => {
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>
-            <DescriptionListTerm>{t('External billing ID')}</DescriptionListTerm>
+            <DescriptionListTerm>
+              {tenantBillingFieldLabel(billing.configured, t)}
+            </DescriptionListTerm>
             <DescriptionListDescription>
-              <TenantExternalBillingId tenant={tenant} />
+              <TenantBillingField tenant={tenant} billing={billing} />
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>
@@ -62,6 +73,14 @@ const TenantCard = ({ tenant }: TenantCardProps) => {
           </DescriptionListGroup>
         </DescriptionList>
       </CardBody>
+      {showsSetupLink ? (
+        <>
+          <Divider />
+          <CardFooter>
+            <TenantBillingSetupLink tenant={tenant} />
+          </CardFooter>
+        </>
+      ) : null}
     </ListPageCard>
   );
 };

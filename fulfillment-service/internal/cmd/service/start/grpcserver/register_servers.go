@@ -1206,7 +1206,6 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 			SetAttributionLogic(deps.PublicAttributionLogic).
 			SetTenancyLogic(deps.TenancyLogic).
 			SetMetricsRegisterer(deps.MetricsRegisterer).
-			SetHubsServer(privateHubsServer).
 			SetWorkloadClustersServer(privateWorkloadClustersServer).
 			SetDelegate(privateModelsServer).
 			Build()

@@ -72,13 +72,11 @@ var _ = ginkgo.Describe("Private models server", func() {
 	})
 
 	ginkgo.It("creates and lists Models through the public API backed by PostgreSQL", func() {
-		hubs := &emptyModelsHubsServer{}
 		workloadClusters := &emptyModelsWorkloadClustersServer{}
 		publicServer, err := NewModelsServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
 			SetTenancyLogic(tenancy).
-			SetHubsServer(hubs).
 			SetWorkloadClustersServer(workloadClusters).
 			Build()
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
@@ -111,10 +109,6 @@ var _ = ginkgo.Describe("Private models server", func() {
 		gomega.Expect(filtered.GetItems()).To(gomega.HaveLen(1))
 	})
 })
-
-type emptyModelsHubsServer struct {
-	privatev1.UnimplementedHubsServer
-}
 
 type emptyModelsWorkloadClustersServer struct {
 	privatev1.UnimplementedWorkloadClustersServer

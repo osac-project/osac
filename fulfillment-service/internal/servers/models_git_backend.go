@@ -70,7 +70,7 @@ func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBa
 	}
 }
 
-func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, request, response any) error {
+func (b *gitModelsBackend) call(ctx context.Context, maasHubID, method string, request, response any) error {
 	switch method {
 	case "ai_grid.v1.Models/List":
 		var req backendModelsListRequest
@@ -83,7 +83,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 		if req.Limit != nil && *req.Limit < 0 {
 			return status.Error(codes.InvalidArgument, "limit must be non-negative")
 		}
-		items, err := b.list(ctx, hubID)
+		items, err := b.list(ctx, maasHubID)
 		if err != nil {
 			return err
 		}
@@ -110,7 +110,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 		if err := decodeModelsValue(request, &req); err != nil {
 			return err
 		}
-		model, err := b.get(ctx, hubID, req.ID)
+		model, err := b.get(ctx, maasHubID, req.ID)
 		if err != nil {
 			return err
 		}
@@ -120,7 +120,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 		if err := decodeModelsValue(request, &req); err != nil {
 			return err
 		}
-		model, err := b.create(ctx, hubID, req.Object)
+		model, err := b.create(ctx, maasHubID, req.Object)
 		if err != nil {
 			return err
 		}
@@ -134,7 +134,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 		if err != nil {
 			return err
 		}
-		model = b.withCatalogStatus(ctx, hubID, model)
+		model = b.withCatalogStatus(ctx, maasHubID, model)
 		return encodeModelsValue(backendModelResponse{Object: model}, response)
 	case "ai_grid.v1.Models/Delete":
 		var req backendModelsDeleteRequest
@@ -147,7 +147,7 @@ func (b *gitModelsBackend) call(ctx context.Context, hubID, method string, reque
 	}
 }
 
-func (b *gitModelsBackend) list(ctx context.Context, hubID string) ([]backendModel, error) {
+func (b *gitModelsBackend) list(ctx context.Context, maasHubID string) ([]backendModel, error) {
 	head, err := b.writer.Head(ctx)
 	if err != nil {
 		return nil, modelsGitError("list", "", err)
@@ -164,7 +164,7 @@ func (b *gitModelsBackend) list(ctx context.Context, hubID string) ([]backendMod
 		}
 		items = append(items, model)
 	}
-	b.applyCatalogStatus(ctx, hubID, items)
+	b.applyCatalogStatus(ctx, maasHubID, items)
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items, nil
 }
@@ -217,16 +217,16 @@ func sortedModelIDs(ids map[string]struct{}) []string {
 	return result
 }
 
-func (b *gitModelsBackend) catalogReaderForHub(ctx context.Context, hubID string) (*CatalogStatusReader, error) {
-	return catalogStatusReaderForHub(ctx, b.workloadClusters, hubID)
+func (b *gitModelsBackend) catalogReaderForMaaSHub(ctx context.Context, maasHubID string) (*CatalogStatusReader, error) {
+	return catalogStatusReaderForMaaSHub(ctx, b.workloadClusters, maasHubID)
 }
 
-func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string, models []backendModel) {
+func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, maasHubID string, models []backendModel) {
 	if len(models) == 0 {
 		return
 	}
-	if hubID == "" {
-		setCatalogStatus(models, "HubUnavailable", "An AI Grid hub could not be resolved; deployment status is unavailable.")
+	if maasHubID == "" {
+		setCatalogStatus(models, "HubUnavailable", "A MaaS Hub WorkloadCluster could not be resolved; deployment status is unavailable.")
 		return
 	}
 	if b.workloadClusters == nil {
@@ -235,33 +235,33 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string,
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, modelCatalogStatusTimeout)
 	defer cancel()
-	reader, err := b.catalogReaderForHub(statusCtx, hubID)
+	reader, err := b.catalogReaderForMaaSHub(statusCtx, maasHubID)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot read AI Grid model rollout status", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot read AI Grid model rollout status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
 	inference, err := reader.Read(statusCtx, ModelsSet, kindLLMInferenceService)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot read AI Grid inference rollout status", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot read AI Grid inference rollout status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
 	refs, err := reader.Read(statusCtx, IngressSet, kindMaaSModelRef)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot read AI Grid model publication status", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot read AI Grid model publication status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
 	externals, err := reader.Read(statusCtx, IngressSet, kindExternalModel)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot read AI Grid model gateway status", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot read AI Grid model gateway status", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
-	ingressClusters, err := listEligibleIngressClusters(statusCtx, b.workloadClusters, hubID)
+	ingressClusters, err := listEligibleIngressClusters(statusCtx, b.workloadClusters, maasHubID)
 	if err != nil {
-		b.logger.WarnContext(ctx, "cannot list registered AI Grid ingress WorkloadClusters", "hub", hubID, "error", err)
+		b.logger.WarnContext(ctx, "cannot list registered AI Grid ingress WorkloadClusters", "maas_hub_workload_cluster", maasHubID, "error", err)
 		setCatalogStatusUnavailable(models, err)
 		return
 	}
@@ -270,9 +270,9 @@ func (b *gitModelsBackend) applyCatalogStatus(ctx context.Context, hubID string,
 	}
 }
 
-func (b *gitModelsBackend) withCatalogStatus(ctx context.Context, hubID string, model backendModel) backendModel {
+func (b *gitModelsBackend) withCatalogStatus(ctx context.Context, maasHubID string, model backendModel) backendModel {
 	models := []backendModel{model}
-	b.applyCatalogStatus(ctx, hubID, models)
+	b.applyCatalogStatus(ctx, maasHubID, models)
 	return models[0]
 }
 
@@ -368,7 +368,7 @@ func applyBackendModelStatus(model *backendModel, inference, refs, externals Obj
 	model.Status = statusValue
 }
 
-func (b *gitModelsBackend) get(ctx context.Context, hubID, id string) (backendModel, error) {
+func (b *gitModelsBackend) get(ctx context.Context, maasHubID, id string) (backendModel, error) {
 	if !validModelID(id) {
 		return backendModel{}, status.Errorf(codes.InvalidArgument, "invalid model id %q", id)
 	}
@@ -380,10 +380,10 @@ func (b *gitModelsBackend) get(ctx context.Context, hubID, id string) (backendMo
 	if err != nil {
 		return backendModel{}, err
 	}
-	return b.withCatalogStatus(ctx, hubID, model), nil
+	return b.withCatalogStatus(ctx, maasHubID, model), nil
 }
 
-func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backendModel) (backendModel, error) {
+func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model backendModel) (backendModel, error) {
 	id := model.ID
 	if !validModelID(id) {
 		return backendModel{}, status.Errorf(codes.InvalidArgument, "invalid model id %q", id)
@@ -400,7 +400,7 @@ func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backe
 		} else if !errors.Is(err, gitops.ErrNotFound) {
 			return modelsGitError("create", id, err)
 		}
-		if err := b.checkModelObjectsAvailable(ctx, hubID, id); err != nil {
+		if err := b.checkModelObjectsAvailable(ctx, maasHubID, id); err != nil {
 			return err
 		}
 		model.Metadata.Name = id
@@ -413,16 +413,16 @@ func (b *gitModelsBackend) create(ctx context.Context, hubID string, model backe
 		return nil
 	})
 	if err == nil {
-		created = b.withCatalogStatus(ctx, hubID, created)
+		created = b.withCatalogStatus(ctx, maasHubID, created)
 	}
 	return created, err
 }
 
-func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, hubID, id string) error {
+func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasHubID, id string) error {
 	if b.workloadClusters == nil {
 		return nil
 	}
-	reader, err := b.catalogReaderForHub(ctx, hubID)
+	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {
 		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
 	}

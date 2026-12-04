@@ -44,18 +44,18 @@ func (s *modelAPIStub) Update(_ context.Context, request *privatev1.ModelsUpdate
 	return privatev1.ModelsUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
 }
 
-type hubAPIStub struct {
-	privatev1.UnimplementedHubsServer
+type workloadClustersAPIStub struct {
+	privatev1.UnimplementedWorkloadClustersServer
 }
 
-func (hubAPIStub) List(context.Context, *privatev1.HubsListRequest) (*privatev1.HubsListResponse, error) {
-	return privatev1.HubsListResponse_builder{}.Build(), nil
+func (workloadClustersAPIStub) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
 }
 
-func TestRunProjectsModelWhileHubIsUnavailable(t *testing.T) {
+func TestRunProjectsModelWhileMaaSHubIsUnavailable(t *testing.T) {
 	ctx := context.Background()
 	api := &modelAPIStub{}
-	connection := newModelReconcilerConnection(t, api, hubAPIStub{})
+	connection := newModelReconcilerConnection(t, api, workloadClustersAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
 	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -71,7 +71,7 @@ func TestRunProjectsModelWhileHubIsUnavailable(t *testing.T) {
 	}
 
 	if err := function.Run(ctx, testReconcileModel()); err != nil {
-		t.Fatalf("reconcile model without a registered AI Grid Hub: %v", err)
+		t.Fatalf("reconcile model without a registered MAAS_HUB WorkloadCluster: %v", err)
 	}
 
 	head, err := writer.Head(ctx)
@@ -99,7 +99,7 @@ func TestRunProjectsModelWhileHubIsUnavailable(t *testing.T) {
 func TestRunRemovesGitProjectionBeforeReleasingFinalizer(t *testing.T) {
 	ctx := context.Background()
 	api := &modelAPIStub{}
-	connection := newModelReconcilerConnection(t, api, hubAPIStub{})
+	connection := newModelReconcilerConnection(t, api, workloadClustersAPIStub{})
 	writer := gitops.NewMemoryWriter(nil)
 	projector, err := servers.NewModelsGitProjector(writer, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -162,12 +162,12 @@ func testReconcileModel() *privatev1.Model {
 	}.Build()
 }
 
-func newModelReconcilerConnection(t *testing.T, models privatev1.ModelsServer, hubs privatev1.HubsServer) *grpc.ClientConn {
+func newModelReconcilerConnection(t *testing.T, models privatev1.ModelsServer, workloadClusters privatev1.WorkloadClustersServer) *grpc.ClientConn {
 	t.Helper()
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
 	privatev1.RegisterModelsServer(server, models)
-	privatev1.RegisterHubsServer(server, hubs)
+	privatev1.RegisterWorkloadClustersServer(server, workloadClusters)
 	go func() {
 		_ = server.Serve(listener)
 	}()

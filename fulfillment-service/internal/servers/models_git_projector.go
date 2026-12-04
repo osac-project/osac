@@ -81,7 +81,7 @@ func (p *ModelsGitProjector) SetWorkloadClustersClient(client privatev1.Workload
 // Reconcile applies one database-backed model to Git. A model with a deletion
 // timestamp is removed from the catalog; other models are created or updated
 // only when their projected desired state differs.
-func (p *ModelsGitProjector) Reconcile(ctx context.Context, hubID string, model *privatev1.Model) (*privatev1.ModelStatus, error) {
+func (p *ModelsGitProjector) Reconcile(ctx context.Context, maasHubID string, model *privatev1.Model) (*privatev1.ModelStatus, error) {
 	if model == nil || model.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "model and model.id are required")
 	}
@@ -95,9 +95,9 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, hubID string, model 
 	}
 	desired := backendModelFromOSAC(publicModel)
 
-	current, err := p.backend.get(ctx, hubID, model.GetId())
+	current, err := p.backend.get(ctx, maasHubID, model.GetId())
 	if status.Code(err) == codes.NotFound {
-		_, err = p.backend.create(ctx, hubID, desired)
+		_, err = p.backend.create(ctx, maasHubID, desired)
 	} else if err == nil {
 		updated := backendModelForUpdate(publicModel, current)
 		if !sameModelProjection(current, updated) {
@@ -110,7 +110,7 @@ func (p *ModelsGitProjector) Reconcile(ctx context.Context, hubID string, model 
 
 	// Read the Argo CD and hub observations after the Git projection is in
 	// place, then return them to the caller for a private status update.
-	current, err = p.backend.get(ctx, hubID, model.GetId())
+	current, err = p.backend.get(ctx, maasHubID, model.GetId())
 	if err != nil {
 		return nil, err
 	}

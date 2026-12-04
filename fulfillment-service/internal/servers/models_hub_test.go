@@ -38,7 +38,7 @@ func (s *workloadClustersListTestServer) List(_ context.Context, request *privat
 	filter := request.GetFilter()
 	s.filters = append(s.filters, filter)
 	items := s.spokes
-	if strings.Contains(filter, "this.spec.cluster_types") {
+	if strings.Contains(filter, "1 in this.spec.cluster_types") {
 		items = []*privatev1.WorkloadCluster{s.hub}
 	}
 	return privatev1.WorkloadClustersListResponse_builder{Total: int32(len(items)), Items: items}.Build(), nil
@@ -63,7 +63,7 @@ func TestListEligibleModelClustersUsesFulfillmentWorkloadClusters(t *testing.T) 
 		},
 	}
 
-	clusters, err := listEligibleModelClusters(context.Background(), server, "osac-hub")
+	clusters, err := listEligibleModelClusters(context.Background(), server)
 	if err != nil {
 		t.Fatalf("list eligible Model placements: %v", err)
 	}
@@ -71,9 +71,8 @@ func TestListEligibleModelClustersUsesFulfillmentWorkloadClusters(t *testing.T) 
 		clusters[1] != (modelPlacementCluster{name: "inference", location: "west"}) {
 		t.Fatalf("eligible clusters = %#v, filters = %#v, want inference and combined spokes with locations", clusters, server.filters)
 	}
-	if len(server.filters) != 2 || !strings.Contains(server.filters[0], "this.spec.source_hub.id") ||
-		!strings.Contains(server.filters[1], "maas_hub.id") {
-		t.Fatalf("WorkloadClusters filters = %#v, want MaaS Hub then registered spokes", server.filters)
+	if len(server.filters) != 1 || !strings.Contains(server.filters[0], "2 in this.spec.cluster_types") {
+		t.Fatalf("WorkloadClusters filters = %#v, want a direct MaaS Spoke type query", server.filters)
 	}
 }
 

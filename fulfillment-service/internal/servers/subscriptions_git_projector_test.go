@@ -149,7 +149,7 @@ func TestSubscriptionsStatusObserverCollectsCatalogApplications(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create status observer: %v", err)
 	}
-	statusValue, err := observer.Observe(context.Background(), "hub-a", testPrivateSubscription())
+	statusValue, err := observer.Observe(context.Background(), "maas-hub-registration", testPrivateSubscription())
 	if err != nil {
 		t.Fatalf("observe subscription status: %v", err)
 	}

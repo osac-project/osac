@@ -35,8 +35,6 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-const aiGridHubLabel = "ai-grid"
-
 var _ publicv1.ModelsServer = (*ModelsServer)(nil)
 
 type ModelsServerBuilder struct {
@@ -44,7 +42,6 @@ type ModelsServerBuilder struct {
 	attributionLogic       auth.AttributionLogic
 	tenancyLogic           auth.TenancyLogic
 	metricsRegisterer      prometheus.Registerer
-	hubsServer             privatev1.HubsServer
 	workloadClustersServer privatev1.WorkloadClustersServer
 	delegate               privatev1.ModelsServer
 }
@@ -55,7 +52,6 @@ type ModelsServer struct {
 	delegate               privatev1.ModelsServer
 	inMapper               *GenericMapper[*publicv1.Model, *privatev1.Model]
 	outMapper              *GenericMapper[*privatev1.Model, *publicv1.Model]
-	hubsServer             privatev1.HubsServer
 	workloadClustersServer privatev1.WorkloadClustersServer
 }
 
@@ -81,11 +77,6 @@ func (b *ModelsServerBuilder) SetMetricsRegisterer(value prometheus.Registerer) 
 	return b
 }
 
-func (b *ModelsServerBuilder) SetHubsServer(value privatev1.HubsServer) *ModelsServerBuilder {
-	b.hubsServer = value
-	return b
-}
-
 func (b *ModelsServerBuilder) SetWorkloadClustersServer(value privatev1.WorkloadClustersServer) *ModelsServerBuilder {
 	b.workloadClustersServer = value
 	return b
@@ -108,9 +99,6 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 	}
 	if b.workloadClustersServer == nil {
 		return nil, errors.New("WorkloadClusters server is mandatory")
-	}
-	if b.hubsServer == nil {
-		return nil, errors.New("hubs server is mandatory")
 	}
 	inMapper, err := NewGenericMapper[*publicv1.Model, *privatev1.Model]().
 		SetLogger(b.logger).
@@ -142,7 +130,7 @@ func (b *ModelsServerBuilder) Build() (*ModelsServer, error) {
 	}
 	return &ModelsServer{
 		logger: b.logger, delegate: delegate, inMapper: inMapper, outMapper: outMapper,
-		hubsServer: b.hubsServer, workloadClustersServer: b.workloadClustersServer,
+		workloadClustersServer: b.workloadClustersServer,
 	}, nil
 }
 
@@ -189,11 +177,7 @@ func (s *ModelsServer) Create(ctx context.Context, request *publicv1.ModelsCreat
 		return nil, err
 	}
 	if clusters := object.GetSpec().GetPlacement().GetClusters(); len(clusters) > 0 {
-		hubID, err := s.aiGridHubID(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.validateEligibleClusters(ctx, hubID, clusters); err != nil {
+		if err := s.validateEligibleClusters(ctx, clusters); err != nil {
 			return nil, err
 		}
 	}
@@ -246,11 +230,7 @@ func (s *ModelsServer) Update(ctx context.Context, request *publicv1.ModelsUpdat
 			}
 		}
 		if len(addedClusters) > 0 {
-			hubID, err := s.aiGridHubID(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.validateEligibleClusters(ctx, hubID, addedClusters); err != nil {
+			if err := s.validateEligibleClusters(ctx, addedClusters); err != nil {
 				return nil, err
 			}
 		}
@@ -284,11 +264,7 @@ func (s *ModelsServer) Delete(ctx context.Context, request *publicv1.ModelsDelet
 }
 
 func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.ModelsListPlacementClustersRequest) (*publicv1.ModelsListPlacementClustersResponse, error) {
-	hubID, err := s.aiGridHubID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	clusters, err := s.listEligibleClusters(ctx, hubID)
+	clusters, err := s.listEligibleClusters(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -299,40 +275,12 @@ func (s *ModelsServer) ListPlacementClusters(ctx context.Context, _ *publicv1.Mo
 	return publicv1.ModelsListPlacementClustersResponse_builder{Clusters: result}.Build(), nil
 }
 
-func (s *ModelsServer) aiGridHubID(ctx context.Context) (string, error) {
-	const pageSize int32 = 100
-	var matches []*privatev1.Hub
-	for offset := int32(0); ; offset += pageSize {
-		response, err := s.hubsServer.List(ctx, privatev1.HubsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize),
-		}.Build())
-		if err != nil {
-			return "", err
-		}
-		for _, hub := range response.GetItems() {
-			if hub.GetMetadata().GetLabels()[aiGridHubLabel] == "true" {
-				matches = append(matches, hub)
-			}
-		}
-		if len(response.GetItems()) < int(pageSize) || offset+pageSize >= response.GetTotal() {
-			break
-		}
-	}
-	if len(matches) == 0 {
-		return "", status.Error(codes.FailedPrecondition, "no AI Grid Hub is registered; register a Hub with the ai-grid=true label first")
-	}
-	if len(matches) > 1 {
-		return "", status.Error(codes.FailedPrecondition, "multiple AI Grid Hubs are registered; model management requires exactly one AI Grid Hub")
-	}
-	return matches[0].GetId(), nil
+func (s *ModelsServer) listEligibleClusters(ctx context.Context) ([]modelPlacementCluster, error) {
+	return listEligibleModelClusters(ctx, s.workloadClustersServer)
 }
 
-func (s *ModelsServer) listEligibleClusters(ctx context.Context, hubID string) ([]modelPlacementCluster, error) {
-	return listEligibleModelClusters(ctx, s.workloadClustersServer, hubID)
-}
-
-func (s *ModelsServer) validateEligibleClusters(ctx context.Context, hubID string, names []string) error {
-	clusters, err := s.listEligibleClusters(ctx, hubID)
+func (s *ModelsServer) validateEligibleClusters(ctx context.Context, names []string) error {
+	clusters, err := s.listEligibleClusters(ctx)
 	if err != nil {
 		return err
 	}

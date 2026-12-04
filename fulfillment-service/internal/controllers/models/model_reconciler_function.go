@@ -38,7 +38,6 @@ import (
 )
 
 const (
-	aiGridHubLabel     = "ai-grid"
 	modelRetryInterval = 30 * time.Second
 )
 
@@ -76,18 +75,18 @@ func (b *FunctionBuilder) Build() (*function, error) {
 		return nil, errors.New("models Git projector is mandatory")
 	}
 	return &function{
-		logger:       b.logger,
-		modelsClient: privatev1.NewModelsClient(b.connection),
-		hubsClient:   privatev1.NewHubsClient(b.connection),
-		projector:    b.projector,
+		logger:                 b.logger,
+		modelsClient:           privatev1.NewModelsClient(b.connection),
+		workloadClustersClient: privatev1.NewWorkloadClustersClient(b.connection),
+		projector:              b.projector,
 	}, nil
 }
 
 type function struct {
-	logger       *slog.Logger
-	modelsClient privatev1.ModelsClient
-	hubsClient   privatev1.HubsClient
-	projector    *servers.ModelsGitProjector
+	logger                 *slog.Logger
+	modelsClient           privatev1.ModelsClient
+	workloadClustersClient privatev1.WorkloadClustersClient
+	projector              *servers.ModelsGitProjector
 }
 
 func (f *function) Run(ctx context.Context, model *privatev1.Model) error {
@@ -104,15 +103,15 @@ func (f *function) Run(ctx context.Context, model *privatev1.Model) error {
 		return nil
 	}
 
-	// Project desired state to Git even while the AI Grid Hub is unavailable.
-	// Hub access is only needed to observe rollout status; it must not prevent
+	// Project desired state to Git even while the MaaS Hub is unavailable.
+	// MaaS Hub access is only needed to observe rollout status; it must not prevent
 	// the database-backed intent from reaching the GitOps repository.
-	hubID, err := f.aiGridHubID(ctx)
+	maasHubID, err := servers.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 	if err != nil {
-		f.logger.WarnContext(ctx, "cannot resolve AI Grid Hub for Model status; continuing Git projection", "error", err)
-		hubID = ""
+		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Model status; continuing Git projection", "error", err)
+		maasHubID = ""
 	}
-	statusValue, err := f.projector.Reconcile(ctx, hubID, model)
+	statusValue, err := f.projector.Reconcile(ctx, maasHubID, model)
 	if err != nil {
 		return controllers.RequeueAtInterval(err, modelRetryInterval)
 	}
@@ -153,29 +152,4 @@ func (f *function) removeGitFinalizer(ctx context.Context, model *privatev1.Mode
 		Lock:       true,
 	}.Build())
 	return err
-}
-
-func (f *function) aiGridHubID(ctx context.Context) (string, error) {
-	const pageSize int32 = 100
-	var matches []*privatev1.Hub
-	for offset := int32(0); ; offset += pageSize {
-		response, err := f.hubsClient.List(ctx, privatev1.HubsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize),
-		}.Build())
-		if err != nil {
-			return "", err
-		}
-		for _, hub := range response.GetItems() {
-			if hub.GetMetadata().GetLabels()[aiGridHubLabel] == "true" {
-				matches = append(matches, hub)
-			}
-		}
-		if len(response.GetItems()) < int(pageSize) || offset+pageSize >= response.GetTotal() {
-			break
-		}
-	}
-	if len(matches) != 1 {
-		return "", status.Errorf(codes.FailedPrecondition, "model reconciliation requires exactly one AI Grid Hub; found %d", len(matches))
-	}
-	return matches[0].GetId(), nil
 }

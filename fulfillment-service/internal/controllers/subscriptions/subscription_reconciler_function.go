@@ -38,7 +38,6 @@ import (
 )
 
 const (
-	aiGridHubLabel         = "ai-grid"
 	subscriptionRetryDelay = 30 * time.Second
 )
 
@@ -85,19 +84,19 @@ func (b *FunctionBuilder) Build() (*function, error) {
 		return nil, errors.New("subscriptions status observer is mandatory")
 	}
 	return &function{
-		logger:              b.logger,
-		subscriptionsClient: privatev1.NewSubscriptionsClient(b.connection),
-		hubsClient:          privatev1.NewHubsClient(b.connection),
-		projector:           b.projector, observer: b.observer,
+		logger:                 b.logger,
+		subscriptionsClient:    privatev1.NewSubscriptionsClient(b.connection),
+		workloadClustersClient: privatev1.NewWorkloadClustersClient(b.connection),
+		projector:              b.projector, observer: b.observer,
 	}, nil
 }
 
 type function struct {
-	logger              *slog.Logger
-	subscriptionsClient privatev1.SubscriptionsClient
-	hubsClient          privatev1.HubsClient
-	projector           *servers.SubscriptionsGitProjector
-	observer            *servers.SubscriptionsStatusObserver
+	logger                 *slog.Logger
+	subscriptionsClient    privatev1.SubscriptionsClient
+	workloadClustersClient privatev1.WorkloadClustersClient
+	projector              *servers.SubscriptionsGitProjector
+	observer               *servers.SubscriptionsStatusObserver
 }
 
 func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription) error {
@@ -114,17 +113,17 @@ func (f *function) Run(ctx context.Context, subscription *privatev1.Subscription
 		return nil
 	}
 
-	// Project desired state before observing the Hub so a status outage does not
+	// Project desired state before observing the MaaS Hub so a status outage does not
 	// block Git reconciliation.
 	if err := f.projector.Reconcile(ctx, subscription); err != nil {
 		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 	}
-	hubID, err := f.aiGridHubID(ctx)
+	maasHubID, err := servers.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 	if err != nil {
-		f.logger.WarnContext(ctx, "cannot resolve AI Grid Hub for Subscription status", "error", err)
-		hubID = ""
+		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Subscription status", "error", err)
+		maasHubID = ""
 	}
-	statusValue, err := f.observer.Observe(ctx, hubID, subscription)
+	statusValue, err := f.observer.Observe(ctx, maasHubID, subscription)
 	if err != nil {
 		return controllers.RequeueAtInterval(err, subscriptionRetryDelay)
 	}
@@ -158,29 +157,4 @@ func (f *function) removeGitFinalizer(ctx context.Context, subscription *private
 		Lock:       true,
 	}.Build())
 	return err
-}
-
-func (f *function) aiGridHubID(ctx context.Context) (string, error) {
-	const pageSize int32 = 100
-	var matches []*privatev1.Hub
-	for offset := int32(0); ; offset += pageSize {
-		response, err := f.hubsClient.List(ctx, privatev1.HubsListRequest_builder{
-			Offset: proto.Int32(offset), Limit: proto.Int32(pageSize),
-		}.Build())
-		if err != nil {
-			return "", err
-		}
-		for _, hub := range response.GetItems() {
-			if hub.GetMetadata().GetLabels()[aiGridHubLabel] == "true" {
-				matches = append(matches, hub)
-			}
-		}
-		if len(response.GetItems()) < int(pageSize) || offset+pageSize >= response.GetTotal() {
-			break
-		}
-	}
-	if len(matches) != 1 {
-		return "", status.Errorf(codes.FailedPrecondition, "Subscription reconciliation requires exactly one AI Grid Hub; found %d", len(matches))
-	}
-	return matches[0].GetId(), nil
 }

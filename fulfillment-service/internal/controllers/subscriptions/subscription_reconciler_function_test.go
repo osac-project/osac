@@ -60,12 +60,12 @@ func (s *subscriptionAPIStub) Signal(_ context.Context, request *privatev1.Subsc
 	return privatev1.SubscriptionsSignalResponse_builder{}.Build(), nil
 }
 
-type subscriptionHubAPIStub struct {
-	privatev1.UnimplementedHubsServer
+type subscriptionWorkloadClustersAPIStub struct {
+	privatev1.UnimplementedWorkloadClustersServer
 }
 
-func (subscriptionHubAPIStub) List(context.Context, *privatev1.HubsListRequest) (*privatev1.HubsListResponse, error) {
-	return privatev1.HubsListResponse_builder{}.Build(), nil
+func (subscriptionWorkloadClustersAPIStub) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return privatev1.WorkloadClustersListResponse_builder{}.Build(), nil
 }
 
 func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
@@ -80,7 +80,7 @@ func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 		t.Fatalf("create status observer: %v", err)
 	}
 	api := &subscriptionAPIStub{writer: writer}
-	connection := newSubscriptionReconcilerConnection(t, api, subscriptionHubAPIStub{})
+	connection := newSubscriptionReconcilerConnection(t, api, subscriptionWorkloadClustersAPIStub{})
 	function, err := NewFunction().SetLogger(slog.New(slog.DiscardHandler)).SetConnection(connection).
 		SetProjector(projector).SetStatusObserver(observer).Build()
 	if err != nil {
@@ -133,12 +133,12 @@ func testControllerSubscription() *privatev1.Subscription {
 	}.Build()
 }
 
-func newSubscriptionReconcilerConnection(t *testing.T, subscriptions privatev1.SubscriptionsServer, hubs privatev1.HubsServer) *grpc.ClientConn {
+func newSubscriptionReconcilerConnection(t *testing.T, subscriptions privatev1.SubscriptionsServer, workloadClusters privatev1.WorkloadClustersServer) *grpc.ClientConn {
 	t.Helper()
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
 	privatev1.RegisterSubscriptionsServer(server, subscriptions)
-	privatev1.RegisterHubsServer(server, hubs)
+	privatev1.RegisterWorkloadClustersServer(server, workloadClusters)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() {
 		server.Stop()

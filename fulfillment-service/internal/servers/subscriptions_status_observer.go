@@ -30,7 +30,7 @@ import (
 )
 
 // SubscriptionsStatusObserver reads catalog application observations from the
-// AI Grid Hub and converts them into Fulfillment Subscription status.
+// registered MAAS_HUB WorkloadCluster and converts them into Subscription status.
 type SubscriptionsStatusObserver struct {
 	workloadClusters   workloadClustersLister
 	logger             *slog.Logger
@@ -83,7 +83,7 @@ func NewSubscriptionsStatusObserverWithClient(
 
 // Observe gathers the current Subscription, AuthPolicy and ModelRegistration
 // status from catalog Application observations stored by Fulfillment.
-func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, hubID string, subscription *privatev1.Subscription) (*privatev1.SubscriptionStatus, error) {
+func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID string, subscription *privatev1.Subscription) (*privatev1.SubscriptionStatus, error) {
 	if subscription == nil || subscription.GetId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "subscription and subscription.id are required")
 	}
@@ -92,7 +92,7 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, hubID string,
 		return nil, status.Errorf(codes.Internal, "map stored Subscription for status observation: %v", err)
 	}
 	object = cleanSubscriptionOutputFields(object)
-	reports, reportErr := o.statusReports(ctx, hubID)
+	reports, reportErr := o.statusReports(ctx, maasHubID)
 	observed := proto.Clone(object).(*publicv1.Subscription)
 	observed = withSubscriptionStatus(observed, reports["subscriptions"])
 	policy := desiredSubscriptionAuthPolicy(object, o.namespace)
@@ -107,9 +107,9 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, hubID string,
 		statusValue.Conditions = []*publicv1.SubscriptionCondition{{
 			Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
 			Reason:  proto.String("HubUnavailable"),
-			Message: proto.String("Git state is saved, but MaaS status could not be read from the AI Grid Hub."),
+			Message: proto.String("Git state is saved, but MaaS status could not be read from the registered MAAS_HUB WorkloadCluster."),
 		}}
-		o.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "hub", hubID, "error", reportErr)
+		o.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
 	}
 	privateStatus := &privatev1.SubscriptionStatus{}
 	if err := o.statusMapper.Copy(ctx, statusValue, privateStatus); err != nil {
@@ -134,11 +134,11 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, hubID string,
 	return privateStatus, nil
 }
 
-func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, hubID string) (map[string]ObjectReports, error) {
-	if hubID == "" {
-		return nil, status.Error(codes.Unavailable, "AI Grid Hub is unavailable")
+func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]ObjectReports, error) {
+	if maasHubID == "" {
+		return nil, status.Error(codes.Unavailable, "registered MAAS_HUB WorkloadCluster is unavailable")
 	}
-	reader, err := catalogStatusReaderForHub(ctx, o.workloadClusters, hubID)
+	reader, err := catalogStatusReaderForMaaSHub(ctx, o.workloadClusters, maasHubID)
 	if err != nil {
 		return nil, err
 	}

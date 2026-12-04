@@ -194,16 +194,16 @@ export AI_GRID_HUB_KUBECONFIG=/path/to/acm-hub.kubeconfig
 export AI_GRID_HUB_ORDERS_NAMESPACE=ai-grid-orders
 ```
 
-The orders namespace must already exist on the hub. Register the hub as the
-AI Grid hub. Only one registered hub should have the `ai-grid=true` label;
-model management requires exactly one AI Grid hub:
+The orders namespace must already exist on the hub. Register it as an OSAC Hub
+for WorkloadCluster source references. Model and Subscription status
+reconciliation identifies the AI Grid control plane through the registered
+`MAAS_HUB` WorkloadCluster; the OSAC Hub does not need an `ai-grid=true` label.
 
 ```bash
 osac create hub \
   --name "$AI_GRID_HUB_NAME" \
   --kubeconfig "$AI_GRID_HUB_KUBECONFIG" \
-  --namespace "$AI_GRID_HUB_ORDERS_NAMESPACE" \
-  --label ai-grid=true
+  --namespace "$AI_GRID_HUB_ORDERS_NAMESPACE"
 
 osac hub list
 ```

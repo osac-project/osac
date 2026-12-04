@@ -2204,18 +2204,6 @@
           },
           "additionalProperties": false
         },
-        "configMaps": {
-          "type": "object",
-          "description": "Names of ConfigMaps mounted into the operator pod",
-          "properties": {
-            "profiles": {
-              "type": "string",
-              "description": "ConfigMap name for OSAC profiles",
-              "default": "osac-profiles"
-            }
-          },
-          "additionalProperties": false
-        },
         "env": {
           "type": "object",
           "description": "Environment variable overrides for the BMF operator pod",

@@ -181,10 +181,7 @@ func (s *PrivateStorageBackendsServer) Delete(ctx context.Context,
 	return
 }
 
-const (
-	passwordExclusive  = "password and password_secret are mutually exclusive"
-	cspManagedProvider = "csp-managed"
-)
+const passwordExclusive = "password and password_secret are mutually exclusive"
 
 func (s *PrivateStorageBackendsServer) validateStorageBackendCreate(ctx context.Context,
 	sb *privatev1.StorageBackend) error {
@@ -249,7 +246,7 @@ func (s *PrivateStorageBackendsServer) checkVastBackendUnused(ctx context.Contex
 
 func (s *PrivateStorageBackendsServer) validateStorageBackendCredentials(ctx context.Context,
 	spec *privatev1.StorageBackendSpec) error {
-	if spec.GetProvider() == cspManagedProvider {
+	if spec.GetProvider() == storagebackend.ProviderCSPManaged {
 		return nil
 	}
 	creds := spec.GetCredentials()

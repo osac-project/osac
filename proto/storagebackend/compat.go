@@ -15,6 +15,9 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// ProviderCSPManaged is the StorageBackend provider key for externally managed storage.
+const ProviderCSPManaged = "csp-managed"
+
 const retiredOwnershipFieldNumber = 5
 
 // HasRetiredOwnershipField detects a legacy sender so a backend carrying the

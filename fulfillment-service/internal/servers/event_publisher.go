@@ -41,6 +41,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/work"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // EventPublisherBuilder contains the data and logic needed to create an EventPublisher that drains the changes table
@@ -1170,7 +1171,7 @@ func (p *EventPublisher) redactEvent(event *privatev1.Event) {
 }
 
 func redactStorageBackendEvent(spec *privatev1.StorageBackendSpec) {
-	if spec.GetProvider() == cspManagedProvider {
+	if spec.GetProvider() == storagebackend.ProviderCSPManaged {
 		spec.SetEndpoint("")
 		spec.ClearCredentials()
 	} else if credentials := spec.GetCredentials(); credentials != nil {

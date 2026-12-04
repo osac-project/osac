@@ -52,7 +52,7 @@ var _ = Describe("Storage backend provider", func() {
 	})
 
 	backend := func(cspManaged bool) *privatev1.StorageBackend {
-		spec := privatev1.StorageBackendSpec_builder{Provider: cspManagedProvider}.Build()
+		spec := privatev1.StorageBackendSpec_builder{Provider: "csp-managed"}.Build()
 		if !cspManaged {
 			spec.SetProvider("vast")
 			spec.SetEndpoint("https://storage.example.com")
@@ -115,7 +115,7 @@ var _ = Describe("Storage backend provider", func() {
 			}
 		},
 		Entry("OSAC-managed NetApp", "netapp", false, false),
-		Entry("CSP-managed", cspManagedProvider, true, true),
+		Entry("CSP-managed", "csp-managed", true, true),
 		Entry("OSAC-managed VAST", "vast", false, true),
 		Entry("OSAC-managed Pure", "pure", false, true),
 	)
@@ -150,7 +150,7 @@ var _ = Describe("Storage backend provider", func() {
 
 		got, err := server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: created.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal(cspManagedProvider))
+		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal("csp-managed"))
 		Expect(got.GetObject().GetSpec().GetDescription()).To(Equal("Updated description"))
 		Expect(got.GetObject().GetSpec().GetEndpoint()).To(BeEmpty())
 		Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
@@ -162,7 +162,7 @@ var _ = Describe("Storage backend provider", func() {
 			created := create(cspManaged)
 			candidate := proto.Clone(created).(*privatev1.StorageBackend)
 			candidate.GetSpec().SetProvider(newProvider)
-			if newProvider == cspManagedProvider {
+			if newProvider == "csp-managed" {
 				candidate.GetSpec().SetEndpoint("")
 				candidate.GetSpec().SetCredentials(nil)
 			} else {
@@ -180,7 +180,7 @@ var _ = Describe("Storage backend provider", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.GetObject().GetSpec().GetProvider()).To(Equal(created.GetSpec().GetProvider()))
 		},
-		Entry("OSAC to CSP, leaf mask", false, cspManagedProvider, []string{"spec.provider", "spec.endpoint", "spec.credentials"}),
+		Entry("OSAC to CSP, leaf mask", false, "csp-managed", []string{"spec.provider", "spec.endpoint", "spec.credentials"}),
 		Entry("CSP to OSAC, whole spec", true, "vast", []string{"spec"}),
 		Entry("OSAC to OSAC, full replacement", false, "pure", nil),
 	)

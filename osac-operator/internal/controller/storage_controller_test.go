@@ -337,7 +337,7 @@ func newTestCSPManagedBackendGetResponse() *privatev1.StorageBackendsGetResponse
 	return privatev1.StorageBackendsGetResponse_builder{
 		Object: privatev1.StorageBackend_builder{
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider: cspManagedProvider,
+				Provider: "csp-managed",
 			}.Build(),
 		}.Build(),
 	}.Build()
@@ -351,7 +351,7 @@ func newTestCSPManagedBackendWithCredentialsGetResponse(secretID string) *privat
 	return privatev1.StorageBackendsGetResponse_builder{
 		Object: privatev1.StorageBackend_builder{
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider: cspManagedProvider,
+				Provider: "csp-managed",
 				Endpoint: "https://csp-storage.example.com",
 				Credentials: privatev1.StorageBackendCredentials_builder{
 					Username:       testBackendUsername,
@@ -1476,7 +1476,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(osacDefs).To(BeEmpty())
 			Expect(cspDefs).To(HaveLen(2))
 			Expect(cspDefs[0].Name).To(Equal("gold"))
-			Expect(cspDefs[0].Provider).To(Equal(cspManagedProvider))
+			Expect(cspDefs[0].Provider).To(Equal("csp-managed"))
 			Expect(cspDefs[0].BackendID).To(Equal("backend-csp"))
 			Expect(cspDefs[1].Name).To(Equal("silver"))
 			Expect(conns).To(BeEmpty())
@@ -1629,7 +1629,7 @@ var _ = Describe("Storage Controller", func() {
 						return privatev1.StorageBackendsGetResponse_builder{
 							Object: privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 									Endpoint: "https://csp-vast-inline.example.com",
 									Credentials: privatev1.StorageBackendCredentials_builder{
 										Username: testBackendUsername,
@@ -1642,7 +1642,7 @@ var _ = Describe("Storage Controller", func() {
 						return privatev1.StorageBackendsGetResponse_builder{
 							Object: privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 									Endpoint: "https://csp-vast-secret.example.com",
 									Credentials: privatev1.StorageBackendCredentials_builder{
 										Username:       testBackendUsername,
@@ -3866,7 +3866,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},
@@ -5076,7 +5076,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},
@@ -5215,7 +5215,7 @@ var _ = Describe("Storage Controller", func() {
 					return privatev1.StorageBackendsGetResponse_builder{
 						Object: privatev1.StorageBackend_builder{
 							Spec: privatev1.StorageBackendSpec_builder{
-								Provider: cspManagedProvider,
+								Provider: "csp-managed",
 								Endpoint: "https://vast-csp.example.com",
 								Credentials: privatev1.StorageBackendCredentials_builder{
 									Username:       testBackendUsername,
@@ -5268,7 +5268,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 							privatev1.StorageBackend_builder{
@@ -5796,7 +5796,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider: cspManagedProvider,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},

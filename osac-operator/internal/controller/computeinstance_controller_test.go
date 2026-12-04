@@ -1933,7 +1933,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				preOnboardTenant,
 				[]string{"platinum", "fast"},
 				[]provisioning.TierDefinition{{Name: "fast", Provider: "vast"}},
-				[]provisioning.TierDefinition{{Name: "gold", Provider: cspManagedProvider}},
+				[]provisioning.TierDefinition{{Name: "gold", Provider: "csp-managed"}},
 			)).To(Equal([]string{"platinum"}))
 		})
 

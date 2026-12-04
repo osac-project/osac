@@ -22,6 +22,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // Cmd creates the command to create a storage backend.
@@ -104,7 +105,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if c.provider == "netapp" {
 		return fmt.Errorf("OSAC-managed NetApp storage is not supported; use provider 'csp-managed'")
 	}
-	cspManaged := c.provider == "csp-managed"
+	cspManaged := c.provider == storagebackend.ProviderCSPManaged
 	loginFlagsSet := cmd.Flags().Changed("username") || cmd.Flags().Changed("password")
 	if cspManaged && (c.endpoint != "" || loginFlagsSet) {
 		return fmt.Errorf("CSP-managed storage backends do not accept an endpoint or credentials")

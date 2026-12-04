@@ -43,10 +43,7 @@ import (
 // so a single unpaginated call is used instead of looping on offset/total.
 const tierListLimit = 1000
 
-const (
-	cspManagedProvider  = "csp-managed"
-	vastStorageProvider = "vast"
-)
+const vastStorageProvider = "vast"
 
 func isOSACManagedStorageProvider(provider string) bool {
 	switch provider {
@@ -144,14 +141,14 @@ func resolveTierDefinitionsWithStatus(
 			spec := getResp.GetObject().GetSpec()
 			provider := spec.GetProvider()
 			if storagebackend.HasRetiredOwnershipField(spec) ||
-				(provider != cspManagedProvider && !isOSACManagedStorageProvider(provider)) {
+				(provider != storagebackend.ProviderCSPManaged && !isOSACManagedStorageProvider(provider)) {
 				log.Info("unsupported storage backend provider, skipping tiers that reference it",
 					"backendID", backendID, "tier", tierName, "provider", provider)
 				backendCache[backendID] = backendResolution{}
 				skippedTiers = true
 				continue
 			}
-			if provider != cspManagedProvider {
+			if provider != storagebackend.ProviderCSPManaged {
 				password, perr := resolveBackendPassword(ctx, secretsClient, spec.GetCredentials())
 				if perr != nil {
 					// A backend whose password cannot be resolved is skipped with a
@@ -181,7 +178,7 @@ func resolveTierDefinitionsWithStatus(
 		}
 
 		protocol := storageProtocolToString(tier.GetSpec().GetProtocol())
-		if resolution.provider != cspManagedProvider && protocol == "" {
+		if resolution.provider != storagebackend.ProviderCSPManaged && protocol == "" {
 			log.Info("storage tier has unspecified or unrecognized protocol, emitting empty protocol",
 				"tier", tierName, "protocol", tier.GetSpec().GetProtocol())
 		}
@@ -196,7 +193,7 @@ func resolveTierDefinitionsWithStatus(
 				MaxWriteBandwidthMBs: assoc.GetMaxWriteBandwidthMbs(),
 			},
 		}
-		if resolution.provider == cspManagedProvider {
+		if resolution.provider == storagebackend.ProviderCSPManaged {
 			cspDefinitions = append(cspDefinitions, def)
 		} else {
 			osacDefinitions = append(osacDefinitions, def)

@@ -599,7 +599,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetStorageBackend().GetId()).To(Equal("sb-1"))
 			spec := events[0].event.GetStorageBackend().GetSpec()
 			Expect(spec.GetProvider()).To(Equal(provider))
-			if provider == cspManagedProvider {
+			if provider == "csp-managed" {
 				Expect(spec.GetEndpoint()).To(BeEmpty())
 				Expect(spec.HasCredentials()).To(BeFalse())
 			} else {
@@ -609,7 +609,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			}
 		},
 			Entry("OSAC-managed backend", "vast"),
-			Entry("CSP-managed backend with stale outbox fields", cspManagedProvider),
+			Entry("CSP-managed backend with stale outbox fields", "csp-managed"),
 		)
 
 		It("Redacts user credentials before publishing", func() {

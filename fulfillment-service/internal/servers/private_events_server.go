@@ -529,7 +529,7 @@ func (s *privateEventsServerSubscription) processMessage(message *sarama.Consume
 	}
 	if spec := event.GetStorageBackend().GetSpec(); spec != nil {
 		if storagebackend.StripRetiredOwnershipField(spec) {
-			spec.SetProvider(cspManagedProvider)
+			spec.SetProvider(storagebackend.ProviderCSPManaged)
 		}
 		redactStorageBackendEvent(spec)
 	}

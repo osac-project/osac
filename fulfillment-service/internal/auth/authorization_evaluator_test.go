@@ -1160,6 +1160,64 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 		)
 	})
 
+	Describe("catalog pricing inputs authorization", func() {
+		const privateCatalogPricingInputsList = "/osac.private.v1.CatalogPricingInputs/List"
+		DescribeTable("only admins may list the metered catalog inventory",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"user"}, []any{"admins"}, true),
+			Entry("private: tenant admin", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
+	Describe("provider rate card items authorization", func() {
+		const privateProviderRateCardItemsList = "/osac.private.v1.ProviderRateCardItems/List"
+		DescribeTable("only admins may list provider rate card items",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"user"}, []any{"admins"}, true),
+			Entry("private: tenant admin", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
 	Describe("billing authorization is admin-only", func() {
 		const cloudProviderAdminRole = "cloud-provider-admin"
 

@@ -28,18 +28,19 @@ const testBreakGlassPassword = "***REDACTED_SECRET_ASSIGNMENT***"
 
 // mockClient is a mock Keycloak client for testing.
 type mockClient struct {
-	createdTenant       *Tenant
-	createdUsers        []*User
-	deletedTenant       string
-	deletedUsers        []string                      // Track deleted user IDs
-	userRoleAssignments map[string]map[string][]*Role // userID -> clientID -> roles
-	failUserCreation    bool                          // Trigger user creation failure
-	failRoleAssignment  bool                          // Trigger role assignment failure
-	failTenantDeletion  bool                          // Trigger tenant deletion failure
-	failTenantGet       bool                          // Trigger tenant get failure
-	failTenantUpdate    bool                          // Trigger tenant update failure
-	returnNilTenant     bool                          // GetTenant returns nil without error
-	tenantUpdateCalled  bool                          // Track whether UpdateTenant was called
+	createdTenant             *Tenant
+	createdUsers              []*User
+	deletedTenant             string
+	deletedUsers              []string                      // Track deleted user IDs
+	userRoleAssignments       map[string]map[string][]*Role // userID -> clientID -> roles
+	cloudProviderRoleAssigned bool
+	failUserCreation          bool // Trigger user creation failure
+	failRoleAssignment        bool // Trigger role assignment failure
+	failTenantDeletion        bool // Trigger tenant deletion failure
+	failTenantGet             bool // Trigger tenant get failure
+	failTenantUpdate          bool // Trigger tenant update failure
+	returnNilTenant           bool // GetTenant returns nil without error
+	tenantUpdateCalled        bool // Track whether UpdateTenant was called
 }
 
 func (m *mockClient) CreateTenant(ctx context.Context, tenant *Tenant) (*Tenant, error) {
@@ -253,6 +254,14 @@ func (m *mockClient) AssignIdpManagerPermissions(ctx context.Context, userID str
 	return m.AssignClientRolesToUser(ctx, "", userID, "realm-management", roles)
 }
 
+func (m *mockClient) AssignCloudProviderIdpManagerPermissions(ctx context.Context, userID string) error {
+	if m.failRoleAssignment {
+		return fmt.Errorf("simulated role assignment failure")
+	}
+	m.cloudProviderRoleAssigned = true
+	return nil
+}
+
 // Identity Provider stub methods
 func (m *mockClient) CreateIdentityProvider(ctx context.Context, tenantName string, idp *IdentityProvider) (*IdentityProvider, error) {
 	return idp, nil
@@ -440,6 +449,20 @@ var _ = Describe("TenantManager", func() {
 			// Should NOT contain full admin roles like manage-realm or manage-clients
 			Expect(roleNames).ToNot(ContainElement("manage-realm"))
 			Expect(roleNames).ToNot(ContainElement("manage-clients"))
+		})
+
+		It("assigns global IdP manager permissions only to the system break-glass account", func() {
+			config := &TenantConfig{
+				Name:                    "system",
+				DisplayName:             "System",
+				Enabled:                 new(true),
+				CreateBreakGlassAccount: true,
+				BreakGlassPassword:      testBreakGlassPassword,
+			}
+
+			_, err := manager.CreateTenant(ctx, config)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mock.cloudProviderRoleAssigned).To(BeTrue())
 		})
 
 		It("uses custom break-glass username and email when provided", func() {

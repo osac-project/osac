@@ -683,6 +683,41 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
 	})
 
+	It("assigns the global IdP manager role to the system break-glass user", func(ctx context.Context) {
+		By("Waiting for the built-in system tenant to reach SYNCED state")
+		var breakGlassUserID string
+		Eventually(func(g Gomega) {
+			response, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{
+				Id: auth.SystemTenant,
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetObject().GetStatus().GetState()).To(
+				Equal(privatev1.TenantState_TENANT_STATE_SYNCED),
+			)
+			breakGlassUserID = response.GetObject().GetStatus().GetBreakGlassUserId()
+			g.Expect(breakGlassUserID).ToNot(BeEmpty())
+		}, time.Minute, time.Second).Should(Succeed())
+
+		By("Verifying the system break-glass user has the global IdP manager realm role")
+		Eventually(func(g Gomega) {
+			code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet,
+				fmt.Sprintf("/users/%s/role-mappings/realm", breakGlassUserID), nil)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(code).To(Equal(http.StatusOK))
+
+			var mappings []map[string]any
+			g.Expect(json.Unmarshal(body, &mappings)).To(Succeed())
+			roleNames := make([]string, 0, len(mappings))
+			for _, mapping := range mappings {
+				if name, ok := mapping["name"].(string); ok {
+					roleNames = append(roleNames, name)
+				}
+			}
+			g.Expect(roleNames).To(ContainElement("cloud-provider-idp-manager"))
+			g.Expect(roleNames).ToNot(ContainElement("tenant-idp-manager"))
+		}, time.Minute, time.Second).Should(Succeed())
+	})
+
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {
 		// breakGlassSecretName mirrors the unexported constant in the tenant reconciler.
 		const breakGlassSecretName = "break-glass-credentials"

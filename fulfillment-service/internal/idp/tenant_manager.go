@@ -185,9 +185,15 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 	}
 
 	// Step 3: Assign IdP manager permissions to break-glass account
-	err = m.assignIdpManagerPermissions(ctx, credentials.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to assign IdP manager permissions: %w", err)
+	if config.Name == "system" {
+		if err = m.client.AssignCloudProviderIdpManagerPermissions(ctx, credentials.UserID); err != nil {
+			return nil, fmt.Errorf("failed to assign cloud provider IdP manager permissions: %w", err)
+		}
+	} else {
+		err = m.assignIdpManagerPermissions(ctx, credentials.UserID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to assign IdP manager permissions: %w", err)
+		}
 	}
 
 	m.logger.InfoContext(ctx, "IdP tenant created successfully",

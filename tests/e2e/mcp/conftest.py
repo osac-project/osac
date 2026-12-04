@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import subprocess
 from collections.abc import Callable, Iterator
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -30,7 +32,10 @@ from tests.e2e.core.keycloak_admin import (
     wait_for_organization,
 )
 from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env
+from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, get_mcp_token
+from tests.e2e.networking.teardown import wait_owned_gone
+from tests.e2e.networking.vmaas import stack
 from tests.e2e.vmaas.conftest import (
     default_disk_image,
     default_instance_type,
@@ -284,3 +289,128 @@ def mcp_client_factory(
         return client
 
     return factory
+
+
+@pytest.fixture(scope="session")
+def external_ip_pool_cidr() -> str:
+    return env("OSAC_EXTERNAL_IP_POOL_CIDR", "198.51.100.24/29")
+
+
+@pytest.fixture(scope="session")
+def mcp_ca_certificate(k8s_hub_client: K8sClient, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    configured = env("OSAC_MCP_CA_CERTIFICATE", "")
+    if configured:
+        path = Path(configured)
+        if not path.is_file():
+            pytest.fail(f"OSAC_MCP_CA_CERTIFICATE does not identify a CA file: {configured}")
+        yield str(path)
+        return
+
+    bundle = k8s_hub_client.get_json(resource="configmap", name="ca-bundle").get("data", {}).get("bundle.pem", "")
+    if "BEGIN CERTIFICATE" not in bundle:
+        pytest.fail("The OSAC ca-bundle ConfigMap has no bundle.pem CA certificate")
+    path = tmp_path_factory.mktemp("osac-mcp") / "ca-bundle.pem"
+    path.write_text(bundle)
+
+    previous = os.environ.get("REQUESTS_CA_BUNDLE")
+    os.environ["REQUESTS_CA_BUNDLE"] = str(path)
+    try:
+        yield str(path)
+    finally:
+        if previous is None:
+            os.environ.pop("REQUESTS_CA_BUNDLE", None)
+        else:
+            os.environ["REQUESTS_CA_BUNDLE"] = previous
+
+
+def _mcp_token_source(
+    *, mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, username: str
+) -> Callable[[], str]:
+    resource_url = f"{mcp_url.rstrip('/')}/"
+
+    def token_source() -> str:
+        return get_mcp_token(
+            keycloak_url=keycloak_url,
+            realm=keycloak_realm,
+            username=username,
+            password=jwt_password,
+            resource_url=resource_url,
+        )
+
+    return token_source
+
+
+@pytest.fixture(scope="module")
+def mcp_token_source_tenant1(
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str
+) -> Callable[[], str]:
+    return _mcp_token_source(
+        mcp_url=mcp_url,
+        keycloak_url=keycloak_url,
+        keycloak_realm=keycloak_realm,
+        jwt_password=jwt_password,
+        username="tenant1_admin",
+    )
+
+
+@pytest.fixture(scope="module")
+def mcp_token_source_tenant2(
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str
+) -> Callable[[], str]:
+    return _mcp_token_source(
+        mcp_url=mcp_url,
+        keycloak_url=keycloak_url,
+        keycloak_realm=keycloak_realm,
+        jwt_password=jwt_password,
+        username="tenant2_admin",
+    )
+
+
+@pytest.fixture(scope="module")
+def mcp_tenant1(mcp_url: str, mcp_token_source_tenant1: Callable[[], str]) -> Iterator[MCPClient]:
+    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant1)
+    try:
+        client.connect()
+        yield client
+    finally:
+        client.close()
+
+
+@pytest.fixture(scope="module")
+def mcp_tenant2(mcp_url: str, mcp_token_source_tenant2: Callable[[], str]) -> Iterator[MCPClient]:
+    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant2)
+    try:
+        client.connect()
+        yield client
+    finally:
+        client.close()
+
+
+@pytest.fixture(scope="module")
+def mcp_external_pool(
+    private_grpc: GRPCClient, k8s_hub_client: K8sClient, external_ip_pool_cidr: str, test_run_id: str
+) -> Iterator[dict[str, object]]:
+    pool: dict[str, object] = {}
+    try:
+        stack.resolve_external_ip_pool(
+            private_grpc=private_grpc,
+            k8s_hub_client=k8s_hub_client,
+            name=f"mcp-network-pool-{test_run_id}",
+            cidr=external_ip_pool_cidr,
+            record=pool,
+        )
+        stack.assert_pool_routed(external_ip_pool_cidr)
+        stack.check_pool_ready(private_grpc, pool, cidr=external_ip_pool_cidr, needed=2)
+        yield pool
+    finally:
+        if pool.get("owned"):
+            pool_id = str(pool.get("id", ""))
+            pool_cr = str(pool.get("cr", ""))
+            wait_owned_gone(
+                description=f"ExternalIPPool {pool_id} gone",
+                api_gone=lambda: pool_id not in private_grpc.list_external_ip_pool_ids(),
+                cr_gone=lambda: not pool_cr or not k8s_hub_client.is_present(resource="externalippool", name=pool_cr),
+                delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
+                resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
+                resource_id=pool_id,
+            )

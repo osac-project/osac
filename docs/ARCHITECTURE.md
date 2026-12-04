@@ -112,10 +112,10 @@ CR independently, is what actually drives provisioning:
 
 **bare-metal-fulfillment-operator:**
 - Location: `bare-metal-fulfillment-operator/`
-- CRD types: BareMetalInstance, BareMetalPool (`api/v1alpha1/`)
-- Controllers: `baremetalinstance_controller.go`, `baremetalpool_controller.go` (`internal/controller/`)
-- Triggers: BareMetalInstance/BareMetalPool resources created/updated in Kubernetes
-- Responsibilities: Orchestrates bare-metal host provisioning via Metal3 integration; manages pool-based allocation of bare-metal hosts
+- CRD types: BareMetalInstance (`api/v1alpha1/`)
+- Controllers: `baremetalinstance_controller.go` (`internal/controller/`)
+- Triggers: BareMetalInstance resources created/updated in Kubernetes
+- Responsibilities: Orchestrates bare-metal host provisioning via Metal3 integration; claims bare-metal hosts directly from the inventory
 
 ## Error Handling
 

@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	"github.com/osac-project/osac/osac-notifications/internal/dlq"
@@ -83,6 +84,18 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 	// Step 2: Accept the CE (intent) request.
 	result, err := i.intents.AcceptIntent(ctx, accepted)
 	if err != nil {
+		if permanentInputError(err) {
+			i.logger.InfoContext(ctx, "Rejected notification intent with permanent input error",
+				slog.String("tenant", accepted.Tenant),
+				slog.String("source", accepted.Source),
+				slog.String("id", accepted.ID),
+				slog.Any("error", err),
+			)
+			if dlqErr := i.dlq.Publish(ctx, accepted.Tenant, body, err.Error()); dlqErr != nil {
+				return 0, fmt.Errorf("dlq permanent input reject: %w", dlqErr)
+			}
+			return Rejected, nil
+		}
 		return 0, fmt.Errorf("store intent: %w", err)
 	}
 	if result == intent.Completed || result == intent.Failed {
@@ -98,4 +111,15 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 	// Step 3: Process fanout for notification inbox.
 	// Step 4: On success mark intent completed (handled inside Processor.Intent).
 	return Accepted, i.processor.Intent(ctx, i.intents, accepted, body)
+}
+
+// permanentInputError detects non-retryable Postgres/input errors from AcceptIntent.
+func permanentInputError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unsupported unicode") ||
+		strings.Contains(msg, "invalid input") ||
+		strings.Contains(msg, "cannot convert")
 }

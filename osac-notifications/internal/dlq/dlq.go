@@ -47,12 +47,15 @@ func TopicForTenant(tenant string) string {
 }
 
 // Publish sends payload to the tenant DLQ topic with a reason header.
-func (p *KafkaPublisher) Publish(_ context.Context, tenant string, payload []byte, reason string) error {
+func (p *KafkaPublisher) Publish(ctx context.Context, tenant string, payload []byte, reason string) error {
 	if p == nil || p.producer == nil {
 		return fmt.Errorf("dlq publisher is not configured")
 	}
 	if tenant == "" {
 		return fmt.Errorf("dlq tenant is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	msg := &sarama.ProducerMessage{
 		Topic: TopicForTenant(tenant),

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -28,6 +29,8 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/cevent"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+const createTimeout = 30 * time.Second
 
 // ErrNonRetryable marks fan-out failures that should not stay pending (failed + DLQ).
 var ErrNonRetryable = errors.New("non-retryable")
@@ -102,14 +105,17 @@ func (i *Inbox) FanOut(ctx context.Context, accepted *cevent.Accepted) error {
 			object.GetSpec().SetDetails(details)
 		}
 
-		_, err := i.client.Create(ctx, privatev1.NotificationsCreateRequest_builder{
+		createCtx, cancel := context.WithTimeout(ctx, createTimeout)
+		_, err := i.client.Create(createCtx, privatev1.NotificationsCreateRequest_builder{
 			Object: object,
 		}.Build())
+		cancel()
 		if err != nil {
 			if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 				continue
 			}
 			wrapped := fmt.Errorf("create inbox notification for recipient %q: %w", userID, err)
+			// DeadlineExceeded is transient, not Permanent.
 			if permanentGRPC(err) {
 				return fmt.Errorf("%w: %w", ErrNonRetryable, wrapped)
 			}

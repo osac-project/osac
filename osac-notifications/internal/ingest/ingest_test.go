@@ -174,4 +174,18 @@ var _ = Describe("Ingest", func() {
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(BeEmpty())
 		Expect(dead.len()).To(Equal(1))
 	})
+
+	It("fails to DLQ after three transient fan-out attempts", func() {
+		store := intent.NewTestStore()
+		client := &fakeClient{err: errors.New("unavailable")}
+		dead := &recordingDLQ{}
+		pipeline := newPipeline(store, client, dead)
+		for i := 0; i < 3; i++ {
+			outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(outcome).To(Equal(ingest.Accepted))
+		}
+		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(Equal(intent.StatusFailed))
+		Expect(dead.len()).To(Equal(1))
+	})
 })

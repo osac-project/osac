@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package cevent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -71,10 +72,10 @@ type Data struct {
 
 // Accepted is a validated CloudEvent ready for intent storage and fan-out.
 type Accepted struct {
-	Event     cloudevents.Event
-	Tenant    string
-	Source    string
-	ID        string
+	Event    cloudevents.Event
+	Tenant   string
+	Source   string
+	ID       string
 	Kind     string
 	Type     string
 	Severity string
@@ -117,6 +118,9 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	topicTenant, err := TenantFromTopic(topic)
 	if err != nil {
 		return nil, err
+	}
+	if bytes.IndexByte(body, 0) >= 0 {
+		return nil, fmt.Errorf("payload contains NUL byte")
 	}
 
 	event, err := Parse(body)

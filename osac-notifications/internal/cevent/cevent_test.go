@@ -25,15 +25,15 @@ import (
 
 func validBody(overrides map[string]any) []byte {
 	base := map[string]any{
-		"specversion":            "1.0",
-		"id":                     "fulfillment-ci-1",
-		"source":                 "osac-fulfillment",
-		"type":                   "osac.notification.event.resource_created",
-		"time":                   "2026-11-07T18:05:00Z",
-		"datacontenttype":        "application/json",
-		"osactenant":             "acme",
-		"kind":                   "event",
-		"severity": "info",
+		"specversion":     "1.0",
+		"id":              "fulfillment-ci-1",
+		"source":          "osac-fulfillment",
+		"type":            "osac.notification.event.resource_created",
+		"time":            "2026-11-07T18:05:00Z",
+		"datacontenttype": "application/json",
+		"osactenant":      "acme",
+		"kind":            "event",
+		"severity":        "info",
 		"data": map[string]any{
 			"title": "Compute instance ready",
 			"recipients": []map[string]any{
@@ -100,5 +100,31 @@ var _ = Describe("CloudEvent validation", func() {
 			},
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("at least one recipient")))
+	})
+
+	It("preserves valid string data_base64 through Parse", func() {
+		// {"title":"Ready","recipients":[{"type":"user","id":"u1"}]}
+		const encoded = "eyJ0aXRsZSI6IlJlYWR5IiwicmVjaXBpZW50cyI6W3sidHlwZSI6InVzZXIiLCJpZCI6InUxIn1dfQ=="
+		body := []byte(`{
+			"specversion":"1.0",
+			"id":"evt-1",
+			"source":"osac-fulfillment",
+			"type":"osac.notification.event.resource_created",
+			"time":"2026-11-07T18:05:00Z",
+			"osactenant":"acme",
+			"kind":"event",
+			"severity":"info",
+			"data_base64":"` + encoded + `"
+		}`)
+		event, err := cevent.Parse(body)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(event.ID()).To(Equal("evt-1"))
+	})
+
+	It("rejects payloads containing NUL bytes", func() {
+		body := validBody(nil)
+		body = append(body[:len(body)/2], append([]byte{0}, body[len(body)/2:]...)...)
+		_, err := cevent.Validate("osac.notifications.acme", body, grant.DefaultMap)
+		Expect(err).To(MatchError(ContainSubstring("NUL byte")))
 	})
 })

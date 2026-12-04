@@ -91,6 +91,20 @@ func (m *TestStore) MarkStatus(_ context.Context, tenant, source, id, status str
 	return nil
 }
 
+// RecordAttempt implements Intents.
+func (m *TestStore) RecordAttempt(_ context.Context, tenant, source, id string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := memoryKey{tenant, source, id}
+	row, ok := m.rows[key]
+	if !ok || row.status != StatusPending {
+		return 0, fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotPending)
+	}
+	row.record.Attempts++
+	m.rows[key] = row
+	return row.record.Attempts, nil
+}
+
 // ListPending implements Intents.
 func (m *TestStore) ListPending(_ context.Context, limit int) ([]Record, error) {
 	m.mu.Lock()

@@ -23,6 +23,8 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
 )
 
+const maxFanOutAttempts = 3
+
 // Processor fans out accepted intents and handles permanent vs transient failures.
 type Processor struct {
 	logger *slog.Logger
@@ -42,8 +44,7 @@ func NewProcessor(logger *slog.Logger, inbox *Inbox, deadLetter dlq.Publisher) *
 }
 
 // Intent fans out accepted. On permanent fail it DLQs and MarkFailed (returning that
-// error). On transient fail it logs and returns nil (leave pending). On success it
-// MarkCompleted (logs mark errors, returns nil).
+// error). On transient fail it records an attempt.
 func (p *Processor) Intent(ctx context.Context, store intent.Intents, accepted *cevent.Accepted, payload []byte) error {
 	if err := p.inbox.FanOut(ctx, accepted); err != nil {
 		if Permanent(err) {
@@ -55,10 +56,32 @@ func (p *Processor) Intent(ctx context.Context, store intent.Intents, accepted *
 			)
 			return p.Fail(ctx, store, accepted.Tenant, accepted.Source, accepted.ID, payload, err.Error())
 		}
+		attempts, recErr := store.RecordAttempt(ctx, accepted.Tenant, accepted.Source, accepted.ID)
+		if recErr != nil {
+			p.logger.ErrorContext(ctx, "Failed to record fan-out attempt; leaving intent pending",
+				slog.String("tenant", accepted.Tenant),
+				slog.String("source", accepted.Source),
+				slog.String("id", accepted.ID),
+				slog.Any("error", recErr),
+			)
+			return nil
+		}
+		if attempts >= maxFanOutAttempts {
+			reason := fmt.Sprintf("fan-out failed after %d attempts: %v", attempts, err)
+			p.logger.ErrorContext(ctx, "Inbox fan-out exhausted attempts; writing DLQ and marking failed",
+				slog.String("tenant", accepted.Tenant),
+				slog.String("source", accepted.Source),
+				slog.String("id", accepted.ID),
+				slog.Int("attempts", attempts),
+				slog.Any("error", err),
+			)
+			return p.Fail(ctx, store, accepted.Tenant, accepted.Source, accepted.ID, payload, reason)
+		}
 		p.logger.ErrorContext(ctx, "Inbox fan-out failed; leaving intent pending",
 			slog.String("tenant", accepted.Tenant),
 			slog.String("source", accepted.Source),
 			slog.String("id", accepted.ID),
+			slog.Int("attempts", attempts),
 			slog.Any("error", err),
 		)
 		return nil

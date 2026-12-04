@@ -35,6 +35,9 @@ const (
 	DefaultSessionInterval = time.Minute
 
 	discoverBackoff = 5 * time.Second
+
+	handleAttempts = 3
+	handleBackoff  = time.Second
 )
 
 // Handler processes Kafka messages through the notification ingest pipeline.
@@ -70,9 +73,29 @@ func (h *Handler) ConsumeClaim(session sarama.ConsumerGroupSession, claim sarama
 			session.MarkMessage(message, "")
 			continue
 		}
-		outcome, err := h.ingest.Handle(session.Context(), message.Topic, message.Value)
-		if err != nil {
-			return fmt.Errorf("process topic=%s offset=%d: %w", message.Topic, message.Offset, err)
+		var (
+			outcome ingest.Outcome
+			err     error
+		)
+		for attempt := 1; attempt <= handleAttempts; attempt++ {
+			outcome, err = h.ingest.Handle(session.Context(), message.Topic, message.Value)
+			if err == nil {
+				break
+			}
+			if attempt == handleAttempts {
+				return fmt.Errorf("process topic=%s offset=%d: %w", message.Topic, message.Offset, err)
+			}
+			h.logger.ErrorContext(session.Context(), "Handle failed; retrying message",
+				slog.String("topic", message.Topic),
+				slog.Int64("offset", message.Offset),
+				slog.Int("attempt", attempt),
+				slog.Any("error", err),
+			)
+			select {
+			case <-session.Context().Done():
+				return session.Context().Err()
+			case <-time.After(handleBackoff):
+			}
 		}
 		if outcome == ingest.Rejected {
 			h.logger.DebugContext(session.Context(), "Committed rejected notification CloudEvent",

@@ -17,8 +17,39 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 | Envtest | `internal/controller/` | Kubernetes API, etcd, OSAC and static Metal3 CRDs | Metal3 controller, Ironic/BMC, hardware and some provider clients faked. |
 | Component integration | Deployed `test/integration/` | Deployed operator, CRDs, API, pool/instance flows, status | Static `BareMetalHost` state and simulated transitions; no real Metal3 operator, Ironic, BMC or hardware. |
 | Component integration (CI) | Installer Kind target, `SUITE=bmf` | BMF-only suite, then deployed BMF and OSAC controllers against a capture-only AAP service | Static Metal3 state and Fabric outcomes; no real Metal3, Fabric, Ironic, BMC or hardware. Deployed automatic ExternalIP feedback remains a gap under [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619). |
-| Contract | None dedicated | No real provider boundary | Static Metal3 CRDs, patched status and simulated transitions do not exercise a real contract; follow [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) for qualifying coverage. |
+| Contract | Real NetBox Community version matrix tracked in [OSAC-7518](https://redhat.atlassian.net/browse/OSAC-7518) | Real NetBox REST semantics | The HTTP fixture shared by Envtest and Kind exercises OSAC behavior. |
+| Component integration (Kind) | Installer BMF NetBox test target | Deployed BMF controller, Kubernetes API, Metal3 CRDs | NetBox, the Secret API and OAuth token issuance are mocked in-cluster; Metal3/Ironic/BMC hardware remains absent. See [OSAC-7519](https://redhat.atlassian.net/browse/OSAC-7519). |
 | E2E | Cross-component suites | Fulfillment-to-operator journeys where available | Real hardware and providers remain environment-dependent. |
+
+Run the NetBox component suite from the repository root on a dedicated Kind cluster:
+
+```bash
+make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox \
+  INFRA_VALUES_EXTRA='-f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-infra-values.yaml'
+make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox SUITE=bmf-netbox
+```
+
+The infrastructure overlay disables Keycloak and its OpenBao integration.
+The fixture setup supplies test OAuth credentials for the mock token endpoint.
+The happy path checks host claim and release with credentials from a mock
+TLS gRPC Secret API. The suite loads the pinned WireMock gRPC extension into
+the Quay image and derives its descriptors from the generated OSAC APIs.
+The recovery cases exercise empty NetBox lists, connections closed without a
+response, HTTP 500 responses, and timeouts. A missing BMC Secret makes BMF
+mark the device failed. Secret API timeouts and server errors preserve the
+BMI's host selection so it can allocate after the fixture recovers.
+The NetBox full-install E2E exercises the real Fulfillment path.
+Pull request and merge-queue CI build the test images once and run Metal3 and
+NetBox in parallel on separate Kind clusters. The NetBox envtest specs cover
+selection, allocation, release, claim recovery, and reading the requested
+interface MAC from a second page with an in-process reconciler. The Kind
+cases reuse the NetBox WireMock mappings and exercise the production Secret
+API client against the fixture.
+
+Envtest and Kind pull the same digest-pinned Linux AMD64 WireMock image
+from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.
+To use Podman, configure its API socket and set `CONTAINER_TOOL=podman`.
+[Testcontainers Podman setup](https://golang.testcontainers.org/system_requirements/using_podman/#podman-socket-activation).
 
 ## Coverage notes
 
@@ -62,5 +93,6 @@ The Kind suite stops at static Metal3 resources and simulated provider status.
 Changes to the real Metal3/Ironic/BMC/provider boundary must add qualifying
 coverage under [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) or its
 contract-test follow-up; extending the static-fixture suite alone is insufficient.
+Real NetBox compatibility remains tracked in [OSAC-7518](https://redhat.atlassian.net/browse/OSAC-7518).
 
 BMaaS handoff and cleanup coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

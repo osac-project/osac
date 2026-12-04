@@ -104,7 +104,7 @@ var _ = Describe("Private storage tiers server", func() {
 						Name: "test-backend",
 					}.Build(),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider: "vast",
+						Provider: "pure",
 						Endpoint: "https://storage.example.com:8443",
 						Credentials: privatev1.StorageBackendCredentials_builder{
 							Username: "admin",
@@ -436,6 +436,21 @@ var _ = Describe("Private storage tiers server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
+			const credentialedID = "credentialed-vast"
+			_, err = server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
+				Id:       credentialedID,
+				Metadata: privatev1.Metadata_builder{Name: credentialedID, Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.StorageBackendSpec_builder{
+					Provider: "vast",
+					Endpoint: "https://vast.example.com",
+					Credentials: privatev1.StorageBackendCredentials_builder{
+						Username: "admin",
+						Password: testBackendPassword,
+					}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
 			object := privatev1.StorageTier_builder{
 				Metadata: privatev1.Metadata_builder{Name: "delegated-tier"}.Build(),
 				Spec: privatev1.StorageTierSpec_builder{
@@ -464,10 +479,10 @@ var _ = Describe("Private storage tiers server", func() {
 			Expect(status.Code(update(block, "spec.protocol"))).To(Equal(codes.InvalidArgument))
 			Expect(status.Code(update(block, "spec. protocol"))).To(Equal(codes.InvalidArgument))
 			credentialedAssociation := privatev1.StorageTierSpec_builder{
-				Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()},
+				Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()},
 			}.Build()
 			Expect(status.Code(update(credentialedAssociation, "spec.backends"))).To(Equal(codes.InvalidArgument))
-			block.SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()})
+			block.SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()})
 			Expect(update(block, "spec.protocol", "spec.backends")).To(Succeed())
 			Expect(status.Code(update(object.GetSpec(), "spec.backends"))).To(Equal(codes.InvalidArgument))
 			Expect(status.Code(update(object.GetSpec(), "spec.backends.0"))).To(Equal(codes.InvalidArgument))
@@ -477,7 +492,7 @@ var _ = Describe("Private storage tiers server", func() {
 					Metadata: privatev1.Metadata_builder{Name: "credentialed-block"}.Build(),
 					Spec: privatev1.StorageTierSpec_builder{
 						Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
-						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()},
+						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -517,7 +532,7 @@ var _ = Describe("Private storage tiers server", func() {
 			got, err := server.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.GetObject().GetSpec().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK))
-			Expect(got.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(backendID))
+			Expect(got.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(credentialedID))
 		})
 
 		It("Delete removes the object", func() {

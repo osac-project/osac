@@ -1018,6 +1018,11 @@ func validateBareMetalUserDataImmutability(
 	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
 	updatingUserDataSource bool,
 ) error {
+	if updatingUserDataSource && existingSpec.GetUserDataSource() == nil &&
+		newSpec.GetUserDataSource().GetSecret() != nil {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"cannot add spec.user_data_source.secret: user_data_source is immutable after creation")
+	}
 	isAtomicMigration := updatingUserDataSource &&
 		existingSpec.GetUserDataSource().HasInline() && newSpec.GetUserDataSource().GetSecret() != nil
 	if updatingUserDataSource && existingSpec.GetUserDataSource().GetInline() != newSpec.GetUserDataSource().GetInline() && !isAtomicMigration {

@@ -475,7 +475,7 @@ var _ = Describe("User data secret validation", func() {
 		)).To(Succeed())
 	})
 
-	It("allows a BareMetal Secret reference to be assigned when no user data exists", func() {
+	It("rejects assigning a BareMetal Secret reference when no user data exists", func() {
 		server, err := NewPrivateBareMetalInstancesServer().SetLogger(logger).
 			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -497,8 +497,10 @@ var _ = Describe("User data secret validation", func() {
 		Expect(server.validateAndResolveUserDataSecret(ctx, request.GetObject().GetSpec(), false)).To(Succeed())
 		candidate := proto.Clone(created.GetObject()).(*privatev1.BareMetalInstance)
 		candidate.GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{Secret: request.GetObject().GetSpec().GetUserDataSource().GetSecret()}.Build())
-		Expect(validateBareMetalImmutability(
+		err = validateBareMetalImmutability(
 			created.GetObject(), candidate, request.GetUpdateMask(),
-		)).To(Succeed())
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("user_data_source is immutable after creation"))
 	})
 })

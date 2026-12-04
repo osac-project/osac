@@ -109,6 +109,44 @@ func deleteTenantInNamespace(ctx context.Context, namespace, name string) {
 }
 
 var _ = Describe("ComputeInstance Controller", func() {
+	It("rejects a ComputeInstance with both user data references", func(ctx SpecContext) {
+		resource := &osacv1alpha1.ComputeInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: "user-data-source-validation", Namespace: "default"},
+			Spec:       newTestComputeInstanceSpec("test_template"),
+		}
+		resource.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+		resource.Spec.UserDataSecretRef = &corev1.LocalObjectReference{Name: "local-secret"}
+		Expect(k8sClient.Create(ctx, resource)).To(MatchError(ContainSubstring("mutually exclusive")))
+	})
+
+	DescribeTable("allows setting the Fulfillment Secret reference once",
+		func(ctx SpecContext, name string, localRef *corev1.LocalObjectReference) {
+			resource := &osacv1alpha1.ComputeInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec:       newTestComputeInstanceSpec("test_template"),
+			}
+			resource.Spec.UserDataSecretRef = localRef
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, resource)
+
+			updated := resource.DeepCopy()
+			updated.Spec.UserDataSecretRef = nil
+			updated.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+			Expect(k8sClient.Patch(ctx, updated, client.MergeFrom(resource))).To(Succeed())
+			Expect(updated.Spec.UserDataSecretRef).To(BeNil())
+			Expect(updated.Spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}))
+			resource = updated.DeepCopy()
+
+			updated.Spec.UserDataFulfillmentSecretRef.ID = "another-id"
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+
+			updated = resource.DeepCopy()
+			updated.Spec.UserDataFulfillmentSecretRef = nil
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+		},
+		Entry("from no user data", "user-data-initial-reference", nil),
+		Entry("when replacing an inline staging reference", "user-data-reference-migration", &corev1.LocalObjectReference{Name: "local-secret"}),
+	)
 	Context("When reconciling a resource", func() {
 		const resourceName = "test-resource"
 		const namespaceName = "default"

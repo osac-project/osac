@@ -42,6 +42,7 @@ class WaitResourceKind(StrEnum):
     BARE_METAL_HOST = "BareMetalHost"
     NAMESPACE = "Namespace"
     SERVICE = "Service"
+    SECRET = "Secret"
     SUBSCRIPTION = "Subscription"
     CLUSTER_SERVICE_VERSION = "ClusterServiceVersion"
     CONFIG_MAP = "ConfigMap"

@@ -336,7 +336,7 @@ For example:
 curl --cacert <ca-bundle.pem> \
   --header "authorization: Bearer $OSAC_TOKEN" \
   --write-out "\n%{http_code}\n" \
-  https://<public-api-host>/api/fulfillment/v1/baremetal_instances
+  https://<public-api-host>/api/fulfillment/v1/bare_metal_instances
 ```
 
 An enabled service should return its normal API response. A disabled service

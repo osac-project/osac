@@ -1540,7 +1540,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					Expect(in.GetId()).To(Equal("be-netapp"))
-					return newTestCSPManagedBackendGetResponse("netapp"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -1626,7 +1626,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "be-netapp":
-						return newTestCSPManagedBackendGetResponse("netapp"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "be-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -1701,7 +1701,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			}
 			reconciler.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("netapp"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -1885,7 +1885,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			}
 			reconciler.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("netapp"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -1933,7 +1933,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				preOnboardTenant,
 				[]string{"platinum", "fast"},
 				[]provisioning.TierDefinition{{Name: "fast", Provider: "vast"}},
-				[]provisioning.TierDefinition{{Name: "gold", Provider: "netapp"}},
+				[]provisioning.TierDefinition{{Name: "gold", Provider: cspManagedProvider}},
 			)).To(Equal([]string{"platinum"}))
 		})
 
@@ -2115,7 +2115,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					if in.GetId() == "be-netapp" {
-						return newTestCSPManagedBackendGetResponse("netapp"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					}
 					return nil, status.Error(codes.NotFound, "backend not found")
 				},
@@ -2179,7 +2179,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			reconciler.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					backendsGetCalls++
-					return newTestCSPManagedBackendGetResponse("netapp"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -2391,7 +2391,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "be-netapp":
-						return newTestCSPManagedBackendGetResponse("netapp"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "be-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -2582,7 +2582,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "be-netapp":
-						return newTestCSPManagedBackendGetResponse("netapp"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "be-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					case "be-vast-secret":
@@ -3050,7 +3050,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "be-vast-csp":
-						return newTestCSPManagedBackendWithCredentialsGetResponse("vast", "secret-vast-csp-password"), nil
+						return newTestCSPManagedBackendWithCredentialsGetResponse("secret-vast-csp-password"), nil
 					case "be-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:

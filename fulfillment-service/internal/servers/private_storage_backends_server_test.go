@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -41,7 +42,7 @@ const (
 	testOtherPassword = "other-secret"
 )
 
-var _ = Describe("Storage backend ownership", func() {
+var _ = Describe("Storage backend provider", func() {
 	var server *PrivateStorageBackendsServer
 	BeforeEach(func() {
 		var err error
@@ -51,10 +52,9 @@ var _ = Describe("Storage backend ownership", func() {
 	})
 
 	backend := func(cspManaged bool) *privatev1.StorageBackend {
-		spec := privatev1.StorageBackendSpec_builder{
-			Provider: "vast", CspManaged: cspManaged,
-		}.Build()
+		spec := privatev1.StorageBackendSpec_builder{Provider: cspManagedProvider}.Build()
 		if !cspManaged {
+			spec.SetProvider("vast")
 			spec.SetEndpoint("https://storage.example.com")
 			spec.SetCredentials(privatev1.StorageBackendCredentials_builder{
 				Username: "admin", Password: testPassword,
@@ -73,7 +73,7 @@ var _ = Describe("Storage backend ownership", func() {
 		return response.GetObject()
 	}
 
-	DescribeTable("validates NetApp ownership before database persistence",
+	DescribeTable("validates storage backend providers before database persistence",
 		func(provider string, cspManaged, accepted bool) {
 			Expect(suiteTx.End(ctx)).To(Succeed())
 			suiteTx = nil
@@ -95,10 +95,10 @@ var _ = Describe("Storage backend ownership", func() {
 			})
 			if accepted {
 				Expect(err).NotTo(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetCspManaged()).To(Equal(cspManaged))
+				Expect(response.GetObject().GetSpec().GetProvider()).To(Equal(provider))
 			} else {
 				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-				Expect(err.Error()).To(ContainSubstring("OSAC-managed NetApp storage is not supported; set cspManaged to true"))
+				Expect(err.Error()).To(ContainSubstring("OSAC-managed NetApp storage is not supported; use provider 'csp-managed'"))
 				Expect(response).To(BeNil())
 			}
 			listed, err := database.WithNewTx(ctx, func(txCtx context.Context) (*privatev1.StorageBackendsListResponse, error) {
@@ -115,131 +115,93 @@ var _ = Describe("Storage backend ownership", func() {
 			}
 		},
 		Entry("OSAC-managed NetApp", "netapp", false, false),
-		Entry("CSP-managed NetApp", "netapp", true, true),
+		Entry("CSP-managed", cspManagedProvider, true, true),
 		Entry("OSAC-managed VAST", "vast", false, true),
 		Entry("OSAC-managed Pure", "pure", false, true),
 	)
 
-	DescribeTable("persists ownership without adding connection details",
-		func(provider string) {
-			object := backend(true)
-			object.GetSpec().SetProvider(provider)
-			response, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			got, err := server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: response.GetObject().GetId()}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got.GetObject().GetSpec().GetCspManaged()).To(BeTrue())
-			Expect(got.GetObject().GetSpec().GetEndpoint()).To(BeEmpty())
-			Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
-			Expect(got.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
-		},
-		Entry("NetApp", "netapp"), Entry("VAST", "vast"), Entry("Pure", "pure"),
-	)
+	It("rejects a retired binary ownership field before storing a managed backend", func() {
+		object := backend(false)
+		wire := protowire.AppendTag(nil, 5, protowire.VarintType)
+		object.GetSpec().ProtoReflect().SetUnknown(protowire.AppendVarint(wire, 1))
+		_, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("use provider 'csp-managed'"))
 
-	It("preserves CSP-managed NetApp ownership on a partial description update", func() {
-		object := backend(true)
-		object.GetSpec().SetProvider("netapp")
-		created, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
-		Expect(err).NotTo(HaveOccurred())
+		object.SetId(create(false).GetId())
 		_, err = server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
+			Object:     object,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec"}},
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("use provider 'csp-managed'"))
+	})
+
+	It("persists a CSP-managed backend and updates its description", func() {
+		created := create(true)
+		_, err := server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
 			Object: privatev1.StorageBackend_builder{
-				Id:   created.GetObject().GetId(),
-				Spec: privatev1.StorageBackendSpec_builder{Description: "Updated NetApp description"}.Build(),
+				Id:   created.GetId(),
+				Spec: privatev1.StorageBackendSpec_builder{Description: "Updated description"}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.description"}},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		got, err := server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+
+		got, err := server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: created.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal("netapp"))
-		Expect(got.GetObject().GetSpec().GetCspManaged()).To(BeTrue())
-		Expect(got.GetObject().GetSpec().GetDescription()).To(Equal("Updated NetApp description"))
+		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal(cspManagedProvider))
+		Expect(got.GetObject().GetSpec().GetDescription()).To(Equal("Updated description"))
+		Expect(got.GetObject().GetSpec().GetEndpoint()).To(BeEmpty())
+		Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
+		Expect(got.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
 	})
 
-	DescribeTable("rejects ownership changes after applying the update mask",
-		func(cspManaged bool, paths []string) {
+	DescribeTable("rejects provider changes after applying the update mask",
+		func(cspManaged bool, newProvider string, paths []string) {
 			created := create(cspManaged)
 			candidate := proto.Clone(created).(*privatev1.StorageBackend)
-			candidate.GetSpec().SetCspManaged(!cspManaged)
-			// Keep both ownership modes structurally valid so this tests immutability.
-			candidate.GetSpec().SetEndpoint("https://storage.example.com")
-			candidate.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{
-				Username: "admin", Password: testPassword,
-			}.Build())
+			candidate.GetSpec().SetProvider(newProvider)
+			if newProvider == cspManagedProvider {
+				candidate.GetSpec().SetEndpoint("")
+				candidate.GetSpec().SetCredentials(nil)
+			} else {
+				candidate.GetSpec().SetEndpoint("https://storage.example.com")
+				candidate.GetSpec().SetCredentials(backend(false).GetSpec().GetCredentials())
+			}
 			request := privatev1.StorageBackendsUpdateRequest_builder{Object: candidate}.Build()
 			if paths != nil {
 				request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
 			}
 			_, err := server.Update(ctx, request)
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-			Expect(err.Error()).To(ContainSubstring("spec.csp_managed"))
+			Expect(err.Error()).To(ContainSubstring("spec.provider"))
 			got, err := server.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: created.GetId()}.Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(got.GetObject().GetSpec().GetCspManaged()).To(Equal(cspManaged))
+			Expect(got.GetObject().GetSpec().GetProvider()).To(Equal(created.GetSpec().GetProvider()))
 		},
-		Entry("OSAC to CSP, leaf mask", false, []string{"spec.csp_managed"}),
-		Entry("CSP to OSAC, leaf mask", true, []string{"spec.csp_managed", "spec.endpoint", "spec.credentials"}),
-		Entry("OSAC to CSP, whole spec", false, []string{"spec"}),
-		Entry("CSP to OSAC, whole spec", true, []string{"spec"}),
-		Entry("OSAC to CSP, full replacement", false, nil),
-		Entry("CSP to OSAC, full replacement", true, nil),
+		Entry("OSAC to CSP, leaf mask", false, cspManagedProvider, []string{"spec.provider", "spec.endpoint", "spec.credentials"}),
+		Entry("CSP to OSAC, whole spec", true, "vast", []string{"spec"}),
+		Entry("OSAC to OSAC, full replacement", false, "pure", nil),
 	)
 
-	DescribeTable("preserves ownership on unrelated and empty masks",
-		func(cspManaged bool, paths []string) {
-			created := create(cspManaged)
-			response, err := server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
-				Object: privatev1.StorageBackend_builder{
-					Id: created.GetId(),
-					Spec: privatev1.StorageBackendSpec_builder{
-						Description: "Updated description", CspManaged: !cspManaged,
+	It("rejects a password Secret reference in a partial CSP-managed update", func() {
+		created := create(true)
+		_, err := server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
+			Object: privatev1.StorageBackend_builder{
+				Id: created.GetId(),
+				Spec: privatev1.StorageBackendSpec_builder{
+					Credentials: privatev1.StorageBackendCredentials_builder{
+						Username:       "fixture-user",
+						PasswordSecret: privatev1.SecretLocalReference_builder{Id: "missing-secret"}.Build(),
 					}.Build(),
 				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
-			}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetCspManaged()).To(Equal(cspManaged))
-			if len(paths) > 0 {
-				Expect(response.GetObject().GetSpec().GetDescription()).To(Equal("Updated description"))
-			}
-		},
-		Entry("CSP-managed description", true, []string{"spec.description"}),
-		Entry("OSAC-managed description", false, []string{"spec.description"}),
-		Entry("CSP-managed no-op", true, []string{}),
-		Entry("OSAC-managed no-op", false, []string{}),
-	)
-
-	DescribeTable("validates cleared VAST connection details according to ownership",
-		func(cspManaged bool, paths []string, allowed bool) {
-			object := backend(cspManaged)
-			object.GetSpec().SetEndpoint("https://storage.example.com")
-			object.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{
-				Username: "admin", Password: testPassword,
-			}.Build())
-			created, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
-			Expect(err).NotTo(HaveOccurred())
-			response, err := server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
-				Object:     privatev1.StorageBackend_builder{Id: created.GetObject().GetId()}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
-			}.Build())
-			if !allowed {
-				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-				return
-			}
-			Expect(err).NotTo(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetCspManaged()).To(Equal(cspManaged))
-			Expect(response.GetObject().GetSpec().GetCredentials()).To(BeNil())
-			if cspManaged {
-				Expect(response.GetObject().GetSpec().GetEndpoint()).To(BeEmpty())
-			} else {
-				Expect(response.GetObject().GetSpec().GetEndpoint()).To(Equal(object.GetSpec().GetEndpoint()))
-			}
-		},
-		Entry("CSP-managed whole credentials and endpoint", true, []string{"spec.credentials", "spec.endpoint"}, true),
-		Entry("unused OSAC-managed VAST backend can drop credentials", false, []string{"spec.credentials"}, true),
-		Entry("OSAC-managed endpoint remains required", false, []string{"spec.endpoint"}, false),
-		Entry("CSP-managed remaining credentials must be valid", true, []string{"spec.credentials.password"}, false),
-	)
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.credentials"}},
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("do not accept an endpoint or credentials"))
+	})
 
 	Describe("VAST backend credential mode", func() {
 		var tiers *PrivateStorageTiersServer
@@ -272,7 +234,7 @@ var _ = Describe("Storage backend ownership", func() {
 			return err
 		}
 
-		It("allows a CSP-managed VAST backend without credentials on a block tier", func() {
+		It("allows a CSP-managed backend without credentials on a block tier", func() {
 			id := create(true).GetId()
 			Expect(createTier(ctx, "csp-block", id, privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK)).To(Succeed())
 		})
@@ -346,16 +308,6 @@ var _ = Describe("Storage backend ownership", func() {
 				return nil
 			})).To(Succeed())
 		}, Entry("tier commits first", true), Entry("credential removal commits first", false))
-	})
-
-	It("does not allow CSP-managed registration with a dangling Secret reference", func() {
-		object := backend(true)
-		object.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{
-			Username: "admin", PasswordSecret: privatev1.SecretLocalReference_builder{Id: "missing"}.Build(),
-		}.Build())
-		_, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
-		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-		Expect(err.Error()).To(ContainSubstring("there is no secret"))
 	})
 })
 
@@ -1050,6 +1002,7 @@ var _ = Describe("Password secret reference", func() {
 			Object: privatev1.StorageBackend_builder{
 				Id: created.GetObject().GetId(),
 				Spec: privatev1.StorageBackendSpec_builder{
+					Provider: created.GetObject().GetSpec().GetProvider(),
 					Credentials: privatev1.StorageBackendCredentials_builder{
 						Username: "admin",
 						Password: testOtherPassword,

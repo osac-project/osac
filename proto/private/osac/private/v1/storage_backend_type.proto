@@ -63,35 +63,45 @@ extend google.protobuf.FieldOptions {
 
 // Defines the desired configuration for a StorageBackend.
 message StorageBackendSpec {
+  reserved 5;
+  reserved "csp_managed";
+
   option (buf.validate.message).cel = {
     id: "netapp_requires_csp_managed"
-    message: "OSAC-managed NetApp storage is not supported; set cspManaged to true"
-    expression: "this.csp_managed || this.provider != 'netapp'"
+    message: "OSAC-managed NetApp storage is not supported; use provider 'csp-managed'"
+    expression: "this.provider != 'netapp'"
   };
   option (buf.validate.message).cel = {
     id: "osac_managed_endpoint_required"
     message: "endpoint is required for OSAC-managed storage backends"
-    expression: "this.csp_managed || this.endpoint != ''"
+    expression: "this.provider in ['csp-managed', 'netapp'] || this.endpoint != ''"
   };
   option (buf.validate.message).cel = {
     id: "osac_managed_credentials_required"
     message: "credentials are required for OSAC-managed storage backends other than VAST"
-    expression: "this.csp_managed || this.provider == 'vast' || has(this.credentials)"
+    expression: "this.provider in ['csp-managed', 'netapp'] || this.provider == 'vast' || has(this.credentials)"
   };
 
-  // Provider routing key. New StorageBackends may use "vast", "netapp", or
-  // "pure" (Pure FlashArray/FlashBlade), or "lvms" for deployment-managed
-  // local storage. The "netapp" provider requires cspManaged=true.
+  option (buf.validate.message).cel = {
+    id: "csp_managed_connection_forbidden"
+    message: "CSP-managed storage backends do not accept an endpoint or credentials"
+    expression: "this.provider != 'csp-managed' || (this.endpoint == '' && !has(this.credentials))"
+  };
+
+  // Provider routing key. Use "vast" or "pure" for OSAC-managed storage,
+  // "csp-managed" for externally managed storage, or "lvms" for
+  // deployment-managed local storage.
   //
   // This value is immutable once the StorageBackend is created.
   string provider = 1 [
     (buf.validate.field).string = {
       min_len: 1,
-      in: ["vast", "netapp", "pure", "lvms"]
+      in: ["vast", "netapp", "pure", "lvms", "csp-managed"]
     },
+    (google.api.field_behavior) = IMMUTABLE,
     (storage_backend_provider_options) = {
       choices: { key: "vast" display_name: "VAST Data" }
-      choices: { key: "netapp" display_name: "NetApp ONTAP" }
+      choices: { key: "csp-managed" display_name: "CSP-managed" }
       choices: { key: "pure" display_name: "Pure FlashArray/FlashBlade" }
     }
   ];
@@ -100,20 +110,12 @@ message StorageBackendSpec {
   string description = 2;
 
   // Management endpoint for the storage array. Accepts a URL or host:port format.
-  // Required for OSAC-managed backends; optional for CSP-managed backends.
+  // Required for OSAC-managed backends. Omit for CSP-managed backends.
   string endpoint = 3;
 
-  // Backend-wide credentials for the management API. Optional for CSP-managed backends.
+  // Backend-wide credentials for the management API. Omit for CSP-managed backends.
   // OSAC-managed VAST can omit these for NFS tiers. Other OSAC-managed providers require them.
   StorageBackendCredentials credentials = 4;
-
-  // When true, storage resources are managed by the Cloud Provider Admin.
-  // OSAC must not use endpoint or credentials to provision CSP-managed storage.
-  // Defaults to false. Immutable after creation.
-  bool csp_managed = 5 [
-    json_name = "cspManaged",
-    (google.api.field_behavior) = IMMUTABLE
-  ];
 }
 
 // Credentials for authenticating with a storage backend's management API.

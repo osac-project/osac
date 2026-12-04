@@ -39,8 +39,8 @@ func (s *storageBackendsServer) Create(_ context.Context, request *privatev1.Sto
 }
 
 var _ = Describe("Create storage backend", func() {
-	DescribeTable("sends the requested ownership and only supplied credentials",
-		func(provider string, flags []string, expectedError string, cspManaged, credentials bool) {
+	DescribeTable("sends the requested provider and applicable credentials",
+		func(provider string, flags []string, expectedError string, credentials bool) {
 			server := testing.NewServer()
 			DeferCleanup(server.Stop)
 			backends := &storageBackendsServer{}
@@ -70,7 +70,7 @@ var _ = Describe("Create storage backend", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backends.request).NotTo(BeNil())
 			spec := backends.request.GetObject().GetSpec()
-			Expect(spec.GetCspManaged()).To(Equal(cspManaged))
+			Expect(spec.GetProvider()).To(Equal(provider))
 			if credentials {
 				Expect(spec.GetCredentials().GetUsername()).To(Equal("admin"))
 				Expect(spec.GetCredentials().GetPassword()).To(Equal("fixture-password"))
@@ -78,22 +78,21 @@ var _ = Describe("Create storage backend", func() {
 				Expect(spec.GetCredentials()).To(BeNil())
 			}
 		},
-		Entry("CSP-managed without connection details", "netapp", []string{"--csp-managed"}, "", true, false),
-		Entry("CSP-managed with endpoint only", "netapp", []string{"--csp-managed", "--endpoint", "https://storage.example.com"}, "", true, false),
-		Entry("CSP-managed supplied credentials", "netapp", []string{"--csp-managed", "--username", "admin", "--password", "fixture-password"}, "", true, true),
-		Entry("CSP-managed incomplete username", "netapp", []string{"--csp-managed", "--password", "fixture-password"}, "username is required", true, false),
-		Entry("CSP-managed incomplete password", "netapp", []string{"--csp-managed", "--username", "admin"}, "password is required", true, false),
-		Entry("default ownership requires endpoint", "netapp", []string{}, "endpoint is required", false, false),
-		Entry("default ownership requires username", "netapp", []string{"--endpoint", "https://storage.example.com"}, "username is required", false, false),
-		Entry("default ownership requires password", "netapp", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false, false),
-		Entry("default ownership sends valid credentials", "netapp", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", false, true),
-		Entry("VAST endpoint only", "vast", []string{"--endpoint", "https://storage.example.com"}, "", false, false),
-		Entry("VAST still requires endpoint", "vast", []string{}, "endpoint is required", false, false),
-		Entry("VAST explicitly empty login", "vast", []string{"--endpoint", "https://storage.example.com", "--username=", "--password="}, "username is required", false, false),
-		Entry("VAST explicitly empty password alone", "vast", []string{"--endpoint", "https://storage.example.com", "--password="}, "username is required", false, false),
-		Entry("VAST supplied username requires password", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false, false),
-		Entry("VAST supplied password requires username", "vast", []string{"--endpoint", "https://storage.example.com", "--password", "fixture-password"}, "username is required", false, false),
-		Entry("VAST can send backend credentials", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", false, true),
-		Entry("Pure still requires credentials", "pure", []string{"--endpoint", "https://storage.example.com"}, "username is required", false, false),
+		Entry("CSP-managed without connection details", "csp-managed", nil, "", false),
+		Entry("CSP-managed with endpoint", "csp-managed", []string{"--endpoint", "https://storage.example.com"}, "do not accept an endpoint or credentials", false),
+		Entry("CSP-managed with credentials", "csp-managed", []string{"--username", "admin"}, "do not accept an endpoint or credentials", false),
+		Entry("removed ownership flag", "csp-managed", []string{"--csp-managed"}, "unknown flag", false),
+		Entry("OSAC-managed NetApp", "netapp", nil, "use provider 'csp-managed'", false),
+		Entry("Pure requires endpoint", "pure", nil, "endpoint is required", false),
+		Entry("Pure requires password", "pure", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false),
+		Entry("Pure sends valid credentials", "pure", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", true),
+		Entry("VAST endpoint only", "vast", []string{"--endpoint", "https://storage.example.com"}, "", false),
+		Entry("VAST still requires endpoint", "vast", []string{}, "endpoint is required", false),
+		Entry("VAST explicitly empty login", "vast", []string{"--endpoint", "https://storage.example.com", "--username=", "--password="}, "username is required", false),
+		Entry("VAST explicitly empty password alone", "vast", []string{"--endpoint", "https://storage.example.com", "--password="}, "username is required", false),
+		Entry("VAST supplied username requires password", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin"}, "password is required", false),
+		Entry("VAST supplied password requires username", "vast", []string{"--endpoint", "https://storage.example.com", "--password", "fixture-password"}, "username is required", false),
+		Entry("VAST can send backend credentials", "vast", []string{"--endpoint", "https://storage.example.com", "--username", "admin", "--password", "fixture-password"}, "", true),
+		Entry("Pure still requires credentials", "pure", []string{"--endpoint", "https://storage.example.com"}, "username is required", false),
 	)
 })

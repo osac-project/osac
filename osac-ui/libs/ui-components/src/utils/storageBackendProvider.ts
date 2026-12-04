@@ -3,6 +3,8 @@ import type { TFunction } from 'i18next';
 
 import { StorageBackendSpecSchema, storage_backend_provider_options } from '@osac/types/private';
 
+export const CSP_MANAGED_PROVIDER = 'csp-managed';
+
 export const selectableStorageBackendProviders = getOption(
   StorageBackendSpecSchema.field.provider,
   storage_backend_provider_options,
@@ -16,8 +18,8 @@ export const getStorageBackendProviderLabel = (key: string, t: TFunction): strin
   switch (displayName) {
     case 'VAST Data':
       return t('VAST Data');
-    case 'NetApp ONTAP':
-      return t('NetApp ONTAP');
+    case 'CSP-managed':
+      return t('CSP-managed');
     case 'Pure FlashArray/FlashBlade':
       return t('Pure FlashArray/FlashBlade');
     default:

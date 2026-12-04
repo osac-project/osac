@@ -163,7 +163,7 @@ func newComputeStorageFixture(ctx context.Context) *computeStorageFixture {
 	backend, err := backends.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 		Object: privatev1.StorageBackend_builder{
 			Metadata: catalogItemFixtureMetadata("shared", ""),
-			Spec:     privatev1.StorageBackendSpec_builder{Provider: "netapp", CspManaged: true}.Build(),
+			Spec:     privatev1.StorageBackendSpec_builder{Provider: "csp-managed"}.Build(),
 		}.Build(),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())

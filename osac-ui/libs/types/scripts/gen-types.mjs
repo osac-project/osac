@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,9 @@ const typesDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
 const sourceDirectory = join(typesDirectory, 'src');
 const bufConfigTemplatePath = join(typesDirectory, 'buf.gen.yaml.template');
 const bufApiVersionPath = join(typesDirectory, '.buf-api-version');
+const protoDirectory = join(typesDirectory, '../../..', 'proto');
+const storageBackendProto = 'osac/private/v1/storage_backend_type.proto';
+const storageBackendBinding = 'osac/private/v1/storage_backend_type_pb.ts';
 
 const readApiVersion = () => {
   const lines = readFileSync(bufApiVersionPath, 'utf8').split(/\r?\n/);
@@ -47,23 +50,46 @@ const removeGeneratedBindings = (directory) => {
   }
 };
 
+const generate = (args) => {
+  const result = spawnSync('buf', ['generate', ...args], {
+    cwd: typesDirectory,
+    stdio: 'inherit',
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  return result.status ?? 1;
+};
+
 let tempDirectory;
 try {
   tempDirectory = mkdtempSync(join(tmpdir(), 'osac-buf-generate-'));
   const bufConfigPath = join(tempDirectory, 'buf.gen.yaml');
-  writeFileSync(bufConfigPath, renderBufConfig());
-  removeGeneratedBindings(sourceDirectory);
-
-  const result = spawnSync('buf', ['generate', '--template', bufConfigPath], {
-    cwd: typesDirectory,
-    stdio: 'inherit',
-  });
-
-  if (result.error) {
-    throw result.error;
+  const bufConfig = renderBufConfig();
+  writeFileSync(bufConfigPath, bufConfig);
+  const pinnedOutput = join(tempDirectory, 'pinned');
+  process.exitCode = generate(['--template', bufConfigPath, '--output', pinnedOutput]);
+  if (process.exitCode === 0) {
+    // Generate the changed StorageBackend schema from this checkout until it
+    // is included in the published API pin. Keep the pinned inputs for the
+    // rest of the bindings and use the same plugin for both steps.
+    const localConfigPath = join(tempDirectory, 'local.buf.gen.yaml');
+    writeFileSync(localConfigPath, bufConfig.split('\ninputs:\n', 1)[0]);
+    process.exitCode = generate([
+      protoDirectory,
+      '--template', localConfigPath,
+      '--path', join(protoDirectory, 'private', storageBackendProto),
+      '--output', tempDirectory,
+    ]);
+    if (process.exitCode === 0) {
+      copyFileSync(
+        join(tempDirectory, 'src', storageBackendBinding),
+        join(pinnedOutput, 'src', storageBackendBinding),
+      );
+      removeGeneratedBindings(sourceDirectory);
+      cpSync(join(pinnedOutput, 'src'), sourceDirectory, { recursive: true });
+    }
   }
-
-  process.exitCode = result.status ?? 1;
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

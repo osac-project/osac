@@ -73,7 +73,6 @@ func Cmd() *cobra.Command {
 		"",
 		descriptionFlagHelp,
 	)
-	flags.BoolVar(&runner.cspManaged, "csp-managed", false, cspManagedFlagHelp)
 	return result
 }
 
@@ -85,7 +84,6 @@ type runnerContext struct {
 	username    string
 	password    string
 	description string
-	cspManaged  bool
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -103,13 +101,19 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if c.provider == "" {
 		return fmt.Errorf("provider is required")
 	}
-	if !c.cspManaged && c.endpoint == "" {
+	if c.provider == "netapp" {
+		return fmt.Errorf("OSAC-managed NetApp storage is not supported; use provider 'csp-managed'")
+	}
+	cspManaged := c.provider == "csp-managed"
+	loginFlagsSet := cmd.Flags().Changed("username") || cmd.Flags().Changed("password")
+	if cspManaged && (c.endpoint != "" || loginFlagsSet) {
+		return fmt.Errorf("CSP-managed storage backends do not accept an endpoint or credentials")
+	}
+	if !cspManaged && c.endpoint == "" {
 		return fmt.Errorf("endpoint is required")
 	}
 	var credentials *privatev1.StorageBackendCredentials
-	loginFlagsSet := cmd.Flags().Changed("username") || cmd.Flags().Changed("password")
-	needsLogin := !c.cspManaged && (c.provider != "vast" || loginFlagsSet)
-	if needsLogin || c.username != "" || c.password != "" {
+	if !cspManaged && (c.provider != "vast" || loginFlagsSet) {
 		if c.username == "" {
 			return fmt.Errorf("username is required")
 		}
@@ -139,7 +143,6 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 			Description: c.description,
 			Endpoint:    c.endpoint,
 			Credentials: credentials,
-			CspManaged:  c.cspManaged,
 		}.Build(),
 	}.Build()
 
@@ -160,13 +163,12 @@ const shortHelp = `Create a storage backend`
 const longHelp = `
 Create a storage backend.
 
-A storage backend represents a registered storage product (e.g., VAST Data, NetApp ONTAP,
-Pure FlashBlade, Pure FlashArray) with its management endpoint and credentials. Storage backends are
+A storage backend registers OSAC-managed or externally managed storage. Storage backends are
 managed by Cloud Provider Admins via the private API.
 Tenants interact with storage indirectly through storage tiers.
 
-Use {{ bt }}--csp-managed{{ bt }} when the Cloud Provider Admin manages the storage resources.
-Endpoint and credentials are optional in this mode. Ownership cannot be changed after creation.
+Use {{ bt }}--provider csp-managed{{ bt }} when the Cloud Provider Admin manages the storage.
+Omit the endpoint and credentials. The provider is immutable after creation.
 
 For an OSAC-managed VAST backend serving only NFS tiers, the endpoint is sufficient:
 
@@ -187,7 +189,7 @@ To register VAST with backend credentials for block or NFS tiers:
 To register CSP-managed storage without management credentials:
 
 {{ bt 3 }}shell
-{{ binary }} create storagebackend --name netapp-prod --provider netapp --csp-managed
+{{ binary }} create storagebackend --name shared-storage --provider csp-managed
 {{ bt 3 }}
 `
 
@@ -197,31 +199,26 @@ _NAME_ - Name of the storage backend. Must be a unique, human-readable identifie
 `
 
 const providerFlagHelp = `
-_PROVIDER_ - Provider routing key. Use {{ bt }}vast{{ bt }}, {{ bt }}netapp{{ bt }}, or
-{{ bt }}pure{{ bt }} (Pure FlashArray/FlashBlade). The internal {{ bt }}lvms{{ bt }} key is
+_PROVIDER_ - Provider routing key. Use {{ bt }}vast{{ bt }}, {{ bt }}pure{{ bt }}
+(Pure FlashArray/FlashBlade), or {{ bt }}csp-managed{{ bt }}. The internal {{ bt }}lvms{{ bt }} key is
 reserved for deployment-managed local storage. Immutable after creation.
 `
 
 const endpointFlagHelp = `
 _URL_ - Management endpoint for the storage array (e.g., {{ bt }}https://storage.example.com:8443{{ bt }}).
-Optional with {{ bt }}--csp-managed{{ bt }}.
+Omit for {{ bt }}--provider csp-managed{{ bt }}.
 `
 
 const usernameFlagHelp = `
 _USERNAME_ - Username for storage management API authentication.
-Optional for VAST NFS or with {{ bt }}--csp-managed{{ bt }}. If supplied, password is required.
+Optional for VAST NFS. Omit for {{ bt }}--provider csp-managed{{ bt }}. If supplied, password is required.
 `
 
 const passwordFlagHelp = `
 _PASSWORD_ - Password for storage management API authentication.
-Optional for VAST NFS or with {{ bt }}--csp-managed{{ bt }}. If supplied, username is required.
+Optional for VAST NFS. Omit for {{ bt }}--provider csp-managed{{ bt }}. If supplied, username is required.
 `
 
 const descriptionFlagHelp = `
 _DESCRIPTION_ - Human-readable description of the storage backend.
-`
-
-const cspManagedFlagHelp = `
-_BOOLEAN_ - Storage resources are managed by the Cloud Provider Admin. Defaults to false.
-Immutable after creation. Endpoint and credentials are optional when true.
 `

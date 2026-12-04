@@ -56,6 +56,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 const (
@@ -1228,9 +1229,8 @@ func (r *StorageReconciler) hubSecretExists(ctx context.Context, tenantName stri
 	return len(secretList.Items) > 0, nil
 }
 
-// backendRegistered reports whether at least one non-cspManaged StorageBackend is
-// registered in the fulfillment service (when Items are populated in the List
-// response, backends with spec.csp_managed=true are excluded). When BackendsClient
+// backendRegistered reports whether at least one OSAC-managed StorageBackend is
+// registered in the fulfillment service. When BackendsClient
 // is nil (no gRPC connection configured), it returns (false, nil) — preserving the
 // existing behavior for deployments that run without a fulfillment service
 // connection. On transient gRPC failure the error is returned so the caller can
@@ -1257,7 +1257,8 @@ func (r *StorageReconciler) fetchBackendRegistered(ctx context.Context) (bool, e
 	}
 	if items := resp.GetItems(); len(items) > 0 {
 		for _, item := range items {
-			if !item.GetSpec().GetCspManaged() {
+			spec := item.GetSpec()
+			if isOSACManagedStorageProvider(spec.GetProvider()) && !storagebackend.HasRetiredOwnershipField(spec) {
 				return true, nil
 			}
 		}
@@ -1433,6 +1434,11 @@ func (r *StorageReconciler) handleCSPStorageOnboarding(
 	if err != nil {
 		return nil, false, err
 	}
+	tenantResult, err := getTenantCSPStorageClasses(ctx, targetClient, tenantName, cspTiers)
+	if err != nil {
+		return nil, false, err
+	}
+	cspResult = mergeCSPStorageClassScopes(cspResult, tenantResult)
 
 	for _, msg := range cspResult.duplicateMessages {
 		r.Recorder.Eventf(tenant, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)

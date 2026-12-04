@@ -51,8 +51,8 @@ const existingBackend = create(StorageBackendSchema, {
 
 const existingCspBackend = create(StorageBackendSchema, {
   id: 'b-1',
-  metadata: { name: 'netapp-shared', version: 7 },
-  spec: { provider: 'netapp', cspManaged: true },
+  metadata: { name: 'shared-storage', version: 7 },
+  spec: { provider: 'csp-managed' },
 });
 
 const existingLvmsBackend = create(StorageBackendSchema, {
@@ -92,7 +92,7 @@ describe('StorageBackendCreatePage', () => {
       expect(screen.getByRole('button', { name: 'Storage Backends' })).toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Name' })).toBeInTheDocument();
       expect(screen.getByLabelText(/^Provider/)).toBeInTheDocument();
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeDisabled();
+      expect(screen.queryByRole('checkbox', { name: 'CSP-managed' })).not.toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Endpoint' })).toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Description' })).toBeInTheDocument();
       expect(screen.getByLabelText(/^Username/)).toBeInTheDocument();
@@ -108,15 +108,6 @@ describe('StorageBackendCreatePage', () => {
       expect(screen.getByLabelText(/^Provider/)).toBeEnabled();
     });
 
-    it('shows the ownership explanation in a tooltip', async () => {
-      const { user } = renderCreatePage();
-      const explanation = 'Automatically set based on the provider.';
-
-      expect(screen.queryByText(explanation)).not.toBeInTheDocument();
-      await user.hover(screen.getByRole('img', { name: explanation }));
-      expect(await screen.findByRole('tooltip')).toHaveTextContent(explanation);
-    });
-
     it('offers only the providers and names from the API catalog', async () => {
       const { user } = renderCreatePage();
 
@@ -126,38 +117,9 @@ describe('StorageBackendCreatePage', () => {
       expect(options).toHaveLength(3);
       expect(options.map((option) => option.textContent)).toEqual([
         'VAST Data',
-        'NetApp ONTAP',
+        'CSP-managed',
         'Pure FlashArray/FlashBlade',
       ]);
-    });
-
-    it('shows read-only CSP-managed ownership and follows the selected provider', async () => {
-      const { user } = renderCreatePage();
-      const provider = screen.getByLabelText(/^Provider/);
-      const ownership = screen.getByRole('checkbox', { name: 'CSP-managed' });
-
-      expect(ownership).toBeDisabled();
-      expect(ownership).not.toBeChecked();
-
-      for (const option of ['VAST Data', 'Pure FlashArray/FlashBlade']) {
-        await user.click(provider);
-        await user.click(screen.getByRole('option', { name: option }));
-        expect(ownership).toBeDisabled();
-        expect(ownership).not.toBeChecked();
-      }
-
-      await user.click(provider);
-      await user.click(screen.getByRole('option', { name: 'NetApp ONTAP' }));
-      expect(ownership).toBeDisabled();
-      expect(ownership).toBeChecked();
-
-      await user.click(provider);
-      await user.click(screen.getByRole('option', { name: 'VAST Data' }));
-      expect(ownership).not.toBeChecked();
-
-      await user.click(provider);
-      await user.click(screen.getByRole('option', { name: 'NetApp ONTAP' }));
-      expect(ownership).toBeChecked();
     });
 
     it('renders the password field as a masked input', () => {
@@ -167,7 +129,7 @@ describe('StorageBackendCreatePage', () => {
       expect(passwordField).toHaveAttribute('type', 'password');
     });
 
-    it.each(['VAST Data', 'NetApp ONTAP', 'Pure FlashArray/FlashBlade'])(
+    it.each(['VAST Data', 'CSP-managed', 'Pure FlashArray/FlashBlade'])(
       'validates the first provider selection of %s without another field event',
       async (label) => {
         const { user } = renderCreatePage();
@@ -181,16 +143,10 @@ describe('StorageBackendCreatePage', () => {
           expect(provider).not.toHaveAttribute('aria-invalid', 'true');
           expect(screen.queryByText('Provider is required')).not.toBeInTheDocument();
         });
-        expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeDisabled();
-        if (label === 'NetApp ONTAP') {
-          expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeChecked();
-        } else {
-          expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).not.toBeChecked();
-        }
       },
     );
 
-    it.each(['VAST Data', 'NetApp ONTAP', 'Pure FlashArray/FlashBlade'])(
+    it.each(['VAST Data', 'CSP-managed', 'Pure FlashArray/FlashBlade'])(
       'clears the required provider error after selecting %s once',
       async (label) => {
         const onStorageBackendCreate = vi.fn();
@@ -212,7 +168,7 @@ describe('StorageBackendCreatePage', () => {
     );
 
     it.each(['VAST Data', 'Pure FlashArray/FlashBlade'])(
-      'revalidates conditional fields when switching between NetApp and %s',
+      'revalidates conditional fields when switching between CSP-managed and %s',
       async (label) => {
         const onStorageBackendCreate = vi.fn();
         const { user } = renderCreatePage({ onStorageBackendCreate });
@@ -220,17 +176,17 @@ describe('StorageBackendCreatePage', () => {
         expect(await screen.findByText('Provider is required')).toBeInTheDocument();
         const provider = screen.getByLabelText(/^Provider/);
 
-        for (const selectedLabel of ['NetApp ONTAP', label, 'NetApp ONTAP']) {
+        for (const selectedLabel of ['CSP-managed', label, 'CSP-managed']) {
           await user.click(provider);
           await user.click(screen.getByRole('option', { name: selectedLabel }));
 
-          const cspManaged = selectedLabel === 'NetApp ONTAP';
+          const cspManaged = selectedLabel === 'CSP-managed';
           await waitFor(() => {
             for (const field of ['Endpoint', 'Username', 'Password']) {
               const error = screen.queryByText(`${field} is required`);
               if (cspManaged) {
                 expect(error).not.toBeInTheDocument();
-                expect(screen.getByText(field).closest('label')).not.toHaveTextContent('*');
+                expect(screen.queryByText(field)).not.toBeInTheDocument();
               } else {
                 expect(error).toBeInTheDocument();
                 expect(screen.getByText(field).closest('label')).toHaveTextContent('*');
@@ -238,11 +194,6 @@ describe('StorageBackendCreatePage', () => {
             }
           });
           expect(screen.queryByText('Provider is required')).not.toBeInTheDocument();
-          if (cspManaged) {
-            expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeChecked();
-          } else {
-            expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).not.toBeChecked();
-          }
         }
         expect(onStorageBackendCreate).not.toHaveBeenCalled();
       },
@@ -285,46 +236,33 @@ describe('StorageBackendCreatePage', () => {
       expect(onStorageBackendCreate).not.toHaveBeenCalled();
     });
 
-    it('creates a NetApp CSP-managed backend without endpoint or credentials', async () => {
+    it('omits connection details entered before selecting CSP-managed', async () => {
       let capturedRequest: StorageBackendsCreateRequest | undefined;
       const { user } = renderCreatePage({
         onStorageBackendCreate: (req) => {
           capturedRequest = req;
-          return create(StorageBackendsCreateResponseSchema, { object: { id: 'netapp-1' } });
+          return create(StorageBackendsCreateResponseSchema, { object: { id: 'csp-backend-1' } });
         },
       });
 
-      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'netapp-shared');
+      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'shared-storage');
       await user.click(screen.getByLabelText(/^Provider/));
-      await user.click(screen.getByRole('option', { name: 'NetApp ONTAP' }));
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeChecked();
+      await user.click(screen.getByRole('option', { name: 'VAST Data' }));
+      await user.type(screen.getByRole('textbox', { name: 'Endpoint' }), 'array.example.com:443');
+      await user.type(screen.getByLabelText(/^Username/), 'test-admin');
+      await user.type(screen.getByLabelText(/^Password/), testBackendPassword);
+      await user.click(screen.getByLabelText(/^Provider/));
+      await user.click(screen.getByRole('option', { name: 'CSP-managed' }));
 
-      expect(screen.getByText('Endpoint').closest('label')).not.toHaveTextContent('*');
-      expect(screen.getByText('Username').closest('label')).not.toHaveTextContent('*');
-      expect(screen.getByText('Password').closest('label')).not.toHaveTextContent('*');
+      expect(screen.queryByLabelText(/^Endpoint/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Username/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Password/)).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Create' }));
 
       expect(await screen.findByText('navigated-to-details')).toBeInTheDocument();
-      expect(capturedRequest?.object?.spec?.provider).toBe('netapp');
-      expect(capturedRequest?.object?.spec?.cspManaged).toBe(true);
+      expect(capturedRequest?.object?.spec?.provider).toBe('csp-managed');
       expect(capturedRequest?.object?.spec?.endpoint).toBe('');
       expect(capturedRequest?.object?.spec?.credentials).toBeUndefined();
-    });
-
-    it('rejects incomplete optional credentials for a CSP-managed backend', async () => {
-      const onStorageBackendCreate = vi.fn();
-      const { user } = renderCreatePage({ onStorageBackendCreate });
-
-      await user.type(screen.getByRole('textbox', { name: 'Name' }), 'netapp-shared');
-      await user.click(screen.getByLabelText(/^Provider/));
-      await user.click(screen.getByRole('option', { name: 'NetApp ONTAP' }));
-      await user.type(screen.getByLabelText(/^Username/), 'test-admin');
-      await user.click(screen.getByRole('button', { name: 'Create' }));
-
-      expect(
-        await screen.findAllByText('Enter both username and password, or leave both blank'),
-      ).not.toHaveLength(0);
-      expect(onStorageBackendCreate).not.toHaveBeenCalled();
     });
 
     it('shows a required error for provider when nothing is selected, not the removed oneOf message', async () => {
@@ -377,7 +315,6 @@ describe('StorageBackendCreatePage', () => {
 
     it.each([
       ['VAST Data', 'vast'],
-      ['NetApp ONTAP', 'netapp'],
       ['Pure FlashArray/FlashBlade', 'pure'],
     ])(
       'preserves form values and submits the expected payload for %s',
@@ -409,7 +346,6 @@ describe('StorageBackendCreatePage', () => {
 
         expect(capturedRequest?.object?.metadata?.name).toBe('backend-1');
         expect(capturedRequest?.object?.spec?.provider).toBe(provider);
-        expect(capturedRequest?.object?.spec?.cspManaged).toBe(provider === 'netapp');
         expect(capturedRequest?.object?.spec?.endpoint).toBe('array.example.com:443');
         expect(capturedRequest?.object?.spec?.description).toBe('primary array');
         expect(capturedRequest?.object?.spec?.credentials?.username).toBe('test-admin');
@@ -479,8 +415,7 @@ describe('StorageBackendCreatePage', () => {
       });
       expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
       expect(screen.getByLabelText(/^Provider/)).toBeDisabled();
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeDisabled();
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).not.toBeChecked();
+      expect(screen.queryByRole('checkbox', { name: 'CSP-managed' })).not.toBeInTheDocument();
     });
 
     it('shows an existing deployment-managed provider even though it is not selectable', async () => {
@@ -493,7 +428,7 @@ describe('StorageBackendCreatePage', () => {
       expect(screen.getByLabelText(/^Provider/)).toBeDisabled();
     });
 
-    it('edits a CSP-managed backend without requiring an endpoint or changing ownership', async () => {
+    it('edits a CSP-managed backend without exposing connection fields or updating provider', async () => {
       let capturedRequest: StorageBackendsUpdateRequest | undefined;
       const { user } = renderEditPage(
         {
@@ -506,17 +441,19 @@ describe('StorageBackendCreatePage', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('netapp-shared');
+        expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('shared-storage');
       });
-      expect(screen.getByRole('textbox', { name: 'Endpoint' })).toHaveValue('');
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeDisabled();
-      expect(screen.getByRole('checkbox', { name: 'CSP-managed' })).toBeChecked();
+      expect(screen.getByLabelText(/^Provider/)).toBeDisabled();
+      expect(screen.getByLabelText(/^Provider/)).toHaveTextContent('CSP-managed');
+      expect(screen.queryByLabelText(/^Endpoint/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Username/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Password/)).not.toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Shared storage');
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       expect(await screen.findByText('navigated-to-list')).toBeInTheDocument();
       expect(capturedRequest?.object?.spec?.credentials).toBeUndefined();
-      expect(capturedRequest?.updateMask?.paths).not.toContain('spec.csp_managed');
-      expect(capturedRequest?.updateMask?.paths).not.toContain('spec.cspManaged');
+      expect(capturedRequest?.updateMask?.paths).toEqual(['spec.description']);
     });
 
     it('renders credential fields blank regardless of the fetched record', async () => {

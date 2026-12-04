@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
@@ -206,6 +207,64 @@ var _ = Describe("Private events server", Ordered, func() {
 
 		cancel()
 		Eventually(receiveErrors).Should(Receive())
+	})
+
+	It("normalizes legacy CSP storage events before Watch filtering and strips connection data", func() {
+		eventsClient := startServer()
+		client := newClient()
+		producer, err := sarama.NewSyncProducerFromClient(client)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(producer.Close)
+		topic := servers.DefaultEventTopicPrefix + "private-watch-storage-" + uuid.New()
+		createTopic(client, topic)
+
+		watchCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		DeferCleanup(cancel)
+		filter := "has(event.storage_backend) && event.storage_backend.spec.provider == 'csp-managed'"
+		stream, err := eventsClient.Watch(watchCtx, privatev1.EventsWatchRequest_builder{Filter: &filter}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		responses := make(chan *privatev1.EventsWatchResponse, 1)
+		go func() {
+			response, receiveErr := stream.Recv()
+			if receiveErr == nil {
+				responses <- response
+			}
+		}()
+
+		spec := privatev1.StorageBackendSpec_builder{
+			Provider: "vast",
+			Endpoint: "https://array.example",
+			Credentials: privatev1.StorageBackendCredentials_builder{
+				Username:       "fixture-user",
+				PasswordSecret: privatev1.SecretLocalReference_builder{Id: "fixture-reference"}.Build(),
+			}.Build(),
+		}.Build()
+		legacyField := protowire.AppendVarint(protowire.AppendTag(nil, 5, protowire.VarintType), 1)
+		futureField := protowire.AppendVarint(protowire.AppendTag(nil, 40, protowire.VarintType), 1)
+		spec.ProtoReflect().SetUnknown(append(legacyField, futureField...))
+		event := privatev1.Event_builder{
+			Id:             "storage-event",
+			StorageBackend: privatev1.StorageBackend_builder{Id: "backend", Spec: spec}.Build(),
+		}.Build()
+
+		var response *privatev1.EventsWatchResponse
+		Eventually(func() bool {
+			sendEvent(producer, topic, event)
+			select {
+			case response = <-responses:
+				return true
+			default:
+				return false
+			}
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+
+		Expect(response.GetEvent().GetId()).To(Equal("storage-event"))
+		Expect(response.GetEvent().GetStorageBackend().GetId()).To(Equal("backend"))
+		got := response.GetEvent().GetStorageBackend().GetSpec()
+		Expect(got.GetProvider()).To(Equal("csp-managed"))
+		Expect(got.GetEndpoint()).To(BeEmpty())
+		Expect(got.HasCredentials()).To(BeFalse())
+		Expect(got.ProtoReflect().GetUnknown()).To(BeEquivalentTo(futureField))
 	})
 
 	It("discovers an events topic created after Watch starts", func() {

@@ -570,12 +570,12 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetHub().GetSpec().GetNamespace()).To(Equal("clusters"))
 		})
 
-		It("Redacts storage backend password before publishing", func() {
+		DescribeTable("Redacts storage backend connection data before publishing", func(provider string) {
 			tenant := "storage-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant
 			payload, err := protojson.Marshal(privatev1.StorageBackend_builder{
 				Spec: privatev1.StorageBackendSpec_builder{
-					Provider: "vast",
+					Provider: provider,
 					Endpoint: "https://storage.example",
 					Credentials: privatev1.StorageBackendCredentials_builder{
 						Username: "admin",
@@ -597,9 +597,20 @@ var _ = Describe("Event publisher", Ordered, func() {
 			events := collectKafkaEvents(client, topic, 1)
 			Expect(events[0].event.GetStorageBackend()).ToNot(BeNil())
 			Expect(events[0].event.GetStorageBackend().GetId()).To(Equal("sb-1"))
-			Expect(events[0].event.GetStorageBackend().GetSpec().GetCredentials().GetUsername()).To(Equal("admin"))
-			Expect(events[0].event.GetStorageBackend().GetSpec().GetCredentials().GetPassword()).To(BeEmpty())
-		})
+			spec := events[0].event.GetStorageBackend().GetSpec()
+			Expect(spec.GetProvider()).To(Equal(provider))
+			if provider == cspManagedProvider {
+				Expect(spec.GetEndpoint()).To(BeEmpty())
+				Expect(spec.HasCredentials()).To(BeFalse())
+			} else {
+				Expect(spec.GetEndpoint()).To(Equal("https://storage.example"))
+				Expect(spec.GetCredentials().GetUsername()).To(Equal("admin"))
+				Expect(spec.GetCredentials().GetPassword()).To(BeEmpty())
+			}
+		},
+			Entry("OSAC-managed backend", "vast"),
+			Entry("CSP-managed backend with stale outbox fields", cspManagedProvider),
+		)
 
 		It("Redacts user credentials before publishing", func() {
 			tenant := "user-" + uuid.New()

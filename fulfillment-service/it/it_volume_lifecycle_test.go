@@ -340,8 +340,7 @@ var _ = Describe("Volume lifecycle", func() {
 							Name: backend2Name,
 						}.Build(),
 						Spec: privatev1.StorageBackendSpec_builder{
-							Provider:   "netapp",
-							CspManaged: true,
+							Provider: "csp-managed",
 						}.Build(),
 					}.Build(),
 				}.Build())
@@ -407,7 +406,7 @@ var _ = Describe("Volume lifecycle", func() {
 			vol2Get, err := volumesClient.Get(ctx,
 				privatev1.VolumesGetRequest_builder{Id: vol2Id}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(vol2Get.GetObject().GetStatus().GetProvider()).To(Equal("netapp"))
+			Expect(vol2Get.GetObject().GetStatus().GetProvider()).To(Equal("csp-managed"))
 			Expect(vol2Get.GetObject().GetStatus().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS))
 
 			// Create volume with original BLOCK tier → should resolve to original backend

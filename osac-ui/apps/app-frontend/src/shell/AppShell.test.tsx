@@ -58,6 +58,20 @@ describe('AppShell', () => {
     expect(screen.queryByRole('link', { name: 'Operator alpha' })).not.toBeInTheDocument();
   });
 
+  it('routes provider admins to the billing page', async () => {
+    renderAppShell('/admin/billing');
+
+    expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText('Billing is not configured')).toBeInTheDocument();
+  });
+
+  it('shows an unauthorized billing page to tenant admins', async () => {
+    renderAppShell('/admin/billing', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Billing', level: 1 })).not.toBeInTheDocument();
+  });
+
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');
 

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	tenantcontroller "github.com/osac-project/osac/fulfillment-service/internal/controllers/tenant"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
@@ -53,6 +55,8 @@ type PrivateTenantsServer struct {
 	secretsDao *dao.GenericDAO[*privatev1.Secret]
 	rolesDao   *dao.GenericDAO[*privatev1.Role]
 	guards     *networkingGuards
+
+	onboardingProjector *tenantcontroller.TenantOnboardingStatusProjector
 }
 
 func NewPrivateTenantsServer() *PrivateTenantsServerBuilder {
@@ -146,12 +150,13 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		return
 	}
 	result = &PrivateTenantsServer{
-		guards:     guards,
-		logger:     b.logger,
-		generic:    generic,
-		dao:        tenantsDao,
-		secretsDao: secretsDao,
-		rolesDao:   rolesDao,
+		guards:              guards,
+		logger:              b.logger,
+		generic:             generic,
+		dao:                 tenantsDao,
+		secretsDao:          secretsDao,
+		rolesDao:            rolesDao,
+		onboardingProjector: tenantcontroller.NewTenantOnboardingStatusProjector(),
 	}
 	return
 }
@@ -159,12 +164,22 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 func (s *PrivateTenantsServer) List(ctx context.Context,
 	request *privatev1.TenantsListRequest) (response *privatev1.TenantsListResponse, err error) {
 	err = s.generic.List(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	for _, item := range response.GetItems() {
+		s.applyOnboardingProjection(item)
+	}
 	return
 }
 
 func (s *PrivateTenantsServer) Get(ctx context.Context,
 	request *privatev1.TenantsGetRequest) (response *privatev1.TenantsGetResponse, err error) {
 	err = s.generic.Get(ctx, request, &response)
+	if err != nil {
+		return
+	}
+	s.applyOnboardingProjection(response.GetObject())
 	return
 }
 
@@ -226,11 +241,11 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 
 	// Domain validation is now handled by protovalidate in the interceptor
 	// Delegate to the generic server:
-	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareDefaultRole)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareTenantCandidate)
 	if err != nil {
 		return
 	}
-
+	s.applyOnboardingProjection(response.GetObject())
 	return
 }
 
@@ -252,14 +267,32 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 	}
 	// Domain validation is now handled by protovalidate after update_mask merge in generic server
 	// Delegate to the generic server:
-	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.prepareDefaultRole)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.prepareTenantCandidate)
 	if err != nil {
 		return
 	}
 	if err = s.clearStaleBreakGlassCredentialsSecretRef(ctx, response.GetObject()); err != nil {
 		return
 	}
+	s.applyOnboardingProjection(response.GetObject())
 	return
+}
+
+func (s *PrivateTenantsServer) prepareTenantCandidate(
+	ctx context.Context,
+	current,
+	candidate *privatev1.Tenant,
+) error {
+	s.onboardingProjector.ClearComputedStatus(candidate)
+	return s.prepareDefaultRole(ctx, current, candidate)
+}
+
+func (s *PrivateTenantsServer) applyOnboardingProjection(object *privatev1.Tenant) {
+	if object == nil || object.GetStatus() == nil {
+		return
+	}
+	status := s.onboardingProjector.Project(object, nil, time.Now())
+	object.GetStatus().SetOnboarded(status.Onboarded)
 }
 
 func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, candidate *privatev1.Tenant) error {

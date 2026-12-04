@@ -6,13 +6,36 @@
 # is ever sourced by a script that forgot to.
 set -euo pipefail
 
-# Keep Kind's automatic export and failure cleanup separate from the caller's config.
+# Keep Kind's automatic export and failure cleanup separate from the caller's
+# config. Never destroys a cluster that existed on entry (a caller's transient
+# nodes lookup can wrongly reach this function): the first create is bare, so
+# kind fails over one with "node(s) already exist" and that failure is
+# returned, not retried. Only this function's own failed attempts are retried,
+# clearing the partial nodes they leave behind. OSAC_KIND_CREATE_RETRY_TIMEOUT
+# overrides the retry budget; stub tests pin it to 0.
 create_kind_cluster() (
-    local cli="$1" name="$2" config="$3" directory
+    local cli="$1" name="$2" config="$3" directory failed=0
     directory=$(mktemp -d "${TMPDIR:-/tmp}/osac-kind-create-XXXXXX") || return 1
     trap 'rm -rf -- "${directory}"' EXIT
-    "${cli}" create cluster --name "${name}" --config "${config}" --wait 60s \
-        --kubeconfig "${directory}/config"
+    "${cli}" create cluster --name "${name}" --config "${config}" \
+        --wait 60s --kubeconfig "${directory}/config" \
+        2>"${directory}/first-attempt.log" || failed=1
+    cat "${directory}/first-attempt.log" >&2
+    if (( failed )); then
+        if grep -qF 'node(s) already exist' "${directory}/first-attempt.log"; then
+            return 1
+        fi
+        # Invoked indirectly through retry_command, which shellcheck cannot see.
+        # shellcheck disable=SC2329
+        delete_then_create() {
+            "${cli}" delete cluster --name "${name}" \
+                --kubeconfig "${directory}/config" || true
+            "${cli}" create cluster --name "${name}" --config "${config}" \
+                --wait 60s --kubeconfig "${directory}/config"
+        }
+        retry_command "${OSAC_KIND_CREATE_RETRY_TIMEOUT:-240}" 10 delete_then_create \
+            || return 1
+    fi
 )
 
 # Prepare only a verified local Linux engine host; never persist sysctl changes.

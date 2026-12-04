@@ -32,6 +32,33 @@ func TestNewDriverRequiresVolumeClientWithoutNodeOnly(t *testing.T) {
 	}
 }
 
+func TestNewDriverValidationAndNodeStateDir(t *testing.T) {
+	if _, err := NewDriver("", "test", "unix:///unused.sock", "node-1", "", nil, nil, nil, WithNodeOnly()); err == nil {
+		t.Error("expected an error for an empty driver name")
+	}
+	if _, err := NewDriver("csi.osac.openshift.io", "test", "unix:///unused.sock", "", "", nil, nil, nil, WithNodeOnly()); err == nil {
+		t.Error("expected an error for an empty node ID")
+	}
+
+	dir := t.TempDir()
+	d, err := NewDriver("csi.osac.openshift.io", "test", "unix:///unused.sock", "node-1", "",
+		nil, nil, nil, WithNodeOnly(), WithNodeStateDir(dir))
+	if err != nil {
+		t.Fatalf("NewDriver with WithNodeStateDir: %v", err)
+	}
+	ns, ok := d.node.(*NodeServer)
+	if !ok {
+		t.Fatalf("d.node has type %T, want *NodeServer", d.node)
+	}
+	fs, ok := ns.routes.(*fileRouteStore)
+	if !ok {
+		t.Fatalf("ns.routes has type %T, want *fileRouteStore", ns.routes)
+	}
+	if fs.dir != dir {
+		t.Errorf("fileRouteStore.dir = %q, want %q", fs.dir, dir)
+	}
+}
+
 func TestNodeOnlyDriverServesNoController(t *testing.T) {
 	// Unix socket paths are length-limited, so keep the directory short.
 	dir, err := os.MkdirTemp("", "osac-csi")

@@ -29,6 +29,7 @@ type Driver struct {
 	identity   csi.IdentityServer
 	controller csi.ControllerServer
 	node       csi.NodeServer
+	proxyMgr   *proxy.Manager
 }
 
 type driverOptions struct {
@@ -95,6 +96,7 @@ func NewDriver(name, version, endpoint, nodeID, clusterID string, vc fulfillment
 		endpoint: endpoint,
 		identity: identity,
 		node:     NewNodeServer(nodeID, proxyMgr, vendorSockets, WithRouteStore(routes)),
+		proxyMgr: proxyMgr,
 	}
 	if !o.nodeOnly {
 		d.controller = NewControllerServer(vc, proxyMgr, vendorControllers, clusterID)
@@ -133,6 +135,7 @@ func (d *Driver) RunWithContext(ctx context.Context) error {
 	}
 
 	if err := os.Chmod(socketPath, 0666); err != nil {
+		_ = listener.Close()
 		return fmt.Errorf("setting socket permissions on %q: %w", socketPath, err)
 	}
 
@@ -162,11 +165,16 @@ func (d *Driver) RunWithContext(ctx context.Context) error {
 	return nil
 }
 
-// Stop gracefully stops the gRPC server.
+// Stop gracefully stops the gRPC server and closes cached vendor connections.
 func (d *Driver) Stop() {
 	if d.srv != nil {
 		klog.Infof("Stopping OSAC CSI driver...")
 		d.srv.GracefulStop()
+	}
+	if d.proxyMgr != nil {
+		if err := d.proxyMgr.Close(); err != nil {
+			klog.Warningf("error closing vendor proxy connections: %v", err)
+		}
 	}
 }
 

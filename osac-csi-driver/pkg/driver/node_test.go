@@ -915,6 +915,25 @@ func TestNodeRoutesByProtocol(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("uppercase protocol key in vendorSockets matches", func(t *testing.T) {
+		nfsSock, nfsPlugin, nfsCleanup := startFakeNodePlugin(t)
+		defer nfsCleanup()
+		blockSock, blockPlugin, blockCleanup := startFakeNodePlugin(t)
+		defer blockCleanup()
+		ns := newNodeServerWithSockets(t, map[string]string{"vast/NFS": nfsSock, "vast": blockSock})
+		volumeContext := map[string]string{
+			"osac.backend": "vast", "osac.protocol": "NFS", "osac.volume-id": "pvc-n",
+		}
+
+		mustPublish(t, ns, "vol-upper", "/target/vol-upper", volumeContext)
+		if !nfsPlugin.publishCalled || nfsPlugin.publishVolumeID != "pvc-n" {
+			t.Errorf("publish did not reach NFS socket for uppercase key: %+v", nfsPlugin)
+		}
+		if blockPlugin.anyCalled() {
+			t.Error("bare vast socket was called instead of vast/NFS")
+		}
+	})
 }
 
 func TestNodeWithoutVendorVolumeIDFallsBack(t *testing.T) {
@@ -1133,6 +1152,7 @@ func (f *fakeChecker) check(_ context.Context, hostPort string) error {
 type fakeMounter struct {
 	mu         sync.Mutex
 	tmpfs      bool
+	tmpfsErr   error
 	mounted    bool
 	mountErr   error
 	unmountErr error
@@ -1143,7 +1163,7 @@ type fakeMounter struct {
 }
 
 func (f *fakeMounter) IsTmpfsMount(string) (bool, error) {
-	return f.tmpfs, nil
+	return f.tmpfs, f.tmpfsErr
 }
 
 func (f *fakeMounter) IsMountPoint(string) (bool, error) {
@@ -1366,7 +1386,8 @@ func TestNodePublishChecksVIPReachability(t *testing.T) {
 		sock, plugin, cleanup := startFakeNodePlugin(t)
 		defer cleanup()
 		checker := &fakeChecker{err: errors.New("i/o timeout")}
-		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+		store := newFakeRouteStore()
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check), WithRouteStore(store))
 
 		err := publish(ns, nfsContext(map[string]string{"vip_pool_fqdn": "pool.example"}))
 		assertGRPCCode(t, err, codes.Unavailable)
@@ -1383,6 +1404,9 @@ func TestNodePublishChecksVIPReachability(t *testing.T) {
 		}
 		if plugin.publishCalled {
 			t.Error("vendor was called although the VIP is unreachable")
+		}
+		if _, found, loadErr := store.Load("vol-n"); loadErr != nil || found {
+			t.Errorf("route persisted on failed PrePublish: found=%v err=%v", found, loadErr)
 		}
 	})
 
@@ -1603,6 +1627,40 @@ func TestNodePublishSkipsVIPProbeForMountedTarget(t *testing.T) {
 			t.Error("vendor was called although the VIP is unreachable")
 		}
 	})
+
+	t.Run("leftover placeholder tmpfs at target still probes", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check),
+			withMounter(&fakeMounter{mounted: true, tmpfs: true}))
+
+		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("probed %v, want [pool.example:2049]", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although only a placeholder tmpfs is mounted")
+		}
+	})
+
+	t.Run("tmpfs check error on mounted target still probes", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("i/o timeout")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check),
+			withMounter(&fakeMounter{mounted: true, tmpfsErr: errors.New("mountinfo unreadable")}))
+
+		assertGRPCCode(t, publish(ns), codes.Unavailable)
+		if len(checker.checked) != 1 || checker.checked[0] != "pool.example:2049" {
+			t.Errorf("probed %v, want [pool.example:2049]", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although tmpfs check failed")
+		}
+	})
 }
 
 func TestNodePublishKeepsMountsOfOtherBackends(t *testing.T) {
@@ -1704,6 +1762,18 @@ func TestNodeUnpublishWithoutRouteUnmountsTarget(t *testing.T) {
 			}
 		})
 	}
+	t.Run("empty unmountRoot fails closed", func(t *testing.T) {
+		if isPathUnderRoot(podTarget, "") {
+			t.Error("isPathUnderRoot with empty root returned true, want false")
+		}
+		m := &fakeMounter{layers: 1}
+		ns, _ := newServer(t, m)
+		ns.unmountRoot = ""
+		assertGRPCCode(t, unpublish(ns, "vol-x", podTarget), codes.InvalidArgument)
+		if len(m.unmounted) != 0 {
+			t.Errorf("unmounted %v, want none", m.unmounted)
+		}
+	})
 }
 
 func TestNodePublishCleansUpPlaceholderMount(t *testing.T) {
@@ -1717,6 +1787,8 @@ func TestNodePublishCleansUpPlaceholderMount(t *testing.T) {
 	}{
 		{name: "tmpfs at the target is unmounted", mounter: &fakeMounter{tmpfs: true}, wantUnmounted: 1},
 		{name: "no tmpfs at the target", mounter: &fakeMounter{}, wantUnmounted: 0},
+		{name: "tmpfs check failure skips unmount and returns vendor error",
+			mounter: &fakeMounter{tmpfs: true, tmpfsErr: errors.New("mountinfo unreadable")}, wantUnmounted: 0},
 		{name: "unmount failure is not returned",
 			mounter: &fakeMounter{tmpfs: true, unmountErr: errors.New("target is busy")}, wantUnmounted: 1},
 	}
@@ -1742,6 +1814,30 @@ func TestNodePublishCleansUpPlaceholderMount(t *testing.T) {
 				if path != "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount" {
 					t.Errorf("unmounted %q, want pod mount path", path)
 				}
+			}
+		})
+	}
+
+	for _, target := range []string{
+		"/dev/shm",
+		"/run",
+		"target/vol-n",
+		"/var/lib/kubelet/pods/p1/../p2/mount",
+	} {
+		t.Run("unsafe or out-of-root target skips placeholder unmount: "+target, func(t *testing.T) {
+			sock, plugin, cleanup := startFakeNodePlugin(t)
+			defer cleanup()
+			plugin.publishErr = vendorErr
+			m := &fakeMounter{tmpfs: true}
+			ns := newTestNodeServer(t, "vast", sock, withMounter(m))
+
+			_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+				VolumeId: "vol-n", TargetPath: target,
+				VolumeCapability: blockCap(), VolumeContext: volumeContext,
+			})
+			assertGRPCCode(t, err, codes.DeadlineExceeded)
+			if len(m.unmounted) != 0 {
+				t.Errorf("unmounted %v for unsafe/out-of-root target %q, want none", m.unmounted, target)
 			}
 		})
 	}

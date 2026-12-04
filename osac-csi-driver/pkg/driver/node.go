@@ -229,7 +229,11 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	if err != nil {
 		klog.Errorf("Vendor NodePublishVolume failed: %v", err)
 		if hook != nil {
-			hook.OnPublishError(req.GetTargetPath(), n.mounter)
+			if cleanTarget, pathErr := validateUnmountPath(req.GetTargetPath(), n.unmountRoot); pathErr != nil {
+				klog.Warningf("Skipping post-publish error cleanup for %q: %v", req.GetTargetPath(), pathErr)
+			} else {
+				hook.OnPublishError(cleanTarget, n.mounter)
+			}
 		}
 		return nil, err
 	}
@@ -325,10 +329,25 @@ func (n *NodeServer) unmountUnroutedTarget(volumeID, targetPath string) error {
 	}
 }
 
+// validateUnmountPath verifies that targetPath is absolute, contains no ".."
+// segments, and cleans to a path strictly beneath root.
+func validateUnmountPath(targetPath, root string) (string, error) {
+	if !filepath.IsAbs(targetPath) || slices.Contains(strings.Split(targetPath, "/"), "..") {
+		return "", status.Errorf(codes.InvalidArgument,
+			"target path %q must be absolute and contain no \"..\"", targetPath)
+	}
+	cleanTarget := filepath.Clean(targetPath)
+	if !isPathUnderRoot(cleanTarget, root) {
+		return "", status.Errorf(codes.InvalidArgument,
+			"target path %q is outside allowed unmount root %q", cleanTarget, root)
+	}
+	return cleanTarget, nil
+}
+
 // isPathUnderRoot reports whether cleanAbsPath is strictly beneath root.
 func isPathUnderRoot(cleanAbsPath, root string) bool {
 	if root == "" {
-		return true
+		return false
 	}
 	rel, err := filepath.Rel(filepath.Clean(root), cleanAbsPath)
 	if err != nil {
@@ -372,8 +391,11 @@ func (n *NodeServer) NodeGetInfo(_ context.Context, _ *csi.NodeGetInfoRequest) (
 
 func normalizeVendorSockets(vendorSockets map[string]string) map[string]string {
 	normalized := make(map[string]string, len(vendorSockets)+1)
-	for backend, socketPath := range vendorSockets {
-		normalized[backend] = socketPath
+	for key, socketPath := range vendorSockets {
+		if backend, protocol, ok := strings.Cut(key, "/"); ok {
+			key = backend + "/" + strings.ToLower(protocol)
+		}
+		normalized[key] = socketPath
 	}
 
 	lvmsSocket := strings.TrimSpace(os.Getenv(lvmsNodeSocketEnv))

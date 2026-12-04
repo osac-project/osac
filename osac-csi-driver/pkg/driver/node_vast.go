@@ -74,8 +74,13 @@ func (h *vastNFSPublishHook) PrePublish(ctx context.Context, volumeID, targetPat
 		if err != nil {
 			klog.Warningf("Checking whether %s is mounted: %v", targetPath, err)
 		} else if mounted {
-			klog.Infof("Target %s is already mounted, skipping the NFS reachability check", targetPath)
-			return nil
+			tmpfs, tmpfsErr := m.IsTmpfsMount(targetPath)
+			if tmpfsErr != nil {
+				klog.Warningf("Checking whether %s is a tmpfs placeholder mount: %v", targetPath, tmpfsErr)
+			} else if !tmpfs {
+				klog.Infof("Target %s is already mounted, skipping the NFS reachability check", targetPath)
+				return nil
+			}
 		}
 	}
 

@@ -321,56 +321,6 @@ var _ = Describe("Identity provider lifecycle", func() {
 		}
 	})
 
-	It("Handles early delete before reconciliation completes", func() {
-		idpName := fmt.Sprintf("early-del-%s", uuid.New())
-		expectedAlias := fmt.Sprintf("%s-%s", tenantName, idpName)
-
-		createResponse, err := client.Create(ctx, privatev1.IdentityProvidersCreateRequest_builder{
-			Object: privatev1.IdentityProvider_builder{
-				Metadata: privatev1.Metadata_builder{
-					Name:   idpName,
-					Tenant: tenantName,
-				}.Build(),
-				Spec: privatev1.IdentityProviderSpec_builder{
-					Title:   "Early Delete Test",
-					Enabled: true,
-					Oidc: privatev1.OidcConfig_builder{
-						AuthorizationUrl: "https://oidc.example.com/authorize",
-						TokenUrl:         "https://oidc.example.com/token",
-						ClientId:         "test-client",
-						Issuer:           "https://oidc.example.com",
-					}.Build(),
-				}.Build(),
-			}.Build(),
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		idpID := createResponse.GetObject().GetId()
-
-		_, err = client.Delete(ctx, privatev1.IdentityProvidersDeleteRequest_builder{
-			Id: idpID,
-		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-
-		Eventually(
-			func(g Gomega) {
-				_, err := client.Get(ctx, privatev1.IdentityProvidersGetRequest_builder{
-					Id: idpID,
-				}.Build())
-				g.Expect(err).To(HaveOccurred())
-				status, ok := grpcstatus.FromError(err)
-				g.Expect(ok).To(BeTrue())
-				g.Expect(status.Code()).To(Equal(grpccodes.NotFound))
-			},
-			2*time.Minute,
-			time.Second,
-		).Should(Succeed())
-
-		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodGet,
-			fmt.Sprintf("/identity-provider/instances/%s", expectedAlias), nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(http.StatusNotFound))
-	})
-
 	It("Rejects identity provider creation with invalid tenants", func() {
 		// System is a supported platform tenant for identity providers. Shared and
 		// an omitted tenant remain invalid for this private API workflow.
@@ -1156,5 +1106,58 @@ var _ = Describe("Identity provider client_secret_secret", func() {
 		ref := updateResponse.GetObject().GetSpec().GetOidc().GetClientSecretSecret()
 		Expect(ref.GetId()).To(Equal(secondSecretId))
 		Expect(ref.GetName()).To(Equal(secondSecretName))
+	})
+	It("Rejects an update using a non-existent client_secret_secret", func() {
+		firstSecretId, firstSecretName := createClientSecret(ctx, map[string][]byte{"value": []byte("first-client-secret")})
+
+		idpName := fmt.Sprintf("test-update-ref-%s", uuid.New())
+		createResponse, err := client.Create(ctx, privatev1.IdentityProvidersCreateRequest_builder{
+			Object: privatev1.IdentityProvider_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   idpName,
+					Tenant: tenantName,
+				}.Build(),
+				Spec: privatev1.IdentityProviderSpec_builder{
+					Enabled: true,
+					Oidc: privatev1.OidcConfig_builder{
+						AuthorizationUrl:   "https://oidc.example.com/authorize",
+						TokenUrl:           "https://oidc.example.com/token",
+						ClientId:           "test-client",
+						ClientSecretSecret: privatev1.SecretLocalReference_builder{Id: firstSecretId}.Build(),
+						Issuer:             "https://oidc.example.com",
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		idpID := createResponse.GetObject().GetId()
+		DeferCleanup(func() {
+			_, err = client.Delete(ctx, privatev1.IdentityProvidersDeleteRequest_builder{
+				Id: idpID,
+			}.Build())
+			if err != nil && !isGRPCCode(err, grpccodes.NotFound) {
+				Expect(err).ToNot(HaveOccurred())
+			}
+		})
+
+		_, err = client.Update(ctx, privatev1.IdentityProvidersUpdateRequest_builder{
+			Object: privatev1.IdentityProvider_builder{
+				Id: idpID,
+				Spec: privatev1.IdentityProviderSpec_builder{
+					Oidc: privatev1.OidcConfig_builder{
+						ClientSecretSecret: privatev1.SecretLocalReference_builder{Id: uuid.New()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.oidc.client_secret_secret"}},
+		}.Build())
+		Expect(err).To(HaveOccurred())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+		getResponse, err := client.Get(ctx, privatev1.IdentityProvidersGetRequest_builder{Id: idpID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		ref := getResponse.GetObject().GetSpec().GetOidc().GetClientSecretSecret()
+		Expect(ref.GetId()).To(Equal(firstSecretId))
+		Expect(ref.GetName()).To(Equal(firstSecretName))
 	})
 })

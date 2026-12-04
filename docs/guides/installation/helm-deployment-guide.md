@@ -461,9 +461,9 @@ not apply.
 
 Use the installed values from the earlier check to preserve `lvms.channel`,
 `keycloak.hostname`, `keycloak.route.publicIngress`, `keycloak.route.hostname`,
-and `bundledVault.keycloakIssuerUrl` in `my-infra-values.yaml`. The `--set`
-options below override that file, so remove or change them to match the
-installed values. When bundled OpenBao is enabled, its issuer URL must match
+`keycloak.uiUrl`, and `bundledVault.keycloakIssuerUrl` in
+`my-infra-values.yaml`. The `--set` options below override that file, so remove
+or change them to match the installed values. When bundled OpenBao is enabled, its issuer URL must match
 Keycloak's external issuer, including any custom hostname.
 
 When bundled Keycloak is enabled, it mounts the ConfigMap named by
@@ -521,12 +521,16 @@ provider, ensure it reloads its truststore. A Phase 1b upgrade rolls out
 Keycloak when the chart manages the bundle; after updating an
 administrator-managed bundle, restart Keycloak.
 
-Before Phase 1b on OpenShift, set `keycloak.uiUrl` in the values file passed to
-this command to the bundled OSAC UI's HTTPS Route URL on this cluster. For the
-default `osac` namespace, the URL is
+Before Phase 1b on OpenShift, set `keycloak.uiUrl` to the bundled OSAC UI's
+HTTPS Route URL on this cluster; the command below passes it with `--set`. For
+the default `osac` namespace, the URL is
 `https://osac-ui-osac.<cluster-ingress-domain>`. In a separate-workload layout,
-use the management cluster's ingress domain. Keep this value aligned with
-`ui.externalHostname` if you customize the UI Route. See
+use the management cluster's ingress domain. If you customize the UI Route,
+replace the `--set` value below with your URL, or remove that argument and keep
+`keycloak.uiUrl` in `my-infra-values.yaml`; the `--set` value wins over the
+file. Keep it aligned with `ui.externalHostname` in Phase 2. If you skip it, the
+realm keeps the chart's local-development default and browser login fails at
+Keycloak with `Invalid parameter: redirect_uri`. See
 [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris).
 
 Set `KEYCLOAK_ISSUER_URL` below to the exact issuer URL in Keycloak's token
@@ -546,6 +550,7 @@ helm upgrade --install osac-infra ./charts/osac-infra \
     --set keycloak.hostname="https://keycloak-keycloak.$DOMAIN" \
     --set keycloak.route.publicIngress=true \
     --set keycloak.route.hostname="keycloak-keycloak.$DOMAIN" \
+    --set keycloak.uiUrl="https://osac-ui-$NS.$DOMAIN" \
     --set "bundledVault.keycloakIssuerUrl=$KEYCLOAK_ISSUER_URL" \
     --take-ownership \
     --wait-for-jobs --timeout 30m
@@ -569,6 +574,13 @@ Keycloak, use `https://keycloak-keycloak.<cluster-domain>/realms/osac`,
 replacing `<cluster-domain>` with the actual cluster domain. For external
 Keycloak, use the realm issuer URL configured in `service.auth.issuerUrl`. See
 the [customer install guide](customer-install-guide.md#42-configuring-the-helm-values).
+
+For an evaluation install with bundled OpenBao, also set the required
+`service.vault` values from
+[Instance chart (`osac`) values](#instance-chart-osac-values): a
+`keycloakClientId`, a `lifecycleRole`, the matching `keycloakIssuerUrl`, and
+the `fulfillment-controller-credentials` reference. The chart fails at render
+while `keycloakClientId` or `lifecycleRole` is empty.
 
 In-place upgrades are supported only between patch releases within the same
 OSAC minor version. Do not use this command for a minor-version change; follow
@@ -654,6 +666,7 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `keycloak.devFixtures.enabled` | Seeds fixed, known passwords for the built-in test users. Must be `false` outside of evaluation. | `false` |
 | `keycloak.route.hostname` | External route host name for Keycloak. The installation sets it. | `""` |
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
+| `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
 | `keycloak.realmOverwrite` | Re-imports the realm definition on upgrade. | `true` |
 | `keycloak.images.keycloak` | Keycloak image. | `keycloak:26.6.4` |
 | `keycloak.images.postgres` | Keycloak database image. | `postgresql-18-c10s` |
@@ -770,7 +783,7 @@ longer needs them. The VTEP range, the fabric loopback ranges and the uplink
 ranges must not overlap tenant address space. Add them to
 `global.networking.excludedIpv4Cidrs` in the `osac` chart.
 
-For phase 2 with chart `0.4.0`, use the complete
+For phase 2 with chart `0.5.0`, use the complete
 [CUDN EVPN with Netris example](customer-install-guide.md#cudn-evpn-with-netris).
 Set `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn`. The umbrella chart renders both
@@ -780,7 +793,7 @@ registrations; do not add duplicate Netris or CUDN EVPN entries there.
 Configure Netris coordinates and credentials in
 `aap.instanceGroups.networkFulfillment.config` and `.secret`.
 The old expert NetworkClass block and `k8s_only` selection do not apply to
-`0.4.0`. Networking selection and the provider-provisioning switch are fixed
+`0.5.0`. Networking selection and the provider-provisioning switch are fixed
 at the first installation; a successful Helm render does not verify the fabric.
 
 ### Adding CA roots to the shared bundle at runtime
@@ -1318,6 +1331,7 @@ service:
   vault:
     keycloakIssuerUrl: https://keycloak-keycloak.<cluster-domain>/realms/osac
     keycloakClientId: osac-controller
+    lifecycleRole: lifecycle
     credentials:
       - secret:
           name: fulfillment-controller-credentials
@@ -1326,12 +1340,14 @@ service:
               param: client-secret
 ```
 
-The `osac` chart defaults `service.vault.keycloakClientId` to empty. The
-evaluation installation provides the `osac-controller` Keycloak client and its
-`fulfillment-controller-credentials` Secret; set the client ID and Secret
-reference in the `osac` values file. The reference maps the Secret's
-`client-secret` key to the Vault `client-secret` parameter without putting the
-credential value in the values file.
+The `osac` chart defaults `service.vault.keycloakClientId` and
+`service.vault.lifecycleRole` to empty, and the service templates fail at
+render while either one stays empty. The evaluation installation provides the
+`osac-controller` Keycloak client, its `fulfillment-controller-credentials`
+Secret, and a bundled OpenBao that accepts the `lifecycle` role; set the client
+ID, role, and Secret reference in the `osac` values file. The reference maps
+the Secret's `client-secret` key to the Vault `client-secret` parameter without
+putting the credential value in the values file.
 
 ## Infrastructure Configuration
 

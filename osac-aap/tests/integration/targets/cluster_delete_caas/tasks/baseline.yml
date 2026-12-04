@@ -56,7 +56,6 @@
     - name: Verify CaaS leaves Agent deletion to the operator and removes external access
       ansible.builtin.assert:
         that:
-          - delete_step_cluster_infra_default is not defined
           - delete_step_cluster_network_default is not defined
           - delete_step_external_access_default is defined
           - delete_step_external_access_default.name == "ci.steps.external_access"

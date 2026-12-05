@@ -58,7 +58,10 @@
     hosted_cluster_namespace: "{{ cluster_working_namespace }}"
     # See the InfraEnv lookup above: this is where the Agents actually
     # register, discovered rather than assumed.
-    hosted_cluster_default_agent_namespace: "{{ hosted_cluster_agent_namespace }}"
+    # The operator's baremetalworker converges spec.agentNamespace on the
+    # NodePool (Agents register next to the InfraEnv it creates); the job
+    # cannot discover that namespace itself in split topologies.
+    hosted_cluster_default_agent_namespace: "{{ hosted_cluster_default_agent_namespace | default('') }}"
     hosted_cluster_settings:
       ocp_release_image: "{{ ocp_release_image }}"
       pull_secret: "{{ template_parameters.pull_secret }}"

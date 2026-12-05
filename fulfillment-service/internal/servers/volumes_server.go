@@ -22,6 +22,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -228,6 +229,23 @@ func (s *VolumesServer) Get(ctx context.Context,
 	return
 }
 
+// validateOwnerIsSystemManaged rejects public requests that carry an owner
+// arm or whose update mask covers one. The owner is assigned by the system
+// when a workload owns the volume, and a stored owner drives hub selection
+// for the volume, so a caller-supplied owner must never reach the stored
+// object.
+func validateOwnerIsSystemManaged(volume *publicv1.Volume,
+	updateMask *fieldmaskpb.FieldMask,
+) error {
+	if volume.GetSpec().HasComputeInstance() || volume.GetSpec().HasCluster() ||
+		(len(updateMask.GetPaths()) > 0 &&
+			(updateIncludesField(updateMask, "spec.compute_instance") ||
+				updateIncludesField(updateMask, "spec.cluster"))) {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "owner is system-managed")
+	}
+	return nil
+}
+
 // Create creates a new volume. It validates that the resolved storage tier uses the block
 // protocol (NFS tiers are rejected until file-storage support ships), maps the public request
 // to private format, delegates to the private server, and maps the response back to public.
@@ -240,13 +258,8 @@ func (s *VolumesServer) Create(ctx context.Context,
 		return
 	}
 
-	// The owner is assigned by the system when a workload owns the volume;
-	// a caller-supplied owner must never reach the stored object, because a
-	// stored owner drives hub selection for the volume.
-	if publicVolume.GetSpec().HasComputeInstance() ||
-		publicVolume.GetSpec().HasCluster() {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.owner' is set by the system and cannot be provided by callers")
+	if err = validateOwnerIsSystemManaged(publicVolume, nil); err != nil {
+		return nil, err
 	}
 
 	// Block-protocol validation: resolve the tier and reject non-block protocols.
@@ -332,6 +345,11 @@ func (s *VolumesServer) Update(ctx context.Context,
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
 		return
 	}
+	updateMask := request.GetUpdateMask()
+
+	if err = validateOwnerIsSystemManaged(publicVolume, updateMask); err != nil {
+		return nil, err
+	}
 
 	// Pre-check lifecycle state: reject volumes in DELETING or DELETED state.
 	getRequest := &privatev1.VolumesGetRequest{}
@@ -350,7 +368,6 @@ func (s *VolumesServer) Update(ctx context.Context,
 
 	// Determine how to prepare the private volume based on whether there's a field mask.
 	var privateVolume *privatev1.Volume
-	updateMask := request.GetUpdateMask()
 	if len(updateMask.GetPaths()) > 0 {
 		// With mask: map public fields into an empty private object and let the generic
 		// server handle the merge with the database object using field mask semantics.

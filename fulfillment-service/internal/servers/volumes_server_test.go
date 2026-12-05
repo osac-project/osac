@@ -359,7 +359,29 @@ var _ = Describe("Public volumes server", func() {
 			st, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
-			Expect(st.Message()).To(ContainSubstring("spec.owner"))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-C1c: Create carrying the cluster owner arm is rejected the same way.
+		It("Returns InvalidArgument for create with a caller-supplied cluster owner", func() {
+			_, err := server.Create(ctx, publicv1.VolumesCreateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name: "spoofed-cluster-owner-volume",
+					}.Build(),
+					Spec: publicv1.VolumeSpec_builder{
+						StorageTier: "standard-block",
+						SizeGib:     100,
+						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						Cluster:     publicv1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
 		})
 
 		// TC-C2: Create with missing metadata.name returns InvalidArgument.
@@ -653,6 +675,148 @@ var _ = Describe("Public volumes server", func() {
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
 			Expect(st.Message()).To(ContainSubstring("object identifier is mandatory"))
+		})
+
+		// TC-U3: Update carrying a caller-supplied owner is rejected with the
+		// same contract message as create: the owner is system-managed.
+		It("Returns InvalidArgument for update with a caller-supplied owner", func() {
+			created := createVolumeViaPublic("pub-vol-owner-supplied")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id:       created.GetId(),
+					Metadata: publicv1.Metadata_builder{Name: "pub-vol-owner-supplied"}.Build(),
+					Spec: publicv1.VolumeSpec_builder{
+						StorageTier: "standard-block",
+						SizeGib:     100,
+						AccessMode:  publicv1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{
+							Id: "ci-01a1",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U3a: A masked update cannot change the owner through an owner arm.
+		It("Returns InvalidArgument for masked update changing the owner", func() {
+			created := createVolumeViaPublic("pub-vol-owner-change")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id: created.GetId(),
+					Spec: publicv1.VolumeSpec_builder{
+						ComputeInstance: publicv1.ComputeInstanceLocalReference_builder{
+							Id: "ci-9999",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.compute_instance"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U3b: A masked update cannot clear the owner: a mask covering an
+		// owner arm with the field absent is an erase attempt.
+		It("Returns InvalidArgument for masked update clearing the owner", func() {
+			created := createVolumeViaPublic("pub-vol-owner-clear")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id:   created.GetId(),
+					Spec: publicv1.VolumeSpec_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.compute_instance"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U3c: A mask covering the whole spec includes every owner arm, so
+		// it is rejected with the same contract message.
+		It("Returns InvalidArgument for update masked on the whole spec", func() {
+			created := createVolumeViaPublic("pub-vol-spec-mask")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id:   created.GetId(),
+					Spec: publicv1.VolumeSpec_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U3d: A mask addressing an owner sub-field is rejected the same
+		// way as the whole arm.
+		It("Returns InvalidArgument for masked update on an owner sub-field", func() {
+			created := createVolumeViaPublic("pub-vol-owner-subfield")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id:   created.GetId(),
+					Spec: publicv1.VolumeSpec_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.compute_instance.id"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U3e: A mask path with padded or empty segments still resolves to
+		// an owner arm, so the rejection does not depend on exact spelling.
+		It("Returns InvalidArgument for an owner mask with irregular spacing", func() {
+			created := createVolumeViaPublic("pub-vol-owner-spacing")
+
+			_, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id:   created.GetId(),
+					Spec: publicv1.VolumeSpec_builder{}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{" spec..compute_instance "}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			st, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(st.Code()).To(Equal(grpccodes.InvalidArgument))
+			Expect(st.Message()).To(Equal("owner is system-managed"))
+		})
+
+		// TC-U4: A masked update that does not touch an owner arm still succeeds.
+		It("Applies a masked update that does not touch the owner", func() {
+			created := createVolumeViaPublic("pub-vol-labels-mask")
+
+			response, err := server.Update(ctx, publicv1.VolumesUpdateRequest_builder{
+				Object: publicv1.Volume_builder{
+					Id: created.GetId(),
+					Metadata: publicv1.Metadata_builder{
+						Labels: map[string]string{"team": "storage"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetMetadata().GetLabels()).
+				To(HaveKeyWithValue("team", "storage"))
 		})
 
 		// TC-D1: Delete of a created volume returns success.

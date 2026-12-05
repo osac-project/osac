@@ -590,14 +590,18 @@ the customer install guide's
 Before upgrading an existing release, compare its recorded overrides from
 `helm get values osac -n "$NS"` with `my-values.yaml`. Carry every intentional
 override into the file, including any `service.vault.endpoint` override and
-the installed `global.clusterDomain`, `service.externalHostname`, and
-`service.internalHostname`. The default `service.auth.issuerUrl` and
-`service.idp.url` derive from `global.clusterDomain`, so preserve that value.
-The `--set` options below override values in the file. Make `$DOMAIN` match the
-installed domain or remove the domain option and keep its value in
-`my-values.yaml`; remove or adjust the hostname options to preserve existing
-API endpoints. Keep `ui.auth.oidcIssuerURL` aligned with the resolved
-`service.auth.issuerUrl`.
+the installed `global.clusterDomain`, `service.externalHostname`,
+`service.internalHostname`, and `ui.externalHostname`. The default
+`service.auth.issuerUrl` and `service.idp.url` derive from
+`global.clusterDomain`, so preserve that value. The `--set` options below
+override values in the file. Make `$DOMAIN` match the installed domain or
+remove the domain option and keep its value in `my-values.yaml`; remove or
+adjust the hostname options to preserve existing API endpoints. Set
+`ui.externalHostname` to the installed UI Route host
+(`oc get route osac-ui -n "$NS" -o jsonpath='{.spec.host}'`) and keep it
+aligned with `keycloak.uiUrl`; if the two differ, remove the option and keep
+the installed value in `my-values.yaml`. Keep `ui.auth.oidcIssuerURL` aligned
+with the resolved `service.auth.issuerUrl`.
 
 ```bash
 helm upgrade --install osac \
@@ -608,6 +612,7 @@ helm upgrade --install osac \
     --set global.clusterDomain="$DOMAIN" \
     --set service.externalHostname="fulfillment-api-$NS.$DOMAIN" \
     --set service.internalHostname="fulfillment-internal-api-$NS.$DOMAIN" \
+    --set ui.externalHostname="osac-ui-$NS.$DOMAIN" \
     --wait --timeout 40m
 ```
 

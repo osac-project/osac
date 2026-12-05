@@ -800,8 +800,10 @@ func (s *PrivateComputeInstancesServer) validateInstanceType(
 	}
 	identifier := refKey(instanceTypeRef)
 
-	resolved, err := resolveAndCanonicalizeReference(
+	// OSAC-8315: keep the type until this VM reference commits or rolls back.
+	resolved, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, ci.GetMetadata(), instanceTypeRef, "instance type", grpccodes.NotFound,
+		getShareLockedReferenceResource[*privatev1.InstanceType],
 	)
 	if err != nil {
 		return nil, err
@@ -819,14 +821,22 @@ func (s *PrivateComputeInstancesServer) validateInstanceTypeResize(
 		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "instance type is mandatory")
 	}
 	targetName := refKey(targetRef)
+	storedTypeID := currentRef.GetId()
 	currentType, err := resolveAndCanonicalizeReference(
 		ctx, s.instanceTypesDao, current.GetMetadata(), currentRef, "instance type", grpccodes.NotFound,
 	)
 	if err != nil {
 		return nil, false, err
 	}
-	targetType, err := resolveAndCanonicalizeReference(
+	targetType, err := resolveAndCanonicalizeReferenceWithGet(
 		ctx, s.instanceTypesDao, current.GetMetadata(), targetRef, "instance type", grpccodes.NotFound,
+		func(ctx context.Context, resourceDao *dao.GenericDAO[*privatev1.InstanceType], id string) (*privatev1.InstanceType, error) {
+			// A persisted ID is already protected from deletion by the VM reference.
+			if storedTypeID != "" && id == storedTypeID {
+				return getReferenceResource(ctx, resourceDao, id)
+			}
+			return getShareLockedReferenceResource(ctx, resourceDao, id)
+		},
 	)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -879,7 +889,7 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 		return nil, nil, nil
 	}
 
-	diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
+	diskImage, err := resolveShareLockedDiskImageReference(ctx, s.diskImagesDao, referenceScope{tenant: ci.GetMetadata().GetTenant(), project: ci.GetMetadata().GetProject()}, diskImageRef, "")
 	if err != nil {
 		return nil, nil, err
 	}

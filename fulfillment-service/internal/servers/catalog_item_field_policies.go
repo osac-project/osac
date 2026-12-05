@@ -316,7 +316,7 @@ func validateCatalogItemDiskImagePolicy(
 	if state.hasLocked {
 		ref = state.lockedValue
 	}
-	resolved, err := resolveLockedDiskImageReference(ctx, resourceDao, scope, ref, " in fields.disk_image")
+	resolved, err := resolveShareLockedDiskImageReference(ctx, resourceDao, scope, ref, " in fields.disk_image")
 	if err != nil {
 		return nil, nil, err
 	}

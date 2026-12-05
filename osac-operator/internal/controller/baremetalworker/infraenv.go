@@ -45,10 +45,6 @@ const (
 	reasonInfraEnvRecreated          = "InfraEnvRecreated"
 	reasonStaleIgnitionWorkersMarked = "StaleIgnitionWorkersMarked"
 	sshKeyResolutionRetry            = time.Minute
-
-	// clusterOrderUIDAnnotation records the owning ClusterOrder incarnation on
-	// infrastructure objects that carry no owner reference (remote mode).
-	clusterOrderUIDAnnotation = "osac.openshift.io/clusterorder-uid"
 )
 
 var errPullSecretMissing = errors.New("neither spec.pullSecret nor templateParameters.pull_secret is available")
@@ -445,29 +441,16 @@ func (r *Reconciler) setInfrastructureOwnership(co *v1alpha1.ClusterOrder, obj c
 		annotations = map[string]string{}
 	}
 	annotations[ownerReferenceAnnotation] = "ClusterOrder/" + co.Name
-	if co.UID != "" {
-		annotations[clusterOrderUIDAnnotation] = string(co.UID)
-	}
 	obj.SetAnnotations(annotations)
 	return nil
 }
 
 // remoteInfraObjectOwnedBy reports whether a provider-cluster object belongs to this
-// ClusterOrder: it carries this order's markers (an absent incarnation marker is
-// tolerated) or a controller reference to it. Anything else is never consumed or deleted.
+// ClusterOrder: it carries this order's correlation markers. Anything else is never
+// consumed or deleted.
 func remoteInfraObjectOwnedBy(co *v1alpha1.ClusterOrder, obj client.Object) bool {
-	if owner := metav1.GetControllerOf(obj); owner != nil && owner.Kind == "ClusterOrder" &&
-		owner.Name == co.Name && (co.UID == "" || owner.UID == co.UID) {
-		return true
-	}
-	if obj.GetLabels()[clusterOrderLabel] != co.Name {
-		return false
-	}
-	if obj.GetAnnotations()[ownerReferenceAnnotation] != "ClusterOrder/"+co.Name {
-		return false
-	}
-	uid := obj.GetAnnotations()[clusterOrderUIDAnnotation]
-	return co.UID == "" || uid == "" || uid == string(co.UID)
+	return obj.GetLabels()[clusterOrderLabel] == co.Name &&
+		obj.GetAnnotations()[ownerReferenceAnnotation] == "ClusterOrder/"+co.Name
 }
 
 func (r *Reconciler) setInfraEnvReady(

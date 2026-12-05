@@ -827,21 +827,17 @@ var _ = It("rejects foreign InfraEnv owner references", func() {
 		"another controller kind": {infra: infraEnv("ClusterDeployment", "order", "order-uid", "ns"), wantErr: true},
 		"ownerless":               {infra: infraEnv("", "", "", "ns"), wantErr: true},
 		"another namespace":       {infra: infraEnv("ClusterOrder", "order", "order-uid", "other"), wantErr: true},
-		"remote own object":       {infra: remoteInfraEnv(order, "order-uid"), remote: true},
-		"remote legacy owner":     {infra: infraEnv("ClusterOrder", "order", "order-uid", "ns"), remote: true},
-		"remote earlier incarnation": {
-			infra: remoteInfraEnv(order, "previous-uid"), remote: true, wantErr: true,
-		},
+		"remote own object":       {infra: remoteInfraEnv(order), remote: true},
 		"remote another order": {
 			infra: func() *unstructured.Unstructured {
 				other := order.DeepCopy()
 				other.Name = "other"
-				return remoteInfraEnv(other, "order-uid")
+				return remoteInfraEnv(other)
 			}(), remote: true, wantErr: true,
 		},
 		"remote another namespace": {
 			infra: func() *unstructured.Unstructured {
-				infra := remoteInfraEnv(order, "order-uid")
+				infra := remoteInfraEnv(order)
 				infra.SetNamespace("other")
 				return infra
 			}(), remote: true, wantErr: true,
@@ -857,14 +853,13 @@ var _ = It("rejects foreign InfraEnv owner references", func() {
 
 // remoteInfraEnv builds the provider-cluster InfraEnv shape the worker creates in
 // remote mode: no owner reference, correlation markers instead.
-func remoteInfraEnv(order *v1alpha1.ClusterOrder, orderUID string) *unstructured.Unstructured {
+func remoteInfraEnv(order *v1alpha1.ClusterOrder) *unstructured.Unstructured {
 	infra := assistedservice.NewInfraEnvObject()
 	infra.SetName(assistedservice.InfraEnvName(order.Name))
 	infra.SetNamespace(order.Namespace)
 	infra.SetLabels(map[string]string{clusterOrderLabel: order.Name})
 	infra.SetAnnotations(map[string]string{
-		ownerReferenceAnnotation:  "ClusterOrder/" + order.Name,
-		clusterOrderUIDAnnotation: orderUID,
+		ownerReferenceAnnotation: "ClusterOrder/" + order.Name,
 	})
 	return infra
 }

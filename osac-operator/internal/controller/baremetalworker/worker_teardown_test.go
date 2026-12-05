@@ -190,7 +190,7 @@ var _ = Describe("remote infrastructure teardown", func() {
 	})
 
 	It("deletes this order's InfraEnv, then confirms it is gone", func() {
-		infraEnv := remoteInfraEnv(co)
+		infraEnv := remoteInfraEnv(co, "order-uid")
 		infraEnv.SetUID("infraenv-uid")
 		Expect(provider.Create(ctx, infraEnv)).To(Succeed())
 
@@ -200,5 +200,15 @@ var _ = Describe("remote infrastructure teardown", func() {
 		gone, err = deleteInfraEnvObjects(ctx, provider, provider, co)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gone).To(BeTrue())
+	})
+
+	It("never deletes a same-name object an earlier incarnation left", func() {
+		earlier := remoteInfraEnv(co, "earlier-uid")
+		earlier.SetUID("infraenv-uid")
+		Expect(provider.Create(ctx, earlier)).To(Succeed())
+
+		_, err := deleteInfraEnvObjects(ctx, provider, provider, co)
+		Expect(err).To(MatchError(ContainSubstring("not owned by ClusterOrder")))
+		Expect(provider.Get(ctx, client.ObjectKeyFromObject(earlier), assistedservice.NewInfraEnvObject())).To(Succeed())
 	})
 })

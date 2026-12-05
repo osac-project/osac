@@ -128,9 +128,19 @@ operator:
     tenant: true
     networking: true
 
-  # Provider-to-endpoint map for the operator Volume controller. Node-local
-  # LVMS provisioning uses "none" because it has no vendor gRPC endpoint.
+  # Provider routes for the operator Volume controller. Enable the NFS
+  # controller in csi-backends before configuring its verified TLS route.
+  # Node-local LVMS uses "none".
+  # vendorControllers:
+  #   vast: vast-csi-controller.osac-csi-backends.svc:50051
+  #   "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
   vendorControllers: {}
+  # Use only when supplying a CA bundle instead of OpenShift injection.
+  # vendorCSI:
+  #   tls:
+  #     caBundle:
+  #       configMap: vast-nfs-serving-ca
+  #       key: ca.crt
 
   # Secret containing operator configuration overrides. Mounted as
   # environment variables. Created by create-api-token Helm hook.

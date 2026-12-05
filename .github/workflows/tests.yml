@@ -943,6 +943,10 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: uv run --script scripts/test-preflight-render.py
+      - name: Test VAST CSI TLS chart rendering
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: make vendor-csi-tls-render-test
       # --- unit tests of the conformance suite's own runner (no cluster, no target installation)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'python-unit'

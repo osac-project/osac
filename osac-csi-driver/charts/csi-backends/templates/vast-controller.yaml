@@ -1,4 +1,8 @@
 {{- if .Values.vast.enabled }}
+{{- $legacyPlugin := .Values.vast.config.plugin | default "" }}
+{{- if or (eq $legacyPlugin "csi") (eq $legacyPlugin "nfs") }}
+{{- fail "vast.config.plugin no longer selects NFS. Migrate to vast.protocols.nfs.enabled=true and configure the operator's TLS vendorControllers.vast/nfs route." }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -7,81 +11,154 @@ metadata:
   labels:
     {{- include "csi-backends.labels" . | nindent 4 }}
     app.kubernetes.io/name: vast-csi-controller
+{{- range $protocol := list "block" "nfs" }}
+{{- $isNFS := eq $protocol "nfs" }}
+{{- $settings := index ($.Values.vast.protocols | default dict) $protocol | default dict }}
+{{- if dig "enabled" (not $isNFS) $settings }}
+{{- $tls := $settings.tls | default dict }}
+{{- $envoy := $settings.envoy | default dict }}
+{{- $envoyImage := $envoy.image | default dict }}
+{{- $name := ternary "vast-csi-controller-nfs" "vast-csi-controller" $isNFS }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vast-csi-controller
-  namespace: {{ .Values.namespace }}
+  name: {{ $name }}
+  namespace: {{ $.Values.namespace }}
   labels:
-    {{- include "csi-backends.labels" . | nindent 4 }}
-    app.kubernetes.io/name: vast-csi-controller
+    {{- include "csi-backends.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: vast-csi-controller
+      app.kubernetes.io/name: {{ $name }}
   template:
     metadata:
       labels:
-        {{- include "csi-backends.labels" . | nindent 8 }}
-        app.kubernetes.io/name: vast-csi-controller
+        {{- include "csi-backends.labels" $ | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}
     spec:
       serviceAccountName: vast-vendor-sa
-      {{- with .Values.imagePullSecrets }}
+      {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: vast-csi
-          image: "{{ .Values.vast.image.repository }}:{{ .Values.vast.image.tag }}"
-          args: ["serve", "--plugin", {{ .Values.vast.config.plugin | quote }}]
+          image: "{{ $.Values.vast.image.repository }}:{{ $.Values.vast.image.tag }}"
+          args: ["serve", "--plugin", {{ $protocol | quote }}]
           env:
             - name: X_CSI_MODE
-              value: {{ .Values.vast.config.mode | quote }}
+              value: {{ $.Values.vast.config.mode | quote }}
             - name: CSI_ENDPOINT
-              value: "tcp://0.0.0.0:{{ .Values.vast.service.port }}"
+              {{- if $isNFS }}
+              value: "tcp://127.0.0.1:50052"
+              {{- else }}
+              value: "tcp://0.0.0.0:{{ $.Values.vast.service.port }}"
+              {{- end }}
             - name: X_CSI_VMS_HOST
-              value: {{ .Values.vast.config.vmsHost | quote }}
+              value: {{ $.Values.vast.config.vmsHost | quote }}
             - name: X_CSI_VIP_POOL_NAME
-              value: {{ .Values.vast.config.vipPoolName | quote }}
+              value: {{ $.Values.vast.config.vipPoolName | quote }}
             - name: X_CSI_NFS_EXPORT
-              value: {{ .Values.vast.config.nfsExport | quote }}
+              value: {{ $.Values.vast.config.nfsExport | quote }}
             - name: X_CSI_VIEW_POLICY
-              value: {{ .Values.vast.config.viewPolicy | quote }}
+              value: {{ $.Values.vast.config.viewPolicy | quote }}
             - name: X_CSI_LOG_LEVEL
               value: INFO
             - name: X_CSI_VERIFY_SSL
-              value: {{ .Values.vast.config.verifySsl | quote }}
+              value: {{ $.Values.vast.config.verifySsl | quote }}
+          {{- if not $isNFS }}
           ports:
-            - containerPort: {{ .Values.vast.service.port }}
+            - containerPort: {{ $.Values.vast.service.port }}
               name: csi-grpc
               protocol: TCP
-          {{- if .Values.vast.config.credentialsSecret }}
+          {{- end }}
+          {{- if $.Values.vast.config.credentialsSecret }}
           volumeMounts:
             - name: vast-credentials
               mountPath: /opt/vms-auth
               readOnly: true
+          {{- end }}
+        {{- if $isNFS }}
+        - name: envoy
+          image: "{{ $envoyImage.repository | default "docker.io/envoyproxy/envoy" }}:{{ $envoyImage.tag | default "v1.40.2" }}"
+          imagePullPolicy: {{ $envoyImage.pullPolicy | default "IfNotPresent" }}
+          command: ["envoy"]
+          args: ["--config-path", "/etc/envoy/envoy.yaml", "--disable-hot-restart", "--concurrency", "1"]
+          ports:
+            - name: csi-grpc-tls
+              containerPort: 8443
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: csi-grpc-tls
+          securityContext:
+            runAsNonRoot: true
+            {{- if not ($.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
+            runAsUser: 65532
+            {{- end }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml ($envoy.resources | default (dict "requests" (dict "cpu" "25m" "memory" "32Mi") "limits" (dict "memory" "128Mi"))) | nindent 12 }}
+          volumeMounts:
+            - name: csi-envoy-config
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: csi-serving-cert
+              mountPath: /etc/envoy/tls
+              readOnly: true
+        {{- end }}
+      {{- if or $isNFS $.Values.vast.config.credentialsSecret }}
       volumes:
+        {{- if $isNFS }}
+        - name: csi-envoy-config
+          configMap:
+            name: {{ $name }}-envoy
+        - name: csi-serving-cert
+          secret:
+            secretName: {{ $tls.existingSecret | default (printf "%s-tls" $name) | quote }}
+        {{- end }}
+        {{- if $.Values.vast.config.credentialsSecret }}
         - name: vast-credentials
           secret:
-            secretName: {{ .Values.vast.config.credentialsSecret }}
-          {{- end }}
+            secretName: {{ $.Values.vast.config.credentialsSecret }}
+        {{- end }}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: vast-csi-controller
-  namespace: {{ .Values.namespace }}
+  name: {{ $name }}
+  namespace: {{ $.Values.namespace }}
+  {{- if and $isNFS (not $tls.existingSecret) }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: {{ $name }}-tls
+  {{- end }}
   labels:
-    {{- include "csi-backends.labels" . | nindent 4 }}
-    app.kubernetes.io/name: vast-csi-controller
+    {{- include "csi-backends.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
 spec:
   selector:
-    app.kubernetes.io/name: vast-csi-controller
+    app.kubernetes.io/name: {{ $name }}
   ports:
-    - name: csi-grpc
-      port: {{ .Values.vast.service.port }}
-      targetPort: {{ .Values.vast.service.port }}
+    {{- if $isNFS }}
+    - name: csi-grpc-tls
+      port: {{ $.Values.vast.service.port }}
+      targetPort: csi-grpc-tls
       protocol: TCP
+    {{- else }}
+    - name: csi-grpc
+      port: {{ $.Values.vast.service.port }}
+      targetPort: {{ $.Values.vast.service.port }}
+      protocol: TCP
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

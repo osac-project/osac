@@ -1,3 +1,7 @@
+{{- $nfsRouteConfigured := hasKey (.Values.vendorControllers | default dict) "vast/nfs" }}
+{{- $vendorTLS := (.Values.vendorCSI | default dict).tls | default dict }}
+{{- $vendorCA := $vendorTLS.caBundle | default dict }}
+{{- $vendorCAName := $vendorCA.configMap | default "" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -187,6 +191,10 @@ spec:
           - name: OSAC_VENDOR_CONTROLLERS
             value: {{ join "," $pairs | quote }}
 {{- end }}
+          {{- if $nfsRouteConfigured }}
+          - name: OSAC_VENDOR_CSI_CA_FILE
+            value: /etc/vendor-csi-ca/ca.crt
+          {{- end }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -211,6 +219,11 @@ spec:
           - name: fulfillment-ca-bundle
             mountPath: /etc/ca-bundle
             readOnly: true
+          {{- if $nfsRouteConfigured }}
+          - name: vendor-csi-ca
+            mountPath: /etc/vendor-csi-ca
+            readOnly: true
+          {{- end }}
         {{- if .Values.remoteClusterKubeconfigSecretName }}
           - name: remote-kubeconfig
             mountPath: {{ dir .Values.remoteClusterKubeconfig | quote }}
@@ -223,6 +236,15 @@ spec:
             items:
               - key: {{ .Values.fulfillment.tls.caBundle.key | required "fulfillment.tls.caBundle.key is required" }}
                 path: bundle.pem
+        {{- if $nfsRouteConfigured }}
+        - name: vendor-csi-ca
+          configMap:
+            name: {{ $vendorCAName | default (printf "%s-vendor-csi-ca" (include "osac-operator.fullname" .)) | quote }}
+            optional: true
+            items:
+              - key: {{ ternary ($vendorCA.key | default "service-ca.crt") "service-ca.crt" (ne $vendorCAName "") | quote }}
+                path: ca.crt
+        {{- end }}
 
       {{- if .Values.remoteClusterKubeconfigSecretName }}
         - name: remote-kubeconfig

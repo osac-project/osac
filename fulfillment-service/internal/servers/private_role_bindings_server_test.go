@@ -15,6 +15,7 @@ package servers
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -27,6 +28,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -71,6 +73,33 @@ var _ = Describe("Private role bindings server", func() {
 			SetTenancyLogic(tenancy).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
+	})
+
+	It("rejects assigning cloud-provider roles to tenant-scoped users", func() {
+		users, err := dao.NewGenericDAO[*privatev1.User]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		userID := uuid.New()
+		username := fmt.Sprintf("self-admin-%s", userID)
+		_, err = users.Create().SetObject(privatev1.User_builder{
+			Id:       userID,
+			Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: username}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, roleName := range []string{"cloud-provider-admin", "cloud-provider-reader"} {
+			_, err = roleBindingsServer.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+				Object: privatev1.RoleBinding_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+					Spec: privatev1.RoleBindingSpec_builder{
+						Role:  privatev1.RoleReference_builder{Name: roleName}.Build(),
+						Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			Expect(status.Convert(err).Message()).To(Equal("role is not available to this user"))
+		}
 	})
 
 	Describe("Scoped RoleBinding mutations", func() {

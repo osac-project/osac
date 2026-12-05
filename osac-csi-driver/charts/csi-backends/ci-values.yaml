@@ -1,0 +1,15 @@
+# CI-only dummy values for `helm lint` and `helm template` so VAST controller
+# templates are rendered in CI (all vendors default to disabled in values.yaml).
+# Not used for real deploys.
+
+vast:
+  enabled: true
+  protocols:
+    block:
+      enabled: true
+    nfs:
+      enabled: true
+  config:
+    vmsHost: "vms.ci.example.com"
+    vipPoolName: "ci-vip-pool"
+    credentialsSecret: "ci-vast-credentials"

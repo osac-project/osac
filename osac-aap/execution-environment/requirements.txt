@@ -27,7 +27,7 @@ autopage==0.6.0
     # via cliff
 babel==2.18.0
     # via python-esiclient
-bcrypt==5.0.0
+bcrypt==5.1.0
     # via py-pure-client
 boto3==1.43.56
     # via osac-aap (../pyproject.toml)

@@ -28,27 +28,6 @@
     name: "{{ (install_step_pre_install_hook_override | default(install_step_pre_install_hook_default)).name }}"
     tasks_from: "{{ (install_step_pre_install_hook_override | default(install_step_pre_install_hook_default)).tasks_from }}"
 
-- name: Locate the order's InfraEnv (Agents register next to it)
-  # The NodePool binds workers from its agentNamespace, and Agents register
-  # in the namespace of the InfraEnv they boot from -- which is wherever
-  # the operator created it (the OSAC namespace in a hub/remote split,
-  # the order namespace elsewhere). Deriving it from the InfraEnv itself
-  # keeps the binding correct in every topology; a hardcoded assumption
-  # pointed at the order namespace and left the NodePool agentless
-  # (2026-12-05: hosts stuck "ready to be installed" forever).
-  kubernetes.core.k8s_info:
-    api_version: agent-install.openshift.io/v1beta1
-    kind: InfraEnv
-    field_selector: "metadata.name={{ cluster_order.metadata.name }}-infraenv"
-    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
-  register: order_infraenv
-  failed_when: order_infraenv.resources | length != 1
-  no_log: true
-
-- name: Set the agent namespace from the InfraEnv
-  ansible.builtin.set_fact:
-    hosted_cluster_agent_namespace: "{{ order_infraenv.resources[0].metadata.namespace }}"
-
 - name: Step - Create hosted cluster
   ansible.builtin.include_role:
     name: "{{ (install_step_hosted_cluster_override | default(install_step_hosted_cluster_default)).name }}"

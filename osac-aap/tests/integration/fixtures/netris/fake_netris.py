@@ -69,6 +69,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -358,9 +359,21 @@ class Netris(ThreadingHTTPServer):
         port: int = 0,
         state_file: str | None = None,
         host: str = "127.0.0.1",
+        tls_cert_file: str | None = None,
+        tls_key_file: str | None = None,
     ) -> None:
-        """Initialize the HTTP server, request lock, and provider state."""
+        """Initialize the HTTP(S) server, request lock, and provider state."""
+        if bool(tls_cert_file) != bool(tls_key_file):
+            raise ValueError("both TLS certificate and private key files are required")
+        tls_context = None
+        if tls_cert_file and tls_key_file:
+            tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls_context.load_cert_chain(tls_cert_file, tls_key_file)
+
         super().__init__((host, port), Handler)
+        if tls_context:
+            self.socket = tls_context.wrap_socket(self.socket, server_side=True)
         self.lock = threading.RLock()
         self.state = empty_state()
         self.calls: list[list] = []
@@ -388,10 +401,20 @@ def main() -> int:
         help="address to listen on (defaults to loopback)",
     )
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--tls-cert-file", help="optional PEM certificate for HTTPS")
+    parser.add_argument("--tls-key-file", help="optional PEM private key for HTTPS")
     args = parser.parse_args()
+    if bool(args.tls_cert_file) != bool(args.tls_key_file):
+        parser.error("--tls-cert-file and --tls-key-file must be provided together")
     if args.cookie_file:
         COOKIE = Path(args.cookie_file).read_text(encoding="utf-8").strip()
-    server = Netris(args.port, args.state_file, args.host)
+    server = Netris(
+        args.port,
+        args.state_file,
+        args.host,
+        args.tls_cert_file,
+        args.tls_key_file,
+    )
     server.dump()
     Path(args.port_file).write_text(str(server.server_port))
     try:

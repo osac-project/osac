@@ -264,10 +264,17 @@ func requireRemoteTenantNamespaceOwner(namespace *corev1.Namespace, tenant *v1al
 	if tenant.UID == "" {
 		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: tenant has no UID", namespace.Name)
 	}
-	if namespace.Labels[osacTenantRefLabel] != tenant.Name {
-		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must name this tenant", namespace.Name, osacTenantRefLabel)
+	if ref, ok := namespace.Labels[osacTenantRefLabel]; ok && ref != tenant.Name {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: associated with tenant %q", namespace.Name, ref)
 	}
-	return nil
+	// Prior ownership by this incarnation (the UID it projected), or adoption
+	// of a previous incarnation of the same tenant (the association label it
+	// maintains). A namespace carrying neither signal is not ours to touch.
+	if namespace.Labels[osacTenantUIDLabel] == string(tenant.UID) ||
+		namespace.Labels[osacTenantRefLabel] == tenant.Name {
+		return nil
+	}
+	return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must name this tenant", namespace.Name, osacTenantRefLabel)
 }
 
 // tenantNamespaceLabels returns the association labels used by Fulfillment.

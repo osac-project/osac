@@ -55,6 +55,10 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_subne
 SCHEMA_VERSION = 1
 STATE_CONTRACT = "network-manager-api-id-v1"
 EXTERNAL_IP_ALLOCATOR_PROBE_LIMIT = 256
+# The transit pool must hold at least one /31 for every VLAN the provider can
+# assign: MIN_VLAN_ID through MAX_VLAN_ID (4094) is 8188 addresses, so /19 is
+# the longest (smallest) pool that cannot be outgrown by the VLAN range.
+TRANSIT_POOL_MIN_PREFIX = 19
 SCHEMA_TABLES = {
     "virtual_networks",
     "subnets",
@@ -175,6 +179,7 @@ class PublicStateError(StateError):
     MESSAGES = {
         "pool_exhausted": "ExternalIPPool has no available addresses",
         "pool_not_registered": "ExternalIPPool is not registered",
+        "transit_pool_exhausted": "AgentlessNet transit pool has no available /31 block",
         "attachment_conflict": "physical address or switch port was reserved concurrently",
     }
 
@@ -210,6 +215,26 @@ def _parse_canonical_ipv4_network(value: Any) -> ipaddress.IPv4Network:
         context="VirtualNetwork CIDR",
         wrong_family_message="AgentlessNet VirtualNetworks require IPv4 CIDRs",
     )
+
+
+def _parse_transit_pool(value: Any) -> ipaddress.IPv4Network:
+    """Validate the provider-owned AgentlessNet transit pool."""
+    if not isinstance(value, str) or not value:
+        raise StateError("AgentlessNet transit pool CIDR is required")
+    try:
+        pool = parse_canonical_ipv4_network(
+            value,
+            context="AgentlessNet transit pool CIDR",
+            wrong_family_message="AgentlessNet transit pool must be an IPv4 CIDR",
+        )
+    except (TypeError, ValueError) as error:
+        raise StateError(f"AgentlessNet transit pool CIDR is invalid: {error}") from error
+    if pool.prefixlen > TRANSIT_POOL_MIN_PREFIX:
+        raise StateError(
+            "AgentlessNet transit pool CIDR must be /"
+            f"{TRANSIT_POOL_MIN_PREFIX} or shorter to cover every provider VLAN"
+        )
+    return pool
 
 
 def _normalize_ipam(value: Any, subnet: ipaddress.IPv4Network) -> dict[str, Any]:
@@ -582,8 +607,8 @@ def _validate_nat_gateway_entry(entry: Any) -> None:
         )
     except ValueError as error:
         raise StateCorrupt("NATGateway VirtualNetwork CIDR is invalid") from error
-    if not next_hop.network.subnet_of(virtual_network):
-        raise StateCorrupt("NATGateway transit next hop is outside its VirtualNetwork")
+    if next_hop.network.overlaps(virtual_network):
+        raise StateCorrupt("NATGateway transit next hop overlaps its VirtualNetwork")
 
 
 def _validate_dhcp_supervisor(value: Any) -> str:
@@ -1493,8 +1518,10 @@ class StateStore:
             )
         except (TypeError, ValueError) as error:
             raise StateCorrupt(f"VirtualNetwork CIDR is invalid: {error}") from error
-        if not transit_cidr.subnet_of(virtual_network_cidr):
-            raise StateCorrupt("VirtualNetwork transit CIDR is outside its CR CIDR")
+        if transit_cidr.overlaps(virtual_network_cidr):
+            raise StateCorrupt(
+                "VirtualNetwork transit CIDR overlaps its CR CIDR; it must come from the transit pool"
+            )
         if transit["gateway"] != transit["host_ip"].split("/", 1)[0]:
             raise StateCorrupt("VirtualNetwork gateway does not match host IP")
         if transit["namespace_ip"] != f"{transit_cidr.network_address + 1}/{transit_cidr.prefixlen}":
@@ -3797,6 +3824,7 @@ class StateStore:
         uid: str,
         virtual_network_cidr: str,
         tenant_id: str,
+        transit_pool_cidr: str,
         *,
         reconcile: bool = False,
     ) -> tuple[dict[str, Any], bool, bool]:
@@ -3807,9 +3835,10 @@ class StateStore:
         except (TypeError, ValueError) as error:
             raise StateError(f"invalid VirtualNetwork IPv4 CIDR: {error}") from error
         network_cidr = str(network)
-        slot_count = network.num_addresses // 2
-        if slot_count < 1:
-            raise StateError("VirtualNetwork CIDR is too small for a /31 transit link")
+        transit_pool = _parse_transit_pool(transit_pool_cidr)
+        if transit_pool.overlaps(network):
+            raise StateError("AgentlessNet transit pool overlaps the VirtualNetwork CIDR")
+        slot_count = transit_pool.num_addresses // 2
 
         with self._resource_locked(uid):
             with self._locked_database(create=True) as connection:
@@ -3821,6 +3850,12 @@ class StateStore:
                         self._require_tenant_ownership(entry, tenant_id)
                         if entry["virtual_network_cidr"] != network_cidr:
                             raise StateError("VirtualNetwork CIDR does not match saved state")
+                        if not ipaddress.ip_network(
+                            entry["transit"]["cidr"]
+                        ).subnet_of(transit_pool):
+                            raise StateError(
+                                "saved VirtualNetwork transit is outside the AgentlessNet transit pool"
+                            )
                         state_changed = False
                     else:
                         identity = self._identity_entry(uid)
@@ -3843,25 +3878,36 @@ class StateStore:
                             )
 
                         seed = int.from_bytes(
-                            hashlib.sha256(f"{uid}:{network_cidr}".encode()).digest()[:8],
+                            hashlib.sha256(f"{uid}:{transit_pool}".encode()).digest()[:8],
                             "big",
                         ) % slot_count
+                        # Fetch occupancy for the pool in one statement: probing
+                        # one indexed lookup per slot would hold the global
+                        # state lock for a scan proportional to the pool size.
+                        occupied_starts = {
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT transit_start FROM virtual_networks"
+                                " WHERE transit_start BETWEEN ? AND ?",
+                                (
+                                    int(transit_pool.network_address),
+                                    int(transit_pool.broadcast_address),
+                                ),
+                            )
+                        }
+                        # Occupancy is an in-memory set, so scanning the whole
+                        # ring costs one set lookup per slot and never reports a
+                        # false exhaustion while a free slot remains.
                         transit_network = None
                         for offset in range(slot_count):
                             slot = (seed + offset) % slot_count
-                            address = network.network_address + (slot * 2)
-                            candidate = ipaddress.ip_network((address, 31))
-                            occupied = connection.execute(
-                                "SELECT 1 FROM virtual_networks WHERE transit_start = ?",
-                                (int(candidate.network_address),),
-                            ).fetchone()
-                            if occupied is None:
-                                transit_network = candidate
-                                break
+                            address = int(transit_pool.network_address) + (slot * 2)
+                            if address in occupied_starts:
+                                continue
+                            transit_network = ipaddress.ip_network((address, 31))
+                            break
                         if transit_network is None:
-                            raise StateError(
-                                "no free /31 transit block remains in the VirtualNetwork CIDR"
-                            )
+                            raise PublicStateError("transit_pool_exhausted")
 
                         namespace_ip = transit_network.network_address + 1
                         host_ip = transit_network.network_address
@@ -3909,11 +3955,13 @@ class StateStore:
         uid: str,
         virtual_network_cidr: str,
         tenant_id: str,
+        transit_pool_cidr: str,
     ) -> tuple[dict[str, Any], bool, bool]:
         return self._ensure_virtual_network(
             uid,
             virtual_network_cidr,
             tenant_id,
+            transit_pool_cidr,
             reconcile=True,
         )
 

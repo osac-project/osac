@@ -72,6 +72,13 @@ data: {}
      (network manager contract §4.3). */}}
 {{- $cfg := .Values.instanceGroups.networkFulfillment.config | default dict -}}
 {{- $sec := .Values.instanceGroups.networkFulfillment.secret | default dict -}}
+{{/* AgentlessNet allocates VirtualNetwork transit /31s from this provider-owned
+     pool. The umbrella chart owns the value and rejects raw overrides. */}}
+{{- $globalNetworking := ((.Values.global | default dict).networking | default dict) -}}
+{{- $agentlessNet := ($globalNetworking.agentlessNet | default dict) -}}
+{{- if and (eq ($globalNetworking.fabricManager | default "") "agentless_net") ($agentlessNet.transitPoolCidr | default "") -}}
+{{- $cfg = merge (dict "AGENTLESS_NET_TRANSIT_POOL" $agentlessNet.transitPoolCidr) $cfg -}}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

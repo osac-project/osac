@@ -230,6 +230,14 @@ See [worker cleanup boundaries](testing/osac-operator.md#r03-unified-worker-clea
 
 See [Fulfillment disk handoff setup and boundaries](testing/fulfillment-service.md#computeinstance-disk-handoff-osac-6685).
 
+### Kind networking consumer suites (OSAC-7924)
+
+Shared / BMaaS / VMaaS Kind/AWX consumer scenarios (real AWX + mocked Netris /
+AgentlessNet / OVN / thin virt stub; not dataplane e2e) are inventoried in
+[`tests/integration/caas/networking-scenario-matrix.md`](../tests/integration/caas/networking-scenario-matrix.md).
+Profile preparation remains OSAC-7925; CaaS endpoint/DNS is OSAC-7926; the CI
+gate is OSAC-7927.
+
 ## Multi-branch test isolation
 
 See [Multi-branch test isolation](MULTI-BRANCH-ISOLATION.md) for cluster names,

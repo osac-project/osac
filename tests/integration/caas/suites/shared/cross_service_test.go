@@ -1,0 +1,166 @@
+// Copyright (c) 2026 Red Hat Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package shared
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+
+	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
+	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
+)
+
+var _ = Describe("Cross-service networking isolation", func() {
+	It("runs concurrent BMI and ComputeInstance attachments on a shared Subnet", func(ctx SpecContext) {
+		environment := fixtures.OpenKubernetes()
+		pods, err := awx.ObserveJobPods(ctx, environment)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(pods.Close)
+
+		executions := fixtures.OpenAWX(ctx, environment)
+		fixtures.SkipUnlessScenario(executions, "cross-service-isolation")
+		Expect(executions.NetworkingEnabled).To(BeTrue())
+
+		tool := fixtures.OpenFulfillment(ctx, environment)
+		tenantID := fixtures.Tenant(ctx, tool)
+
+		suffix := uuid.NewString()[:8]
+
+		By("creating shared networking for both workloads")
+
+		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("cross-vn-%s", suffix), "10.240.0.0/16")
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
+		})
+
+		subnet := fixtures.CreateSubnet(ctx, tool, fmt.Sprintf("cross-subnet-%s", suffix), network.GetId(), "10.240.1.0/24")
+		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
+		})
+
+		group := fixtures.CreateSecurityGroup(
+			ctx,
+			tool,
+			fmt.Sprintf("cross-sg-%s", suffix),
+			network.GetId(),
+			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
+		)
+		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
+		})
+
+		By("preparing standalone catalogs for both services")
+		// Cross-service isolation needs one inventory host for BMI; create a
+		// one-group batch owned by this spec and release it on cleanup.
+		groups, invErr := fixtures.CreateInventoryGroups(ctx, environment, []string{"cross-" + suffix}, 1)
+		Expect(invErr).NotTo(HaveOccurred())
+
+		owned := groups[0].Inventory
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			Eventually(func() error {
+				return owned.Delete(cleanupCtx, environment)
+			}).WithContext(cleanupCtx).WithTimeout(time.Minute).Should(Succeed())
+		})
+
+		bmiCatalog := fixtures.EnsureStandaloneBMICatalog(
+			ctx,
+			tool.InternalView().AdminConn(),
+			tool.ExternalView().UserConn(),
+			tenantID,
+			groups,
+		)
+		computeCatalog := fixtures.EnsureStandaloneComputeCatalog(
+			ctx,
+			tool.InternalView().AdminConn(),
+			tool.ExternalView().UserConn(),
+			tenantID,
+		)
+
+		By("creating BMI and ComputeInstance concurrently on the shared Subnet")
+
+		bmi := fixtures.CreateBareMetalInstance(
+			ctx,
+			tool,
+			fmt.Sprintf("cross-bmi-%s", suffix),
+			bmiCatalog,
+			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
+			false,
+		)
+		compute := fixtures.CreateComputeInstance(
+			ctx,
+			tool,
+			fmt.Sprintf("cross-ci-%s", suffix),
+			computeCatalog,
+			fixtures.ComputeNetworkAttachment(subnet.GetId(), group.GetId()),
+			false,
+		)
+
+		_ = fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
+		_ = fixtures.WaitComputeInstanceProjected(ctx, environment, compute.GetId())
+
+		bmiAttachment := fixtures.WaitNetworkAttachmentForBMI(ctx, environment, executions, pods, bmi.GetId())
+
+		var computeAttachmentName string
+
+		Eventually(func(g Gomega) {
+			found, findErr := fixtures.FindNetworkAttachmentForCompute(ctx, environment, compute.GetId())
+			g.Expect(findErr).NotTo(HaveOccurred())
+			g.Expect(found).NotTo(BeNil(), "ComputeInstance must create its NetworkAttachment")
+			g.Expect(found.Spec.Subnet).To(Equal(subnet.GetId()))
+			computeAttachmentName = found.GetName()
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
+
+		Expect(bmiAttachment.Spec.Subnet).To(Equal(subnet.GetId()))
+		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachmentName))
+
+		By("rejecting parent Subnet delete while child attachments exist")
+
+		_, deleteErr := publicv1.NewSubnetsClient(tool.ExternalView().UserConn()).Delete(
+			ctx,
+			publicv1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build(),
+		)
+		Expect(deleteErr).To(HaveOccurred())
+
+		By("tearing down workloads then verifying no NetworkAttachment leak")
+		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
+		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+		fixtures.DeleteComputeInstance(ctx, tool, compute.GetId())
+
+		Eventually(func(g Gomega) {
+			found, findErr := fixtures.FindNetworkAttachmentForCompute(ctx, environment, compute.GetId())
+			g.Expect(findErr).NotTo(HaveOccurred())
+			g.Expect(found).To(BeNil())
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(8 * time.Minute).Should(Succeed())
+
+		Eventually(func() error {
+			return fixtures.CheckInventoryReleased(ctx, environment, owned)
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+
+		fixtures.CaptureScenarioEvidence(
+			executions.ProfileName,
+			"cross-service-isolation",
+			[]string{
+				"apply_network_attachment", "delete_network_attachment",
+				"create_subnet", "create_security_group",
+			},
+			map[string]any{
+				"bare_metal_instance_id": bmi.GetId(),
+				"compute_instance_id":    compute.GetId(),
+				"subnet_id":              subnet.GetId(),
+				"bmi_attachment":         bmiAttachment.GetName(),
+				"compute_attachment":     computeAttachmentName,
+			},
+			nil,
+		)
+	}, SpecTimeout(45*time.Minute))
+})

@@ -6,14 +6,17 @@
   vars:
     project_directory: /tmp/osac-project
     production_role: "{{ project_directory }}/osac-aap/collections/ansible_collections/osac/config_as_code/roles/aap"
-    selected_playbooks:
-      - osac-aap/playbook_osac_create_bare_metal_instance.yml
-      - osac-aap/playbook_osac_delete_bare_metal_instance.yml
-      - osac-aap/playbook_osac_create_hosted_cluster.yml
-      - osac-aap/playbook_osac_delete_hosted_cluster.yml
-    selected_groups:
-      - bare-metal-fulfillment
-      - cluster-fulfillment
+    networking_enabled: "{{ lookup('env', 'NETWORKING_ENABLED') | bool }}"
+    selected_playbooks: >-
+      {{ [
+           'osac-aap/playbook_osac_create_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_delete_bare_metal_instance.yml',
+           'osac-aap/playbook_osac_create_hosted_cluster.yml',
+           'osac-aap/playbook_osac_delete_hosted_cluster.yml'
+         ] + (['osac-aap/playbook_osac_network_task.yml'] if networking_enabled | bool else []) }}
+    selected_groups: >-
+      {{ ['bare-metal-fulfillment', 'cluster-fulfillment']
+         + (['networking-operations'] if networking_enabled | bool else []) }}
     selected_inventory_names: "{{ selected_groups | map('regex_replace', '^', aap_prefix + '-') | list }}"
     selected_group_names: "{{ selected_inventory_names | map('regex_replace', '$', '-ig') | list }}"
     project_sync_timeout: 300
@@ -165,6 +168,35 @@
             max_concurrent_jobs: 4
           - name: "{{ aap_prefix }}-cluster-fulfillment-ig"
             max_concurrent_jobs: 2
+          - name: "{{ aap_prefix }}-networking-operations-ig"
+            max_concurrent_jobs: 4
+
+    - name: Mount the AgentlessNet fixture workspace into networking workers
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      vars:
+        agentless_fixture_node_path: "{{ lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') }}"
+        agentless_fixture_job_path: /runner/artifacts/osac-awx-runs
+        networking_group_name: "{{ aap_prefix }}-networking-operations-ig"
+        agentless_hostpath_helper: "{{ playbook_dir }}/attach_agentless_fixture_hostpath.py"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ agentless_hostpath_helper }}"
+          - "{{ networking_group_name }}"
+          - "{{ agentless_fixture_node_path }}"
+          - "{{ agentless_fixture_job_path }}"
+        stdin: "{{ controller_instance_groups | to_json }}"
+      register: agentless_fixture_groups
+      changed_when: false
+
+    - name: Store networking workers with the AgentlessNet fixture mount
+      when:
+        - networking_enabled | bool
+        - (lookup('env', 'AGENTLESS_FIXTURE_NODE_PATH') | default('', true) | length) > 0
+      ansible.builtin.set_fact:
+        controller_instance_groups: "{{ agentless_fixture_groups.stdout | from_json }}"
 
     - name: Select production controller objects
       ansible.builtin.set_fact:
@@ -177,6 +209,16 @@
         controller_inventory_sources: >-
           {{ controller_inventory_sources | selectattr('inventory', 'in', selected_inventory_names)
              | map('combine', {'wait': true, 'timeout': inventory_sync_timeout}) | list }}
+
+    - name: Verify production network task templates are selected
+      ansible.builtin.assert:
+        that:
+          - >-
+            not (networking_enabled | bool) or
+            controller_templates | selectattr('playbook', 'equalto', 'osac-aap/playbook_osac_network_task.yml')
+            | list | length > 0
+        fail_msg: The selected revision has no production network task templates.
+        quiet: true
 
     - name: Configure cluster templates for the guestless Kind environment
       ansible.builtin.set_fact:

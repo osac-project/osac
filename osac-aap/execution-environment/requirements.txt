@@ -52,7 +52,7 @@ cliff==4.13.2
     #   python-openstackclient
 cmd2==3.4.0
     # via cliff
-cryptography==50.0.2
+cryptography==51.0.0
     # via
     #   ansible-core
     #   openstacksdk

@@ -1,0 +1,82 @@
+name: Mirror Helm charts
+
+# Copies the third-party charts listed in .github/helm-mirror.yaml to
+# quay.io/osac-project/charts, so installer jobs do not fetch them from GitHub
+# release assets (see that file). The `test` job runs on every change to the
+# mirror files and needs no secrets. The `mirror` job pushes, and only runs from
+# the upstream repository after a merge, on a schedule (which puts back a
+# deleted tag), or by hand.
+#
+# One-time setup before the first push, by someone who administers
+# quay.io/osac-project:
+#   1. create the public repositories osac-project/charts/netbox and
+#      osac-project/charts/topolvm (a new repository is private by default, and
+#      jobs pull anonymously, so the --verify step fails until it is public);
+#   2. create a robot account with write access to those repositories;
+#   3. add its name and token as the repository secrets QUAY_CHARTS_USERNAME and
+#      QUAY_CHARTS_PASSWORD.
+
+on:  # yamllint disable-line rule:truthy
+  pull_request:
+    paths:
+      - '.github/helm-mirror.yaml'
+      - '.github/scripts/mirror-helm-charts.sh'
+      - '.github/scripts/test-mirror-helm-charts.sh'
+      - '.github/workflows/mirror-helm-charts.yaml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/helm-mirror.yaml'
+      - '.github/scripts/mirror-helm-charts.sh'
+      - '.github/scripts/test-mirror-helm-charts.sh'
+      - '.github/workflows/mirror-helm-charts.yaml'
+  schedule:
+    - cron: '41 5 * * 1'  # weekly, Monday 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-helm-charts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - name: Test the mirror script
+        run: .github/scripts/test-mirror-helm-charts.sh
+
+  mirror:
+    needs: test
+    if: github.event_name != 'pull_request' && github.repository == 'osac-project/osac'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+      - name: Log in to quay.io
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_CHARTS_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_CHARTS_PASSWORD }}
+        run: |
+          if [[ -z "${QUAY_USERNAME}" || -z "${QUAY_PASSWORD}" ]]; then
+            echo "::error::QUAY_CHARTS_USERNAME and QUAY_CHARTS_PASSWORD are not set; see the setup notes at the top of this workflow."
+            exit 1
+          fi
+          helm registry login quay.io --username "${QUAY_USERNAME}" --password-stdin <<<"${QUAY_PASSWORD}"
+      - name: Mirror the charts
+        run: .github/scripts/mirror-helm-charts.sh
+      - name: Check the mirror serves the charts anonymously
+        run: |
+          # Jobs pull without credentials, so verify without them.
+          helm registry logout quay.io
+          .github/scripts/mirror-helm-charts.sh --verify

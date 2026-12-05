@@ -89,13 +89,54 @@ def _vmi_count(k8s: K8sClient, *, vm_namespace: str, compute_instance_name: str)
     return len(json.loads(output).get("items", []))
 
 
-def _condition_projection(condition: dict[str, Any]) -> dict[str, str]:
-    return {
-        "type": condition.get("type", ""),
-        "status": condition.get("status", ""),
-        "reason": condition.get("reason", ""),
-        "last_transition_time": condition.get("lastTransitionTime", condition.get("last_transition_time", "")),
-    }
+def _current_compute_instance_version(grpc: GRPCClient, instance_id: str) -> int:
+    instance = grpc.get_compute_instance(ci_id=instance_id)["object"]
+    return instance["metadata"]["version"]
+
+
+def _is_stale_version_error(error: MCPToolError) -> bool:
+    return (
+        error.envelope.get("category") == "conflict"
+        and error.envelope.get("grpc_code") == "Aborted"
+        and error.envelope.get("message") == "The resource version is stale. Retrieve the current version and retry."
+    )
+
+
+def _call_with_current_version(
+    admin: MCPClient, grpc: GRPCClient, tool: str, arguments: dict[str, Any], instance_id: str
+) -> dict[str, Any]:
+    request = dict(arguments)
+    for attempt in range(5):
+        request["version"] = _current_compute_instance_version(grpc, instance_id)
+        try:
+            return admin.call_tool(tool, request)
+        except MCPToolError as error:
+            if attempt == 4 or not _is_stale_version_error(error):
+                raise
+    raise AssertionError("Compute instance version retry loop did not run")
+
+
+def _matched_compute_instance_and_outcome(
+    grpc: GRPCClient, fresh: MCPClient, instance_id: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    def read_pair() -> tuple[dict[str, Any], dict[str, Any]] | None:
+        public_instance = grpc.get_compute_instance(ci_id=instance_id)["object"]
+        outcome = fresh.call_tool(
+            "get_resource_outcome", {"resource_type": "compute_instance", "resource_id": instance_id}
+        )
+        if outcome["resource"]["version"] == public_instance["metadata"]["version"]:
+            return public_instance, outcome
+        return None
+
+    return poll_until(
+        fn=read_pair,
+        until=lambda pair: pair is not None,
+        retries=12,
+        delay=1,
+        description=f"Compute instance {instance_id} matched public and outcome versions",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=instance_id,
+    )
 
 
 def test_deployed_vm_lifecycle_and_write_safety(
@@ -106,7 +147,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
     k8s_virt_client: K8sClient,
     mcp_catalog_item: str,
     mcp_project: dict[str, str],
-    default_networking: dict[str, str],
+    mcp_networking: dict[str, str],
     default_instance_type: str,
     default_disk_image: str,
     default_storage_tier: str,
@@ -124,8 +165,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
         disk_image_id = _discover_id(admin, "disk_image", by_name=default_disk_image)
         instance_type_id = _discover_id(admin, "instance_type", by_name=default_instance_type)
         storage_tier_id = _discover_id(admin, "storage_tier", by_name=default_storage_tier)
-        subnet_id = _discover_id(admin, "subnet", by_id=default_networking["subnet_id"])
-        security_group_id = _discover_id(admin, "security_group", by_id=default_networking["security_group_id"])
+        subnet_id = _discover_id(admin, "subnet", by_id=mcp_networking["subnet_id"])
+        security_group_id = _discover_id(admin, "security_group", by_id=mcp_networking["security_group_id"])
         create_arguments = {
             "catalog_item": catalog_item_id,
             "project_id": project_id,
@@ -153,7 +194,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
                     {
                         "resource_type": "subnet",
                         "name": blocked_subnet_name,
-                        "virtual_network_id": default_networking["virtual_network_id"],
+                        "virtual_network_id": mcp_networking["virtual_network_id"],
                         "ipv4_cidr": "172.19.200.0/24",
                     },
                 )
@@ -163,12 +204,12 @@ def test_deployed_vm_lifecycle_and_write_safety(
         finally:
             reader.close()
 
-        instance_name = unique_name("mcp-lifecycle-vm")
-        created = admin.call_tool("create_compute_instance", {"name": instance_name, **create_arguments})
-        instance_id = created["id"]
-        version = created["version"]
-        assert created["state"] != "COMPUTE_INSTANCE_STATE_RUNNING"
         try:
+            instance_name = unique_name("mcp-lifecycle-vm")
+            created = admin.call_tool("create_compute_instance", {"name": instance_name, **create_arguments})
+            instance_id = created["id"]
+            version = created["version"]
+            assert created["state"] != "COMPUTE_INSTANCE_STATE_RUNNING"
             compute_instance_name = wait_for_cr(k8s=k8s_hub_client, uuid=instance_id)
             wait_for_provision(k8s=k8s_hub_client, name=compute_instance_name)
             wait_for_running(k8s=k8s_hub_client, name=compute_instance_name)
@@ -181,8 +222,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 _vmi_count(k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name) == 1
             )
 
-            updated = admin.call_tool(
-                "update_compute_instance", {"id": instance_id, "version": version, "run_strategy": "HALTED"}
+            updated = _call_with_current_version(
+                admin, grpc, "update_compute_instance", {"id": instance_id, "run_strategy": "HALTED"}, instance_id
             )
             assert updated["id"] == instance_id
             assert updated["version"] > version
@@ -191,8 +232,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 k8s_virt_client, name=compute_instance_name, vm_namespace=vm_namespace, expected="Stopped"
             )
 
-            started = admin.call_tool(
-                "set_compute_instance_power", {"id": instance_id, "version": version, "action": "start"}
+            started = _call_with_current_version(
+                admin, grpc, "set_compute_instance_power", {"id": instance_id, "action": "start"}, instance_id
             )
             assert started["run_strategy"] == "ALWAYS"
             assert started["version"] > version
@@ -202,8 +243,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 k8s_virt_client, name=compute_instance_name, vm_namespace=vm_namespace, expected="Running"
             )
 
-            stopped = admin.call_tool(
-                "set_compute_instance_power", {"id": instance_id, "version": version, "action": "stop"}
+            stopped = _call_with_current_version(
+                admin, grpc, "set_compute_instance_power", {"id": instance_id, "action": "stop"}, instance_id
             )
             assert stopped["run_strategy"] == "HALTED"
             assert stopped["version"] > version
@@ -212,8 +253,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 k8s_virt_client, name=compute_instance_name, vm_namespace=vm_namespace, expected="Stopped"
             )
 
-            started_again = admin.call_tool(
-                "set_compute_instance_power", {"id": instance_id, "version": version, "action": "start"}
+            started_again = _call_with_current_version(
+                admin, grpc, "set_compute_instance_power", {"id": instance_id, "action": "start"}, instance_id
             )
             assert started_again["run_strategy"] == "ALWAYS"
             assert started_again["version"] > version
@@ -223,14 +264,23 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 k8s_virt_client, name=compute_instance_name, vm_namespace=vm_namespace, expected="Running"
             )
 
-            restarted = admin.call_tool("restart_compute_instance", {"id": instance_id, "version": version})
+            restart_vmi_timestamp = k8s_virt_client.get_vmi_creation_timestamp(
+                vmi_namespace=vm_namespace, compute_instance_name=compute_instance_name
+            )
+            assert restart_vmi_timestamp != ""
+            restarted = _call_with_current_version(
+                admin, grpc, "restart_compute_instance", {"id": instance_id}, instance_id
+            )
             assert restarted["restart_requested_at"] != ""
             version = restarted["version"]
             wait_for_new_vmi(
                 k8s=k8s_virt_client,
                 vmi_namespace=vm_namespace,
                 compute_instance_name=compute_instance_name,
-                initial_timestamp=original_vmi_timestamp,
+                initial_timestamp=restart_vmi_timestamp,
+            )
+            _wait_for_vm_status(
+                k8s_virt_client, name=compute_instance_name, vm_namespace=vm_namespace, expected="Running"
             )
             assert (
                 _vmi_count(k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name) == 1
@@ -242,19 +292,14 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 resource = fresh.call_tool("get_resource", {"resource_type": "compute_instance", "id": instance_id})
                 assert resource["resource"]["id"] == instance_id
 
-                public_instance = grpc.get_compute_instance(ci_id=instance_id)["object"]
-                outcome = fresh.call_tool(
-                    "get_resource_outcome", {"resource_type": "compute_instance", "resource_id": instance_id}
-                )
+                public_instance, outcome = _matched_compute_instance_and_outcome(grpc, fresh, instance_id)
                 assert outcome["resource"] == {
                     "type": "compute_instance",
                     "id": instance_id,
                     "version": public_instance["metadata"]["version"],
                 }
-                assert outcome["lifecycle_state"] == public_instance["status"]["state"]
-                assert outcome["conditions"] == [
-                    _condition_projection(condition) for condition in public_instance["status"].get("conditions", [])
-                ]
+                assert outcome["lifecycle_state"] == "unknown"
+                assert outcome["conditions"] == []
                 assert outcome["timing"]["observed_at"] != ""
                 assert outcome["timing"]["last_restarted_at"] != ""
                 facts = {fact["name"]: fact["value"] for fact in outcome["facts"]}

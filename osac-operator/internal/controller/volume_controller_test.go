@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -282,6 +283,94 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(updated.Status.VendorVolumeID).To(Equal("mock-1"))
 		Expect(mockProv.CreateCallCount()).To(Equal(int64(1)))
 	})
+
+	DescribeTable("requires a durable backend pin for VAST create recovery", func(dropCheckpoint, deleteAfterFailure bool) {
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		Expect(k8sClient.Get(testCtx, client.ObjectKeyFromObject(vol), vol)).To(Succeed())
+		vol.Status.Provider = storageProviderVAST
+		vol.Status.Protocol = osacv1alpha1.VolumeProtocolBlock
+		Expect(k8sClient.Status().Update(testCtx, vol)).To(Succeed())
+		request := mcreconcile.Request{Request: reconcile.Request{NamespacedName: client.ObjectKeyFromObject(vol)}}
+
+		primary := fullSecret()
+		primary.Namespace = vol.Namespace
+		Expect(k8sClient.Create(testCtx, primary)).To(Succeed())
+		DeferCleanup(func() error { return k8sClient.Delete(testCtx, primary) })
+
+		makeReconciler := func(writer client.Client, vendor *fakeCSIClient) VolumeReconciler {
+			vast, err := NewVastVendorProvisioner(k8sClient, vol.Namespace, map[string]string{storageProviderVAST: "unused:50051"})
+			Expect(err).NotTo(HaveOccurred())
+			vast.dial = func(context.Context, string) (vendorCSIClient, func() error, error) {
+				return vendor, func() error { return nil }, nil
+			}
+			return VolumeReconciler{
+				Client: writer, mgr: testMcManager,
+				VendorProvisioners: VendorProvisionerRegistry{storageProviderVAST: vast},
+			}
+		}
+		response := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-volume-id"}}
+		firstVendor := &fakeCSIClient{createResp: response, onCreate: func() {
+			checkpointed := &osacv1alpha1.Volume{}
+			Expect(k8sClient.Get(testCtx, request.NamespacedName, checkpointed)).To(Succeed())
+			Expect(checkpointed.Status.VASTCreateBackendID).To(Equal("be-001"))
+			Expect(checkpointed.Status.VendorVolumeID).To(BeEmpty())
+			Expect(checkpointed.Status.VendorContext).To(BeEmpty())
+		}}
+		first := makeReconciler(&failingVASTStatusClient{Client: k8sClient, dropCheckpoint: dropCheckpoint}, firstVendor)
+		_, err := first.Reconcile(testCtx, request)
+		if dropCheckpoint {
+			Expect(err).To(MatchError(ContainSubstring("API server did not retain the VAST create backend")))
+			Expect(firstVendor.createReq).To(BeNil())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring("simulated create result write failure")))
+		Expect(firstVendor.createReq).NotTo(BeNil())
+		Expect(firstVendor.createReq.GetSecrets()["endpoint"]).To(Equal("vms.example.com"))
+
+		current := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, request.NamespacedName, current)).To(Succeed())
+		Expect(current.Status.VASTCreateBackendID).To(Equal("be-001"))
+		Expect(current.Status.VendorVolumeID).To(BeEmpty())
+		Expect(current.Status.VendorContext).To(BeEmpty())
+		Expect(current.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+
+		secondary := hubSecret("acme", "be-002")
+		secondary.Namespace = vol.Namespace
+		secondary.Data[secretKeyVastEndpoint] = []byte("other-vms.example.com")
+		Expect(k8sClient.Create(testCtx, secondary)).To(Succeed())
+		DeferCleanup(func() error { return k8sClient.Delete(testCtx, secondary) })
+
+		secondVendor := &fakeCSIClient{createResp: response}
+		restarted := makeReconciler(k8sClient, secondVendor)
+		if deleteAfterFailure {
+			Expect(k8sClient.Delete(testCtx, current)).To(Succeed())
+			_, err = restarted.Reconcile(testCtx, request)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = restarted.Reconcile(testCtx, request)
+			Expect(err).To(MatchError(ContainSubstring("unresolved VAST create")))
+			Expect(secondVendor.createReq).To(BeNil())
+			Expect(secondVendor.deleteReq).To(BeNil())
+			Expect(k8sClient.Get(testCtx, request.NamespacedName, current)).To(Succeed())
+			Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+			return
+		}
+
+		_, err = restarted.Reconcile(testCtx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(secondVendor.createReq).NotTo(BeNil())
+		Expect(secondVendor.createReq.GetName()).To(Equal(firstVendor.createReq.GetName()))
+		Expect(secondVendor.createReq.GetSecrets()["endpoint"]).To(Equal("vms.example.com"))
+		Expect(k8sClient.Get(testCtx, request.NamespacedName, current)).To(Succeed())
+		Expect(current.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))
+		Expect(current.Status.VendorVolumeID).To(Equal("vendor-volume-id"))
+		Expect(current.Status.VASTCreateBackendID).To(BeEmpty())
+		Expect(current.Status.VendorContext).To(HaveKeyWithValue(vendorContextBackendIDKey, "be-001"))
+	},
+		Entry("does not call CSI when the checkpoint is dropped", true, false),
+		Entry("replays the same create after a second backend appears", false, false),
+		Entry("retains the finalizer without a vendor ID on deletion", false, true),
+	)
 
 	It("preserves vendor state persisted during a conflicting status update", func() {
 		mockProv.Pending = true

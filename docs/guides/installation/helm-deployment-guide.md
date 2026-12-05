@@ -824,6 +824,22 @@ public CA certificates in `ca.crt`; the Bundle selects that key specifically.
 During CA rotation, keep both roots in the source until certificates and
 clients have moved to the new root.
 
+For dedicated NetApp backends, first wait for the worker's ConfigMap to
+contain both roots. Run the AAP `<prefix>-create-tenant-cluster-storage` job
+with the existing tenant and target inputs for each affected assignment. It
+dispatches `ensure_storage_class`, which refreshes the dedicated
+TridentBackendConfig's `spec.trustedCACertificate` when the bundle differs.
+Verify the update and backend readiness before changing the storage endpoint
+certificate. Run the job again after removing the old root to refresh the
+stored trust. For shared, customer-managed TridentBackendConfigs, the owner
+must update the TBC trust directly before rotating the endpoint certificate.
+
+The infrastructure chart includes public roots through
+`certs.caBundle.useDefaultCAs` by default. This requires trust-manager's default
+CA package. The Kind profile disables that source because it installs
+trust-manager without the package. Add any storage endpoint CA that Kind
+workers need to trust using the labeled Secret procedure above.
+
 For Keycloak's outbound OIDC provider trust, set
 `keycloak.oidcIdpTrust.caPem` with `--set-file` when installing or upgrading
 `osac-infra`. The chart creates a labeled Secret in `cert-manager` from that

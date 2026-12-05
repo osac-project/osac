@@ -38,6 +38,8 @@ configAsCode:
   projectGitBranch: ""
   remoteClusterKubeconfigSecretName: ""
   remoteClusterKubeconfigSecretKey: kubeconfig
+  # An empty name keeps the default ca-bundle mount optional.
+  storageCaBundleConfigMap: ""
   manifest:
     create: false
     data: {}
@@ -59,6 +61,8 @@ instanceGroups:
     secret: {}
   storageFulfillment:
     enabled: false
+    # Applies to TLS validation in storage-workflow Ansible clients only.
+    enable_certificate_validation: true
     config: {}
     secret: {}
   publishTemplates:

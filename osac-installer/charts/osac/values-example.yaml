@@ -370,6 +370,9 @@ aap:
       secret: {}
       # secret:
       #   NETRIS_PASSWORD: ""
+    storageFulfillment:
+      # Keep enabled for production storage management endpoints.
+      enable_certificate_validation: true
     publishTemplates:
       enabled: true
       config:

@@ -19,6 +19,7 @@
     headers:
       Authorization: "Bearer {{ _vast_cleanup_auth_token }}"
     validate_certs: "{{ vast_storage_validate_certs }}"
+    ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
     timeout: "{{ vast_storage_api_timeout | int }}"
     status_code: [200]
   register: _vast_cleanup_query
@@ -36,6 +37,7 @@
     headers:
       Authorization: "Bearer {{ _vast_cleanup_auth_token }}"
     validate_certs: "{{ vast_storage_validate_certs }}"
+    ca_path: "{{ (_vast_uri_ca_path | default(omit, true)) if (vast_storage_validate_certs | bool) else omit }}"
     timeout: "{{ vast_storage_api_timeout | int }}"
     status_code: [200, 204, 404]
   loop: "{{ _vast_cleanup_query.json | default([]) }}"

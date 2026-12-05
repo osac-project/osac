@@ -1381,6 +1381,12 @@
               "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner",
               "default": "https://fulfillment-internal-api:8001"
             },
+            "storageCaBundleConfigMap": {
+              "type": "string",
+              "pattern": "^(|[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)$",
+              "description": "Required CA ConfigMap for storage and compute workers. An empty name uses an optional ca-bundle mount.",
+              "default": ""
+            },
             "remoteClusterKubeconfigSecretName": {
               "type": "string",
               "description": "Secret name provided to AAP config-as-code for VM operations on a remote cluster.",
@@ -1564,6 +1570,11 @@
                   "type": "boolean",
                   "description": "Create storage-fulfillment ConfigMap and Secret",
                   "default": false
+                },
+                "enable_certificate_validation": {
+                  "type": "boolean",
+                  "description": "Verify TLS certificates for storage-workflow Ansible clients",
+                  "default": true
                 },
                 "config": {
                   "type": "object",

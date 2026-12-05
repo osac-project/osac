@@ -125,7 +125,6 @@ type: Opaque
 data: {}
 {{- end }}
 ---
-{{- if .Values.instanceGroups.storageFulfillment.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -135,9 +134,15 @@ metadata:
     {{- include "osac-aap.labels" . | nindent 4 }}
     osac.openshift.io/project: osac-aap
 data:
+  OSAC_STORAGE_VALIDATE_CERTS: {{ .Values.instanceGroups.storageFulfillment.enable_certificate_validation | quote }}
+  {{- if .Values.instanceGroups.storageFulfillment.enabled }}
   {{- range $key, $val := .Values.instanceGroups.storageFulfillment.config }}
+  {{- if eq $key "OSAC_STORAGE_VALIDATE_CERTS" }}
+  {{- fail "Set instanceGroups.storageFulfillment.enable_certificate_validation to configure OSAC_STORAGE_VALIDATE_CERTS" }}
+  {{- end }}
   {{- if $val }}
   {{ $key }}: {{ $val | quote }}
+  {{- end }}
   {{- end }}
   {{- end }}
 ---
@@ -150,32 +155,17 @@ metadata:
     {{- include "osac-aap.labels" . | nindent 4 }}
     osac.openshift.io/project: osac-aap
 type: Opaque
+{{- if .Values.instanceGroups.storageFulfillment.enabled }}
 data:
   {{- range $key, $val := .Values.instanceGroups.storageFulfillment.secret }}
+  {{- if eq $key "OSAC_STORAGE_VALIDATE_CERTS" }}
+  {{- fail "Set instanceGroups.storageFulfillment.enable_certificate_validation to configure OSAC_STORAGE_VALIDATE_CERTS" }}
+  {{- end }}
   {{- if $val }}
   {{ $key }}: {{ $val | b64enc | quote }}
   {{- end }}
   {{- end }}
 {{- else }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: storage-operations-ig
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-aap.labels" . | nindent 4 }}
-    osac.openshift.io/project: osac-aap
-data: {}
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: storage-operations-ig
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-aap.labels" . | nindent 4 }}
-    osac.openshift.io/project: osac-aap
-type: Opaque
 data: {}
 {{- end }}
 ---

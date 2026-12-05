@@ -23,6 +23,7 @@
     _vast_view_policy_name: "osac-{{ tenant_name }}-{{ _vast_vp_protocol }}"
 
 - name: Create per-tenant view policy for {{ _vast_vp_protocol }}
+  environment: "{{ _vast_vms_tls_environment }}"
   vastdata.vms.viewpolicies:
     vms: "{{ _vast_vms_conn }}"
     name: "{{ _vast_view_policy_name }}"

@@ -11,6 +11,7 @@
 #   tenant_name             — play-level var
 
 - name: Create VAST view per tier
+  environment: "{{ _vast_vms_tls_environment }}"
   vastdata.vms.views:
     vms: "{{ _vast_vms_conn }}"
     name: "view-{{ tenant_name }}-{{ _vast_tenant_uid_hash }}-{{ item.name }}"

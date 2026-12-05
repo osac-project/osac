@@ -90,6 +90,16 @@ def _render_config_as_code_secret(*set_strings):
     )
 
 
+@pytest.mark.parametrize("bundle_name", ["", "tenant-storage-roots"])
+def test_config_as_code_passes_the_explicit_storage_ca_name(bundle_name):
+    result = _render_config_as_code_secret(
+        f"configAsCode.storageCaBundleConfigMap={bundle_name}"
+    )
+    assert result.returncode == 0, result.stderr
+    data = yaml.safe_load(result.stdout)["stringData"]
+    assert data.get("OSAC_STORAGE_CA_CONFIGMAP") == (bundle_name or None)
+
+
 def test_config_as_code_secret_takes_only_the_netris_ca_name_from_network_fulfillment():
     prefix = "instanceGroups.networkFulfillment.config"
     result = _render_config_as_code_secret(

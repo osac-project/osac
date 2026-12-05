@@ -219,6 +219,74 @@ var _ = Describe("BareMetalInstance Metal3 Integration", func() {
 		Expect(err).To(MatchError(ContainSubstring("spec presence is immutable after creation")))
 	})
 
+	It("rejects changes to spec.templateParameters after creation", func() {
+		cases := []struct {
+			name       string
+			parameters string
+			mutate     func(*v1alpha1.BareMetalInstance)
+		}{
+			{
+				name:       "change-value",
+				parameters: `{"os_version":"rhel9.4"}`,
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = `{"os_version":"rhel10"}`
+				},
+			},
+			{
+				name: "add-parameters",
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = `{"os_version":"rhel9.4"}`
+				},
+			},
+			{
+				name:       "remove-parameters",
+				parameters: `{"os_version":"rhel9.4"}`,
+				mutate: func(instance *v1alpha1.BareMetalInstance) {
+					instance.Spec.TemplateParameters = ""
+				},
+			},
+		}
+
+		for _, testCase := range cases {
+			name := "template-params-contract-" + testCase.name
+			instance := &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
+					TemplateID:         shared.OsacNoopTemplate,
+					TemplateParameters: testCase.parameters,
+				},
+			}
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed(), testCase.name)
+			DeferCleanup(func() { cleanupBMI(name) })
+
+			instance = getBMI(name)
+			testCase.mutate(instance)
+			err := k8sClient.Update(ctx, instance)
+			Expect(err).To(HaveOccurred(), testCase.name)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), testCase.name)
+			Expect(err).To(MatchError(ContainSubstring("templateParameters are immutable after creation")), testCase.name)
+		}
+	})
+
+	It("allows updates that leave spec.templateParameters unchanged", func() {
+		const name = "template-params-contract-unchanged"
+		instance := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: metal3TestNS},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				Selector:           v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": "network-contract"}},
+				TemplateID:         shared.OsacNoopTemplate,
+				TemplateParameters: `{"os_version":"rhel9.4"}`,
+			},
+		}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		DeferCleanup(func() { cleanupBMI(name) })
+
+		instance = getBMI(name)
+		instance.Spec.TemplateParameters = `{"os_version":"rhel9.4"}`
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+	})
+
 	It("rejects two attachments and allows lifecycle, status, and metadata updates", func() {
 		invalid := &v1alpha1.BareMetalInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: "attachment-contract-two", Namespace: metal3TestNS},

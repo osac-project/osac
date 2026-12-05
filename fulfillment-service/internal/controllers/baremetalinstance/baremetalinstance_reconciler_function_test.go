@@ -1314,7 +1314,7 @@ var _ = Describe("mutateBMI", func() {
 })
 
 var _ = Describe("update", func() {
-	It("should preserve operator-managed spec fields when patching an existing CR", func() {
+	It("should preserve stored spec fields when patching an existing CR", func() {
 		ctx := context.Background()
 
 		const (
@@ -1323,6 +1323,7 @@ var _ = Describe("update", func() {
 			hubNamespace = "test-ns"
 		)
 
+		storedTemplateParameters := `{"os_version":"rhel9.4"}`
 		existingCR := &bmfov1alpha1.BareMetalInstance{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: hubNamespace,
@@ -1333,10 +1334,11 @@ var _ = Describe("update", func() {
 				Annotations: map[string]string{"osac.openshift.io/owner-reference": "stored-owner-private"},
 			},
 			Spec: bmfov1alpha1.BareMetalInstanceSpec{
-				TemplateID:     "osac.templates.default",
-				ExternalHostID: "host-42",
-				HostClass:      "openstack",
-				RestartTrigger: 1,
+				TemplateID:         "osac.templates.default",
+				ExternalHostID:     "host-42",
+				HostClass:          "openstack",
+				RestartTrigger:     1,
+				TemplateParameters: storedTemplateParameters,
 				NetworkAttachments: []bmfov1alpha1.BareMetalNetworkAttachment{{
 					SubnetRef: "stored-subnet-private", SecurityGroupRefs: []string{"stored-security-group-private"}, Primary: true,
 				}},
@@ -1411,12 +1413,15 @@ var _ = Describe("update", func() {
 			"HostClass must be preserved — it is managed by the bare-metal-fulfillment-operator")
 		Expect(updatedCR.Spec.RestartTrigger).To(Equal(int64(42)))
 		Expect(updatedCR.Spec.NetworkAttachments).To(Equal(existingCR.Spec.NetworkAttachments))
+		Expect(updatedCR.Spec.TemplateParameters).To(Equal(storedTemplateParameters),
+			"TemplateParameters must be preserved — the CRD enforces immutability after creation")
 		Expect(updatedCR.Annotations).To(HaveKeyWithValue("osac.openshift.io/owner-reference", "stored-owner-private"))
 		Expect(t.bareMetalInstance.GetStatus().GetNetworkAttachmentStatuses()).To(HaveLen(1))
 		Expect(t.bareMetalInstance.GetStatus().GetNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.10"))
 		Expect(logOutput.String()).To(ContainSubstring("preserving stored network attachments"))
 		Expect(logOutput.String()).NotTo(ContainSubstring("stored-subnet-private"))
 		Expect(logOutput.String()).NotTo(ContainSubstring("stored-security-group-private"))
+		Expect(logOutput.String()).To(ContainSubstring("preserving stored template parameters"))
 	})
 })
 

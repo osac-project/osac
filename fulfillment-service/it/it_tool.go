@@ -2013,6 +2013,7 @@ func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
 }
 
+// CAFiles returns the CA files used by integration clients.
 func (t *Tool) CAFiles() []string {
 	return t.caFiles
 }

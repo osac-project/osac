@@ -51,9 +51,7 @@ def test_compute_instance_restart(
         metering.verify()
 
         vmi_ns: str = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
-        original_vmi_ts: str = k8s_virt_client.get_vmi_creation_timestamp(
-            vmi_namespace=vmi_ns, compute_instance_name=ci_name
-        )
+        original_vmi_uid: str = k8s_virt_client.get_vmi_uid(vmi_namespace=vmi_ns, compute_instance_name=ci_name)
         initial_last_restarted: str = k8s_hub_client.get_compute_instance_last_restarted_at(name=ci_name)
 
         restart_requested = datetime.now(tz=UTC)
@@ -61,8 +59,8 @@ def test_compute_instance_restart(
         grpc.update_restart(uuid=uuid, template=vm_template, timestamp=restart_ts)
         wait_for_restart(k8s=k8s_hub_client, name=ci_name, initial=initial_last_restarted, restart_ts=restart_ts)
         wait_for_running(k8s=k8s_hub_client, name=ci_name)
-        new_vmi_ts: str = wait_for_new_vmi(
-            k8s=k8s_virt_client, vmi_namespace=vmi_ns, compute_instance_name=ci_name, initial_timestamp=original_vmi_ts
+        new_vmi_uid: str = wait_for_new_vmi(
+            k8s=k8s_virt_client, vmi_namespace=vmi_ns, compute_instance_name=ci_name, initial_uid=original_vmi_uid
         )
         running_again_at = datetime.now(tz=UTC)
 
@@ -160,7 +158,7 @@ def test_compute_instance_restart(
         assert final_last_restarted != initial_last_restarted
         assert final_last_restarted >= restart_ts
 
-        assert new_vmi_ts > original_vmi_ts
+        assert new_vmi_uid != original_vmi_uid
 
         restart_failed: str = k8s_hub_client.get_jsonpath(
             resource="computeinstance", name=ci_name, jsonpath='{.status.conditions[?(@.type=="RestartFailed")].status}'

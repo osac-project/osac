@@ -581,12 +581,6 @@ def _assert_worker_metering(*, metering: MeteringCollector, uuid: str, cluster: 
                 )
 
 
-def _assert_worker_billing_stops(*, metering: MeteringCollector, cluster: _ClusterResources, since: str) -> None:
-    """The cluster's deletion clamps its workers' billing: nothing arrives after it."""
-    for bmi_id in sorted(cluster.owned_bmi_ids):
-        metering.assert_no_events(HEARTBEAT_TYPE, resource_id=bmi_id, since=since, within=120)
-
-
 def _heartbeat_interval(event: dict[str, Any]) -> tuple[datetime, datetime, Decimal]:
     usage = event["data"]["usage"]
     return (datetime.fromisoformat(usage["from"]), datetime.fromisoformat(usage["to"]), Decimal(usage["quantity"]))
@@ -679,10 +673,13 @@ def _assert_cluster_deleted(
     wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
     # The cluster's control plane stopped billing with its deletion: net usage
     # past the moment the record was removed is zero, and nothing arrives after.
-    deleted_after = datetime.now(UTC).isoformat()
-    metering.assert_no_events(HEARTBEAT_TYPE, resource_id=uuid, since=deleted_after, within=120)
     # The deletion also clamps the workers' billing, whatever their own state.
-    _assert_worker_billing_stops(metering=metering, cluster=cluster, since=deleted_after)
+    # One window covers the cluster and every worker: they share the anchor and
+    # the metering rounds, so a window per resource would only wait it out again.
+    deleted_after = datetime.now(UTC).isoformat()
+    metering.assert_no_events_for(
+        HEARTBEAT_TYPE, [uuid, *sorted(cluster.owned_bmi_ids)], since=deleted_after, within=120
+    )
 
 
 def _assert_catalog_created_cluster(

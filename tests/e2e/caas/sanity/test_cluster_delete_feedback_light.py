@@ -115,10 +115,9 @@ def test_cluster_delete_reports_deleting_state_without_provisioning(
         # from STARTING. That is the no-double-billing guarantee for owned
         # hardware, verified end to end. The window is polled, not slept
         # through, so a heartbeat delivered after a single fetch cannot slip
-        # through.
-        metering.assert_no_events(HEARTBEAT_TYPE, resource_id=uuid, since=started_at, within=120)
-        for bmi_id in worker_bmi_ids:
-            metering.assert_no_events(HEARTBEAT_TYPE, resource_id=bmi_id, since=started_at, within=120)
+        # through. One window covers the cluster and its workers: they share
+        # the anchor and the metering rounds.
+        metering.assert_no_events_for(HEARTBEAT_TYPE, [uuid, *worker_bmi_ids], since=started_at, within=120)
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise

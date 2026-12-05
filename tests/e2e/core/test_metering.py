@@ -390,6 +390,50 @@ def test_assert_no_events_accepts_canceled_net_usage(monkeypatch: pytest.MonkeyP
     collector.assert_no_events(HEARTBEAT_TYPE, "vm-7", since=(START + timedelta(seconds=45)).isoformat(), within=0)
 
 
+def _fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Replace the collector's clock so sleeping advances time and costs none; returns the clock cell."""
+    now = [0.0]
+    monkeypatch.setattr(metering_core.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(metering_core.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    return now
+
+
+def test_assert_no_events_for_waits_one_window_for_every_resource(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resources checked against the same anchor share the metering rounds, so
+    they share one window: three resources cost one window, not three, and each
+    is still fetched for the whole window."""
+    now = _fake_clock(monkeypatch)
+    collector = MeteringCollector(base_url="http://echo-adapter.example.test")
+    fetches: dict[str, int] = {}
+
+    def fetch(_event_type: str, resource_id: str) -> list[dict[str, Any]]:
+        fetches[resource_id] = fetches.get(resource_id, 0) + 1
+        return []
+
+    monkeypatch.setattr(collector, "_fetch_events", fetch)
+
+    collector.assert_no_events_for(HEARTBEAT_TYPE, ["cluster", "bmi-1", "bmi-2"], since=START.isoformat(), within=120)
+
+    assert now[0] == 120
+    assert set(fetches) == {"cluster", "bmi-1", "bmi-2"}
+    assert all(count > 1 for count in fetches.values()), fetches
+
+
+def test_assert_no_events_for_fails_on_any_resource_billing_past_the_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One resource billing past the anchor fails the shared window, and the
+    failure names that resource, whichever position it holds."""
+    _fake_clock(monkeypatch)
+    collector = MeteringCollector(base_url="http://echo-adapter.example.test")
+    late = {**_heartbeat("late", START, START + timedelta(minutes=1), "60.000000"), "osacresourceid": "bmi-2"}
+    late["data"] = {**late["data"], "resource_id": "bmi-2"}
+    monkeypatch.setattr(collector, "_fetch_events", lambda _type, resource_id: [late] if resource_id == "bmi-2" else [])
+
+    with pytest.raises(AssertionError, match="bmi-2"):
+        collector.assert_no_events_for(
+            HEARTBEAT_TYPE, ["cluster", "bmi-1", "bmi-2"], since=START.isoformat(), within=120
+        )
+
+
 def test_resize_journey_nets_canceled_old_type_tails(monkeypatch: pytest.MonkeyPatch) -> None:
     """A round that ran before the resize was folded bills the old type past the
     transition, and a negative correction cancels the tail: the raw old-type

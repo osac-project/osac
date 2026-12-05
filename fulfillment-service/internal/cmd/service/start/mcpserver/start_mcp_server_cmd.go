@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,6 +37,7 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -88,6 +90,15 @@ func Cmd() *cobra.Command {
 	flags.StringVar(&runner.args.oauthTokenEndpoint, "oauth-token-endpoint", "", "HTTPS OAuth token exchange endpoint")
 	flags.StringVar(&runner.args.oauthExchangeClientID, "oauth-exchange-client-id", "", "Confidential token exchange client ID")
 	flags.StringVar(&runner.args.oauthExchangeClientSecretFile, "oauth-exchange-client-secret-file", "", "Path to token exchange client secret")
+	flags.StringVar(&runner.args.oauthAPIAudience, "oauth-api-audience", auth.Audience, "Audience required in tokens exchanged for Fulfillment API calls")
+	flags.StringVar(&runner.args.mcpRequestBodyLimit, "mcp-request-body-limit", "1Mi", "Maximum MCP request body size as a Kubernetes quantity")
+	flags.IntVar(
+		&runner.args.mcpConcurrencyLimit,
+		"mcp-concurrency-limit",
+		100,
+		"Maximum concurrent in-flight MCP requests per process",
+	)
+	flags.DurationVar(&runner.args.mcpRequestTimeout, "mcp-request-timeout", 30*time.Second, "Maximum MCP request duration")
 	return command
 }
 
@@ -103,6 +114,39 @@ type runnerContext struct {
 		oauthTokenEndpoint            string
 		oauthExchangeClientID         string
 		oauthExchangeClientSecretFile string
+		oauthAPIAudience              string
+		mcpRequestBodyLimit           string
+		mcpConcurrencyLimit           int
+		mcpRequestTimeout             time.Duration
+	}
+}
+
+// RuntimeLimits configures the request bounds enforced by the MCP HTTP handler.
+type RuntimeLimits struct {
+	RequestBodySize int64
+	Concurrency     int
+	Timeout         time.Duration
+}
+
+// HandlerOption customizes the MCP HTTP handler.
+type HandlerOption func(*handlerConfig)
+
+type handlerConfig struct {
+	runtimeLimits  RuntimeLimits
+	handlerWrapper func(http.Handler) http.Handler
+}
+
+// WithRuntimeLimits overrides the MCP runtime request bounds.
+func WithRuntimeLimits(limits RuntimeLimits) HandlerOption {
+	return func(config *handlerConfig) {
+		config.runtimeLimits = limits
+	}
+}
+
+// WithHandlerMiddleware wraps the admission-bounded MCP handler inside the request deadline.
+func WithHandlerMiddleware(wrapper func(http.Handler) http.Handler) HandlerOption {
+	return func(config *handlerConfig) {
+		config.handlerWrapper = wrapper
 	}
 }
 
@@ -246,7 +290,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 		SetLogger(c.logger).
 		SetJwksCache(jwksCache).
 		SetExpirationLeeway(tokenExpirationLeeway).
-		AddAudience(auth.Audience).
+		AddAudience(c.args.oauthAPIAudience).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create API JWT validator: %w", err)
@@ -282,15 +326,12 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	defer grpcClient.Close()
 
 	// Build the MCP server and wrap it with bearer-token authentication:
+	requestBodySize, err := parseRequestBodyLimit(c.args.mcpRequestBodyLimit)
+	if err != nil {
+		return err
+	}
 	serverDeps := NewServerDeps(grpcClient)
 	serverDeps.Logger = c.logger
-	handler, err := NewHandler(
-		serverDeps, jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to create MCP handler: %w", err)
-	}
-
 	// Add the CORS support:
 	corsMiddleware, err := network.NewCorsMiddleware().
 		SetLogger(c.logger).
@@ -301,7 +342,18 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create CORS middleware: %w", err)
 	}
-	handler = corsMiddleware(handler)
+	handler, err := NewHandler(
+		serverDeps, jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
+		WithRuntimeLimits(RuntimeLimits{
+			RequestBodySize: requestBodySize,
+			Concurrency:     c.args.mcpConcurrencyLimit,
+			Timeout:         c.args.mcpRequestTimeout,
+		}),
+		WithHandlerMiddleware(corsMiddleware),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create MCP handler: %w", err)
+	}
 
 	// Start serving:
 	c.logger.InfoContext(
@@ -335,6 +387,20 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	// Keep running till the shutdown sequence completes:
 	c.logger.InfoContext(ctx, "Waiting for shutdown sequence to complete")
 	return shutdown.Wait()
+}
+
+func parseRequestBodyLimit(value string) (int64, error) {
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid --mcp-request-body-limit %q: %w", value, err)
+	}
+	if quantity.IsZero() || quantity.Sign() < 0 {
+		return 0, fmt.Errorf("--mcp-request-body-limit must be positive, got %q", value)
+	}
+	if quantity.CmpInt64(math.MaxInt64) > 0 {
+		return 0, fmt.Errorf("--mcp-request-body-limit is too large, got %q", value)
+	}
+	return quantity.Value(), nil
 }
 
 func newMCPJWTValidator(logger *slog.Logger, jwksCache auth.JwksCache, resourceURL string) (auth.JwtValidator, error) {
@@ -744,7 +810,7 @@ func registerGetResourceTool(registry typedToolRegistry, tool *mcp.Tool, resourc
 	if _, exists := registry.registered[tool.Name]; exists {
 		panic(fmt.Sprintf("MCP tool %q is already registered", tool.Name))
 	}
-	registry.server.AddTool(tool, handleGetResourceTool(resources))
+	registry.server.AddTool(tool, withToolRequestDeadline(handleGetResourceTool(resources)))
 	registry.registered[tool.Name] = struct{}{}
 }
 
@@ -769,8 +835,37 @@ func registerTypedTool[In any, Out any](
 	if _, exists := r.registered[tool.Name]; exists {
 		panic(fmt.Sprintf("typed MCP tool %q is already registered", tool.Name))
 	}
-	mcp.AddTool(r.server, tool, handler)
+	mcp.AddTool(r.server, tool, withTypedToolRequestDeadline(handler))
 	r.registered[tool.Name] = struct{}{}
+}
+
+func withTypedToolRequestDeadline[In any, Out any](
+	handler mcp.ToolHandlerFor[In, Out],
+) mcp.ToolHandlerFor[In, Out] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		ctx, cancel := toolRequestContext(ctx, req)
+		defer cancel()
+		return handler(ctx, req, input)
+	}
+}
+
+func withToolRequestDeadline(handler mcp.ToolHandler) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx, cancel := toolRequestContext(ctx, req)
+		defer cancel()
+		return handler(ctx, req)
+	}
+}
+
+func toolRequestContext(ctx context.Context, req *mcp.CallToolRequest) (context.Context, context.CancelFunc) {
+	if req == nil || req.Extra == nil {
+		return context.WithCancel(ctx)
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, req.Extra.Header.Get(mcpRequestDeadlineHeader))
+	if err != nil {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline)
 }
 
 func (r typedToolRegistry) validateTool(tool *mcp.Tool, contract toolAnnotationContract) {
@@ -994,7 +1089,22 @@ const oauthProtectedResourcePath = "/.well-known/oauth-protected-resource"
 
 // NewHandler builds the MCP HTTP handler with bearer-token authentication and optional OAuth resource discovery.
 func NewHandler(
-	deps ServerDeps, validator auth.JwtValidator, oauthAuthorizationServer, oauthResourceURL string, exchanger TokenExchanger,
+	deps ServerDeps,
+	validator auth.JwtValidator,
+	oauthAuthorizationServer, oauthResourceURL string,
+	exchanger TokenExchanger,
+	options ...HandlerOption,
+) (http.Handler, error) {
+	return NewHandlerWithOptions(deps, validator, oauthAuthorizationServer, oauthResourceURL, exchanger, options...)
+}
+
+// NewHandlerWithOptions builds the MCP HTTP handler with custom runtime limits.
+func NewHandlerWithOptions(
+	deps ServerDeps,
+	validator auth.JwtValidator,
+	oauthAuthorizationServer, oauthResourceURL string,
+	exchanger TokenExchanger,
+	options ...HandlerOption,
 ) (http.Handler, error) {
 	if exchanger == nil {
 		return nil, errors.New("MCP token exchanger is required")
@@ -1017,10 +1127,30 @@ func NewHandler(
 		}
 	}
 	server := newServer(deps, oauthResourceURL)
+	config := handlerConfig{runtimeLimits: RuntimeLimits{
+		RequestBodySize: 1024 * 1024,
+		Concurrency:     100,
+		Timeout:         30 * time.Second,
+	}}
+	for _, option := range options {
+		option(&config)
+	}
+	limits := config.runtimeLimits
+	if limits.RequestBodySize <= 0 {
+		return nil, errors.New("MCP request body limit must be positive")
+	}
+	if limits.Concurrency <= 0 {
+		return nil, errors.New("MCP concurrency limit must be positive")
+	}
+	if limits.Timeout <= 0 {
+		return nil, errors.New("MCP request timeout must be positive")
+	}
 	streamableHandler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
-			Stateless: true,
+			Stateless:                    true,
+			MaxRequestBodyBytes:          limits.RequestBodySize,
+			PropagateRequestCancellation: true,
 		},
 	)
 	var resourceMetadataURL string
@@ -1033,18 +1163,65 @@ func NewHandler(
 		ClockSkew:           tokenExpirationLeeway,
 		ResourceMetadataURL: resourceMetadataURL,
 	})(streamableHandler)
-	if oauthAuthorizationServer == "" {
-		return authenticatedHandler, nil
+	servingHandler := http.Handler(authenticatedHandler)
+	if oauthAuthorizationServer != "" {
+		// The metadata document itself must never require the very bearer token clients are trying to discover how to
+		// obtain, so it's mounted unauthenticated, on a mux alongside (not wrapped by) the authenticated MCP endpoint.
+		mux := http.NewServeMux()
+		mux.Handle(oauthProtectedResourcePath, sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+			Resource:             oauthResourceURL,
+			AuthorizationServers: []string{oauthAuthorizationServer},
+		}))
+		mux.Handle("/", authenticatedHandler)
+		servingHandler = mux
 	}
-	// The metadata document itself must never require the very bearer token clients are trying to discover how to
-	// obtain, so it's mounted unauthenticated, on a mux alongside (not wrapped by) the authenticated MCP endpoint.
-	mux := http.NewServeMux()
-	mux.Handle(oauthProtectedResourcePath, sdkauth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource:             oauthResourceURL,
-		AuthorizationServers: []string{oauthAuthorizationServer},
-	}))
-	mux.Handle("/", authenticatedHandler)
-	return mux, nil
+	servingHandler = newAdmissionMiddleware(limits.Concurrency)(servingHandler)
+	if config.handlerWrapper != nil {
+		servingHandler = config.handlerWrapper(servingHandler)
+	}
+	return newRequestDeadlineMiddleware(limits.Timeout)(servingHandler), nil
+}
+
+const mcpRequestDeadlineHeader = "X-OSAC-MCP-Request-Deadline"
+
+func newRequestDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			responseController := http.NewResponseController(writer)
+			deadline := time.Now().Add(timeout)
+			request.Header.Set(mcpRequestDeadlineHeader, deadline.UTC().Format(time.RFC3339Nano))
+			if err := responseController.SetReadDeadline(deadline); err != nil &&
+				!errors.Is(err, http.ErrNotSupported) {
+				http.Error(writer, "MCP server cannot set a request deadline", http.StatusInternalServerError)
+				return
+			}
+			if err := responseController.SetWriteDeadline(deadline); err != nil &&
+				!errors.Is(err, http.ErrNotSupported) {
+				http.Error(writer, "MCP server cannot set a response deadline", http.StatusInternalServerError)
+				return
+			}
+			ctx, cancel := context.WithTimeout(request.Context(), timeout)
+			defer cancel()
+			next.ServeHTTP(writer, request.WithContext(ctx))
+		})
+	}
+}
+
+func newAdmissionMiddleware(maxConcurrency int) func(http.Handler) http.Handler {
+	inFlight := make(chan struct{}, maxConcurrency)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			select {
+			case inFlight <- struct{}{}:
+				defer func() { <-inFlight }()
+			default:
+				writer.Header().Set("Retry-After", "1")
+				http.Error(writer, "MCP server is busy", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(writer, request)
+		})
+	}
 }
 
 const exchangeTokenExtraKey = "exchange_token"

@@ -17,10 +17,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"strings"
+	"sync"
 	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -28,12 +33,15 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/network"
 	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Cmd", func() {
@@ -67,6 +75,21 @@ var _ = Describe("Cmd", func() {
 		Expect(cmd.Flags().Lookup("ca-file")).ToNot(BeNil())
 	})
 
+	It("Has MCP runtime-limit flags with supported defaults", func() {
+		cmd := Cmd()
+		flags := cmd.Flags()
+		requestBodyLimit := flags.Lookup("mcp-request-body-limit")
+		concurrencyLimit := flags.Lookup("mcp-concurrency-limit")
+		requestTimeout := flags.Lookup("mcp-request-timeout")
+		Expect(requestBodyLimit).ToNot(BeNil())
+		Expect(requestBodyLimit.DefValue).To(Equal("1Mi"))
+		Expect(concurrencyLimit).ToNot(BeNil())
+		Expect(concurrencyLimit.DefValue).To(Equal("100"))
+		Expect(concurrencyLimit.Usage).To(Equal("Maximum concurrent in-flight MCP requests per process"))
+		Expect(requestTimeout).ToNot(BeNil())
+		Expect(requestTimeout.DefValue).To(Equal("30s"))
+	})
+
 	It("Has an --oauth-authorization-server flag", func() {
 		cmd := Cmd()
 		Expect(cmd.Flags().Lookup("oauth-authorization-server")).ToNot(BeNil())
@@ -77,9 +100,176 @@ var _ = Describe("Cmd", func() {
 		Expect(cmd.Flags().Lookup("oauth-resource-url")).ToNot(BeNil())
 	})
 
+	It("Has an --oauth-api-audience flag with the canonical default", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("oauth-api-audience")
+		Expect(flag).ToNot(BeNil())
+		Expect(flag.DefValue).To(Equal(auth.Audience))
+	})
+
 	It("Accepts no arguments", func() {
 		cmd := Cmd()
 		Expect(cmd.Args).ToNot(BeNil())
+	})
+})
+
+var _ = Describe("runtime limits", func() {
+	It("parses positive Kubernetes request-size quantities", func() {
+		size, err := parseRequestBodyLimit("64Ki")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(size).To(Equal(int64(64 * 1024)))
+	})
+
+	It("rejects unsupported request-size spellings and non-positive values", func() {
+		for _, value := range []string{
+			"64ki", "not-a-quantity", "0", "-1Ki", "18446744073709551617",
+		} {
+			_, err := parseRequestBodyLimit(value)
+			Expect(err).To(HaveOccurred(), value)
+		}
+	})
+
+	It("forwards runtime-limit options through NewHandler", func() {
+		validator := auth.NewMockJwtValidator(gomock.NewController(GinkgoT()))
+		_, err := NewHandler(
+			ServerDeps{}, validator, "", "", testExchanger,
+			WithRuntimeLimits(RuntimeLimits{RequestBodySize: 1, Concurrency: 0, Timeout: time.Second}),
+		)
+		Expect(err).To(MatchError("MCP concurrency limit must be positive"))
+	})
+
+	It("rejects invalid runtime limits", func() {
+		validator := auth.NewMockJwtValidator(gomock.NewController(GinkgoT()))
+		for _, limits := range []RuntimeLimits{
+			{RequestBodySize: 0, Concurrency: 1, Timeout: time.Second},
+			{RequestBodySize: 1, Concurrency: 0, Timeout: time.Second},
+			{RequestBodySize: 1, Concurrency: 1, Timeout: 0},
+		} {
+			_, err := NewHandlerWithOptions(
+				ServerDeps{}, validator, "", "", testExchanger, WithRuntimeLimits(limits),
+			)
+			Expect(err).To(HaveOccurred())
+		}
+	})
+
+	It("bounds request duration with the request context", func() {
+		handler := newRequestDeadlineMiddleware(10 * time.Millisecond)(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			<-request.Context().Done()
+		}))
+
+		completed := make(chan struct{})
+		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		recorder := httptest.NewRecorder()
+		go func() {
+			defer close(completed)
+			handler.ServeHTTP(recorder, request)
+		}()
+		Eventually(completed).Should(BeClosed())
+	})
+
+	It("interrupts an incomplete request body over a real connection", func() {
+		completed := make(chan struct{})
+		copyErrors := make(chan error, 1)
+		handler := newRequestDeadlineMiddleware(20 * time.Millisecond)(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			defer close(completed)
+			_, err := io.Copy(io.Discard, request.Body)
+			copyErrors <- err
+		}))
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(connection.Close)
+		_, err = connection.Write([]byte("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nshort"))
+		Expect(err).ToNot(HaveOccurred())
+
+		Eventually(completed).Should(BeClosed())
+		var copyErr error
+		Eventually(copyErrors).Should(Receive(&copyErr))
+		Expect(copyErr).To(MatchError(os.ErrDeadlineExceeded))
+	})
+
+	It("closes after an early rejection leaves an unread body", func() {
+		handler := newRequestDeadlineMiddleware(time.Second)(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			writer.WriteHeader(http.StatusUnauthorized)
+			writer.(http.Flusher).Flush()
+		}))
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(connection.Close)
+		_, err = connection.Write([]byte("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nshort"))
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(connection.SetReadDeadline(time.Now().Add(2 * time.Second))).To(Succeed())
+		response, err := io.ReadAll(connection)
+		Expect(err).To(Succeed())
+		if len(response) > 0 {
+			Expect(string(response)).To(ContainSubstring("401 Unauthorized"))
+		}
+	})
+
+	It("rejects requests while the concurrency limit is exhausted", func() {
+		blocked := make(chan struct{})
+		release := make(chan struct{})
+		DeferCleanup(func() { close(release) })
+		handler := newAdmissionMiddleware(1)(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			close(blocked)
+			<-release
+		}))
+
+		go func() {
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+		}()
+		Eventually(blocked).Should(BeClosed())
+
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/", nil))
+		Expect(recorder.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(recorder.Header().Get("Retry-After")).To(Equal("1"))
+	})
+
+	It("closes a rejected request with an unread body over a real connection", func() {
+		blocked := make(chan struct{})
+		release := make(chan struct{})
+		DeferCleanup(func() { close(release) })
+		handler := newRequestDeadlineMiddleware(20 * time.Millisecond)(newAdmissionMiddleware(1)(http.HandlerFunc(func(
+			writer http.ResponseWriter, request *http.Request,
+		) {
+			close(blocked)
+			<-release
+		})))
+		go func() {
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+		}()
+		Eventually(blocked).Should(BeClosed())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(connection.Close)
+		_, err = connection.Write([]byte("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nshort"))
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(connection.SetReadDeadline(time.Now().Add(2 * time.Second))).To(Succeed())
+		response, err := io.ReadAll(connection)
+		Expect(err).To(Succeed())
+		if len(response) > 0 {
+			Expect(string(response)).To(ContainSubstring("503 Service Unavailable"))
+			Expect(string(response)).To(ContainSubstring("Retry-After: 1"))
+		}
 	})
 })
 
@@ -828,6 +1018,279 @@ var _ = Describe("NewHandler", func() {
 	BeforeEach(func() {
 		ctrl = gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
+	})
+
+	It("Propagates the request deadline to MCP tools for supported protocols", func() {
+		for _, protocolVersion := range []string{"2026-07-28", "2025-03-26"} {
+			toolStarted := make(chan struct{}, 2)
+			cancelled := make(chan struct{})
+			var cancelledOnce sync.Once
+			tenantsClient := &mockTenantsClient{
+				listFunc: func(
+					ctx context.Context, _ *publicv1.TenantsListRequest, _ ...grpc.CallOption,
+				) (*publicv1.TenantsListResponse, error) {
+					toolStarted <- struct{}{}
+					<-ctx.Done()
+					cancelledOnce.Do(func() { close(cancelled) })
+					return nil, ctx.Err()
+				},
+			}
+			expiration := time.Now().Add(time.Hour)
+			token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+				"sub": "alice",
+				"exp": float64(expiration.Unix()),
+			})
+			validator := auth.NewMockJwtValidator(ctrl)
+			validator.EXPECT().Validate(gomock.Any(), "valid-token").Return(token, nil).AnyTimes()
+			handler, err := NewHandler(
+				ServerDeps{TenantsClient: tenantsClient}, validator, "", "", testExchanger,
+				WithRuntimeLimits(RuntimeLimits{
+					RequestBodySize: 1024,
+					Concurrency:     1,
+					Timeout:         20 * time.Millisecond,
+				}),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			server := httptest.NewServer(handler)
+			DeferCleanup(server.Close)
+
+			newRequest := func() *http.Request {
+				params := `{"name":"check_connection","arguments":{}}`
+				if protocolVersion == "2026-07-28" {
+					params = `{"name":"check_connection","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}`
+				}
+				request, err := http.NewRequest(
+					http.MethodPost,
+					server.URL,
+					strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`),
+				)
+				Expect(err).ToNot(HaveOccurred())
+				request.Header.Set("Authorization", "Bearer valid-token")
+				request.Header.Set("Accept", "application/json, text/event-stream")
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("MCP-Protocol-Version", protocolVersion)
+				if protocolVersion == "2026-07-28" {
+					request.Header.Set("MCP-Method", "tools/call")
+					request.Header.Set("MCP-Name", "check_connection")
+				}
+				return request
+			}
+
+			response, err := server.Client().Do(newRequest())
+			if err != nil {
+				Expect(err.Error()).To(ContainSubstring("EOF"))
+			} else {
+				Expect(response.StatusCode).ToNot(Equal(http.StatusServiceUnavailable))
+				Expect(response.Body.Close()).To(Succeed())
+			}
+			Eventually(toolStarted).Should(Receive())
+			Eventually(cancelled).Should(BeClosed())
+
+			secondResponse, err := server.Client().Do(newRequest())
+			if err != nil {
+				Expect(err.Error()).To(ContainSubstring("EOF"))
+			} else {
+				Expect(secondResponse.StatusCode).ToNot(Equal(http.StatusServiceUnavailable))
+				Expect(secondResponse.Body.Close()).To(Succeed())
+			}
+			Eventually(toolStarted).Should(Receive())
+		}
+	})
+
+	It("Adds CORS headers to admission rejections", func() {
+		toolStarted := make(chan struct{}, 1)
+		release := make(chan struct{})
+		reviewsClient := &mockSelfSubjectAccessReviewsClient{
+			createFunc: func(
+				_ context.Context,
+				_ *publicv1.SelfSubjectAccessReviewsCreateRequest,
+				_ ...grpc.CallOption,
+			) (*publicv1.SelfSubjectAccessReviewsCreateResponse, error) {
+				select {
+				case toolStarted <- struct{}{}:
+				default:
+				}
+				<-release
+				return nil, errors.New("test request released")
+			},
+		}
+		expiration := time.Now().Add(time.Hour)
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"sub": "alice",
+			"exp": float64(expiration.Unix()),
+		})
+		validator := auth.NewMockJwtValidator(ctrl)
+		validator.EXPECT().Validate(gomock.Any(), "valid-token").Return(token, nil).AnyTimes()
+		corsMiddleware, err := network.NewCorsMiddleware().
+			SetLogger(slog.Default()).
+			AddAllowedOrigins("https://mcp.example.com").
+			RejectDisallowedOrigins().
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		handler, err := NewHandler(
+			ServerDeps{
+				TenantsClient:                  tenantListClient("tenant"),
+				SelfSubjectAccessReviewsClient: reviewsClient,
+			},
+			validator, "", "", testExchanger,
+			WithRuntimeLimits(RuntimeLimits{
+				RequestBodySize: 1024,
+				Concurrency:     1,
+				Timeout:         time.Minute,
+			}),
+			WithHandlerMiddleware(corsMiddleware),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+		DeferCleanup(func() { close(release) })
+		requestContext, cancelRequest := context.WithCancel(context.Background())
+		DeferCleanup(cancelRequest)
+
+		newRequest := func(origin string) *http.Request {
+			request, err := http.NewRequest(
+				http.MethodPost,
+				server.URL,
+				strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_connection","arguments":{}}}`),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			request = request.WithContext(requestContext)
+			request.Header.Set("Authorization", "Bearer valid-token")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("MCP-Protocol-Version", "2025-03-26")
+			if origin != "" {
+				request.Header.Set("Origin", origin)
+			}
+			return request
+		}
+
+		go func() {
+			response, err := server.Client().Do(newRequest(""))
+			if err == nil {
+				defer response.Body.Close()
+			}
+		}()
+		Eventually(toolStarted).Should(Receive())
+
+		response, err := server.Client().Do(newRequest("https://mcp.example.com"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		Expect(response.Header.Get("Access-Control-Allow-Origin")).To(Equal("https://mcp.example.com"))
+		Expect(response.Body.Close()).To(Succeed())
+	})
+
+	It("Bounds a disallowed-Origin rejection with the runtime deadline", func() {
+		validator := auth.NewMockJwtValidator(ctrl)
+		corsMiddleware, err := network.NewCorsMiddleware().
+			SetLogger(slog.Default()).
+			AddAllowedOrigins("https://mcp.example.com").
+			RejectDisallowedOrigins().
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		handler, err := NewHandler(
+			ServerDeps{}, validator, "", "", testExchanger,
+			WithRuntimeLimits(RuntimeLimits{
+				RequestBodySize: 1024,
+				Concurrency:     1,
+				Timeout:         20 * time.Millisecond,
+			}),
+			WithHandlerMiddleware(corsMiddleware),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(connection.Close)
+		_, err = connection.Write([]byte(
+			"POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://disallowed.example.com\r\nContent-Length: 10\r\n\r\nshort",
+		))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(connection.SetReadDeadline(time.Now().Add(2 * time.Second))).To(Succeed())
+		closedAt := time.Now()
+		response, err := io.ReadAll(connection)
+		Expect(err).To(Succeed())
+		Expect(time.Since(closedAt)).To(BeNumerically("<", time.Second))
+		if len(response) > 0 {
+			Expect(string(response)).To(ContainSubstring("403 Forbidden"))
+		}
+	})
+
+	It("Applies CORS before admission saturation", func() {
+		blocked := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+		tenantsClient := &mockTenantsClient{
+			listFunc: func(
+				_ context.Context, _ *publicv1.TenantsListRequest, _ ...grpc.CallOption,
+			) (*publicv1.TenantsListResponse, error) {
+				close(blocked)
+				<-release
+				return nil, errors.New("tenant list released")
+			},
+		}
+		expiration := time.Now().Add(time.Hour)
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"sub": "alice",
+			"exp": float64(expiration.Unix()),
+		})
+		validator := auth.NewMockJwtValidator(ctrl)
+		validator.EXPECT().Validate(gomock.Any(), "valid-token").Return(token, nil).AnyTimes()
+		corsMiddleware, err := network.NewCorsMiddleware().
+			SetLogger(slog.Default()).
+			AddAllowedOrigins("https://mcp.example.com").
+			RejectDisallowedOrigins().
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		handler, err := NewHandler(
+			ServerDeps{TenantsClient: tenantsClient}, validator, "", "", testExchanger,
+			WithRuntimeLimits(RuntimeLimits{
+				RequestBodySize: 1024,
+				Concurrency:     1,
+				Timeout:         time.Minute,
+			}),
+			WithHandlerMiddleware(corsMiddleware),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(handler)
+		DeferCleanup(server.Close)
+		DeferCleanup(closeRelease)
+
+		newRequest := func() *http.Request {
+			request, err := http.NewRequest(
+				http.MethodPost,
+				server.URL,
+				strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_connection","arguments":{}}}`),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			request.Header.Set("Authorization", "Bearer valid-token")
+			request.Header.Set("Origin", "https://mcp.example.com")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("MCP-Protocol-Version", "2025-03-26")
+			return request
+		}
+
+		firstDone := make(chan struct{})
+		go func() {
+			defer close(firstDone)
+			response, err := server.Client().Do(newRequest())
+			if err == nil {
+				Expect(response.Body.Close()).To(Succeed())
+			}
+		}()
+		Eventually(blocked).Should(BeClosed())
+
+		response, err := server.Client().Do(newRequest())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusServiceUnavailable))
+		Expect(response.Header.Get("Access-Control-Allow-Origin")).To(Equal("https://mcp.example.com"))
+		Expect(response.Body.Close()).To(Succeed())
+		closeRelease()
+		Eventually(firstDone).Should(BeClosed())
 	})
 
 	It("accepts MCP-audience tokens and rejects API tokens at HTTP ingress", func() {

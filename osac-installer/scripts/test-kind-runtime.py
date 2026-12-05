@@ -1358,14 +1358,13 @@ fi
             self.assert_success(result)
             self.assertTrue(self.archive.is_file())
         self.assertEqual(self.commands().count("helm dependency build charts/osac-infra"), 1)
-        self.assertEqual(self.commands().count(
-            "helm repo add topolvm https://topolvm.github.io/topolvm --force-update"), 1)
+        # The dependencies are OCI charts, which need no repository registration.
+        self.assertFalse(any(cmd.startswith("helm repo add") for cmd in self.commands()))
         self.assertFalse(any("dependency update charts/osac-infra" in cmd for cmd in self.commands()))
 
     def test_topolvm_dependency_download_failure_stops_install(self):
         installer = self.prepare_helm_dependencies()
-        for command in ("repo add topolvm https://topolvm.github.io/topolvm --force-update",
-                        "dependency build charts/osac-infra"):
+        for command in ("dependency build charts/osac-infra",):
             with self.subTest(command=command):
                 self.env["MOCK_HELM_FAILURE"] = command
                 result = subprocess.run(

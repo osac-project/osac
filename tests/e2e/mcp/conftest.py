@@ -279,15 +279,17 @@ def mcp_reader_credentials(
         fulfillment_user_id = response.get("object", {}).get("id")
         yield {"username": username, "password": password}
     finally:
-        if fulfillment_user_id is not None:
-            try:
-                private_grpc.call(service=f"{PRIVATE_API}.Users/Delete", data={"id": fulfillment_user_id})
-            except subprocess.CalledProcessError as exc:
-                output = ((exc.stdout or "") + (exc.stderr or "")).lower()
-                if "not found" not in output:
-                    raise
-        admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
-        delete_user_by_username(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+        try:
+            if fulfillment_user_id is not None:
+                try:
+                    private_grpc.call(service=f"{PRIVATE_API}.Users/Delete", data={"id": fulfillment_user_id})
+                except subprocess.CalledProcessError as exc:
+                    output = ((exc.stdout or "") + (exc.stderr or "")).lower()
+                    if "not found" not in output:
+                        raise
+        finally:
+            admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+            delete_user_by_username(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
 
 
 @pytest.fixture

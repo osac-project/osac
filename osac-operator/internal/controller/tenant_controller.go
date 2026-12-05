@@ -237,8 +237,10 @@ func (r *TenantReconciler) ensureRemoteTenantNamespace(ctx context.Context, inst
 	}
 
 	labels := tenantNamespaceLabels(instance)
+	labels[osacTenantUIDLabel] = string(instance.UID)
 	if namespace.Labels[osacTenantRefLabel] != labels[osacTenantRefLabel] ||
-		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] {
+		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] ||
+		namespace.Labels[osacTenantUIDLabel] != labels[osacTenantUIDLabel] {
 		base := namespace.DeepCopy()
 		for key, value := range labels {
 			namespace.Labels[key] = value
@@ -262,17 +264,10 @@ func requireRemoteTenantNamespaceOwner(namespace *corev1.Namespace, tenant *v1al
 	if tenant.UID == "" {
 		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: tenant has no UID", namespace.Name)
 	}
-	if namespace.Labels[osacTenantUIDLabel] == string(tenant.UID) {
-		return nil
+	if namespace.Labels[osacTenantRefLabel] != tenant.Name {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must name this tenant", namespace.Name, osacTenantRefLabel)
 	}
-	if namespace.Labels[osacTenantRefLabel] == tenant.Name {
-		if namespace.Labels == nil {
-			namespace.Labels = map[string]string{}
-		}
-		namespace.Labels[osacTenantUIDLabel] = string(tenant.UID)
-		return nil
-	}
-	return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must match the Tenant UID", namespace.Name, osacTenantUIDLabel)
+	return nil
 }
 
 // tenantNamespaceLabels returns the association labels used by Fulfillment.

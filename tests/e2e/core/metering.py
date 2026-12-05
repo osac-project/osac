@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import urllib.error
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -496,17 +496,31 @@ class MeteringCollector:
         lands after one final fetch would otherwise pass, and a round that
         overruns the window would be missed entirely.
         """
+        self.assert_no_events_for(event_type, [resource_id], since=since, within=within)
+
+    def assert_no_events_for(
+        self, event_type: str, resource_ids: Sequence[str], *, since: str, within: int = 60
+    ) -> None:
+        """Assert that no net usage of the given type bills past ``since`` for any of the resources.
+
+        One shared window covers every resource: the metering rounds tick for
+        all of them at once, so each resource sees the same rounds it would in a
+        window of its own. Use it when the resources are checked against the
+        same ``since``; chaining one window per resource waits the window out
+        once per resource and observes no additional round.
+        """
         since_dt = parse_time(since)
         deadline = time.monotonic() + within
         while True:
-            events = self._fetch_events(event_type, resource_id)
-            matching = [ev for ev in events if _matches(ev, event_type, resource_id)]
-            nets = net_usage_past_by_dimension(matching, past=since_dt)
-            if any(abs(net) > _NET_USAGE_TOLERANCE for net in nets.values()):
-                raise AssertionError(
-                    f"Expected no {event_type} events for {resource_id} billing past {since}, "
-                    f"but net usage past it is {nets}"
-                )
+            for resource_id in resource_ids:
+                events = self._fetch_events(event_type, resource_id)
+                matching = [ev for ev in events if _matches(ev, event_type, resource_id)]
+                nets = net_usage_past_by_dimension(matching, past=since_dt)
+                if any(abs(net) > _NET_USAGE_TOLERANCE for net in nets.values()):
+                    raise AssertionError(
+                        f"Expected no {event_type} events for {resource_id} billing past {since}, "
+                        f"but net usage past it is {nets}"
+                    )
             if time.monotonic() >= deadline:
                 return
             time.sleep(min(5, max(1, deadline - time.monotonic())))

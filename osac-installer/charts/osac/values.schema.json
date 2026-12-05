@@ -236,6 +236,12 @@
             }
           ]
         },
+        "instanceId": {
+          "type": "string",
+          "description": "Run id for deployments that share one outer cluster: it keeps their databases, Kafka consumer groups, metering users and topics, AAP organization and tenant StorageClasses apart",
+          "default": "",
+          "pattern": "^[a-z0-9]{0,12}$"
+        },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
         }
@@ -876,10 +882,11 @@
         },
         "variant": {
           "type": "string",
-          "description": "Deployment variant",
+          "description": "Deployment variant: openshift renders Routes, kind TLSRoutes, vcluster neither (the run setup publishes the routes)",
           "enum": [
             "openshift",
-            "kind"
+            "kind",
+            "vcluster"
           ],
           "default": "openshift"
         },
@@ -1200,6 +1207,11 @@
       "type": "object",
       "description": "AAP bootstrap and instance configuration",
       "properties": {
+        "controllerUrl": {
+          "type": "string",
+          "description": "Base URL of an external AAP, used when aap.aap.instance.enabled is false",
+          "default": ""
+        },
         "aap": {
           "type": "object",
           "properties": {
@@ -1218,11 +1230,31 @@
                 },
                 "controller": {
                   "type": "object",
+                  "description": "AAP automation controller configuration. The sizing fields pass through the AnsibleAutomationPlatform CR to the AutomationController CR: the task pods dispatch every job, process job events and run project git syncs, so scale them with the number of concurrent runs sharing the AAP.",
                   "properties": {
                     "disabled": {
                       "type": "boolean",
                       "description": "Disable the AAP automation controller",
                       "default": false
+                    },
+                    "task_replicas": {
+                      "type": "integer",
+                      "description": "Number of hybrid task replicas (dispatch, event processing, project syncs)",
+                      "minimum": 1
+                    },
+                    "task_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "web_replicas": {
+                      "type": "integer",
+                      "description": "Number of API web replicas",
+                      "minimum": 1
+                    },
+                    "web_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
+                    },
+                    "postgres_resource_requirements": {
+                      "$ref": "#/$defs/resourceRequirements"
                     }
                   },
                   "additionalProperties": false
@@ -1401,6 +1433,16 @@
               "default": 50,
               "description": "Maximum number of add-on operator jobs allowed to run concurrently"
             },
+            "schedulesEnabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Create the recurring AAP schedules; short-lived CI runs set false"
+            },
+            "jobCredential": {
+              "type": "string",
+              "default": "",
+              "description": "Pre-created AAP credential the container groups launch job pods with, in the release namespace"
+            },
             "manifest": {
               "type": "object",
               "description": "Manifest instance group config-as-code settings",
@@ -1439,15 +1481,66 @@
                   "properties": {
                     "DNS_CLASS": {
                       "type": "string",
-                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
+                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed with a TSIG key; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
                       "enum": [
                         "dns.noop.dns",
+                        "dns.rfc2136.dns",
                         "dns.route53.dns"
                       ]
                     },
                     "DNS_ZONE": {
                       "type": "string",
-                      "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN)"
+                      "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN). With dns.rfc2136.dns, the zone configured on the DNS server."
+                    },
+                    "DNS_SERVER": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "description": "IPv4 address, IPv6 address or host name of the DNS server that the readiness wait queries with an unsigned dig after records are created. When omitted, the wait uses the execution environment's resolver, or the zone's authoritative nameserver when EXTERNAL_ACCESS_DNS_WAIT_USE_AUTHORITATIVE is true.",
+                      "anyOf": [
+                        {"pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"},
+                        {"pattern": "^[0-9A-Fa-f:.]{2,45}$"},
+                        {"pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.?$"}
+                      ]
+                    },
+                    "DNS_RFC2136_SERVER": {
+                      "type": "string",
+                      "description": "dns.rfc2136.dns: IPv4 or IPv6 address of the primary DNS server that accepts dynamic updates. Host names are not supported. Required with dns.rfc2136.dns.",
+                      "anyOf": [
+                        {"pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$"},
+                        {"pattern": "^[0-9A-Fa-f:.]{2,45}$"}
+                      ]
+                    },
+                    "DNS_RFC2136_PORT": {
+                      "type": "string",
+                      "default": "53",
+                      "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+                      "description": "dns.rfc2136.dns: DNS server port, 1-65535 (default 53 when omitted)"
+                    },
+                    "DNS_RFC2136_PROTOCOL": {
+                      "type": "string",
+                      "default": "tcp",
+                      "description": "dns.rfc2136.dns: transport for updates (default tcp when omitted)",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    "DNS_RFC2136_KEY_NAME": {
+                      "type": "string",
+                      "maxLength": 253,
+                      "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\\.?$",
+                      "description": "dns.rfc2136.dns: name of the TSIG key that the server allows to update the zone, in DNS name form. Required with dns.rfc2136.dns."
+                    },
+                    "DNS_RFC2136_KEY_ALGORITHM": {
+                      "type": "string",
+                      "default": "hmac-sha256",
+                      "description": "dns.rfc2136.dns: TSIG key algorithm (default hmac-sha256 when omitted). Only SHA-2 algorithms are accepted.",
+                      "enum": [
+                        "hmac-sha224",
+                        "hmac-sha256",
+                        "hmac-sha384",
+                        "hmac-sha512"
+                      ]
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1480,6 +1573,10 @@
                     "EXTERNAL_ACCESS_API_INTERNAL_NETWORK": {
                       "type": "string",
                       "description": "Internal network CIDR for API access"
+                    },
+                    "CI_GUEST_INGRESS_IP_RANGE": {
+                      "type": "string",
+                      "description": "IPv4 range <first>-<last> reserved for CaaS guest ingress VIPs"
                     },
                     "HOSTED_CLUSTER_BASE_DOMAIN": {
                       "type": "string",
@@ -1522,6 +1619,11 @@
                       "type": "string",
                       "description": "AWS secret key for Route 53 DNS backend"
                     },
+                    "DNS_RFC2136_KEY_SECRET": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "dns.rfc2136.dns: base64-encoded TSIG key secret. Required with dns.rfc2136.dns."
+                    },
                     "SERVER_SSH_KEY": {
                       "type": "string",
                       "description": "SSH private key for server access"
@@ -1534,6 +1636,30 @@
                   "additionalProperties": false
                 }
               },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "config": {
+                        "properties": {"DNS_CLASS": {"const": "dns.rfc2136.dns"}},
+                        "required": ["DNS_CLASS"]
+                      }
+                    },
+                    "required": ["config"]
+                  },
+                  "then": {
+                    "properties": {
+                      "config": {
+                        "required": ["DNS_RFC2136_SERVER", "DNS_RFC2136_KEY_NAME"]
+                      },
+                      "secret": {
+                        "required": ["DNS_RFC2136_KEY_SECRET"]
+                      }
+                    },
+                    "required": ["secret"]
+                  }
+                }
+              ],
               "additionalProperties": false
             },
             "networkFulfillment": {
@@ -2165,6 +2291,11 @@
               "type": "string",
               "description": "AAP controller API URL used by the BMF operator for provisioning callbacks"
             },
+            "aapTemplatePrefix": {
+              "type": "string",
+              "description": "Prefix of the AAP job templates the BMF operator launches (default osac)",
+              "default": ""
+            },
             "aapInsecureSkipVerify": {
               "type": "string",
               "description": "Skip TLS certificate verification for AAP API calls (set to 'true' for self-signed certs)",
@@ -2242,6 +2373,11 @@
               "description": "OIDC issuer for the BMF Keycloak service client; must match service.auth.issuerUrl.",
               "default": "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac",
               "pattern": "^https://([^/\\s]+|[^/]*\\{\\{[^}]+\\}\\})"
+            },
+            "credentialsSecret": {
+              "type": "string",
+              "description": "Secret with the client-id and client-secret the BMF operator authenticates with",
+              "default": "fulfillment-controller-credentials"
             },
             "caBundle": {
               "type": "object",
@@ -2331,6 +2467,19 @@
             }
           },
           "additionalProperties": false
+        },
+        "remoteClusterKubeconfig": {
+          "type": "string",
+          "description": "Path of the mounted remote-cluster kubeconfig the BMF operator manages BareMetalHosts with"
+        },
+        "remoteClusterKubeconfigSecretName": {
+          "type": "string",
+          "description": "Secret holding the remote-cluster kubeconfig"
+        },
+        "remoteClusterKubeconfigSecretKey": {
+          "type": "string",
+          "description": "Key of the kubeconfig in that Secret",
+          "default": "kubeconfig"
         },
         "fullnameOverride": {
           "type": "string",
@@ -2536,6 +2685,29 @@
     }
   },
   "$defs": {
+    "resourceRequirements": {
+      "type": "object",
+      "description": "Kubernetes resource requirements: requests and limits map resource names (cpu, memory) to quantities (e.g. 500m, 2Gi).",
+      "properties": {
+        "requests": {
+          "type": "object",
+          "description": "Resource requests",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "limits": {
+          "type": "object",
+          "description": "Resource limits",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "positiveDuration": {
       "type": "string",
       "description": "Positive Go time.Duration (e.g. 500ms, 15m, 1h30m). Zero and negative timeouts are invalid.",

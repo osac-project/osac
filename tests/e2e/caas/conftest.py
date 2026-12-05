@@ -47,7 +47,12 @@ def cli(namespace: str, fulfillment_address: str, service_account: str, jwt_cli_
 @pytest.fixture(scope="session", autouse=True)
 def disabled_acm_auto_import(k8s_hub_client: K8sClient) -> None:
     """Check the administrator-owned policy before any CaaS scenario provisions."""
-    assert_auto_import_disabled(k8s=k8s_hub_client)
+    # The MCE AddOnDeploymentConfig and the hypershift-addon-agent deployment
+    # live on the outer cluster; a vcluster hub has no such CRD, so reading
+    # them through the hub fails every fresh CaaS session with "the server
+    # doesn't have a resource type addondeploymentconfigs". Route to the
+    # cluster that actually runs MCE, like the suites' other outer reads.
+    assert_auto_import_disabled(k8s=k8s_hub_client.target_client())
 
 
 @pytest.fixture(scope="session")

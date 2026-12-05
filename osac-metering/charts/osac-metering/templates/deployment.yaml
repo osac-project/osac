@@ -83,6 +83,7 @@ spec:
               value: {{ include "osac-metering.kafkaSaslUsername" . | quote }}
             - name: KAFKA_SASL_PASSWORD_FILE
               value: /etc/kafka-secrets/password
+            {{- include "osac-metering.topicPrefixEnv" . | nindent 12 }}
           volumeMounts:
             - name: kafka-secrets
               mountPath: /etc/kafka-secrets

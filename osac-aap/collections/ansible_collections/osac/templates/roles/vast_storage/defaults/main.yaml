@@ -18,6 +18,11 @@ vast_storage_config_namespace: >-
 # TLS certificate validation for VAST VMS API calls.
 vast_storage_validate_certs: "{{ lookup('env', 'VAST_VALIDATE_CERTS') | default('true', true) | bool }}"
 
+# Scope tenant StorageClass lookups to this run on a shared outer cluster.
+vast_storage_instance_selectors: >-
+  {{ ['osac.openshift.io/instance=' ~ osac_instance_id]
+     if osac_instance_id | default('') else [] }}
+
 # API timeout (seconds) passed to the vastdata.vms modules via the vms: connection dict.
 vast_storage_api_timeout: 30
 

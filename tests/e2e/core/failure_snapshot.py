@@ -507,6 +507,12 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
         def command(*args: str) -> str:
             return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
 
+        # The HyperShift and Assisted objects and their controllers live on the
+        # operator's target cluster; only the ClusterOrders and the install
+        # namespace are on the hub.
+        def target_command(*args: str) -> str:
+            return run(*k8s.target_client().base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
+
         orders = _collect_state(
             directory, "caas-clusterorders", command, "clusterorders.osac.openshift.io", "-n", namespace
         )
@@ -515,7 +521,7 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
             ("agents.agent-install.openshift.io", agent_namespace),
             ("infraenvs.agent-install.openshift.io", namespace),
         ):
-            _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
+            _collect_state(directory, f"caas-{target}-{resource}", target_command, resource, "-n", target)
         namespaces = {
             namespace,
             agent_namespace,
@@ -531,15 +537,21 @@ def caas_source(k8s: K8sClient, namespace: str) -> SourceFn:
                 ("nodepools.hypershift.openshift.io", hosted_namespace),
                 ("hostedcontrolplanes.hypershift.openshift.io", f"{hosted_namespace}-{name}"),
             ):
-                _collect_state(directory, f"caas-{target}-{resource}", command, resource, "-n", target)
+                _collect_state(directory, f"caas-{target}-{resource}", target_command, resource, "-n", target)
         namespaces.update(hosted_namespaces)
+
+        def namespace_command(target: str) -> Callable[..., str]:
+            return command if target == namespace else target_command
+
         pods_by_namespace = {}
         for target in sorted(namespaces, key=lambda target: (target not in hosted_namespaces, target)):
             prefix = f"caas-{target}"
-            pods_by_namespace[target] = _collect_state(directory, f"{prefix}-pods", command, "pods", "-n", target)
-            _collect_state(directory, f"{prefix}-events", command, "events", "-n", target)
+            pods_by_namespace[target] = _collect_state(
+                directory, f"{prefix}-pods", namespace_command(target), "pods", "-n", target
+            )
+            _collect_state(directory, f"{prefix}-events", namespace_command(target), "events", "-n", target)
         for target, pods in pods_by_namespace.items():
-            _pod_logs(directory, f"caas-{target}", target, pods, command, window)
+            _pod_logs(directory, f"caas-{target}", target, pods, namespace_command(target), window)
 
     return source
 
@@ -550,10 +562,14 @@ def caas_guest_source(k8s: K8sClient, namespace: str) -> SourceFn:
     def source(directory: Path, window: Window) -> None:
         __tracebackhide__ = True
 
-        def management(*args: str) -> str:
+        def hub(*args: str) -> str:
             return run(*k8s.base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
 
-        orders = json.loads(management("get", "clusterorders.osac.openshift.io", "-n", namespace, "-o", "json"))
+        # The HostedControlPlanes and their kubeconfig Secrets are on the target cluster.
+        def management(*args: str) -> str:
+            return run(*k8s.target_client().base_args(), *args, timeout=window.timeout(CAAS_COMMAND_TIMEOUT_S))
+
+        orders = json.loads(hub("get", "clusterorders.osac.openshift.io", "-n", namespace, "-o", "json"))
         references = _hosted_references(orders)
         if not references:
             record_error(directory, "caas-guest", "skipped: ClusterOrders have no hosted-cluster references")

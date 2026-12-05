@@ -10,7 +10,9 @@ compliance with the License. You may obtain a copy of the License at
 package kafka
 
 import (
+	"cmp"
 	"fmt"
+	"os"
 	"sort"
 
 	"github.com/IBM/sarama"
@@ -18,16 +20,20 @@ import (
 )
 
 // Each tenant owns a heartbeat topic and a dead-letter topic. The shared names come from
-// the schema module; they match the ones fulfillment's tenant onboarding creates.
-const (
+// the schema module; they match the ones fulfillment's tenant onboarding creates. A
+// deployment that shares its Kafka cluster with others names its own through the same
+// environment variables as the metering service.
+var (
 	// HeartbeatPrefix is prepended to the tenant name to form the topic that carries the
 	// tenant's metering heartbeats.
-	HeartbeatPrefix = schema.HeartbeatPrefix
+	HeartbeatPrefix = cmp.Or(os.Getenv("METERING_HEARTBEAT_TOPIC_PREFIX"), schema.HeartbeatPrefix)
 
 	// DeadLetterPrefix is prepended to the tenant name to form the topic that carries the
 	// tenant's heartbeats rejected by the billing provider.
-	DeadLetterPrefix = schema.DeadLetterPrefix
+	DeadLetterPrefix = cmp.Or(os.Getenv("METERING_DEADLETTER_TOPIC_PREFIX"), schema.DeadLetterPrefix)
+)
 
+const (
 	// TopicInference is the shared topic that carries MaaS inference usage. The design
 	// keeps MaaS metered separately from the per-tenant heartbeat pipeline, so this one
 	// topic is not owned by a tenant.

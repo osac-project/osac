@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -56,6 +57,19 @@ class K8sClient:
         if self.as_system_admin:
             args.extend(["--as", "system:admin"])
         return args
+
+    def _client_for(self, kubeconfig_env: str) -> K8sClient:
+        kubeconfig = os.environ.get(kubeconfig_env, "").strip()
+        if not kubeconfig:
+            return self
+        return K8sClient(namespace=self.namespace, kubeconfig=kubeconfig, as_system_admin=self.as_system_admin)
+
+    def target_client(self) -> K8sClient:
+        """The cluster the operator creates infrastructure on: VMs and the CaaS
+        Agents, InfraEnvs, HostedClusters, NodePools and HostedControlPlanes.
+        OSAC_VM_KUBECONFIG names it (the outer cluster in a vcluster run); unset,
+        it is this one."""
+        return self._client_for("OSAC_VM_KUBECONFIG")
 
     def base_args(self) -> list[str]:
         """The kubectl prefix (binary, kubeconfig, impersonation) for callers that run their own commands."""
@@ -633,15 +647,20 @@ class K8sClient:
         return output if rc == 0 else ""
 
     def get_cluster_order_infra_env_name(self, *, name: str, checked: bool = True) -> str:
-        output, rc = self._get(
+        output, rc = self.target_client()._get(
             "get", "infraenv.agent-install.openshift.io", "-n", self.namespace, "-o", "json", checked=checked
         )
         if rc != 0:
             return ""
         for item in json.loads(output).get("items", []):
-            owner_references = item.get("metadata", {}).get("ownerReferences", [])
-            if any(owner.get("kind") == "ClusterOrder" and owner.get("name") == name for owner in owner_references):
-                return item.get("metadata", {}).get("name", "")
+            metadata = item.get("metadata", {})
+            # On a remote target cluster no owner reference can point at the
+            # ClusterOrder: the operator labels the InfraEnv instead.
+            if metadata.get("labels", {}).get("osac.openshift.io/cluster-order") == name or any(
+                owner.get("kind") == "ClusterOrder" and owner.get("name") == name
+                for owner in metadata.get("ownerReferences", [])
+            ):
+                return metadata.get("name", "")
         return ""
 
     def get_cluster_order_phase(self, *, name: str, checked: bool = True) -> str | None:
@@ -878,8 +897,12 @@ class K8sClient:
 
     # BareMetalHost queries (explicit namespace — BMHs live in a different namespace)
 
+    def bmh_client(self) -> K8sClient:
+        """The cluster holding the BareMetalHosts: OSAC_BMH_KUBECONFIG's when set, otherwise this one."""
+        return self._client_for("OSAC_BMH_KUBECONFIG")
+
     def get_bmh_provisioning_state(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get",
             "baremetalhost",
             name,
@@ -892,32 +915,32 @@ class K8sClient:
         return output if rc == 0 else ""
 
     def get_bmh_image_url(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.image.url}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_consumer_ref(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.consumerRef.name}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_online(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.spec.online}", checked=False
         )
         return output if rc == 0 else ""
 
     def get_bmh_powered_on(self, *, name: str, bmh_namespace: str) -> str:
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get", "baremetalhost", name, "-n", bmh_namespace, "-o", "jsonpath={.status.poweredOn}", checked=False
         )
         return output if rc == 0 else ""
 
     def count_bmhs_by_provisioning_state(self, *, bmh_namespace: str, states: set[str]) -> int:
         """Return how many BareMetalHosts in ``bmh_namespace`` are in any of ``states``."""
-        raw: str = run(*self._base(), "get", "baremetalhost", "-n", bmh_namespace, "-o", "json")
+        raw: str = run(*self.bmh_client()._base(), "get", "baremetalhost", "-n", bmh_namespace, "-o", "json")
         items: list[dict[str, Any]] = json.loads(raw).get("items", [])
         count = 0
         for item in items:
@@ -928,12 +951,12 @@ class K8sClient:
 
     def is_bmh_present(self, *, name: str, bmh_namespace: str) -> bool:
         """Return whether a BareMetalHost exists in the management namespace."""
-        _output, rc = self._get("get", "baremetalhost", name, "-n", bmh_namespace, checked=False)
+        _output, rc = self.bmh_client()._get("get", "baremetalhost", name, "-n", bmh_namespace, checked=False)
         return rc == 0
 
     def get_bmh_hardware_nics(self, *, name: str, bmh_namespace: str) -> list[str]:
         """Return lowercased MAC addresses from BareMetalHost hardware inspection data."""
-        output, rc = self._get(
+        output, rc = self.bmh_client()._get(
             "get",
             "baremetalhost",
             name,

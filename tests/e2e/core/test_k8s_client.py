@@ -71,6 +71,21 @@ def test_list_json_can_use_the_credentials_from_the_kubeconfig(monkeypatch: pyte
     assert calls == [("kubectl", "--kubeconfig", "/tmp/workload-kubeconfig", "get", "nodes", "-o", "json")]
 
 
+def test_infra_env_of_a_cluster_order_is_found_by_label_on_the_target_cluster(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str, **_kwargs: object) -> str:
+        calls.append(args)
+        infra_env = {"metadata": {"name": "order-infraenv", "labels": {"osac.openshift.io/cluster-order": "order"}}}
+        return json.dumps({"items": [infra_env]})
+
+    monkeypatch.setattr(k8s_client, "run", fake_run)
+    monkeypatch.setenv("OSAC_VM_KUBECONFIG", "/tmp/outer-kubeconfig")
+
+    assert K8sClient(namespace="osac").get_cluster_order_infra_env_name(name="order") == "order-infraenv"
+    assert calls[0][:3] == ("kubectl", "--kubeconfig", "/tmp/outer-kubeconfig")
+
+
 def test_get_storage_class_for_tier_and_datavolume_support_tenant_and_vm_namespace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

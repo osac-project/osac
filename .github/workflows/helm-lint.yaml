@@ -249,6 +249,7 @@ jobs:
         base_profile() {
           case "$1" in
             bmaas-netbox-ci) echo bmaas-ci ;;
+            vcluster-ci) echo vmaas-ci ;;
             *) echo "" ;;
           esac
         }
@@ -275,6 +276,8 @@ jobs:
             # other runtime-injected values set below.
             case "${profile}" in
               bmaas-netbox-ci) instance_args+=(--set "bmf.netbox.tokenValue=ci-render-placeholder") ;;
+              # The shared AAP's URL comes from the run setup.
+              vcluster-ci) instance_args+=(--set "aap.controllerUrl=https://osac-aap.example.com") ;;
             esac
             # Metering is always deployed, and its billing identity is a
             # required value no profile defaults: supply a render-only one,

@@ -46,6 +46,8 @@ kafka:
   brokers: ""          # default: osac-kafka-kafka-bootstrap.osac-kafka.svc.cluster.local:9093
   clusterName: ""      # default: osac-kafka
   clusterNamespace: "" # default: osac-kafka
+  # false: an external Kafka (no Strimzi here); its users and topics are made outside this chart.
+  strimziResources: true
 
 # The per-tenant heartbeat and dead-letter topics. Metering creates them when
 # it first serves a tenant, on the broker's default replication factor; this

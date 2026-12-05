@@ -187,7 +187,7 @@ class Metal3Inventory:
 
     def snapshot_inventory(self) -> tuple[set[str], dict[str, Any]]:
         crs = self.k8s.list_json(resource="baremetalinstance", namespace=self.k8s.namespace).get("items", [])
-        hosts = self.k8s.list_json(resource="baremetalhost", namespace=self.bmh_namespace).get("items", [])
+        hosts = self.k8s.bmh_client().list_json(resource="baremetalhost", namespace=self.bmh_namespace).get("items", [])
         return (
             {cr["metadata"]["uid"] for cr in crs},
             {host["metadata"]["name"]: host.get("spec", {}).get("consumerRef") for host in hosts},

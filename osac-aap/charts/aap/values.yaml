@@ -1,9 +1,32 @@
+# Base URL of an external AAP, used when aap.instance.enabled is false.
+controllerUrl: ""
+
 aap:
   instance:
     enabled: true
     name: "osac-aap"
     controller:
       disabled: false
+      # Sizing for the shared control plane. The controller object is a
+      # passthrough to the AutomationController CR: one hybrid task pod
+      # dispatches every job, processes every job's output events and runs
+      # every project git sync, so parallel runs serialize on it. Scale it
+      # with the number of concurrent runs you expect (3 task replicas
+      # carried 9 parallel install/suite cycles in the shared-cluster CI).
+      task_replicas: 3
+      task_resource_requirements:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+      web_replicas: 4
+      web_resource_requirements:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+      postgres_resource_requirements:
+        requests:
+          cpu: "2"
+          memory: 4Gi
     eda:
       disabled: true
     hub:
@@ -24,6 +47,12 @@ bootstrap:
 configAsCode:
   manifestSecret: "config-as-code-manifest-ig"
   secret: "config-as-code-ig"
+  # Short-lived CI runs set false: no recurring project-sync, config-as-code or
+  # publish-templates schedules.
+  schedulesEnabled: true
+  # Pre-created AAP credential the container groups launch job pods with, in
+  # this release's namespace (a vcluster run's API). Empty: AAP's own cluster.
+  jobCredential: ""
   # Maximum number of add-on operator jobs allowed to run concurrently.
   addonOperatorMaxConcurrentJobs: 50
   eeImage: ""

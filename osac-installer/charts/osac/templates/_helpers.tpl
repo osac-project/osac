@@ -42,10 +42,10 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/*
 PostgreSQL identifier prefix. All database identifiers derive from this
-single template.
+single template; global.instanceId gives runs sharing one server their own.
 */}}
 {{- define "osac.pgPrefix" -}}
-osac
+{{- .Values.global.instanceId | default "osac" -}}
 {{- end }}
 
 {{- define "osac.dbNameService" -}}

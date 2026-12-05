@@ -69,9 +69,11 @@ func NewMetal3ManagementClient(ctx context.Context, cfg *Config) (Client, error)
 		return nil, fmt.Errorf("failed to add metal3 types to scheme: %w", err)
 	}
 
-	restConfig, err := ctrl.GetConfig()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
+	restConfig := cfg.RESTConfig
+	if restConfig == nil {
+		if restConfig, err = ctrl.GetConfig(); err != nil {
+			return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
+		}
 	}
 
 	k8sClient, err := client.New(restConfig, client.Options{Scheme: scheme})

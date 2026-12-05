@@ -43,12 +43,23 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.kafka.brokers | default "osac-kafka-kafka-bootstrap.osac-kafka.svc.cluster.local:9093" }}
 {{- end -}}
 
+{{/* Also the prefix of the adapters' user names; global.instanceId keeps runs on one Kafka apart. */}}
 {{- define "osac-metering.kafkaSaslUsername" -}}
-osac-metering
+{{- with .Values.global.instanceId }}{{ . }}-{{ end }}osac-metering
 {{- end -}}
 
 {{- define "osac-metering.kafkaSaslSecretName" -}}
-osac-metering
+{{- include "osac-metering.kafkaSaslUsername" . -}}
+{{- end -}}
+
+{{/* The run's own heartbeat and dead-letter topics on a shared Kafka (global.instanceId). */}}
+{{- define "osac-metering.topicPrefixEnv" -}}
+{{- with .Values.global.instanceId -}}
+- name: METERING_HEARTBEAT_TOPIC_PREFIX
+  value: {{ . }}.metering.heartbeat.
+- name: METERING_DEADLETTER_TOPIC_PREFIX
+  value: {{ . }}.metering.dlq.
+{{- end -}}
 {{- end -}}
 
 {{/*

@@ -82,7 +82,9 @@ spec:
         image: {{ .Values.bootstrap.image }}
         args:
         - ansible-playbook
+        {{- if .Values.aap.instance.enabled }}
         - osac.config_as_code.subscription
+        {{- end }}
         - osac.config_as_code.configure
         envFrom:
         - secretRef:
@@ -97,6 +99,13 @@ spec:
               name: aap-fulfillment-secret-reader
               key: client-secret
               optional: true
+        {{- if not .Values.aap.instance.enabled }}
+        # Python urllib and requests verify the external AAP against the CA bundle.
+        - name: SSL_CERT_FILE
+          value: /etc/ca-bundle/bundle.pem
+        - name: REQUESTS_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
+        {{- end }}
         - name: AAP_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -110,10 +119,17 @@ spec:
         - name: config-as-code-manifest-volume
           mountPath: /var/secrets/config-as-code-manifest
           readOnly: true
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
       volumes:
       - name: config-as-code-manifest-volume
         secret:
           secretName: {{ .Values.configAsCode.manifestSecret }}
+      - name: ca-bundle
+        configMap:
+          name: ca-bundle
+          optional: true
       - name: tmp
         emptyDir: {}
       restartPolicy: Never

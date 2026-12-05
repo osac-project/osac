@@ -126,8 +126,8 @@ Release Secrets are read by name, newest first, instead of listing the namespace
 {{- $_ := set $features "metering" true -}}
 {{/*
 Secrets the release creates itself (directly or through its Certificates). The
-database ones are named off osac.pgPrefix, a fixed literal, and not off
-osac.fullname, which changes with the release and chart names; the db-init
+database ones are named off osac.pgPrefix ("osac", or global.instanceId), not
+off osac.fullname, which changes with the release and chart names; the db-init
 certificate follows the fullname.
 */}}
 {{- $pg := include "osac.pgPrefix" $root -}}

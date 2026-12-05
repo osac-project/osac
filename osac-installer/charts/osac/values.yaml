@@ -22,6 +22,10 @@ global:
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
   eventTopicPrefix: "osac.events."
+  # Run id for deployments sharing one outer cluster (1-12 of [a-z0-9]): it keeps
+  # their databases, Kafka consumer groups, metering users and topics, AAP
+  # organization and tenant StorageClasses apart.
+  instanceId: ""
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically
@@ -360,6 +364,8 @@ aap:
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
         EXTERNAL_ACCESS_API_INTERNAL_NETWORK: ""
+        # IPv4 range <first>-<last> reserved for CaaS guest ingress VIPs.
+        CI_GUEST_INGRESS_IP_RANGE: ""
         HOSTED_CLUSTER_BASE_DOMAIN: ""
         HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: ""
         HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY: ""
@@ -487,6 +493,8 @@ bmf:
         managementConfig: "osac-management-config-metal3-test"
   env:
     aapInsecureSkipVerify: "true"
+    # Prefix of the AAP job templates the BMF operator launches; empty keeps "osac".
+    aapTemplatePrefix: ""
   bcm:
     enabled: false
     url: ""
@@ -500,6 +508,8 @@ bmf:
     url: "https://fulfillment-internal-api:8001"
     # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.
     issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+    # Keep aligned with operator.fulfillment.credentials.secretName.
+    credentialsSecret: "fulfillment-controller-credentials"
     caBundle:
       configMap: "ca-bundle"
       key: "bundle.pem"
@@ -520,6 +530,10 @@ bmf:
     # Namespace where Metal3 inventory reads BareMetalHost resources.
     namespace: ""
     hostClass: "metal3"
+  # Set together to manage BareMetalHosts on a remote cluster (see operator.remoteClusterKubeconfig).
+  remoteClusterKubeconfig: ""
+  remoteClusterKubeconfigSecretName: ""
+  remoteClusterKubeconfigSecretKey: kubeconfig
 
 # --- Install preflight ---
 # Checks run while Helm renders the chart (helm install, helm upgrade and

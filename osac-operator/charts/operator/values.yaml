@@ -1,4 +1,6 @@
 global:
+  # Run id on a cluster shared with other deployments (the umbrella's global.instanceId).
+  instanceId: ""
   networking:
     # Set at installation; when false the operator runs no networking job.
     provisioningEnabled: true

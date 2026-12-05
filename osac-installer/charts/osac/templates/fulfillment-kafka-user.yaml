@@ -33,7 +33,7 @@ spec:
         host: "*"
       - resource:
           type: group
-          name: osac.system.
+          name: {{ with .Values.global.instanceId }}{{ . }}{{ else }}osac{{ end }}.system.
           patternType: prefix
         operations:
           - Read

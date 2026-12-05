@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    ansible_job: ''
+  namespace: {{ current_namespace }}
+spec:
+  serviceAccountName: {{ osac_sa_name }}
+  containers:
+    - image: >-
+        {{ aap_ee_image }}
+      name: worker
+      args:
+        - ansible-runner
+        - worker
+        - '--private-data-dir=/runner'

@@ -47,6 +47,7 @@ make image-push   # Push container image
 | `--fulfillment-ca-file` | (empty) | PEM CA bundle for verified fulfillment-service and OAuth TLS connections |
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
 | `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs |
+| `--cluster-id` | (empty) | Fulfillment Cluster id recorded as the owner of every volume this driver creates; empty creates volumes with no owner |
 
 The node DaemonSet supplies `NODE_NAME` from the Kubernetes downward API. The
 LVMS socket is routed through the existing vendor socket map and defaults to

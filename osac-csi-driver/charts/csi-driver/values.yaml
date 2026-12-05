@@ -39,6 +39,9 @@ image:
 
 controller:
   replicas: 1
+  # Fulfillment Cluster id this driver serves (the ClusterOrder's
+  # osac.openshift.io/clusterorder-uuid label). Volumes it creates record that
+  # cluster as their owner. Empty creates volumes with no owner.
   clusterID: ""
   vendorSockets: ""
   # Comma-separated backend=endpoint pairs for vendor CSI controllers, used to

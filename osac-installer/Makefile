@@ -1373,6 +1373,7 @@ install-outer: install-infra ## Prepare the long-lived outer cluster for vcluste
 		-n $(NS) --overwrite
 	helm upgrade --install osac-aap $(OUTER_AAP_CHART) \
 		--namespace $(NS) --create-namespace \
+		--set aap.instance.routeCiCert.enabled=true \
 		$(INSTALL_HELM_TARGET) --wait --wait-for-jobs --timeout 60m
 
 # Per-run vcluster lifecycle on the shared outer OpenShift cluster. The goals

@@ -36,6 +36,13 @@ aap:
     redisMode: standalone
     routeTlsTerminationMechanism: Edge
     imagePullPolicy: IfNotPresent
+    # Re-terminate the AAP operator's controller Route with a certificate
+    # the default-ca ClusterIssuer issues, so clients verifying through the
+    # CI CA bundle (vcluster runs' config-as-code, the operator) can trust
+    # it. The operator's Route is edge-terminated with the router's ingress
+    # certificate by default. Enable on the shared outer install.
+    routeCiCert:
+      enabled: false
 
 bootstrap:
   enabled: true

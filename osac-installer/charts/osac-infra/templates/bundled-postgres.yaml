@@ -270,6 +270,9 @@ spec:
           value: ""
         - name: POSTGRESQL_DATABASE
           value: "default"
+        # The image default of 100 connections is too few for concurrent CI runs.
+        - name: POSTGRESQL_MAX_CONNECTIONS
+          value: "300"
         volumeMounts:
         - name: data
           # Mounted at the whole home dir, not just .../data -- the sclorg

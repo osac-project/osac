@@ -5,63 +5,6 @@
 {{- if not (regexMatch "^[a-zA-Z_][a-zA-Z0-9_]*$" .Values.bundledPostgres.database.name) }}
 {{- fail "bundledPostgres.database.name must be a valid PostgreSQL identifier" }}
 {{- end }}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fulfillment-db
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-infra.labels" . | nindent 4 }}
-type: Opaque
-stringData:
-  url: "postgres://{{ .Values.bundledPostgres.database.user }}@postgres:5432/{{ .Values.bundledPostgres.database.name }}?sslmode=verify-full&sslrootcert=/etc/fulfillment-grpc-server/db/sslrootcert&sslcert=/etc/fulfillment-grpc-server/db/sslcert&sslkey=/etc/fulfillment-grpc-server/db/sslkey"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: metering-db
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-infra.labels" . | nindent 4 }}
-type: Opaque
-stringData:
-  url: "postgres://metering@postgres:5432/metering?sslmode=verify-full&sslrootcert=/etc/metering/db/sslrootcert&sslcert=/etc/metering/db/sslcert&sslkey=/etc/metering/db/sslkey"
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: postgres-client-service
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-infra.labels" . | nindent 4 }}
-spec:
-  issuerRef:
-    kind: {{ .Values.certs.issuerRef.kind }}
-    name: {{ .Values.certs.issuerRef.name }}
-  commonName: {{ .Values.bundledPostgres.database.user | quote }}
-  usages:
-  - client auth
-  secretName: postgres-client-cert-service
-  privateKey:
-    rotationPolicy: Always
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: postgres-client-metering
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "osac-infra.labels" . | nindent 4 }}
-spec:
-  issuerRef:
-    kind: {{ .Values.certs.issuerRef.kind }}
-    name: {{ .Values.certs.issuerRef.name }}
-  commonName: "metering"
-  usages:
-  - client auth
-  secretName: postgres-client-cert-metering
-  privateKey:
-    rotationPolicy: Always
 {{- if .Values.netbox.enabled }}
 ---
 # NetBox connects to the shared PostgreSQL with the same certificate-only
@@ -139,16 +82,12 @@ metadata:
 stringData:
   init.sh: |
     #!/bin/bash
-    psql <<'.'
-    create user {{ .Values.bundledPostgres.database.user }};
-    create database {{ .Values.bundledPostgres.database.name }} owner {{ .Values.bundledPostgres.database.user }};
-    create user metering;
-    create database metering owner metering;
     {{- if .Values.netbox.enabled }}
+    psql <<'.'
     create user netbox;
     create database netbox owner netbox;
-    {{- end }}
     .
+    {{- end }}
 ---
 apiVersion: v1
 kind: Service

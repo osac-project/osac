@@ -185,13 +185,25 @@ delete_namespace() {
         log "OpenBao namespace ${RUN} does not exist; nothing to delete."
         return 0
     fi
+    # The fulfillment service creates per-tenant child namespaces under
+    # the run's namespace; OpenBao refuses to delete a parent that still
+    # has children (live-verified). Delete the children first. The pod has
+    # no python3 or jq, and the list prints a plain JSON array of names
+    # with trailing slashes: plain shell extracts them.
     { printf '%s\n' "${BAO_PROLOGUE}"; cat <<'BAOEOF'
 shift
 RUN="$1"
+children="$(bao namespace list -namespace="${RUN}" -format=json \
+    | sed -n 's/.*"\([^"]*\)\/".*/\1/p')"
+for child in ${children}; do
+    [ -n "$child" ] || continue
+    echo "Deleting child namespace ${RUN}/${child}"
+    bao namespace delete -namespace="${RUN}" "$child"
+done
 bao namespace delete "${RUN}"
 BAOEOF
     } | openbao_exec "${OPENBAO_BOOTSTRAP_FILE}" "${RUN}" >&2 \
-        || die "Deleting OpenBao namespace ${RUN} failed inside pod ${OPENBAO_POD}; see the error above."
+        || die "Deleting OpenBao namespace ${RUN} (and its children) failed inside pod ${OPENBAO_POD}; see the error above."
     # OpenBao deletes in the background and keeps listing the namespace
     # until the deletion ends: wait for it. Env-tunable (like vcluster-
     # runtime's UID poll) so the self-test can exercise the timeout.

@@ -1365,6 +1365,7 @@ vcluster-up: ## Create a run's vcluster and its outer-cluster share (RUN= SUITE=
 	RUN="$(RUN)" SUITE="$(SUITE)" \
 	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
 	AAP_CONTROLLER_URL="$${AAP_CONTROLLER_URL:-}" VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
+	VCLUSTER_EXTRA_VALUES="$${VCLUSTER_EXTRA_VALUES:-}" AAP_INSTANCE="$${AAP_INSTANCE:-osac-aap}" \
 	bash $(VCLUSTER_RUN_SCRIPT) up "$(RUN)"
 
 .PHONY: vcluster-down

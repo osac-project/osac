@@ -107,6 +107,8 @@ spec:
         - name: kafka
           mountPath: /etc/fulfillment-audit-consumer/kafka
           readOnly: true
+        resources:
+          {{- toYaml .Values.audit.consumer.resources | nindent 10 }}
         command:
         - /usr/local/bin/fulfillment-service
         - start

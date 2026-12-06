@@ -982,6 +982,32 @@
                     "connection": {"type": "array"}
                   },
                   "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "required": ["enabled", "database", "kafka"],

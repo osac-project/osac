@@ -367,6 +367,25 @@ case "$cmd" in
         *) echo "kubectl stub: unexpected postgres exec: $*" >&2; exit 1 ;;
       esac
     fi
+    # exec <kafka-pod> bin/kafka-topics.sh ... (the kafka-topics.sh
+    # teardown shapes): list serves a state file seeded from
+    # MOCK_KAFKA_TOPICS (empty by default); delete removes the topic
+    # from it, so the teardown's verification observes its own deletions.
+    if [[ "${rest[0]:-}" == bin/kafka-topics.sh ]]; then
+      state="${MOCK_LOG}.kafka-topics"
+      case "$*" in
+        *"--list"*)
+          [[ -f "$state" ]] || printf '%s\n' "${MOCK_KAFKA_TOPICS:-}" > "$state"
+          cat "$state"; exit 0 ;;
+        *"--delete --topic"*)
+          topic="$*"; topic="${topic##*--topic }"
+          [[ -f "$state" ]] || printf '%s\n' "${MOCK_KAFKA_TOPICS:-}" > "$state"
+          grep -v "^${topic}$" "$state" > "${state}.new" || true
+          mv "${state}.new" "$state"
+          echo "$*"; exit 0 ;;
+        *) echo "kubectl stub: unexpected kafka-topics exec: $*" >&2; exit 1 ;;
+      esac
+    fi
     # exec -i POD --container server -- sh -s ARG...
     if [[ "${rest[0]:-}" != sh || "${rest[1]:-}" != -s ]]; then
       echo "kubectl stub: unexpected exec shape: $*" >&2
@@ -497,6 +516,23 @@ fi
 keycloak_base="${MOCK_KEYCLOAK_BASE:?MOCK_KEYCLOAK_BASE}"
 if [[ "$url" == "$keycloak_base"* ]]; then
   path="${url#"$keycloak_base"}"
+elif [[ "$url" == *"/api/controller/v2/"* || "$url" == *"/api/gateway/v1/"* ]]; then
+  # The AAP API: every listing answers empty (no run-prefixed objects),
+  # every delete succeeds. The aap-organization.sh teardown treats any
+  # survivor as a failure, so empty listings drive the happy path; the
+  # deletion tests inject objects through MOCK_AAP_LIST.
+  case "$method" in
+    DELETE) exit 0 ;;
+    GET)
+      if [[ -n "${MOCK_AAP_LIST:-}" ]]; then
+        printf '%s\n' "$MOCK_AAP_LIST"
+      else
+        echo '{"count":0,"results":[]}'
+      fi
+      exit 0 ;;
+  esac
+  echo "curl stub: unhandled AAP method ${method} ${url}" >&2
+  exit 1
 elif [[ "$url" == */realms/* ]]; then
   # The discovery endpoint the verification scan probes; the status code
   # decides whether the realm is a leftover.
@@ -2422,16 +2458,52 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assert_success(result)
         self.assertIn(
             f"found nothing named after run {self.run}", result.stderr)
-        # The clean message is qualified by the honest survivors report:
-        # the run's AAP organization and templates survive by design.
-        self.assertIn("OSAC-8710", result.stderr)
-        self.assertIn(f"AAP organization {self.run}", result.stderr)
-        self.assertIn("job templates", result.stderr)
-        self.assertIn("Kafka topics", result.stderr)
+        # The clean message is qualified by the phase report: the AAP,
+        # Kafka-topic and PostgreSQL footprints were removed by their
+        # phases, and the scan covers the rest. Nothing survives: the
+        # lab validates fresh installations.
+        self.assertIn("The AAP, Kafka-topic and PostgreSQL footprints were removed", result.stderr)
         # The PostgreSQL databases are NOT survivors: db-init's
         # idempotent create turned survivors into silent stale-state
         # inheritance, so the postgres-databases phase now drops them.
         self.assertNotIn("PostgreSQL databases", result.stderr)
+
+    def test_down_deletes_the_runs_kafka_topics(self):
+        # The broker auto-creates <run>.events.* topics on first produce
+        # and nothing removed them, so a same-named rerun started on its
+        # predecessor's message streams. Down must delete every
+        # run-prefixed topic and verify the sweep.
+        topics = "\n".join(f"{self.run}.events.{r}" for r in ("baremetalinstance", "computeinstance"))
+        result = self.run_script(
+            self.scripts / "kafka-topics.sh", "delete", self.run,
+            env={"MOCK_KAFKA_TOPICS": topics})
+        self.assert_success(result)
+        out = result.stdout + result.stderr
+        self.assertIn(f"Deleting Kafka topic '{self.run}.events.baremetalinstance'", out)
+        self.assertIn(f"Deleting Kafka topic '{self.run}.events.computeinstance'", out)
+        self.assertIn(f"Topics of run {self.run} are gone from the shared Kafka.", out)
+
+    def test_down_deletes_the_runs_aap_footprint(self):
+        # The AAP organization delete does not cascade (live-verified:
+        # orphaned job templates kept their schedules firing), so the
+        # sweep deletes every <run>-prefixed object across the types
+        # config-as-code creates, then both organizations, and fails
+        # loudly when anything survives.
+        result = self.run_script(self.scripts / "aap-organization.sh", "delete", self.run)
+        self.assert_success(result)
+        out = result.stdout + result.stderr
+        self.assertIn(f"Deleted 0 {self.run}-prefixed AAP objects.", out)
+        self.assertIn(f"The AAP holds nothing of run {self.run}.", out)
+
+    def test_down_fails_loudly_when_an_aap_object_survives_the_sweep(self):
+        # The verification must not be decorative: a surviving object
+        # (here: a listing that keeps answering one) fails the phase.
+        result = self.run_script(
+            self.scripts / "aap-organization.sh", "delete", self.run,
+            env={"MOCK_AAP_LIST": '{"count":1,"results":[{"id":42}]}'})
+        self.assertNotEqual(result.returncode, 0)
+        out = result.stdout + result.stderr
+        self.assertIn(f"AAP objects of run {self.run} still present", out)
 
     def test_down_warns_at_the_bmh_boundary_without_touching_the_namespace(self):
         self.out_dir.mkdir(exist_ok=True)

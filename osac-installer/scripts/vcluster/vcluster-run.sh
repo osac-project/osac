@@ -251,15 +251,14 @@ for release in json.load(sys.stdin):
     fi
 
     # The scan above is blind to the run's AAP footprint, so "found
-    # nothing" would overstate the teardown: the chart's config-as-code
-    # creates the AAP organization <run> and its job templates per run,
-    # and this teardown deliberately does not delete the organization;
-    # the run's Kafka topics likewise survive it. The run's PostgreSQL
-    # databases no longer do (the postgres-databases phase drops them:
-    # db-init's idempotent create made survivors a silent stale-state
-    # inheritance). An honest report, not an error; the organization and
-    # topics are tracked in OSAC-8710.
-    warn "Known survivors of run ${RUN} (by design, tracked in OSAC-8710): the AAP organization ${RUN} and its job templates, and the run's Kafka topics."
+    # nothing" would overstate the teardown -- but only until the
+    # aap-organization phase runs: it sweeps every <run>-prefixed object
+    # and both organizations, and fails loudly when anything survives.
+    # The same holds for the run's Kafka topics (kafka-topics phase) and
+    # its PostgreSQL databases (postgres-databases phase). The lab
+    # validates fresh installations: nothing of the run survives the
+    # teardown on the outer cluster.
+    warn "The AAP, Kafka-topic and PostgreSQL footprints were removed by their phases; the scan below covers the rest."
 
     if (( ${#LEFTOVERS[@]} > 0 )); then
         err "Run ${RUN} left objects behind on the outer cluster:"
@@ -278,9 +277,11 @@ cmd_down() {
     log "Tearing run ${RUN} down."
 
     run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" delete "${RUN}"
+    run_phase "kafka-topics" "${SCRIPT_DIR}/kafka-topics.sh" delete "${RUN}"
     run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" delete "${RUN}"
     run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" delete "${RUN}"
     run_phase "postgres-databases" "${SCRIPT_DIR}/postgres-databases.sh" delete "${RUN}"
+    run_phase "aap-organization" "${SCRIPT_DIR}/aap-organization.sh" delete "${RUN}"
     run_phase "bootstrap" "${SCRIPT_DIR}/bootstrap-vcluster.sh" delete "${RUN}"
     run_phase "delete-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" delete-cluster "${RUN}"
     run_phase "output-dir" remove_out_dir

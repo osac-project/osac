@@ -33,18 +33,19 @@ source "${SCRIPT_DIR}/../lib.sh"
 source "${SCRIPT_DIR}/common.sh"
 
 # The object types config-as-code creates per run, in a deletion order
-# that removes children before their parents (schedules before job
-# templates, credentials and projects before the organization).
+# that removes children and referencing objects before what they
+# reference (schedules before job templates; instance groups before the
+# credentials they reference; credentials before their types).
 CONTROLLER_SWEEP_TYPES=(
     schedules
     job_templates
     workflow_job_templates
-    projects
     inventories
+    instance_groups
+    execution_environments
+    projects
     credentials
     credential_types
-    execution_environments
-    instance_groups
 )
 
 ACTION=""
@@ -73,20 +74,29 @@ aap_curl() {
         -u "admin:${AAP_PASSWORD}" "$@"
 }
 
-# One page of a controller API listing, as raw JSON.
-aap_list() {
-    aap_curl -f "${AAP_GATEWAY_URL}/api/controller/v2/$1/?name__startswith=${RUN}-&page_size=200"
-}
-
-# Delete every object of one type named <run>-*, by id. Returns the
-# number deleted.
-aap_sweep_type() {
-    local type="$1" ids count=0 id
-    ids="$(aap_list "${type}" | python3 -c '
+# The ids of one object type belonging to this run: everything named
+# <run>- (the config-as-code prefix) plus everything named exactly <run>
+# (the project and the organization carry the bare run id). Run ids are
+# validated (^[a-z0-9]{1,12}$); the dash-terminated prefix cannot match
+# another run's objects, and the exact match names only this run's.
+aap_list_ids() {
+    local type="$1"
+    for query in "name=${RUN}" "name__startswith=${RUN}-"; do
+        aap_curl -f "${AAP_GATEWAY_URL}/api/controller/v2/${type}/?${query}&page_size=200" \
+            | python3 -c '
 import json, sys
 for r in json.load(sys.stdin).get("results", []):
     print(r["id"])
-' || die "Cannot list ${type} from the AAP.")"
+'
+    done | sort -u
+}
+
+# Delete every object of one type belonging to this run, by id. Returns
+# the number deleted.
+aap_sweep_type() {
+    local type="$1" ids count=0 id
+    ids="$(aap_list_ids "${type}")" \
+        || die "Cannot list ${type} from the AAP."
     while IFS= read -r id; do
         [[ -n "${id}" ]] || continue
         aap_curl -f -X DELETE "${AAP_GATEWAY_URL}/api/controller/v2/${type}/${id}/" >/dev/null \
@@ -122,11 +132,9 @@ delete_controller_organization() {
 
 # Fail loudly when anything of the run survives the sweep.
 verify_run_footprint_gone() {
-    local type survivors=""
+    local type count survivors=""
     for type in "${CONTROLLER_SWEEP_TYPES[@]}"; do
-        local count
-        count="$(aap_list "${type}" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("count", 0))' \
-            || die "Cannot verify the ${type} sweep for run ${RUN}.")"
+        count="$(aap_list_ids "${type}" | grep -c . || true)"
         [[ "${count}" -eq 0 ]] || survivors="${survivors} ${type}(${count})"
     done
     local org_count

@@ -837,9 +837,7 @@ export type MockTransportOverrides = {
   onExternalIpAttachmentDelete?: (
     req: ExternalIPAttachmentsDeleteRequest,
   ) => ExternalIPAttachmentsDeleteResponse | Promise<ExternalIPAttachmentsDeleteResponse>;
-  onVolumeList?: (
-    req: VolumesListRequest,
-  ) => VolumesListResponse | Promise<VolumesListResponse>;
+  onVolumeList?: (req: VolumesListRequest) => VolumesListResponse | Promise<VolumesListResponse>;
   onVolumeGet?: (req: VolumesGetRequest) => VolumesGetResponse | Promise<VolumesGetResponse>;
   onVolumeCreate?: (
     req: VolumesCreateRequest,

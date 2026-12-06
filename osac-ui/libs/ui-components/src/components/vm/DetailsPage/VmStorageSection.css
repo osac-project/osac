@@ -1,8 +1,4 @@
-.osac-vm-storage-table > tbody > tr:last-child {
-  border-block-end: 0;
-}
-
-.osac-vm-storage-volume-id {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+.osac-vm-storage-volume-name--suggested {
+  font-style: italic;
+  color: var(--pf-t--global--text--color--300);
 }

@@ -1,5 +1,9 @@
 # Base URL of an external AAP, used when aap.instance.enabled is false.
 controllerUrl: ""
+# Base URL of the external AAP's platform gateway (AAP 2.6 splits it from
+# the controller API). Empty: the controller host serves both (the
+# bootstrap's gateway ping and token exchange then use controllerUrl).
+gatewayUrl: ""
 
 aap:
   instance:

@@ -254,3 +254,21 @@ render_osac_suite() {
             "$@"
     ) || die "Rendering the osac chart for run ${RUN} failed; helm's diagnostics are above."
 }
+
+# The shared AAP's platform-gateway URL from its OpenShift route. AAP 2.6
+# splits the gateway (/api/gateway/v1) from the controller API
+# (/api/controller/v2) onto separate routes; the bootstrap job pings both.
+# Idempotent.
+resolve_aap_gateway_url() {
+    if [[ -n "${AAP_GATEWAY_URL:-}" ]]; then
+        return 0
+    fi
+    local aap_instance="${AAP_INSTANCE:-osac-aap}"
+    local route_host
+    route_host="$(outer_kubectl -n "${AAP_NAMESPACE:-osac}" \
+        get route "${aap_instance}" -o jsonpath='{.spec.host}')" \
+        || die "Cannot read route ${aap_instance} in namespace ${AAP_NAMESPACE:-osac} of the outer cluster. Set AAP_GATEWAY_URL."
+    [[ -n "${route_host}" ]] \
+        || die "Route ${aap_instance} in namespace ${AAP_NAMESPACE:-osac} has no host. Set AAP_GATEWAY_URL."
+    AAP_GATEWAY_URL="https://${route_host}"
+}

@@ -1703,7 +1703,7 @@ class OpenbaoNamespaceTests(VclusterScriptsTest):
                       commands)
         self.assertIn(
             f"bao policy write -namespace={self.run} lifecycle"
-            " /tmp/lifecycle-policy.hcl", commands)
+            f" /tmp/lifecycle-policy-{self.run}.hcl", commands)
         self.assertTrue([c for c in commands
                          if c.startswith(f"bao write -namespace={self.run}"
                                          " auth/jwt/config")

@@ -143,6 +143,11 @@ case "$cmd" in
           if [[ "${MOCK_HOSTS_NS:-0}" == 1 ]]; then echo "$name"; exit 0; fi
           not_found "namespaces \"${name}\""
         fi
+        if [[ "$name" == default ]]; then
+          # Every cluster has namespace default; the API-stability probe
+          # reads it.
+          echo "namespace/default"; exit 0
+        fi
         if [[ "$out" == name ]]; then
           if [[ "$name" == vc-* && "${MOCK_NS_EXISTS:-0}" == 1 ]]; then
             echo "namespace/$name"; exit 0
@@ -1758,6 +1763,7 @@ class BootstrapVclusterTests(VclusterScriptsTest):
         remote = str(self.remote)
         vc = str(self.vc_kubeconfig)
         self.assert_in_order(
+            f"kubectl --kubeconfig {vc} get namespace default -o name",
             f"kubectl --kubeconfig {vc} get namespace osac -o name",
             f"kubectl --kubeconfig {vc} create namespace osac",
             f"kubectl --kubeconfig {vc} delete clusterrolebinding"

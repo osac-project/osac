@@ -122,12 +122,22 @@ def _document(run_id: str, records: list[ObjectRecord]) -> dict[str, object]:
 
 
 def _write(path: Path, document: Mapping[str, object]) -> None:
+    temporary = path.with_name(f"{path.name}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f"{path.name}.tmp")
-        temporary.write_text(yaml.safe_dump(dict(document), sort_keys=False), encoding="utf-8")
+        with temporary.open("w", encoding="utf-8") as stream:
+            stream.write(yaml.safe_dump(dict(document), sort_keys=False))
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except OSError as exc:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
         raise ConfigError([f"{path.name} cannot be written: {exc}"]) from None
 
 
@@ -139,9 +149,16 @@ def _lock_path(path: Path) -> Path:
 @contextlib.contextmanager
 def _locked(path: Path) -> Iterator[None]:
     lock = _lock_path(path)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("a") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        handle = lock.open("a")
+    except OSError as exc:
+        raise ConfigError([f"{lock.name} cannot be opened: {exc}"]) from None
+    with handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            raise ConfigError([f"{lock.name} cannot be locked: {exc}"]) from None
         try:
             yield
         finally:

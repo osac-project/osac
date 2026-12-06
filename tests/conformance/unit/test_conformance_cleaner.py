@@ -110,6 +110,44 @@ def test_journal_preserves_creation_order_and_multi_writer_entries(tmp_path: Pat
     assert [record.record_id for record in first.records()] == [first_id, second_id]
 
 
+def test_fsync_failure_is_a_write_failure_and_removes_the_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cleaner = Cleaner(tmp_path, _RUN_ID)
+
+    def fail(_fd: int) -> None:
+        raise OSError("fsync failed")
+
+    monkeypatch.setattr("tests.conformance.cleaner.os.fsync", fail)
+    with pytest.raises(ConfigError):
+        cleaner.record(creation_path=CreationPath.API, object="Tenant", name=_NAME)
+
+    assert cleaner.records() == ()
+    assert not (tmp_path / "object-journal.yaml.tmp").exists()
+
+
+def test_lock_acquisition_error_is_a_config_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cleaner = Cleaner(tmp_path, _RUN_ID)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("lock failed")
+
+    monkeypatch.setattr("tests.conformance.cleaner.fcntl.flock", fail)
+    with pytest.raises(ConfigError):
+        cleaner.record(creation_path=CreationPath.API, object="Tenant", name=_NAME)
+
+
+def test_lock_does_not_change_body_exception_type(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cleaner = Cleaner(tmp_path, _RUN_ID)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("body failed")
+
+    monkeypatch.setattr("tests.conformance.cleaner._write", fail)
+    with pytest.raises(RuntimeError):
+        cleaner.record(creation_path=CreationPath.API, object="Tenant", name=_NAME)
+
+
 def test_concurrent_cleaners_merge_all_records(tmp_path: Path) -> None:
     def write(index: int) -> None:
         cleaner = Cleaner(tmp_path, _RUN_ID)

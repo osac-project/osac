@@ -24,11 +24,12 @@ import (
 // recordObservedClusterVersions stores live versions on ClusterOrder status.
 // Missing or ambiguous observations leave the last known values unchanged.
 func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
-	hc *hypershiftv1beta1.HostedCluster, pools []hypershiftv1beta1.NodePool) {
+	hc *hypershiftv1beta1.HostedCluster, hcp *hypershiftv1beta1.HostedControlPlane,
+	pools []hypershiftv1beta1.NodePool) {
 	if hc == nil || hc.Labels[osacClusterOrderNameLabel] != order.Name {
 		return
 	}
-	if version, current := hostedClusterVersionBaseline(hc); current {
+	if version, current := hostedClusterVersionBaseline(hc, hcp); current {
 		order.Status.ObservedVersion = version
 	}
 
@@ -72,10 +73,13 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 }
 
 // hostedClusterVersionBaseline reports the semver only when both newest version
-// histories are completed, agree, and were observed for the current generation.
-func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster) (string, bool) {
-	if hc == nil || hc.Status.Version == nil ||
-		hc.Status.ControlPlaneVersion.ObservedGeneration < hc.Generation ||
+// histories are completed, agree, and were observed for the current generations
+// of their owning objects. ControlPlaneVersion belongs to the HostedControlPlane;
+// Version belongs to the HostedCluster.
+func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster,
+	hcp *hypershiftv1beta1.HostedControlPlane) (string, bool) {
+	if hc == nil || hcp == nil || hc.Status.Version == nil ||
+		hc.Status.ControlPlaneVersion.ObservedGeneration < hcp.Generation ||
 		hc.Status.Version.ObservedGeneration < hc.Generation {
 		return "", false
 	}

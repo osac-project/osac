@@ -625,6 +625,10 @@ var _ = Describe("Cluster upgrade", func() {
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 
 		observed := getPrivateCluster(ctx, cluster)
+		Expect(observed.GetStatus().GetNodeSets()).To(HaveKey("gpu"))
+		gate = findUpgradeAdmissibleCondition(observed)
+		Expect(gate).NotTo(BeNil())
+		Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		delete(observed.GetStatus().GetNodeSets(), "gpu")
 		observed.GetStatus().GetNodeSets()["compute"].SetObservedVersion(targetSemver)
 		observeCtx, cancelObserve := context.WithTimeout(ctx, 30*time.Second)

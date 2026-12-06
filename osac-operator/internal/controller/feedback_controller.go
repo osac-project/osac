@@ -35,7 +35,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	ckv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -104,10 +106,37 @@ func (r *FeedbackReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		return fmt.Errorf("local manager is nil")
 	}
 
+	labelPredicate, err := predicate.LabelSelectorPredicate(metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{
+			{
+				Key:      osacClusterOrderNameLabel,
+				Operator: metav1.LabelSelectorOpExists,
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+
 	return ctrl.NewControllerManagedBy(localMgr).
 		Named("clusterorder-feedback").
 		For(&ckv1alpha1.ClusterOrder{}, builder.WithPredicates(NamespacePredicate(r.clusterOrderNamespace))).
+		Watches(
+			&hypershiftv1beta1.HostedCluster{},
+			handler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
+			builder.WithPredicates(labelPredicate),
+		).
+		Watches(
+			&hypershiftv1beta1.NodePool{},
+			handler.EnqueueRequestsFromMapFunc(r.mapObjectToCluster),
+			builder.WithPredicates(labelPredicate),
+		).
 		Complete(r)
+}
+
+// mapObjectToCluster maps a watched management-cluster object to its ClusterOrder.
+func (r *FeedbackReconciler) mapObjectToCluster(ctx context.Context, obj clnt.Object) []ctrl.Request {
+	return mapObjectToClusterOrder(ctx, obj, r.bridge.Client, r.clusterOrderNamespace)
 }
 
 // Reconcile delegates to the shared feedback Bridge.
@@ -677,6 +706,25 @@ var clusterOrderUnsurfacedConditions = map[string]struct{}{
 	string(ckv1alpha1.ClusterOrderConditionEndpointsReady):             {},
 }
 
+// fetchHostedControlPlane returns the HostedControlPlane that owns the
+// management-side control-plane version status. A missing object is not an
+// error; callers treat it as no current baseline.
+func fetchHostedControlPlane(ctx context.Context, hubClient clnt.Client,
+	hc *hypershiftv1beta1.HostedCluster) (*hypershiftv1beta1.HostedControlPlane, error) {
+	if hc == nil {
+		return nil, nil
+	}
+	hcp := &hypershiftv1beta1.HostedControlPlane{}
+	key := clnt.ObjectKey{Namespace: hostedControlPlaneNamespace(hc), Name: hc.Name}
+	if err := hubClient.Get(ctx, key, hcp); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get HostedControlPlane %s/%s: %w", key.Namespace, key.Name, err)
+	}
+	return hcp, nil
+}
+
 // syncCurrentClusterReadiness publishes the two upgrade-readiness axes from
 // the current HostedCluster and owned NodePools. ClusterOrder installation
 // conditions are intentionally not used here: ControlPlaneAvailable is sticky.
@@ -690,9 +738,13 @@ func syncCurrentClusterReadiness(ctx context.Context, hubClient clnt.Client,
 		return err
 	}
 	if hostedCluster == nil {
-		setControlPlaneAvailable(remote, nil)
+		setControlPlaneAvailable(remote, nil, nil)
 		setWorkersReady(remote, order.Spec.NodeRequests, nil)
 		return nil
+	}
+	hostedControlPlane, err := fetchHostedControlPlane(ctx, hubClient, hostedCluster)
+	if err != nil {
+		return err
 	}
 
 	pools := &hypershiftv1beta1.NodePoolList{}
@@ -707,21 +759,23 @@ func syncCurrentClusterReadiness(ctx context.Context, hubClient clnt.Client,
 		}
 	}
 
-	setControlPlaneAvailable(remote, hostedCluster)
+	setControlPlaneAvailable(remote, hostedCluster, hostedControlPlane)
 	setWorkersReady(remote, order.Spec.NodeRequests, owned)
 	return nil
 }
 
 // setControlPlaneAvailable computes CONTROL_PLANE_AVAILABLE from the current
-// HostedCluster state. The predicate is intentionally owned by this condition.
-func setControlPlaneAvailable(remote *privatev1.Cluster, hc *hypershiftv1beta1.HostedCluster) {
+// HostedCluster and HostedControlPlane state. The predicate is intentionally
+// owned by this condition.
+func setControlPlaneAvailable(remote *privatev1.Cluster, hc *hypershiftv1beta1.HostedCluster,
+	hcp *hypershiftv1beta1.HostedControlPlane) {
 	ready := hc != nil &&
 		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterAvailable), metav1.ConditionTrue) &&
 		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterDegraded), metav1.ConditionFalse) &&
 		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionSucceeding), metav1.ConditionTrue) &&
 		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionProgressing), metav1.ConditionFalse)
 	if ready {
-		_, ready = hostedClusterVersionBaseline(hc)
+		_, ready = hostedClusterVersionBaseline(hc, hcp)
 	}
 	setClusterReadinessCondition(remote,
 		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,

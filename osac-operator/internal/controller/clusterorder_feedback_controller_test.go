@@ -21,6 +21,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -1910,6 +1911,31 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 })
 
 var _ = Describe("current Fulfillment readiness", func() {
+	It("maps HostedCluster and NodePool changes to the owning ClusterOrder", func() {
+		order := &osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-cluster-order",
+			Namespace: "osac-orders-test",
+		}}
+		client := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(order).Build()
+		hostedCluster := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name:      "hosted-cluster",
+			Namespace: "management",
+			Labels:    map[string]string{osacClusterOrderNameLabel: "test-cluster-order"},
+		}}
+		nodePool := &hypershiftv1beta1.NodePool{ObjectMeta: metav1.ObjectMeta{
+			Name:      "node-pool",
+			Namespace: "management",
+			Labels:    map[string]string{osacClusterOrderNameLabel: "test-cluster-order"},
+		}}
+		expected := []reconcile.Request{{NamespacedName: types.NamespacedName{
+			Name:      "test-cluster-order",
+			Namespace: "osac-orders-test",
+		}}}
+
+		Expect(mapObjectToClusterOrder(context.Background(), hostedCluster, client, "osac-orders-test")).To(Equal(expected))
+		Expect(mapObjectToClusterOrder(context.Background(), nodePool, client, "osac-orders-test")).To(Equal(expected))
+	})
+
 	It("ignores sticky ClusterOrder readiness conditions when no current HostedCluster exists", func() {
 		order := &osacv1alpha1.ClusterOrder{
 			Status: osacv1alpha1.ClusterOrderStatus{

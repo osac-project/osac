@@ -2770,7 +2770,7 @@ var _ = Describe("ClusterOrder phase transition time", func() {
 })
 
 var _ = Describe("current management-cluster readiness", func() {
-	currentControlPlane := func() *hypershiftv1beta1.HostedCluster {
+	currentControlPlane := func() (*hypershiftv1beta1.HostedCluster, *hypershiftv1beta1.HostedControlPlane) {
 		hc := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Generation: 3}}
 		hc.Status.Conditions = []metav1.Condition{
 			{Type: string(hypershiftv1beta1.HostedClusterAvailable), Status: metav1.ConditionTrue, ObservedGeneration: 3},
@@ -2792,26 +2792,45 @@ var _ = Describe("current management-cluster readiness", func() {
 				Version: "4.18.0", State: configv1.CompletedUpdate,
 			}},
 		}
-		return hc
+		return hc, &hypershiftv1beta1.HostedControlPlane{
+			ObjectMeta: metav1.ObjectMeta{Generation: 3},
+		}
 	}
 
-	controlPlaneAvailable := func(hc *hypershiftv1beta1.HostedCluster) bool {
+	controlPlaneAvailable := func(hc *hypershiftv1beta1.HostedCluster,
+		hcp *hypershiftv1beta1.HostedControlPlane) bool {
 		remote := privatev1.Cluster_builder{Status: privatev1.ClusterStatus_builder{}.Build()}.Build()
-		setControlPlaneAvailable(remote, hc)
+		setControlPlaneAvailable(remote, hc, hcp)
 		return findClusterCondition(remote,
 			privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE).GetStatus() ==
 			privatev1.ConditionStatus_CONDITION_STATUS_TRUE
 	}
 
 	It("accepts current control-plane health and matching completed histories", func() {
-		Expect(controlPlaneAvailable(currentControlPlane())).To(BeTrue())
+		hc, hcp := currentControlPlane()
+		Expect(controlPlaneAvailable(hc, hcp)).To(BeTrue())
+	})
+
+	It("uses the HostedControlPlane generation for control-plane version status", func() {
+		hc, hcp := currentControlPlane()
+		hc.Generation = 4
+		for i := range hc.Status.Conditions {
+			hc.Status.Conditions[i].ObservedGeneration = 4
+		}
+		hc.Status.Version.ObservedGeneration = 4
+		Expect(controlPlaneAvailable(hc, hcp)).To(BeTrue())
+	})
+
+	It("rejects control-plane readiness when the HostedControlPlane is missing", func() {
+		hc, _ := currentControlPlane()
+		Expect(controlPlaneAvailable(hc, nil)).To(BeFalse())
 	})
 
 	DescribeTable("rejects a missing, stale, or partial control-plane signal",
 		func(change func(*hypershiftv1beta1.HostedCluster)) {
-			hc := currentControlPlane()
+			hc, hcp := currentControlPlane()
 			change(hc)
-			Expect(controlPlaneAvailable(hc)).To(BeFalse())
+			Expect(controlPlaneAvailable(hc, hcp)).To(BeFalse())
 		},
 		Entry("Available is absent", func(hc *hypershiftv1beta1.HostedCluster) {
 			hc.Status.Conditions = hc.Status.Conditions[1:]

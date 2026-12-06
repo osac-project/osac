@@ -129,7 +129,14 @@ outer_ocp_version() {
 overlay_print_install_command() {
     overlay_validate "$1"
     local extra_helm_args
-    extra_helm_args="--values ${VCLUSTER_OUT_DIR}/instance-values.yaml"
+    # The suite layer carries the toggles the install needs and the
+    # per-run overlay cannot spell out (global.services, networking,
+    # operator.controllers, clusterVersions): install-osac layers only
+    # vmaas-ci + vcluster-ci/instance.yaml, so the suite layer must ride
+    # EXTRA_HELM_ARGS. It precedes the per-run overlay, so run-specific
+    # values win.
+    extra_helm_args="--values ${INSTALLER_DIR}/values/vcluster-ci/${SUITE}.yaml"
+    extra_helm_args="${extra_helm_args} --values ${VCLUSTER_OUT_DIR}/instance-values.yaml"
     extra_helm_args="${extra_helm_args} --set service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}"
     extra_helm_args="${extra_helm_args} --set service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}"
     extra_helm_args="${extra_helm_args} --set ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}"

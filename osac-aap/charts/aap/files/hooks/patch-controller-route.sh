@@ -75,25 +75,40 @@ CERT_JSON="$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <
 KEY_JSON="$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <<<"${KEY}")"
 
 echo "Patching route ${ROUTE} to edge-terminate with ${CERT_NAME}..."
-oc patch route "${ROUTE}" -n "${NAMESPACE}" --type=json -p "[
-  {\"op\": \"replace\", \"path\": \"/spec/tls\", \"value\": {
-    \"termination\": \"edge\",
-    \"certificate\": ${CERT_JSON},
-    \"key\": ${KEY_JSON},
-    \"insecureEdgeTerminationPolicy\": \"Redirect\"
-  }},
-  {\"op\": \"add\", \"path\": \"/metadata/annotations/ci-cert.osac.openshift.io~1patched\", \"value\": \"true\"}
-]" || oc patch route "${ROUTE}" -n "${NAMESPACE}" --type=merge -p "{
-  \"metadata\": {\"annotations\": {\"ci-cert.osac.openshift.io/patched\": \"true\"}},
-  \"spec\": {\"tls\": {
-    \"termination\": \"edge\",
-    \"certificate\": ${CERT_JSON},
-    \"key\": ${KEY_JSON},
-    \"insecureEdgeTerminationPolicy\": \"Redirect\"
+# The TLS key never rides the command line: oc reads the patch from a
+# file. JSON patch first (adds the idempotency annotation); the merge
+# form covers only a route whose /metadata/annotations is absent (the
+# JSON patch add op needs the parent map to exist).
+PATCH_FILE="$(mktemp)"
+trap 'rm -f "${PATCH_FILE}"' EXIT
+cat > "${PATCH_FILE}" <<PATCH
+{
+  "metadata": {"annotations": {"ci-cert.osac.openshift.io/patched": "true"}},
+  "spec": {"tls": {
+    "termination": "edge",
+    "certificate": ${CERT_JSON},
+    "key": ${KEY_JSON},
+    "insecureEdgeTerminationPolicy": "Redirect"
   }}
-}"
+}
+PATCH
+oc patch route "${ROUTE}" -n "${NAMESPACE}" --type=merge --patch-file "${PATCH_FILE}" \
+  || { echo "ERROR: patching route ${ROUTE} failed" >&2; exit 1; }
 
-echo "Verifying the served certificate is the CI CA's..."
-SERVED="$(echo | openssl s_client -connect "${HOST}":443 -servername "${HOST}" 2>/dev/null | openssl x509 -noout -subject 2>/dev/null || true)"
-echo "Served: ${SERVED}"
-echo "Route ${ROUTE} now terminates with a CI CA certificate."
+echo "Verifying the served certificate is the one just issued..."
+SERVED="$(echo | openssl s_client -connect "${HOST}":443 -servername "${HOST}" 2>/dev/null \
+  | openssl x509 -noout -subject 2>&1)"
+if ! echo "${SERVED}" | grep -q "subject="; then
+  echo "ERROR: cannot read the certificate ${HOST} serves (${SERVED})" >&2
+  exit 1
+fi
+ISSUER="$(echo | openssl s_client -connect "${HOST}":443 -servername "${HOST}" 2>/dev/null \
+  | openssl x509 -noout -issuer 2>&1)"
+CA_SUBJECT="$(oc get secret default-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d \
+  | openssl x509 -noout -subject 2>&1)"
+if [[ -z "${ISSUER}" || -z "${CA_SUBJECT}" \
+  || "$(echo "${ISSUER}" | sed 's/^issuer=//')" != "$(echo "${CA_SUBJECT}" | sed 's/^subject=//')" ]]; then
+  echo "ERROR: ${HOST} serves a certificate from '${ISSUER}', not the CI CA ('${CA_SUBJECT}')" >&2
+  exit 1
+fi
+echo "Verified: ${HOST} serves a CI CA certificate (${SERVED})."

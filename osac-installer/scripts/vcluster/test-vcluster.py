@@ -251,6 +251,15 @@ case "$cmd" in
               echo "kubectl stub: unhandled secret $name in namespace ${ns:-<none>}" >&2
               exit 1
             fi
+            # The kafka-topics.sh sweeper user: the stub's Strimzi
+            # operator materializes its secret on demand.
+            if [[ "$name" == *-topic-sweeper ]]; then
+              case "$out" in
+                *'{.data.password}'*) echo "${MOCK_STRIMZI_PASSWORD_B64:?}" ;;
+                *) exit 0 ;;
+              esac
+              exit 0
+            fi
             if ! grep -qx "secret/${name}" "${MOCK_KAFKA_SECRET_LIST:?}" 2>/dev/null; then
               not_found "secrets \"${name}\""
             fi
@@ -375,6 +384,7 @@ case "$cmd" in
       state="${MOCK_LOG}.kafka-topics"
       case "$*" in
         *"--list"*)
+          if [[ -n "${MOCK_KAFKA_LIST_FAIL:-}" ]]; then exit 1; fi
           [[ -f "$state" ]] || printf '%s\n' "${MOCK_KAFKA_TOPICS:-}" > "$state"
           cat "$state"; exit 0 ;;
         *"--delete --topic"*)
@@ -386,8 +396,14 @@ case "$cmd" in
         *) echo "kubectl stub: unexpected kafka-topics exec: $*" >&2; exit 1 ;;
       esac
     fi
-    # exec -i POD --container server -- sh -s ARG...
-    if [[ "${rest[0]:-}" != sh || "${rest[1]:-}" != -s ]]; then
+    # exec POD -- cat /opt/kafka/cluster-ca-certs/ca.password (the
+    # kafka-topics.sh client-config step)
+    if [[ "${rest[0]:-}" == cat ]]; then
+      echo "mock-ca-password"
+      exit 0
+    fi
+    # exec -i POD [--container server] -- sh|bash -s ARG...
+    if [[ "${rest[0]:-}" != sh && "${rest[0]:-}" != bash ]] || [[ "${rest[1]:-}" != -s ]]; then
       echo "kubectl stub: unexpected exec shape: $*" >&2
       exit 1
     fi
@@ -2482,6 +2498,19 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertIn(f"Deleting Kafka topic '{self.run}.events.baremetalinstance'", out)
         self.assertIn(f"Deleting Kafka topic '{self.run}.events.computeinstance'", out)
         self.assertIn(f"Topics of run {self.run} are gone from the shared Kafka.", out)
+
+    def test_kafka_topic_deletion_fails_loudly_when_the_broker_is_unreachable(self):
+        # Regression: the first version piped the listing through
+        # `|| true`, so an unreachable broker read as "no topics" and two
+        # teardowns completed with every topic intact (live-verified).
+        # The listing failure must fail the phase, not read as clean.
+        result = self.run_script(
+            self.scripts / "kafka-topics.sh", "delete", self.run,
+            env={"MOCK_KAFKA_LIST_FAIL": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        out = result.stdout + result.stderr
+        self.assertIn("Cannot list the topics of the shared Kafka", out)
+        self.assertNotIn(f"Run {self.run} has no topics", out)
 
     def test_down_deletes_the_runs_aap_footprint(self):
         # The AAP organization delete does not cascade (live-verified:

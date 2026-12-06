@@ -165,6 +165,32 @@ jobs:
           echo "vmaas-netris ended: ${RESULT}"
           [ "${RESULT}" = success ]
 
+  vmaas-netris-vast-run:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && contains(needs.plan.outputs.suites, '"vmaas-netris-vast"') }}
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    uses: ./.github/workflows/e2e-vmaas-netris-vast-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ github.event.merge_group.head_sha }}
+
+  vmaas-netris-vast:
+    needs: [plan, vmaas-netris-vast-run]
+    if: ${{ always() && needs.plan.result == 'success' && contains(needs.plan.outputs.suites, '"vmaas-netris-vast"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - env:
+          RESULT: ${{ needs['vmaas-netris-vast-run'].result }}
+        run: |
+          echo "vmaas-netris-vast ended: ${RESULT}"
+          [ "${RESULT}" = success ]
+
   # One job that looks after the queue entry: it watches the suites and the other required checks of the commit (the
   # unit and integration tests of CI, the Jira check), writes the required E2E check at once when one of them fails, and
   # stops everything that still runs for the commit, so the entry leaves the queue instead of holding its place until

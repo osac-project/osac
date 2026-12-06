@@ -32,6 +32,16 @@ on:
         required: false
         type: string
         default: ""
+      storage-enabled:
+        description: Deploy the lab VAST storage endpoint and register its tiers
+        required: false
+        type: boolean
+        default: false
+      vast-golden-ref:
+        description: Published VAST golden image (qcow2 + .meta OCI artifact) to pull
+        required: false
+        type: string
+        default: "quay.io/osac-project/osac-vast-golden:latest"
 jobs:
   e2e-vmaas-netris:
     permissions:
@@ -42,6 +52,8 @@ jobs:
     uses: osac-project/osac-test-infra/.github/workflows/e2e-vmaas-netris-full-install.yml@main
     with:
       deploy-suite: vmaas
+      storage-enabled: ${{ inputs.storage-enabled }}
+      vast-golden-ref: ${{ inputs.vast-golden-ref }}
       osac-repo: https://github.com/${{ inputs.repo }}.git
       osac-branch: ${{ inputs.sha }}
       components: >-

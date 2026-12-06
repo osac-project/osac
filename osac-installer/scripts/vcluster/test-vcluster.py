@@ -44,7 +44,6 @@ COMMON = VCLUSTER / "common.sh"
 RUNTIME = VCLUSTER / "vcluster-runtime.sh"
 KEYCLOAK = VCLUSTER / "keycloak-realm.sh"
 KAFKA = VCLUSTER / "kafka-users.sh"
-KAFKA_TOPICS = VCLUSTER / "kafka_topics.py"
 OPENBAO = VCLUSTER / "openbao-namespace.sh"
 BOOTSTRAP = VCLUSTER / "bootstrap-vcluster.sh"
 OVERLAY = VCLUSTER / "overlay.sh"
@@ -293,6 +292,7 @@ case "$cmd" in
         fi
         exit 0 ;;
       kafkausers.kafka.strimzi.io) printf '%s\n' "${MOCK_KAFKA_USERS:-}"; exit 0 ;;
+      kafkatopics) printf '%s\n' "${MOCK_KAFKA_TOPICS_LIST:-}"; exit 0 ;;
       clusterroles) printf '%s\n' "${MOCK_CLUSTERROLES:-}"; exit 0 ;;
       clusterrolebindings) printf '%s\n' "${MOCK_CLUSTERROLEBINDINGS:-}"; exit 0 ;;
       *) echo "kubectl stub: unhandled resource $resource" >&2; exit 1 ;;
@@ -338,6 +338,10 @@ case "$cmd" in
     resource="$2"; name="$3"
     case "$resource" in
       namespace) exit 0 ;;
+      kafkatopic)
+        # Label-scoped deletion: the topic CRs of one run vanish together.
+        : > "${MOCK_KAFKA_TOPICS_LIST:-/dev/null}"
+        exit 0 ;;
       kafkauser|secret)
         if [[ "$ns" == osac-kafka ]]; then
           list="${MOCK_KAFKA_SECRET_LIST:?}"
@@ -1114,6 +1118,28 @@ class VclusterScriptsTest(unittest.TestCase):
             "  authentication:\n"
             "    type: scram-sha-512\n"
             for name in names)
+        # The run's pre-created event topics ride the same render
+        # (kafka.remoteTopics): the chart emits one KafkaTopic per tenant.
+        for tenant in ("osac", "shared", "system", "tenant1", "tenant2"):
+            docs += (
+                "---\n"
+                "# Source: charts/osac/templates/vcluster/remote-topics.yaml\n"
+                "apiVersion: kafka.strimzi.io/v1\n"
+                "kind: KafkaTopic\n"
+                "metadata:\n"
+                f"  name: {self.run}.events.{tenant}\n"
+                "  namespace: osac-kafka\n"
+                "  labels:\n"
+                "    strimzi.io/cluster: osac-kafka\n"
+                f"    osac.openshift.io/instance: {self.run}\n"
+                "spec:\n"
+                f"  topicName: {self.run}.events.{tenant}\n"
+                "  partitions: 1\n"
+                "  replicas: 3\n"
+                "  config:\n"
+                '    retention.ms: "-1"\n'
+                '    retention.bytes: "-1"\n'
+                "    cleanup.policy: delete\n")
         self.helm_render.write_text(docs if docs else "# no KafkaUsers here\n")
 
     def seed_kafka_state(self):
@@ -2484,7 +2510,7 @@ class VclusterRunTests(VclusterScriptsTest):
         # Kafka-topic and PostgreSQL footprints were removed by their
         # phases, and the scan covers the rest. Nothing survives: the
         # lab validates fresh installations.
-        self.assertIn("The AAP, Kafka-topic and PostgreSQL footprints were removed", result.stderr)
+        self.assertIn("The AAP, Kafka and PostgreSQL footprints were removed", result.stderr)
         # The PostgreSQL databases are NOT survivors: db-init's
         # idempotent create turned survivors into silent stale-state
         # inheritance, so the postgres-databases phase now drops them.
@@ -2501,11 +2527,11 @@ class VclusterRunTests(VclusterScriptsTest):
         (self.out_dir / "kubeconfig").write_text("vcluster\n")
         result = self.run_script(self.scripts / "vcluster-run.sh", "down", self.run)
         self.assert_success(result)
-        self.assertIn("phase 'kafka-topics' (done)", result.stderr)
+        # The topic CRs are deleted by the kafka-users phase, label-scoped.
         commands = self.commands()
         self.assertTrue(
             any(
-                f"uv run --script {self.scripts}/kafka_topics.py delete {self.run}" in c
+                f"kafka-users.sh delete {self.run}" in c
                 for c in commands
             ),
             self.commands_text(),
@@ -2695,83 +2721,6 @@ class HermeticEnvironmentTests(VclusterScriptsTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no openshift.io/sa.scc.uid-range annotation",
                       result.stderr)
-
-
-class KafkaTopicsScriptTests(unittest.TestCase):
-    """The typed topic sweep (kafka_topics.py), at the python level.
-
-    The bash wrapper test asserts the down flow invokes the script; the
-    in-pod behavior cannot run under the bash stubs, so the sweep's own
-    contract -- output parsing, verification, loud failure -- is tested
-    here against fakes at the kubectl seam.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("kafka_topics", KAFKA_TOPICS)
-        cls.module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = cls.module
-        spec.loader.exec_module(cls.module)
-
-    class FakeKubectl:
-        """Answers the sweep's two execs and the CA read."""
-
-        def __init__(self, sweep_output: str, sweep_rc: int = 0) -> None:
-            self.sweep_output = sweep_output
-            self.sweep_rc = sweep_rc
-            self.calls: list[tuple[str, ...]] = []
-
-        def secret_data(self, namespace: str, name: str, key: str) -> bytes:
-            self.calls.append(("secret_data", namespace, name, key))
-            return b"-----BEGIN CERTIFICATE-----\nmock\n-----END CERTIFICATE-----\n"
-
-        def run(self, *args: str, stdin: str | None = None) -> str:
-            self.calls.append(args)
-            if "bash" in args and "-s" in args:
-                if self.sweep_rc != 0:
-                    raise Exception("kubectl exec failed")
-                return self.sweep_output
-            return ""
-
-    class FakePod:
-        name = "osac-topic-sweeper-run1"
-
-    def test_sweep_parses_deleted_topics_and_clean(self):
-        kubectl = self.FakeKubectl("TOPIC run1.events.a\nTOPIC run1.events.b\nCLEAN\n")
-        with mock.patch("sys.stdout"):
-            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
-
-    def test_sweep_fails_without_the_clean_marker(self):
-        # The in-pod sweep must end with exactly CLEAN; truncated or
-        # failing output fails the host-side verification.
-        kubectl = self.FakeKubectl("TOPIC run1.events.a\n")
-        with self.assertRaises(self.module.SweepError):
-            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
-
-    def test_sweep_fails_when_the_exec_fails(self):
-        # An unreachable broker (the in-pod listing fails) must fail the
-        # sweep, not read as "no topics" -- the silent-fallback class
-        # this script exists to eliminate.
-        kubectl = self.FakeKubectl("", sweep_rc=1)
-        with self.assertRaises(Exception):
-            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
-
-    def test_the_in_pod_script_checks_the_listing_before_grepping(self):
-        # The listing is captured exit-checked on its own line; only the
-        # run-prefix filter tolerates a no-match. A regression to
-        # `admin --list | grep ... || true` would reintroduce the
-        # swallowed-failure bug (live-verified twice).
-        script = self.module.SWEEP_SCRIPT
-        self.assertNotIn("| grep", script)
-        self.assertIn('topics_raw="$(admin --list)"', script)
-        self.assertIn('survivors_raw="$(admin --list)"', script)
-
-    def test_run_ids_are_validated(self):
-        # A run id outside ^[a-z0-9]{1,12}$ is rejected before anything
-        # touches the cluster.
-        self.assertEqual(self.module.main(["delete", "Bad_Run"]), 1)
 
 
 if __name__ == "__main__":

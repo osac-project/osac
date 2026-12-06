@@ -152,6 +152,21 @@ kafka:
   # global.instanceId (the run id that prefixes every user name and ACL).
   remoteUsers:
     enabled: false
+  # Pre-create this instance's event topics as Strimzi KafkaTopics on the
+  # outer cluster (the same runs): the publisher's auto-creation never
+  # runs, every topic carries a run-labelled CR, and the teardown deletes
+  # them with one label-scoped kubectl call. The spec mirrors the
+  # publisher's auto-creation contract (one partition, retention.ms -1,
+  # retention.bytes -1, cleanup.policy delete). Tenants beyond this list
+  # fall back to auto-creation and must be added here to stay CR-managed.
+  remoteTopics:
+    enabled: false
+    tenants:
+      - osac
+      - shared
+      - system
+      - tenant1
+      - tenant2
 
 # --- Operator CRDs ---
 operatorCrds:

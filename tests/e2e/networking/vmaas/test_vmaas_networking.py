@@ -61,7 +61,7 @@ from tests.e2e.networking.vmaas import billing, guest_ssh, stack
 from tests.e2e.networking.vmaas.cleanup import _run_cleanup
 from tests.e2e.vmaas.conftest import DEFAULT_DISK_IMAGE_SOURCE_REF
 
-pytestmark = [pytest.mark.regression]
+pytestmark = [pytest.mark.regression, pytest.mark.conformance_networking, pytest.mark.conformance_vmaas]
 
 _LOG = logging.getLogger(__name__)
 _DEFAULT_LABEL = "osac.openshift.io/default"

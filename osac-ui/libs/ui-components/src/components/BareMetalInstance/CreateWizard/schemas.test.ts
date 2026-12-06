@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ValidationError } from 'yup';
 
-import { tIdentity } from '@osac/ui-components/test-utils/i18n';
+import { Architecture } from '@osac/types';
+import { tIdentity, tWithInterpolation } from '@osac/ui-components/test-utils/i18n';
 
 import { type BareMetalInstanceWizardValues, createEmptyBareMetalInstanceValues } from './fields';
 import { buildBareMetalInstanceStepSchema } from './schemas';
@@ -77,6 +78,44 @@ describe('Bare Metal access authentication validation', () => {
 });
 
 describe('Bare Metal configuration validation', () => {
+  it('rejects when type and disk image are selected but architecture fields are not hydrated', async () => {
+    const schema = buildBareMetalInstanceStepSchema('configuration', tIdentity);
+    if (!schema) {
+      throw new Error('Configuration schema is required for Bare Metal');
+    }
+
+    const values = createEmptyBareMetalInstanceValues();
+    values.spec.instanceType.value = 'amd64-type';
+    values.spec.diskImage.value.id = 'image-amd64';
+    values.spec.diskImage.value.name = 'fedora';
+
+    await expect(schema.validate(values)).rejects.toMatchObject({
+      path: 'spec.diskImage.value',
+      message:
+        'Instance type and disk image details are still loading. Wait a moment and try again.',
+    });
+  });
+
+  it('rejects a mismatched type and disk image when both are resolved', async () => {
+    const schema = buildBareMetalInstanceStepSchema('configuration', tWithInterpolation);
+    if (!schema) {
+      throw new Error('Configuration schema is required for Bare Metal');
+    }
+
+    const values = createEmptyBareMetalInstanceValues();
+    values.spec.instanceType.value = 'amd64-type';
+    values.instanceTypeArchitecture = 'amd64';
+    values.diskImageArchitectures = [Architecture.ARM64];
+    values.spec.diskImage.value.id = 'image-arm64';
+    values.spec.diskImage.value.name = 'arm-image';
+
+    await expect(schema.validate(values)).rejects.toMatchObject({
+      path: 'spec.diskImage.value',
+      message:
+        'Disk image supports arm64, instance type uses amd64. Select a compatible disk image.',
+    });
+  });
+
   it('allows Next without authentication when a disk image is selected', async () => {
     const schema = buildBareMetalInstanceStepSchema('configuration', tIdentity);
     if (!schema) {

@@ -1,6 +1,9 @@
-import type { BareMetalInstanceCatalogItem, GuestOSFamily } from '@osac/types';
+import type { Architecture, BareMetalInstanceCatalogItem, GuestOSFamily } from '@osac/types';
 
-import { bareMetalDiskImageReferenceFromPolicy } from '../../catalog/bareMetalCatalogItemResourceDisplay';
+import {
+  bareMetalDiskImageReferenceFromPolicy,
+  bareMetalInstanceTypeReferenceFromPolicy,
+} from '../../catalog/bareMetalCatalogItemResourceDisplay';
 import { catalogFieldPolicyLocked } from '../../catalog/catalogFieldPolicyDisplay';
 import type { ResourceSelectValue } from '../../Form/resourceSelectValue';
 import { emptyResourceSelectValue } from '../../Form/resourceSelectValue';
@@ -29,6 +32,11 @@ export const BM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 
 export interface BareMetalInstanceWizardValues {
   catalogItemReference: { name: string; id: string };
+  instanceTypeId: string;
+  // Used for validation only, not sent on create/update.
+  instanceTypeArchitecture: string;
+  // Used for validation only, not sent on create/update.
+  diskImageArchitectures: Architecture[];
   metadata: {
     name: string;
     project: string;
@@ -53,6 +61,9 @@ export const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCat
 
 export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardValues => ({
   catalogItemReference: { name: '', id: '' },
+  instanceTypeId: '',
+  instanceTypeArchitecture: '',
+  diskImageArchitectures: [],
   metadata: { name: '', project: '' },
   spec: {
     sshKey: provisioningFieldValue(''),
@@ -83,8 +94,13 @@ export const getBareMetalInstanceInitialValues = (
     return values;
   }
 
+  const instanceTypeReference = bareMetalInstanceTypeReferenceFromPolicy(
+    catalogItem.fields?.instanceType,
+  );
+
   return {
     ...values,
+    instanceTypeId: instanceTypeReference?.id ?? '',
     catalogItemReference: {
       name: catalogItem.metadata?.name || '',
       id: catalogItem.id,

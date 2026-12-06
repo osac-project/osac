@@ -5,6 +5,7 @@ import { useField, useFormikContext } from 'formik';
 import { type DiskImage, DiskImages, GuestOSFamily } from '@osac/types';
 import { useGetResource } from '@osac/ui-components/api/use-resource';
 import { DISK_IMAGE_NON_OBSOLETE_FILTER } from '@osac/ui-components/api/v1/disk-image';
+import { diskImageArchitectureMismatchReason } from '@osac/ui-components/components/DiskImage/utils';
 import { ResourceSelectField } from '@osac/ui-components/components/Form/ResourceSelectField';
 
 import GuestOsFamilyField from './GuestOsFamilyField';
@@ -19,6 +20,10 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
+  /** When set, incompatible images stay listed but disabled with an architecture reason. */
+  instanceTypeCpuArchitecture?: string;
+  /** Called when the user selects a disk image from the list (not on clear). */
+  onSelectDiskImage?: (diskImage: DiskImage | undefined) => void;
 }
 
 const DiskImageField = ({
@@ -29,6 +34,8 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
+  instanceTypeCpuArchitecture,
+  onSelectDiskImage,
 }: DiskImageFieldProps) => {
   const { t } = useTranslation();
   const [diskImageField] = useField<ResourceSelectValue>(name);
@@ -44,7 +51,7 @@ const DiskImageField = ({
     DiskImages,
     { id: diskImageId },
     {
-      enabled: Boolean(diskImageId && guestOsFamilyField.value === undefined),
+      enabled: Boolean(diskImageId),
     },
   );
   const initialDiskImage = initialDiskImageResponse?.object;
@@ -101,6 +108,15 @@ const DiskImageField = ({
     }
   };
 
+  const getDiskImageDisabledReason = instanceTypeCpuArchitecture
+    ? (diskImage: DiskImage) =>
+        diskImageArchitectureMismatchReason(
+          t,
+          instanceTypeCpuArchitecture,
+          diskImage.spec?.architecture ?? [],
+        )
+    : undefined;
+
   return (
     <ProvisioningFieldGroup
       title={t('Disk image')}
@@ -140,6 +156,10 @@ const DiskImageField = ({
         emptyTitle={t('No disk images available of guest OS family: {{guestOsFamily}}', {
           guestOsFamily: guestOsFamilyLabel,
         })}
+        getItemDisabledReason={getDiskImageDisabledReason}
+        onSelectResource={(_value, diskImage) => {
+          onSelectDiskImage?.(diskImage);
+        }}
       />
     </ProvisioningFieldGroup>
   );

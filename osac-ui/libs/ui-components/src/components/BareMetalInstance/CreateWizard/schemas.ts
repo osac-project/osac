@@ -6,6 +6,7 @@ import { resourceNameSchema } from '@osac/ui-components/validation/resource-name
 import { userDataSchema } from '@osac/ui-components/validation/user-data';
 
 import type { BareMetalInstanceWizardValues } from './fields';
+import { bareMetalTypeDiskImageArchitectureValidationMessage } from '../../DiskImage/utils';
 
 export type BareMetalWizardStepId =
   | 'catalog'
@@ -63,16 +64,43 @@ export const buildBareMetalInstanceStepSchema = (
         }),
       });
     case 'configuration':
-      return yup.object({
-        spec: yup.object({
-          instanceType: lockedField(yup.string()),
-          diskImage: lockedField(
-            yup.object({
-              id: yup.string().required(t('Disk image is required')),
-            }),
+      return yup
+        .object({
+          instanceTypeArchitecture: yup.string(),
+          diskImageArchitectures: yup.array(),
+          spec: yup.object({
+            instanceType: lockedField(yup.string()),
+            diskImage: lockedField(
+              yup.object({
+                id: yup.string().required(t('Disk image is required')),
+              }),
+            ),
+          }),
+        })
+        .test(
+          'bare-metal-type-disk-image-architecture',
+          t(
+            'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
+            { imageArchitectures: '', typeArchitecture: '' },
           ),
-        }),
-      });
+          function bareMetalTypeDiskImageArchitecture(values) {
+            const root = values as BareMetalInstanceWizardValues | undefined;
+            const message = bareMetalTypeDiskImageArchitectureValidationMessage(t, {
+              hasInstanceTypeRef: Boolean(root?.spec?.instanceType?.value),
+              diskImageId: root?.spec?.diskImage?.value?.id ?? '',
+              typeArchitecture: root?.instanceTypeArchitecture ?? '',
+              imageArchitectures: root?.diskImageArchitectures ?? [],
+            });
+            if (!message) {
+              return true;
+            }
+
+            return this.createError({
+              path: 'spec.diskImage.value',
+              message,
+            });
+          },
+        );
     case 'networking':
       return buildNetworkingSchema(t);
     case 'access': {

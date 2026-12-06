@@ -28,8 +28,8 @@ const instanceTypes = [
 describe('BareMetalInstanceTypeField', () => {
   it('loads instance types, stores the selected name, and shows hardware details', async () => {
     const { user } = renderWithProviders(
-      <Formik initialValues={{ spec: { instanceType: { name: '' } } }} onSubmit={() => undefined}>
-        <BareMetalInstanceTypeField name="spec.instanceType.name" />
+      <Formik initialValues={{ spec: { instanceType: { value: '' } } }} onSubmit={() => undefined}>
+        <BareMetalInstanceTypeField name="spec.instanceType.value" />
       </Formik>,
       { apiFixtures: { publicBaremetalInstanceTypes: instanceTypes } },
     );
@@ -46,8 +46,8 @@ describe('BareMetalInstanceTypeField', () => {
 
   it('surfaces a load error with retry', async () => {
     renderWithProviders(
-      <Formik initialValues={{ spec: { instanceType: { name: '' } } }} onSubmit={() => undefined}>
-        <BareMetalInstanceTypeField name="spec.instanceType.name" />
+      <Formik initialValues={{ spec: { instanceType: { value: '' } } }} onSubmit={() => undefined}>
+        <BareMetalInstanceTypeField name="spec.instanceType.value" />
       </Formik>,
       {
         transportOverrides: {

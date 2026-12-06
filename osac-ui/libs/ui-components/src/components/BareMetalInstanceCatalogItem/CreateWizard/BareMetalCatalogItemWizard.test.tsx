@@ -4,11 +4,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  Architecture,
   type BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItemSchema,
   type BareMetalInstanceTemplate,
-  type BareMetalInstanceType,
-  type DiskImage,
+  BareMetalInstanceTypeSchema,
+  DiskImageLifecycle,
+  DiskImageSchema,
 } from '@osac/types';
 import type { Tenant } from '@osac/types/private';
 
@@ -55,11 +57,26 @@ const TEMPLATE = {
   id: 'template-1',
   metadata: { name: 'Bare metal template' },
 } as BareMetalInstanceTemplate;
-const INSTANCE_TYPE = {
+const INSTANCE_TYPE = create(BareMetalInstanceTypeSchema, {
   id: 'instance-type-1',
   metadata: { name: 'acme-1tb' },
-} as BareMetalInstanceType;
-const DISK_IMAGE = { id: 'image-1', metadata: { name: 'rhel-9' } } as DiskImage;
+  spec: {
+    hardware: {
+      cpu: { architecture: 'amd64', cores: 8, model: 'EPYC', threadsPerCore: 2 },
+      memory: { totalGb: 64n, type: 'DDR4' },
+      disks: [],
+    },
+  },
+});
+const DISK_IMAGE = create(DiskImageSchema, {
+  id: 'image-1',
+  metadata: { name: 'rhel-9' },
+  spec: {
+    lifecycle: DiskImageLifecycle.AVAILABLE,
+    sourceRef: 'quay.io/rhel:latest',
+    architecture: [Architecture.AMD64],
+  },
+});
 
 const apiFixtures = {
   bareMetalInstanceTemplates: [TEMPLATE],
@@ -284,7 +301,15 @@ describe('BareMetalCatalogItemWizard', () => {
     );
     await user.clear(screen.getByRole('textbox', { name: 'User data' }));
     await user.type(screen.getByRole('textbox', { name: 'User data' }), 'updated user data');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(
+      async () => {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(
+          screen.getByRole('heading', { name: 'Review your changes before saving' }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
     await user.click(screen.getByRole('button', { name: 'Edit' }));
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));

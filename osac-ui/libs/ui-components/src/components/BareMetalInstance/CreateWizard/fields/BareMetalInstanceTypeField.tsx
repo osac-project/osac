@@ -1,7 +1,7 @@
 import { Alert, Button, Stack, StackItem } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { BareMetalInstanceTypes } from '@osac/types';
+import { type BareMetalInstanceType, BareMetalInstanceTypes } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
@@ -13,6 +13,7 @@ import type { ProvisioningFieldControlProps } from '../../../ProvisioningWizard/
 interface BareMetalInstanceTypeFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   autoSelectSingleOption?: boolean;
+  onSelectInstanceType?: (instanceType: BareMetalInstanceType | undefined) => void;
 }
 
 const BareMetalInstanceTypeField = ({
@@ -22,6 +23,7 @@ const BareMetalInstanceTypeField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
+  onSelectInstanceType,
 }: BareMetalInstanceTypeFieldProps) => {
   const { t } = useTranslation();
   const { getFieldProps } = useFormikContext();
@@ -63,6 +65,10 @@ const BareMetalInstanceTypeField = ({
             value: instanceType.metadata?.name || '',
             description: instanceType.spec?.description,
           }))}
+          onSelect={(value) => {
+            const instanceType = data?.items.find((item) => item.metadata?.name === value);
+            onSelectInstanceType?.(instanceType);
+          }}
         />
       </StackItem>
       {currentInstanceType && (

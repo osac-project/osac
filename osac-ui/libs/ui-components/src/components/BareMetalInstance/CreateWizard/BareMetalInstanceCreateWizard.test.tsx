@@ -3,7 +3,14 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BareMetalInstanceCatalogItemSchema, BareMetalInstanceRunStrategy } from '@osac/types';
+import {
+  Architecture,
+  BareMetalInstanceCatalogItemSchema,
+  BareMetalInstanceRunStrategy,
+  BareMetalInstanceTypeSchema,
+  DiskImageLifecycle,
+  DiskImageSchema,
+} from '@osac/types';
 
 import BareMetalInstanceCreateWizard from './BareMetalInstanceCreateWizard';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -19,6 +26,33 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 const INSTANCE_TYPE_ID = 'bm-type-standard';
 const DISK_IMAGE_ID = 'disk-image-rhel-9';
+
+const bareMetalArchitectureFixtures = {
+  publicBaremetalInstanceTypes: [
+    create(BareMetalInstanceTypeSchema, {
+      id: INSTANCE_TYPE_ID,
+      metadata: { name: 'standard' },
+      spec: {
+        hardware: {
+          cpu: { architecture: 'amd64', cores: 8, model: 'EPYC', threadsPerCore: 2 },
+          memory: { totalGb: 64n, type: 'DDR4' },
+          disks: [],
+        },
+      },
+    }),
+  ],
+  diskImages: [
+    create(DiskImageSchema, {
+      id: DISK_IMAGE_ID,
+      metadata: { name: 'rhel-9' },
+      spec: {
+        lifecycle: DiskImageLifecycle.AVAILABLE,
+        sourceRef: 'quay.io/rhel:latest',
+        architecture: [Architecture.AMD64],
+      },
+    }),
+  ],
+};
 
 // Every governed field is locked with a valid default value, so the only user
 // input required to reach Review is the resource name on the General step —
@@ -66,7 +100,10 @@ const bareMetalCatalogItemWithoutAuthentication = create(BareMetalInstanceCatalo
 
 const renderWizard = (onClosed = vi.fn()) =>
   renderWithProviders(<BareMetalInstanceCreateWizard onClosed={onClosed} />, {
-    apiFixtures: { bareMetalCatalogItems: [bareMetalCatalogItem] },
+    apiFixtures: {
+      bareMetalCatalogItems: [bareMetalCatalogItem],
+      ...bareMetalArchitectureFixtures,
+    },
     session: { role: 'tenant-user' },
   });
 
@@ -94,7 +131,18 @@ const selectCatalogItemAndFillName = async (
 const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard>['user']) => {
   // Configuration, Networking, and Access have valid catalog defaults, so
   // Next can be clicked without further input (4 steps: to Review).
-  for (let step = 0; step < 4; step += 1) {
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+  await waitFor(() => {
+    expect(screen.getByLabelText(/^Instance type/)).toBeInTheDocument();
+  });
+  await waitFor(
+    async () => {
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(screen.getByRole('radio', { name: /Tenant default/ })).toBeInTheDocument();
+    },
+    { timeout: 5000 },
+  );
+  for (let step = 0; step < 2; step += 1) {
     await user.click(await screen.findByRole('button', { name: 'Next' }));
   }
   await waitFor(() => {
@@ -111,7 +159,10 @@ describe('BareMetalInstanceCreateWizard', () => {
     renderWithProviders(
       <BareMetalInstanceCreateWizard catalogItem={bareMetalCatalogItem} onClosed={vi.fn()} />,
       {
-        apiFixtures: { bareMetalCatalogItems: [bareMetalCatalogItem] },
+        apiFixtures: {
+          bareMetalCatalogItems: [bareMetalCatalogItem],
+          ...bareMetalArchitectureFixtures,
+        },
         session: { role: 'tenant-user' },
       },
     );
@@ -127,7 +178,10 @@ describe('BareMetalInstanceCreateWizard', () => {
       }),
     );
     const { user } = renderWithProviders(<BareMetalInstanceCreateWizard onClosed={vi.fn()} />, {
-      apiFixtures: { bareMetalCatalogItems: [bareMetalCatalogItem] },
+      apiFixtures: {
+        bareMetalCatalogItems: [bareMetalCatalogItem],
+        ...bareMetalArchitectureFixtures,
+      },
       transportOverrides: { onBareMetalInstanceCreate: onBareMetalInstanceCreate as never },
       session: { role: 'tenant-user' },
     });
@@ -159,7 +213,10 @@ describe('BareMetalInstanceCreateWizard', () => {
 
   it('shows a submission error on the review step without navigating away', async () => {
     const { user } = renderWithProviders(<BareMetalInstanceCreateWizard onClosed={vi.fn()} />, {
-      apiFixtures: { bareMetalCatalogItems: [bareMetalCatalogItem] },
+      apiFixtures: {
+        bareMetalCatalogItems: [bareMetalCatalogItem],
+        ...bareMetalArchitectureFixtures,
+      },
       transportOverrides: {
         onBareMetalInstanceCreate: () => {
           throw new ConnectError('Host type is at capacity', Code.ResourceExhausted);

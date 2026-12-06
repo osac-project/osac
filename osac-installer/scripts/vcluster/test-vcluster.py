@@ -745,10 +745,10 @@ class VclusterScriptsTest(unittest.TestCase):
 
         self.remote = self.directory / "remote.kubeconfig"
         self.remote.write_text("outer cluster config\n")
-        self.vc_kubeconfig = self.directory / "vc.kubeconfig"
-        self.vc_kubeconfig.write_text("vcluster config\n")
         self.out_dir = self.directory / "out"
         self.out_dir.mkdir()
+        self.vc_kubeconfig = self.out_dir / "kubeconfig"
+        self.vc_kubeconfig.write_text("vcluster config\n")
 
         # Outer-cluster state the stubs serve.
         self.kafkauser_list = self.directory / "kafkausers.list"
@@ -1279,6 +1279,9 @@ class VclusterRuntimeTests(VclusterScriptsTest):
     def test_unsubstituted_placeholder_guard_fires(self):
         runtime = self.sandbox_runtime(
             template_extra="\nleftover: __LEFTOVER_PLACEHOLDER__\n")
+        # The harness pre-creates this file for scripts that require an
+        # existing kubeconfig; create_cluster's own writes stop before it.
+        (self.out_dir / "kubeconfig").unlink(missing_ok=True)
         self.log.write_text("")
         result = self.run_shell(f"create_cluster {RUN}", runtime=runtime)
         self.assertNotEqual(result.returncode, 0)
@@ -1306,6 +1309,10 @@ class VclusterRuntimeTests(VclusterScriptsTest):
         self.assertFalse(any(c.startswith("helm upgrade") for c in self.commands()))
 
     def test_helm_failure_stops_before_route_and_kubeconfig(self):
+        # create_cluster owns this file's lifecycle; the harness
+        # pre-creates it for the scripts that require an existing
+        # kubeconfig, so remove it to observe the runtime's own writes.
+        (self.out_dir / "kubeconfig").unlink(missing_ok=True)
         result = self.run_shell(f"create_cluster {RUN}",
                                 env={"MOCK_HELM_FAILURE": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -2275,7 +2282,7 @@ class VclusterRunTests(VclusterScriptsTest):
     def test_down_refuses_to_remove_an_empty_or_root_out_dir(self):
         result = self.run_script(
             self.scripts / "vcluster-run.sh", "down", self.run,
-            env={"VCLUSTER_OUT_DIR": "/"})
+            env={"VCLUSTER_OUT_DIR": "/", "KUBECONFIG": ""})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Refusing to remove VCLUSTER_OUT_DIR '/'", result.stderr)
         self.assertFalse(any(c.startswith("rm -rf") for c in self.commands()))

@@ -51,7 +51,14 @@ parse_args() {
     RUN="$1"
     validate_run_name "${RUN}"
     VCLUSTER_OUT_DIR="${VCLUSTER_OUT_DIR:-${INSTALLER_DIR}/.vcluster-runs/${RUN}}"
-    KUBECONFIG="${KUBECONFIG:-${VCLUSTER_OUT_DIR}/kubeconfig}"
+    # The run's kubeconfig is not a choice: create-cluster wrote it, every
+    # phase reads it. An ambient KUBECONFIG pointing elsewhere (an outer
+    # cluster!) would silently redirect the in-vcluster phases at the wrong
+    # API server -- live-verified failure mode. Refuse it.
+    if [[ -n "${KUBECONFIG:-}" && "${KUBECONFIG}" != "${VCLUSTER_OUT_DIR}/kubeconfig" ]]; then
+        die "KUBECONFIG (${KUBECONFIG}) does not name this run's kubeconfig (${VCLUSTER_OUT_DIR}/kubeconfig). Unset it: the run determines its own."
+    fi
+    KUBECONFIG="${VCLUSTER_OUT_DIR}/kubeconfig"
 }
 
 validate_env() {

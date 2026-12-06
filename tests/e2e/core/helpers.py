@@ -21,7 +21,7 @@ from tests.e2e.caas.readiness_diagnostics import snapshot_cluster_readiness
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import CommandTimedOut, StuckState, poll_until, run_unchecked
+from tests.e2e.core.runner import StuckState, poll_until, run_unchecked
 from tests.e2e.core.sanitize import sanitize_obj, sanitize_text
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
@@ -68,27 +68,19 @@ _HOSTED_CONTROL_PLANE_VERSION_CONDITIONS = {"ClusterVersionFailing": "False"}
 # binding progress and the install state is the only evidence a run is moving.
 _WORKER_AGENT_RETRIES = 61
 _WORKER_AGENT_DELAY = 10
-# 2026-12-01: widened for the parallel vcluster lab (9 concurrent runs).
-# The hosted control plane, external-access DNS and agent install chain
-# measured ~27 min under that load (control plane 38 pods + AAP queue
-# serialization); the single-run budget of ~20 min timed out healthy
-# orders. 300 retries x 10s ~= 50 min.
+# The budgets from here down (plus the widened progressing and deletion
+# waits later in this module) are load-bearing for the loaded lab: up to
+# 9 concurrent vcluster runs (3-4 suites x 4 pytest workers) push
+# healthy-but-slow operations -- agent install, VM running and deletion,
+# order deletion -- past the single-run budgets these waits used to
+# carry. Do not trim them back to single-run values.
 _WORKER_INSTALL_RETRIES = 300
 _WORKER_INSTALL_DELAY = 10
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
-# 2026-12-04: the VM operation budgets were widened ~1.5x for the loaded
-# 9-slot vcluster lab (up to 3-4 vmaas suites x 4 pytest workers at once).
-# Under that load healthy-but-slow operations landed just past the previous
-# budgets and failed their waits: VM Running ~955s (budget was ~900s), VM
-# deletion ~715-763s and VM Provisioned ~676s (both budgets were ~600s).
-# Only these three VM budgets move; unrelated waits keep their values.
 _VM_PROVISIONED_RETRIES = 180
 _VM_RUNNING_RETRIES = 135
 _VM_DELETION_RETRIES = 180
-# Stall diagnostics run only on an already-failing test, so every one of
-# their reads carries this short timeout instead of run()'s default.
-_STALL_READ_TIMEOUT_S = 15
 
 
 def unique_name(prefix: str) -> str:
@@ -731,10 +723,6 @@ def wait_for_cluster_progressing(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_cluster_order_phase(name=name, checked=False),
         until=lambda v: v == "Progressing",
-        # One transient reconcile error plus the controller's requeue backoff
-        # can hold a healthy order at '' for well over the previous 120s
-        # budget (2026-12-04 loop: an order sat at '' for >160s while a later
-        # order progressed in 1s). 120 retries x 2s = 4 min.
         retries=120,
         delay=2,
         description=f"{name} ClusterOrder Progressing phase",
@@ -846,192 +834,31 @@ def cluster_order_agents(*, k8s: K8sClient, co_name: str, namespace: str) -> lis
     ]
 
 
-def _stall_read_json(k8s: K8sClient, *args: str) -> dict[str, Any] | None:
-    """One timeout-bounded, read-only kubectl get for stall diagnostics.
-
-    A read that fails, times out or returns non-JSON reports absence; the
-    diagnostics must not hang the already-failing test a second time.
-    """
-    try:
-        output, rc = run_unchecked(*k8s.base_args(), "get", *args, "-o", "json", timeout=_STALL_READ_TIMEOUT_S)
-    except CommandTimedOut:
-        return None
-    if rc != 0:
-        return None
-    try:
-        parsed = json.loads(output)
-    except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _dump_worker_agent_stall(
-    *, k8s: K8sClient, co_name: str, namespace: str, last_agents: list[dict[str, Any]] | None
-) -> None:
-    """Log where the agent-registration chain stood when worker Agents stalled.
-
-    This separates the ranked stall hypotheses: the worker AAP provisioning
-    job never launched or completed (the ClusterOrder's status.provisioningJobs
-    and events), the agent ISO never reached the hosts (worker
-    BareMetalInstance conditions: ProvisionTemplateComplete with its
-    TemplateFailed reason), or the Agents never registered with Assisted at
-    all (the last observed Agents). Every read is one-shot, read-only and
-    timeout-bounded.
-    """
-    logger.error(
-        "CaaS Agent registration timeout: last observed Agents for %s/%s: %s",
-        sanitize_text(namespace),
-        sanitize_text(co_name),
-        len(last_agents) if last_agents is not None else "no successful observation",
-    )
-    for agent in last_agents or []:
-        status = agent.get("status", {})
-        debug_info = status.get("debugInfo", {})
-        logger.error(
-            "CaaS Agent registration timeout (last observed Agent): %s",
-            json.dumps(
-                sanitize_obj(
-                    {
-                        "cluster_order": co_name,
-                        "namespace": namespace,
-                        "name": agent.get("metadata", {}).get("name"),
-                        "conditions": status.get("conditions"),
-                        "state": debug_info.get("state"),
-                        "stateInfo": debug_info.get("stateInfo"),
-                        "progress": status.get("progress"),
-                    }
-                )
-            ),
-        )
-
-    cluster_order = _stall_read_json(k8s, "clusterorders.osac.openshift.io", co_name, "-n", namespace)
-    if cluster_order is None:
-        logger.error("CaaS Agent registration timeout: ClusterOrder %s unreadable", sanitize_text(co_name))
-        return
-    status = cluster_order.get("status", {})
-    logger.error(
-        "CaaS Agent registration timeout (ClusterOrder): %s",
-        json.dumps(
-            sanitize_obj(
-                {
-                    "cluster_order": co_name,
-                    "namespace": namespace,
-                    "phase": status.get("phase"),
-                    "conditions": status.get("conditions"),
-                    "desired_workers": status.get("desiredWorkers"),
-                    "current_workers": status.get("currentWorkers"),
-                    "ready_workers": status.get("readyWorkers"),
-                    "workers": status.get("workers"),
-                    # The AAP job records of this run: a provision job that
-                    # never launched or never completed is the first hypothesis.
-                    "provisioning_jobs": status.get("provisioningJobs"),
-                    "jobs": status.get("jobs"),
-                }
-            )
-        ),
-    )
-    for worker in status.get("workers") or []:
-        if not isinstance(worker, dict):
-            continue
-        bmi_id = (worker.get("bareMetalInstance") or {}).get("id")
-        if not isinstance(bmi_id, str) or not bmi_id:
-            continue
-        # The worker BMI CR is labeled with the fulfillment UUID, the same
-        # lookup get_baremetal_instance_name uses; listing by label avoids
-        # guessing the generated CR name.
-        listing = _stall_read_json(
-            k8s, "baremetalinstance", "-n", namespace, "-l", f"osac.openshift.io/baremetalinstance-uuid={bmi_id}"
-        )
-        items = listing.get("items") if isinstance(listing, dict) else None
-        bmi = items[0] if isinstance(items, list) and items else None
-        if not isinstance(bmi, dict):
-            logger.error(
-                "CaaS Agent registration timeout: BareMetalInstance CR for worker %s unreadable",
-                sanitize_text(str(worker.get("name", ""))),
-            )
-            continue
-        bmi_status = bmi.get("status", {})
-        logger.error(
-            "CaaS Agent registration timeout (worker BareMetalInstance): %s",
-            json.dumps(
-                sanitize_obj(
-                    {
-                        "cluster_order": co_name,
-                        "namespace": namespace,
-                        "worker": worker.get("name"),
-                        "name": bmi.get("metadata", {}).get("name"),
-                        "phase": bmi_status.get("phase"),
-                        "conditions": bmi_status.get("conditions"),
-                    }
-                )
-            ),
-        )
-    events = _stall_read_json(
-        k8s,
-        "events",
-        "-n",
-        namespace,
-        "--field-selector",
-        f"involvedObject.kind=ClusterOrder,involvedObject.name={co_name}",
-    )
-    event_items = events.get("items") if isinstance(events, dict) else None
-    if isinstance(event_items, list):
-        logger.error(
-            "CaaS Agent registration timeout (ClusterOrder events): %s",
-            json.dumps(
-                sanitize_obj(
-                    [
-                        {
-                            "type": event.get("type"),
-                            "reason": event.get("reason"),
-                            "count": event.get("count"),
-                            "lastTimestamp": event.get("lastTimestamp"),
-                            "message": event.get("message"),
-                        }
-                        for event in event_items
-                        if isinstance(event, dict)
-                    ]
-                )
-            ),
-        )
-
-
 def wait_for_worker_agents(
     *, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int
 ) -> list[dict[str, Any]]:
     """Report each worker Agent as it registers, so binding progress is visible."""
     logger.info("CaaS phase: Agents binding")
     reported = 0
-    last_agents: list[dict[str, Any]] | None = None
 
     def _check() -> list[dict[str, Any]]:
-        nonlocal reported, last_agents
+        nonlocal reported
         agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=namespace)
-        last_agents = agents
         if len(agents) > reported:
             logger.info("CaaS: %d of %d worker Agent(s) registered", len(agents), expected_agents)
             reported = len(agents)
         return agents
 
-    try:
-        agents = poll_until(
-            fn=_check,
-            until=lambda found: len(found) >= expected_agents,
-            retries=_WORKER_AGENT_RETRIES,
-            delay=_WORKER_AGENT_DELAY,
-            description=f"{co_name} worker Agents registering",
-            retry_on_error=True,
-            resource_kind=WaitResourceKind.CLUSTER_ORDER,
-            resource_id=co_name,
-        )
-    except StuckState:
-        try:
-            _dump_worker_agent_stall(k8s=k8s, co_name=co_name, namespace=namespace, last_agents=last_agents)
-        except Exception:
-            # Diagnostics must not replace the original timeout or expose a raw
-            # kubectl/API exception in the CI log.
-            logger.warning("CaaS Agent registration diagnostics unavailable")
-        raise
+    agents = poll_until(
+        fn=_check,
+        until=lambda found: len(found) >= expected_agents,
+        retries=_WORKER_AGENT_RETRIES,
+        delay=_WORKER_AGENT_DELAY,
+        description=f"{co_name} worker Agents registering",
+        retry_on_error=True,
+        resource_kind=WaitResourceKind.CLUSTER_ORDER,
+        resource_id=co_name,
+    )
     logger.info("CaaS: Agents bound: %d worker Agent(s) registered", len(agents))
     return agents
 
@@ -1588,9 +1415,6 @@ def wait_for_cluster_deletion(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=_check_deleted,
         until=lambda v: v is True,
-        # 2026-12-01: widened 120 -> 240 for the parallel vcluster lab:
-        # hosted-cluster deletion + VIP release + BMI removal exceeds the
-        # single-run ~20 min budget under 9-parallel load.
         retries=240,
         delay=10,
         description=f"{name} ClusterOrder deletion",

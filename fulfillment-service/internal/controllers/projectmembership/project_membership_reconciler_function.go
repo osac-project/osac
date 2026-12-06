@@ -184,10 +184,9 @@ func (t *task) update(ctx context.Context) error {
 	return t.syncProjectMembership(ctx, existingProject)
 }
 
-// getProjectByNameOrID fetches a project by ID or name. If the provided value is not found as an ID,
-// it attempts to find the project by name.
-func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID string) (*privatev1.Project, error) {
-	tenant := t.membership.GetMetadata().GetTenant()
+// getProjectByNameOrID fetches a project by ID or name, optionally restricting it to a tenant.
+// An empty tenant is used only when cleaning up legacy membership references.
+func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID, tenant string) (*privatev1.Project, error) {
 	// Try fetching by ID first
 	projectResponse, err := t.r.projectsClient.Get(ctx, privatev1.ProjectsGetRequest_builder{
 		Id: nameOrID,
@@ -230,7 +229,7 @@ func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID string) (*priv
 }
 
 func (t *task) getProjectForGrant(ctx context.Context, nameOrID string) (*privatev1.Project, error) {
-	project, err := t.getProjectByNameOrID(ctx, nameOrID)
+	project, err := t.getProjectByNameOrID(ctx, nameOrID, t.membership.GetMetadata().GetTenant())
 	if err != nil {
 		return nil, err
 	}
@@ -575,7 +574,7 @@ func (t *task) buildProjectGroupPath(ctx context.Context, project *privatev1.Pro
 		// Fetch the parent project
 		parentNameOrID := currentProject.GetMetadata().GetProject()
 		var err error
-		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID)
+		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID, currentProject.GetMetadata().GetTenant())
 		if err != nil {
 			return "", fmt.Errorf("failed to fetch parent project %s: %w", parentNameOrID, err)
 		}
@@ -648,7 +647,7 @@ func (t *task) cleanupProjectMembership(ctx context.Context) error {
 		return nil
 	}
 
-	project, err := t.getProjectByNameOrID(ctx, projectNameOrID)
+	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, "")
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			t.r.logger.DebugContext(ctx, "Project not found during cleanup, skipping")
@@ -698,7 +697,7 @@ func (t *task) signalProject(ctx context.Context) {
 	if projectName == "" {
 		return
 	}
-	project, err := t.getProjectByNameOrID(ctx, projectName)
+	project, err := t.getProjectByNameOrID(ctx, projectName, t.membership.GetMetadata().GetTenant())
 	if err != nil {
 		t.r.logger.WarnContext(ctx, "Failed to look up project for signaling",
 			slog.String("project_name", projectName),

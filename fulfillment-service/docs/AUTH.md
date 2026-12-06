@@ -294,8 +294,8 @@ auth:
 
 ### 3. Update the Server Configuration
 
-The fulfillment service server component also needs to be configured with the trusted token issuer.
-This is done via the `--grpc-authn-trusted-token-issuers` flag in the deployment.
+For OIDC-based authentication, configure the fulfillment service with the trusted token issuer via
+the `--grpc-authn-trusted-token-issuers` flag in the deployment.
 
 The Helm chart automatically sets this from the `auth.issuerUrl` value. It also sets
 `--controller-oauth-issuer` from the same value, which pins reserved Project creation to the
@@ -307,6 +307,11 @@ deployment, you'll see:
 - --grpc-authn-trusted-token-issuers=https://keycloak.keycloak.svc.cluster.local:8000/realms/osac
 - --controller-oauth-issuer=https://keycloak.keycloak.svc.cluster.local:8000/realms/osac
 ```
+
+For a manual in-cluster setup with no external trusted issuer, leave `--controller-oauth-issuer`
+unset. The controller OAuth grant is disabled, while Kubernetes service-account authentication
+can still use the in-cluster issuer. Reserved Project creation remains unavailable until a trusted
+external issuer is configured. The standard service Helm chart requires `auth.issuerUrl`.
 
 ### 4. Configure Controller Credentials
 

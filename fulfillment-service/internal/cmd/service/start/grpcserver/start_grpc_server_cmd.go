@@ -164,7 +164,7 @@ func Cmd() *cobra.Command {
 		"controller-oauth-issuer",
 		"",
 		"Trusted OIDC issuer for the osac-controller OAuth client. Defaults to the sole trusted issuer; "+
-			"with multiple trusted issuers, set it explicitly.",
+			"with multiple trusted issuers, set it explicitly. With no external trusted issuer, the grant is disabled.",
 	)
 	flags.StringVar(
 		&runner.args.tenancyLogic,

@@ -152,8 +152,11 @@ func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer stri
 }
 
 // ResolveControllerOAuthIssuer selects the trusted issuer used by the
-// osac-controller OAuth client.
+// osac-controller OAuth client. With no trusted issuer, the grant is disabled.
 func ResolveControllerOAuthIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	if len(trustedIssuers) == 0 && configuredIssuer == "" {
+		return "", nil
+	}
 	issuer, err := resolveGrantIssuer(trustedIssuers, configuredIssuer, "controller OAuth")
 	if err == nil && issuer == "" {
 		err = errors.New("controller OAuth issuer must be configured when there is not exactly one trusted token issuer")

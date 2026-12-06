@@ -315,6 +315,12 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 
 	// For synced tenants, update IDP, ensure vault namespace, and check default networking readiness.
 	if state == privatev1.TenantState_TENANT_STATE_SYNCED {
+		// Backfill the system Project for tenants that were already synced before this feature was installed.
+		if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+			if err := t.ensureSystemProject(ctx); err != nil {
+				return controllers.RequeueAfter(err, defaultRetryTimeout)
+			}
+		}
 		if err := t.updateIDP(ctx); err != nil {
 			return err
 		}

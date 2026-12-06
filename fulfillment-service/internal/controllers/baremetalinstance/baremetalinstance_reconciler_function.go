@@ -201,38 +201,14 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.SSHKeyResolutionRetryDelay)
 		}
-		// Create validates the reference before persistence, but its data can
-		// become invalid before reconciliation. Do not persist partial changes
-		// from that failure; retain only the failure status below.
-		proto.Reset(bareMetalInstance)
-		proto.Merge(bareMetalInstance, oldBareMetalInstance)
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-			secretErr.Reason, messageFailureSSHKey)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setSecretResolutionFailed(oldBareMetalInstance, secretErr.Reason, messageFailureSSHKey)
 	} else if errors.As(err, &userDataErr) {
 		if !userDataErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.UserDataResolutionRetryDelay)
 		}
-		// The source Secret can be deleted or become invalid between creation
-		// and reconciliation. Do not persist partial changes from that failure;
-		// retain only the failure status below.
-		proto.Reset(bareMetalInstance)
-		proto.Merge(bareMetalInstance, oldBareMetalInstance)
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-			userDataErr.Reason, messageFailureUserData)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setSecretResolutionFailed(oldBareMetalInstance, userDataErr.Reason, messageFailureUserData)
 	} else if err != nil {
 		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
 		if !handled {
@@ -676,6 +652,22 @@ func (t *task) setPending(err error) {
 		"ResourcesUnavailable",
 		err.Error(),
 	)
+}
+
+// setSecretResolutionFailed discards the partial changes of a failed pass and
+// persists only the terminal failure status. It is shared by the SSH-key and
+// user-data resolution paths.
+func (t *task) setSecretResolutionFailed(old *privatev1.BareMetalInstance, reason, message string) {
+	proto.Reset(t.bareMetalInstance)
+	proto.Merge(t.bareMetalInstance, old)
+	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+		reason, message)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
 }
 
 func (t *task) updateCondition(conditionType privatev1.BareMetalInstanceConditionType, status privatev1.ConditionStatus,

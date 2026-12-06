@@ -87,7 +87,7 @@ def _runtime(tmp_path: Path, results: Path, tree_dir: Path) -> Runtime:
         redactor=redactor,
         output=OutputSink(results, redactor),
         suite_image_digest="sha256:test",
-        suite_image_release=config.osac_release,
+        suite_image_release="1.4.0",
     )
 
 

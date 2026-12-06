@@ -82,7 +82,6 @@ The configuration is one YAML file:
 
 ```yaml
 # conformance.yaml
-osacRelease: "REPLACE_WITH_INSTALLED_VERSION"   # must equal the installed chart version and the suite image release
 profiles: [netris]
 target:
   namespace: osac                      # defaults to osac when omitted
@@ -97,7 +96,6 @@ file.
 
 | Key | Meaning |
 |---|---|
-| `osacRelease` | The OSAC release under test. It must equal the installed chart version and the suite image release. |
 | `profiles` | The profiles the run selects. The catalog expands each profile into selectors. Defaults to `generic` when omitted. |
 | `target` | The target installation. Required. |
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
@@ -105,9 +103,14 @@ file.
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
 
-Unknown keys are ignored. This release defines no per-domain configuration
-section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the
-files the tests read under `config/` and name them by their container paths.
+The configuration does not name the release. The suite reads the installed
+release from the `osac-release-info` ConfigMap and requires the suite image
+release to agree with it; the verified value is what the report records.
+
+Unknown keys are ignored, including an `osacRelease` key from older
+configurations. This release defines no per-domain configuration section and
+no `timeouts`, `target.caFile`, or `target.aap` keys. Put the files the tests
+read under `config/` and name them by their container paths.
 
 ## 5. Run the suite
 
@@ -172,10 +175,11 @@ diagnostic, not support evidence: it has no published digest.
 
 ### Release agreement
 
-Before any test runs, the suite compares three releases: `osacRelease` from the
-configuration, the version in the `osac-release-info` ConfigMap in
-`target.namespace`, and the suite image release you resolved above. If any pair
-disagrees, `list` and `run` print both values and exit `2`; `list` writes no
+Before any test runs, the suite compares two releases: the version in the
+`osac-release-info` ConfigMap in `target.namespace` and the suite image release
+you resolved above. There is no declarative release in the configuration, so
+the report always records the release the target actually runs. If the two
+disagree, `list` and `run` print both values and exit `2`; `list` writes no
 plan and `run` writes no report.
 
 The umbrella chart publishes `osac-release-info` with the chart name and
@@ -407,7 +411,7 @@ report has exactly these top-level keys:
 
 | Key | What it tells you |
 |---|---|
-| `osacRelease` | The release the report covers. It must match the release you are proving. |
+| `osacRelease` | The verified installed release the report covers, read from the target namespace. |
 | `suiteImageDigest` | The digest of the suite image that ran. |
 | `releaseCheckSkipped` | `true` when the run used `--skip-release-check`, so its result is `unverified`. |
 | `selectors` | The expanded selectors, in order, starting with `generic`. Each entry has `id`, `type`, and `markers`. |
@@ -502,7 +506,7 @@ report:
 - `tests[]` shows `pass` for every test the decision relies on. A
   `conformant` result alone is not enough: a plan with no blocking test can be
   `conformant` even when a non-blocking test failed;
-- `osacRelease` is the release to run;
+- `osacRelease` is the installed release the report covers;
 - `suiteImageDigest` is the digest published for that release;
 - the component version and execution-environment image digest recorded with
   the report match what the installation runs.

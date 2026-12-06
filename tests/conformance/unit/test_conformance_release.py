@@ -23,8 +23,8 @@ _KUBECONFIG = make_config(Path("/config")).target_kubeconfig
 _NAMESPACE = "osac"
 
 
-def _config(release: str = "0.0.1", namespace: str = _NAMESPACE) -> Config:
-    return replace(make_config(Path("/config")), osac_release=release, target_namespace=namespace)
+def _config(namespace: str = _NAMESPACE) -> Config:
+    return replace(make_config(Path("/config")), target_namespace=namespace)
 
 
 def _configmap(
@@ -126,39 +126,21 @@ def test_configmap_without_a_version_is_a_configuration_error() -> None:
         installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_configmap(version=None)))
 
 
-def test_matching_releases_pass() -> None:
+def test_matching_releases_pass_and_return_the_installed_release() -> None:
     calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
-    verify_releases(_config(), "0.0.1", run_command=_kubectl(_configmap(), calls=calls))
-
+    assert verify_releases(_config(), "0.0.1", run_command=_kubectl(_configmap(), calls=calls)) == "0.0.1"
     assert calls[0][0][2] == str(_config().target_kubeconfig)
 
 
-def test_configuration_and_installed_mismatch_names_both() -> None:
+def test_an_image_mismatch_names_both_releases() -> None:
     with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.2"), "0.0.2", run_command=_kubectl(_configmap(version="0.0.1")))
+        verify_releases(_config(), "sha-commit", run_command=_kubectl(_configmap(version="0.0.1")))
 
     message = str(raised.value)
-    assert "0.0.2" in message and "0.0.1" in message
+    assert "sha-commit" in message and "0.0.1" in message
     assert _NAMESPACE in message
-
-
-def test_configuration_and_suite_image_mismatch_names_both() -> None:
-    with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.2"), "sha-commit", run_command=_kubectl(_configmap(version="0.0.2")))
-
-    message = str(raised.value)
-    assert "0.0.2" in message and "sha-commit" in message
-
-
-def test_every_mismatch_is_reported() -> None:
-    with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.3"), "0.0.2", run_command=_kubectl(_configmap(version="0.0.1")))
-
-    checks = raised.value.checks
-    assert any("does not match the OSAC release installed" in check and "'0.0.1'" in check for check in checks)
-    assert any("does not match the suite image release" in check and "'0.0.2'" in check for check in checks)
-    assert any(check.startswith(f"re-run with {SKIP_RELEASE_CHECK_FLAG}") for check in checks)
+    assert any(check.startswith(f"re-run with {SKIP_RELEASE_CHECK_FLAG}") for check in raised.value.checks)
 
 
 def test_unknown_suite_image_release_is_a_configuration_error() -> None:
@@ -168,6 +150,7 @@ def test_unknown_suite_image_release_is_a_configuration_error() -> None:
     message = str(raised.value)
     assert "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE" in message
     assert "org.osac.conformance.release" in message
+    assert "'0.0.1'" in message
     assert SKIP_RELEASE_CHECK_FLAG in message
 
 

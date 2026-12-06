@@ -240,7 +240,9 @@ def test_a_release_mismatch_refuses_before_writing_any_output(
 
     def fail(config: object, release: str, **_kwargs: object) -> None:
         calls.append((config, release))
-        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
+        raise ConfigError(
+            ["the suite image release '0.0.1' does not match the OSAC release installed in namespace 'osac': '0.0.2'"]
+        )
 
     monkeypatch.setattr(cli, "verify_releases", fail)
 
@@ -250,7 +252,7 @@ def test_a_release_mismatch_refuses_before_writing_any_output(
     assert not tree.collected
     assert not tree.ran
     assert list(results.iterdir()) == []
-    assert "does not match the suite image release" in capsys.readouterr().err
+    assert "does not match the OSAC release installed" in capsys.readouterr().err
 
 
 def test_skip_release_check_lets_list_run_despite_a_mismatch(
@@ -297,12 +299,14 @@ def test_skip_release_check_is_recorded_in_the_report(
         raise AssertionError("verify_releases must not be called when the check is skipped")
 
     monkeypatch.setattr(cli, "verify_releases", fail)
+    monkeypatch.setattr(cli, "installed_release", lambda *_args, **_kwargs: "0.0.1")
 
     assert main(["run", "--skip-release-check"], runtime=runtime) == 1
 
     data = yaml.safe_load((results / "conformance-report.yaml").read_text())
     assert data["releaseCheckSkipped"] is True
     assert data["result"] == "unverified"
+    assert data["osacRelease"] == "0.0.1"
     assert "release check skipped" in capsys.readouterr().err
 
 
@@ -314,14 +318,16 @@ def test_a_stale_results_directory_does_not_mask_a_release_mismatch(
     (results / "conformance-report.yaml").write_text("stale")
 
     def fail(*_args: object, **_kwargs: object) -> None:
-        raise ConfigError(["osacRelease '0.0.2' does not match the suite image release '0.0.1'"])
+        raise ConfigError(
+            ["the suite image release '0.0.1' does not match the OSAC release installed in namespace 'osac': '0.0.2'"]
+        )
 
     monkeypatch.setattr(cli, "verify_releases", fail)
 
     assert main(["list"], runtime=runtime) == 2
 
     err = capsys.readouterr().err
-    assert "does not match the suite image release" in err
+    assert "does not match the OSAC release installed" in err
     assert "is not empty" not in err
     assert not tree.collected
 

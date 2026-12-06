@@ -23,7 +23,7 @@ from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
 from tests.conformance.redact import Redactor
-from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, verify_releases
+from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, installed_release, verify_releases
 from tests.conformance.report import write_junit, write_report
 from tests.conformance.selection import assign_profiles, compute_plan, plan_from_names
 from tests.conformance.testtree import PytestTestTree, TestTree
@@ -62,8 +62,7 @@ def _parser() -> argparse.ArgumentParser:
         SKIP_RELEASE_CHECK_FLAG,
         action="store_true",
         help=(
-            "run even when osacRelease, the installed OSAC release, and the suite image "
-            "release disagree (development images only)"
+            "run even when the installed OSAC release and the suite image release disagree (development images only)"
         ),
     )
 
@@ -257,7 +256,9 @@ def _run_list(runtime: Runtime) -> int:
     return 0
 
 
-def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool, release_check_skipped: bool = False) -> int:
+def _run_plan(
+    runtime: Runtime, *, plan_path: Path | None, keep: bool, osac_release: str, release_check_skipped: bool = False
+) -> int:
     plan = _selected_plan(runtime, plan_path)
     if not plan.tests:
         raise ConfigError(["the execution plan holds no tests"])
@@ -305,7 +306,7 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool, release_c
                 outcomes,
                 profiles,
                 leftovers,
-                osac_release=runtime.config.osac_release,
+                osac_release=osac_release,
                 suite_image_digest=runtime.suite_image_digest,
                 release_check_skipped=release_check_skipped,
             )
@@ -322,6 +323,18 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool, release_c
     return exit_code(report, focused=not plan.complete)
 
 
+def _installed_release_or_image(runtime: Runtime) -> str:
+    """Best-effort installed release for a skipped run.
+
+    A skipped run must not require the release metadata, so fall back to the
+    suite image release when the target cannot be read.
+    """
+    try:
+        return installed_release(runtime.config.target_kubeconfig, runtime.config.target_namespace)
+    except ConfigError:
+        return runtime.suite_image_release
+
+
 def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -> int:
     parser = _parser()
     try:
@@ -335,13 +348,13 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
         active = runtime or _build_runtime(args)
         if args.skip_release_check:
             print(
-                "osac-conformance: warning: release check skipped; osacRelease, the installed "
-                "OSAC release, and the suite image release were not compared. "
-                f"Running osacRelease {active.config.osac_release!r} against an unverified target.",
+                "osac-conformance: warning: release check skipped; the installed OSAC release "
+                f"and the suite image release {active.suite_image_release!r} were not compared.",
                 file=sys.stderr,
             )
+            osac_release = _installed_release_or_image(active)
         else:
-            verify_releases(active.config, active.suite_image_release)
+            osac_release = verify_releases(active.config, active.suite_image_release)
         _check_results(active.results)
         if args.command == "list":
             return _run_list(active)
@@ -349,6 +362,7 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
             active,
             plan_path=Path(args.plan) if args.plan else None,
             keep=args.keep,
+            osac_release=osac_release,
             release_check_skipped=args.skip_release_check,
         )
     except ConfigError as exc:

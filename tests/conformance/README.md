@@ -143,11 +143,12 @@ run includes them. They are not shipped in the suite image.
 
 ## Release agreement
 
-`list` and `run` compare `osacRelease`, the version in the target namespace's
-`osac-release-info` ConfigMap, and the suite image release before any test
-runs. They exit `2` on a disagreement. The operator-facing details, including
-the ConfigMap permission and the development-only `--skip-release-check`
-escape hatch, are in the
+`list` and `run` compare the version in the target namespace's
+`osac-release-info` ConfigMap with the suite image release before any test
+runs. The configuration does not declare a release; the verified installed
+version is what the report records. They exit `2` on a disagreement. The
+operator-facing details, including the ConfigMap permission and the
+development-only `--skip-release-check` escape hatch, are in the
 [running guide](../../docs/guides/conformance/running-the-conformance-suite.md#release-agreement).
 
 ## Running the suite

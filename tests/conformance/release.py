@@ -81,27 +81,29 @@ def _release_from_configmap(output: str, namespace: str) -> str:
     return version
 
 
-def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] | None = None) -> None:
-    """Raise ConfigError unless the configured, installed, and image releases agree."""
+def verify_releases(config: Config, suite_image_release: str, *, run_command: Callable[..., str] | None = None) -> str:
+    """Return the installed release, or raise ConfigError unless it matches the image.
+
+    The installed release is the ground truth, read from the target namespace.
+    The suite image release must name the same release.
+    """
     try:
         installed = installed_release(config.target_kubeconfig, config.target_namespace, run_command=run_command)
     except ConfigError as exc:
         raise ConfigError([*exc.checks, _SKIP_HINT]) from None
     checks: list[str] = []
-    if config.osac_release != installed:
-        checks.append(
-            f"osacRelease {config.osac_release!r} does not match the OSAC release installed "
-            f"in namespace {config.target_namespace!r}: {installed!r}"
-        )
     if not suite_image_release:
         checks.append(
-            f"osacRelease {config.osac_release!r} cannot be compared: the suite image release is unknown; "
-            f"set {SUITE_IMAGE_RELEASE_ENV} or label the image {SUITE_IMAGE_RELEASE_LABEL}"
+            f"the suite image release is unknown: set {SUITE_IMAGE_RELEASE_ENV} or label the image "
+            f"{SUITE_IMAGE_RELEASE_LABEL}; the OSAC release installed in namespace "
+            f"{config.target_namespace!r} is {installed!r}"
         )
-    elif config.osac_release != suite_image_release:
+    elif installed != suite_image_release:
         checks.append(
-            f"osacRelease {config.osac_release!r} does not match the suite image release {suite_image_release!r}"
+            f"the suite image release {suite_image_release!r} does not match the OSAC release "
+            f"installed in namespace {config.target_namespace!r}: {installed!r}"
         )
     if checks:
         checks.append(_SKIP_HINT)
         raise ConfigError(checks)
+    return installed

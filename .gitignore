@@ -238,6 +238,8 @@ cython_debug/
 # osac-installer
 /osac-installer/dist/
 /osac-installer/local/
+# Per-run vcluster output (kubeconfig, values overlay) written by scripts/vcluster/.
+/osac-installer/.vcluster-runs/
 /osac-installer/*.local.yaml
 /osac-installer/kubeconfig.hub-access
 /osac-installer/charts/*/charts/*.tgz

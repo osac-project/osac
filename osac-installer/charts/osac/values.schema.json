@@ -319,6 +319,24 @@
             }
           },
           "additionalProperties": false
+        },
+        "remoteTopics": {
+          "type": "object",
+          "description": "Pre-create this instance's event topics as Strimzi KafkaTopics on the outer Kafka (vcluster runs): the publisher's auto-creation never runs and the teardown deletes the CRs by the run label",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render one KafkaTopic per listed tenant, mirroring the publisher's auto-creation contract; requires global.instanceId",
+              "default": false
+            },
+            "tenants": {
+              "type": "array",
+              "description": "The tenants whose event topics are pre-created; tenants beyond this list fall back to the publisher's auto-creation",
+              "items": { "type": "string" },
+              "default": ["osac", "shared", "system", "tenant1", "tenant2"]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

@@ -254,11 +254,12 @@ for release in json.load(sys.stdin):
     # nothing" would overstate the teardown -- but only until the
     # aap-organization phase runs: it sweeps every <run>-prefixed object
     # and both organizations, and fails loudly when anything survives.
-    # The same holds for the run's Kafka topics (kafka-topics phase) and
-    # its PostgreSQL databases (postgres-databases phase). The lab
-    # validates fresh installations: nothing of the run survives the
-    # teardown on the outer cluster.
-    warn "The AAP, Kafka-topic and PostgreSQL footprints were removed by their phases; the scan below covers the rest."
+    # The same holds for the run's Kafka share (the kafka-users phase
+    # deletes the pre-created topic CRs with the users) and its
+    # PostgreSQL databases (postgres-databases phase). The lab validates
+    # fresh installations: nothing of the run survives the teardown on
+    # the outer cluster.
+    warn "The AAP, Kafka and PostgreSQL footprints were removed by their phases; the scan below covers the rest."
 
     if (( ${#LEFTOVERS[@]} > 0 )); then
         err "Run ${RUN} left objects behind on the outer cluster:"
@@ -277,7 +278,6 @@ cmd_down() {
     log "Tearing run ${RUN} down."
 
     run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" delete "${RUN}"
-    run_phase "kafka-topics" "${SCRIPT_DIR}/kafka-topics.sh" delete "${RUN}"
     run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" delete "${RUN}"
     run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" delete "${RUN}"
     run_phase "postgres-databases" "${SCRIPT_DIR}/postgres-databases.sh" delete "${RUN}"

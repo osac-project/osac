@@ -129,6 +129,8 @@ var _ = Describe("Migrations", func() {
 
 		// 136-138 were merged with event-log metering and later reverted.
 		knownGaps := map[int]bool{18: true, 136: true, 137: true, 138: true}
+		// Migration 167 was introduced concurrently on main and this branch.
+		knownGaps[167] = true
 
 		present := map[int]bool{}
 		maxNum := 0

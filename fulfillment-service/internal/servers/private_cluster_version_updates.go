@@ -414,7 +414,7 @@ func mergeClusterUpgradeAttemptState(current, candidate *privatev1.Cluster,
 	storedEntry := clusterUpgradeHistoryEntryByID(
 		current.GetStatus().GetUpgradeHistory(), attemptID)
 	if storedEntry != nil && isTerminalClusterUpgradeState(storedEntry.GetState()) &&
-		clusterUpgradeAttemptDefinitive(current.GetStatus().GetActiveUpgradeAttempt()) {
+		clusterUpgradeAttemptTerminal(current.GetStatus().GetActiveUpgradeAttempt()) {
 		return nil
 	}
 	incoming := candidate.GetStatus().GetActiveUpgradeAttempt()
@@ -760,16 +760,16 @@ func advanceClusterUpgradeAfterControlPlaneSuccess(candidate *privatev1.Cluster)
 		}
 	}
 	if isTerminalClusterUpgradeState(entry.GetState()) &&
-		clusterUpgradeAttemptDefinitive(active) {
+		clusterUpgradeAttemptTerminal(active) {
 		candidate.GetStatus().ClearActiveUpgradeAttempt()
 		return true
 	}
 	return false
 }
 
-// clusterUpgradeAttemptDefinitive reports whether every frozen participant
-// has succeeded and active tracking can be retired.
-func clusterUpgradeAttemptDefinitive(active *privatev1.ClusterUpgradeAttemptState) bool {
+// clusterUpgradeAttemptTerminal reports whether every frozen participant
+// has reached the terminal success outcome and active tracking can be retired.
+func clusterUpgradeAttemptTerminal(active *privatev1.ClusterUpgradeAttemptState) bool {
 	if active == nil || active.GetControlPlane() == nil {
 		return false
 	}

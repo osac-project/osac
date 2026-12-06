@@ -28,6 +28,7 @@
         uid: "{{ osac_job_vars.resource.id }}"
         tenant_id: "{{ osac_job_vars.tenant }}"
         virtual_network_cidr: "{{ osac_job_vars.resource.spec.ipv4Cidr }}"
+        transit_pool_cidr: "{{ agentless_net_transit_pool }}"
       delegate_to: "{{ groups['agentless_net_vn_network_node'][0] }}"
       become: true
       no_log: true

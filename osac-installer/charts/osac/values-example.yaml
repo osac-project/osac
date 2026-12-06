@@ -28,6 +28,12 @@ global:
     fabricManager: ""
     # cudn_evpn, required with VMaaS.
     k8sManager: cudn_evpn
+    # [AgentlessNet only; REQUIRED with provisioningEnabled] Provider-owned
+    # pool the VirtualNetwork transit /31 links are allocated from. /19 or
+    # shorter; it must not overlap the tenant address plan or the excluded
+    # infrastructure ranges.
+    agentlessNet:
+      transitPoolCidr: ""
     networkClass:
       defaults:
         virtualNetworkIPv4CIDR: 10.200.0.0/16

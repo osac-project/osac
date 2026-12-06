@@ -243,6 +243,93 @@ var _ = Describe("run SSH-key failure handling", func() {
 	})
 })
 
+var _ = Describe("run user-data failure handling", func() {
+	newRunner := func(ctrl *gomock.Controller, secretsErr error) (*function, *privatev1.BareMetalInstance, *MockBareMetalInstancesClient) {
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, secretsErr).AnyTimes()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{
+			Namespace: "hub-ns",
+			Client:    fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+		}, nil).AnyTimes()
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		f := &function{
+			logger:                       logger,
+			hubCache:                     hubCache,
+			secretsClient:                secrets,
+			bareMetalInstancesClient:     instances,
+			bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			maskCalculator:               masks.NewCalculator().Build(),
+		}
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: "bmi-user-data-test",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		return f, bmi, instances
+	}
+
+	It("persists only the failure status for a permanent user-data resolution failure", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.NotFound, "secret not found"))
+
+		var updated *privatev1.BareMetalInstancesUpdateRequest
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request *privatev1.BareMetalInstancesUpdateRequest, _ ...grpc.CallOption) (
+				*privatev1.BareMetalInstancesUpdateResponse, error) {
+				updated = request
+				return privatev1.BareMetalInstancesUpdateResponse_builder{}.Build(), nil
+			})
+
+		Expect(f.run(context.Background(), bmi)).To(Succeed())
+
+		Expect(updated).ToNot(BeNil())
+		object := updated.GetObject()
+		Expect(object.GetStatus().GetState()).To(
+			Equal(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED))
+		provisioned := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+		Expect(provisioned).ToNot(BeNil())
+		Expect(provisioned.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(provisioned.GetReason()).To(Equal(controllers.UserDataResolutionReasonSecretNotFound))
+		Expect(provisioned.GetMessage()).To(Equal(messageFailureUserData))
+		ready := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY)
+		Expect(ready).ToNot(BeNil())
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		// The failed reconcile's partial changes are discarded: only the failure
+		// status is set, and the reset input keeps its finalizer and hub.
+		Expect(object.GetStatus().GetConditions()).To(HaveLen(2))
+		Expect(hasFinalizer(object)).To(BeTrue())
+		Expect(object.GetStatus().GetHub()).To(Equal("hub-1"))
+	})
+
+	It("returns transient user-data resolution failures without persisting status", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.Unavailable, "api unavailable"))
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+		err := f.run(context.Background(), bmi)
+		Expect(err).To(HaveOccurred())
+		var resolutionErr *controllers.UserDataResolutionError
+		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
+		Expect(resolutionErr.Permanent()).To(BeFalse())
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+})
+
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1868,7 +1955,9 @@ var _ = Describe("ensureUserDataSecret", func() {
 		t := &task{r: &function{logger: logger, secretsClient: secretsClient},
 			bareMetalInstance: privatev1.BareMetalInstance_builder{Spec: privatev1.BareMetalInstanceSpec_builder{
 				UserDataSource: privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build()}.Build(),
-			}.Build()}.Build(), userDataSecretName: bmiID + userDataSecretSuffix}
+			}.Build()}.Build(),
+			hubNamespace: hubNamespace, hubClient: fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+			userDataSecretName: bmiID + userDataSecretSuffix}
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(MatchError(ContainSubstring("fetch failed")))
 	})
 

@@ -35,7 +35,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -56,10 +55,10 @@ import (
 const objectPrefix = "vm-"
 
 // userDataSecretSuffix is appended to the compute instance ID to form the user data Secret name.
-const userDataSecretSuffix = "-user-data"
+const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
 // userDataSecretKey is the key used in the Secret's stringData to store the cloud-init user data.
-const userDataSecretKey = "userdata"
+const userDataSecretKey = controllers.UserDataSecretKey
 
 // errTransientK8sError marks errors from Kubernetes Create/Patch calls that are not permanent
 // validation failures. Reconciliation errors are normally recorded as a FAILED state via
@@ -1050,46 +1049,28 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 // provided via the fulfillment API. The Secret is owned by the ComputeInstance CR so that
 // Kubernetes garbage collection handles cleanup automatically on deletion.
 func (t *task) ensureUserDataSecret(ctx context.Context, owner *osacv1alpha1.ComputeInstance) error {
+	// Secret-backed user data is delivered to the provisioning job as a
+	// fulfillment Secret reference, so it is never fetched during reconciliation.
+	// Only inline data is materialized into a hub Secret.
 	source := t.computeInstance.GetSpec().GetUserDataSource()
 	if !source.HasInline() {
 		return nil
 	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: t.hubNamespace,
-			Name:      t.computeInstance.GetId() + userDataSecretSuffix,
-			Labels: map[string]string{
-				labels.ComputeInstanceUuid: t.computeInstance.GetId(),
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: osacv1alpha1.GroupVersion.String(),
-					Kind:       "ComputeInstance",
-					Name:       owner.GetName(),
-					UID:        owner.GetUID(),
-				},
-			},
+	return controllers.EnsureUserDataSecret(ctx, controllers.UserDataSecretRequest{
+		Client:     t.hubClient,
+		Logger:     t.r.logger,
+		Namespace:  t.hubNamespace,
+		Name:       t.computeInstance.GetId() + userDataSecretSuffix,
+		LabelKey:   labels.ComputeInstanceUuid,
+		LabelValue: t.computeInstance.GetId(),
+		Owner: metav1.OwnerReference{
+			APIVersion: osacv1alpha1.GroupVersion.String(),
+			Kind:       "ComputeInstance",
+			Name:       owner.GetName(),
+			UID:        owner.GetUID(),
 		},
-		StringData: map[string]string{
-			userDataSecretKey: source.GetInline(),
-		},
-	}
-
-	err := t.hubClient.Create(ctx, secret)
-	if apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	t.r.logger.DebugContext(
-		ctx,
-		"Created user data secret",
-		slog.String("namespace", secret.GetNamespace()),
-		slog.String("name", secret.GetName()),
-	)
-	return nil
+		Source: source,
+	})
 }
 
 func mapSourceType(st privatev1.SourceType) osacv1alpha1.ImageSourceType {

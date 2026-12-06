@@ -32,7 +32,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,9 +51,9 @@ import (
 
 const objectPrefix = "bmi-"
 
-const userDataSecretSuffix = "-user-data"
+const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
-const userDataSecretKey = "userdata"
+const userDataSecretKey = controllers.UserDataSecretKey
 
 // Curated tenant-facing condition messages.
 const (
@@ -84,8 +83,9 @@ const (
 	messageFailureIPDiscovery       = "IP address discovery did not complete."
 	messageFailureReadyTimeout      = "The instance did not reach its powered-on ready state."
 
-	// Controller-side failure that never reaches the operator's lifecycle.
-	messageFailureSSHKey = "The registered SSH-key Secret could not be resolved."
+	// Controller-side failures that never reach the operator's lifecycle.
+	messageFailureSSHKey   = "The registered SSH-key Secret could not be resolved."
+	messageFailureUserData = "The user-data Secret could not be resolved."
 )
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles bare metal instances.
@@ -196,6 +196,7 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 	}
 	var reconcileRetryErr error
 	var secretErr *controllers.SSHKeyResolutionError
+	var userDataErr *controllers.UserDataResolutionError
 	if errors.As(err, &secretErr) {
 		if !secretErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
@@ -212,6 +213,25 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 			secretErr.Reason, messageFailureSSHKey)
+		t.updateCondition(
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+	} else if errors.As(err, &userDataErr) {
+		if !userDataErr.Permanent() {
+			// Retryable lookup failure: keep the prior status and wrap the error
+			// so the shared reconciler schedules a bounded retry with backoff.
+			return controllers.RequeueAfter(err, controllers.UserDataResolutionRetryDelay)
+		}
+		// The source Secret can be deleted or become invalid between creation
+		// and reconciliation. Do not persist partial changes from that failure;
+		// retain only the failure status below.
+		proto.Reset(bareMetalInstance)
+		proto.Merge(bareMetalInstance, oldBareMetalInstance)
+		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
+		t.updateCondition(
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			userDataErr.Reason, messageFailureUserData)
 		t.updateCondition(
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
 			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
@@ -1245,69 +1265,20 @@ func equalNetworkAttachments(left, right []bmfov1alpha1.BareMetalNetworkAttachme
 // provided via the fulfillment API. The Secret is owned by the BareMetalInstance CR so that
 // Kubernetes garbage collection handles cleanup automatically on deletion.
 func (t *task) ensureUserDataSecret(ctx context.Context, owner *bmfov1alpha1.BareMetalInstance) error {
-	if t.userDataSecretName == "" {
-		return nil
-	}
-	userData, err := t.resolveUserData(ctx)
-	if err != nil {
-		return err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: t.hubNamespace,
-			Name:      t.userDataSecretName,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: t.bareMetalInstance.GetId(),
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: bmfov1alpha1.GroupVersion.String(),
-					Kind:       "BareMetalInstance",
-					Name:       owner.GetName(),
-					UID:        owner.GetUID(),
-				},
-			},
+	return controllers.EnsureUserDataSecret(ctx, controllers.UserDataSecretRequest{
+		Client:     t.hubClient,
+		Logger:     t.r.logger,
+		Namespace:  t.hubNamespace,
+		Name:       t.userDataSecretName,
+		LabelKey:   labels.BareMetalInstanceUuid,
+		LabelValue: t.bareMetalInstance.GetId(),
+		Owner: metav1.OwnerReference{
+			APIVersion: bmfov1alpha1.GroupVersion.String(),
+			Kind:       "BareMetalInstance",
+			Name:       owner.GetName(),
+			UID:        owner.GetUID(),
 		},
-		StringData: map[string]string{
-			userDataSecretKey: userData,
-		},
-	}
-
-	err = t.hubClient.Create(ctx, secret)
-	if apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	t.r.logger.DebugContext(
-		ctx,
-		"Created user data secret",
-		slog.String("namespace", secret.GetNamespace()),
-		slog.String("name", secret.GetName()),
-	)
-	return nil
-}
-
-func (t *task) resolveUserData(ctx context.Context) (string, error) {
-	ref := t.bareMetalInstance.GetSpec().GetUserDataSource().GetSecret()
-	if ref == nil {
-		return t.bareMetalInstance.GetSpec().GetUserDataSource().GetInline(), nil
-	}
-	if t.r.secretsClient == nil {
-		return "", errors.New("secrets client is required to resolve user_data_source.secret")
-	}
-	if ref.GetId() == "" {
-		return "", errors.New("user_data_source.secret must have an id")
-	}
-	response, err := t.r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch user_data_source.secret: %w", err)
-	}
-	value, ok := response.GetObject().GetData()[userDataSecretKey]
-	if !ok || len(value) == 0 {
-		return "", fmt.Errorf("secret %q is missing non-empty data[%q]", ref.GetId(), userDataSecretKey)
-	}
-	return string(value), nil
+		Source:        t.bareMetalInstance.GetSpec().GetUserDataSource(),
+		SecretsClient: t.r.secretsClient,
+	})
 }

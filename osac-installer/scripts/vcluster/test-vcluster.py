@@ -223,6 +223,19 @@ case "$cmd" in
       services)
         printf '%s\n' "${MOCK_VC_SERVICES:-}"
         exit 0 ;;
+      deployment)
+        case "$out" in
+          *'{.spec.template.spec.containers[0].image}'*) echo "mock-ee-image:tag"; exit 0 ;;
+          *) echo "kubectl stub: unexpected deployment key: $out" >&2; exit 1 ;;
+        esac ;;
+      pod|pods)
+        case "$name" in
+          osac-aap-deprovision-*)
+            echo "${MOCK_DEPROVISION_POD_PHASE:-Succeeded}"
+            exit 0 ;;
+        esac
+        echo "${MOCK_OPENBAO_POD:-openbao-0}"
+        exit 0 ;;
       secret|secrets)
         if [[ "$resource" == secrets ]]; then
           printf '%s\n' "${MOCK_SECRETS:-}"
@@ -246,6 +259,12 @@ case "$cmd" in
             esac
             exit 0 ;;
           osac-aap-admin-password) echo "${MOCK_AAP_ADMIN_PASSWORD_B64:?}"; exit 0 ;;
+          config-as-code-ig)
+            case "$out" in
+              *'{.data}'*) echo "${MOCK_CAC_DATA_B64:?MOCK_CAC_DATA_B64}"; exit 0 ;;
+              *) echo "kubectl stub: unexpected key for $name: $out" >&2; exit 1 ;;
+            esac
+            exit 0 ;;
           *)
             if [[ "$ns" != osac-kafka ]]; then
               echo "kubectl stub: unhandled secret $name in namespace ${ns:-<none>}" >&2
@@ -297,6 +316,13 @@ case "$cmd" in
       clusterrolebindings) printf '%s\n' "${MOCK_CLUSTERROLEBINDINGS:-}"; exit 0 ;;
       *) echo "kubectl stub: unhandled resource $resource" >&2; exit 1 ;;
     esac ;;
+  run)
+    printf 'kubectl %s\n' "$*" >> "$MOCK_LOG"
+    printf 'pod/%s created\n' "$2"
+    exit 0 ;;
+  logs)
+    printf 'mock deprovision log line\n'
+    exit 0 ;;
   create)
     case "${2:-}" in
       secret) name="${4:-}" ;;
@@ -337,7 +363,7 @@ case "$cmd" in
   delete)
     resource="$2"; name="$3"
     case "$resource" in
-      namespace) exit 0 ;;
+      namespace|pod) exit 0 ;;
       kafkatopic)
         # Label-scoped deletion: the topic CRs of one run vanish together.
         : > "${MOCK_KAFKA_TOPICS_LIST:-/dev/null}"
@@ -905,6 +931,16 @@ class VclusterScriptsTest(unittest.TestCase):
             "MOCK_DEFAULT_USER_PASSWORD_B64": b64(self.DEFAULT_USER_PASSWORD),
             "MOCK_STRIMZI_PASSWORD_B64": b64(self.STRIMZI_PASSWORD),
             "MOCK_AAP_ADMIN_PASSWORD_B64": b64(self.AAP_ADMIN_PASSWORD),
+            "MOCK_CAC_DATA_B64": json.dumps(
+                {
+                    # The values are base64 (kubectl secret data), the
+                    # whole is the JSON map the {.data} jsonpath returns.
+                    "AAP_HOSTNAME": b64(f"https://{GATEWAY_HOST}"),
+                    "OSAC_INSTANCE_ID": b64("run1"),
+                    "AAP_ORGANIZATION_NAME": b64("run1"),
+                    "AAP_PREFIX": b64("run1"),
+                }
+            ),
             "MOCK_AAP_ROUTE_HOST": AAP_HOST,
             "MOCK_AAP_GATEWAY_HOST": GATEWAY_HOST,
             "MOCK_OPENBAO_POD": "openbao-0",
@@ -2537,27 +2573,43 @@ class VclusterRunTests(VclusterScriptsTest):
             self.commands_text(),
         )
 
-    def test_down_deletes_the_runs_aap_footprint(self):
-        # The AAP organization delete does not cascade (live-verified:
-        # orphaned job templates kept their schedules firing), so the
-        # sweep deletes every <run>-prefixed object across the types
-        # config-as-code creates, then both organizations, and fails
-        # loudly when anything survives.
+    def test_down_deletes_the_runs_aap_footprint_by_replaying_its_declarations(self):
+        # The deprovision is the configure playbook over the same
+        # declarations with platform_state: absent, run in a pod of the
+        # EE image with the creation environment replayed from the run's
+        # own config-as-code secret -- the delete path cannot drift from
+        # the create path because there is only one path.
+        self.out_dir.mkdir(exist_ok=True)
         result = self.run_script(self.scripts / "aap-organization.sh", "delete", self.run)
         self.assert_success(result)
         out = result.stdout + result.stderr
-        self.assertIn(f"Deleted 0 {self.run}-prefixed AAP objects.", out)
-        self.assertIn(f"The AAP holds nothing of run {self.run}.", out)
+        self.assertIn("The deprovision playbook removed run", out)
+        commands = self.commands()
+        # The playbook rides inside the run's overrides JSON, where the
+        # pieces carry JSON punctuation between them.
+        self.assertTrue(
+            any(
+                "ansible-playbook" in c and "osac.config_as_code.deprovision" in c
+                for c in commands
+            ),
+            self.commands_text(),
+        )
+        # The creation environment is replayed: the env of the run's own
+        # config-as-code secret reaches the deprovision pod.
+        self.assertTrue(
+            any(f"--env OSAC_INSTANCE_ID={self.run}" in c for c in commands),
+            self.commands_text(),
+        )
 
-    def test_down_fails_loudly_when_an_aap_object_survives_the_sweep(self):
-        # The verification must not be decorative: a surviving object
-        # (here: a listing that keeps answering one) fails the phase.
+    def test_down_fails_loudly_when_the_deprovision_pod_fails(self):
+        # A failed playbook fails the phase: the pod's exit is the
+        # verdict, and the wait must not read a dead pod as success.
         result = self.run_script(
             self.scripts / "aap-organization.sh", "delete", self.run,
-            env={"MOCK_AAP_LIST": '{"count":1,"results":[{"id":42}]}'})
+            env={"MOCK_DEPROVISION_POD_PHASE": "Failed"})
         self.assertNotEqual(result.returncode, 0)
         out = result.stdout + result.stderr
-        self.assertIn(f"AAP objects of run {self.run} still present", out)
+        self.assertIn("the playbook failed", out)
 
     def test_down_warns_at_the_bmh_boundary_without_touching_the_namespace(self):
         self.out_dir.mkdir(exist_ok=True)

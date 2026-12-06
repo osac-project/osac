@@ -1,0 +1,22 @@
+---
+- name: Deprovision OSAC's AAP configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/config.yml
+
+  vars:
+    # Every object in the declarations defaults to absent: the same
+    # source of truth drives provisioning and deprovisioning, so an
+    # object type added tomorrow is removed here without a second
+    # declaration to drift from the first (the hand-written REST sweep
+    # this replaces missed the bare-run-id-named project on its first
+    # version -- live-verified).
+    platform_state: absent
+
+  tasks:
+    - name: Deprovision AAP
+      ansible.builtin.include_role:
+        name: infra.aap_configuration.dispatch

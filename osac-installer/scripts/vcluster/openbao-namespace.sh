@@ -114,7 +114,10 @@ bao read -namespace="${RUN}" -format=json "sys/auth/${AUTH_PATH}" \
     | grep -Eq '"type"[[:space:]]*:[[:space:]]*"jwt"' \
     || { echo "auth mount ${AUTH_PATH} in namespace ${RUN} is not of type jwt" >&2; exit 1; }
 
-POLICY_FILE=/tmp/lifecycle-policy.hcl
+# Runs wire their namespaces in parallel against the same OpenBao pod: the
+# policy file must be run-unique or one run's write and delete races
+# another's (live-verified with three parallel creations).
+POLICY_FILE=/tmp/lifecycle-policy-${RUN}.hcl
 cat > "${POLICY_FILE}" <<'POLICY'
 path "sys/namespaces/*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }
 path "sys/namespaces" { capabilities = ["list"] }

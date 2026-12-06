@@ -43,6 +43,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [announcement, setAnnouncement] = useState('');
+  // Selection checks need dependencies and exclusions across every picker page.
   const { data, error, isFetching, isPending, refetch } = useListAllResources(AddOnOperators);
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);

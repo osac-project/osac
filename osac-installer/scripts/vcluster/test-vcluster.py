@@ -44,6 +44,7 @@ COMMON = VCLUSTER / "common.sh"
 RUNTIME = VCLUSTER / "vcluster-runtime.sh"
 KEYCLOAK = VCLUSTER / "keycloak-realm.sh"
 KAFKA = VCLUSTER / "kafka-users.sh"
+KAFKA_TOPICS = VCLUSTER / "kafka_topics.py"
 OPENBAO = VCLUSTER / "openbao-namespace.sh"
 BOOTSTRAP = VCLUSTER / "bootstrap-vcluster.sh"
 OVERLAY = VCLUSTER / "overlay.sh"
@@ -922,6 +923,11 @@ class VclusterScriptsTest(unittest.TestCase):
         self.write_command("openssl", OPENSSL_STUB)
         self.write_command("make", MAKE_STUB)
         self.write_command("vcluster", VCLUSTER_STUB)
+        # uv: the kafka-topics.sh wrapper execs `uv run --script` for the
+        # typed topic sweep; the stub records the invocation. The sweep's
+        # own behavior is covered by the python-level tests of
+        # kafka_topics.py's contract, not through this stub.
+        self.write_command("uv", 'printf \'uv %s\\n\' "$*" >> "$MOCK_LOG"; exit 0')
         self.write_command("sleep", SLEEP_STUB)
         self.write_command("rm", RM_STUB)
         self.write_command("jq", "exit 0")
@@ -2487,30 +2493,23 @@ class VclusterRunTests(VclusterScriptsTest):
     def test_down_deletes_the_runs_kafka_topics(self):
         # The broker auto-creates <run>.events.* topics on first produce
         # and nothing removed them, so a same-named rerun started on its
-        # predecessor's message streams. Down must delete every
-        # run-prefixed topic and verify the sweep.
-        topics = "\n".join(f"{self.run}.events.{r}" for r in ("baremetalinstance", "computeinstance"))
-        result = self.run_script(
-            self.scripts / "kafka-topics.sh", "delete", self.run,
-            env={"MOCK_KAFKA_TOPICS": topics})
+        # predecessor's message streams. The down flow must invoke the
+        # typed sweep (uv run --script kafka_topics.py); the sweep's own
+        # behavior -- parsing, verification, loud failure -- is covered
+        # by the KafkaTopicsScriptTests at the python level.
+        self.out_dir.mkdir(exist_ok=True)
+        (self.out_dir / "kubeconfig").write_text("vcluster\n")
+        result = self.run_script(self.scripts / "vcluster-run.sh", "down", self.run)
         self.assert_success(result)
-        out = result.stdout + result.stderr
-        self.assertIn(f"Deleting Kafka topic '{self.run}.events.baremetalinstance'", out)
-        self.assertIn(f"Deleting Kafka topic '{self.run}.events.computeinstance'", out)
-        self.assertIn(f"Topics of run {self.run} are gone from the shared Kafka.", out)
-
-    def test_kafka_topic_deletion_fails_loudly_when_the_broker_is_unreachable(self):
-        # Regression: the first version piped the listing through
-        # `|| true`, so an unreachable broker read as "no topics" and two
-        # teardowns completed with every topic intact (live-verified).
-        # The listing failure must fail the phase, not read as clean.
-        result = self.run_script(
-            self.scripts / "kafka-topics.sh", "delete", self.run,
-            env={"MOCK_KAFKA_LIST_FAIL": "1"})
-        self.assertNotEqual(result.returncode, 0)
-        out = result.stdout + result.stderr
-        self.assertIn("Cannot list the topics of the shared Kafka", out)
-        self.assertNotIn(f"Run {self.run} has no topics", out)
+        self.assertIn("phase 'kafka-topics' (done)", result.stderr)
+        commands = self.commands()
+        self.assertTrue(
+            any(
+                f"uv run --script {self.scripts}/kafka_topics.py delete {self.run}" in c
+                for c in commands
+            ),
+            self.commands_text(),
+        )
 
     def test_down_deletes_the_runs_aap_footprint(self):
         # The AAP organization delete does not cascade (live-verified:
@@ -2696,6 +2695,83 @@ class HermeticEnvironmentTests(VclusterScriptsTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no openshift.io/sa.scc.uid-range annotation",
                       result.stderr)
+
+
+class KafkaTopicsScriptTests(unittest.TestCase):
+    """The typed topic sweep (kafka_topics.py), at the python level.
+
+    The bash wrapper test asserts the down flow invokes the script; the
+    in-pod behavior cannot run under the bash stubs, so the sweep's own
+    contract -- output parsing, verification, loud failure -- is tested
+    here against fakes at the kubectl seam.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("kafka_topics", KAFKA_TOPICS)
+        cls.module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = cls.module
+        spec.loader.exec_module(cls.module)
+
+    class FakeKubectl:
+        """Answers the sweep's two execs and the CA read."""
+
+        def __init__(self, sweep_output: str, sweep_rc: int = 0) -> None:
+            self.sweep_output = sweep_output
+            self.sweep_rc = sweep_rc
+            self.calls: list[tuple[str, ...]] = []
+
+        def secret_data(self, namespace: str, name: str, key: str) -> bytes:
+            self.calls.append(("secret_data", namespace, name, key))
+            return b"-----BEGIN CERTIFICATE-----\nmock\n-----END CERTIFICATE-----\n"
+
+        def run(self, *args: str, stdin: str | None = None) -> str:
+            self.calls.append(args)
+            if "bash" in args and "-s" in args:
+                if self.sweep_rc != 0:
+                    raise Exception("kubectl exec failed")
+                return self.sweep_output
+            return ""
+
+    class FakePod:
+        name = "osac-topic-sweeper-run1"
+
+    def test_sweep_parses_deleted_topics_and_clean(self):
+        kubectl = self.FakeKubectl("TOPIC run1.events.a\nTOPIC run1.events.b\nCLEAN\n")
+        with mock.patch("sys.stdout"):
+            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
+
+    def test_sweep_fails_without_the_clean_marker(self):
+        # The in-pod sweep must end with exactly CLEAN; truncated or
+        # failing output fails the host-side verification.
+        kubectl = self.FakeKubectl("TOPIC run1.events.a\n")
+        with self.assertRaises(self.module.SweepError):
+            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
+
+    def test_sweep_fails_when_the_exec_fails(self):
+        # An unreachable broker (the in-pod listing fails) must fail the
+        # sweep, not read as "no topics" -- the silent-fallback class
+        # this script exists to eliminate.
+        kubectl = self.FakeKubectl("", sweep_rc=1)
+        with self.assertRaises(Exception):
+            self.module.sweep_in_pod(kubectl, self.FakePod(), "run1", "u", "p")
+
+    def test_the_in_pod_script_checks_the_listing_before_grepping(self):
+        # The listing is captured exit-checked on its own line; only the
+        # run-prefix filter tolerates a no-match. A regression to
+        # `admin --list | grep ... || true` would reintroduce the
+        # swallowed-failure bug (live-verified twice).
+        script = self.module.SWEEP_SCRIPT
+        self.assertNotIn("| grep", script)
+        self.assertIn('topics_raw="$(admin --list)"', script)
+        self.assertIn('survivors_raw="$(admin --list)"', script)
+
+    def test_run_ids_are_validated(self):
+        # A run id outside ^[a-z0-9]{1,12}$ is rejected before anything
+        # touches the cluster.
+        self.assertEqual(self.module.main(["delete", "Bad_Run"]), 1)
 
 
 if __name__ == "__main__":

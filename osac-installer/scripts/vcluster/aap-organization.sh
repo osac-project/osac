@@ -132,9 +132,15 @@ delete_controller_organization() {
 
 # Fail loudly when anything of the run survives the sweep.
 verify_run_footprint_gone() {
-    local type count survivors=""
+    local type ids count survivors=""
     for type in "${CONTROLLER_SWEEP_TYPES[@]}"; do
-        count="$(aap_list_ids "${type}" | grep -c . || true)"
+        # The listing is exit-checked on its own: an unreachable AAP must
+        # fail the verification, not read as "no objects" (the fallback
+        # class this script exists to eliminate). Only grep's no-match
+        # exit is tolerated, and it means a count of zero.
+        ids="$(aap_list_ids "${type}")" \
+            || die "Cannot verify the ${type} sweep for run ${RUN}."
+        count="$(grep -c . <<<"${ids}")" || true
         [[ "${count}" -eq 0 ]] || survivors="${survivors} ${type}(${count})"
     done
     local org_count

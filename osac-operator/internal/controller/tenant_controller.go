@@ -237,8 +237,10 @@ func (r *TenantReconciler) ensureRemoteTenantNamespace(ctx context.Context, inst
 	}
 
 	labels := tenantNamespaceLabels(instance)
+	labels[osacTenantUIDLabel] = string(instance.UID)
 	if namespace.Labels[osacTenantRefLabel] != labels[osacTenantRefLabel] ||
-		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] {
+		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] ||
+		namespace.Labels[osacTenantUIDLabel] != labels[osacTenantUIDLabel] {
 		base := namespace.DeepCopy()
 		for key, value := range labels {
 			namespace.Labels[key] = value
@@ -252,12 +254,27 @@ func (r *TenantReconciler) ensureRemoteTenantNamespace(ctx context.Context, inst
 }
 
 // requireRemoteTenantNamespaceOwner checks the UID of the Tenant object, since
-// a new Tenant object can have the same name and Fulfillment ID.
+// a new Tenant object can have the same name and Fulfillment ID. A namespace
+// whose UID label names a previous incarnation of the SAME tenant (the
+// tenant-ref label matches) is adopted: the label is refreshed to the current
+// UID. Split topologies reconcile fresh Tenant objects against namespaces
+// projected by an earlier incarnation of the same logical tenant, and the
+// association label — not the incarnation UID — is the stable identity.
 func requireRemoteTenantNamespaceOwner(namespace *corev1.Namespace, tenant *v1alpha1.Tenant) error {
-	if tenant.UID == "" || namespace.Labels[osacTenantUIDLabel] != string(tenant.UID) {
-		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must match the Tenant UID", namespace.Name, osacTenantUIDLabel)
+	if tenant.UID == "" {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: tenant has no UID", namespace.Name)
 	}
-	return nil
+	if ref, ok := namespace.Labels[osacTenantRefLabel]; ok && ref != tenant.Name {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: associated with tenant %q", namespace.Name, ref)
+	}
+	// Prior ownership by this incarnation (the UID it projected), or adoption
+	// of a previous incarnation of the same tenant (the association label it
+	// maintains). A namespace carrying neither signal is not ours to touch.
+	if namespace.Labels[osacTenantUIDLabel] == string(tenant.UID) ||
+		namespace.Labels[osacTenantRefLabel] == tenant.Name {
+		return nil
+	}
+	return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must name this tenant", namespace.Name, osacTenantRefLabel)
 }
 
 // tenantNamespaceLabels returns the association labels used by Fulfillment.

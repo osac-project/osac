@@ -185,9 +185,8 @@ var _ = Describe("VolumeReconciler", func() {
 			}}))).To(Succeed())
 		})
 
-		DescribeTable("creates the requested disk using the tenant's tier", func(imageBacked bool) {
-			const source = "docker://registry.example.test/images/rhel@sha256:1234"
-			if imageBacked {
+		DescribeTable("creates the requested disk using the tenant's tier", func(source, expectedURL string) {
+			if source != "" {
 				vol.Spec.DiskImage = &osacv1alpha1.DiskImageReference{ID: "catalog-123"}
 				reconciler.DiskImagesClient = diskImageCatalog{get: func(id string) (*privatev1.DiskImagesGetResponse, error) {
 					Expect(id).To(Equal("catalog-123"))
@@ -207,12 +206,17 @@ var _ = Describe("VolumeReconciler", func() {
 			Expect(k8sClient.Get(testCtx, diskKey, disk)).To(Succeed())
 			Expect(disk.Annotations).To(HaveKeyWithValue("osac.openshift.io/storage-volume-id", "vol-a"))
 			Expect(disk.Spec.Storage.StorageClassName).To(HaveValue(Equal("tenant-fast")))
-			if imageBacked {
-				Expect(disk.Spec.Source.Registry.URL).To(HaveValue(Equal(source)))
+			if source != "" {
+				Expect(disk.Spec.Source.Registry.URL).To(HaveValue(Equal(expectedURL)))
 			} else {
 				Expect(disk.Spec.Source.Blank).NotTo(BeNil())
 			}
-		}, Entry("blank data disk without a catalog client", false), Entry("registry boot disk", true))
+		},
+			Entry("blank data disk without a catalog client", "", ""),
+			Entry("bare registry reference with a port", "registry.example.test:5000/images/rhel:boot", "docker://registry.example.test:5000/images/rhel:boot"),
+			Entry("Docker registry URL", "docker://registry.example.test/images/rhel:boot", "docker://registry.example.test/images/rhel:boot"),
+			Entry("OCI archive URL", "oci-archive:/images/rhel.tar", "oci-archive:/images/rhel.tar"),
+		)
 
 		It("creates the disk on the configured remote API server despite a same-name disk on the hub", func() {
 			remoteEnv := &envtest.Environment{

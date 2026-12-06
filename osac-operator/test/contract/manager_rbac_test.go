@@ -97,7 +97,7 @@ func TestManagerVMDiskPermissions(t *testing.T) {
 		}{
 			{"cdi.kubevirt.io", "datavolumes", manage},
 			{"", "persistentvolumeclaims", sets.New("get", "list", "watch")},
-			{"storage.k8s.io", "storageclasses", manage},
+			{"storage.k8s.io", "storageclasses", sets.New("get", "list", "watch")},
 		} {
 			t.Run(name+"/"+tc.resource, func(t *testing.T) {
 				allVerbs := sets.New[string]()

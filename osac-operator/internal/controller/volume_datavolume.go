@@ -141,9 +141,13 @@ func (r *VolumeReconciler) resolveDiskImage(ctx context.Context, ref *v1alpha1.D
 	if err != nil {
 		return nil, fmt.Errorf("get DiskImage %q: %w", ref.ID, err)
 	}
-	url := resp.GetObject().GetSpec().GetSourceRef()
-	if strings.TrimSpace(url) == "" {
+	url := strings.TrimSpace(resp.GetObject().GetSpec().GetSourceRef())
+	if url == "" {
 		return nil, fmt.Errorf("DiskImage %q has no source reference", ref.ID)
+	}
+	// Catalog entries may omit the registry transport that CDI requires.
+	if !strings.Contains(url, "://") && !strings.HasPrefix(url, "oci-archive:") {
+		url = "docker://" + url
 	}
 	return &datavolume.ResolvedDiskImage{URL: url}, nil
 }

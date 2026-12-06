@@ -276,12 +276,8 @@ rules:
   resources:
   - storageclasses
   verbs:
-  - create
-  - delete
   - get
   - list
-  - patch
-  - update
   - watch
 - apiGroups:
   - topolvm.io

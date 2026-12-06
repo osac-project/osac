@@ -40,7 +40,7 @@ import (
 )
 
 var _ = Describe("VM disk RBAC", func() {
-	It("allows DataVolume and StorageClass management and read-only PVC access", func() {
+	It("allows DataVolume management and read-only access to StorageClasses and PVCs", func() {
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		role := &rbacv1.ClusterRole{}
@@ -72,24 +72,29 @@ var _ = Describe("VM disk RBAC", func() {
 		Expect(apierrors.IsForbidden(operator.Create(ctx, pvc))).To(BeTrue())
 		Expect(apierrors.IsForbidden(operator.Delete(ctx, pvc))).To(BeTrue())
 
+		sc := &storagev1.StorageClass{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "vm-disk-"}, Provisioner: "kubernetes.io/no-provisioner",
+		}
+		Expect(apierrors.IsForbidden(operator.Create(ctx, sc))).To(BeTrue())
+		Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ctx, sc)
+		Expect(operator.Get(ctx, client.ObjectKeyFromObject(sc), &storagev1.StorageClass{})).To(Succeed())
+		Expect(operator.List(ctx, &storagev1.StorageClassList{})).To(Succeed())
+		Expect(apierrors.IsForbidden(operator.Delete(ctx, sc))).To(BeTrue())
+
 		dv := datavolume.BuildDataVolume(&osacv1alpha1.Volume{Spec: osacv1alpha1.VolumeSpec{
 			ComputeInstance: &osacv1alpha1.ComputeInstanceLocalReference{ID: "vm"},
 			DiskKey:         "disk-1",
 			SizeGiB:         1,
 		}}, "default", nil)
-		sc := &storagev1.StorageClass{
-			ObjectMeta: metav1.ObjectMeta{GenerateName: "vm-disk-"}, Provisioner: "kubernetes.io/no-provisioner",
-		}
-		for _, obj := range []client.Object{dv, sc} {
-			Expect(operator.Create(ctx, obj)).To(Succeed())
-			DeferCleanup(func() error { return client.IgnoreNotFound(operator.Delete(ctx, obj)) })
-			Expect(operator.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
-			obj.SetLabels(map[string]string{"disk": "updated"})
-			Expect(operator.Update(ctx, obj)).To(Succeed())
-			patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
-			obj.SetLabels(map[string]string{"disk": "patched"})
-			Expect(operator.Patch(ctx, obj, patch)).To(Succeed())
-			Expect(operator.Delete(ctx, obj)).To(Succeed())
-		}
+		Expect(operator.Create(ctx, dv)).To(Succeed())
+		DeferCleanup(func() error { return client.IgnoreNotFound(operator.Delete(ctx, dv)) })
+		Expect(operator.Get(ctx, client.ObjectKeyFromObject(dv), dv)).To(Succeed())
+		dv.SetLabels(map[string]string{"disk": "updated"})
+		Expect(operator.Update(ctx, dv)).To(Succeed())
+		patch := client.MergeFrom(dv.DeepCopy())
+		dv.SetLabels(map[string]string{"disk": "patched"})
+		Expect(operator.Patch(ctx, dv, patch)).To(Succeed())
+		Expect(operator.Delete(ctx, dv)).To(Succeed())
 	})
 })

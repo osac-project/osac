@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 
+	corev1 "k8s.io/api/core/v1"
 	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 
 	"github.com/osac-project/osac/osac-operator/test/utils"
@@ -84,10 +85,16 @@ spec:
 		_, err = kubectl("", "--context="+targetContext, "--as", identity, "-n", namespace, "delete", crd, "disk")
 		Expect(err).NotTo(HaveOccurred())
 
-		for _, verb := range []string{"get", "list", "watch", "create", "update", "patch", "delete"} {
+		for _, verb := range []string{"get", "list", "watch"} {
 			_, err := runMgmtKubectl("auth", "can-i", verb, "storageclasses.storage.k8s.io",
 				"--all-namespaces", "--as", identity, "--quiet")
 			Expect(err).NotTo(HaveOccurred(), "%s storageclasses", verb)
+		}
+		for _, verb := range []string{"create", "update", "patch", "delete"} {
+			out, err := runMgmtKubectl("auth", "can-i", verb, "storageclasses.storage.k8s.io",
+				"--all-namespaces", "--as", identity)
+			Expect(err).To(HaveOccurred(), "expected %s storageclasses to be denied", verb)
+			Expect(lastNonEmptyLine(string(out))).To(Equal("no"))
 		}
 		for _, verb := range []string{"get", "list", "watch"} {
 			_, err := runMgmtKubectl("auth", "can-i", verb, "persistentvolumeclaims",
@@ -132,11 +139,15 @@ var _ = Describe("Volume controller startup", func() {
 })
 
 // Called with the two-Kind fixture's deployed operator and a resolved tenant tier.
-func verifyRemoteVolumeProvisioning(remoteKubeconfig, tenant, class string) {
+func verifyRemoteVolumeProvisioning(remoteKubeconfig, tenant, tenantUID, class string) {
 	name := "vm-disk-" + uniqueSuffix()
 	diskName := "ci-" + name + "-data-1"
-	_, err := runKubectlWithKubeconfig(remoteKubeconfig, "create", "namespace", tenant)
+	out, err := runKubectlWithKubeconfig(remoteKubeconfig, "get", "namespace", tenant, "-o", "json")
 	Expect(err).NotTo(HaveOccurred())
+	var namespace corev1.Namespace
+	Expect(json.Unmarshal(out, &namespace)).To(Succeed())
+	Expect(namespace.Labels).To(HaveKeyWithValue(osacTenantUIDLabel, tenantUID))
+
 	uid, err := createMgmtFixtureFromYAML(fmt.Sprintf(`apiVersion: osac.openshift.io/v1alpha1
 kind: Volume
 metadata:

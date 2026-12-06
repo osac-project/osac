@@ -482,7 +482,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 		}, 60*time.Second, 2*time.Second).Should(Succeed())
 
 		By("provisioning an owned Volume on the VM target using that tier")
-		verifyRemoteVolumeProvisioning(remoteKubeconfigPath, remoteTestTenantName, remoteWorkloadStorageClass)
+		verifyRemoteVolumeProvisioning(remoteKubeconfigPath, remoteTestTenantName, tenantUID, remoteWorkloadStorageClass)
 
 		By("creating a second-tier StorageClass on the remote Kind cluster and verifying live watch updates")
 		_, err = runKubectlWithStdin(

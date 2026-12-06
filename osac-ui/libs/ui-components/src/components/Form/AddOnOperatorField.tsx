@@ -14,10 +14,9 @@ import {
 } from '@patternfly/react-core';
 import { useField } from 'formik';
 
-import { type AddOnOperator, AddOnOperators } from '@osac/types';
+import { AddOnOperators } from '@osac/types';
 
-import { cel } from '../../api/cel';
-import { useListResource } from '../../api/use-resource';
+import { useListAllResources } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -29,7 +28,6 @@ import {
   resolveOperatorReference,
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
-import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
 
 interface AddOnOperatorFieldProps {
   name: string;
@@ -45,41 +43,25 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [announcement, setAnnouncement] = useState('');
-  const filter = search
-    ? cel<AddOnOperator>((builder) =>
-        builder.or(
-          builder.field('title').contains(search),
-          builder.field('metadata.name').contains(search),
-        ),
-      )
-    : undefined;
-  const pageQuery = useListResource(AddOnOperators, {
-    filter,
-    limit: PAGE_SIZE,
-    offset: (page - 1) * PAGE_SIZE,
-  });
+  const { data, error, isFetching, isPending, refetch } = useListAllResources(AddOnOperators);
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);
-  const pageItems = pageQuery.data?.items ?? [];
-  const metadataQuery = useOperatorSelectionMetadata(
-    pageItems,
-    selectedIds,
-    !pageQuery.isFetching && !pageQuery.error,
-  );
-  const operators = metadataQuery.data ?? pageItems;
-  const metadataPending = metadataQuery.isPending;
+  const operators = data?.items ?? [];
+  const matches = search
+    ? operators.filter(
+        (operator) => operator.title.includes(search) || operator.metadata?.name.includes(search),
+      )
+    : operators;
+  const pageItems = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const requiredIds = requiredDependencyIds(operators, selectedIds);
   const disabledReasons = Object.fromEntries(
     pageItems.map((operator) => [
       operator.id,
-      metadataPending
-        ? t('Loading operator details…')
-        : operatorDisabledReason(operators, selectedIds, operator.id, version, t),
+      operatorDisabledReason(operators, selectedIds, operator.id, version, t),
     ]),
   );
-  const error = pageQuery.error || metadataQuery.error;
-  const loading = pageQuery.isFetching;
-  const total = pageQuery.data?.total ?? 0;
+  const loading = isFetching;
+  const total = matches.length;
 
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
@@ -139,9 +121,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
                 const required =
-                  metadataPending ||
-                  Boolean(metadataQuery.error) ||
-                  requiredIds.has(operator?.id || reference.id);
+                  isPending || Boolean(error) || requiredIds.has(operator?.id || reference.id);
                 return (
                   <Label
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
@@ -186,8 +166,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 variant="link"
                 isInline
                 onClick={() => {
-                  void pageQuery.refetch();
-                  void metadataQuery.refetch();
+                  void refetch();
                 }}
               >
                 {t('Retry')}
@@ -202,7 +181,6 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </StackItem>
         ) : (
           <StackItem>
-            {metadataPending ? <span role="status">{t('Loading operator details…')}</span> : null}
             <AddOnOperatorPicker
               operators={pageItems}
               selectedIds={selectedIds}

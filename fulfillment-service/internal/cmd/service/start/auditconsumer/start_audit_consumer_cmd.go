@@ -122,12 +122,11 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 		}
 	})
 	go func() {
-		defer close(done)
-		if err := consumer.Run(ctx); err != nil {
-			if !errors.Is(err, context.Canceled) {
-				c.logger.ErrorContext(ctx, "Audit consumer stopped with error", slog.Any("error", err))
-				sequence.Start(1)
-			}
+		err := consumer.Run(ctx)
+		close(done)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			c.logger.ErrorContext(ctx, "Audit consumer stopped with error", slog.Any("error", err))
+			sequence.Start(1)
 		}
 	}()
 	return sequence.Wait()

@@ -1352,6 +1352,19 @@ OUTER_AAP_CHART := ../osac-aap/charts/aap
 .PHONY: install-outer
 install-outer: install-infra ## Prepare the long-lived outer cluster for vcluster runs (PLATFORM=openshift PROFILE=full-ci NS= AAP_LICENSE_FILE= required)
 	oc create namespace $(NS) --dry-run=client -o yaml | oc apply -f -
+	# The remote-access identity install-osac's stage-remote-cluster-secret
+	# mints a token for: setup-remote-cluster.sh creates the ServiceAccount
+	# and its cluster access on the outer cluster, once, here. The outer
+	# cluster is this target's own target, so its kubeconfig is the ambient
+	# KUBECONFIG the caller runs install-outer with. SKIP_PREREQUISITES:
+	# install-infra already deployed LVMS and CNV on the outer cluster, and
+	# the script's LVMCluster create is rejected as a duplicate.
+	REMOTE_KUBECONFIG="$${KUBECONFIG}" \
+	REMOTE_STORAGE_CLASS="$(REMOTE_STORAGE_CLASS)" \
+	EVPN_VALUES="$(EVPN_VALUES)" \
+	INSTALLER_NAMESPACE="$(NS)" \
+	SKIP_PREREQUISITES=true \
+	bash scripts/setup-remote-cluster.sh prepare
 	oc create secret generic config-as-code-manifest-ig \
 		--from-file=license.zip="$${AAP_LICENSE_FILE}" \
 		-n $(NS) --dry-run=client -o yaml | oc apply --server-side -f -

@@ -92,6 +92,22 @@ cmd_up() {
     validate_env
     log "Bringing run ${RUN} up (suite: ${SUITE}, outer: ${REMOTE_KUBECONFIG})."
 
+    # A pre-existing database is a predecessor's residue this up must not
+    # inherit: db-init recreates idempotently (WHERE NOT EXISTS), so the
+    # install would silently connect to the old incarnation's state --
+    # tenants whose Keycloak organizations the freshly imported realm
+    # lacks, and the e2e fixtures' tenant bootstrap answers AlreadyExists
+    # and never creates the IdP side (live-verified: a from-scratch rerun
+    # failed every suite fixture on exactly this). The down flow drops
+    # the databases; refusing here closes the loop for a predecessor
+    # whose down never ran. The check is exact, not name-scoped: it names
+    # this run's own database.
+    if outer_kubectl -n osac-infra exec deployment/postgres -- \
+        psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${RUN}_service'" 2>/dev/null \
+        | grep -q 1; then
+        die "Database '${RUN}_service' already exists in the shared PostgreSQL: a previous incarnation of run ${RUN} left it behind. Run 'make vcluster-down RUN=${RUN}' first -- its postgres-databases phase drops it -- or drop the database manually. Refusing to inherit stale state."
+    fi
+
     run_phase "vcluster-check" "${SCRIPT_DIR}/vcluster-runtime.sh" check
     run_phase "create-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" create-cluster "${RUN}"
     run_phase "overlay" overlay_render "${RUN}"

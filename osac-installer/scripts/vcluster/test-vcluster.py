@@ -363,7 +363,7 @@ case "$cmd" in
     if [[ "${positional[1]:-}" == deployment/postgres ]]; then
       case "$*" in
         *"DROP DATABASE"*|*"DROP ROLE"*) echo "$*"; exit 0 ;;
-        *"pg_database"*) echo "0"; exit 0 ;;
+        *"pg_database"*) echo "${MOCK_PG_DATABASE_EXIST:-0}"; exit 0 ;;
         *) echo "kubectl stub: unexpected postgres exec: $*" >&2; exit 1 ;;
       esac
     fi
@@ -2313,6 +2313,25 @@ class VclusterRunTests(VclusterScriptsTest):
                             for c in commands))
         self.assertFalse(any(f"kafka-users.sh create" in c for c in commands))
         self.assertFalse(any(f"openbao-namespace.sh create" in c for c in commands))
+
+    def test_up_refuses_a_predecessors_leftover_database(self):
+        # db-init recreates idempotently (WHERE NOT EXISTS), so a database
+        # left behind by a predecessor whose down never ran is inherited
+        # silently: stale tenants without their Keycloak organizations
+        # (live-verified: a from-scratch rerun failed every e2e fixture on
+        # the missing organization). Up must refuse before creating
+        # anything, naming the remediation.
+        result = self.run_script(
+            self.scripts / "vcluster-run.sh", "up", self.run,
+            env={"MOCK_PG_DATABASE_EXIST": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Database '{self.run}_service' already exists", result.stderr)
+        self.assertIn(f"vcluster-down RUN={self.run}", result.stderr)
+        self.assertIn("Refusing to inherit stale state", result.stderr)
+        # Nothing was created: the refusal precedes every phase.
+        commands = self.commands()
+        self.assertFalse(any("create-cluster" in c for c in commands))
+        self.assertFalse(any("keycloak-realm.sh create" in c for c in commands))
 
     def test_up_aborts_when_the_bootstrap_cannot_mint_the_token(self):
         result = self.run_script(

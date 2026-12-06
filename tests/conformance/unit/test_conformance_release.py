@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import gzip
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -13,7 +11,12 @@ import pytest
 
 from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
-from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, installed_release, verify_releases
+from tests.conformance.release import (
+    RELEASE_INFO_CONFIG_MAP,
+    SKIP_RELEASE_CHECK_FLAG,
+    installed_release,
+    verify_releases,
+)
 from tests.conformance.testing import make_config
 
 _KUBECONFIG = make_config(Path("/config")).target_kubeconfig
@@ -24,37 +27,27 @@ def _config(release: str = "0.0.1", namespace: str = _NAMESPACE) -> Config:
     return replace(make_config(Path("/config")), osac_release=release, target_namespace=namespace)
 
 
-def _secret(encoded: str, release: str = "osac") -> dict[str, object]:
-    return {"metadata": {"name": f"sh.helm.release.v1.{release}.v1"}, "data": {"release": encoded}}
-
-
-def _release_secret(
-    chart: str = "osac", version: str = "0.0.1", *, layers: int = 2, release: str = "osac", include_name: bool = True
+def _configmap(
+    chart: object = "osac", version: object = "0.0.1", *, name: str = RELEASE_INFO_CONFIG_MAP
 ) -> dict[str, object]:
-    document: dict[str, object] = {"version": 1, "chart": {"metadata": {"name": chart, "version": version}}}
-    if include_name:
-        document["name"] = release
-    encoded = base64.b64encode(gzip.compress(json.dumps(document).encode()))
-    if layers == 2:
-        encoded = base64.b64encode(encoded)
-    return _secret(encoded.decode(), release)
+    return {"metadata": {"name": name}, "data": {"chart": chart, "version": version}}
 
 
 def _kubectl(
-    *secrets: dict[str, object], calls: list[tuple[tuple[str, ...], dict[str, object]]] | None = None
+    document: object, calls: list[tuple[tuple[str, ...], dict[str, object]]] | None = None
 ) -> Callable[..., str]:
     def fake(*args: str, **kwargs: object) -> str:
         if calls is not None:
             calls.append((args, kwargs))
-        return json.dumps({"items": list(secrets)})
+        return json.dumps(document)
 
     return fake
 
 
-def test_reads_the_umbrella_chart_version() -> None:
+def test_reads_the_release_from_the_named_configmap() -> None:
     calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
-    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_release_secret(), calls=calls)) == "0.0.1"
+    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_configmap(), calls=calls)) == "0.0.1"
 
     command, options = calls[0]
     assert command == (
@@ -62,130 +55,88 @@ def test_reads_the_umbrella_chart_version() -> None:
         "--kubeconfig",
         str(_KUBECONFIG),
         "get",
-        "secrets",
+        "configmap",
+        RELEASE_INFO_CONFIG_MAP,
         "-n",
         _NAMESPACE,
-        "-l",
-        "owner=helm,status=deployed",
         "-o",
         "json",
     )
     assert options == {"timeout": 60}
 
 
-def test_decodes_a_single_base64_layer() -> None:
-    secret = _release_secret(layers=1)
+def test_a_missing_configmap_names_the_predating_chart() -> None:
+    def fake(*_args: str, **_kwargs: object) -> str:
+        raise RuntimeError(f'Error from server (NotFound): configmaps "{RELEASE_INFO_CONFIG_MAP}" not found')
 
-    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(secret)) == "0.0.1"
-
-
-def test_ignores_other_charts() -> None:
-    other = _release_secret(chart="osac-ui", version="9.9.9")
-
-    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(other, _release_secret())) == "0.0.1"
-
-
-def test_no_deployed_umbrella_release_is_a_configuration_error() -> None:
     with pytest.raises(ConfigError) as raised:
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl())
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=fake)
 
     message = str(raised.value)
-    assert "osac" in message
-    assert _NAMESPACE in message
+    assert RELEASE_INFO_CONFIG_MAP in message
+    assert "predate" in message
 
 
-def test_two_deployed_umbrella_releases_are_a_configuration_error() -> None:
-    secrets = [_release_secret(version="0.0.7", release="osac"), _release_secret(version="0.0.7", release="osac-next")]
+def test_forbidden_configmap_access_mentions_the_required_permission() -> None:
+    def fake(*_args: str, **_kwargs: object) -> str:
+        raise RuntimeError(
+            'configmaps "osac-release-info" is forbidden: User '
+            '"system:serviceaccount:osac:conformance" cannot get resource "configmaps"'
+        )
 
     with pytest.raises(ConfigError) as raised:
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(*secrets))
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=fake)
 
     message = str(raised.value)
-    assert "more than one" in message
-    assert "'osac'" in message and "'osac-next'" in message
-    assert "0.0.7" in message
-
-
-def test_two_releases_without_a_document_name_use_the_secret_name() -> None:
-    secrets = [
-        _release_secret(version="0.0.7", release="osac"),
-        _release_secret(version="0.0.7", release="osac-next", include_name=False),
-    ]
-
-    with pytest.raises(ConfigError) as raised:
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(*secrets))
-
-    assert "'osac-next'" in str(raised.value)
-
-
-def test_a_secret_without_a_release_payload_is_skipped() -> None:
-    empty = _secret("", release="osac-old")
-
-    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(empty, _release_secret())) == "0.0.1"
+    assert f"get on configmap {RELEASE_INFO_CONFIG_MAP!r}" in message
 
 
 def test_kubectl_failure_is_a_configuration_error() -> None:
     def fake(*_args: str, **_kwargs: object) -> str:
-        raise RuntimeError("forbidden: cannot list secrets")
+        raise RuntimeError("connection refused")
 
-    with pytest.raises(ConfigError, match="forbidden"):
+    with pytest.raises(ConfigError, match="cannot read the OSAC release installed"):
         installed_release(_KUBECONFIG, _NAMESPACE, run_command=fake)
 
 
-def test_kubectl_output_that_is_not_json_is_a_configuration_error() -> None:
-    with pytest.raises(ConfigError, match="cannot read the Helm releases"):
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=lambda *_args, **_kwargs: "Warning: not json")
+def test_output_that_is_not_json_is_a_configuration_error() -> None:
+    with pytest.raises(ConfigError, match="cannot read the OSAC release metadata"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=lambda *_args, **_kwargs: "not json")
 
 
-def test_items_that_are_not_a_list_is_a_configuration_error() -> None:
-    with pytest.raises(ConfigError, match="no items list"):
-        installed_release(
-            _KUBECONFIG, _NAMESPACE, run_command=lambda *_args, **_kwargs: json.dumps({"items": {"a": 1}})
-        )
+def test_output_that_is_not_a_mapping_is_a_configuration_error() -> None:
+    with pytest.raises(ConfigError, match="is not a ConfigMap"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=lambda *_args, **_kwargs: json.dumps([]))
 
 
-def test_malformed_release_is_a_configuration_error() -> None:
-    with pytest.raises(ConfigError) as raised:
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret("bm90IGpzb24=")))
+def test_configmap_without_data_is_a_configuration_error() -> None:
+    document = {"metadata": {"name": RELEASE_INFO_CONFIG_MAP}}
 
-    message = str(raised.value)
-    assert "1 deployed release payload could not be decoded" in message
-    assert "sh.helm.release.v1.osac.v1" in message
+    with pytest.raises(ConfigError, match="has no data"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(document))
 
 
-def test_truncated_release_payload_is_a_configuration_error() -> None:
-    document = {"name": "osac", "chart": {"metadata": {"name": "osac", "version": "0.0.1"}}}
-    compressed = gzip.compress(json.dumps(document).encode())
-    encoded = base64.b64encode(compressed[: len(compressed) // 2]).decode()
-
-    with pytest.raises(ConfigError, match="could not be decoded"):
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret(encoded)))
+def test_configmap_for_a_different_chart_is_a_configuration_error() -> None:
+    with pytest.raises(ConfigError, match="expected 'osac'"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_configmap(chart="osac-ui", version="9.9.9")))
 
 
-def test_undecodable_unrelated_release_does_not_block_the_umbrella_release() -> None:
-    malformed = _secret("bm90IGpzb24=", release="other")
-
-    assert installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(malformed, _release_secret())) == "0.0.1"
-
-
-def test_release_that_is_not_a_mapping_is_a_configuration_error() -> None:
-    encoded = base64.b64encode(gzip.compress(b"[1, 2]")).decode()
-
-    with pytest.raises(ConfigError, match="could not be decoded"):
-        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_secret(encoded)))
+def test_configmap_without_a_version_is_a_configuration_error() -> None:
+    with pytest.raises(ConfigError, match="has no 'version' entry"):
+        installed_release(_KUBECONFIG, _NAMESPACE, run_command=_kubectl(_configmap(version=None)))
 
 
 def test_matching_releases_pass() -> None:
     calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
-    verify_releases(_config(), "0.0.1", run_command=_kubectl(_release_secret(), calls=calls))
+    verify_releases(_config(), "0.0.1", run_command=_kubectl(_configmap(), calls=calls))
 
     assert calls[0][0][2] == str(_config().target_kubeconfig)
 
 
 def test_configuration_and_installed_mismatch_names_both() -> None:
     with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.2"), "0.0.2", run_command=_kubectl(_release_secret(version="0.0.1")))
+        verify_releases(_config("0.0.2"), "0.0.2", run_command=_kubectl(_configmap(version="0.0.1")))
 
     message = str(raised.value)
     assert "0.0.2" in message and "0.0.1" in message
@@ -194,7 +145,7 @@ def test_configuration_and_installed_mismatch_names_both() -> None:
 
 def test_configuration_and_suite_image_mismatch_names_both() -> None:
     with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.2"), "sha-commit", run_command=_kubectl(_release_secret(version="0.0.2")))
+        verify_releases(_config("0.0.2"), "sha-commit", run_command=_kubectl(_configmap(version="0.0.2")))
 
     message = str(raised.value)
     assert "0.0.2" in message and "sha-commit" in message
@@ -202,7 +153,7 @@ def test_configuration_and_suite_image_mismatch_names_both() -> None:
 
 def test_every_mismatch_is_reported() -> None:
     with pytest.raises(ConfigError) as raised:
-        verify_releases(_config("0.0.3"), "0.0.2", run_command=_kubectl(_release_secret(version="0.0.1")))
+        verify_releases(_config("0.0.3"), "0.0.2", run_command=_kubectl(_configmap(version="0.0.1")))
 
     checks = raised.value.checks
     assert any("does not match the OSAC release installed" in check and "'0.0.1'" in check for check in checks)
@@ -212,26 +163,11 @@ def test_every_mismatch_is_reported() -> None:
 
 def test_unknown_suite_image_release_is_a_configuration_error() -> None:
     with pytest.raises(ConfigError) as raised:
-        verify_releases(_config(), "", run_command=_kubectl(_release_secret()))
+        verify_releases(_config(), "", run_command=_kubectl(_configmap()))
 
     message = str(raised.value)
     assert "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE" in message
     assert "org.osac.conformance.release" in message
-    assert SKIP_RELEASE_CHECK_FLAG in message
-
-
-def test_forbidden_secret_access_mentions_the_required_permission() -> None:
-    def fail(*_args: object, **_kwargs: object) -> str:
-        raise RuntimeError(
-            'secrets is forbidden: User "system:serviceaccount:osac:conformance" '
-            'cannot list resource "secrets" in API group "" in the namespace "osac"'
-        )
-
-    with pytest.raises(ConfigError) as raised:
-        verify_releases(_config(), "0.0.1", run_command=fail)
-
-    message = str(raised.value)
-    assert "get and list on secrets" in message
     assert SKIP_RELEASE_CHECK_FLAG in message
 
 

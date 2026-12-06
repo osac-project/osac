@@ -11,6 +11,7 @@ from tests.conformance import cli
 from tests.conformance.catalog import Catalog, ProfileDefinition
 from tests.conformance.cli import Runtime, _parser, main
 from tests.conformance.errors import ConfigError
+from tests.conformance.image import ImageReleaseConflict
 from tests.conformance.model import Classification, Selector, TestIdentity
 from tests.conformance.output import OutputSink
 from tests.conformance.redact import Redactor
@@ -301,6 +302,7 @@ def test_skip_release_check_is_recorded_in_the_report(
 
     data = yaml.safe_load((results / "conformance-report.yaml").read_text())
     assert data["releaseCheckSkipped"] is True
+    assert data["result"] == "unverified"
     assert "release check skipped" in capsys.readouterr().err
 
 
@@ -322,3 +324,50 @@ def test_a_stale_results_directory_does_not_mask_a_release_mismatch(
     assert "does not match the suite image release" in err
     assert "is not empty" not in err
     assert not tree.collected
+
+
+def test_a_conflicting_image_release_override_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("token", "hub"):
+        (tmp_path / name).write_text(name)
+    config = tmp_path / "conformance.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "osacRelease": "1.4.0",
+                "target": {
+                    "kubeconfig": str(tmp_path / "hub"),
+                    "apiURL": "http://target.example.test",
+                    "tokenFile": str(tmp_path / "token"),
+                },
+            },
+            sort_keys=False,
+        )
+    )
+    catalog = tmp_path / "catalog.yaml"
+    catalog.write_text(
+        yaml.safe_dump(
+            {
+                "selectors": [{"id": "generic", "type": "marker", "markers": ["conformance_generic"]}],
+                "profiles": [{"id": "generic", "selectors": ["generic"]}],
+            },
+            sort_keys=False,
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "suite_image_digest", lambda *_args, **_kwargs: "")
+
+    def conflict(*_args: object, **_kwargs: object) -> str:
+        raise ImageReleaseConflict(
+            "OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE is '0.0.2' but the suite image itself reports '0.0.1'"
+        )
+
+    monkeypatch.setattr(cli, "suite_image_release", conflict)
+
+    rc = main(
+        ["list", "--config", "conformance.yaml", "--catalog", str(catalog), "--results", str(tmp_path / "results")]
+    )
+
+    assert rc == 2
+    assert "itself reports '0.0.1'" in capsys.readouterr().err

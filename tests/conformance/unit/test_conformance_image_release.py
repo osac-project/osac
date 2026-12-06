@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.conformance import image
+from tests.conformance.image import ImageReleaseConflict
 
 _PODMAN_SOCKET = Path("/run/podman/podman.sock")
 _DOCKER_SOCKET = Path("/var/run/docker.sock")
@@ -39,14 +40,35 @@ def _label_endpoint(monkeypatch: pytest.MonkeyPatch, payload: Mapping[str, objec
     monkeypatch.setattr(image, "_get", fake_get)
 
 
-def test_explicit_image_release_wins_over_the_socket(monkeypatch: pytest.MonkeyPatch) -> None:
-    def unexpected(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("the socket must not be read when the release is explicit")
-
-    monkeypatch.setattr(image, "container_inspect", unexpected)
+def test_explicit_release_is_accepted_when_metadata_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_container(monkeypatch)
     monkeypatch.setenv("OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE", "0.0.1")
 
     assert image.suite_image_release(_PODMAN_SOCKET, container_id="id") == "0.0.1"
+
+
+def test_explicit_release_matching_the_label_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    _inspect(monkeypatch, {"Config": {"Labels": {_RELEASE_LABEL: "0.0.1"}}})
+    monkeypatch.setenv("OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE", "0.0.1")
+
+    assert image.suite_image_release(_PODMAN_SOCKET, container_id="id") == "0.0.1"
+
+
+def test_explicit_release_conflicting_with_the_label_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _inspect(monkeypatch, {"Config": {"Labels": {_RELEASE_LABEL: "0.0.1"}}})
+    monkeypatch.setenv("OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE", "0.0.2")
+
+    with pytest.raises(ImageReleaseConflict, match=r"reports '0\.0\.1'"):
+        image.suite_image_release(_PODMAN_SOCKET, container_id="id")
+
+
+def test_explicit_release_conflicting_with_the_tag_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_image_endpoint(monkeypatch)
+    _inspect(monkeypatch, {"ImageName": "ghcr.io/osac-project/osac-conformance:0.0.1"})
+    monkeypatch.setenv("OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE", "0.0.2")
+
+    with pytest.raises(ImageReleaseConflict, match=r"reports '0\.0\.1'"):
+        image.suite_image_release(_PODMAN_SOCKET, container_id="id")
 
 
 def test_image_label_wins_over_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,11 +108,20 @@ def test_docker_reference_is_used_for_the_tag(monkeypatch: pytest.MonkeyPatch) -
     assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.3"
 
 
-def test_digest_reference_uses_the_image_label(monkeypatch: pytest.MonkeyPatch) -> None:
-    _inspect(monkeypatch, {"Config": {"Image": "ghcr.io/osac-project/osac-conformance@sha256:abc"}})
-    _label_endpoint(monkeypatch, {"Config": {"Labels": {_RELEASE_LABEL: "0.0.1"}}})
+def test_the_label_is_looked_up_by_the_immutable_image_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    paths: list[str] = []
+    payload = {"Image": "sha256:immutable", "ImageName": "ghcr.io/osac-project/osac-conformance:dev"}
 
-    assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.1"
+    def fake_get(_socket_path: Path, path: str) -> Mapping[str, object] | None:
+        paths.append(path)
+        return {"Config": {"Labels": {_RELEASE_LABEL: "0.0.1"}}} if "/images/" in path else None
+
+    _inspect(monkeypatch, payload)
+    monkeypatch.setattr(image, "_get", fake_get)
+
+    assert image.suite_image_release(_PODMAN_SOCKET, container_id="id") == "0.0.1"
+    assert any("sha256%3Aimmutable" in path for path in paths)
+    assert not any("osac-conformance" in path for path in paths)
 
 
 def test_unknown_release_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,7 +132,7 @@ def test_unknown_release_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_image_endpoint_label_wins_over_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
-    _inspect(monkeypatch, {"Config": {"Image": "ghcr.io/osac-project/osac-conformance:dev"}})
+    _inspect(monkeypatch, {"Image": "sha256:id", "Config": {"Image": "ghcr.io/osac-project/osac-conformance:dev"}})
     _label_endpoint(monkeypatch, {"Config": {"Labels": {_RELEASE_LABEL: "0.0.1"}}})
 
     assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.1"
@@ -121,7 +152,7 @@ def test_unreachable_container_is_empty(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_image_endpoint_failure_falls_back_to_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
-    _inspect(monkeypatch, {"Config": {"Image": "osac-conformance:0.0.4"}})
+    _inspect(monkeypatch, {"Image": "sha256:id", "Config": {"Image": "osac-conformance:0.0.4"}})
 
     def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("image endpoint unavailable")
@@ -132,7 +163,9 @@ def test_image_endpoint_failure_falls_back_to_the_tag(monkeypatch: pytest.Monkey
 
 
 def test_image_endpoint_top_level_labels_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    _inspect(monkeypatch, {"Config": {"Image": "ghcr.io/osac-project/osac-conformance@sha256:abc"}})
+    _inspect(
+        monkeypatch, {"Image": "sha256:id", "Config": {"Image": "ghcr.io/osac-project/osac-conformance@sha256:abc"}}
+    )
     _label_endpoint(monkeypatch, {"Labels": {_RELEASE_LABEL: "0.0.5"}})
 
     assert image.suite_image_release(_DOCKER_SOCKET, container_id="id") == "0.0.5"

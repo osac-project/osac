@@ -18,7 +18,7 @@ from tests.conformance.cleaner import Cleaner
 from tests.conformance.config import Config, load_config
 from tests.conformance.diagnostics import DiagnosticsCollector
 from tests.conformance.errors import CommandLineError, ConfigError
-from tests.conformance.image import suite_image_digest, suite_image_release
+from tests.conformance.image import ImageReleaseConflict, suite_image_digest, suite_image_release
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
@@ -167,6 +167,10 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
     results = Path(args.results)
     redactor = redactor_for_config(config)
     socket_path = Path(args.runtime_socket) if args.runtime_socket is not None else None
+    try:
+        image_release = suite_image_release(socket_path)
+    except ImageReleaseConflict as exc:
+        raise ConfigError([str(exc)]) from None
     return Runtime(
         config=config,
         catalog=catalog,
@@ -176,7 +180,7 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
         redactor=redactor,
         output=OutputSink(results, redactor),
         suite_image_digest=suite_image_digest(socket_path),
-        suite_image_release=suite_image_release(socket_path),
+        suite_image_release=image_release,
     )
 
 

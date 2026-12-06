@@ -30,6 +30,7 @@ class Result(StrEnum):
 class Verdict(StrEnum):
     CONFORMANT = "conformant"
     IN_PROGRESS = "in progress"
+    UNVERIFIED = "unverified"
 
 
 class CheckResult(StrEnum):

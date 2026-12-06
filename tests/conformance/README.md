@@ -31,10 +31,10 @@ A non-blocking settings check:
 ```python
 import pytest
 
+
 @pytest.mark.conformance_netris
 @pytest.mark.conformance_non_blocking
-def test_netris_settings_are_present() -> None:
-    ...
+def test_netris_settings_are_present() -> None: ...
 ```
 
 A blocking test that counts toward both `generic` and `vm` (no classification marker needed):
@@ -42,8 +42,7 @@ A blocking test that counts toward both `generic` and `vm` (no classification ma
 ```python
 @pytest.mark.conformance_generic
 @pytest.mark.conformance_vmaas
-def test_vm_lifecycle() -> None:
-    ...
+def test_vm_lifecycle() -> None: ...
 ```
 
 - A test with no classification marker is blocking.
@@ -141,6 +140,15 @@ uv run pytest -q tests/conformance/unit
 CI runs them on changes under `tests/conformance/`, the shared E2E helpers they
 import (`tests/e2e/core/`) and the root `pyproject.toml`, and the scheduled unit
 run includes them. They are not shipped in the suite image.
+
+## Release agreement
+
+`list` and `run` compare `osacRelease`, the version in the target namespace's
+`osac-release-info` ConfigMap, and the suite image release before any test
+runs. They exit `2` on a disagreement. The operator-facing details, including
+the ConfigMap permission and the development-only `--skip-release-check`
+escape hatch, are in the
+[running guide](../../docs/guides/conformance/running-the-conformance-suite.md#release-agreement).
 
 ## Running the suite
 

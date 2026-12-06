@@ -161,11 +161,28 @@ def suite_image_digest(socket_path: Path | None = None, *, container_id: str | N
     return ""
 
 
+class ImageReleaseConflict(ValueError):
+    """The explicit suite image release disagrees with the image's own metadata."""
+
+
 def suite_image_release(socket_path: Path | None = None, *, container_id: str | None = None) -> str:
-    """The suite image release identity: explicit setting, image label, or image tag."""
+    """The suite image release: its label, else its tag, else the explicit setting.
+
+    An explicit setting is accepted only when it agrees with readable image
+    metadata, so a stale override cannot hide a mismatched image.
+    """
     explicit = os.environ.get(SUITE_IMAGE_RELEASE_ENV, "").strip()
+    metadata = _readable_release(socket_path, container_id)
     if explicit:
+        if metadata and metadata != explicit:
+            raise ImageReleaseConflict(
+                f"{SUITE_IMAGE_RELEASE_ENV} is {explicit!r} but the suite image itself reports {metadata!r}"
+            )
         return explicit
+    return metadata
+
+
+def _readable_release(socket_path: Path | None, container_id: str | None) -> str:
     for candidate, data in _inspections(socket_path, container_id):
         labelled = _image_release_label(candidate, data)
         if labelled:
@@ -205,11 +222,11 @@ def _image_release_label(socket_path: Path, data: Mapping[str, Any]) -> str:
     labelled = _labels(data).get(SUITE_IMAGE_RELEASE_LABEL)
     if isinstance(labelled, str) and labelled:
         return labelled
-    reference = _reference(data)
-    if not reference:
+    image_id = data.get("Image")
+    if not isinstance(image_id, str) or not image_id:
         return ""
     try:
-        image = _get(socket_path, _IMAGE_API.format(image=quote(reference, safe="")))
+        image = _get(socket_path, _IMAGE_API.format(image=quote(image_id, safe="")))
     except (OSError, http.client.HTTPException):
         return ""
     if not isinstance(image, Mapping):

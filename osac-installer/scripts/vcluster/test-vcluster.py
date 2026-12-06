@@ -153,12 +153,18 @@ case "$cmd" in
           # reads it.
           echo "namespace/default"; exit 0
         fi
+        if [[ "$name" == osac ]]; then
+          # The shared orders namespace install-outer creates. Absent only
+          # when the test explicitly simulates install-outer not having run
+          # (MOCK_SHARED_OSAC_NS=0).
+          if [[ "${MOCK_SHARED_OSAC_NS:-1}" == 1 ]]; then
+            echo "namespace/osac"; exit 0
+          fi
+          not_found "namespaces \"${name}\""
+        fi
         if [[ "$out" == name ]]; then
           if [[ "$name" == vc-* && "${MOCK_NS_EXISTS:-0}" == 1 ]]; then
             echo "namespace/$name"; exit 0
-          fi
-          if [[ "$name" == osac && "${MOCK_ORDERS_LABEL:-missing}" != missing ]]; then
-            echo "namespace/osac"; exit 0
           fi
           not_found "namespaces \"${name}\""
         fi
@@ -1176,7 +1182,7 @@ class VclusterRuntimeTests(VclusterScriptsTest):
             "create route passthrough",
             f"vcluster connect {RUN}",
             f"kubectl --kubeconfig {self.out_dir}/kubeconfig get namespace -o name",
-            f"kubectl --kubeconfig {kubeconfig} apply -f -",
+            f"kubectl --kubeconfig {kubeconfig} get namespace osac -o name",
         )
         # The labelling runs right after the namespace creation.
         labelling = next(i for i, c in enumerate(self.commands())
@@ -1188,9 +1194,12 @@ class VclusterRuntimeTests(VclusterScriptsTest):
         # The chart's --wait replaces any explicit pod wait.
         self.assertFalse(any("wait --for=condition=ready pod" in c
                              for c in self.commands()))
-        # The orders-namespace manifest carries the run-ownership label.
-        self.assertIn("kubectl applied Namespace osac", self.commands())
-        self.assertIn(f"{INSTANCE_LABEL_KEY}: {RUN}", self.commands_text())
+        # The shared orders namespace is required, never created: the run
+        # must not own install-outer's namespace.
+        self.assertIn(f"kubectl --kubeconfig {self.remote}"
+                      " get namespace osac -o name", self.commands())
+        self.assertFalse(any("applied Namespace osac" in c
+                             for c in self.commands()))
 
     def test_create_cluster_reuses_existing_namespace_and_route(self):
         result = self.run_shell(f"create_cluster {RUN}", env={
@@ -1374,19 +1383,25 @@ class VclusterRuntimeTests(VclusterScriptsTest):
         self.assert_success(result)
         self.assertFalse(any(c.startswith("helm uninstall") for c in self.commands()))
 
-    def test_delete_orders_namespace_only_when_labelled_for_this_run(self):
-        cases = (("self", True), ("other-run", False),
-                 ("unlabelled", False), ("missing", False))
-        for label, deleted in cases:
-            with self.subTest(label=label):
-                self.log.write_text("")
-                result = self.run_shell(f"delete_cluster {RUN}",
-                                        env={"MOCK_ORDERS_LABEL": label})
-                self.assert_success(result)
-                self.assertEqual(
-                    any(f"delete namespace {ORDERS_NAMESPACE}" in c
-                        for c in self.commands()),
-                    deleted)
+    def test_delete_never_touches_the_shared_orders_namespace(self):
+        # The shared osac namespace (install-outer's) is never deleted by a
+        # run, whatever its labels: a run deleting it would take the shared
+        # AAP and CA bundle down with it.
+        result = self.run_shell(f"delete_cluster {RUN}")
+        self.assert_success(result)
+        commands = self.commands()
+        self.assertFalse(any(
+            c.startswith(f"kubectl --kubeconfig {self.remote}"
+                         f" delete namespace osac") for c in commands), commands)
+        self.assertIn("shared orders namespace", result.stderr)
+
+    def test_create_requires_the_shared_orders_namespace(self):
+        # Without install-outer's namespace the run refuses to start rather
+        # than creating and labelling it (the old hazard).
+        result = self.run_shell(f"create_cluster {RUN}",
+                                env={"MOCK_SHARED_OSAC_NS": "0"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run make install-outer first", result.stderr)
 
     def test_delete_rejects_bad_run_names(self):
         self.log.write_text("")
@@ -1963,7 +1978,9 @@ class OverlayTests(VclusterScriptsTest):
         self.assertIn("CLUSTER_OCP_VERSION=4.22", command)
         self.assertIn(f"--set aap.aap.instance.name=osac-aap", command)
         self.assertIn(
-            f'EXTRA_HELM_ARGS="--values {self.out_dir}/instance-values.yaml',
+            f'EXTRA_HELM_ARGS="--values {INSTALLER}'
+            f'/values/vcluster-ci/vmaas.yaml'
+            f' --values {self.out_dir}/instance-values.yaml',
             command)
         for fragment in (
                 f"--set service.externalHostname=fulfillment-api-{self.run}.{self.domain}",

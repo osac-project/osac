@@ -140,7 +140,7 @@ def assert_acm_registration(
     try:
         if expect_registered:
             poll_until(
-                fn=lambda: _registration_ready(outer, hosted_cluster_name),
+                fn=lambda: _registration_ready(k8s, hosted_cluster_name),
                 until=bool,
                 retries=_REGISTRATION_RETRIES,
                 delay=5,
@@ -162,4 +162,4 @@ def assert_acm_registration(
         raise E2EFailure(
             Kind.STUCK_STATE, f"ACM registration policy check timed out for {hosted_cluster_name}", ids=ids
         ) from None
-    assert_auto_import_disabled(k8s=outer)
+    assert_auto_import_disabled(k8s=k8s)

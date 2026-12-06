@@ -179,20 +179,14 @@ create_cluster() {
     kubectl --kubeconfig "${kubeconfig}" get namespace -o name >/dev/null \
         || die "The minted kubeconfig ${kubeconfig} cannot list namespaces; check the API route and DNS."
 
-    # Created only when absent and labelled; deleted only on a label match.
-    if outer_resource_exists namespace "${ORDERS_NAMESPACE}"; then
-        log "Namespace ${ORDERS_NAMESPACE} already exists on the outer cluster; the run reuses it for its ClusterOrders"
-    else
-        outer_kubectl apply -f - <<EOF
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ${ORDERS_NAMESPACE}
-  labels:
-    ${INSTANCE_LABEL_KEY}: ${run}
-EOF
-        log "Created namespace ${ORDERS_NAMESPACE} on the outer cluster for the run's ClusterOrders"
-    fi
+    # The orders namespace is install-outer's shared namespace (OSAC-8054:
+    # the operator's baremetalworker reconciler creates InfraEnvs and lists
+    # Agents there): the run REQUIRES it and never creates, labels or
+    # deletes it. A run labelling it would let its teardown delete the
+    # shared AAP, CA bundle and remote-access identity under every live
+    # run (live-verified hazard).
+    outer_resource_exists namespace "${ORDERS_NAMESPACE}" \
+        || die "Namespace ${ORDERS_NAMESPACE} does not exist on the outer cluster. Run make install-outer first: it creates the shared namespace."
 
     log "vcluster run '${run}' is ready"
     log "  outer namespace: ${host_namespace}"
@@ -228,29 +222,10 @@ delete_cluster() {
     outer_kubectl delete namespace "${host_namespace}" --ignore-not-found
     KUBECONFIG="${REMOTE_KUBECONFIG}" wait_for_namespace_cleanup "${host_namespace}"
 
-    # Only when this run created it (label match); an absent or
-    # foreign-labelled namespace stays -- the ClusterOrders are gone with
-    # the vcluster anyway.
-    local label
-    if ! label="$(outer_kubectl get namespace "${ORDERS_NAMESPACE}" \
-        -o jsonpath="{.metadata.labels.${INSTANCE_LABEL_KEY//./\\.}}" 2>&1)"; then
-        case "${label}" in
-            *"NotFound"*)
-                log "Namespace ${ORDERS_NAMESPACE} does not exist on the outer cluster; nothing to delete"
-                ;;
-            *)
-                die "Cannot read namespace ${ORDERS_NAMESPACE} on the outer cluster: ${label}"
-                ;;
-        esac
-    elif [[ -z "${label}" ]]; then
-        log "Namespace ${ORDERS_NAMESPACE} carries no ${INSTANCE_LABEL_KEY} label; not this run's to delete"
-    elif [[ "${label}" != "${run}" ]]; then
-        log "Namespace ${ORDERS_NAMESPACE} carries ${INSTANCE_LABEL_KEY}=${label}, not ${run}; leaving it in place"
-    else
-        outer_kubectl delete namespace "${ORDERS_NAMESPACE}" --ignore-not-found
-        KUBECONFIG="${REMOTE_KUBECONFIG}" wait_for_namespace_cleanup "${ORDERS_NAMESPACE}"
-        log "Deleted namespace ${ORDERS_NAMESPACE} (labelled for run ${run})"
-    fi
+    # The orders namespace is install-outer's shared namespace: a run never
+    # deletes it (see create-cluster -- a run labelling it would let its
+    # teardown delete the shared AAP under every live run).
+    log "Namespace ${ORDERS_NAMESPACE} is the shared orders namespace; left in place."
 }
 
 # Subcommand dispatch (only when executed, not sourced).

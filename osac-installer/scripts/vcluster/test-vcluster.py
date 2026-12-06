@@ -1975,7 +1975,7 @@ class OverlayTests(VclusterScriptsTest):
         self.assert_success(result)
         self.assertEqual(self.read_overlay(), {
             "global": {"instanceId": self.run},
-            "operator": {"aap": {"url": f"{AAP_URL}/api/controller"}},
+            "operator": {"aap": {"url": f"{GATEWAY_URL}/api/controller"}},
             "aap": {
                 "controllerUrl": AAP_URL,
                 "gatewayUrl": GATEWAY_URL,
@@ -1992,7 +1992,7 @@ class OverlayTests(VclusterScriptsTest):
         values = self.read_overlay()
         self.assertEqual(values["bmf"], {
             "metal3": {"enabled": "true", "namespace": f"{self.run}-hosts"},
-            "env": {"aapUrl": f"{AAP_URL}/api/controller",
+            "env": {"aapUrl": f"{GATEWAY_URL}/api/controller",
                     "aapTemplatePrefix": self.run},
         })
         # Only bmaas enables the cluster fulfillment instance group, and

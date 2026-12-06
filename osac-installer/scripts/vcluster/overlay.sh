@@ -64,9 +64,10 @@ global:
   instanceId: ${RUN}
 operator:
   aap:
-    # The chart's in-cluster default does not resolve inside a vcluster,
-    # and the operator's client wants the /api/controller path.
-    url: ${AAP_CONTROLLER_URL}/api/controller
+    # AAP 2.6's gateway proxies the controller API and translates the
+    # gateway-issued token; the controller route rejects it. The operator
+    # authenticates with the gateway token, so it goes through the gateway.
+    url: ${AAP_GATEWAY_URL}/api/controller
 aap:
   controllerUrl: ${AAP_CONTROLLER_URL}
   # AAP 2.6 splits the platform gateway from the controller API onto
@@ -103,7 +104,7 @@ bmf:
     enabled: true
     namespace: ${RUN}-hosts
   env:
-    aapUrl: ${AAP_CONTROLLER_URL}/api/controller
+    aapUrl: ${AAP_GATEWAY_URL}/api/controller
     aapTemplatePrefix: ${RUN}
 EOF
     fi

@@ -64,7 +64,7 @@ from tests.e2e.networking.teardown import (
     wait_owned_gone,
 )
 
-pytestmark = [pytest.mark.regression, pytest.mark.conformance_networking, pytest.mark.conformance_bmaas]
+pytestmark = pytest.mark.regression
 
 _NETRIS_BMI_RUNNING_RETRIES = 240
 _SSH_ICMP_INGRESS = [

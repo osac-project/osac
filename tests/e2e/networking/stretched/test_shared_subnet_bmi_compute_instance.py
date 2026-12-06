@@ -39,7 +39,7 @@ from tests.e2e.networking.bmaas import bmi_ssh
 from tests.e2e.networking.teardown import describe_delete_error
 from tests.e2e.networking.vmaas import guest_ssh
 
-pytestmark = [pytest.mark.regression, pytest.mark.conformance_networking]
+pytestmark = pytest.mark.regression
 
 
 @pytest.fixture(scope="module")

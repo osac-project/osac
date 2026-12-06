@@ -36,7 +36,11 @@ func TestRegoGrantsWithHumanRolePermissionsEnabled(t *testing.T) {
 		SetAAPSecretReaderIssuer(aapIssuer).
 		AddEmergencyServiceAccounts([]string{"emergency"}).
 		SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
-			return &serviceaccounts.AuthorizationIdentity{ClientID: clientID, Tenant: tenant, Roles: []string{"tenant-automation"}}, nil
+			role := "tenant-automation"
+			if tenant == SystemTenant {
+				role = "osac-csi-driver"
+			}
+			return &serviceaccounts.AuthorizationIdentity{ClientID: clientID, Tenant: tenant, Roles: []string{role}}, nil
 		}).
 		SetHumanRolePermissions(func(context.Context, []string) (map[string][]*privatev1.PermissionRule, error) {
 			return nil, errors.New("unexpected human Role lookup")
@@ -58,6 +62,10 @@ func TestRegoGrantsWithHumanRolePermissionsEnabled(t *testing.T) {
 	csi := AuthContext{
 		AuthMethod: "jwt", Username: "csi", RealmAccess: map[string]any{"roles": []any{"osac-csi-driver"}},
 	}
+	managedCSI := managed
+	managedCSI.ManagedServiceAccountTenantClaim = SystemTenant
+	managedCSIVMDisk := managedCSI
+	managedCSIVMDisk.ComputeInstanceOwnedVolume = true
 	emergencyAccounts, err := buildEmergencyServiceAccounts([]string{"emergency"})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +90,8 @@ func TestRegoGrantsWithHumanRolePermissionsEnabled(t *testing.T) {
 		{"managed automation cannot watch Events", managed, publicv1.Events_Watch_FullMethodName, false},
 		{"managed automation cannot inherit admins group", managed, privatev1.Roles_List_FullMethodName, false},
 		{"CSI reaches private Volumes", csi, privatev1.Volumes_List_FullMethodName, true},
+		{"managed CSI creates standalone Volumes", managedCSI, privatev1.Volumes_Create_FullMethodName, true},
+		{"managed CSI cannot create ComputeInstance disks", managedCSIVMDisk, privatev1.Volumes_Create_FullMethodName, false},
 		{"CSI cannot access human API grants", csi, publicv1.Roles_List_FullMethodName, false},
 		{"emergency account reaches private Roles", emergency, privatev1.Roles_List_FullMethodName, true},
 		{"UI backend uses its existing client grant", uiBackend, publicv1.Roles_List_FullMethodName, true},

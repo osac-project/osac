@@ -672,6 +672,27 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Entry("List", "/osac.private.v1.Volumes/List"),
 		)
 
+		DescribeTable("allows the VM controller and denies CSI for ComputeInstance disk creation",
+			func(ctx context.Context, token *jwt.Token, want grpccodes.Code) {
+				request := privatev1.VolumesCreateRequest_builder{Object: privatev1.Volume_builder{
+					Spec: privatev1.VolumeSpec_builder{
+						ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "instance-id"}.Build(),
+					}.Build(),
+				}.Build()}.Build()
+				handled := false
+				_, err := interceptor.UnaryServer(ContextWithToken(ctx, token), request,
+					&grpc.UnaryServerInfo{FullMethod: privatev1.Volumes_Create_FullMethodName},
+					func(context.Context, any) (any, error) {
+						handled = true
+						return nil, nil
+					})
+				Expect(grpcstatus.Code(err)).To(Equal(want))
+				Expect(handled).To(Equal(want == grpccodes.OK))
+			},
+			Entry("denies shared CSI", createCSIToken(), grpccodes.PermissionDenied),
+			Entry("allows the controller", createKeycloakServiceAccountToken("osac-controller", nil), grpccodes.OK),
+		)
+
 		DescribeTable(
 			"Denies the CSI service account outside the permitted Volume methods",
 			func(ctx context.Context, method string) {

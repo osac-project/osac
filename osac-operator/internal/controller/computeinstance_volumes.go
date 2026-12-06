@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/pkg/datavolume"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -141,7 +142,7 @@ func computeInstanceDiskVolumes(instance *v1alpha1.ComputeInstance, parent *priv
 		if disk.SizeGiB <= 0 || disk.StorageTier == "" {
 			return nil, &diskVolumeProvisioningError{key, "a positive size and resolved storage tier are required"}
 		}
-		name := "ci-" + parent.GetId() + "-" + key
+		name := datavolume.Name(parent.GetId(), key)
 		if len(validation.IsDNS1123Label(name)) != 0 {
 			return nil, &diskVolumeProvisioningError{key, "the ComputeInstance ID does not produce a valid Volume name"}
 		}

@@ -95,6 +95,8 @@ type AuthContext struct {
 	Tenant string
 	// Name of the object requested by the incoming authorization request, currently only used for project operations.
 	Name string
+	// ComputeInstanceOwnedVolume identifies a Volume Create request for a VM disk.
+	ComputeInstanceOwnedVolume bool
 
 	// Managed service-account candidate claims are signed JWT inputs. Authorization
 	// is granted only after resolving the client against current Fulfillment state.
@@ -121,6 +123,9 @@ func ContextExtensionToMap(authContext *AuthContext) map[string]any {
 	}
 	if authContext.Project != "" {
 		m["project"] = authContext.Project
+	}
+	if authContext.ComputeInstanceOwnedVolume {
+		m["compute_instance_owned_volume"] = true
 	}
 	return m
 }

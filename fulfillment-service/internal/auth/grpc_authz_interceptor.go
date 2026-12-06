@@ -450,6 +450,9 @@ func (i *GrpcAuthzInterceptor) buildContextExtensions(ctx context.Context, authC
 				authContext.Tenant = metadata.GetTenant()
 			}
 		}
+		if req, ok := request.(*privatev1.VolumesCreateRequest); ok {
+			authContext.ComputeInstanceOwnedVolume = req.GetObject().GetSpec().HasComputeInstance()
+		}
 	}
 }
 

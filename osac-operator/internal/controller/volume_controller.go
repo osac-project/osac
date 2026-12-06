@@ -38,6 +38,7 @@ import (
 	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
 	mchandler "sigs.k8s.io/multicluster-runtime/pkg/handler"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mc "sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -136,6 +137,7 @@ type VolumeReconciler struct {
 	mgr                mcmanager.Manager
 	VolumeNamespace    string
 	VendorProvisioners VendorProvisionerRegistry
+	targetCluster      mc.ClusterName
 }
 
 // NewVolumeReconciler creates a new reconciler for Volume resources. The
@@ -145,6 +147,7 @@ type VolumeReconciler struct {
 func NewVolumeReconciler(
 	mgr mcmanager.Manager,
 	volumeNamespace string,
+	targetCluster mc.ClusterName,
 	provisioners VendorProvisionerRegistry,
 ) *VolumeReconciler {
 	if mgr == nil {
@@ -159,6 +162,7 @@ func NewVolumeReconciler(
 		mgr:                mgr,
 		VolumeNamespace:    volumeNamespace,
 		VendorProvisioners: provisioners,
+		targetCluster:      targetCluster,
 	}
 }
 

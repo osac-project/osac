@@ -328,6 +328,12 @@ spec:
                   VendorVolumeID is the opaque identifier assigned by the vendor storage array.
                   Set by the Volume controller after vendor CSI CreateVolume succeeds.
                 type: string
+              vmNamespace:
+                description: |-
+                  VMNamespace is the workload namespace recorded before creating storage
+                  for a ComputeInstance-owned volume.
+                minLength: 1
+                type: string
             type: object
         required:
         - spec

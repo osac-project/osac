@@ -186,9 +186,10 @@ def storage_vm(
         # Clean up from the ID as soon as it exists: a failed CR discovery must not
         # leak the instance, and the outer context removes its SSH-key Secret.
         cr_name = ""
+        vm = {"id": ci_id, "cr": "", "namespace": ""}
         try:
             cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
-            vm = {"id": ci_id, "cr": cr_name, "namespace": ""}
+            vm["cr"] = cr_name
             wait_for_provision(k8s=k8s_hub_client, name=cr_name)
             wait_for_running(k8s=k8s_hub_client, name=cr_name)
             vm["namespace"] = poll_until(
@@ -217,6 +218,14 @@ def storage_vm(
             cli.delete_compute_instance(uuid=ci_id)
             if cr_name:
                 wait_for_deletion(k8s=k8s_hub_client, name=cr_name)
+            # The SSH helper Pod sits in the VM's namespace with a secondary
+            # attachment to the suite subnet. Left behind, it keeps the
+            # NetworkAttachmentDefinition "in use", so the subnet never finishes
+            # deleting: the next run's default_networking fixture then waits on a
+            # Subnet stuck in DELETING and fails in setup.
+            if vm["namespace"]:
+                with contextlib.suppress(Exception):
+                    guest_ssh.remove_helper(vm["namespace"])
 
 
 def _guest(vm: dict[str, str], command: str, *, timeout: int = 60) -> tuple[str, int]:

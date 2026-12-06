@@ -170,13 +170,15 @@ verify_cleanup() {
         warn "Outer namespace ${RUN}-hosts still exists: its BareMetalHosts belong to the CI workflow (setup-virtual-bmh.sh), which owns and removes them. This tool does not touch that namespace."
     fi
 
-    local ns_name_template='-o go-template={{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}'
-    local name_template='-o go-template={{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'
-    scan_list "kafkauser" get kafkausers.kafka.strimzi.io -A "${ns_name_template}"
-    scan_list "secret" get secrets -A "${ns_name_template}"
-    scan_list "namespace" get namespaces "${name_template}"
-    scan_list "clusterrole" get clusterroles "${name_template}"
-    scan_list "clusterrolebinding" get clusterrolebindings "${name_template}"
+    # -o and the template must reach kubectl as separate arguments: a
+    # single "-o go-template=..." word is not a printer kubectl accepts.
+    local -a ns_name_template=(-o 'go-template={{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}')
+    local -a name_template=(-o 'go-template={{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')
+    scan_list "kafkauser" get kafkausers.kafka.strimzi.io -A "${ns_name_template[@]}"
+    scan_list "secret" get secrets -A "${ns_name_template[@]}"
+    scan_list "namespace" get namespaces "${name_template[@]}"
+    scan_list "clusterrole" get clusterroles "${name_template[@]}"
+    scan_list "clusterrolebinding" get clusterrolebindings "${name_template[@]}"
 
     local releases release_lines line realm_leftover
     releases="$(helm list --kubeconfig "${REMOTE_KUBECONFIG}" -A --all -o json)" \

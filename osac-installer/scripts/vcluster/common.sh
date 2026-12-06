@@ -88,16 +88,18 @@ vc_namespace_absent() {
 }
 
 # A freshly created vcluster API can answer one authenticated call and
-# reject the next for a window while it settles under creation load
-# (live-verified with six parallel creations on one node: the window ran
-# past two minutes of 401s before the API stabilized; the create-time
-# verification had passed, and the token was valid afterwards). The same
-# treatment kind-runtime gives a Kind cluster (wait_for_kind_api): probe a
-# trivial authenticated call, bounded, loud on timeout.
+# reject the next for a window while its discovery and openapi handlers
+# warm up -- under six parallel creations on one node the window ran past
+# five minutes of 401s before the API stabilized; serially it is seconds
+# (live-verified both ways; the token itself was valid throughout). The
+# same treatment kind-runtime gives a Kind cluster (wait_for_kind_api):
+# probe a trivial call, bounded generously for the parallel case, loud on
+# timeout. The first success also primes kubectl's discovery cache, which
+# every later call in the bootstrap reuses.
 vc_wait_api() {
-    retry_until "${VCLUSTER_API_WAIT:-300}" 5 \
+    retry_until "${VCLUSTER_API_WAIT:-600}" 5 \
         'vcluster_kubectl get namespace default -o name >/dev/null 2>&1' \
-        || die "The vcluster API did not accept authenticated calls within ${VCLUSTER_API_WAIT:-300}s of the run's creation."
+        || die "The vcluster API did not accept authenticated calls within ${VCLUSTER_API_WAIT:-600}s of the run's creation."
     log "The vcluster API accepts authenticated calls."
 }
 

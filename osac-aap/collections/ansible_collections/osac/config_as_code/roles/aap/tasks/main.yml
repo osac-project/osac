@@ -32,7 +32,7 @@
   block:
     - name: Check that the vcluster bearer token is configured
       ansible.builtin.set_fact:
-        aap_vcluster_token_configured: "{{ lookup('ansible.builtin.env', 'AAP_VCLUSTER_BEARER_TOKEN') | length > 0 }}"
+        aap_vcluster_token_configured: "{{ lookup('env', 'AAP_VCLUSTER_BEARER_TOKEN') | length > 0 }}"
       no_log: true
 
     - name: Require the vcluster bearer token

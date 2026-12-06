@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"time"
 
+	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
@@ -34,7 +35,7 @@ import (
 )
 
 var _ = Describe("Role binding authorization", func() {
-	It("grants system-wide tenant listing while a tenant admin is in admins", func(ctx context.Context) {
+	It("grants system-wide tenant listing while a tenant admin is in admins", ginkgo.Serial, func(ctx context.Context) {
 		const roleName = "tenant-admin"
 		username := fmt.Sprintf("role-binding-auth-%s", uuid.New()[24:32])
 
@@ -251,6 +252,9 @@ var _ = Describe("Role binding authorization", func() {
 		for _, tenant := range groupTenantResponse.GetItems() {
 			groupTenantIDs = append(groupTenantIDs, tenant.GetId())
 		}
+		Expect(platformTenantIDs).ToNot(BeEmpty())
+		// Run serially so another spec cannot delete a tenant between snapshots;
+		// the complete comparison detects both missing and extra results.
 		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
 
 		By("Removing both grants")

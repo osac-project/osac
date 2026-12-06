@@ -370,6 +370,7 @@ MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
   make -C "${SANDBOX}" --no-print-directory -n install-infra \
     PLATFORM=openshift PROFILE=caas-ci NS=osac \
     INFRA_HELM_ARGS='--set topolvm.enabled=true' \
+    KEYCLOAK_HELM_ARGS='--set-string keycloak.adminPassword=fixture-password' \
     >"${infra_args_plan}" 2>/dev/null || fail "make -n install-infra (openshift) failed"
 infra_arg_cmds=$(join_continuations <"${infra_args_plan}" \
   | sed -E 's/(helm (template|upgrade)|render_chart_offline)/\n\1/g' \
@@ -383,6 +384,36 @@ while IFS= read -r infra_cmd; do
     *) fail "install-infra (openshift): INFRA_HELM_ARGS missing from: ${infra_cmd}" ;;
   esac
 done <<<"${infra_arg_cmds}"
+keycloak_arg_cmds=$(join_continuations <"${infra_args_plan}" \
+  | sed -E 's/(helm (template|upgrade)|render_chart_offline)/\n\1/g' \
+  | grep -E '(helm (template|upgrade)|render_chart_offline).* osac-infra ' \
+  || true)
+[ -n "${keycloak_arg_cmds}" ] \
+  || fail "install-infra (openshift): no osac-infra commands for Keycloak argument checks"
+while IFS= read -r keycloak_cmd; do
+  case "${keycloak_cmd}" in
+    *'--set-string keycloak.adminPassword=fixture-password'*) ;;
+    *) fail "install-infra (openshift): KEYCLOAK_HELM_ARGS missing from: ${keycloak_cmd}" ;;
+  esac
+done <<<"${keycloak_arg_cmds}"
+kind_keycloak_plan="${TMP_DIR}/kind-keycloak-args.plan"
+MOCK_LOG="${LOG}" PATH="${STUB_BIN}:${PATH}" \
+  make -C "${SANDBOX}" --no-print-directory -n install-infra \
+    PLATFORM=kind PROFILE=dev NS=osac \
+    KEYCLOAK_HELM_ARGS='--set-string keycloak.adminPassword=fixture-password' \
+    >"${kind_keycloak_plan}" 2>/dev/null || fail "make -n install-infra (kind Keycloak args) failed"
+kind_keycloak_cmds=$(join_continuations <"${kind_keycloak_plan}" \
+  | sed -E 's/(helm (template|upgrade)|render_chart_offline)/\n\1/g' \
+  | grep -E '(helm (template|upgrade)|render_chart_offline).* osac-infra ' \
+  || true)
+[ -n "${kind_keycloak_cmds}" ] \
+  || fail "install-infra (kind): no osac-infra commands for Keycloak argument checks"
+while IFS= read -r kind_keycloak_cmd; do
+  case "${kind_keycloak_cmd}" in
+    *'--set-string keycloak.adminPassword=fixture-password'*) ;;
+    *) fail "install-infra (kind): KEYCLOAK_HELM_ARGS missing from: ${kind_keycloak_cmd}" ;;
+  esac
+done <<<"${kind_keycloak_cmds}"
 
 # Gate/install parity for OIDC_IDP_CA_HELM_ARGS: every helm command
 # touching osac-infra in the install plan -- the gate's render, the
@@ -1138,9 +1169,9 @@ MOCK_LOG="${LOG}" MOCK_OSAC_ARGV_LOG="${hygiene_argv}" PATH="${STUB_BIN}:${PATH}
   REMOTE_KUBECONFIG_SECRET_KEY="${canary_key}" \
   >"${TMP_DIR}/remote-hygiene.out" 2>"${TMP_DIR}/remote-hygiene.err" \
   || fail "remote-args-log-hygiene: install-dry-run failed for valid canaries"
-grep -Fq 'operator.remoteClusterKubeconfigSecretName=${REMOTE_KUBECONFIG_SECRET_NAME}' \
+grep -Fq 'Rendered manifests (including Secrets) to ' \
   "${TMP_DIR}/remote-hygiene.out" \
-  || fail "remote-args-log-hygiene: the dry-run output omits the remote-cluster args"
+  || fail "remote-args-log-hygiene: the protected render path was not reported"
 if grep -q "${canary_name}" "${TMP_DIR}/remote-hygiene.out"; then
   fail "remote-args-log-hygiene: the dry-run output echoes the Secret name"
 fi

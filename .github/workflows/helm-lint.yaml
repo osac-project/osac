@@ -236,13 +236,19 @@ jobs:
         set -euo pipefail
         for f in charts/osac/ci/*-values.yaml; do
           echo "--- helm template osac with $(basename "$f") ---"
-          helm template osac charts/osac/ --values "$f"
+          helm template osac charts/osac/ --values "$f" >/dev/null
         done
 
     - name: Template with environment values
       working-directory: osac-installer
       run: |
         set -euo pipefail
+        password_dir="$(mktemp -d)"
+        trap 'rm -rf "${password_dir}"' EXIT
+        admin_password_file="${password_dir}/keycloak-admin-password"
+        python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(32))' \
+          >"${admin_password_file}"
+        chmod 600 "${admin_password_file}"
         # Some profiles are overlays layered on a base profile by the
         # Makefile's value selection (bmaas-netbox-ci layers bmaas-ci);
         # template the same base+overlay combination the installer uses.
@@ -264,8 +270,9 @@ jobs:
           fi
           if [ -f "${d}infra.yaml" ]; then
             infra_args+=(--values "${d}infra.yaml")
-            helm template osac-deps charts/osac-deps/ "${infra_args[@]}"
-            helm template osac-infra charts/osac-infra/ "${infra_args[@]}"
+            helm template osac-deps charts/osac-deps/ "${infra_args[@]}" >/dev/null
+            helm template osac-infra charts/osac-infra/ "${infra_args[@]}" \
+              --set-file "keycloak.adminPassword=${admin_password_file}" >/dev/null
           fi
           if [ -f "${d}instance.yaml" ]; then
             instance_args+=(--values "${d}instance.yaml")
@@ -284,6 +291,7 @@ jobs:
               --set service.internalHostname=fulfillment-internal-api.example.com \
               --set global.clusterDomain=example.com \
               --set-string global.osacDeploymentId=ci/osac \
-              --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac
+              --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac \
+              >/dev/null
           fi
         done

@@ -417,7 +417,7 @@ def _wait_mcp_compute_instance_removal(
 
 
 def _wait_mcp_foreign_removal(client: MCPClient, resource_type: str, resource_id: str) -> None:
-    resource_kind = _MCP_REMOVAL_SPECS[resource_type][3]
+    resource_kind = _MCP_REMOVAL_SPECS[resource_type][2]
     id_filter = f'this.id == "{resource_id}"'
     stack.poll_or_fail(
         hint=_HINT,
@@ -502,7 +502,7 @@ def mcp_network_stack(
     request: pytest.FixtureRequest,
     cli: OsacCLI,
     grpc: GRPCClient,
-    jwt_tenant: str,
+    mcp_tenant1_guard: None,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     k8s_virt_client: K8sClient,
@@ -516,8 +516,6 @@ def mcp_network_stack(
     test_run_id: str,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[dict[str, Any]]:
-    if jwt_tenant != "tenant1":
-        pytest.fail("Set OSAC_JWT_USERNAME to a tenant1 user for the MCP network journey")
     stack.require_host_tools()
     vn_cidr = stack.network_cidrs()[0]
     subnet_cidr = cidrs.subnet_cidr(vn_cidr, 1)

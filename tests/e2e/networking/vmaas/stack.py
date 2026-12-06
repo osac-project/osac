@@ -479,13 +479,17 @@ def resolve_external_ip_pool(
     """
     pool = record if record is not None else {}
     items: list[dict[str, Any]] = []
-    page_token = ""
+    offset = 0
+    page_size = 100
     while True:
-        data: dict[str, Any] | None = {"pageToken": page_token} if page_token else None
-        response = private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List", data=data)
-        items.extend(response.get("items", []))
-        page_token = response.get("nextPageToken", "")
-        if not page_token:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.ExternalIPPools/List", data={"offset": offset, "limit": page_size}
+        )
+        page_items = response.get("items", [])
+        items.extend(page_items)
+        total = response.get("total", len(items))
+        offset += len(page_items)
+        if not page_items or offset >= total:
             break
     existing = next((item for item in items if item.get("spec", {}).get("cidrs") == [cidr]), None)
     if existing is not None:

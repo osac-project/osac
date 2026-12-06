@@ -169,7 +169,8 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
     """Like curl_status, but only a curl connection failure returns 0.
 
     SSH failures, malformed results, and TLS or other post-connection failures raise instead. DNS
-    failures and a timeout without an HTTP status are inconclusive.
+    failures are inconclusive; timeouts use a TCP probe to distinguish blocked connections from
+    post-connection stalls.
     """
     output, curl_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     ids = {"vm": vm_name, "vm_namespace": vm_namespace}
@@ -199,10 +200,13 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
             ids,
         )
     if curl_rc == 28:
+        tcp_result = tcp_state(vm_namespace, vm_name, identity_file, _egress_target_ip(), 443)
+        if tcp_result in {"blocked", "refused"}:
+            return 0
         raise tagged(
             RuntimeError(
-                f"guest curl on {vm_namespace}/{vm_name} timed out, so egress is inconclusive "
-                f"(curl rc={curl_rc}): {output!r}"
+                f"guest curl on {vm_namespace}/{vm_name} timed out after TCP state {tcp_result}, "
+                f"so egress is inconclusive (curl rc={curl_rc}): {output!r}"
             ),
             Kind.TEST_SSH_FAILED,
             ids,

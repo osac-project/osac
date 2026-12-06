@@ -392,8 +392,18 @@ def mcp_tenant2(mcp_url: str, mcp_token_source_tenant2: Callable[[], str]) -> It
 
 
 @pytest.fixture(scope="module")
+def mcp_tenant1_guard(jwt_tenant: str) -> None:
+    if jwt_tenant != "tenant1":
+        pytest.fail("Set OSAC_JWT_USERNAME to a tenant1 user for the MCP network journey")
+
+
+@pytest.fixture(scope="module")
 def mcp_external_pool(
-    private_grpc: GRPCClient, k8s_hub_client: K8sClient, external_ip_pool_cidr: str, test_run_id: str
+    mcp_tenant1_guard: None,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    external_ip_pool_cidr: str,
+    test_run_id: str,
 ) -> Iterator[dict[str, object]]:
     pool: dict[str, object] = {}
     try:
@@ -419,7 +429,11 @@ def mcp_external_pool(
 
             wait_owned_gone(
                 description=f"ExternalIPPool {pool_id} gone",
-                api_gone=lambda: pool_id not in private_grpc.list_external_ip_pool_ids(),
+                api_gone=lambda: (
+                    not private_grpc.list_with_filter(
+                        service=f"{PRIVATE_API}.ExternalIPPools/List", filter_expr=f'this.id == "{pool_id}"'
+                    )
+                ),
                 cr_gone=cr_gone,
                 delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,

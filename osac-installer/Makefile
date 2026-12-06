@@ -1379,6 +1379,7 @@ vcluster-up: ## Create a run's vcluster and its outer-cluster share (RUN= SUITE=
 	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
 	AAP_CONTROLLER_URL="$${AAP_CONTROLLER_URL:-}" VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
 	VCLUSTER_EXTRA_VALUES="$${VCLUSTER_EXTRA_VALUES:-}" AAP_INSTANCE="$${AAP_INSTANCE:-osac-aap}" \
+	KUBECONFIG= \
 	bash $(VCLUSTER_RUN_SCRIPT) up "$(RUN)"
 
 .PHONY: vcluster-down
@@ -1386,6 +1387,7 @@ vcluster-down: ## Tear a run's vcluster and its outer-cluster share down (RUN= R
 	RUN="$(RUN)" \
 	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
 	VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
+	KUBECONFIG= \
 	bash $(VCLUSTER_RUN_SCRIPT) down "$(RUN)"
 
 .PHONY: vcluster-publish-routes
@@ -1393,6 +1395,7 @@ vcluster-publish-routes: SUITE ?= vmaas
 vcluster-publish-routes: ## Publish a run's routes on the outer cluster (RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN= required)
 	RUN="$(RUN)" SUITE="$(SUITE)" \
 	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
+	KUBECONFIG= \
 	bash $(VCLUSTER_PUBLISH_ROUTES_SCRIPT) create "$(RUN)"
 
 .PHONY: vcluster-test-scripts

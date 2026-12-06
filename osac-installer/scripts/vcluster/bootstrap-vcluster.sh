@@ -17,6 +17,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+# shellcheck source=../lib.sh
+source "${SCRIPT_DIR}/../lib.sh"
 # shellcheck source=common.sh
 source "${SCRIPT_DIR}/common.sh"
 
@@ -155,6 +157,7 @@ cmd_create() {
     WORK_DIR="$(mktemp -d)"
     trap 'rm -rf -- "${WORK_DIR}"' EXIT
 
+    vc_wait_api
     create_namespaces
     bind_system_admin
     install_cert_manager

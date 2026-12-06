@@ -49,9 +49,45 @@ OVERLAY_SETS = (
     # The shared AAP and the run's realm: run-setup outputs the real ones.
     "--set",
     "aap.controllerUrl=https://osac-aap.example.com",
+    # The overlay always wires the vcluster credential secret; the
+    # cross-field check in the aap chart requires it with an instanceId.
+    "--set",
+    "aap.configAsCode.vclusterCredential.secretName=aap-vcluster-token",
     "--set",
     f"ui.auth.oidcIssuerURL=https://keycloak-keycloak.{CLUSTER_DOMAIN}/realms/{INSTANCE_ID}",
 )
+
+
+def render_no_id() -> list[dict[str, Any]]:
+    """Render without an instanceId: the shared-install shape."""
+    command = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "osac",
+        str(CHART),
+        "--values",
+        str(INSTALLER / "values/vmaas-ci/instance.yaml"),
+        "--values",
+        str(INSTALLER / "values/vcluster-ci/instance.yaml"),
+        "--values",
+        str(INSTALLER / "values/vcluster-ci/vmaas.yaml"),
+        "--set-string",
+        f"global.clusterDomain={CLUSTER_DOMAIN}",
+        "--set",
+        f"service.externalHostname=fulfillment-api-{CLUSTER_DOMAIN}",
+        "--set",
+        f"service.internalHostname=fulfillment-internal-api-{CLUSTER_DOMAIN}",
+        "--set",
+        f"ui.externalHostname=osac-ui-{CLUSTER_DOMAIN}",
+        "--set",
+        "aap.controllerUrl=https://osac-aap.example.com",
+        "--set",
+        f"ui.auth.oidcIssuerURL=https://keycloak-keycloak.{CLUSTER_DOMAIN}/realms/osac",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    if result.returncode != 0:
+        raise RuntimeError(f"Helm render failed: {' '.join(command)}\n{result.stderr}")
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
 
 def render(suite: str, *extra: str) -> list[dict[str, Any]]:
@@ -430,7 +466,13 @@ def check_derived_names() -> None:
     assert "AAP_VCLUSTER_BEARER_TOKEN" in bootstrap_env, (
         "the bootstrap job must mount the vcluster bearer token when the secret is configured"
     )
-    bootstrap = next(doc for doc in with_id if doc.get("kind") == "Job" and "bootstrap" in doc["metadata"]["name"])
+    # Without the credential secret configured, the bootstrap job does
+    # not mount the token env (the playbook's assert is the backstop).
+    # The cross-field check means an instanceId render without the secret
+    # fails outright, so probe the no-instanceId shape: no derived
+    # credential, no token env.
+    plain = render_no_id()
+    bootstrap = next(doc for doc in plain if doc.get("kind") == "Job" and "bootstrap" in doc["metadata"]["name"])
     bootstrap_env = [
         env["name"]
         for container in bootstrap["spec"]["template"]["spec"]["containers"]

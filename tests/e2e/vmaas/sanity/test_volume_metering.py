@@ -67,6 +67,15 @@ def test_volume_bills_gibibyte_seconds(
 ) -> None:
     """An AVAILABLE volume bills capacity x size per interval; deletion bills the
     final partial interval up to the recorded deletion, then ends billing."""
+    # A volume becomes AVAILABLE only through a vendor provisioner (the LVMS
+    # controller). A vcluster run has none: the CRDs it watches do not exist there.
+    vendor_env = k8s_hub_client.get_jsonpath(
+        resource="deployment",
+        name="osac-operator",
+        jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='OSAC_VENDOR_CONTROLLERS')].value}",
+    )
+    if not vendor_env.strip():
+        pytest.skip("no vendor volume provisioner configured; volume cannot become AVAILABLE in this flavor")
     node = run("kubectl", "get", "nodes", "-o", "jsonpath={.items[0].metadata.name}")
     name = unique_name("e2e-volume-metering")
     response: dict[str, Any] = private_grpc.call(

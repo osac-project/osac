@@ -110,6 +110,9 @@ def assert_acm_registration(
     *, k8s: K8sClient, hosted_cluster_name: str, hosted_cluster_ns: str, cluster_template: str
 ) -> None:
     """Check regular-cluster absence or opted-in AI MaaS Joined/Available state."""
+    # The ACM objects (AddOnDeploymentConfig, the addon-agent Deployments,
+    # the ManagedCluster) and the HostedCluster all live on the cluster MCE
+    # runs on; K8sClient routes every one of these resources there.
     assert_auto_import_disabled(k8s=k8s)
     expect_registered = cluster_template == "ocp-4-20-ai-maas"
     hosted_cluster = k8s.get_json(
@@ -137,7 +140,7 @@ def assert_acm_registration(
     try:
         if expect_registered:
             poll_until(
-                fn=lambda: _registration_ready(k8s, hosted_cluster_name),
+                fn=lambda: _registration_ready(outer, hosted_cluster_name),
                 until=bool,
                 retries=_REGISTRATION_RETRIES,
                 delay=5,
@@ -159,4 +162,4 @@ def assert_acm_registration(
         raise E2EFailure(
             Kind.STUCK_STATE, f"ACM registration policy check timed out for {hosted_cluster_name}", ids=ids
         ) from None
-    assert_auto_import_disabled(k8s=k8s)
+    assert_auto_import_disabled(k8s=outer)

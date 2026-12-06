@@ -320,7 +320,7 @@ def netris_vnet_plan(job: Any, mode: Any = "gateway_ipv4") -> dict:
     if evpn and mode == "physical_first":
         if not physical:
             return _plan("ipam.physical_ipv4_cidrs is empty; the physical_first gateway needs a block")
-        gateway = next(physical[0].hosts())
+        gateway = next(iter(physical[0].hosts()))
         if gateway in (net.network_address, net.broadcast_address):
             return _plan("the first host address of ipam.physical_ipv4_cidrs[0] is the Subnet network or broadcast address")
     else:

@@ -107,6 +107,22 @@ EOF
     log "Wrote the per-run values overlay to ${VCLUSTER_OUT_DIR}/instance-values.yaml."
 }
 
+# The outer cluster's OpenShift major.minor, read through the outer
+# kubeconfig: the input-validation gate asks the cluster for it and a
+# vcluster has no clusterversion resource to answer with, so the printed
+# install command must carry it (the Makefile header's documented
+# contract).
+outer_ocp_version() {
+    local version
+    version="$(outer_kubectl get clusterversion version \
+        -o jsonpath='{.status.desired.version}')" \
+        || die "Cannot read clusterversion on the outer cluster (needed for CLUSTER_OCP_VERSION: a vcluster cannot report it)."
+    version="$(printf '%s' "${version}" | cut -d. -f1,2 | grep -Eo '^[0-9]+\.[0-9]+' | head -1)"
+    [[ -n "${version}" ]] \
+        || die "Cannot parse a major.minor OpenShift version from the outer cluster's clusterversion."
+    echo "${version}"
+}
+
 # Print (stderr) the exact install command. EXTRA_HELM_ARGS is expanded after
 # the Makefile's own --set flags and the later --set wins, so the run's issuer
 # URL must be repeated here (the Makefile default points at realms/osac).
@@ -128,6 +144,7 @@ overlay_print_install_command() {
     command="${command} KUBECONFIG=${VCLUSTER_OUT_DIR}/kubeconfig"
     command="${command} REMOTE_KUBECONFIG=${REMOTE_KUBECONFIG}"
     command="${command} CLUSTER_DOMAIN=${CLUSTER_DOMAIN}"
+    command="${command} CLUSTER_OCP_VERSION=$(outer_ocp_version)"
     if [[ -n "${AAP_LICENSE_FILE:-}" ]]; then
         command="${command} AAP_LICENSE_FILE=${AAP_LICENSE_FILE}"
     fi

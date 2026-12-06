@@ -106,6 +106,11 @@ case "$cmd" in
   get)
     resource="$2"; name="${3:-}"
     case "$resource" in
+      clusterversion)
+        # The overlay reads the outer cluster's OpenShift version for the
+        # printed install command's CLUSTER_OCP_VERSION.
+        printf '%s\n' "${MOCK_OCP_VERSION:-4.22.0}"
+        exit 0 ;;
       namespace|namespaces)
         if [[ "$resource" == namespaces ]]; then
           printf '%s\n' "${MOCK_NAMESPACES:-}"
@@ -1952,6 +1957,9 @@ class OverlayTests(VclusterScriptsTest):
         self.assertIn(f"KUBECONFIG={self.out_dir}/kubeconfig", command)
         self.assertIn(f"REMOTE_KUBECONFIG={self.remote}", command)
         self.assertIn(f"CLUSTER_DOMAIN={self.domain}", command)
+        # A vcluster cannot report clusterversion; the command carries the
+        # outer cluster's version for the input-validation gate.
+        self.assertIn("CLUSTER_OCP_VERSION=4.22", command)
         self.assertIn(f"--set aap.aap.instance.name=osac-aap", command)
         self.assertIn(
             f'EXTRA_HELM_ARGS="--values {self.out_dir}/instance-values.yaml',

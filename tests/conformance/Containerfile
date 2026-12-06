@@ -36,12 +36,24 @@ USER 0
 
 COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
-# Ship the conformance test tree at /tests so the default ``--tree tests``
-# resolves without depending on the working directory. The tree root is a
-# directory of tests, not a package: with its own __init__.py pytest imports
-# it as ``tests.*`` and resolves that against the installed package instead.
-COPY --chown=1001:0 tests/conformance/tests /tests
-RUN rm -f /tests/__init__.py && mkdir -p /results && chown 1001:0 /results
+# Ship the two test trees the conformance runner owns under /tests, keeping
+# their repository-relative paths under tests/. The default ``--tree tests``
+# then resolves to /tests and test IDs match a repository checkout, for
+# example conformance/tests/networking/test_netris_settings.py and
+# e2e/networking/vmaas/test_vmaas_networking.py.
+#
+# Do not copy all of tests/: it also holds unit, contract, integration and
+# workflow-policy tests, and its tests/__init__.py would make pytest import
+# this tree as the installed ``tests`` package that the E2E helpers use.
+# Copying these two roots keeps every future suite under tests/e2e and every
+# future domain test under tests/conformance/tests in the image without a
+# per-suite list.
+COPY --chown=1001:0 tests/conformance/tests /tests/conformance/tests
+COPY --chown=1001:0 tests/e2e /tests/e2e
+# The conformance test tree must import from /tests/conformance/tests, not as
+# ``tests.*``: removing its root __init__.py leaves the installed tests
+# package untouched for the E2E helpers.
+RUN rm -f /tests/conformance/tests/__init__.py && mkdir -p /results && chown 1001:0 /results
 
 WORKDIR /
 

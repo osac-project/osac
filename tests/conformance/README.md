@@ -52,7 +52,7 @@ def test_vm_lifecycle() -> None:
 - Markers are registered in `pyproject.toml`. An unregistered marker only
   produces a `PytestUnknownMarkWarning` in the child run.
 - Test IDs in the plan and the report are the canonical pytest node IDs, for
-  example `networking/test_netris_settings.py::test_netris_settings_are_present`.
+  example `conformance/tests/networking/test_netris_settings.py::test_netris_settings_are_present`.
 
 ## Catalog
 

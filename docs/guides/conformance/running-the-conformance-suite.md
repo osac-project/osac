@@ -494,11 +494,17 @@ Unknown keys in `conformance.yaml` are ignored, not rejected.
 The profile-to-selector-to-marker catalog is in the
 [suite README's Catalog section](../../../tests/conformance/README.md#catalog).
 
-This release ships one test: `networking/test_netris_settings.py`, selected by
-`netris` and marked non-blocking. It reads the `network-fulfillment-ig`
-ConfigMap in `target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
-The other profiles ship their selectors but no tests yet, so selecting only
-one of them computes an empty plan, and `run` exits `2`.
+This release ships the Netris settings check at
+`conformance/tests/networking/test_netris_settings.py`, selected by `netris`
+and marked non-blocking. It reads the `network-fulfillment-ig` ConfigMap in
+`target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
+
+It also ships the networking E2E tests under `e2e/networking/`, selected by
+`networking`, `vm` and `baremetal`. Those tests still read their lab-specific
+settings from the E2E environment; wiring every setting into `conformance.yaml`
+is follow-up work. The `cluster` and `generic` profiles ship their selectors
+but no tests yet, so selecting only one of them computes an empty plan, and
+`run` exits `2`.
 
 ## Related documents
 

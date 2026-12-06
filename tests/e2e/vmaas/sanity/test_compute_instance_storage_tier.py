@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import subprocess
 from typing import Any
 
@@ -946,13 +945,38 @@ def _volume_gone(grpc: GRPCClient, volume_id: str) -> bool:
     return False
 
 
+# Transient transport failures the volume-delete retry tolerates: the same
+# route-convergence class _retry_transport retries (OSAC-3553) — a private-API
+# call can fail with `code = Unavailable` or a refused connection before the
+# route converges.
+_DELETE_VOLUME_RETRIES = 5
+
+
+def _delete_volume_record(grpc: GRPCClient, *, volume_id: str) -> None:
+    """Delete the volume's API record, retrying only transient transport
+    failures. NotFound means the record is already gone — a retry after a
+    lost response deleted it. Permanent errors surface here instead of
+    masquerading as a removal-poll timeout."""
+    for attempt in range(_DELETE_VOLUME_RETRIES):
+        try:
+            grpc.call(service=f"{PRIVATE_API}.Volumes/Delete", data={"id": volume_id})
+            return
+        except subprocess.CalledProcessError as exc:
+            output = (exc.stdout or "") + (exc.stderr or "")
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+                return
+            transient = "Unavailable" in output or "connection refused" in output.lower()
+            if attempt < _DELETE_VOLUME_RETRIES - 1 and transient:
+                continue
+            raise
+
+
 def _delete_volume(grpc: GRPCClient, k8s: K8sClient, *, volume_id: str) -> None:
     """Delete a volume through the private API, then wait for its Volume CR
     (located by the volume-uuid label, so a CR that was never created needs no
     special case) and its API record to disappear."""
     volume_label = f"osac.openshift.io/volume-uuid={volume_id}"
-    with contextlib.suppress(Exception):
-        grpc.call(service=f"{PRIVATE_API}.Volumes/Delete", data={"id": volume_id})
+    _delete_volume_record(grpc, volume_id=volume_id)
     poll_until(
         fn=lambda: k8s.is_absent_by_label(resource="volumes.osac.openshift.io", label=volume_label),
         until=lambda gone: gone is True,

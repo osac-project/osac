@@ -934,6 +934,18 @@ func TestNodeRoutesByProtocol(t *testing.T) {
 			t.Error("bare vast socket was called instead of vast/NFS")
 		}
 	})
+
+	t.Run("case-colliding protocol keys normalize deterministically", func(t *testing.T) {
+		for range 20 {
+			got := normalizeVendorSockets(map[string]string{
+				"vast/NFS": "/upper.sock",
+				"vast/nfs": "/lower.sock",
+			})
+			if got["vast/nfs"] != "/lower.sock" {
+				t.Fatalf("normalizeVendorSockets picked %q, want /lower.sock deterministically", got["vast/nfs"])
+			}
+		}
+	})
 }
 
 func TestNodeWithoutVendorVolumeIDFallsBack(t *testing.T) {
@@ -1497,6 +1509,92 @@ func TestNodePublishChecksVIPReachability(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNodePublishChecksPublishContextHost(t *testing.T) {
+	nfsContext := func(extra map[string]string) map[string]string {
+		m := map[string]string{"osac.backend": "vast", "osac.protocol": "nfs", "osac.volume-id": "pvc-n"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	t.Run("publish_context nfs_server_ip is preferred over vip_pool_fqdn and random prefix", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(),
+			VolumeContext: nfsContext(map[string]string{
+				"vip_pool_fqdn": "pool.example", "vip_pool_fqdn_random_prefix": "true",
+			}),
+			PublishContext: map[string]string{"nfs_server_ip": "10.0.0.42"},
+		})
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if len(checker.checked) != 1 || checker.checked[0] != "10.0.0.42:2049" {
+			t.Errorf("checked %v, want [10.0.0.42:2049]", checker.checked)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+	})
+
+	t.Run("publish_context nfs_server_ip works without vip_pool_fqdn and fails storage-agnostically", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("connection refused")}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(),
+			VolumeContext:    nfsContext(nil),
+			PublishContext:   map[string]string{"nfs_server_ip": "10.0.0.42"},
+		})
+		assertGRPCCode(t, err, codes.Unavailable)
+		msg := status.Convert(err).Message()
+		if strings.Contains(msg, "10.0.0.42") || strings.Contains(strings.ToLower(msg), "vast") {
+			t.Errorf("error %q leaks server IP or vendor details", msg)
+		}
+		if len(checker.checked) != 1 || checker.checked[0] != "10.0.0.42:2049" {
+			t.Errorf("checked %v, want [10.0.0.42:2049]", checker.checked)
+		}
+		if plugin.publishCalled {
+			t.Error("vendor was called although nfs_server_ip is unreachable")
+		}
+	})
+
+	t.Run("publish_context nfs_server_ip skips probe when already mounted non-tmpfs", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{err: errors.New("must not be called")}
+		ns := newTestNodeServer(t, "vast", sock,
+			withReachabilityChecker(checker.check), withMounter(&fakeMounter{mounted: true}))
+
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/var/lib/kubelet/pods/p1/volumes/kubernetes.io~csi/vol-n/mount",
+			VolumeCapability: blockCap(),
+			VolumeContext: nfsContext(map[string]string{
+				"vip_pool_fqdn": "pool.example", "vip_pool_fqdn_random_prefix": "true",
+			}),
+			PublishContext: map[string]string{"nfs_server_ip": "10.0.0.42"},
+		})
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if len(checker.checked) != 0 {
+			t.Errorf("checked %v, want no probe for mounted target with publish_context nfs_server_ip", checker.checked)
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+	})
 }
 
 func TestDialReachable(t *testing.T) {

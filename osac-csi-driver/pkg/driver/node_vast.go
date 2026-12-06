@@ -16,10 +16,10 @@ const (
 	vastBackend = "vast"
 	nfsProtocol = "nfs"
 
-	// Volume context keys the VAST NFS controller sets for a mount through a
-	// VIP pool FQDN.
+	// Volume and publish context keys the VAST NFS driver sets for mounting.
 	vipPoolFQDNContextKey      = "vip_pool_fqdn"
 	vipPoolFQDNRandomPrefixKey = "vip_pool_fqdn_random_prefix"
+	nfsServerIPPublishKey      = "nfs_server_ip"
 
 	nfsPort                 = "2049"
 	vipReachabilityTimeout  = 5 * time.Second
@@ -51,24 +51,31 @@ func withReachabilityChecker(c reachabilityChecker) NodeOption {
 	}
 }
 
-// PrePublish dials the VIP pool of a VAST NFS volume on TCP 2049 before the
-// vendor mounts it, failing fast with a storage-agnostic error instead of
+// PrePublish dials the NFS endpoint of a VAST NFS volume on TCP 2049 before
+// the vendor mounts it, failing fast with a storage-agnostic error instead of
 // waiting for a long vendor mount timeout. Server logs omit hostnames and dial
 // errors; guest-visible errors omit vendor and VIP pool identifiers.
 //
-// When the random prefix is off, the check is skipped if targetPath is already
-// mounted so that an idempotent retry of a completed publish succeeds even if
-// the VIP is temporarily unreachable. When the random prefix is on, the vendor
-// remounts an existing target on every publish, so a mounted target is probed
-// too before the vendor can tear down a working mount.
-func (h *vastNFSPublishHook) PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext map[string]string, m mounter) error {
+// When publish_context["nfs_server_ip"] is present (set by ControllerPublishVolume),
+// that host is probed directly. Otherwise it falls back to volume_context["vip_pool_fqdn"]
+// (with a random DNS label when vip_pool_fqdn_random_prefix is non-empty).
+//
+// When no random prefix is generated on publish, the check is skipped if
+// targetPath is already mounted (and not a leftover tmpfs placeholder) so that
+// an idempotent retry of a completed publish succeeds even if the VIP is
+// temporarily unreachable. When a random prefix is generated on publish, the
+// vendor remounts an existing target on every publish, so a mounted target is
+// probed too before the vendor can tear down a working mount.
+func (h *vastNFSPublishHook) PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext, publishContext map[string]string, m mounter) error {
+	publishHost := strings.TrimSpace(publishContext[nfsServerIPPublishKey])
 	fqdn := strings.TrimSpace(volumeContext[vipPoolFQDNContextKey])
-	if fqdn == "" {
+	if publishHost == "" && fqdn == "" {
 		return nil
 	}
 
-	// The vendor turns the prefix on for any non-empty value, including "false".
-	randomPrefix := volumeContext[vipPoolFQDNRandomPrefixKey] != ""
+	// Without a controller-supplied nfs_server_ip, the vendor turns the random
+	// prefix on for any non-empty value, including "false".
+	randomPrefix := publishHost == "" && volumeContext[vipPoolFQDNRandomPrefixKey] != ""
 	if !randomPrefix {
 		mounted, err := m.IsMountPoint(targetPath)
 		if err != nil {
@@ -84,11 +91,14 @@ func (h *vastNFSPublishHook) PrePublish(ctx context.Context, volumeID, targetPat
 		}
 	}
 
-	// The pool's DNS need only cover "*.<fqdn>", so probe the shape the
-	// vendor mounts.
-	host := fqdn
-	if randomPrefix {
-		host = randomDNSLabel() + "." + fqdn
+	// Prefer the controller-selected host when present; otherwise probe the
+	// VIP pool FQDN shape the vendor mounts (wildcard "*.<fqdn>" when prefixed).
+	host := publishHost
+	if host == "" {
+		host = fqdn
+		if randomPrefix {
+			host = randomDNSLabel() + "." + fqdn
+		}
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, vipReachabilityTimeout)

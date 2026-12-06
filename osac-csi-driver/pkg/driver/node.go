@@ -41,7 +41,7 @@ type mounter interface {
 // NodePublishVolume forwards to a vendor plugin and cleanup after a failed
 // vendor publish.
 type nodePublishHook interface {
-	PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext map[string]string, m mounter) error
+	PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext, publishContext map[string]string, m mounter) error
 	OnPublishError(targetPath string, m mounter)
 }
 
@@ -207,7 +207,7 @@ func (n *NodeServer) NodePublishVolume(ctx context.Context, req *csi.NodePublish
 	}
 	hook := n.publishHooks[route.Backend+"/"+route.Protocol]
 	if hook != nil {
-		if err := hook.PrePublish(ctx, req.GetVolumeId(), req.GetTargetPath(), req.GetVolumeContext(), n.mounter); err != nil {
+		if err := hook.PrePublish(ctx, req.GetVolumeId(), req.GetTargetPath(), req.GetVolumeContext(), req.GetPublishContext(), n.mounter); err != nil {
 			return nil, err
 		}
 	}
@@ -391,9 +391,19 @@ func (n *NodeServer) NodeGetInfo(_ context.Context, _ *csi.NodeGetInfoRequest) (
 
 func normalizeVendorSockets(vendorSockets map[string]string) map[string]string {
 	normalized := make(map[string]string, len(vendorSockets)+1)
-	for key, socketPath := range vendorSockets {
-		if backend, protocol, ok := strings.Cut(key, "/"); ok {
+	keys := make([]string, 0, len(vendorSockets))
+	for key := range vendorSockets {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, rawKey := range keys {
+		socketPath := vendorSockets[rawKey]
+		key := rawKey
+		if backend, protocol, ok := strings.Cut(rawKey, "/"); ok {
 			key = backend + "/" + strings.ToLower(protocol)
+		}
+		if prev, exists := normalized[key]; exists && prev != socketPath {
+			klog.Warningf("Duplicate vendor socket key %q (from %q) overrides previous value", key, rawKey)
 		}
 		normalized[key] = socketPath
 	}

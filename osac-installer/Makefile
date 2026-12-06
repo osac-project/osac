@@ -1459,23 +1459,37 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--show-only templates/controller-deployment.yaml \
 			--set namespace=osac-csi \
+			--set global.fulfillmentTrust.enabled=true \
+			--set global.fulfillmentTrust.clusterOrderUID=test-order-1 \
+			--set global.fulfillmentTrust.tenant=test-tenant \
+			--set global.fulfillmentTrust.admission.image.tag=v0.0.1 \
 			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
 			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
 			--set controller.fulfillment.allowStub=false > "$$controller_render"; \
 		rg -Fq -- '--fulfillment-endpoint=$$(OSAC_FULFILLMENT_ENDPOINT)' "$$controller_render"; \
 		rg -Fq -- '--fulfillment-issuer-url=$$(OSAC_FULFILLMENT_ISSUER_URL)' "$$controller_render"; \
 		rg -Fq -- '--fulfillment-client-id=$$(FULFILLMENT_CLIENT_ID)' "$$controller_render"; \
+		rg -Fq -- '--fulfillment-ca-file=/etc/osac-csi/fulfillment-ca/bundle.pem' "$$controller_render"; \
 		rg -q 'name: osac-csi-fulfillment-config' "$$controller_render"; \
 		rg -q 'secretName: osac-csi-driver-credentials' "$$controller_render"; \
+		rg -q 'name: fulfillment-ca' "$$controller_render"; \
 		helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--show-only templates/node-daemonset.yaml \
 			--set namespace=osac-csi \
+			--set global.fulfillmentTrust.enabled=true \
+			--set global.fulfillmentTrust.clusterOrderUID=test-order-1 \
+			--set global.fulfillmentTrust.tenant=test-tenant \
+			--set global.fulfillmentTrust.admission.image.tag=v0.0.1 \
 			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
 			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
 			--set controller.fulfillment.allowStub=false > "$$node_render"; \
 		rg -Fq -- '--node-only' "$$node_render"; \
 		rg -Fq -- '--node-state-dir=/csi/osac/volumes' "$$node_render"; \
-		! rg -q -- '--fulfillment-|osac-csi-driver-credentials|fulfillment-credentials|fulfillment-ca' "$$node_render"; \
+		rc=0; rg -q -- '--fulfillment-|osac-csi-fulfillment-config|OSAC_FULFILLMENT_|FULFILLMENT_CLIENT_ID|osac-csi-driver-credentials|fulfillment-credentials|fulfillment-ca' "$$node_render" || rc=$$?; \
+		if [ "$$rc" -ne 1 ]; then \
+			printf 'Unexpected fulfillment reference or rg error (rc=%s) in node-daemonset render\n' "$$rc" >&2; \
+			exit 1; \
+		fi; \
 		helm template osac-infra $(INFRA_CHART) \
 			--values values/caas-ci/infra.yaml > "$$infra_render"; \
 		! rg -q 'osac-infra-create-csi-creds|osac-csi-driver-credentials' "$$infra_render"; \

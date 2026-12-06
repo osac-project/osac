@@ -375,7 +375,9 @@ func buildTokenURL(issuerURL string) (string, error) {
 }
 
 // parseBackendMap parses a comma-separated list of backend=value pairs into a
-// map. It is used for both --vendor-sockets and --vendor-controllers.
+// map. It is used for both --vendor-sockets and --vendor-controllers. Any
+// /<protocol> suffix is lowercased deterministically in flag order (last entry
+// wins), and conflicting overrides are logged.
 func parseBackendMap(s string) (map[string]string, error) {
 	result := make(map[string]string)
 	if s == "" {
@@ -394,14 +396,21 @@ func parseBackendMap(s string) (map[string]string, error) {
 			return nil, fmt.Errorf("invalid pair %q: expected format backend=value", pair)
 		}
 
-		backend := strings.TrimSpace(parts[0])
+		rawKey := strings.TrimSpace(parts[0])
 		value := strings.TrimSpace(parts[1])
 
-		if backend == "" || value == "" {
+		if rawKey == "" || value == "" {
 			return nil, fmt.Errorf("invalid pair %q: backend and value must not be empty", pair)
 		}
 
-		result[backend] = value
+		key := rawKey
+		if backend, protocol, ok := strings.Cut(rawKey, "/"); ok {
+			key = backend + "/" + strings.ToLower(protocol)
+		}
+		if prev, exists := result[key]; exists && prev != value {
+			klog.Warningf("Duplicate backend map key %q (from %q) overrides previous value", key, rawKey)
+		}
+		result[key] = value
 	}
 
 	return result, nil

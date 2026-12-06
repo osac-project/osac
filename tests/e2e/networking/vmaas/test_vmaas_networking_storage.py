@@ -294,7 +294,9 @@ def test_guest_mounts_the_export_through_the_nat(
         timeout=30,
     )
     assert "NFS_PORT_OK" in probe, (
-        f"tenant path to {storage_endpoint.server}:2049 failed from {storage_vm['cr']}; probe={probe!r}"
+        # The endpoint stays out of the message: this runs in public CI logs, and the
+        # address is lab-internal. The probe result names the failure either way.
+        f"tenant path to the storage NFS port 2049 failed from {storage_vm['cr']}; probe={probe!r}"
     )
 
     # The fedora containerdisk ships no NFS client, so `mount -t nfs` falls

@@ -711,7 +711,7 @@ var clusterOrderUnsurfacedConditions = map[string]struct{}{
 // error; callers treat it as no current baseline.
 func fetchHostedControlPlane(ctx context.Context, hubClient clnt.Client,
 	hc *hypershiftv1beta1.HostedCluster) (*hypershiftv1beta1.HostedControlPlane, error) {
-	if hc == nil {
+	if hc == nil || hc.Name == "" || hc.Namespace == "" {
 		return nil, nil
 	}
 	hcp := &hypershiftv1beta1.HostedControlPlane{}

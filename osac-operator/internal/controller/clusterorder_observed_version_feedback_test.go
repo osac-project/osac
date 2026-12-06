@@ -60,6 +60,21 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		return hc
 	}
 
+	newHostedControlPlane := func(name string) *hypershiftv1beta1.HostedControlPlane {
+		namespace := orderNamespace + "-" + name
+		Expect(k8sClient.Create(context.Background(), &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+		hcp := &hypershiftv1beta1.HostedControlPlane{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: hypershiftv1beta1.HostedControlPlaneSpec{
+				ReleaseImage: "quay.io/openshift-release-dev/ocp-release:4.22.1",
+			},
+		}
+		Expect(k8sClient.Create(context.Background(), hcp)).To(Succeed())
+		return hcp
+	}
+
 	setHostedClusterHistory := func(name, field string, history []interface{}) {
 		hc := newHostedCluster(name, orderName)
 		Expect(k8sClient.Get(context.Background(), types.NamespacedName{
@@ -205,6 +220,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 
 	It("updates the selected live versions without an upgrade attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
@@ -233,6 +249,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 	It("feeds persisted ClusterOrder versions after the live resource disappears", func() {
 		hc := newHostedCluster(hcName, orderName)
 		Expect(k8sClient.Create(context.Background(), hc)).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})
@@ -254,6 +271,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 		Expect(mockClient.getResponse.GetObject().GetStatus().GetNodeSets()["workers"].GetObservedVersion()).To(Equal("4.22.0"))
 
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Partial"},
 		})
@@ -284,6 +302,7 @@ var _ = Describe("ClusterOrder live version feedback", func() {
 
 	It("refreshes live versions without advancing an active attempt", func() {
 		Expect(k8sClient.Create(context.Background(), newHostedCluster(hcName, orderName))).To(Succeed())
+		newHostedControlPlane(hcName)
 		setHostedClusterHistory(hcName, "version", []interface{}{
 			map[string]interface{}{"version": "4.22.1", "state": "Completed"},
 		})

@@ -57,9 +57,6 @@ const objectPrefix = "vm-"
 // userDataSecretSuffix is appended to the compute instance ID to form the user data Secret name.
 const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
-// userDataSecretKey is the key used in the Secret's stringData to store the cloud-init user data.
-const userDataSecretKey = controllers.UserDataSecretKey
-
 // errTransientK8sError marks errors from Kubernetes Create/Patch calls that are not permanent
 // validation failures. Reconciliation errors are normally recorded as a FAILED state via
 // setReconciliationFailed, but transient errors should just be retried, leaving the compute

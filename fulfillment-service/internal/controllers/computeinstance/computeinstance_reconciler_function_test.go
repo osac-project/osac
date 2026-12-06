@@ -2515,7 +2515,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		stringData, _, _ := unstructured.NestedMap(secret.Object, "stringData")
-		Expect(stringData[userDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
+		Expect(stringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
 
 		Expect(secret.GetLabels()[labels.ComputeInstanceUuid]).To(Equal(ciID))
 
@@ -2577,7 +2577,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix},
-			StringData: map[string]string{userDataSecretKey: "old-data"},
+			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
 		scheme := runtime.NewScheme()
@@ -2604,7 +2604,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("old-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("old-data"))
 	})
 
 	It("should propagate error when Secret creation fails", func() {

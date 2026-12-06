@@ -53,8 +53,6 @@ const objectPrefix = "bmi-"
 
 const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
-const userDataSecretKey = controllers.UserDataSecretKey
-
 // Curated tenant-facing condition messages.
 const (
 	messageProvisioned                 = "Infrastructure has been allocated and provisioned."

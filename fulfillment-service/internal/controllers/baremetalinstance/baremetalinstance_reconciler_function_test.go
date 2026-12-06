@@ -1912,7 +1912,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		stringData, found, err := unstructured.NestedMap(secret.Object, "stringData")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(found).To(BeTrue())
-		Expect(stringData[userDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
+		Expect(stringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
 
 		Expect(secret.GetLabels()[labels.BareMetalInstanceUuid]).To(Equal(bmiID))
 
@@ -1930,7 +1930,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 			func(_ context.Context, request *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
 				Expect(request.GetId()).To(Equal("source-secret-id"))
 				return privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
-					Data: map[string][]byte{userDataSecretKey: []byte("referenced-data")},
+					Data: map[string][]byte{controllers.UserDataSecretKey: []byte("referenced-data")},
 				}.Build()}.Build(), nil
 			},
 		)
@@ -1945,7 +1945,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(Succeed())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("referenced-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("referenced-data"))
 	})
 
 	It("should propagate referenced OSAC Secret fetch errors", func() {
@@ -1964,7 +1964,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
-			StringData: map[string]string{userDataSecretKey: "old-data"},
+			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
 		scheme := newFakeScheme()
@@ -1990,7 +1990,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("old-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("old-data"))
 	})
 
 	It("should propagate error when Secret creation fails", func() {

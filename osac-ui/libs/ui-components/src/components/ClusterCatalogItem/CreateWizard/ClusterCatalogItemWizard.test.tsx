@@ -472,6 +472,35 @@ describe('ClusterCatalogItemWizard', () => {
     expect(onList).toHaveBeenCalledTimes(2);
   });
 
+  it('restarts pagination when an earlier operator is unpublished between pages', async () => {
+    const operators = [
+      METRICS,
+      ...Array.from({ length: 99 }, (_, index) =>
+        create(AddOnOperatorSchema, { id: `filler-${index}`, title: `Filler ${index}` }),
+      ),
+      CORE,
+      create(AddOnOperatorSchema, { id: 'last', title: 'Last' }),
+    ];
+    let published = operators;
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const offset = request.offset ?? 0;
+      if (offset === 100 && published.length === 102) {
+        published = published.filter((operator) => operator.id !== 'filler-0');
+      }
+      const items = published.slice(offset, offset + (request.limit ?? 100));
+      return { items, size: items.length, total: published.length };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    expect(onList.mock.calls.map(([request]) => request.offset)).toEqual([0, 100, 0, 100]);
+  });
+
   it('loads operators with protobuf timestamps', async () => {
     const stamped = create(AddOnOperatorSchema, {
       id: 'stamped',

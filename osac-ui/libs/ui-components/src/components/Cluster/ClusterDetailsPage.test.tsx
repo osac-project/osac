@@ -370,12 +370,15 @@ describe('ClusterDetailsPage upgrade availability', () => {
     const { user } = renderPage(cluster, versions, {
       onClusterVersionList: (request) => {
         catalogFilter = request.filter ?? '';
+        const items = versions.filter(
+          (version) =>
+            version.metadata?.tenant === cluster.metadata?.tenant ||
+            version.metadata?.tenant === 'shared',
+        );
         return {
-          items: versions.filter(
-            (version) =>
-              version.metadata?.tenant === cluster.metadata?.tenant ||
-              version.metadata?.tenant === 'shared',
-          ),
+          items,
+          size: items.length,
+          total: items.length,
         };
       },
     });

@@ -16,6 +16,6 @@
     "@bufbuild/protobuf": "2.12.0"
   },
   "devDependencies": {
-    "@bufbuild/buf": "1.73.0"
+    "@bufbuild/buf": "1.76.0"
   }
 }

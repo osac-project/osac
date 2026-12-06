@@ -66,6 +66,48 @@ read_outer_secret() {
         -o jsonpath="{.data.${key//./\\.}}" | base64 -d
 }
 
+# kubectl/oc apply fetch /openapi/v2 for validation, and a seconds-old
+# vcluster API server answers 401 for it while its openapi aggregator warms
+# up -- a plain get or create needs no openapi (live-verified: the first
+# apply after create-cluster died with "failed to download openapi: the
+# server has asked for the client to provide credentials"). The run's
+# vcluster is fresh per run, so idempotence here means replace: drop what a
+# failed earlier attempt left, then create.
+
+# Whether a vcluster namespace is absent. A real API error dies; only
+# NotFound counts as absent, mirroring the outer-cluster lookups.
+vc_namespace_absent() {
+    local namespace="$1" output
+    if output="$(vcluster_kubectl get namespace "${namespace}" -o name 2>&1)"; then
+        return 1
+    fi
+    case "${output}" in
+        *"NotFound"*) return 0 ;;
+    esac
+    die "Cannot read namespace ${namespace} in the vcluster: ${output}"
+}
+
+# Create a vcluster namespace if absent (never delete: namespace deletion
+# is destructive and slow).
+vc_ensure_namespace() {
+    local namespace="$1"
+    if vc_namespace_absent "${namespace}"; then
+        vcluster_kubectl create namespace "${namespace}" \
+            || die "Cannot create namespace ${namespace} in the vcluster."
+    fi
+}
+
+# Delete a vcluster object if a failed earlier attempt left it, so the
+# plain create that follows can run. Not for namespaces.
+vc_drop_for_recreate() {
+    local kind="$1" name="$2" namespace="${3:-}"
+    if [[ -n "${namespace}" ]]; then
+        vcluster_kubectl -n "${namespace}" delete "${kind}" "${name}" --ignore-not-found >/dev/null
+    else
+        vcluster_kubectl delete "${kind}" "${name}" --ignore-not-found >/dev/null
+    fi
+}
+
 # Create or update a Secret in the vcluster from KEY=FILE pairs; the
 # caller's file staging keeps values off command lines and out of logs.
 vc_secret_from_files() {
@@ -76,9 +118,8 @@ vc_secret_from_files() {
     for pair in "$@"; do
         create_args+=(--from-file="${pair%%=*}=${pair#*=}")
     done
-    vcluster_kubectl -n "${namespace}" create secret generic "${name}" "${create_args[@]}" \
-        --dry-run=client -o yaml \
-        | vcluster_kubectl -n "${namespace}" apply -f - >/dev/null \
+    vc_drop_for_recreate secret "${name}" "${namespace}"
+    vcluster_kubectl -n "${namespace}" create secret generic "${name}" "${create_args[@]}" >/dev/null \
         || die "Cannot create secret ${name} in vcluster namespace ${namespace}."
     log "Created secret ${name} in vcluster namespace ${namespace}."
 }
@@ -108,9 +149,9 @@ copy_secret_verbatim() {
             || die "Key '${key}' of secret ${source_secret} in ${source_namespace} is empty."
         create_args+=(--from-file="${key}=${key_file}")
     done
+    vc_drop_for_recreate secret "${destination_secret}" "${destination_namespace}"
     vcluster_kubectl -n "${destination_namespace}" create secret generic "${destination_secret}" \
-        "${create_args[@]}" --dry-run=client -o yaml \
-        | vcluster_kubectl -n "${destination_namespace}" apply -f - >/dev/null \
+        "${create_args[@]}" >/dev/null \
         || die "Cannot create secret ${destination_secret} in vcluster namespace ${destination_namespace}."
     log "Created secret ${destination_secret} in vcluster namespace ${destination_namespace}."
 }

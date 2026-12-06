@@ -95,6 +95,12 @@ cmd_up() {
     run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" create "${RUN}"
     run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" create "${RUN}"
     run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" create "${RUN}"
+    # BEFORE install-osac: the console-proxy fetches its JWKS through the
+    # run's external hostname and helm --wait blocks on it, so a fresh
+    # install without routes deadlocks (live-verified). The predicted
+    # syncer backend names suffice pre-install; vcluster-publish-routes
+    # re-runs with discovery and admission waits after the install.
+    run_phase "publish-routes" "${SCRIPT_DIR}/publish-routes.sh" create "${RUN}" --pre-install
 
     log "=== run ${RUN}: up complete ==="
     log "vcluster kubeconfig: ${KUBECONFIG}"
@@ -103,7 +109,9 @@ cmd_up() {
     log "Install OSAC into the vcluster with:"
     overlay_print_install_command "${RUN}"
     log ""
-    log "After install-osac finishes, publish and admit the run's routes:"
+    log "Pre-install routes are already published (predicted backends). After"
+    log "install-osac finishes, re-publish to discover the live backends and"
+    log "wait for admission:"
     log "  make -C ${INSTALLER_DIR} vcluster-publish-routes RUN=${RUN}"
     log ""
     log "Tear the run down with: ${SCRIPT_DIR}/vcluster-run.sh down ${RUN}"

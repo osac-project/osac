@@ -109,6 +109,19 @@ bmf:
 EOF
     fi
 
+    # The run-specific extra values (VCLUSTER_EXTRA_VALUES: the PR-branch
+    # image pins, never committed) land beside the overlay so every later
+    # render of this run -- install-osac, publish-routes, kafka-users --
+    # layers the SAME values. Without this, the extraction renders build
+    # a different manifest than the installed one and the aap chart's
+    # floating-image guard rightly fails them (live-verified: run 5's
+    # routes step rendered with the :latest default while the install
+    # used the pinned image).
+    if [[ -n "${VCLUSTER_EXTRA_VALUES:-}" ]]; then
+        cp -- "${VCLUSTER_EXTRA_VALUES}" "${VCLUSTER_OUT_DIR}/extra-values.yaml" \
+            || die "Cannot copy ${VCLUSTER_EXTRA_VALUES} into ${VCLUSTER_OUT_DIR}."
+    fi
+
     log "Wrote the per-run values overlay to ${VCLUSTER_OUT_DIR}/instance-values.yaml."
 }
 
@@ -147,8 +160,8 @@ overlay_print_install_command() {
     extra_helm_args="${extra_helm_args} --set ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}"
     extra_helm_args="${extra_helm_args} --set ui.auth.oidcIssuerURL=$(realm_issuer_url)"
     extra_helm_args="${extra_helm_args} --set aap.aap.instance.name=${AAP_INSTANCE}"
-    if [[ -n "${VCLUSTER_EXTRA_VALUES:-}" ]]; then
-        extra_helm_args="${extra_helm_args} --values ${VCLUSTER_EXTRA_VALUES}"
+    if [[ -f "${VCLUSTER_OUT_DIR}/extra-values.yaml" ]]; then
+        extra_helm_args="${extra_helm_args} --values ${VCLUSTER_OUT_DIR}/extra-values.yaml"
     fi
 
     local command

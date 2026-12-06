@@ -250,8 +250,15 @@ PYEOF
 # vcluster-run render shares, plus the caller's extra helm arguments; the
 # render goes to stdout. Requires RUN, SUITE, CLUSTER_DOMAIN,
 # VCLUSTER_OUT_DIR. The issuer URL is set here because the ui subchart
-# requires it and only the run knows the realm.
+# requires it and only the run knows the realm. The run's extra-values.yaml
+# (the image pins overlay.sh copied from VCLUSTER_EXTRA_VALUES) layers
+# after instance-values.yaml exactly as in the install command, so this
+# extraction render produces the same manifest install-osac applied.
 render_osac_suite() {
+    local extra_values_args=""
+    if [[ -f "${VCLUSTER_OUT_DIR}/extra-values.yaml" ]]; then
+        extra_values_args="-f ${VCLUSTER_OUT_DIR}/extra-values.yaml"
+    fi
     (
         cd "${INSTALLER_DIR}"
         helm template osac charts/osac \
@@ -259,6 +266,7 @@ render_osac_suite() {
             -f values/vcluster-ci/instance.yaml \
             -f "values/vcluster-ci/${SUITE}.yaml" \
             -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
+            ${extra_values_args} \
             --set-string "global.instanceId=${RUN}" \
             --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
             --set "service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}" \

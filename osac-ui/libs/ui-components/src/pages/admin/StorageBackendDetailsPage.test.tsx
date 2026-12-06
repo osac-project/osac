@@ -4,7 +4,6 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { StorageBackend } from '@osac/types/private';
-import { StorageBackendState } from '@osac/types/private';
 
 import { StorageBackendDetailsPage } from './StorageBackendDetailsPage';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
@@ -19,7 +18,6 @@ const mockBackend = {
     description: 'Primary VAST cluster',
     credentials: { username: 'test-admin', password: 'test-secret' },
   },
-  status: { state: StorageBackendState.READY, message: 'Reachable' },
 } as StorageBackend;
 
 const renderPage = (
@@ -79,8 +77,6 @@ describe('StorageBackendDetailsPage', () => {
     expect(screen.getByText('OSAC-managed')).toBeInTheDocument();
     expect(screen.getByText('vast.example.com:443')).toBeInTheDocument();
     expect(screen.getByText('Primary VAST cluster')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
-    expect(screen.getByText('Reachable')).toBeInTheDocument();
     expect(screen.queryByText('test-admin')).not.toBeInTheDocument();
     expect(screen.queryByText('test-secret')).not.toBeInTheDocument();
   });

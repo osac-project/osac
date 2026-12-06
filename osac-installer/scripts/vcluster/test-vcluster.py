@@ -687,6 +687,7 @@ SIBLINGS = (
     "keycloak-realm.sh",
     "kafka-users.sh",
     "openbao-namespace.sh",
+    "publish-routes.sh",
 )
 
 
@@ -2184,6 +2185,9 @@ class VclusterRunTests(VclusterScriptsTest):
             f"sibling keycloak-realm.sh create {self.run}",
             f"sibling kafka-users.sh create {self.run}",
             f"sibling openbao-namespace.sh create {self.run}",
+            # Pre-install routes: the console-proxy's JWKS fetch deadlocks
+            # helm --wait without them (live-verified).
+            f"sibling publish-routes.sh create {self.run} --pre-install",
         )
         # The aap-org phase is gone: the aap chart's config-as-code owns
         # the org, credential and schedules now.

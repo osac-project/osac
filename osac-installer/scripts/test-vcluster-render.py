@@ -53,6 +53,11 @@ OVERLAY_SETS = (
     # cross-field check in the aap chart requires it with an instanceId.
     "--set",
     "aap.configAsCode.vclusterCredential.secretName=aap-vcluster-token",
+    # Real runs always pin the bootstrap image to the build under test
+    # (the images override locally, COMPONENT_BUILD_RESULTS in CI); the
+    # chart rejects a floating tag for vcluster runs.
+    "--set",
+    "aap.bootstrap.image=quay.io/example/osac-aap:vc-e2e-render-test",
     "--set",
     f"ui.auth.oidcIssuerURL=https://keycloak-keycloak.{CLUSTER_DOMAIN}/realms/{INSTANCE_ID}",
 )
@@ -359,6 +364,63 @@ def check_aap_identity() -> None:
     assert env_value(operator, "OSAC_AAP_ORGANIZATION", default="osac") == "osac"
 
 
+def check_publish_hook_credential_guard() -> None:
+    """(d) The publish-templates hook verifies the job credential exists before launching.
+
+    Container groups reference the <instanceId>-vcluster credential; a missing
+    one means every AAP job pod launches credential-less on the AAP's own
+    cluster and hangs pending. The hook must fail loudly instead -- checking
+    the credential is a run-time guard against a stale or misbehaving
+    bootstrap image, which silently skips creating it.
+    """
+    with_id = render("vmaas")
+    hook = resource(with_id, "Job", "osac-publish-templates")
+    script = hook["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+    assert f'JOB_CREDENTIAL="{INSTANCE_ID}-vcluster"' in script, (
+        "the publish-templates hook must resolve the derived job credential"
+    )
+    assert "credentials/?name=${JOB_CREDENTIAL}" in script, (
+        "the publish-templates hook must verify the job credential in the AAP before launching"
+    )
+
+    # Without an instance id there is no derived credential to verify.
+    without_id = render_no_id()
+    hook = resource(without_id, "Job", "osac-publish-templates")
+    script = hook["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+    assert "JOB_CREDENTIAL=" not in script, (
+        "the publish-templates hook must not reference a job credential without an instance id"
+    )
+
+
+def check_floating_image_guard() -> None:
+    """(d) A vcluster run refuses a floating bootstrap image at render time.
+
+    The floating :latest tracks main, which predates the vcluster credential
+    and schedule-toggle mechanisms; a stale bootstrap image silently ignores
+    the env vars the chart renders and the run half-installs.
+    """
+    for floating in ("ghcr.io/osac-project/osac-aap:latest", "quay.io/example/osac-aap"):
+        command = [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "osac",
+            str(CHART),
+            "--values",
+            str(INSTALLER / "values/vmaas-ci/instance.yaml"),
+            "--values",
+            str(INSTALLER / "values/vcluster-ci/instance.yaml"),
+            "--values",
+            str(INSTALLER / "values/vcluster-ci/vmaas.yaml"),
+            *OVERLAY_SETS,
+            "--set",
+            f"aap.bootstrap.image={floating}",
+        ]
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        assert result.returncode and "floating reference" in result.stderr, (
+            f"a vcluster render must reject the floating bootstrap image {floating}"
+        )
+
+
 def check_derived_names() -> None:
     """(d+) Every run-named value derives from global.instanceId, and falls back without one."""
     issuer = f"https://keycloak-keycloak.{CLUSTER_DOMAIN}/realms/{INSTANCE_ID}"
@@ -528,6 +590,8 @@ def main() -> None:
     check_remote_users()
     check_remote_routes()
     check_aap_identity()
+    check_publish_hook_credential_guard()
+    check_floating_image_guard()
     check_derived_names()
     check_suite_layers()
     print("vcluster render checks passed.")

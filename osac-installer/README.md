@@ -59,10 +59,10 @@ The OSAC platform relies on five core components to deliver governed self-servic
    template logic required for provisioning.
 
 5. **Bare Metal Fulfillment Operator:**
-   Kubernetes operator for managing bare-metal host pools. It watches **BareMetalPool**
-   custom resources and reconciles them to their desired state by provisioning pools of
-   bare-metal hosts organized by host type (e.g., GPU nodes, worker nodes). Uses profile
-   templates to configure workflows and apply configuration parameters to selected hosts.
+   Kubernetes operator for managing bare-metal hosts. It watches **BareMetalInstance**
+   custom resources and reconciles them to their desired state by claiming hosts
+   directly from the inventory backends (Metal3, OpenStack, NetBox, BCM) via
+   label-based host selectors.
    It also contains a Kubernetes controller that manages bare-metal hosts via OpenStack
    Ironic. It watches **BareMetalInstance** CRs (defined by the Bare Metal Fulfillment Operator)
    and reconciles power state with Ironic.
@@ -717,7 +717,13 @@ Standalone MCE is disabled by default. Set `mce.enabled: true` in the
 infrastructure values when this installation owns its lifecycle; the `caas-ci`
 profile does so explicitly. Leave it `false` when RHACM or an existing MCE
 installation owns the lifecycle. The disabled state also suppresses the
-temporary Assisted image override resources.
+temporary Assisted image override resources. With OSAC-owned MCE, the existing
+hook disables agent-wide HyperShift auto-import while preserving other MCE
+settings, then waits for the agent rollout. On existing hubs the administrator
+configures and verifies that policy before enabling CaaS. AAP doesn't read or
+change the policy; it registers only opted-in templates. See
+[CaaS ACM registration policy](../docs/guides/installation/helm-deployment-guide.md#caas-acm-registration-policy)
+for setup and shared-hub implications.
 
 #### MetalLB address pool
 

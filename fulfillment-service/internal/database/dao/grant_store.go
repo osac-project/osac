@@ -111,3 +111,39 @@ func (s GrantStore) listGrants(ctx context.Context, query, tenant, subject strin
 		}
 	}
 }
+
+// LoadHumanRolePermissions loads the current permissions of the selected shared Roles
+// by ID. Deleted and missing Roles contribute no rules.
+func (s GrantStore) LoadHumanRolePermissions(
+	ctx context.Context, ids []string,
+) (result map[string][]*privatev1.PermissionRule, err error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.ReportError(&err)
+
+	rows, err := tx.Query(ctx, `
+		select id, data from roles
+		where id = any($1) and tenant = 'shared' and deletion_timestamp = 'epoch'
+	`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result = make(map[string][]*privatev1.PermissionRule, len(ids))
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		role := &privatev1.Role{}
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, role); err != nil {
+			return nil, fmt.Errorf("decode Role %q: %w", id, err)
+		}
+		result[id] = role.GetSpec().GetPermissions()
+	}
+	return result, rows.Err()
+}

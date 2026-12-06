@@ -252,6 +252,18 @@ spec:
                   - Template-specific parameters not covered by explicit fields (e.g., exposed_ports)
                   - Custom parameters defined by specific templates
                 type: string
+              userDataFulfillmentSecretRef:
+                description: UserDataFulfillmentSecretRef references user data fetched
+                  by the provisioning job.
+                properties:
+                  id:
+                    description: ID is the canonical fulfillment Secret identifier.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
               userDataSecretRef:
                 description: UserDataSecretRef references cloud-init user data
                 properties:
@@ -290,6 +302,11 @@ spec:
             - message: networkAttachments are immutable after creation
               rule: has(self.networkAttachments) == has(oldSelf.networkAttachments)
                 && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)
+            - message: user data Secret references are mutually exclusive
+              rule: '!(has(self.userDataSecretRef) && has(self.userDataFulfillmentSecretRef))'
+            - message: userDataFulfillmentSecretRef is immutable once set
+              rule: '!has(oldSelf.userDataFulfillmentSecretRef) || (has(self.userDataFulfillmentSecretRef)
+                && self.userDataFulfillmentSecretRef == oldSelf.userDataFulfillmentSecretRef)'
           status:
             description: status defines the observed state of ComputeInstance
             properties:
@@ -421,6 +438,43 @@ spec:
                       description: JobID is the AAP job ID; empty until AAP returned
                         it.
                       type: string
+                    lastFailure:
+                      description: LastFailure is the latest safe failure recorded
+                        for this task.
+                      properties:
+                        attempt:
+                          description: Attempt is the launch number that failed.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        message:
+                          description: Message is a fixed, tenant-safe description
+                            of the failure.
+                          minLength: 1
+                          type: string
+                        observedAt:
+                          description: ObservedAt is when the engine observed the
+                            failed outcome.
+                          format: date-time
+                          type: string
+                        reason:
+                          description: Reason classifies the failure without exposing
+                            provider details.
+                          enum:
+                          - ProviderReported
+                          - ResultRejected
+                          - TimedOut
+                          - JobLost
+                          - JobNotStarted
+                          - InvalidResult
+                          - ProviderError
+                          type: string
+                      required:
+                      - attempt
+                      - message
+                      - observedAt
+                      - reason
+                      type: object
                     manager:
                       description: Manager is the manager type the task runs on.
                       enum:
@@ -457,6 +511,36 @@ spec:
                 - task
                 - manager
                 x-kubernetes-list-type: map
+              lastProvisioningFailure:
+                description: LastProvisioningFailure retains the latest failure until
+                  success, deletion or a new configuration.
+                properties:
+                  attempt:
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  message:
+                    minLength: 1
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                  reason:
+                    enum:
+                    - ProviderReported
+                    - ResultRejected
+                    - TimedOut
+                    - JobLost
+                    - JobNotStarted
+                    - InvalidResult
+                    - ProviderError
+                    type: string
+                required:
+                - attempt
+                - message
+                - observedAt
+                - reason
+                type: object
               lastRestartedAt:
                 description: |-
                   LastRestartedAt records when the last restart was initiated by the controller.

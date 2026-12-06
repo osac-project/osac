@@ -11,8 +11,18 @@
 # specific language governing permissions and limitations under the License.
 #
 
-# This indicates if the chart is being deployed to an OpenShift or Kind cluster. Valid values are `openshift` and `kind`.
+# This indicates if the chart is being deployed to an OpenShift or Kind cluster. Valid values are `openshift`, `kind`
+# and `vcluster`.
 variant: kind
+
+# vcluster runs only (variant vcluster): the umbrella chart sets this when the
+# extraction render produces the Routes for the outer cluster. The routes land
+# in this namespace (the run's vcluster host namespace) and point at the
+# syncer-suffixed services there. The subchart default keeps variant vcluster
+# rendering no ingress at all.
+remoteRoutes:
+  enabled: false
+  namespace: ""
 
 # This indicates if the debug mode is enabled. This will run the services under the control of the 'dlv' debugger
 # and is intended only for development environments.

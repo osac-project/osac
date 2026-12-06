@@ -45,6 +45,63 @@ spec:
 
 {{ end }}
 
+{{ if eq .Values.variant "vcluster" }}
+{{- if .Values.remoteRoutes.enabled }}
+{{/*
+Routes for a vcluster run, rendered for application on the outer cluster: the
+release namespace is inside the vcluster, so the Routes land in
+remoteRoutes.namespace (the run's host namespace) and point at the syncer's
+copy of the services there (<service>-x-<vcluster namespace>-x-<vcluster
+name>, with the in-vcluster namespace osac and the run id as the vcluster
+name). The certificates this chart issues cover the externalHostname and
+internalHostname values, so passthrough terminates nothing and the envoy
+frontend presents its own certificate. Labels carry the run id so the
+extraction apply is findable per run.
+*/}}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  namespace: {{ .Values.remoteRoutes.namespace }}
+  name: fulfillment-api
+  labels:
+    osac.openshift.io/instance: {{ .Values.global.instanceId }}
+spec:
+  host: {{ include "fulfillment-api.hostname" . }}
+  to:
+    kind: Service
+    name: {{ printf "fulfillment-api-x-osac-x-%s" .Values.global.instanceId }}
+    weight: 100
+  port:
+    targetPort: external-api
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
+  wildcardPolicy: None
+
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  namespace: {{ .Values.remoteRoutes.namespace }}
+  name: fulfillment-internal-api
+  labels:
+    osac.openshift.io/instance: {{ .Values.global.instanceId }}
+spec:
+  host: {{ include "fulfillment-internal-api.hostname" . }}
+  to:
+    kind: Service
+    name: {{ printf "fulfillment-internal-api-x-osac-x-%s" .Values.global.instanceId }}
+    weight: 100
+  port:
+    targetPort: internal-api
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
+  wildcardPolicy: None
+
+{{ end }}
+{{ end }}
+
 {{ if eq .Values.variant "kind" }}
 apiVersion: gateway.networking.k8s.io/v1alpha3
 kind: TLSRoute

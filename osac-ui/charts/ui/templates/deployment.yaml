@@ -47,12 +47,12 @@ spec:
         - name: OIDC_SERVICE_CLIENT_ID
           valueFrom:
             secretKeyRef:
-              name: {{ .Values.auth.serviceAccount.credentialsSecret }}
+              name: {{ tpl .Values.auth.serviceAccount.credentialsSecret $ }}
               key: client-id
         - name: OIDC_SERVICE_CLIENT_SECRET
           valueFrom:
             secretKeyRef:
-              name: {{ .Values.auth.serviceAccount.credentialsSecret }}
+              name: {{ tpl .Values.auth.serviceAccount.credentialsSecret $ }}
               key: client-secret
         readinessProbe:
           httpGet:

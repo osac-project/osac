@@ -1,0 +1,61 @@
+{{- if and (eq .Values.service.variant "vcluster") .Values.service.remoteRoutes.enabled }}
+{{- $instanceId := required "service.remoteRoutes.enabled=true requires global.instanceId" .Values.global.instanceId }}
+{{- $namespace := required "service.remoteRoutes.namespace is required when service.remoteRoutes.enabled=true" .Values.service.remoteRoutes.namespace }}
+{{/*
+Routes for a vcluster run, rendered for application on the OUTER cluster.
+The services this chart creates live inside the vcluster; its syncer copies
+them into the host namespace under the name
+<service>-x-<vcluster namespace>-x-<vcluster name>, with the in-vcluster
+release namespace osac and the run name as the vcluster name, so the backend
+below is <service>-x-osac-x-<instanceId>. The fulfillment Routes render from
+the fulfillment subchart (service.remoteRoutes scopes into it as
+remoteRoutes); the UI and metering charts cannot see the umbrella-level
+toggle, so their Routes render here with the same shape.
+The extraction render (scripts/vcluster/) applies exactly these Routes to
+the outer cluster before the install; namespace deletion removes them with
+everything else.
+*/}}
+{{- if .Values.ui.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: osac-ui
+  namespace: {{ $namespace }}
+  labels:
+    osac.openshift.io/instance: {{ $instanceId }}
+spec:
+  host: {{ .Values.ui.externalHostname | required "ui.externalHostname is required when service.remoteRoutes.enabled=true" }}
+  to:
+    kind: Service
+    name: {{ printf "osac-ui-x-osac-x-%s" $instanceId }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
+---
+{{- end }}
+{{- if .Values.metering.echoAdapter.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: osac-metering-echo-adapter
+  namespace: {{ $namespace }}
+  labels:
+    osac.openshift.io/instance: {{ $instanceId }}
+spec:
+  host: {{ printf "osac-metering-echo-adapter-%s.%s" $instanceId (.Values.global.clusterDomain | required "global.clusterDomain is required when service.remoteRoutes.enabled=true") }}
+  to:
+    kind: Service
+    name: {{ printf "osac-metering-echo-adapter-x-osac-x-%s" $instanceId }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
+{{- end }}
+{{- end }}

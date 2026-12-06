@@ -33,7 +33,7 @@ spec:
             {{- range .Values.database.connection }}
             {{- if .secret }}
             - secret:
-                name: {{ .secret.name }}
+                name: {{ tpl .secret.name $ }}
                 items:
                 {{- range .secret.items }}
                 - key: {{ .key }}
@@ -42,7 +42,7 @@ spec:
             {{- end }}
             {{- if .configMap }}
             - configMap:
-                name: {{ .configMap.name }}
+                name: {{ tpl .configMap.name $ }}
                 items:
                 {{- range .configMap.items }}
                 - key: {{ .key }}
@@ -76,13 +76,14 @@ spec:
             - name: KAFKA_BROKERS
               value: {{ include "osac-metering.kafkaBrokers" . | quote }}
             - name: KAFKA_EVENT_TOPIC_PREFIX
-              value: {{ .Values.global.eventTopicPrefix | default "osac.events." | quote }}
+              value: {{ .Values.global.eventTopicPrefix | default (printf "%s.events." (.Values.global.instanceId | default "osac")) | quote }}
             - name: KAFKA_TLS_CA_CERT
               value: /etc/ca-bundle/bundle.pem
             - name: KAFKA_SASL_USERNAME
               value: {{ include "osac-metering.kafkaSaslUsername" . | quote }}
             - name: KAFKA_SASL_PASSWORD_FILE
               value: /etc/kafka-secrets/password
+            {{- include "osac-metering.topicPrefixEnv" . | nindent 12 }}
           volumeMounts:
             - name: kafka-secrets
               mountPath: /etc/kafka-secrets

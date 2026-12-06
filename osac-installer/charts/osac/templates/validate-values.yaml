@@ -4,6 +4,18 @@
 {{- if hasKey (.Values.bmf.env | default dict) "enableNetworkingProvisioning" -}}
 {{- fail "bmf.env.enableNetworkingProvisioning was removed; use global.networking.provisioningEnabled (boolean). Choose one state for all networking consumers." -}}
 {{- end -}}
+{{- if and .Values.kafka.remoteUsers.enabled .Values.kafka.enabled -}}
+{{- fail "kafka.remoteUsers.enabled=true targets the outer cluster's Kafka and requires kafka.enabled=false (the in-cluster copy-secret Job and topic/user creation do not apply)" -}}
+{{- end -}}
+{{- if and .Values.kafka.remoteUsers.enabled (not .Values.global.instanceId) -}}
+{{- fail "kafka.remoteUsers.enabled=true requires global.instanceId (the run id that prefixes the KafkaUser names and their ACLs)" -}}
+{{- end -}}
+{{- if and .Values.service.remoteRoutes.enabled (ne .Values.service.variant "vcluster") -}}
+{{- fail "service.remoteRoutes.enabled=true requires service.variant=vcluster (the other variants render their own ingress)" -}}
+{{- end -}}
+{{- if and .Values.service.remoteRoutes.enabled (not .Values.global.instanceId) -}}
+{{- fail "service.remoteRoutes.enabled=true requires global.instanceId (the run id behind the syncer-suffixed service names and the instance label)" -}}
+{{- end -}}
 {{- include "osac.validateValues" . -}}
 {{- if .Values.bmf.netbox.enabled }}
 {{- $serviceIssuer := tpl (required "service.auth.issuerUrl is required when bmf.netbox.enabled is true" .Values.service.auth.issuerUrl) . }}

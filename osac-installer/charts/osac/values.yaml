@@ -9,9 +9,12 @@ global:
   # Required stable identity for this OSAC/fulfillment-service deployment.
   osacDeploymentId: ""
   # Prefix fulfillment prepends to a tenant name to form that tenant's event
-  # topic (osac.events.acme by default). Metering discovers tenants by this
-  # prefix, and the Kafka ACLs for event topics use it too. Include the
-  # trailing dot. Empty leaves every side on osac.events.
+  # topic. Metering discovers tenants by this prefix, and the Kafka ACLs for
+  # event topics use it too. Include the trailing dot. Empty defaults to
+  # <global.instanceId>.events. for runs that set an instance id (installs
+  # without one keep osac.events.), so a run never silently shares the
+  # shared install's topics; every consumer derives that default the same
+  # way, which is why the chart default here is empty rather than a literal.
   # Do not use a prefix that covers osac.metering. (for example osac. or
   # osac.metering.). Those Kafka permissions include metering's own topics.
   # Changing this value stops metering from reading events under the old prefix.
@@ -21,7 +24,15 @@ global:
   # history and progress after that tenant is absent from its topic listing. An
   # ACL change that hides the previous topics from that pod makes the tenant
   # absent. Coordinate that ACL change with removing the pod so those facts stay.
-  eventTopicPrefix: "osac.events."
+  eventTopicPrefix: ""
+  # Run id for deployments sharing one outer cluster (1-12 of [a-z0-9]): it keeps
+  # their databases, Kafka consumer groups, metering users and topics, AAP
+  # organization, controller credentials, issuer realm, vault namespace and
+  # tenant StorageClasses apart. Secret-name defaults derived from it are
+  # tpl-strings resolved at render time (see service.kafka.connection,
+  # metering.database.connection, operator.fulfillment.credentials.secretName
+  # and bmf.secretAPI.credentialsSecret).
+  instanceId: ""
   # [REQUIRED on OpenShift, via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')]
   # Backs the tpl-templated defaults below (service.auth.issuerUrl,
   # service.idp.url, service.vault.keycloakIssuerUrl) so they automatically
@@ -134,6 +145,13 @@ kafka:
   clusterName: osac-kafka
   clusterNamespace: osac-kafka
   replicas: 3
+  # Render this instance's Strimzi KafkaUsers for a Kafka cluster outside the
+  # one OSAC runs in (a vcluster run on a shared outer cluster): the users are
+  # applied to kafka.clusterNamespace of that outer cluster and never create
+  # the in-cluster copy-secret Job. Requires kafka.enabled=false and
+  # global.instanceId (the run id that prefixes every user name and ACL).
+  remoteUsers:
+    enabled: false
 
 # --- Operator CRDs ---
 operatorCrds:
@@ -159,7 +177,9 @@ operator:
     token: ""
     insecureSkipVerify: "true"
     statusPollInterval: "30s"
-    templatePrefix: "osac"
+    # Empty keeps "osac", or global.instanceId when one is set (runs sharing
+    # one AAP get their own job-template prefix).
+    templatePrefix: ""
   ignition:
     trustIngressCA: false
   stall:
@@ -173,8 +193,10 @@ operator:
     nodePoolPerNode: "20m"
   fulfillment:
     serverAddress: "fulfillment-internal-api:8001"
+    # tpl-string: resolves to <instanceId>-fulfillment-controller-credentials
+    # for runs that set global.instanceId, and to the unprefixed name otherwise.
     credentials:
-      secretName: fulfillment-controller-credentials
+      secretName: '{{ include "osac.controllerCredentialsSecretName" . }}'
       clientIdKey: client-id
       clientSecretKey: client-secret
     tls:
@@ -205,6 +227,15 @@ operator:
 service:
   enabled: true
   variant: openshift
+  # vcluster runs only: render the component Routes for application on the
+  # outer cluster instead of dropping them (variant vcluster). The routes land
+  # in remoteRoutes.namespace (the run's vcluster host namespace, vc-<run>),
+  # point at the syncer-suffixed services there and carry the instance label,
+  # so the extraction render produces exactly what `oc apply` needs. Requires
+  # global.instanceId; the in-vcluster install keeps it disabled (default).
+  remoteRoutes:
+    enabled: false
+    namespace: ""
   controller:
     # Enable full synchronization in fulfillment controllers.
     sync: true
@@ -247,9 +278,13 @@ service:
       configMap: ca-bundle
   auth:
     # tpl is applied at render time -- {{ .Values.global.clusterDomain }}
-    # expands via global.clusterDomain. Platforms that don't set
-    # global.clusterDomain (e.g. kind) must override this explicitly instead.
-    issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+    # expands via global.clusterDomain and the realm segment defaults to
+    # global.instanceId (runs sharing one Keycloak get their own realm).
+    # Platforms that don't set global.clusterDomain (e.g. kind) must override
+    # this explicitly instead.
+    issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/{{ .Values.global.instanceId | default \"osac\" }}"
+    # Entries may carry tpl-strings: the vcluster-ci profile derives the
+    # secret name from global.instanceId via osac.controllerCredentialsSecretName.
     controllerCredentials: []
   idp:
     provider: keycloak
@@ -258,7 +293,8 @@ service:
     credentials: []
   database:
     connection: []
-    # Example:
+    # Example (the secret names may be tpl-strings deriving off
+    # osac.pgPrefix, as values/vcluster-ci/instance.yaml does):
     # connection:
     # - secret:
     #     name: osac-db-config
@@ -277,7 +313,9 @@ service:
     # are configured). Override with an external Vault URL when not using
     # the bundled OpenBao.
     endpoint: "https://openbao.osac-infra.svc.cluster.local:8200"
-    namespace: osac
+    # tpl is applied at render time: the default resolves to global.instanceId
+    # (runs sharing one OpenBao get their own namespace), or "osac" without one.
+    namespace: '{{ .Values.global.instanceId | default "osac" }}'
     kvMountPath: secret
     # Transit engine mount path within ordinary tenant namespaces.
     transitMountPath: transit
@@ -288,24 +326,27 @@ service:
     # tpl is applied at render time -- backed by global.clusterDomain, same as
     # service.auth.issuerUrl above, so this automatically matches Keycloak's
     # actual external route hostname (KC_HOSTNAME) on any OpenShift cluster.
+    # The realm segment defaults to global.instanceId (or "osac" without one).
     # Platforms that don't set global.clusterDomain (e.g. kind) must override
     # this explicitly instead.
-    keycloakIssuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+    keycloakIssuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/{{ .Values.global.instanceId | default \"osac\" }}"
     keycloakAudience: "osac-api"
     caBundle:
       configMap: ""
     credentials: []
   # Kafka connection used by the fulfillment service. The defaults target the
   # in-cluster cluster named by kafka.clusterName in kafka.clusterNamespace
-  # and the Secret copied from the fulfillment KafkaUser. To use an external
-  # Kafka cluster, set the top-level kafka.enabled to false and override
-  # service.kafka.connection with sources for that cluster. TLS trust uses
-  # service.certs.caBundle; include the broker CA in that bundle when it is not
-  # already trusted.
+  # and the Secret copied from the fulfillment KafkaUser. The secret name is
+  # a tpl-string: it resolves to <instanceId>-fulfillment-service-kafka for
+  # runs that set global.instanceId and to fulfillment-service-kafka
+  # otherwise. To use an external Kafka cluster, set the top-level
+  # kafka.enabled to false and override service.kafka.connection with sources
+  # for that cluster. TLS trust uses service.certs.caBundle; include the
+  # broker CA in that bundle when it is not already trusted.
   kafka:
     connection:
     - secret:
-        name: fulfillment-service-kafka
+        name: '{{ include "osac.fulfillmentKafkaSecretName" . }}'
         items:
         - key: brokers
           param: brokers
@@ -360,6 +401,8 @@ aap:
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
         EXTERNAL_ACCESS_API_INTERNAL_NETWORK: ""
+        # IPv4 range <first>-<last> reserved for CaaS guest ingress VIPs.
+        CI_GUEST_INGRESS_IP_RANGE: ""
         HOSTED_CLUSTER_BASE_DOMAIN: ""
         HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: ""
         HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY: ""
@@ -430,14 +473,17 @@ metering:
   # renders no control for it; operators set it in values.
   readers: []
   database:
+    # tpl-strings: the secret names resolve off osac.pgPrefix
+    # (<instanceId>, or "osac" without one), matching the Secrets the chart's
+    # workload-db-secrets template creates.
     connection:
     - secret:
-        name: osac-db-metering-config
+        name: '{{ include "osac.pgPrefix" . }}-db-metering-config'
         items:
         - key: url
           param: url
     - secret:
-        name: osac-db-metering-client-cert
+        name: '{{ include "osac.pgPrefix" . }}-db-metering-client-cert'
         items:
         - key: tls.crt
           param: sslcert
@@ -487,6 +533,8 @@ bmf:
         managementConfig: "osac-management-config-metal3-test"
   env:
     aapInsecureSkipVerify: "true"
+    # Prefix of the AAP job templates the BMF operator launches; empty keeps "osac".
+    aapTemplatePrefix: ""
   bcm:
     enabled: false
     url: ""
@@ -498,8 +546,13 @@ bmf:
     bmhNamespace: ""
   secretAPI:
     url: "https://fulfillment-internal-api:8001"
-    # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain at render time.
-    issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/osac"
+    # Keep aligned with service.auth.issuerUrl; tpl resolves the cluster domain
+    # and the realm segment (global.instanceId, or "osac" without one) at render time.
+    issuerUrl: "https://keycloak-keycloak.{{ .Values.global.clusterDomain }}/realms/{{ .Values.global.instanceId | default \"osac\" }}"
+    # Keep aligned with operator.fulfillment.credentials.secretName; tpl-string
+    # resolving to <instanceId>-fulfillment-controller-credentials for runs
+    # that set global.instanceId.
+    credentialsSecret: '{{ include "osac.controllerCredentialsSecretName" . }}'
     caBundle:
       configMap: "ca-bundle"
       key: "bundle.pem"
@@ -520,6 +573,10 @@ bmf:
     # Namespace where Metal3 inventory reads BareMetalHost resources.
     namespace: ""
     hostClass: "metal3"
+  # Set together to manage BareMetalHosts on a remote cluster (see operator.remoteClusterKubeconfig).
+  remoteClusterKubeconfig: ""
+  remoteClusterKubeconfigSecretName: ""
+  remoteClusterKubeconfigSecretKey: kubeconfig
 
 # --- Install preflight ---
 # Checks run while Helm renders the chart (helm install, helm upgrade and

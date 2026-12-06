@@ -1,0 +1,182 @@
+import type { TFunction } from 'i18next';
+
+/** The ceiling a project limit must respect: a dimension id and its effective limit. */
+export interface QuotaDimensionCeiling {
+  dimension: string;
+  limit: bigint;
+}
+
+/** A quota dimension as the UI presents it. Dimension ids are backend-owned strings. */
+export interface QuotaDimensionInfo {
+  id: string;
+  label: string;
+  unit: string;
+  domain: string;
+  order: number;
+}
+
+const DOMAIN_ORDER = [
+  'Bare metal',
+  'Clusters',
+  'Compute',
+  'Storage',
+  'Images',
+  'Networking',
+] as const;
+
+const DOMAIN_RANK = new Map<string, number>(DOMAIN_ORDER.map((domain, index) => [domain, index]));
+
+/**
+ * Dimensions the product ships today. The backend does not publish a closed
+ * enum, so this is a presentation catalog: unknown dimensions still render,
+ * with a humanized label derived from the id.
+ */
+const KNOWN_DIMENSIONS: Record<string, Omit<QuotaDimensionInfo, 'id'>> = {
+  'caas.control_planes': {
+    label: 'Control planes',
+    unit: 'clusters',
+    domain: 'Clusters',
+    order: 20,
+  },
+  'compute.vcpus': { label: 'vCPUs', unit: 'cores', domain: 'Compute', order: 30 },
+  'compute.memory_gib': { label: 'Memory', unit: 'GiB', domain: 'Compute', order: 31 },
+  'storage.volumes': { label: 'Volumes', unit: 'volumes', domain: 'Storage', order: 40 },
+  'storage.local.gib': { label: 'Local capacity', unit: 'GiB', domain: 'Storage', order: 41 },
+  'images.count': { label: 'Uploaded images', unit: 'images', domain: 'Images', order: 50 },
+  'network.external_ips': {
+    label: 'Public IPs',
+    unit: 'IPs',
+    domain: 'Networking',
+    order: 60,
+  },
+  'network.nat_gateways': {
+    label: 'NAT gateways',
+    unit: 'gateways',
+    domain: 'Networking',
+    order: 61,
+  },
+  'network.virtual_networks': {
+    label: 'Virtual networks',
+    unit: 'networks',
+    domain: 'Networking',
+    order: 62,
+  },
+};
+
+const titleCase = (value: string): string =>
+  value
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+
+const humanizeSegment = (value: string): string => titleCase(value.replace(/\//g, ' '));
+
+/** Turns a backend dimension id into the label, unit and domain the UI shows. */
+export const describeQuotaDimension = (id: string): QuotaDimensionInfo => {
+  if (Object.hasOwn(KNOWN_DIMENSIONS, id)) {
+    return { id, ...KNOWN_DIMENSIONS[id] };
+  }
+
+  if (id.startsWith('compute.gpu.')) {
+    return {
+      id,
+      label: `GPU (${humanizeSegment(id.slice('compute.gpu.'.length))})`,
+      unit: 'GPUs',
+      domain: 'Compute',
+      order: 32,
+    };
+  }
+
+  if (id.startsWith('storage.') && id.endsWith('.gib')) {
+    return {
+      id,
+      label: `${humanizeSegment(id.slice('storage.'.length, -'.gib'.length))} capacity`,
+      unit: 'GiB',
+      domain: 'Storage',
+      order: 42,
+    };
+  }
+
+  if (id.startsWith('bare_metal.instances.')) {
+    return {
+      id,
+      label: `Bare metal (${humanizeSegment(id.slice('bare_metal.instances.'.length))})`,
+      unit: 'hosts',
+      domain: 'Bare metal',
+      order: 11,
+    };
+  }
+
+  const segments = id.split('.');
+  return {
+    id,
+    label: humanizeSegment(segments.at(-1) ?? id),
+    unit: 'units',
+    domain: 'Other',
+    order: 1000,
+  };
+};
+
+const compareDimensions = (left: QuotaDimensionInfo, right: QuotaDimensionInfo): number => {
+  const domainDifference =
+    (DOMAIN_RANK.get(left.domain) ?? 999) - (DOMAIN_RANK.get(right.domain) ?? 999);
+  if (domainDifference !== 0) {
+    return domainDifference;
+  }
+  if (left.order !== right.order) {
+    return left.order - right.order;
+  }
+  return left.label.localeCompare(right.label);
+};
+
+/** Merges dimension ids from any source into one stable, human-sorted list. */
+export const describeQuotaDimensions = (ids: Iterable<string>): QuotaDimensionInfo[] => {
+  const unique = new Set(ids);
+  return [...unique].map(describeQuotaDimension).sort(compareDimensions);
+};
+
+/** The catalog the dialogs offer, so an admin can set a limit that does not exist yet. */
+export const quotaDimensionCatalog = (): QuotaDimensionInfo[] =>
+  describeQuotaDimensions(Object.keys(KNOWN_DIMENSIONS));
+
+export type QuotaTone = 'danger' | 'warning' | 'success' | 'info';
+
+/** Percentage of a limit in use, or undefined when no limit applies. */
+export const quotaPercent = (usage: bigint, limit: bigint): number | undefined => {
+  if (limit <= 0n) {
+    return undefined;
+  }
+  return Math.min(100, Math.round((Number(usage) / Number(limit)) * 100));
+};
+
+/** Colour band shared by every quota meter: 90% critical, 75% warning. */
+export const quotaTone = (usage: bigint, limit: bigint): QuotaTone => {
+  const percent = quotaPercent(usage, limit);
+  if (percent === undefined) {
+    return 'info';
+  }
+  if (percent >= 100) {
+    return 'danger';
+  }
+  if (percent >= 90) {
+    return 'danger';
+  }
+  if (percent >= 75) {
+    return 'warning';
+  }
+  return 'success';
+};
+
+export const quotaStatusLabel = (t: TFunction, usage: bigint, limit: bigint): string => {
+  if (limit <= 0n) {
+    return t('Blocked');
+  }
+  if (usage > limit) {
+    return t('Over limit');
+  }
+  if (usage === limit) {
+    return t('At limit');
+  }
+  return t('OK');
+};

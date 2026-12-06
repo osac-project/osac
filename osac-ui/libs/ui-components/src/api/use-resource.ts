@@ -22,7 +22,7 @@ export type ResourceService<
 
 type ResourceQueryOptions<Data extends DescMessage, SelectedData = MessageShape<Data>> = Omit<
   UseQueryOptions<MessageShape<Data>, unknown, SelectedData>,
-  'queryFn' | 'queryKey' | 'select' | 'placeholderData'
+  'queryFn' | 'queryKey' | 'placeholderData'
 >;
 
 type PaginatedListRequest = { offset?: number; limit?: number };
@@ -113,15 +113,19 @@ export const useListResource = <
 };
 
 /** Loads every item matching the filter, managing offset and limit internally. */
-export const useListAllResources = <Input extends DescMessage, Output extends DescMessage>(
+export const useListAllResources = <
+  Input extends DescMessage,
+  Output extends DescMessage,
+  SelectedData = MessageShape<Output>,
+>(
   service: PaginatedListService<Input, Output>,
   filter?: string,
-  options: ResourceQueryOptions<Output> = {},
+  options: ResourceQueryOptions<Output, SelectedData> = {},
 ) => {
   const client = useApiFetch<ResourceService<'list', Input, Output>>(service);
   const listRequest = create(service.method.list.input);
 
-  return useQuery<MessageShape<Output>, unknown>({
+  return useQuery<MessageShape<Output>, unknown, SelectedData>({
     ...options,
     queryKey: [service.typeName, 'list', { filter }, 'all'],
     queryFn: async ({ signal }) => {
@@ -142,10 +146,14 @@ export const useListAllResources = <Input extends DescMessage, Output extends De
   });
 };
 
-export const useGetResource = <Input extends DescMessage, Output extends DescMessage>(
+export const useGetResource = <
+  Input extends DescMessage,
+  Output extends DescMessage,
+  SelectedData = MessageShape<Output>,
+>(
   service: ResourceService<'get', Input, Output>,
   request: MessageInitShape<Input>,
-  options: ResourceQueryOptions<Output> = {},
+  options: ResourceQueryOptions<Output, SelectedData> = {},
 ) => {
   const client = useApiFetch(service);
 

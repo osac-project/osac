@@ -30,7 +30,7 @@ describe('buildComputeInstanceCreatePayload SSH key', () => {
       id: 'catalog-item',
     } as ComputeInstanceCatalogItem);
 
-    expect(vm.spec?.sshKey).toEqual({ name: 'tenant-ssh-key' });
+    expect(vm.spec?.sshKey).toEqual({ name: 'tenant-ssh-key', project: 'project-a' });
   });
 
   it('omits the SSH Secret reference when none is selected', () => {

@@ -72,7 +72,7 @@ export const buildComputeInstanceCreatePayload = (
 
   const sshKeyName = values.spec.sshKey.value.trim();
   if (!values.spec.sshKey.locked && sshKeyName) {
-    spec.sshKey = { name: sshKeyName };
+    spec.sshKey = { name: sshKeyName, project: values.metadata.project };
   }
 
   if (!values.spec.diskImage.locked) {

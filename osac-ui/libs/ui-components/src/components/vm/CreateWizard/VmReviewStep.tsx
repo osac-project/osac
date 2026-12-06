@@ -25,6 +25,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
 import { getVmStorageRows } from '../../ProvisioningWizard/storageRows';
+import ProjectQuotaPanel from '../../Quota/ProjectQuotaPanel';
 
 export const VmReviewStep = () => {
   const { t } = useTranslation();
@@ -166,6 +167,9 @@ export const VmReviewStep = () => {
             </DescriptionListGroup>
           ))}
         </DescriptionList>
+      </StackItem>
+      <StackItem>
+        <ProjectQuotaPanel projectName={values.metadata.project} />
       </StackItem>
     </Stack>
   );

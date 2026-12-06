@@ -1,0 +1,201 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Content,
+  FormGroup,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalVariant,
+  Stack,
+  StackItem,
+  TextInput,
+} from '@patternfly/react-core';
+
+import type { QuotaDefaultLimit } from '@osac/types';
+import {
+  useCreateQuotaDefaultLimit,
+  useUpdateQuotaDefaultLimit,
+} from '@osac/ui-components/api/v1/quota';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { getErrorMessage } from '@osac/ui-components/utils/error';
+
+import QuotaDimensionField from './QuotaDimensionField';
+import { describeQuotaDimension, quotaDimensionCatalog } from './quotaDimensions';
+
+interface QuotaDefaultLimitDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
+  existing?: QuotaDefaultLimit;
+  takenDimensions?: readonly string[];
+  initialDimension?: string;
+}
+
+const defaultName = (dimension: string): string =>
+  dimension
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63) || 'quota-default';
+
+const QuotaDefaultLimitDialog = ({
+  isOpen,
+  onClose,
+  existing,
+  takenDimensions = [],
+  initialDimension,
+}: QuotaDefaultLimitDialogProps) => {
+  const { t } = useTranslation();
+  const { addToast } = useToast();
+  const createDefault = useCreateQuotaDefaultLimit();
+  const updateDefault = useUpdateQuotaDefaultLimit();
+  const [dimension, setDimension] = useState('');
+  const [customDimension, setCustomDimension] = useState('');
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setDimension(existing?.spec?.dimension ?? initialDimension ?? '');
+    setCustomDimension('');
+    setValue(existing?.spec?.value?.toString() ?? '');
+    setError(undefined);
+  }, [existing, initialDimension, isOpen]);
+
+  const options = useMemo(() => {
+    const taken = new Set(takenDimensions);
+    return quotaDimensionCatalog().filter(
+      (entry) =>
+        !taken.has(entry.id) ||
+        entry.id === existing?.spec?.dimension ||
+        entry.id === initialDimension,
+    );
+  }, [existing, initialDimension, takenDimensions]);
+
+  const dimensionId = customDimension.trim() || dimension;
+  const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
+  const duplicate =
+    !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
+  const isValid = dimensionId !== '' && !duplicate && /^\d+$/.test(value);
+  const isSaving = createDefault.isPending || updateDefault.isPending;
+
+  const save = async () => {
+    if (!isValid) {
+      return;
+    }
+    setError(undefined);
+    try {
+      if (existing) {
+        await updateDefault.mutateAsync({
+          object: {
+            id: existing.id,
+            metadata: { version: existing.metadata?.version },
+            spec: { dimension: dimensionId, value: BigInt(value) },
+          },
+          updateMask: { paths: ['spec.value'] },
+        });
+      } else {
+        await createDefault.mutateAsync({
+          object: {
+            metadata: { name: defaultName(dimensionId) },
+            spec: { dimension: dimensionId, value: BigInt(value) },
+          },
+        });
+      }
+      addToast({
+        title: existing ? t('Default limit updated') : t('Default limit created'),
+        variant: 'success',
+      });
+      onClose();
+    } catch (caught) {
+      setError(getErrorMessage(caught));
+    }
+  };
+
+  return (
+    <Modal
+      variant={ModalVariant.small}
+      isOpen={isOpen}
+      onClose={onClose}
+      aria-labelledby="quota-default-dialog-title"
+    >
+      <ModalHeader
+        title={existing ? t('Edit default limit') : t('Set default limit')}
+        labelId="quota-default-dialog-title"
+      />
+      <ModalBody>
+        <Stack hasGutter>
+          {error ? (
+            <StackItem>
+              <Alert variant="danger" isInline title={t('Failed to save the default limit')}>
+                {error}
+              </Alert>
+            </StackItem>
+          ) : null}
+          <StackItem>
+            <Content component="p">
+              {t(
+                'A default applies to every tenant without an override. A dimension with no default has limit 0.',
+              )}
+            </Content>
+            <OsacForm>
+              <QuotaDimensionField
+                dimension={dimension}
+                customDimension={customDimension}
+                options={options}
+                isDisabled={!!existing}
+                onDimensionChange={setDimension}
+                onCustomDimensionChange={setCustomDimension}
+              />
+              <FormGroup
+                label={
+                  info ? t('Default limit ({{unit}})', { unit: info.unit }) : t('Default limit')
+                }
+                fieldId="quota-default-value"
+                isRequired
+              >
+                <TextInput
+                  id="quota-default-value"
+                  type="text"
+                  inputMode="numeric"
+                  value={value}
+                  onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
+                  aria-label={t('Default quota limit value')}
+                  placeholder="0"
+                />
+                {duplicate ? (
+                  <Content component="p">
+                    {t(
+                      'This dimension already has a default limit. Edit that limit instead of creating another.',
+                    )}
+                  </Content>
+                ) : null}
+              </FormGroup>
+            </OsacForm>
+          </StackItem>
+        </Stack>
+      </ModalBody>
+      <ModalFooter>
+        <Button
+          variant="primary"
+          onClick={() => void save()}
+          isDisabled={!isValid || isSaving}
+          isLoading={isSaving}
+        >
+          {existing ? t('Save') : t('Create')}
+        </Button>
+        <Button variant="link" onClick={onClose}>
+          {t('Cancel')}
+        </Button>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+export default QuotaDefaultLimitDialog;

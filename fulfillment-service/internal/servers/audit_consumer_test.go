@@ -11,6 +11,7 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/IBM/sarama"
@@ -22,6 +23,16 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+var _ = Describe("Audit consumer error classification", func() {
+	It("classifies Kafka errors without exposing error details", func() {
+		Expect(auditConsumerErrorType(sarama.ConsumerError{
+			Topic: "osac.audit.tenant-a", Err: errors.New("private broker detail"),
+		})).To(Equal("consumer"))
+		Expect(auditConsumerErrorType(errors.New("private database detail"))).To(Equal("other"))
+		Expect(auditConsumerErrorType(nil)).To(Equal("unknown"))
+	})
+})
 
 var _ = Describe("Audit consumer message processing", func() {
 	var processor *auditPartitionProcessor

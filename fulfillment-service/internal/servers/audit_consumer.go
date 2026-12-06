@@ -135,17 +135,29 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create Kafka consumer group: %w", err)
 	}
-	defer func() {
-		if closeErr := group.Close(); closeErr != nil {
-			c.logger.ErrorContext(ctx, "Failed to close audit consumer group", slog.Any("error", closeErr))
-		}
-	}()
 
 	handler := &auditConsumerGroupHandler{
 		processor: &auditPartitionProcessor{
 			logger: c.logger, recordDAO: c.recordDAO, txManager: c.txManager, topicPrefix: c.topicPrefix,
 		},
 	}
+	errorsDone := make(chan struct{})
+	go func() {
+		defer close(errorsDone)
+		for err := range group.Errors() {
+			if err != nil {
+				c.logger.ErrorContext(ctx, "Audit consumer group reported an error",
+					slog.String("error_type", auditConsumerErrorType(err)))
+			}
+		}
+	}()
+	defer func() {
+		if closeErr := group.Close(); closeErr != nil {
+			c.logger.ErrorContext(ctx, "Failed to close audit consumer group", slog.Any("error", closeErr))
+		}
+		<-errorsDone
+	}()
+
 	for ctx.Err() == nil {
 		topics, err := auditTopics(discoveryClient, c.topicPrefix)
 		if err != nil {
@@ -178,6 +190,17 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func auditConsumerErrorType(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	var consumerErr sarama.ConsumerError
+	if errors.As(err, &consumerErr) {
+		return "consumer"
+	}
+	return "other"
 }
 
 func waitForAuditTopicRefresh(ctx context.Context, interval time.Duration) error {

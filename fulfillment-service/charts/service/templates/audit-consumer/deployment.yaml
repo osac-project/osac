@@ -91,6 +91,26 @@ spec:
       - name: audit-consumer
         image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
+        ports:
+        - name: health
+          containerPort: 8003
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: health
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 5
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 5
         securityContext:
           runAsNonRoot: true
           allowPrivilegeEscalation: false
@@ -117,5 +137,6 @@ spec:
         - --db-url-file=/etc/fulfillment-audit-consumer/db
         - --kafka-properties-file=/etc/fulfillment-audit-consumer/kafka
         - --ca-file=/etc/ca-bundle/bundle.pem
+        - --health-listener-address=:8003
         - --log-level={{ .Values.log.level }}
 {{- end }}

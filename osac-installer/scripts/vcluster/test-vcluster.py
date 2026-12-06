@@ -27,6 +27,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -49,6 +50,8 @@ OVERLAY = VCLUSTER / "overlay.sh"
 PUBLISH = VCLUSTER / "publish-routes.sh"
 RUNNER = VCLUSTER / "vcluster-run.sh"
 REALM_JSON_SOURCE = INSTALLER / "charts" / "osac-infra" / "files" / "realm.json"
+BUNDLED_OPENBAO = (INSTALLER / "charts" / "osac-infra" / "templates"
+                   / "bundled-openbao.yaml")
 
 RUN = "run1"
 DOMAIN = "apps.ci.example.com"
@@ -1078,6 +1081,22 @@ class CommonHelperTests(VclusterScriptsTest):
                     result.stderr)
                 self.assertNotIn("REACHED", result.stdout)
 
+    def test_run_name_rejection_names_the_reserved_realm_names(self):
+        # RUN=osac would make keycloak-realm.sh DELETE the shared realm
+        # before re-importing it; RUN=master aims that DELETE at the
+        # Keycloak master realm. All three must be refused by name.
+        for name in ("osac", "master", "default"):
+            with self.subTest(name=name):
+                result = self.run_common(
+                    f"validate_run_name {shlex.quote(name)}; echo REACHED")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Run name '{name}' is reserved", result.stderr)
+                # The error names every reserved realm, so the caller can
+                # pick a name that cannot collide with any of them.
+                for reserved in ("osac", "master", "default"):
+                    self.assertIn(reserved, result.stderr)
+                self.assertNotIn("REACHED", result.stdout)
+
     def test_remote_kubeconfig_is_required_and_must_be_a_file(self):
         result = self.run_common("require_remote_kubeconfig",
                                  remove=("REMOTE_KUBECONFIG",))
@@ -1782,6 +1801,34 @@ class OpenbaoNamespaceTests(VclusterScriptsTest):
         self.assertNotIn(f"bao namespace delete {self.run}", self.commands())
 
 
+class OpenbaoLifecyclePolicyTests(unittest.TestCase):
+    """The run script's lifecycle policy must match the chart's copy.
+
+    openbao-namespace.sh re-creates per-run what bundled-openbao.yaml's
+    init.sh creates for the shared install, so the two lifecycle policies
+    are one contract. They drifted once: the script dropped the
+    +/sys/auth read rule and fulfillment's ListAuthWithContext failed
+    with 403 on every tenant reconcile where the jwt mount pre-exists.
+    This comparison would have caught the drift in either direction.
+    """
+
+    RULE = re.compile(
+        r'path "([^"]+)"\s*\{[^}]*?capabilities = (\[[^\]]*\])', re.S)
+
+    def policy_rules(self, text):
+        """The (path, capabilities) pairs of the <<'POLICY' heredoc, in
+        file order -- the heredoc both files write their policy from."""
+        rest = text[text.index("<<'POLICY'"):]
+        end = re.search(r"^\s*POLICY\s*$", rest, re.M).start()
+        return self.RULE.findall(rest[:end])
+
+    def test_policy_matches_bundled_openbao_exactly(self):
+        script = self.policy_rules(OPENBAO.read_text())
+        chart = self.policy_rules(BUNDLED_OPENBAO.read_text())
+        self.assertTrue(chart, "the bundled chart's policy was not found")
+        self.assertEqual(script, chart)
+
+
 # ── bootstrap-vcluster.sh ───────────────────────────────────────────────────
 class BootstrapVclusterTests(VclusterScriptsTest):
 
@@ -2196,6 +2243,16 @@ class VclusterRunTests(VclusterScriptsTest):
         super().setUp()
         self.env["AAP_CONTROLLER_URL"] = AAP_URL
         self.sandbox_run_scripts()
+        # The orchestrator's own default location: under the sandboxed
+        # installer's .vcluster-runs/ tree, like a real run (down's
+        # remove_out_dir refuses anything outside that tree without an
+        # explicit VCLUSTER_OUT_DIR_CONFIRM=yes).
+        self.out_dir = self.sandbox / ".vcluster-runs" / self.run
+        self.out_dir.mkdir(parents=True)
+        self.vc_kubeconfig = self.out_dir / "kubeconfig"
+        self.vc_kubeconfig.write_text("vcluster config\n")
+        self.env["VCLUSTER_OUT_DIR"] = str(self.out_dir)
+        self.env["KUBECONFIG"] = str(self.vc_kubeconfig)
         self.write_instance_values()
 
     def test_up_runs_phases_in_order_without_an_aap_phase(self):
@@ -2303,6 +2360,13 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assert_success(result)
         self.assertIn(
             f"found nothing named after run {self.run}", result.stderr)
+        # The clean message is qualified by the honest survivors report:
+        # the run's AAP organization and templates survive by design.
+        self.assertIn("OSAC-8710", result.stderr)
+        self.assertIn(f"AAP organization {self.run}", result.stderr)
+        self.assertIn("job templates", result.stderr)
+        self.assertIn("Kafka topics", result.stderr)
+        self.assertIn("PostgreSQL databases", result.stderr)
 
     def test_down_warns_at_the_bmh_boundary_without_touching_the_namespace(self):
         self.out_dir.mkdir(exist_ok=True)
@@ -2317,7 +2381,39 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertFalse(any(f"delete namespace {self.run}-hosts" in c
                              for c in self.commands()))
 
-    def test_down_refuses_to_remove_an_empty_or_root_out_dir(self):
+    def test_down_refuses_to_remove_an_out_of_tree_out_dir(self):
+        # A caller-controlled VCLUSTER_OUT_DIR (an accidental $HOME, "."
+        # or any directory outside the installer's .vcluster-runs/ tree)
+        # must never reach rm -rf.
+        elsewhere = self.directory / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "precious.txt").write_text("do not delete\n")
+        result = self.run_script(
+            self.scripts / "vcluster-run.sh", "down", self.run,
+            env={"VCLUSTER_OUT_DIR": str(elsewhere), "KUBECONFIG": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            f"Refusing to remove VCLUSTER_OUT_DIR '{elsewhere}'", result.stderr)
+        self.assertIn(f"{self.sandbox}/.vcluster-runs", result.stderr)
+        self.assertIn("VCLUSTER_OUT_DIR_CONFIRM=yes", result.stderr)
+        self.assertFalse(any(c.startswith("rm -rf") for c in self.commands()))
+        self.assertTrue((elsewhere / "precious.txt").exists())
+
+    def test_down_removes_an_out_of_tree_dir_only_with_explicit_confirmation(self):
+        # The two-step: VCLUSTER_OUT_DIR_CONFIRM=yes is the caller's
+        # explicit opt-in for an out-of-tree directory.
+        elsewhere = self.directory / "elsewhere"
+        elsewhere.mkdir()
+        result = self.run_script(
+            self.scripts / "vcluster-run.sh", "down", self.run,
+            env={"VCLUSTER_OUT_DIR": str(elsewhere), "KUBECONFIG": "",
+                 "VCLUSTER_OUT_DIR_CONFIRM": "yes"})
+        self.assert_success(result)
+        self.assertIn(f"rm -rf -- {elsewhere}", self.commands())
+        self.assertFalse(elsewhere.exists())
+        self.assertIn("down complete", result.stderr)
+
+    def test_down_refuses_to_remove_the_root_directory(self):
         result = self.run_script(
             self.scripts / "vcluster-run.sh", "down", self.run,
             env={"VCLUSTER_OUT_DIR": "/", "KUBECONFIG": ""})

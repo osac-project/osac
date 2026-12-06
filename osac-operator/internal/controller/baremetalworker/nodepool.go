@@ -37,12 +37,7 @@ func (r *Reconciler) reconcileNodePoolReplicas(
 	}
 
 	replicas := requestedBareMetalWorkersByNodeSet(co)
-	// Agents register next to the InfraEnv this reconciler creates in the
-	// ClusterOrder's own namespace; hypershift's NodePool binds workers from
-	// spec.agentNamespace. The AAP job that creates the NodePool cannot know
-	// that namespace (it belongs to a different cluster in split topologies),
-	// so the reconciler converges it here, alongside the replica counts.
-	return ctrl.Result{}, r.patchNodePoolReplicas(ctx, nodePools, replicas, co.Namespace)
+	return ctrl.Result{}, r.patchNodePoolReplicas(ctx, nodePools, replicas)
 }
 
 // requestedBareMetalWorkersByNodeSet preserves each requested NodePool capacity while
@@ -76,7 +71,7 @@ func (r *Reconciler) listNodePools(ctx context.Context, namespace, clusterOrderN
 }
 
 func (r *Reconciler) patchNodePoolReplicas(
-	ctx context.Context, nodePools *unstructured.UnstructuredList, replicasByNodeSet map[string]int64, agentNamespace string,
+	ctx context.Context, nodePools *unstructured.UnstructuredList, replicasByNodeSet map[string]int64,
 ) error {
 	log := ctrllog.FromContext(ctx)
 	for idx := range nodePools.Items {
@@ -87,16 +82,12 @@ func (r *Reconciler) patchNodePoolReplicas(
 			continue
 		}
 		currentReplicas, _, _ := unstructured.NestedInt64(np.Object, "spec", "replicas")
-		currentAgentNS, _, _ := unstructured.NestedString(np.Object, "spec", "agentNamespace")
-		if currentReplicas == replicas && currentAgentNS == agentNamespace {
+		if currentReplicas == replicas {
 			continue
 		}
 		patch := np.DeepCopy()
 		if err := unstructured.SetNestedField(patch.Object, replicas, "spec", "replicas"); err != nil {
 			return fmt.Errorf("setting nodepool replicas: %w", err)
-		}
-		if err := unstructured.SetNestedField(patch.Object, agentNamespace, "spec", "agentNamespace"); err != nil {
-			return fmt.Errorf("setting nodepool agentNamespace: %w", err)
 		}
 		infrastructureClient, err := r.infrastructureClient(ctx)
 		if err != nil {
@@ -105,7 +96,7 @@ func (r *Reconciler) patchNodePoolReplicas(
 		if err := infrastructureClient.Patch(ctx, patch, client.MergeFrom(np)); err != nil {
 			return fmt.Errorf("patching nodepool %s: %w", np.GetName(), err)
 		}
-		log.Info("updated NodePool", "nodepool", np.GetName(), "replicas", replicas, "agentNamespace", agentNamespace)
+		log.Info("updated NodePool replicas", "nodepool", np.GetName(), "replicas", replicas)
 	}
 	return nil
 }

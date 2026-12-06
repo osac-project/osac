@@ -14,7 +14,8 @@
 # Env: RUN (or the argument), REMOTE_KUBECONFIG, CLUSTER_DOMAIN, SUITE
 # (default vmaas), KUBECONFIG (default $VCLUSTER_OUT_DIR/kubeconfig),
 # VCLUSTER_OUT_DIR (default <osac-installer>/.vcluster-runs/<run>; removed by
-# down), AAP_CONTROLLER_URL (default: resolved by overlay.sh).
+# down, and only under that tree unless VCLUSTER_OUT_DIR_CONFIRM=yes),
+# AAP_CONTROLLER_URL (default: resolved by overlay.sh).
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
@@ -39,7 +40,10 @@ Usage:
       $0 down <run>
 
 SUITE is vmaas (default), bmaas or caas. The run name must be 1-12
-lowercase letters and digits, with no '-'.
+lowercase letters and digits, with no '-', and must not name a shared
+Keycloak realm (osac, master, default). down removes VCLUSTER_OUT_DIR
+(default <osac-installer>/.vcluster-runs/<run>); removing a directory
+outside that tree requires VCLUSTER_OUT_DIR_CONFIRM=yes.
 EOF
 }
 
@@ -117,14 +121,17 @@ cmd_up() {
     log "Tear the run down with: ${SCRIPT_DIR}/vcluster-run.sh down ${RUN}"
 }
 
-# The guard refuses an empty or root path so a broken VCLUSTER_OUT_DIR can
-# never become rm -rf /.
+# The guard keeps rm -rf inside the installer's own .vcluster-runs/ tree
+# (the default location): a caller-controlled VCLUSTER_OUT_DIR pointing
+# anywhere else -- an accidental $HOME, "." or a shared workspace parent
+# -- is refused. Removing an out-of-tree directory is an explicit
+# two-step: the caller must export VCLUSTER_OUT_DIR_CONFIRM=yes.
 remove_out_dir() {
-    # parse_args substitutes an empty VCLUSTER_OUT_DIR with the default, so
-    # only a caller passing "/" can reach this guard -- keep it for exactly
-    # that case: rm -rf on a caller-supplied path must never become rm -rf /.
-    if [[ "${VCLUSTER_OUT_DIR}" == "/" ]]; then
-        die "Refusing to remove VCLUSTER_OUT_DIR '/'."
+    # parse_args substitutes an empty VCLUSTER_OUT_DIR with the default,
+    # so a non-default value here is always a deliberate caller choice.
+    if [[ "${VCLUSTER_OUT_DIR}" != "${INSTALLER_DIR}/.vcluster-runs"/* \
+          && "${VCLUSTER_OUT_DIR_CONFIRM:-}" != "yes" ]]; then
+        die "Refusing to remove VCLUSTER_OUT_DIR '${VCLUSTER_OUT_DIR}': it is not under ${INSTALLER_DIR}/.vcluster-runs/. Export VCLUSTER_OUT_DIR_CONFIRM=yes to remove an out-of-tree directory deliberately."
     fi
     if [[ -d "${VCLUSTER_OUT_DIR}" ]]; then
         rm -rf -- "${VCLUSTER_OUT_DIR}"
@@ -215,6 +222,14 @@ for release in json.load(sys.stdin):
     if [[ -n "${realm_leftover}" ]]; then
         LEFTOVERS+=("${realm_leftover}")
     fi
+
+    # The scan above is blind to the run's AAP footprint, so "found
+    # nothing" would overstate the teardown: the chart's config-as-code
+    # creates the AAP organization <run> and its job templates per run,
+    # and this teardown deliberately does not delete the organization;
+    # the run's Kafka topics and PostgreSQL databases likewise survive
+    # it. An honest report, not an error; tracked in OSAC-8710.
+    warn "Known survivors of run ${RUN} (by design, tracked in OSAC-8710): the AAP organization ${RUN} and its job templates, the run's Kafka topics and its PostgreSQL databases."
 
     if (( ${#LEFTOVERS[@]} > 0 )); then
         err "Run ${RUN} left objects behind on the outer cluster:"

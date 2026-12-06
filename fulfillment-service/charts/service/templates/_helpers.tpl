@@ -19,6 +19,30 @@ Return the hostname for the fulfillment API. Fails if 'externalHostname' is not 
 {{- end -}}
 
 {{/*
+Select exactly one Vault client ID source from the existing values and volume
+projections.
+*/}}
+{{- define "fulfillment-service.vaultClientIdArg" -}}
+{{- $count := 0 -}}
+{{- range .vault.credentials -}}
+  {{- range list .secret .configMap -}}
+    {{- with . -}}
+      {{- range .items -}}
+        {{- if eq .param "client-id" -}}{{- $count = add1 $count -}}{{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and .vault.keycloakClientId (eq (int $count) 0) -}}
+--vault-keycloak-client-id={{ .vault.keycloakClientId }}
+{{- else if and (not .vault.keycloakClientId) (eq (int $count) 1) -}}
+--vault-keycloak-client-id-file={{ .mount }}/client-id
+{{- else -}}
+{{- fail "set vault.keycloakClientId or project exactly one client-id in vault.credentials, not both" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Generate the token issuer URL for JWT signing and JWKS discovery.
 
 On OpenShift a Route provides TLS passthrough on port 443, so the URL omits the port. In the kind

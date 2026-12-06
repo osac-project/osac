@@ -98,6 +98,12 @@ def catalog_item_name() -> str:
 
 
 @pytest.fixture(scope="session")
+def configured_bmi_disk_image() -> str:
+    """Disk image name from the environment. Empty when OSAC_BMI_DISK_IMAGE is unset."""
+    return env("OSAC_BMI_DISK_IMAGE", "").strip()
+
+
+@pytest.fixture(scope="session")
 def bmi_instance_type(private_grpc: GRPCClient) -> str:
     """Send spec.instance_type only when that BareMetalInstanceType exists.
 

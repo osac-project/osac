@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+import { ClusterCatalogItems } from '@osac/types';
+
 import CatalogItemActionsMenu, { type CatalogItemDeleteModalProps } from './CatalogItemActionsMenu';
 import {
   BareMetalInstanceCatalogItemDeleteModal,
@@ -12,6 +14,7 @@ import {
   catalogItemEditPath,
   getCatalogCreateActionPath,
 } from './catalogItemDisplay';
+import { usePermissions } from '../../hooks/use-permissions';
 import { UserRole } from '../../shellTypes';
 import { canManageCatalogItem } from '../CatalogItem/canManageCatalogItem';
 import { useSetCatalogItemPublished } from '../CatalogItem/useSetCatalogItemPublished';
@@ -29,6 +32,14 @@ const CatalogItemActionsMenuForItem = ({
 }: CatalogItemActionsMenuForItemProps) => {
   const { setPublished } = useSetCatalogItemPublished(item);
   const canManage = canManageCatalogItem(role, tenantId, item);
+  const { allowed: canUpdateCluster, isLoading: checkingClusterUpdate } = usePermissions(
+    ClusterCatalogItems,
+    'update',
+  );
+  const canEdit =
+    canManage &&
+    (item.$typeName !== 'osac.public.v1.ClusterCatalogItem' ||
+      (canUpdateCluster && !checkingClusterUpdate));
 
   const renderDeleteModal = ({ onClose, onSuccess }: CatalogItemDeleteModalProps): ReactNode => {
     switch (item.$typeName) {
@@ -58,6 +69,7 @@ const CatalogItemActionsMenuForItem = ({
       editPath={catalogItemEditPath(item)}
       role={role}
       canManage={canManage}
+      canEdit={canEdit}
       onSetPublished={setPublished}
       renderDeleteModal={renderDeleteModal}
     />

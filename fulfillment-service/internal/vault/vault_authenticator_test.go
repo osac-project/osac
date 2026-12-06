@@ -244,11 +244,13 @@ var _ = Describe("Authenticator", func() {
 				Namespace:                "osac",
 				KVMountPath:              "secret",
 				KeycloakIssuerURL:        keycloakServer.URL,
-				KeycloakClientID:         "my-client",
+				KeycloakClientIDFile:     path + ".id",
 				KeycloakClientSecretFile: path,
 			}, LifecycleConfig{Role: "lifecycle", MountPath: "jwt", TransitMountPath: "transit"}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
+			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ContainSubstring("failed to read client identifier file")))
+			Expect(os.WriteFile(path+".id", []byte("my-client"), 0o600)).To(Succeed())
 			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ContainSubstring("failed to read client secret file")))
 			Expect(os.WriteFile(path, []byte("my-secret\n"), 0o600)).To(Succeed())
 			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(Succeed())

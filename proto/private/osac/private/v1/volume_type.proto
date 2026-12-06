@@ -19,12 +19,13 @@ import "buf/validate/validate.proto";
 import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
+import "osac/private/v1/cluster_type.proto";
+import "osac/private/v1/compute_instance_type.proto";
+import "osac/private/v1/disk_image_type.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/metering_type.proto";
 import "osac/private/v1/quota_type.proto";
 import "osac/private/v1/storage_common_type.proto";
-
-option (cleanapi.file).private = true;
 
 // Emit the public counterpart of this type into the osac.public.v1 package. Fields marked with
 // [(cleanapi.field).private = true] below (internal routing details) are stripped from the public
@@ -70,6 +71,11 @@ enum VolumeState {
   // The volume has been fully deprovisioned from the storage backend. The record may remain visible
   // until finalizers are removed and it is archived.
   VOLUME_STATE_DELETED = 5;
+
+  // The volume record exists but the storage control plane has not started
+  // provisioning yet. This is the initial state of every volume; it moves to
+  // CREATING once the operator picks the volume up.
+  VOLUME_STATE_PENDING = 6;
 }
 
 // Represents a block storage volume managed by the OSAC storage control plane.
@@ -105,7 +111,10 @@ message Volume {
 
 // CSI-style topology segments that constrain where a volume may be
 // provisioned. Providers interpret only the segments they support.
+// Visible only through the private API.
 message VolumeTopology {
+  option (cleanapi.message).private = true;
+
   map<string, string> segments = 1;
 }
 
@@ -124,7 +133,67 @@ message VolumeSpec {
   VolumeAccessMode access_mode = 3 [(buf.validate.field).enum.defined_only = true];
 
   // Optional CSI-style topology segments supplied by the volume requester.
-  VolumeTopology topology = 4;
+  // Visible only through the private API.
+  VolumeTopology topology = 4 [(cleanapi.field).private = true];
+
+  // Owner of the volume: the workload that owns this volume's lifecycle.
+  // At most one owner field may be set; unset means no workload owns the
+  // volume. The owner is assigned by the system at creation and is
+  // immutable afterward: no owner-to-owner moves and no clearing.
+  // Ownership confers GC parenthood, quota and metering attribution, and
+  // attach rights. A Volume is never a valid owner of another volume.
+  // Additional owner kinds are added as oneof arms by their own stories.
+  oneof owner {
+    // ComputeInstance that owns this volume.
+    //
+    // Must reference an existing ComputeInstance in the same tenant and
+    // project as this Volume. The volume may be created before the
+    // ComputeInstance is provisioned; ownership does not require the
+    // instance to be running.
+    ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
+      id: "volume_owner_compute_instance_id"
+      message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // Cluster that owns this volume.
+    //
+    // Must reference an existing Cluster in the same tenant and project
+    // as this Volume.
+    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
+      id: "volume_owner_cluster_id"
+      message: "cluster must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+  }
+
+  // Disk image the volume is provisioned from, for image-backed boot disks.
+  // Absent for blank disks. Visible only through the private API. The
+  // reference is resolved to its canonical form at creation, through the
+  // same shared resolution the ComputeInstance flow uses: a name-only
+  // reference selects the image by name within the volume's tenant, an
+  // identifier selects it directly.
+  DiskImageReference disk_image = 8 [
+    (cleanapi.field).private = true,
+    (buf.validate.field).cel = {
+      id: "volume_disk_image_selector"
+      message: "disk_image must have an id or a name when set"
+      expression: "this.id != '' || this.name != ''"
+    }
+  ];
+
+  // Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
+  // of the owner's disks this volume is; the owner's provisioning flow sets it
+  // when creating the volume. Carries no placement data: the operator resolves
+  // where the storage is created at the point of use. Absent for volumes
+  // without a ComputeInstance owner. Visible only through the private API.
+  optional string disk_key = 9 [(buf.validate.field).string.min_len = 1, (cleanapi.field).private = true];
+
+  // Hub supplied by the writer for owner kinds whose hub cannot be calculated
+  // from the owner's record. Ignored when the owner kind is calculable (a
+  // ComputeInstance owner resolves its hub from the owner's status); trusted
+  // otherwise. Visible only through the private API.
+  string supplied_hub = 10 [(cleanapi.field).private = true];
 }
 
 // Represents the current operational state of a Volume.

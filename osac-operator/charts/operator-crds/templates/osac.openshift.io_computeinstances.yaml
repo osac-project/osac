@@ -37,7 +37,7 @@ spec:
     - jsonPath: .status.phase
       name: Phase
       type: string
-    - jsonPath: .status.ipAddress
+    - jsonPath: .status.interfaces[0].ipAddress
       name: IP
       type: string
     - jsonPath: .status.externalIPAddress
@@ -254,6 +254,18 @@ spec:
                   - Template-specific parameters not covered by explicit fields (e.g., exposed_ports)
                   - Custom parameters defined by specific templates
                 type: string
+              userDataFulfillmentSecretRef:
+                description: UserDataFulfillmentSecretRef references user data fetched
+                  by the provisioning job.
+                properties:
+                  id:
+                    description: ID is the canonical fulfillment Secret identifier.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
               userDataSecretRef:
                 description: UserDataSecretRef references cloud-init user data
                 properties:
@@ -292,6 +304,11 @@ spec:
             - message: networkAttachments are immutable after creation
               rule: has(self.networkAttachments) == has(oldSelf.networkAttachments)
                 && (!has(self.networkAttachments) || self.networkAttachments == oldSelf.networkAttachments)
+            - message: user data Secret references are mutually exclusive
+              rule: '!(has(self.userDataSecretRef) && has(self.userDataFulfillmentSecretRef))'
+            - message: userDataFulfillmentSecretRef is immutable once set
+              rule: '!has(oldSelf.userDataFulfillmentSecretRef) || (has(self.userDataFulfillmentSecretRef)
+                && self.userDataFulfillmentSecretRef == oldSelf.userDataFulfillmentSecretRef)'
           status:
             description: status defines the observed state of ComputeInstance
             properties:
@@ -381,11 +398,30 @@ spec:
                   ExternalIPAddress is the external IP address attached to this instance via an ExternalIPAttachment.
                   Populated when an ExternalIPAttachment in state "Ready" references this ComputeInstance.
                 type: string
-              ipAddress:
+              interfaces:
                 description: |-
-                  IPAddress is the primary IP address of the running instance, taken from the KubeVirt VirtualMachineInstance.
-                  Populated when the instance is ready (phase Running).
-                type: string
+                  Interfaces reports addresses of OSAC-managed interfaces, independent of attachment readiness.
+                  Without a running VMI, only MACs configured in the VM template are reported.
+                items:
+                  description: ComputeInstanceInterfaceStatus reports addresses of
+                    one guest-facing VM interface.
+                  properties:
+                    ipAddress:
+                      description: IPAddress is the IPv4 address accepted by the ComputeInstance
+                        controller, if known.
+                      type: string
+                    macAddress:
+                      description: MACAddress is the canonical guest-facing MAC reported
+                        by the VMI or configured in the VM template.
+                      type: string
+                    name:
+                      description: Name is the interface name from the VMI network
+                        definition.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
               jobs:
                 description: |-
                   Jobs tracks the provision and deprovision jobs (manager none), one entry
@@ -404,6 +440,43 @@ spec:
                       description: JobID is the AAP job ID; empty until AAP returned
                         it.
                       type: string
+                    lastFailure:
+                      description: LastFailure is the latest safe failure recorded
+                        for this task.
+                      properties:
+                        attempt:
+                          description: Attempt is the launch number that failed.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        message:
+                          description: Message is a fixed, tenant-safe description
+                            of the failure.
+                          minLength: 1
+                          type: string
+                        observedAt:
+                          description: ObservedAt is when the engine observed the
+                            failed outcome.
+                          format: date-time
+                          type: string
+                        reason:
+                          description: Reason classifies the failure without exposing
+                            provider details.
+                          enum:
+                          - ProviderReported
+                          - ResultRejected
+                          - TimedOut
+                          - JobLost
+                          - JobNotStarted
+                          - InvalidResult
+                          - ProviderError
+                          type: string
+                      required:
+                      - attempt
+                      - message
+                      - observedAt
+                      - reason
+                      type: object
                     manager:
                       description: Manager is the manager type the task runs on.
                       enum:
@@ -440,6 +513,36 @@ spec:
                 - task
                 - manager
                 x-kubernetes-list-type: map
+              lastProvisioningFailure:
+                description: LastProvisioningFailure retains the latest failure until
+                  success, deletion or a new configuration.
+                properties:
+                  attempt:
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  message:
+                    minLength: 1
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                  reason:
+                    enum:
+                    - ProviderReported
+                    - ResultRejected
+                    - TimedOut
+                    - JobLost
+                    - JobNotStarted
+                    - InvalidResult
+                    - ProviderError
+                    type: string
+                required:
+                - attempt
+                - message
+                - observedAt
+                - reason
+                type: object
               lastRestartedAt:
                 description: |-
                   LastRestartedAt records when the last restart was initiated by the controller.

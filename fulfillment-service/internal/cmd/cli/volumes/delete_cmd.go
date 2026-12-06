@@ -15,6 +15,7 @@ package volumes
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -68,6 +69,9 @@ func (c *deleteRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	// Resolve volume by name or ID:
 	volume, err := lookup.Find(ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
+		if project := config.ProjectFromContext(ctx); project != "" {
+			filter = fmt.Sprintf("(%s) && this.metadata.project == %s", filter, strconv.Quote(project))
+		}
 		resp, err := client.List(ctx, publicv1.VolumesListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -79,6 +83,10 @@ func (c *deleteRunner) run(cmd *cobra.Command, args []string) (err error) {
 	})
 	if err != nil {
 		return err
+	}
+
+	if project := config.ProjectFromContext(ctx); project != "" && volume.GetMetadata().GetProject() != project {
+		return fmt.Errorf("volume %q is outside project %q", ref, project)
 	}
 
 	_, err = client.Delete(ctx, publicv1.VolumesDeleteRequest_builder{

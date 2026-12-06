@@ -14,6 +14,8 @@ import (
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
@@ -30,6 +32,8 @@ var authzPolicy string
 type EvaluatorBuilder struct {
 	emergencyServiceAccounts []string
 	serviceAccountResolver   ManagedServiceAccountResolver
+	humanRoleLoader          HumanRoleLoader
+	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
 }
 
@@ -49,6 +53,10 @@ type AuthzDecision struct {
 	SubjectTenant         string   // The home tenant extracted from OPA policy output (subject_tenant)
 	SubjectTenants        []string // The tenants extracted from OPA policy output (subject_tenant_result)
 	ManagedServiceAccount bool
+	// TenantGrants is the named-role evaluator's snapshot of grants by binding tenant.
+	// Named-role evaluations use a non-nil map and set SubjectTenants to the tenants
+	// authorized for this RPC. The legacy Rego evaluator leaves TenantGrants nil.
+	TenantGrants map[string]*authz.Grants
 }
 
 // AuthContext holds the complete identity claims extracted from a JWT token.
@@ -149,12 +157,13 @@ type AuthorizationEvaluator interface {
 	) (*AuthzDecision, error)
 }
 
-// OPAAuthorizationEvaluator implements AuthorizationEvaluator using OPA (Open Policy Agent).
-// This is the production implementation that evaluates authorization using the existing
-// OPA policy (authz.rego).
+// OPAAuthorizationEvaluator resolves identities and Rego grants, and can load
+// the current permission rules of built-in Roles.
 type OPAAuthorizationEvaluator struct {
 	query                  rego.PreparedEvalQuery
 	serviceAccountResolver ManagedServiceAccountResolver
+	humanRoleLoader        HumanRoleLoader
+	permissionCatalog      *catalog.Catalog
 }
 
 // NewEvaluator creates a new Evaluator that can be used to evaluate authorization decisions.
@@ -171,6 +180,15 @@ func (b *EvaluatorBuilder) SetManagedServiceAccountResolver(
 	value ManagedServiceAccountResolver,
 ) *EvaluatorBuilder {
 	b.serviceAccountResolver = value
+	return b
+}
+
+// SetHumanRolePermissions enables PostgreSQL permissions for human API requests.
+func (b *EvaluatorBuilder) SetHumanRolePermissions(
+	loader HumanRoleLoader, permissionCatalog *catalog.Catalog,
+) *EvaluatorBuilder {
+	b.humanRoleLoader = loader
+	b.permissionCatalog = permissionCatalog
 	return b
 }
 
@@ -211,6 +229,9 @@ func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer stri
 
 // Build creates an OPAAuthorizationEvaluator with the embedded authz.rego policy.
 func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
+	if (b.humanRoleLoader == nil) != (b.permissionCatalog == nil) {
+		return nil, errors.New("human Role loader and permission catalog must be configured together")
+	}
 	emergencyServiceAccounts, err := buildEmergencyServiceAccounts(b.emergencyServiceAccounts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build emergency service accounts: %w", err)
@@ -236,6 +257,8 @@ func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
 	result := &OPAAuthorizationEvaluator{
 		query:                  query,
 		serviceAccountResolver: b.serviceAccountResolver,
+		humanRoleLoader:        b.humanRoleLoader,
+		permissionCatalog:      b.permissionCatalog,
 	}
 	return result, nil
 }
@@ -282,7 +305,7 @@ func buildEmergencyServiceAccounts(emergencyServiceAccounts []string) ([]any, er
 	return emergencyServiceAccountsAny, nil
 }
 
-// Evaluate evaluates OPA policy for a given authentication context, method, and context extensions.
+// Evaluate checks authorization for the authenticated identity, method, and request context.
 // This method is called by both GrpcAuthzInterceptor (for actual operations) and
 // SelfSubjectAccessReviews.Create (for hypothetical permission checks).
 //
@@ -372,10 +395,12 @@ func (e *OPAAuthorizationEvaluator) Evaluate(
 		ManagedServiceAccount: managedServiceAccount,
 	}
 
-	// Note: Current OPA policy does not return a "reason" field.
-	// If denied, the reason is implicit from the policy rules.
-	// Future enhancement: add reason field to authz.rego policy output.
-
+	human, _ := authzData["uses_human_role_permissions"].(bool)
+	if human && e.humanRoleLoader != nil && isRoleAuthorizedMethod(method) {
+		if err := e.evaluateHumanRoles(ctx, authContext, method, authzData, decision); err != nil {
+			return nil, err
+		}
+	}
 	return decision, nil
 }
 

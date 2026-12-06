@@ -312,6 +312,12 @@ endif
 ifneq ($(PROFILE),full-ci)
 $(error install-outer requires PROFILE=full-ci (the only profile covering metal3, MCE, CNV, Keycloak, Kafka and the AAP operator together))
 endif
+ifeq ($(strip $(AAP_LICENSE_FILE)),)
+$(error install-outer requires AAP_LICENSE_FILE (the AAP subscription manifest; the aap chart's bootstrap job mounts it))
+endif
+ifneq ($(shell [ -r "$$AAP_LICENSE_FILE" ] && echo ok),ok)
+$(error AAP_LICENSE_FILE is not readable; check the path or its permissions and retry)
+endif
 endif
 
 SUITE_TARGETS := test
@@ -1344,7 +1350,14 @@ uninstall: uninstall-osac uninstall-infra ## Full uninstall: osac + infra (PLATF
 OUTER_AAP_CHART := ../osac-aap/charts/aap
 
 .PHONY: install-outer
-install-outer: install-infra ## Prepare the long-lived outer cluster for vcluster runs (PLATFORM=openshift PROFILE=full-ci NS= required)
+install-outer: install-infra ## Prepare the long-lived outer cluster for vcluster runs (PLATFORM=openshift PROFILE=full-ci NS= AAP_LICENSE_FILE= required)
+	oc create namespace $(NS) --dry-run=client -o yaml | oc apply -f -
+	oc create secret generic config-as-code-manifest-ig \
+		--from-file=license.zip="$${AAP_LICENSE_FILE}" \
+		-n $(NS) --dry-run=client -o yaml | oc apply --server-side -f -
+	oc label secret config-as-code-manifest-ig \
+		osac.openshift.io/project=osac-aap \
+		-n $(NS) --overwrite
 	helm upgrade --install osac-aap $(OUTER_AAP_CHART) \
 		--namespace $(NS) --create-namespace \
 		$(INSTALL_HELM_TARGET) --wait --wait-for-jobs --timeout 60m

@@ -53,6 +53,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -123,6 +124,9 @@ type ComputeInstanceReconciler struct {
 	// when the backend supplies password_secret instead of an inline password. When
 	// nil, backends that rely on password_secret are skipped. See resolveAndPartitionTierContext.
 	SecretsClient SecretsClient
+
+	VolumesClient          privatev1.VolumesClient
+	ComputeInstancesClient privatev1.ComputeInstancesClient
 
 	now func() time.Time
 
@@ -528,7 +532,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	if gateMessage == "" {
 		provision, err = r.handleProvisioning(ctx, instance, vmNamespace, launch)
 		if err != nil {
-			return ctrl.Result{}, err
+			return ctrl.Result{}, handleDiskVolumeProvisioningError(instance, gateCondition, kv == nil, err)
 		}
 		result = ctrl.Result{RequeueAfter: provision.RequeueAfter}
 	}
@@ -820,6 +824,15 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, nil
 	}
 
+	var diskVolumeNames map[string]string
+	if launch {
+		var err error
+		diskVolumeNames, err = r.prepareDiskVolumes(ctx, instance)
+		if err != nil {
+			return networktask.Outcome{}, err
+		}
+	}
+
 	entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
 
 	if provisionRerunDue(instance, entry) {
@@ -835,6 +848,9 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, fmt.Errorf("build the provision job input: %w", err)
 	}
 	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
+	if len(diskVolumeNames) > 0 {
+		vars["vm_disk_volume_names"] = diskVolumeNames
+	}
 	desired := instance.Status.DesiredConfigVersion
 	return r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceProvisionTask,

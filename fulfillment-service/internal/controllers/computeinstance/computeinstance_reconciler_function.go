@@ -27,7 +27,6 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -66,19 +65,6 @@ const userDataSecretKey = "userdata"
 // setReconciliationFailed, but transient errors should just be retried, leaving the compute
 // instance's state untouched so it doesn't look like a permanent failure while it is retried.
 var errTransientK8sError = errors.New("transient kubernetes error")
-
-// Registration errors retain their private detail for the retry log, while the
-// public PROVISIONED condition is derived separately from persisted state.
-var errDiskRegistrationRetry = errors.New("disk registration retry")
-
-func diskRegistrationRetry(err error) error {
-	if err != nil {
-		err = fmt.Errorf("%w: %w", errDiskRegistrationRetry, err)
-	} else {
-		err = errDiskRegistrationRetry
-	}
-	return controllers.RequeueAfter(err, time.Second)
-}
 
 // SecretResolutionError classifies a failure while resolving the Secret referenced
 // by the ComputeInstance SSH key field.
@@ -122,7 +108,6 @@ type function struct {
 type task struct {
 	r                  *function
 	computeInstance    *privatev1.ComputeInstance
-	registeredVolumes  []*privatev1.ComputeInstanceVolume
 	hubId              string
 	hubNamespace       string
 	hubClient          clnt.Client
@@ -230,17 +215,14 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 				proto.Merge(computeInstance, oldComputeInstance)
 				reconcileErr = controllers.RequeueAfter(reconcileErr, controllers.SSHKeyResolutionRetryDelay)
 			}
-		} else if !errors.Is(reconcileErr, errTransientK8sError) &&
-			!errors.Is(reconcileErr, errDiskRegistrationRetry) && !controllers.IsRequeueable(reconcileErr) {
+		} else if !errors.Is(reconcileErr, errTransientK8sError) && !controllers.IsRequeueable(reconcileErr) {
 			t.setReconciliationFailed(reconcileErr)
 		}
 	}
 	// Calculate which fields the reconciler actually modified and use a field mask
 	// to update only those fields. This prevents overwriting concurrent user changes.
-	// Disk registration persists status through separate API calls. If this pass
-	// started without status, compare against an empty status so the mask names
-	// only our changed fields instead of replacing all of status with this stale
-	// copy and erasing the newly persisted Volume IDs.
+	// The operator can start publishing status as soon as its CR exists.
+	// Compare against an empty status to avoid replacing the operator's fields.
 	if !oldComputeInstance.HasStatus() && computeInstance.HasStatus() {
 		oldComputeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
 	}
@@ -299,13 +281,6 @@ func (t *task) update(ctx context.Context) error {
 		// SSH-key injection is initial-only. Preserve the key already materialized
 		// on the immutable CR instead of depending on the registry entry forever.
 		t.materializedSSHKey = object.Spec.SSHKey
-	}
-	ready, err := t.reconcileDiskRegistrationForWorkload(ctx, object == nil)
-	if err != nil {
-		return err
-	}
-	if !ready {
-		return nil
 	}
 
 	// Prepare the changes to the spec:
@@ -390,57 +365,6 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-func (t *task) reconcileDiskRegistrationForWorkload(ctx context.Context, workloadAbsent bool) (bool, error) {
-	reconcileRegistration := workloadAbsent && t.computeInstance.GetSpec().GetBootDisk() != nil
-	if !reconcileRegistration && len(t.computeInstance.GetStatus().GetVolumeRegistration()) > 0 {
-		prepared, err := prepareDiskRegistrations(t.computeInstance)
-		if err != nil {
-			return false, err
-		}
-		complete, err := diskRegistrationsComplete(t.computeInstance, prepared)
-		if err != nil {
-			return false, err
-		}
-		reconcileRegistration = !complete
-	}
-	if !reconcileRegistration {
-		return true, nil
-	}
-	registrationErr := ReconcileDiskRegistrations(
-		ctx, t.r.computeInstancesClient, t.r.volumesClient, t.computeInstance.GetId())
-	latest, err := getComputeInstanceForDiskRegistration(ctx, t.r.computeInstancesClient, t.computeInstance.GetId())
-	if err != nil {
-		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending",
-			"Disk registration status is unavailable; retrying.")
-		return false, diskRegistrationRetry(err)
-	}
-	if !hasDiskRegistrationFinalizer(latest) || latest.GetMetadata().HasDeletionTimestamp() {
-		return false, nil
-	}
-	complete, reason, message, err := diskRegistrationProgress(latest)
-	if err != nil {
-		t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "VolumeRegistrationPending",
-			"Disk registration status is unavailable; retrying.")
-		return false, diskRegistrationRetry(err)
-	}
-	// The registration helper commits IDs and conditions independently. Copy
-	// only the latest conditions so the outer field mask cannot resend stale
-	// registration state or Volume IDs.
-	t.computeInstance.GetStatus().SetConditions(proto.Clone(latest.GetStatus()).(*privatev1.ComputeInstanceStatus).GetConditions())
-	t.updateCondition(privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, reason, message)
-	if registrationErr != nil {
-		return false, diskRegistrationRetry(registrationErr)
-	}
-	if !complete {
-		return false, diskRegistrationRetry(nil)
-	}
-	t.registeredVolumes = latest.GetStatus().GetVolumes()
-	return true, nil
 }
 
 func (t *task) setDefaults() {
@@ -985,6 +909,13 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 	}
 	diskImageRef := ciSpec.GetDiskImage()
 	if diskImageRef != nil {
+		spec.DiskImage = &osacv1alpha1.ComputeInstanceDiskImageReference{
+			ID:      diskImageRef.GetId(),
+			Name:    diskImageRef.GetName(),
+			Tenant:  diskImageRef.GetTenant(),
+			Project: diskImageRef.GetProject(),
+			Shared:  diskImageRef.GetShared(),
+		}
 		diskImageKey := controllers.RefKeyStr(diskImageRef)
 		diResponse, diErr := t.r.diskImagesClient.Get(ctx, privatev1.DiskImagesGetRequest_builder{
 			Id: diskImageKey,
@@ -1015,34 +946,6 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		spec.AdditionalDisks = operatorDisks
 	}
-	if err := t.addDiskVolumeIDs(spec); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
-	volumeEntries := t.computeInstance.GetStatus().GetVolumes()
-	if t.registeredVolumes != nil {
-		volumeEntries = t.registeredVolumes
-	}
-	volumes, err := diskVolumesByKey(volumeEntries)
-	if err != nil {
-		return err
-	}
-	if len(volumes) == 0 {
-		return nil
-	}
-
-	diskVolumeIDs := make(map[string]string, len(volumes))
-	for key, volume := range volumes {
-		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
-		}
-		diskVolumeIDs[key] = volume.GetVolumeId()
-	}
-	spec.DiskVolumeIDs = diskVolumeIDs
 	return nil
 }
 

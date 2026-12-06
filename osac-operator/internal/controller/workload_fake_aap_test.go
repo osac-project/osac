@@ -19,17 +19,20 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
 
 	. "github.com/onsi/gomega"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // Test doubles of the workload controller specs (ComputeInstance, ClusterOrder)
@@ -204,8 +207,23 @@ func newTestCIReconcilerOn(fake *wlFakeAAP, enabled bool, computeInstanceNamespa
 		ProvisioningEnabled: enabled,
 		PollInterval:        100 * time.Millisecond,
 	})
-	return NewComputeInstanceReconciler(testMcManager, computeInstanceNamespace, tenantNamespace, networkingNamespace,
+	r := NewComputeInstanceReconciler(testMcManager, computeInstanceNamespace, tenantNamespace, networkingNamespace,
 		engine, "osac-create-compute-instance", "osac-delete-compute-instance", poll, mcmanager.LocalCluster)
+	r.VolumesClient = &computeDiskTestVolumes{records: map[string]*privatev1.Volume{}}
+	r.ComputeInstancesClient = &computeDiskTestInstances{
+		savedByID: map[string][]*privatev1.ComputeInstanceVolume{},
+		lookupTenant: func(ctx context.Context, id string) (string, error) {
+			instances := &osacv1alpha1.ComputeInstanceList{}
+			if err := k8sClient.List(ctx, instances, client.MatchingLabels{osacComputeInstanceIDLabel: id}); err != nil {
+				return "", err
+			}
+			if len(instances.Items) != 1 {
+				return "", fmt.Errorf("expected one ComputeInstance with label ID %q, found %d", id, len(instances.Items))
+			}
+			return instances.Items[0].Annotations[osacTenantKey], nil
+		},
+	}
+	return r
 }
 
 // triggerCapture records the launches of a fake AAP and the storage input of the latest one.

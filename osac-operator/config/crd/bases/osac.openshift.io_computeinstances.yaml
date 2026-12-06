@@ -114,6 +114,24 @@ spec:
                 x-kubernetes-validations:
                 - message: bootDisk is immutable
                   rule: self == oldSelf
+              diskImage:
+                description: DiskImage is the catalog reference for the boot disk's
+                  Volume.
+                properties:
+                  id:
+                    minLength: 1
+                    type: string
+                  name:
+                    type: string
+                  project:
+                    type: string
+                  shared:
+                    type: boolean
+                  tenant:
+                    type: string
+                required:
+                - id
+                type: object
               diskVolumeIDs:
                 additionalProperties:
                   type: string

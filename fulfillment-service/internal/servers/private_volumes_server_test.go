@@ -853,7 +853,7 @@ var _ = Describe("Private volumes server", func() {
 			}))
 		})
 
-		It("rejects a node-local volume without a node topology segment", func() {
+		It("rejects a vendor LVMS volume without a node topology segment", func() {
 			server.tierResolver = func(_ context.Context, _ string) (*TierResolution, error) {
 				return &TierResolution{
 					Provider: "lvms",
@@ -877,6 +877,35 @@ var _ = Describe("Private volumes server", func() {
 			listResponse, listErr := server.List(ctx, privatev1.VolumesListRequest_builder{}.Build())
 			Expect(listErr).ToNot(HaveOccurred())
 			Expect(listResponse.GetItems()).To(BeEmpty())
+		})
+
+		It("creates a ComputeInstance-owned LVMS disk without node topology", func() {
+			server.tierResolver = func(_ context.Context, _ string) (*TierResolution, error) {
+				return &TierResolution{
+					Provider: "lvms",
+					Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+				}, nil
+			}
+			owner := privatev1.ComputeInstanceLocalReference_builder{Id: "ci-test"}.Build()
+			response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
+				Object: privatev1.Volume_builder{
+					Metadata: privatev1.Metadata_builder{Name: "ci-ci-test-disk-1"}.Build(),
+					Spec: privatev1.VolumeSpec_builder{
+						StorageTier:     "local",
+						SizeGib:         100,
+						AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						ComputeInstance: owner,
+						DiskKey:         proto.String("disk-1"),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			volume := response.GetObject()
+			Expect(volume.GetId()).ToNot(BeEmpty())
+			Expect(volume.GetSpec().GetComputeInstance().GetId()).To(Equal(owner.GetId()))
+			Expect(volume.GetSpec().HasTopology()).To(BeFalse())
+			Expect(volume.GetStatus().GetProvider()).To(Equal("lvms"))
+			Expect(volume.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_PENDING))
 		})
 
 		It("accepts a node-local volume and preserves all topology segments", func() {

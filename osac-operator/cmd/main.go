@@ -673,6 +673,8 @@ func setupComputeInstanceControllers(
 		ciReconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
 		ciReconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		ciReconciler.SecretsClient = privatev1.NewSecretsClient(grpcConn)
+		ciReconciler.VolumesClient = privatev1.NewVolumesClient(grpcConn)
+		ciReconciler.ComputeInstancesClient = privatev1.NewComputeInstancesClient(grpcConn)
 	}
 	if err := ciReconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("computeinstance controller: %w", err)

@@ -292,18 +292,24 @@ jobs:
               --set global.clusterDomain=example.com \
               --set-string global.osacDeploymentId=ci/osac \
               --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac
-            # The vcluster-ci suite layers (values/vcluster-ci/<suite>.yaml)
-            # select the run's suite on top of the shared base; render every
-            # combination the extraction command uses. bmf.metal3.namespace
-            # names the run's host namespace and comes from the per-run
-            # overlay, so supply a render-only placeholder like the ones
-            # above.
+            # The vcluster-ci suite layers (values/<suite>-ci/instance.yaml
+            # under a re-applied run layer, then the suite's run delta in
+            # values/vcluster-ci/<suite>.yaml) select the run's suite on top
+            # of the shared base; render every combination the install
+            # command uses. vmaas has no delta (vmaas-ci is already the
+            # base the run layer sits on), so its combination is the shared
+            # render above. bmf.metal3.namespace names the run's host
+            # namespace and comes from the per-run overlay, so supply a
+            # render-only placeholder like the ones above.
             if [ "${profile}" = "vcluster-ci" ]; then
               for suite in vmaas bmaas caas; do
                 layer="values/vcluster-ci/${suite}.yaml"
                 [ -f "${layer}" ] || continue
                 echo "--- profile: ${profile} (suite: ${suite}) ---"
-                suite_args=("${instance_args[@]}" --values "${layer}")
+                suite_args=("${instance_args[@]}"
+                  --values "values/${suite}-ci/instance.yaml"
+                  --values values/vcluster-ci/instance.yaml
+                  --values "${layer}")
                 case "${suite}" in
                   bmaas|caas) suite_args+=(--set-string "bmf.metal3.namespace=ci-render-hosts") ;;
                 esac

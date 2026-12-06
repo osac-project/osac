@@ -1,33 +1,12 @@
-# BMaaS suite layer for a vcluster run. Applied on top of
-# values/vmaas-ci/instance.yaml and values/vcluster-ci/instance.yaml; the
-# keys mirror values/bmaas-ci plus the run's needs: vmaas off, BMaaS on, no
-# provider networking (BMaaS has no VM overlay networking and its
-# SecurityGroups keep their ICMP rules; the Kubernetes Manager is cleared),
-# and the cluster-fulfillment instance group the hosted-cluster workflows
-# launch through. The ComputeInstance controller stays on: the verified
-# lab overlay disables it for CaaS only. bmf.metal3.namespace is a
-# tpl-string deriving the run's <run>-hosts namespace from
-# global.instanceId, and bmf.env.aapTemplatePrefix follows the same run id
-# (the AAP job templates live in the run's organization).
-global:
-  services:
-    vmaas:
-      enabled: false
-    bmaas:
-      enabled: true
-  networking:
-    provisioningEnabled: false
-    fabricManager: netris
-    k8sManager: ""
-
-aap:
-  instanceGroups:
-    clusterFulfillment:
-      enabled: true
-
+# BMaaS run delta for a vcluster run. The install and every extraction
+# render layer values/bmaas-ci/instance.yaml (the suite profile) under
+# values/vcluster-ci/instance.yaml (the run layer); this file carries only
+# what a bmaas run adds on top of its suite profile: the tpl-strings
+# deriving the run's <run>-hosts namespace (the CI workflow owns it on the
+# outer cluster) and the run's AAP job-template prefix (the templates live
+# in the run's organization) from global.instanceId.
 bmf:
   metal3:
-    enabled: true
     namespace: '{{ with .Values.global.instanceId }}{{ . }}-hosts{{ end }}'
   env:
     aapTemplatePrefix: '{{ .Values.global.instanceId }}'

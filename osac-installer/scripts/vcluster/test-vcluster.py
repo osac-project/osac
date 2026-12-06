@@ -1726,7 +1726,6 @@ class KafkaUsersTests(VclusterScriptsTest):
                 "template osac charts/osac",
                 "-f values/vmaas-ci/instance.yaml",
                 "-f values/vcluster-ci/instance.yaml",
-                "-f values/vcluster-ci/vmaas.yaml",
                 f"-f {self.out_dir}/instance-values.yaml",
                 f"--set-string global.instanceId={self.run}",
                 f"--set-string global.clusterDomain={self.domain}",
@@ -2167,10 +2166,14 @@ class OverlayTests(VclusterScriptsTest):
         self.assertIn("CLUSTER_OCP_VERSION=4.22", command)
         self.assertIn(f"--set aap.aap.instance.name=osac-aap", command)
         self.assertIn(
-            f'EXTRA_HELM_ARGS="--values {INSTALLER}'
-            f'/values/vcluster-ci/vmaas.yaml'
-            f' --values {self.out_dir}/instance-values.yaml',
+            f'EXTRA_HELM_ARGS="--values {self.out_dir}/instance-values.yaml',
             command)
+        # vmaas is the Makefile's own base (PROFILE=vcluster-ci layers
+        # vmaas-ci then the run layer), so it adds no suite values; the b
+        # and c suites layer their profile, a re-applied run layer and the
+        # suite's run delta.
+        self.assertNotIn("values/bmaas-ci", command)
+        self.assertNotIn("values/vcluster-ci/vmaas.yaml", command)
         for fragment in (
                 f"--set service.externalHostname=fulfillment-api-{self.run}.{self.domain}",
                 f"--set service.internalHostname=fulfillment-internal-api-{self.run}.{self.domain}",
@@ -2180,6 +2183,25 @@ class OverlayTests(VclusterScriptsTest):
         ):
             self.assertIn(fragment, command)
         self.assertNotIn("AAP_LICENSE_FILE", command)
+
+    def test_install_command_layers_the_suite_profile(self):
+        result = self.run_script(OVERLAY, "render", self.run,
+                                 env={"SUITE": "bmaas",
+                                      "AAP_CONTROLLER_URL": AAP_URL})
+        self.assert_success(result)
+        command = next(line for line in result.stderr.splitlines()
+                       if line.startswith("make -C "))
+        # The b and c suites replace the Makefile's vmaas-ci base with their
+        # own profile, re-apply the run layer over it (the suite profiles
+        # carry the run layer's keys as their standalone literals) and add
+        # the suite's run delta.
+        self.assertIn(
+            f'EXTRA_HELM_ARGS="--values {INSTALLER}'
+            f'/values/bmaas-ci/instance.yaml'
+            f' --values {INSTALLER}/values/vcluster-ci/instance.yaml'
+            f' --values {INSTALLER}/values/vcluster-ci/bmaas.yaml'
+            f' --values {self.out_dir}/instance-values.yaml',
+            command)
 
     def test_install_command_carries_optional_passthroughs(self):
         extra = self.directory / "extra-values.yaml"
@@ -2280,7 +2302,6 @@ class PublishRoutesTests(VclusterScriptsTest):
                 "template osac charts/osac",
                 "-f values/vmaas-ci/instance.yaml",
                 "-f values/vcluster-ci/instance.yaml",
-                "-f values/vcluster-ci/vmaas.yaml",
                 f"--set-string global.instanceId={self.run}",
                 "--set service.remoteRoutes.enabled=true",
                 f"--set-string service.remoteRoutes.namespace=vc-{self.run}",

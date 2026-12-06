@@ -255,18 +255,25 @@ PYEOF
 # after instance-values.yaml exactly as in the install command, so this
 # extraction render produces the same manifest install-osac applied.
 render_osac_suite() {
-    local extra_values_args=""
+    local -a extra_values_args=()
     if [[ -f "${VCLUSTER_OUT_DIR}/extra-values.yaml" ]]; then
-        extra_values_args="-f ${VCLUSTER_OUT_DIR}/extra-values.yaml"
+        extra_values_args=(-f "${VCLUSTER_OUT_DIR}/extra-values.yaml")
+    fi
+    # The suite's run delta: vmaas has none (vmaas-ci is the base profile
+    # the run layer already sits on); bmaas and caas carry the run's
+    # tpl-strings on top of their suite profile.
+    local -a suite_delta_args=()
+    if [[ "${SUITE}" != "vmaas" ]]; then
+        suite_delta_args=(-f "values/vcluster-ci/${SUITE}.yaml")
     fi
     (
         cd "${INSTALLER_DIR}"
         helm template osac charts/osac \
             -f "values/${SUITE}-ci/instance.yaml" \
             -f values/vcluster-ci/instance.yaml \
-            -f "values/vcluster-ci/${SUITE}.yaml" \
+            ${suite_delta_args[@]+"${suite_delta_args[@]}"} \
             -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
-            ${extra_values_args} \
+            ${extra_values_args[@]+"${extra_values_args[@]}"} \
             --set-string "global.instanceId=${RUN}" \
             --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
             --set "service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}" \

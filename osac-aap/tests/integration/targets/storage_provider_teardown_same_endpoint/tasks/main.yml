@@ -53,7 +53,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-sametd-be-a
+        name: vast-tenant-backend-config-test-sametd-be-a
         namespace: osac-system
       register: _sametd_a_secret
 

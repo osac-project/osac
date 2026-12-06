@@ -52,7 +52,7 @@
     validate_certs: "{{ _vast_vms_conn.validate_certs }}"
     body_format: json
     body:
-      nfs_no_squash: ["*"]
+      nfs_no_squash: "{{ vast_storage_nfs_no_squash_clients }}"
       nfs_root_squash: []
     status_code: [200]
   no_log: true

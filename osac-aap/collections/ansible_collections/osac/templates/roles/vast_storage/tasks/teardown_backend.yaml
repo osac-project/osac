@@ -18,7 +18,7 @@
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Secret
-    name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+    name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
     namespace: "{{ vast_storage_config_namespace }}"
   register: _vast_teardown_config
   no_log: true
@@ -241,6 +241,23 @@
       ignore_errors: true  # noqa: ignore-errors
       no_log: true
 
+    # The pool belongs to the tenant, so reclaim it only when the tenant really goes
+    # away and only when this role created it. A pre-created (operator-provided) pool
+    # with the conventional name is left alone, as are a shared tenant's pools.
+    - name: Reclaim the VIP pool OSAC created for this tenant
+      when:
+        - not (_vast_skip_tenant_delete | default(false) | bool)
+        - _vast_teardown_config.resources | default([]) | length > 0
+        - >-
+          (_vast_teardown_config.resources[0].data.vip_pool_owned | default('') | b64decode) == 'true'
+      vastdata.vms.vippools:
+        vms: "{{ _vast_vms_conn }}"
+        name: "{{ _vast_teardown_config.resources[0].data.vip_pool_name | default('') | b64decode }}"
+        state: absent
+      register: _vast_teardown_pool_result
+      ignore_errors: true  # noqa: ignore-errors
+      no_log: true
+
     - name: Delete local provider
       when:
         - not (_vast_skip_tenant_delete | default(false) | bool)
@@ -248,7 +265,7 @@
         - _vast_teardown_auth is not failed
       block:
         - name: Resolve local provider ID (from hub Secret or by name lookup)
-          when: _vast_teardown_local_provider_id | default('') | length == 0
+          when: _vast_teardown_local_provider_id | default('') | string | length == 0
           block:
             - name: Look up local provider by naming convention
               ansible.builtin.uri:
@@ -306,7 +323,7 @@
               Local provider deletion:
               {{ 'deleted (id: ' ~ _vast_teardown_local_provider_id ~ ')'
                  if (_vast_teardown_lp_result is defined and _vast_teardown_lp_result is not failed)
-                 else ('not found — skipping' if (_vast_teardown_local_provider_id | default('') | length == 0) else 'failed (ignored)') }}
+                 else ('not found — skipping' if (_vast_teardown_local_provider_id | default('') | string | length == 0) else 'failed (ignored)') }}
 
     - name: Set VAST cleanup success flag
       ansible.builtin.set_fact:
@@ -326,7 +343,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+        name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
         namespace: "{{ vast_storage_config_namespace }}"
       no_log: true
 
@@ -383,6 +400,7 @@
         _vast_teardown_alias_survivor_id: ""
         _vast_teardown_alias_survivor_raw: {}
         _vast_teardown_alias_survivor_data: {}
+        _vast_teardown_pool_result: {}
       no_log: true
 
 - name: Report backend teardown summary

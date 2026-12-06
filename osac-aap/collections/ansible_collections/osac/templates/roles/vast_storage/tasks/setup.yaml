@@ -327,6 +327,10 @@
               vast_tenant_id: "{{ _vast_tenant_result.tenants.id | string }}"
               vast_local_provider_id: "{{ _vast_local_provider_id | string }}"
               vip_pool_name: "{{ vast_storage_vip_pool_name }}"
+              # True only when this role created the pool (no pre-existing pool was
+              # found). Teardown reclaims the pool and its addresses on that flag and
+              # never touches an operator-provided one.
+              vip_pool_owned: "{{ 'false' if (_vast_vip_pool_present | bool) else 'true' }}"
               vip_pool_fqdn: "{{ vast_storage_vip_pool_fqdn | default('') }}"
               vast_endpoint: "{{ vast_endpoint }}"
               storage_provider_type: "vast"
@@ -336,24 +340,6 @@
               tenant_manager_id: "{{ _vast_tenant_manager_id | default('') | string }}"
               tenant_role_id: "{{ _vast_tenant_role_id | default('') | string }}"
               block_encryption_passphrase: "{{ storage_provider_block_encryption_passphrase | default('') }}"
-          no_log: true
-
-        - name: Persist tenant config to K8s Secret on hub cluster
-          kubernetes.core.k8s:
-            state: present
-            definition:
-              apiVersion: v1
-              kind: Secret
-              metadata:
-                name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
-                namespace: "{{ vast_storage_config_namespace }}"
-                labels:
-                  app.kubernetes.io/managed-by: osac-aap
-                  osac.openshift.io/storage-provider: vast
-                  osac.openshift.io/storage-backend-id: "{{ _vast_backend_id }}"
-                  osac.openshift.io/tenant: "{{ tenant_name }}"
-              type: Opaque
-              stringData: "{{ _vast_tenant_config_data }}"
           no_log: true
 
         # The vendor Volume provisioner in osac-operator reads the hub Secret by
@@ -368,6 +354,11 @@
         # operator's storage readiness and the shared-tenant check list hub
         # Secrets by those labels and expect one Secret per backend. The
         # backend-id label records which backend owns it for teardown.
+        #
+        # Written before the labelled per-backend Secret on purpose: readiness is
+        # keyed on that labelled Secret, so a run that dies between the two writes
+        # must not leave the tenant looking ready with no alias for the
+        # provisioner to read.
         - name: Alias the tenant config Secret to the operator's lookup name
           kubernetes.core.k8s:
             state: present
@@ -388,13 +379,41 @@
               stringData: "{{ _vast_tenant_config_data }}"
           no_log: true
 
+        - name: Persist tenant config to K8s Secret on hub cluster
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+                namespace: "{{ vast_storage_config_namespace }}"
+                labels:
+                  app.kubernetes.io/managed-by: osac-aap
+                  osac.openshift.io/storage-provider: vast
+                  osac.openshift.io/storage-backend-id: "{{ _vast_backend_id }}"
+                  osac.openshift.io/tenant: "{{ tenant_name }}"
+              type: Opaque
+              stringData: "{{ _vast_tenant_config_data }}"
+          no_log: true
+
+
       rescue:
         # Rollback uses live VMS queries to find and delete all tenant resources.
+        - name: Rollback - reclaim the VIP pool this run created
+          when: not (_vast_vip_pool_present | bool)
+          vastdata.vms.vippools:
+            vms: "{{ _vast_vms_conn }}"
+            name: "{{ vast_storage_vip_pool_name }}"
+            state: absent
+          ignore_errors: true  # noqa: ignore-errors
+          no_log: true
+
         - name: Log rollback context
           ansible.builtin.debug:
             msg: >-
               ROLLBACK: tenant={{ tenant_name }}, backend_id={{ _vast_backend_id | default('UNDEFINED') }},
-              Secret name will be: {{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id | default('UNDEFINED') }}
+              Secret name will be: {{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id | default('UNDEFINED') }}
 
         - name: Rollback - delete per-tenant VMS manager
           ansible.builtin.include_tasks: delete_tenant_manager.yaml
@@ -405,7 +424,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+            name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
             namespace: "{{ vast_storage_config_namespace }}"
           register: _vast_rollback_secret_check
           ignore_errors: true
@@ -414,7 +433,7 @@
         - name: Log Secret existence before rollback deletion
           ansible.builtin.debug:
             msg: >-
-              Rollback: Checking for Secret {{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}:
+              Rollback: Checking for Secret {{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}:
               {{ 'EXISTS (' ~ _vast_rollback_secret_check.resources | length ~ ' found)' if (_vast_rollback_secret_check.resources | default([]) | length > 0) else 'NOT FOUND' }}
 
         - name: Rollback - delete hub Secret
@@ -422,7 +441,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+            name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
             namespace: "{{ vast_storage_config_namespace }}"
           register: _vast_rollback_secret_delete
           ignore_errors: true  # noqa: ignore-errors
@@ -458,7 +477,7 @@
         - name: Log Secret deletion result
           ansible.builtin.debug:
             msg: >-
-              Rollback Secret deletion for {{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}:
+              Rollback Secret deletion for {{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}:
               {{ 'deleted' if (_vast_rollback_secret_delete is defined and not _vast_rollback_secret_delete.failed) else 'failed or skipped' }}
 
         - name: Rollback - check if tenant is shared before cleanup

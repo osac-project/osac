@@ -67,6 +67,15 @@
           namespace: "{{ storage_provider_csi_backends_namespace }}"
           vast:
             enabled: "{{ 'vast' in _csi_backends_enabled_vendors }}"
+            # The chart defaults verifySsl to true. Without this the block
+            # controller keeps verifying TLS while the rest of the role honours
+            # vast_storage_validate_certs, so a self-signed VMS works for
+            # provisioning and fails at attach time.
+            config:
+              # vast_storage_validate_certs belongs to the vast_storage role, which is
+              # only included later in the dispatch, so read the same env var the
+              # default reads rather than the role variable.
+              verifySsl: "{{ (lookup('env', 'VAST_VALIDATE_CERTS') | default('true', true) | bool) | ternary('true', 'false') }}"
           trident:
             enabled: "{{ 'trident' in _csi_backends_enabled_vendors }}"
           pure:

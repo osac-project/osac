@@ -79,7 +79,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-teardown-be-test"
+            name: "vast-tenant-backend-config-test-teardown-be-test"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -209,7 +209,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-teardown-be-test"
+            name: "vast-tenant-backend-config-test-teardown-be-test"
             namespace: "osac-system"
           register: _verify_hub
 
@@ -309,7 +309,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-teardown-be-test"
+        name: "vast-tenant-backend-config-test-teardown-be-test"
         namespace: "osac-system"
       register: _td_hub
 
@@ -317,7 +317,7 @@
       ansible.builtin.assert:
         that:
           - _td_hub.resources | length == 0
-        fail_msg: "Hub Secret 'vast-tenant-config-test-teardown-be-test' was not deleted (cleanup may have failed)"
+        fail_msg: "Hub Secret 'vast-tenant-backend-config-test-teardown-be-test' was not deleted (cleanup may have failed)"
         success_msg: "Hub Secret deleted"
 
     - name: Check the operator alias Secret deleted
@@ -521,7 +521,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-td-2be-be-a"
+            name: "vast-tenant-backend-config-test-td-2be-be-a"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -549,7 +549,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-td-2be-be-b"
+            name: "vast-tenant-backend-config-test-td-2be-be-b"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -616,7 +616,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-different-tenant-be-x"
+            name: "vast-tenant-backend-config-different-tenant-be-x"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -636,14 +636,14 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-2be-be-a"
+        name: "vast-tenant-backend-config-test-td-2be-be-a"
         namespace: "osac-system"
 
     - name: Verify backend A's hub Secret is gone
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-2be-be-a"
+        name: "vast-tenant-backend-config-test-td-2be-be-a"
         namespace: "osac-system"
       register: _verify_a_gone
 
@@ -657,7 +657,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-2be-be-b"
+        name: "vast-tenant-backend-config-test-td-2be-be-b"
         namespace: "osac-system"
       register: _verify_b_present
 
@@ -736,7 +736,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-2be-be-b"
+        name: "vast-tenant-backend-config-test-td-2be-be-b"
         namespace: "osac-system"
       register: _td_2be_hub_b
 
@@ -766,7 +766,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-different-tenant-be-x"
+        name: "vast-tenant-backend-config-different-tenant-be-x"
         namespace: "osac-system"
       register: _td_2be_other_tenant
 
@@ -788,7 +788,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-teardown-be-test"
+        name: "vast-tenant-backend-config-test-teardown-be-test"
         namespace: "osac-system"
       failed_when: false
 
@@ -837,11 +837,11 @@
         name: "{{ item }}"
         namespace: "osac-system"
       loop:
-        - "vast-tenant-config-test-td-2be-be-a"
-        - "vast-tenant-config-test-td-2be-be-b"
+        - "vast-tenant-backend-config-test-td-2be-be-a"
+        - "vast-tenant-backend-config-test-td-2be-be-b"
         - "vast-csi-test-td-2be-be-a"
         - "vast-csi-test-td-2be-be-b"
-        - "vast-tenant-config-different-tenant-be-x"
+        - "vast-tenant-backend-config-different-tenant-be-x"
       failed_when: false
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1017,7 +1017,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-diffep-be-a"
+        name: "vast-tenant-backend-config-test-td-diffep-be-a"
         namespace: "osac-system"
       register: _diffep_hub_a
 
@@ -1032,7 +1032,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-td-diffep-be-b"
+        name: "vast-tenant-backend-config-test-td-diffep-be-b"
         namespace: "osac-system"
       register: _diffep_hub_b
 
@@ -1086,6 +1086,6 @@
         name: "{{ item }}"
         namespace: "osac-system"
       loop:
-        - "vast-tenant-config-test-td-diffep-be-a"
-        - "vast-tenant-config-test-td-diffep-be-b"
+        - "vast-tenant-backend-config-test-td-diffep-be-a"
+        - "vast-tenant-backend-config-test-td-diffep-be-b"
       failed_when: false

@@ -48,7 +48,7 @@
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Secret
-    name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+    name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
     namespace: "{{ vast_storage_config_namespace }}"
   register: _vast_tenant_secret_check
   no_log: true

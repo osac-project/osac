@@ -45,6 +45,40 @@ spec:
             AAP_URL="{{ if .Values.aap.aap.instance.enabled }}http://{{ .Values.aap.aap.instance.name }}{{ else }}{{ coalesce .Values.aap.gatewayUrl .Values.aap.controllerUrl }}{{ end }}"
 
             TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default .Values.global.instanceId | default "osac" }}-publish-templates"
+            {{- /* The container groups' job credential. The explicit value
+                 wins; otherwise a run sharing one AAP derives
+                 <instanceId>-vcluster (config-as-code creates it from
+                 aap.configAsCode.vclusterCredential). */}}
+            {{- $jobCredential := .Values.aap.configAsCode.jobCredential }}
+            {{- if not $jobCredential }}
+              {{- with (.Values.global | default dict).instanceId }}
+              {{- $jobCredential = printf "%s-vcluster" . }}
+            JOB_CREDENTIAL="{{ $jobCredential }}"
+              {{- end }}
+            {{- else }}
+            JOB_CREDENTIAL="{{ $jobCredential }}"
+            {{- end }}
+            {{- if $jobCredential }}
+            # Verify the job credential exists before launching: container
+            # groups reference it, and a missing one means every AAP job pod
+            # lands credential-less on the AAP's own cluster and hangs
+            # pending (the live-verified stale-bootstrap-image failure:
+            # the image silently ignores the env vars that make config-as-
+            # code create the credential). Fail here, loudly and early,
+            # instead of timing out an hour later on pending jobs.
+            echo "Verifying AAP job credential ${JOB_CREDENTIAL}..."
+            CRED_RESPONSE=$(curl -sf -H "Authorization: Bearer ${AAP_TOKEN}" \
+              "${AAP_URL}/api/controller/v2/credentials/?name=${JOB_CREDENTIAL}")
+            CRED_COUNT=$(echo "${CRED_RESPONSE}" | python3 -c "
+            import sys, json
+            data = json.load(sys.stdin)
+            if data['count'] == 0:
+                print('ERROR: job credential ${JOB_CREDENTIAL} not found in AAP: config-as-code did not create it (the bootstrap image may predate the vcluster credential mechanism, or the bootstrap job failed)', file=sys.stderr)
+                sys.exit(1)
+            print(data['count'])
+            ")
+            echo "Job credential ${JOB_CREDENTIAL} present (${CRED_COUNT})."
+            {{- end }}
             echo "Looking up ${TEMPLATE_NAME} job template..."
             JT_RESPONSE=$(curl -sf -H "Authorization: Bearer ${AAP_TOKEN}" \
               "${AAP_URL}/api/controller/v2/job_templates/?name=${TEMPLATE_NAME}")

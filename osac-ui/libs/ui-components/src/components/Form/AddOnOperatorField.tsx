@@ -47,9 +47,12 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);
   const operators = data?.items ?? [];
-  const matches = search
+  const searchTerm = search.toLowerCase();
+  const matches = searchTerm
     ? operators.filter(
-        (operator) => operator.title.includes(search) || operator.metadata?.name.includes(search),
+        (operator) =>
+          operator.title.toLowerCase().includes(searchTerm) ||
+          operator.metadata?.name.toLowerCase().includes(searchTerm),
       )
     : operators;
   const pageItems = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);

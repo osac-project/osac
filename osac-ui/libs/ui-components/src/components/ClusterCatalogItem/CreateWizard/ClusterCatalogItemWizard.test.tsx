@@ -433,7 +433,7 @@ describe('ClusterCatalogItemWizard', () => {
     await user.keyboard('[Space]');
     expect(last).toBeChecked();
 
-    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'Operator 5');
+    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'oPeRaToR 5');
     expect(await screen.findByRole('checkbox', { name: 'Operator 5' })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
   });

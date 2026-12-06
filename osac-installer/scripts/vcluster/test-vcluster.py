@@ -154,7 +154,7 @@ case "$cmd" in
         fi
         exit 0 ;;
       route|routes)
-        if [[ "$name" == osac-aap ]]; then
+        if [[ "$name" == osac-aap-controller ]]; then
           printf '%s\n' "${MOCK_AAP_ROUTE_HOST:?MOCK_AAP_ROUTE_HOST}"
           exit 0
         fi
@@ -1972,7 +1972,7 @@ class OverlayTests(VclusterScriptsTest):
         result = self.run_script(OVERLAY, "render", self.run)
         self.assert_success(result)
         self.assertIn(
-            f"kubectl --kubeconfig {self.remote} -n osac get route osac-aap"
+            f"kubectl --kubeconfig {self.remote} -n osac get route osac-aap-controller"
             " -o jsonpath={.spec.host}", self.commands())
         values = self.read_overlay()
         self.assertEqual(values["aap"]["controllerUrl"], AAP_URL)

@@ -116,17 +116,21 @@ copy_secret_verbatim() {
 }
 
 # Resolve the shared AAP's controller URL from its OpenShift route unless
-# the caller passed one. Idempotent.
+# the caller passed one. The AAP operator exposes the controller API on the
+# <instance>-controller route; the <instance> route is the platform gateway
+# (the chart's own controllerUrl contract appends /api/controller/v2 to
+# this base). Idempotent.
 resolve_aap_controller_url() {
     if [[ -n "${AAP_CONTROLLER_URL:-}" ]]; then
         return 0
     fi
+    local aap_instance="${AAP_INSTANCE:-osac-aap}"
     local route_host
     route_host="$(outer_kubectl -n "${AAP_NAMESPACE:-osac}" \
-        get route "${AAP_INSTANCE:-osac-aap}" -o jsonpath='{.spec.host}')" \
-        || die "Cannot read route ${AAP_INSTANCE:-osac-aap} in namespace ${AAP_NAMESPACE:-osac} of the outer cluster. Set AAP_CONTROLLER_URL."
+        get route "${aap_instance}-controller" -o jsonpath='{.spec.host}')" \
+        || die "Cannot read route ${aap_instance}-controller in namespace ${AAP_NAMESPACE:-osac} of the outer cluster. Set AAP_CONTROLLER_URL."
     [[ -n "${route_host}" ]] \
-        || die "Route ${AAP_INSTANCE:-osac-aap} in namespace ${AAP_NAMESPACE:-osac} has no host. Set AAP_CONTROLLER_URL."
+        || die "Route ${aap_instance}-controller in namespace ${AAP_NAMESPACE:-osac} has no host. Set AAP_CONTROLLER_URL."
     AAP_CONTROLLER_URL="https://${route_host}"
 }
 

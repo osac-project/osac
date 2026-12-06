@@ -27,6 +27,7 @@ spec:
       labels:
         app: fulfillment-audit-consumer
     spec:
+      automountServiceAccountToken: false
       volumes:
       - name: ca-bundle
         configMap:
@@ -44,15 +45,6 @@ spec:
                 path: {{ .param }}
               {{- end }}
           {{- end }}
-          - secret:
-              name: {{ $.Values.audit.consumer.database.clientCertSecret }}
-              items:
-              - key: tls.crt
-                path: sslcert
-              - key: tls.key
-                path: sslkey
-              - key: ca.crt
-                path: sslrootcert
           {{- if .configMap }}
           - configMap:
               name: {{ .configMap.name }}
@@ -63,6 +55,15 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
+          - secret:
+              name: {{ .Values.audit.consumer.database.clientCertSecret }}
+              items:
+              - key: tls.crt
+                path: sslcert
+              - key: tls.key
+                path: sslkey
+              - key: ca.crt
+                path: sslrootcert
       - name: kafka
         projected:
           sources:

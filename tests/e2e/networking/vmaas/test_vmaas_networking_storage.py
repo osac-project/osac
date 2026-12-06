@@ -354,3 +354,76 @@ def test_provisioned_size_matches_the_disk_request(storage_vm: dict[str, str], k
     assert capacity == f"{BOOT_DISK_GIB}Gi", (
         f"root disk capacity is {capacity!r}, expected the {BOOT_DISK_GIB}Gi request"
     )
+
+
+@pytest.mark.requires_vmaas
+def test_block_tier_boot_disk_attaches(
+    storage_nat: dict[str, str],
+    cli: OsacCLI,
+    k8s_hub_client: K8sClient,
+    default_instance_type: str,
+    default_disk_image: str,
+    default_storage_block_tier: str,
+    vm_template: str,
+    net_ssh_public_key: str,
+    net_test_run_id: str,
+) -> None:
+    """A boot disk on the block tier binds as Block and attaches to a running VM.
+
+    The NFS tier proves provisioning and the data path; this covers what it does not: a
+    ``volumeMode: Block`` volume on the other StorageClass, which is what makes KubeVirt
+    call ControllerPublishVolume and resolve the tenant's VIP pool on the block driver.
+    """
+    if not default_storage_block_tier:
+        pytest.skip("no block storage tier configured (OSAC_STORAGE_BLOCK_TIER)")
+    tier = default_storage_block_tier
+    secret_name = f"e2e-block-key-{net_test_run_id}"
+    with registered_ssh_key_secret(cli, net_ssh_public_key, secret_name):
+        ci_id = cli.create_compute_instance(
+            template=vm_template,
+            name=f"block-vm-{net_test_run_id}",
+            network_attachments=[
+                {"subnet": storage_nat["subnet_id"], "security_groups": [storage_nat["security_group_id"]]}
+            ],
+            ssh_key=secret_name,
+            instance_type=default_instance_type,
+            disk_image=default_disk_image,
+            boot_disk_storage_tier=tier,
+        )
+        cr_name = ""
+        namespace = ""
+        try:
+            cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_id)
+            wait_for_provision(k8s=k8s_hub_client, name=cr_name)
+            wait_for_running(k8s=k8s_hub_client, name=cr_name)
+            namespace = poll_until(
+                fn=lambda: k8s_hub_client.get_compute_instance_vm_namespace(name=cr_name),
+                until=bool,
+                retries=60,
+                delay=5,
+                description=f"VMI namespace for {cr_name}",
+                resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+                resource_id=cr_name,
+            )
+            pvc = k8s_hub_client.get_json(resource="pvc", name=f"{cr_name}-root-disk", namespace=namespace)
+            ci = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
+            tenant = ci.get("status", {}).get("tenantReference", {}).get("name", "") or ci.get("metadata", {}).get(
+                "annotations", {}
+            ).get("osac.openshift.io/tenant", "")
+            assert tenant, f"ComputeInstance {cr_name} has no tenant reference"
+            expected_class = k8s_hub_client.get_storage_class_for_tier(tier_name=tier, tenant_name=tenant)
+            phase = pvc.get("status", {}).get("phase")
+            storage_class = pvc.get("spec", {}).get("storageClassName", "")
+            volume_mode = pvc.get("spec", {}).get("volumeMode", "Filesystem")
+            assert storage_class == expected_class, (
+                f"boot disk is on StorageClass {storage_class!r}, expected {expected_class!r} for tier {tier!r}"
+            )
+            assert volume_mode == "Block", f"block tier boot disk is {volume_mode!r}, expected 'Block'"
+            assert phase == "Bound", f"boot disk {cr_name}-root-disk is {phase!r}"
+        finally:
+            cli.delete_compute_instance(uuid=ci_id)
+            if cr_name:
+                wait_for_deletion(k8s=k8s_hub_client, name=cr_name)
+            if namespace:
+                with contextlib.suppress(Exception):
+                    guest_ssh.remove_helper(namespace)

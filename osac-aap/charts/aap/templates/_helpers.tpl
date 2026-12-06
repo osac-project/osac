@@ -212,8 +212,12 @@ the ca-bundle ConfigMap.
 - name: AAP_CONTROLLER_PING_URL
   value: "http://{{ include "osac-aap.controllerHostname" . }}/api/v2/ping/"
 {{- else -}}
+{{- /* AAP 2.6 splits the platform gateway from the controller API: the
+gateway serves /api/gateway/v1 and the controller /api/controller/v2, on
+separate routes. An external-AAP install needs both URLs; gatewayUrl
+defaults to controllerUrl for deployments that serve both on one host. */}}
 - name: AAP_GATEWAY_URL
-  value: {{ required "controllerUrl is required when aap.instance.enabled is false" .Values.controllerUrl | quote }}
+  value: {{ required "controllerUrl is required when aap.instance.enabled is false" (coalesce .Values.gatewayUrl .Values.controllerUrl) | quote }}
 - name: AAP_CONTROLLER_PING_URL
   value: "{{ .Values.controllerUrl }}/api/controller/v2/ping/"
 - name: CURL_CA_BUNDLE

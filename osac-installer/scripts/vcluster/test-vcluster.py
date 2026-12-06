@@ -54,6 +54,9 @@ RUN = "run1"
 DOMAIN = "apps.ci.example.com"
 AAP_HOST = f"osac-aap.{DOMAIN}"
 AAP_URL = f"https://{AAP_HOST}"
+# The gateway route shares the instance name; the stub serves both routes.
+GATEWAY_HOST = f"gateway-{AAP_HOST}"
+GATEWAY_URL = f"https://{GATEWAY_HOST}"
 KEYCLOAK_BASE = f"https://keycloak-keycloak.{DOMAIN}"
 ORDERS_NAMESPACE = "osac"
 INSTANCE_LABEL_KEY = "osac.openshift.io/instance"
@@ -172,6 +175,10 @@ case "$cmd" in
       route|routes)
         if [[ "$name" == osac-aap-controller ]]; then
           printf '%s\n' "${MOCK_AAP_ROUTE_HOST:?MOCK_AAP_ROUTE_HOST}"
+          exit 0
+        fi
+        if [[ "$name" == osac-aap ]]; then
+          printf '%s\n' "${MOCK_AAP_GATEWAY_HOST:?MOCK_AAP_GATEWAY_HOST}"
           exit 0
         fi
         if [[ -z "$name" ]]; then exit 0; fi
@@ -830,6 +837,7 @@ class VclusterScriptsTest(unittest.TestCase):
             "MOCK_STRIMZI_PASSWORD_B64": b64(self.STRIMZI_PASSWORD),
             "MOCK_AAP_ADMIN_PASSWORD_B64": b64(self.AAP_ADMIN_PASSWORD),
             "MOCK_AAP_ROUTE_HOST": AAP_HOST,
+            "MOCK_AAP_GATEWAY_HOST": GATEWAY_HOST,
             "MOCK_OPENBAO_POD": "openbao-0",
             "MOCK_KAFKAUSER_LIST": str(self.kafkauser_list),
             "MOCK_KAFKA_SECRET_LIST": str(self.secret_list),
@@ -1923,6 +1931,7 @@ class OverlayTests(VclusterScriptsTest):
             "operator": {"aap": {"url": f"{AAP_URL}/api/controller"}},
             "aap": {
                 "controllerUrl": AAP_URL,
+                "gatewayUrl": GATEWAY_URL,
                 "configAsCode": {
                     "vclusterCredential": {"secretName": "aap-vcluster-token"}},
             },

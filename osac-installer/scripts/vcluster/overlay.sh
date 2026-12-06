@@ -47,6 +47,7 @@ overlay_validate() {
             || die "VCLUSTER_EXTRA_VALUES (${VCLUSTER_EXTRA_VALUES}) is not a file; unset it or point it at an existing values file."
     fi
     resolve_aap_controller_url
+    resolve_aap_gateway_url
 }
 
 overlay_render() {
@@ -68,6 +69,9 @@ operator:
     url: ${AAP_CONTROLLER_URL}/api/controller
 aap:
   controllerUrl: ${AAP_CONTROLLER_URL}
+  # AAP 2.6 splits the platform gateway from the controller API onto
+  # separate routes; the bootstrap job pings both.
+  gatewayUrl: ${AAP_GATEWAY_URL}
   configAsCode:
     # The Secret (key: token) bootstrap-vcluster.sh stages in the release
     # namespace; config-as-code registers it as the ${RUN}-vcluster job

@@ -545,6 +545,30 @@ def check_derived_names() -> None:
     )
 
 
+def check_hook_scc_shapes() -> None:
+    """(d) Hook pods never carry the required-scc annotation in a vcluster render.
+
+    helm renders a vcluster install against plain Kubernetes, so the
+    UID-pinning security context renders too; if the openshift.io/required-scc
+    annotation rides along, the host cluster's SCC admission rejects the
+    pinned 1000/1000 and the synced hook pod stays Pending forever
+    (live-verified: create-network-class SyncError). Without the annotation
+    the host admits the pod through nonroot-v2.
+    """
+    with_id = render("vmaas")
+    for name in ("create-network-class", "register-local-storage"):
+        job = resource(with_id, "Job", name)
+        annotations = job["spec"]["template"]["metadata"].get("annotations", {})
+        assert "openshift.io/required-scc" not in annotations, (
+            f"the {name} hook must not pin an SCC in a vcluster render: the host "
+            "would reject the pinned UIDs the annotation's UID-range enforcement forbids"
+        )
+        context = job["spec"]["template"]["spec"]["securityContext"]
+        assert context.get("runAsUser") == 1000 and context.get("fsGroup") == 1000, (
+            f"the {name} hook must pin non-root UIDs when rendering for non-OpenShift"
+        )
+
+
 def check_suite_layers() -> None:
     """(e) The bmaas and caas layers select their suite's toggles."""
 
@@ -592,6 +616,7 @@ def main() -> None:
     check_aap_identity()
     check_publish_hook_credential_guard()
     check_floating_image_guard()
+    check_hook_scc_shapes()
     check_derived_names()
     check_suite_layers()
     print("vcluster render checks passed.")

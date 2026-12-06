@@ -42,10 +42,10 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/*
 PostgreSQL identifier prefix. All database identifiers derive from this
-single template.
+single template; global.instanceId gives runs sharing one server their own.
 */}}
 {{- define "osac.pgPrefix" -}}
-osac
+{{- .Values.global.instanceId | default "osac" -}}
 {{- end }}
 
 {{- define "osac.dbNameService" -}}
@@ -81,11 +81,25 @@ identity changes across upgrades and reinstall attempts.
 
 {{/*
 True when this release should create a Strimzi KafkaUser for the fulfillment
-service. That is only when the in-cluster Kafka named by kafka.clusterName is
-enabled. An external cluster requires kafka.enabled=false and is configured
-through service.kafka.connection.
+service. That is when the in-cluster Kafka named by kafka.clusterName is
+enabled, or when kafka.remoteUsers.enabled renders the users for a Kafka
+outside the cluster OSAC runs in (a vcluster run on a shared outer cluster).
+An external cluster without remoteUsers requires kafka.enabled=false and is
+configured through service.kafka.connection.
 */}}
 {{- define "osac.provisionFulfillmentKafkaUser" -}}
+{{- if and (or .Values.kafka.enabled .Values.kafka.remoteUsers.enabled) .Values.service.enabled }}
+true
+{{- end }}
+{{- end }}
+
+{{/*
+True when this release should copy the fulfillment KafkaUser's Strimzi secret
+into the release namespace. In-cluster only: a remoteUsers render targets the
+outer cluster, whose secrets the run setup copies instead (the extraction
+render must produce no Job).
+*/}}
+{{- define "osac.copyFulfillmentKafkaSecret" -}}
 {{- if and .Values.kafka.enabled .Values.service.enabled }}
 true
 {{- end }}
@@ -93,18 +107,46 @@ true
 
 {{/*
 Name of the Strimzi KafkaUser (and of the Secret it creates in the Kafka
-namespace) used by the fulfillment service.
+namespace) used by the fulfillment service. global.instanceId prefixes it so
+runs sharing one Kafka keep their users and ACL secrets apart; without one
+the name stays fulfillment-service (existing clusters unchanged).
 */}}
 {{- define "osac.fulfillmentKafkaUserName" -}}
-fulfillment-service
+{{- with .Values.global.instanceId }}{{ . }}-{{ end }}fulfillment-service
 {{- end }}
 
 {{/*
 Name of the Secret in the release namespace that holds the fulfillment Kafka
-connection properties (brokers, user, and password).
+connection properties (brokers, user, and password). global.instanceId
+prefixes it so runs sharing one cluster keep their copied Kafka secrets
+apart; without one the name stays fulfillment-service-kafka (existing
+installs unchanged).
 */}}
 {{- define "osac.fulfillmentKafkaSecretName" -}}
-fulfillment-service-kafka
+{{- with .Values.global.instanceId }}{{ . }}-{{ end }}fulfillment-service-kafka
+{{- end }}
+
+{{/*
+Name of the Secret in the release namespace that holds the controller's
+Keycloak client credentials (client-id and client-secret). global.instanceId
+prefixes it so runs sharing one cluster keep their credentials apart; without
+one the name stays fulfillment-controller-credentials (existing installs
+unchanged). The umbrella values and the vcluster-ci profile reference this
+helper through tpl-strings.
+*/}}
+{{- define "osac.controllerCredentialsSecretName" -}}
+{{- with .Values.global.instanceId }}{{ . }}-{{ end }}fulfillment-controller-credentials
+{{- end }}
+
+{{/*
+Effective tenant event-topic prefix: an explicit global.eventTopicPrefix
+wins; otherwise runs with a global.instanceId get <instanceId>.events. and
+installs without one keep osac.events. Deriving the default here closes the
+footgun of Helm's default treating an explicitly empty prefix as unset and
+silently sharing the shared install's osac.events. topics.
+*/}}
+{{- define "osac.eventTopicPrefix" -}}
+{{- .Values.global.eventTopicPrefix | default (printf "%s.events." (.Values.global.instanceId | default "osac")) -}}
 {{- end }}
 
 {{/*
@@ -140,7 +182,8 @@ Uses .Values.cliImage for the container image.
 {{- end -}}
 {{- $secretName := required (printf "service.auth.controllerCredentials must include a secret-backed %s parameter" $param) ($credential.name | default "") -}}
 {{- $secretKey := required (printf "service.auth.controllerCredentials must include a secret key for the %s parameter" $param) ($credential.key | default "") -}}
-{{- toJson (dict "name" $secretName "key" $secretKey) -}}
+{{- /* The name may be a tpl-string (the vcluster-ci profile derives it from global.instanceId). */ -}}
+{{- toJson (dict "name" (tpl $secretName $root) "key" $secretKey) -}}
 {{- end -}}
 
 {{- define "osac.fulfillmentAuthEnv" -}}

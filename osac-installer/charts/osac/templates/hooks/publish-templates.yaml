@@ -38,9 +38,10 @@ spec:
               -o jsonpath='{.data.token}' | base64 -d)
             [[ -n "${AAP_TOKEN}" ]] || { echo "ERROR: osac-aap-api-token secret is empty"; exit 1; }
 
-            AAP_URL="http://{{ .Values.aap.aap.instance.name }}"
+            # aap.aap.instance.enabled=false: an external AAP, reached at aap.controllerUrl.
+            AAP_URL="{{ if .Values.aap.aap.instance.enabled }}http://{{ .Values.aap.aap.instance.name }}{{ else }}{{ .Values.aap.controllerUrl }}{{ end }}"
 
-            TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default "osac" }}-publish-templates"
+            TEMPLATE_NAME="{{ .Values.operator.aap.templatePrefix | default .Values.global.instanceId | default "osac" }}-publish-templates"
             echo "Looking up ${TEMPLATE_NAME} job template..."
             JT_RESPONSE=$(curl -sf -H "Authorization: Bearer ${AAP_TOKEN}" \
               "${AAP_URL}/api/controller/v2/job_templates/?name=${TEMPLATE_NAME}")
@@ -98,10 +99,15 @@ spec:
         - name: HOME
           value: /tmp
         - name: OSAC_AAP_TEMPLATE_PREFIX
-          value: {{ .Values.operator.aap.templatePrefix | default "osac" | quote }}
+          value: {{ .Values.operator.aap.templatePrefix | default .Values.global.instanceId | default "osac" | quote }}
+        - name: CURL_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
         resources:
           requests:
             cpu: 50m
@@ -117,7 +123,7 @@ spec:
       volumes:
       - name: tmp
         emptyDir: {}
-      # The wait-for-fulfillment init container uses this bundle to verify the API.
+      # Verifies the fulfillment API (init container) and an external AAP.
       - name: ca-bundle
         configMap:
           name: {{ .Values.service.certs.caBundle.configMap | required "service.certs.caBundle.configMap is required" }}

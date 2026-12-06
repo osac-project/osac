@@ -47,7 +47,7 @@ spec:
           {{ range .Values.database.connection }}
           {{ if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{ range .configMap.items }}
               - key: {{ .key }}
@@ -56,7 +56,7 @@ spec:
           {{ end }}
           {{ if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{ range .secret.items }}
               - key: {{ .key }}
@@ -74,7 +74,7 @@ spec:
           {{ range .Values.kafka.connection }}
           {{ if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{ range .configMap.items }}
               - key: {{ .key }}
@@ -83,7 +83,7 @@ spec:
           {{ end }}
           {{ if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{ range .secret.items }}
               - key: {{ .key }}
@@ -142,7 +142,7 @@ spec:
         - --metrics-listener-address=0.0.0.0:8002
         - --kafka-properties-file=/etc/fulfillment-event-publisher/kafka
         - --kafka-topic-retention={{ .Values.eventPublisher.topicRetention | default "-1s" }}
-        - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
+        - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default (printf "%s.events." (.Values.global.instanceId | default "osac")) }}
         - --ca-file=/etc/ca-bundle/bundle.pem
         ports:
         - name: grpc

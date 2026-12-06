@@ -13,7 +13,7 @@ specific language governing permissions and limitations under the License.
 
 {{- $caBundleConfigMap := required "certs.caBundle.configMap is required" .Values.certs.caBundle.configMap }}
 {{- $vaultEndpoint := tpl (required "vault.endpoint is required" .Values.vault.endpoint) . }}
-{{- $vaultNamespace := required "vault.namespace is required" .Values.vault.namespace }}
+{{- $vaultNamespace := tpl (required "vault.namespace is required" .Values.vault.namespace) . }}
 {{- $vaultKVMountPath := required "vault.kvMountPath is required" .Values.vault.kvMountPath }}
 {{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
 {{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
@@ -72,7 +72,7 @@ spec:
           {{- range $vaultCredentials }}
           {{- if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{- range .configMap.items }}
               - key: {{ .key }}
@@ -81,7 +81,7 @@ spec:
           {{- end }}
           {{- if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{- range .secret.items }}
               - key: {{ .key }}
@@ -101,7 +101,7 @@ spec:
           {{ range .Values.database.connection }}
           {{ if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{ range .configMap.items }}
               - key: {{ .key }}
@@ -110,7 +110,7 @@ spec:
           {{ end }}
           {{ if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{ range .secret.items }}
               - key: {{ .key }}
@@ -128,7 +128,7 @@ spec:
           {{ range .Values.kafka.connection }}
           {{ if .configMap }}
           - configMap:
-              name: {{ .configMap.name }}
+              name: {{ tpl .configMap.name $ }}
               items:
               {{ range .configMap.items }}
               - key: {{ .key }}
@@ -137,7 +137,7 @@ spec:
           {{ end }}
           {{ if .secret }}
           - secret:
-              name: {{ .secret.name }}
+              name: {{ tpl .secret.name $ }}
               items:
               {{ range .secret.items }}
               - key: {{ .key }}
@@ -233,7 +233,10 @@ spec:
         - --ca-file=/etc/fulfillment-grpc-server/tls/cas
         - --db-url-file=/etc/fulfillment-grpc-server/db
         - --kafka-properties-file=/etc/fulfillment-grpc-server/kafka
-        - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
+        - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default (printf "%s.events." (.Values.global.instanceId | default "osac")) }}
+        {{- with .Values.global.instanceId }}
+        - --kafka-group-prefix={{ . }}.system.
+        {{- end }}
         - --grpc-listener-address=0.0.0.0:8000
         - --grpc-listener-tls-crt=/etc/fulfillment-grpc-server/tls/tls.crt
         - --grpc-listener-tls-key=/etc/fulfillment-grpc-server/tls/tls.key

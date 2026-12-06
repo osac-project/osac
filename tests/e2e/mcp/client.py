@@ -4,6 +4,7 @@ import base64
 import hashlib
 import html
 import json
+import os
 import re
 import secrets
 from collections.abc import Callable
@@ -14,6 +15,27 @@ import requests
 
 _LOGIN_FORM_ACTION = re.compile(r'<form[^>]+action="([^"]+)"', re.IGNORECASE)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _tls_verify() -> str | bool:
+    return os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE") or True
+
+
+def _same_keycloak_origin(destination: str, keycloak_url: str) -> bool:
+    if "\\" in destination:
+        return False
+    destination_url = urlparse(urljoin(keycloak_url, destination))
+    keycloak = urlparse(keycloak_url)
+    destination_port = destination_url.port or _DEFAULT_PORTS.get(destination_url.scheme)
+    keycloak_port = keycloak.port or _DEFAULT_PORTS.get(keycloak.scheme)
+    return (
+        destination_url.scheme != ""
+        and destination_url.hostname is not None
+        and destination_url.scheme == keycloak.scheme
+        and destination_url.hostname == keycloak.hostname
+        and destination_port == keycloak_port
+    )
 
 
 class MCPProtocolError(RuntimeError):
@@ -33,7 +55,7 @@ class MCPClient:
         self._token_factory = token_factory
         self._token: str | None = None
         self._session = requests.Session()
-        self._session.verify = False
+        self._session.verify = _tls_verify()
         self._request_id = 0
         self._session_id: str | None = None
         self._protocol_version = "2025-11-25"
@@ -157,7 +179,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
     session = requests.Session()
-    session.verify = False
+    session.verify = _tls_verify()
     authorization_url = f"{keycloak_url}/realms/{realm}/protocol/openid-connect/auth"
     response = session.get(
         authorization_url,
@@ -187,7 +209,10 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
                 if authorization_code is None:
                     raise RuntimeError("Keycloak callback returned no authorization code")
                 break
-            response = session.get(location, allow_redirects=False, timeout=30)
+            redirect_destination = urljoin(response.url, location)
+            if not _same_keycloak_origin(redirect_destination, keycloak_url):
+                raise RuntimeError("Keycloak MCP login redirected outside the configured origin")
+            response = session.get(redirect_destination, allow_redirects=False, timeout=30)
             continue
         if response.status_code == 200:
             if submitted_credentials:
@@ -196,6 +221,8 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
             if match is None:
                 raise RuntimeError("Keycloak did not present an MCP login form")
             action = urljoin(response.url, html.unescape(match.group(1)))
+            if not _same_keycloak_origin(action, keycloak_url):
+                raise RuntimeError("Keycloak MCP login form targets a different origin")
             response = session.post(
                 action, data={"username": username, "password": password}, allow_redirects=False, timeout=30
             )
@@ -217,6 +244,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
             "resource": resource_url,
         },
         timeout=30,
+        allow_redirects=False,
     )
     token_response.raise_for_status()
     token = token_response.json().get("access_token")

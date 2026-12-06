@@ -67,8 +67,8 @@ for i in $(seq 1 60); do
   sleep 5
 done
 
-CERT="$(oc get secret "${CERT_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data tls\.crt}' | base64 -d)"
-KEY="$(oc get secret "${CERT_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data tls\.key}' | base64 -d)"
+CERT="$(oc get secret "${CERT_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.tls\.crt}' | base64 -d)"
+KEY="$(oc get secret "${CERT_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.tls\.key}' | base64 -d)"
 [[ -n "${CERT}" && -n "${KEY}" ]] || { echo "ERROR: secret ${CERT_NAME} has no tls pair"; exit 1; }
 
 CERT_JSON="$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <<<"${CERT}")"

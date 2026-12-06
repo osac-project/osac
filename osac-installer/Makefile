@@ -298,6 +298,13 @@ endif
 ifndef CLUSTER_DOMAIN
 $(error CLUSTER_DOMAIN is required (the outer cluster's ingress domain; a vcluster cannot report it))
 endif
+ifneq ($(filter $(VCLUSTER_RUN_GOALS),vcluster-up vcluster-publish-routes),)
+ifneq ($(SUITE),)
+ifneq ($(shell printf '%s' "$$SUITE" | grep -Eq '^(vmaas|bmaas|caas)$$' && echo ok),ok)
+$(error SUITE=$(SUITE) is invalid: it must be vmaas, bmaas or caas)
+endif
+endif
+endif
 endif
 
 # install-outer prepares the long-lived outer cluster: the full-ci

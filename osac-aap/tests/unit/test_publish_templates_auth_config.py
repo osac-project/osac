@@ -20,7 +20,8 @@ def test_publish_templates_group_uses_keycloak_credentials_and_keeps_kubernetes_
     # Render like Ansible does before AAP sees the spec: the block carries
     # job-credential conditionals that raw YAML cannot parse.
     pod_spec_text = Environment().from_string(publish_group["pod_spec_override"]).render(
-        aap_job_credential=""
+        aap_job_credential="",
+        aap_controller_credentials_secret_name="fulfillment-controller-credentials",
     )
     pod_spec = yaml.safe_load(pod_spec_text)
     worker = pod_spec["spec"]["containers"][0]

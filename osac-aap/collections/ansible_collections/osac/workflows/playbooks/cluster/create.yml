@@ -59,6 +59,11 @@
         name: "{{ (hook_workflow_start | default(hook_workflow_start_default)).name }}"
         tasks_from: "{{ (hook_workflow_start | default(hook_workflow_start_default)).tasks_from }}"
 
+    - name: Include get remote cluster kubeconfig
+      ansible.builtin.include_role:
+        name: osac.service.common
+        tasks_from: get_remote_cluster_kubeconfig
+
     # CRITICAL: Extract cluster order name (NOT overrideable)
     - name: Set cluster order name
       ansible.builtin.set_fact:
@@ -112,6 +117,7 @@
           kind: "{{ item.kind }}"
           namespace: "{{ item.namespace | default(omit) }}"
           name: "{{ item.name }}"
+        finalizer_kubeconfig: "{{ item.kubeconfig | default(omit) }}"
       loop:
         - api_version: osac.openshift.io/v1alpha1
           kind: ClusterOrder
@@ -120,6 +126,8 @@
         - api_version: v1
           kind: Namespace
           name: "{{ cluster_working_namespace }}"
+          # The working namespace lives on the remote cluster.
+          kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
 
     - name: Display cluster order information
       ansible.builtin.debug:

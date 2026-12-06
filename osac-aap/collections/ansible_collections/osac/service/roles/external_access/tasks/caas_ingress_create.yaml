@@ -15,6 +15,7 @@
 - name: Publish the wildcard ingress DNS record
   ansible.builtin.include_tasks: caas_dns_publish.yaml
   vars:
+    external_access_dns_endpoint_kind: ingress
     external_access_dns_records:
       - name: "*.{{ external_access_ingress_domain }}"
         wait_name: "default-router.{{ external_access_ingress_domain }}"

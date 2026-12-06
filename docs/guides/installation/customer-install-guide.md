@@ -1836,7 +1836,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | Parameter | Description |
 |---|---|
 | `service.externalHostname`, `service.internalHostname` | Public and internal API route host names. Set at installation. |
-| `service.variant` | `openshift` or `kind`. Use `openshift`. |
+| `service.variant` | `openshift`, `kind` or `vcluster`. Use `openshift`; `vcluster` (CI virtual clusters) renders no Routes. |
 | `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. |
 | `service.certs.issuerRef.kind`, `service.certs.issuerRef.name` | cert-manager issuer for the service certificates. |
 | `service.certs.caBundle.configMap` | Name of the existing CA-bundle `ConfigMap` in the OSAC release namespace. OSAC components mount it, so it must contain the PEM bundle under the fixed `bundle.pem` key. This value does not create or rename the ConfigMap; the default name is `ca-bundle`. When using a custom name, set `operator.fulfillment.tls.caBundle.configMap`, `ui.api.fulfillment.certs.caBundle.configMap`, `ui.auth.certs.caBundle.configMap`, and `metering.certs.caBundle.configMap` to the same name. Include the Kafka broker CA and every other CA required by consumers of the bundle, including OSAC service connections and the OIDC/Keycloak endpoint. If BMaaS is enabled, also set `bmf.secretAPI.caBundle.configMap` to that name. Ask your platform administrators to make the bundle available under this name. See step 4 of [Section 7](#7-verifying-the-installation). |

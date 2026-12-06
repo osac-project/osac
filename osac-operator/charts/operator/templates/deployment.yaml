@@ -65,13 +65,28 @@ spec:
           - name: OSAC_AAP_STATUS_POLL_INTERVAL
             value: {{ .Values.aap.statusPollInterval | quote }}
           {{- end }}
-          {{- if .Values.aap.organization }}
+          {{- /* AAP organization and job-template prefix: an explicit value
+                 wins; an unset one falls back to global.instanceId (runs
+                 sharing one AAP keep their templates and organizations apart)
+                 and then to the manager binary's "osac" default. */}}
+          {{- $aapOrganization := .Values.aap.organization | default .Values.global.instanceId }}
+          {{- $aapTemplatePrefix := .Values.aap.templatePrefix | default .Values.global.instanceId | default "osac" }}
+          {{- if $aapOrganization }}
           - name: OSAC_AAP_ORGANIZATION
-            value: {{ .Values.aap.organization | quote }}
+            value: {{ $aapOrganization | quote }}
           {{- end }}
-          {{- if .Values.aap.templatePrefix }}
+          {{- if $aapTemplatePrefix }}
           - name: OSAC_AAP_TEMPLATE_PREFIX
-            value: {{ .Values.aap.templatePrefix | quote }}
+            value: {{ $aapTemplatePrefix | quote }}
+          # The storage job templates are looked up by full name; with "osac" these are the defaults.
+          - name: OSAC_STORAGE_BACKEND_AAP_PROVISION_TEMPLATE
+            value: {{ printf "%s-create-tenant-storage-backend" $aapTemplatePrefix | quote }}
+          - name: OSAC_STORAGE_BACKEND_AAP_DEPROVISION_TEMPLATE
+            value: {{ printf "%s-delete-tenant-storage-backend" $aapTemplatePrefix | quote }}
+          - name: OSAC_STORAGE_CLUSTER_AAP_PROVISION_TEMPLATE
+            value: {{ printf "%s-create-tenant-cluster-storage" $aapTemplatePrefix | quote }}
+          - name: OSAC_STORAGE_CLUSTER_AAP_DEPROVISION_TEMPLATE
+            value: {{ printf "%s-delete-tenant-cluster-storage" $aapTemplatePrefix | quote }}
           {{- end }}
           {{- if .Values.stall.preparingInfrastructureThreshold }}
           - name: OSAC_CLUSTER_PREPARING_INFRASTRUCTURE_STALL_THRESHOLD
@@ -101,12 +116,12 @@ spec:
           - name: OSAC_FULFILLMENT_CLIENT_ID
             valueFrom:
               secretKeyRef:
-                name: {{ .Values.fulfillment.credentials.secretName | required "fulfillment.credentials.secretName is required" }}
+                name: {{ tpl (.Values.fulfillment.credentials.secretName | required "fulfillment.credentials.secretName is required") $ }}
                 key: {{ .Values.fulfillment.credentials.clientIdKey | required "fulfillment.credentials.clientIdKey is required" }}
           - name: OSAC_FULFILLMENT_CLIENT_SECRET
             valueFrom:
               secretKeyRef:
-                name: {{ .Values.fulfillment.credentials.secretName | required "fulfillment.credentials.secretName is required" }}
+                name: {{ tpl (.Values.fulfillment.credentials.secretName | required "fulfillment.credentials.secretName is required") $ }}
                 key: {{ .Values.fulfillment.credentials.clientSecretKey | required "fulfillment.credentials.clientSecretKey is required" }}
           {{- end }}
           {{- with .Values.remoteClusterKubeconfig }}
@@ -159,6 +174,11 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- with .Values.global.instanceId }}
+          # Scopes tenant StorageClass resolution to this run's classes.
+          - name: OSAC_INSTANCE_ID
+            value: {{ . | quote }}
+          {{- end }}
           - name: OSAC_ENABLE_CLUSTER_CONTROLLER
             value: {{ include "osac-operator.controllerEnabled" (list . "clusterOrder" "caas") | quote }}
           - name: OSAC_ENABLE_FULFILLMENT_TRUST_RECONCILER

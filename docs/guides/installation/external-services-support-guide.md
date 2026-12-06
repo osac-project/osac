@@ -1768,6 +1768,11 @@ path "+/sys/policies/*" {
 path "+/sys/auth/*" {
   capabilities = ["create", "read", "update", "delete", "list", "sudo"]
 }
+# the auth table itself: enableJWTAuth lists it to reuse an existing
+# jwt/ mount on re-reconcile, like +/sys/mounts for mountEngine
+path "+/sys/auth" {
+  capabilities = ["read"]
+}
 path "+/auth/*" {
   capabilities = ["create", "read", "update", "delete", "list", "sudo"]
 }

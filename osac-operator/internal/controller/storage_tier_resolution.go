@@ -51,6 +51,18 @@ func (r *tierResolutionResult) conditionMessage() string {
 
 var tierLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
 
+// osacInstanceIDLabel marks the StorageClasses a run's storage jobs create on a
+// cluster shared with other runs (the AAP osac_instance_labels group var).
+const osacInstanceIDLabel = "osac.openshift.io/instance"
+
+// storageInstanceID is OSAC_INSTANCE_ID; empty, StorageClass resolution is unscoped.
+var storageInstanceID string
+
+// SetStorageInstanceID sets storageInstanceID once, before the controllers start.
+func SetStorageInstanceID(instanceID string) {
+	storageInstanceID = instanceID
+}
+
 // joinStorageClassNames renders the names of one tier's StorageClasses, sorted: the
 // client's List returns them in no defined order, and a condition or event message
 // that reorders its names between reconciles reads as a new problem.
@@ -84,11 +96,17 @@ func resolveLabeledStorageClasses(
 	targetClient client.Client,
 	tenantLabelValue, resolvedScope, duplicateScope string,
 	expectedTiers map[string]struct{},
+	scopeLabels map[string]string,
 ) (tierResolutionResult, error) {
 	log := ctrllog.FromContext(ctx)
 
+	matchingLabels := map[string]string{osacTenantKey: tenantLabelValue}
+	for key, value := range scopeLabels {
+		matchingLabels[key] = value
+	}
+
 	scList := &storagev1.StorageClassList{}
-	if err := targetClient.List(ctx, scList, client.MatchingLabels{osacTenantKey: tenantLabelValue}); err != nil {
+	if err := targetClient.List(ctx, scList, client.MatchingLabels(matchingLabels)); err != nil {
 		return tierResolutionResult{}, err
 	}
 
@@ -130,7 +148,12 @@ func resolveLabeledStorageClasses(
 }
 
 func getTenantStorageClasses(ctx context.Context, targetClient client.Client, tenantName string) (tierResolutionResult, error) {
-	result, err := resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", nil)
+	// Runs sharing a cluster have same-named tenants: resolve only this run's classes.
+	var scopeLabels map[string]string
+	if storageInstanceID != "" {
+		scopeLabels = map[string]string{osacInstanceIDLabel: storageInstanceID}
+	}
+	result, err := resolveLabeledStorageClasses(ctx, targetClient, tenantName, "tenant-specific", "tenant", nil, scopeLabels)
 	if err != nil {
 		return tierResolutionResult{}, err
 	}
@@ -158,5 +181,5 @@ func getCSPStorageClasses(
 	targetClient client.Client,
 	cspTiers []provisioning.TierDefinition,
 ) (tierResolutionResult, error) {
-	return resolveLabeledStorageClasses(ctx, targetClient, cspManagedTenantValue, cspManagedTenantValue, cspManagedTenantValue, tierNameSet(cspTiers))
+	return resolveLabeledStorageClasses(ctx, targetClient, cspManagedTenantValue, cspManagedTenantValue, cspManagedTenantValue, tierNameSet(cspTiers), nil)
 }

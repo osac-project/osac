@@ -40,7 +40,7 @@ aap_job_credential: "{{ lookup('env', 'AAP_JOB_CREDENTIAL', default='') }}"
 # Secret in the release namespace (key: token) holding the vcluster API bearer
 # token config-as-code registers as the <prefix>-vcluster job credential.
 # Empty: config-as-code does not manage that credential.
-aap_vcluster_credential_secret_name: "{{ lookup('ansible.builtin.env', 'AAP_VCLUSTER_CREDENTIAL_SECRET', default='') }}"
+aap_vcluster_credential_secret_name: "{{ lookup('env', 'AAP_VCLUSTER_CREDENTIAL_SECRET', default='') }}"
 # Secret holding the controller's Keycloak client credentials, in the
 # namespace the job pods launch in. A run names it after its run id; the
 # shared install keeps the unprefixed name.

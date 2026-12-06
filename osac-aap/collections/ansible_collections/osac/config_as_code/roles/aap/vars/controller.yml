@@ -91,7 +91,7 @@ aap_vcluster_credential:
   update_secrets: true
   inputs:
     host: "https://{{ osac_instance_id }}.vc-{{ osac_instance_id }}.svc.cluster.local"
-    bearer_token: "{{ lookup('ansible.builtin.env', 'AAP_VCLUSTER_BEARER_TOKEN') }}"
+    bearer_token: "{{ lookup('env', 'AAP_VCLUSTER_BEARER_TOKEN') }}"
     verify_ssl: false
 
 # Create cluster-fulfillment templates and a config-as-code template

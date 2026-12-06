@@ -28,18 +28,13 @@
           "description": "Optional billing provider connection shared with the fulfillment service and metering. Omit provider to run with billing disabled. The chart carries no service, dimension, unit, currency, or account-status mapping.",
           "properties": {
             "provider": {
-              "type": [
-                "object",
-                "null"
-              ],
+              "type": ["object", "null"],
               "description": "The single billing provider endpoint. Null disables billing and renders no provider Secret mount.",
               "properties": {
                 "key": {
                   "type": "string",
                   "description": "Provider adapter key",
-                  "enum": [
-                    "m360"
-                  ]
+                  "enum": ["m360"]
                 },
                 "baseUrl": {
                   "type": "string",
@@ -69,10 +64,7 @@
                       "minLength": 1
                     }
                   },
-                  "required": [
-                    "name",
-                    "key"
-                  ],
+                  "required": ["name", "key"],
                   "additionalProperties": false
                 },
                 "caSecret": {
@@ -88,18 +80,11 @@
                       "minLength": 1
                     }
                   },
-                  "required": [
-                    "name",
-                    "key"
-                  ],
+                  "required": ["name", "key"],
                   "additionalProperties": false
                 }
               },
-              "required": [
-                "key",
-                "baseUrl",
-                "credentialSecret"
-              ],
+              "required": ["key", "baseUrl", "credentialSecret"],
               "additionalProperties": false
             },
             "tuning": {
@@ -227,9 +212,7 @@
           "default": "",
           "anyOf": [
             {
-              "enum": [
-                ""
-              ]
+              "enum": [""]
             },
             {
               "allOf": [
@@ -241,9 +224,7 @@
                 },
                 {
                   "not": {
-                    "enum": [
-                      "osac."
-                    ]
+                    "enum": ["osac."]
                   }
                 },
                 {
@@ -332,7 +313,9 @@
             "tenants": {
               "type": "array",
               "description": "The tenants whose event topics are pre-created; tenants beyond this list fall back to the publisher's auto-creation",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "default": ["osac", "shared", "system", "tenant1", "tenant2"]
             }
           },
@@ -726,30 +709,27 @@
               "type": "string",
               "description": "Maximum duration allowed for the PreparingInfrastructure stage before the operator marks the cluster as stalled",
               "default": "15m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
             },
             "controlPlaneStartingThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the ControlPlaneStarting stage before the operator marks the cluster as stalled",
               "default": "30m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
             },
             "workersJoiningThreshold": {
               "type": "string",
               "description": "Maximum duration allowed for the WorkersJoining stage before the operator marks the cluster as stalled",
               "default": "20m",
-              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
             },
             "workersJoiningByInstanceType": {
               "type": "object",
               "description": "Per-BareMetalInstanceType overrides for the WorkersJoining stall threshold. Keys are exact instance type names, values are Go duration strings.",
-              "propertyNames": {
-                "minLength": 1,
-                "maxLength": 253
-              },
+              "propertyNames": {"minLength": 1, "maxLength": 253},
               "additionalProperties": {
                 "type": "string",
-                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h))+$"
+                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
               }
             }
           },
@@ -894,48 +874,23 @@
             "resources": {
               "type": "object",
               "description": "CPU and memory resources for the MCP server container",
-              "required": [
-                "requests",
-                "limits"
-              ],
+              "required": ["requests", "limits"],
               "properties": {
                 "requests": {
                   "type": "object",
-                  "required": [
-                    "cpu",
-                    "memory"
-                  ],
+                  "required": ["cpu", "memory"],
                   "properties": {
-                    "cpu": {
-                      "type": "string",
-                      "minLength": 1,
-                      "default": "50m"
-                    },
-                    "memory": {
-                      "type": "string",
-                      "minLength": 1,
-                      "default": "128Mi"
-                    }
+                    "cpu": {"type": "string", "minLength": 1, "default": "50m"},
+                    "memory": {"type": "string", "minLength": 1, "default": "128Mi"}
                   },
                   "additionalProperties": false
                 },
                 "limits": {
                   "type": "object",
-                  "required": [
-                    "cpu",
-                    "memory"
-                  ],
+                  "required": ["cpu", "memory"],
                   "properties": {
-                    "cpu": {
-                      "type": "string",
-                      "minLength": 1,
-                      "default": "500m"
-                    },
-                    "memory": {
-                      "type": "string",
-                      "minLength": 1,
-                      "default": "512Mi"
-                    }
+                    "cpu": {"type": "string", "minLength": 1, "default": "500m"},
+                    "memory": {"type": "string", "minLength": 1, "default": "512Mi"}
                   },
                   "additionalProperties": false
                 }
@@ -943,45 +898,23 @@
               "additionalProperties": false
             }
           },
-          "allOf": [
-            {
-              "if": {
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "externalHostname",
-                  "exchangeClientId",
-                  "exchangeCredentialsSecret"
-                ],
-                "properties": {
-                  "externalHostname": {
-                    "minLength": 1
-                  },
-                  "exchangeClientId": {
-                    "minLength": 1
-                  },
-                  "exchangeCredentialsSecret": {
-                    "minLength": 1
-                  }
-                }
+          "allOf": [{
+            "if": {"properties": {"enabled": {"const": true}}},
+            "then": {
+              "required": ["externalHostname", "exchangeClientId", "exchangeCredentialsSecret"],
+              "properties": {
+                "externalHostname": {"minLength": 1},
+                "exchangeClientId": {"minLength": 1},
+                "exchangeCredentialsSecret": {"minLength": 1}
               }
             }
-          ],
+          }],
           "additionalProperties": false
         },
         "variant": {
           "type": "string",
           "description": "Deployment variant: openshift renders Routes, kind TLSRoutes, vcluster neither in-cluster (remoteRoutes renders them for the outer cluster instead)",
-          "enum": [
-            "openshift",
-            "kind",
-            "vcluster"
-          ],
+          "enum": ["openshift", "kind", "vcluster"],
           "default": "openshift"
         },
         "remoteRoutes": {
@@ -1007,14 +940,10 @@
                     "const": true
                   }
                 },
-                "required": [
-                  "enabled"
-                ]
+                "required": ["enabled"]
               },
               "then": {
-                "required": [
-                  "namespace"
-                ],
+                "required": ["namespace"],
                 "properties": {
                   "namespace": {
                     "minLength": 1
@@ -1043,11 +972,7 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": [
-                    "Always",
-                    "IfNotPresent",
-                    "Never"
-                  ]
+                  "enum": ["Always", "IfNotPresent", "Never"]
                 }
               },
               "additionalProperties": false
@@ -1067,11 +992,7 @@
                 "pullPolicy": {
                   "type": "string",
                   "description": "Image pull policy",
-                  "enum": [
-                    "Always",
-                    "IfNotPresent",
-                    "Never"
-                  ]
+                  "enum": ["Always", "IfNotPresent", "Never"]
                 }
               },
               "additionalProperties": false
@@ -1091,7 +1012,7 @@
             "topicRetention": {
               "type": "string",
               "description": "How long a tenant's event topic keeps records: a negative duration like '-1s' keeps them indefinitely, or a positive one like '168h'. Only applies to topics the publisher creates",
-              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|\u00b5s|ms|s|m|h)))+$",
+              "pattern": "^-?(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)))+$",
               "default": "-1s"
             }
           }
@@ -1327,33 +1248,18 @@
         {
           "if": {
             "properties": {
-              "variant": {
-                "const": "openshift"
-              },
+              "variant": {"const": "openshift"},
               "mcp": {
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ]
+                "properties": {"enabled": {"const": true}},
+                "required": ["enabled"]
               }
             },
-            "required": [
-              "variant",
-              "mcp"
-            ]
+            "required": ["variant", "mcp"]
           },
           "then": {
             "properties": {
               "mcp": {
-                "properties": {
-                  "externalPort": {
-                    "const": 443
-                  }
-                }
+                "properties": {"externalPort": {"const": 443}}
               }
             }
           }
@@ -1664,11 +1570,7 @@
                     "DNS_CLASS": {
                       "type": "string",
                       "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed with a TSIG key; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
-                      "enum": [
-                        "dns.noop.dns",
-                        "dns.rfc2136.dns",
-                        "dns.route53.dns"
-                      ]
+                      "enum": ["dns.noop.dns", "dns.rfc2136.dns", "dns.route53.dns"]
                     },
                     "DNS_ZONE": {
                       "type": "string",
@@ -1712,10 +1614,7 @@
                       "type": "string",
                       "default": "tcp",
                       "description": "dns.rfc2136.dns: transport for updates (default tcp when omitted)",
-                      "enum": [
-                        "tcp",
-                        "udp"
-                      ]
+                      "enum": ["tcp", "udp"]
                     },
                     "DNS_RFC2136_KEY_NAME": {
                       "type": "string",
@@ -1727,12 +1626,7 @@
                       "type": "string",
                       "default": "hmac-sha256",
                       "description": "dns.rfc2136.dns: TSIG key algorithm (default hmac-sha256 when omitted). Only SHA-2 algorithms are accepted.",
-                      "enum": [
-                        "hmac-sha224",
-                        "hmac-sha256",
-                        "hmac-sha384",
-                        "hmac-sha512"
-                      ]
+                      "enum": ["hmac-sha224", "hmac-sha256", "hmac-sha384", "hmac-sha512"]
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1838,32 +1732,21 @@
                             "const": "dns.rfc2136.dns"
                           }
                         },
-                        "required": [
-                          "DNS_CLASS"
-                        ]
+                        "required": ["DNS_CLASS"]
                       }
                     },
-                    "required": [
-                      "config"
-                    ]
+                    "required": ["config"]
                   },
                   "then": {
                     "properties": {
                       "config": {
-                        "required": [
-                          "DNS_RFC2136_SERVER",
-                          "DNS_RFC2136_KEY_NAME"
-                        ]
+                        "required": ["DNS_RFC2136_SERVER", "DNS_RFC2136_KEY_NAME"]
                       },
                       "secret": {
-                        "required": [
-                          "DNS_RFC2136_KEY_SECRET"
-                        ]
+                        "required": ["DNS_RFC2136_KEY_SECRET"]
                       }
                     },
-                    "required": [
-                      "secret"
-                    ]
+                    "required": ["secret"]
                   }
                 }
               ],
@@ -2312,9 +2195,7 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select monitors by label",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "additionalProperties": { "type": "string" }
             }
           },
           "additionalProperties": false
@@ -2331,9 +2212,7 @@
             "labels": {
               "type": "object",
               "description": "Extra labels for Prometheus instances that select rules by label",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "additionalProperties": { "type": "string" }
             }
           },
           "additionalProperties": false
@@ -2726,11 +2605,7 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": [
-            "enforce",
-            "report",
-            "strict"
-          ],
+          "enum": ["enforce", "report", "strict"],
           "description": "enforce: blocking findings stop the install before anything is created. report: findings are recorded in the report but never stop the install (use with helm --dry-run=server). strict: warnings stop the install too.",
           "default": "enforce"
         },
@@ -2933,7 +2808,7 @@
       "description": "Positive Go time.Duration (e.g. 500ms, 15m, 1h30m). Zero and negative timeouts are invalid.",
       "minLength": 2,
       "maxLength": 64,
-      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|\u00b5s|ms|s|m|h))*$"
+      "pattern": "^[1-9][0-9]*(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h)(?:[0-9]+(?:\\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))*$"
     },
     "globalNetworking": {
       "type": "object",
@@ -3236,24 +3111,16 @@
                           "const": true
                         }
                       },
-                      "required": [
-                        "enabled"
-                      ]
+                      "required": ["enabled"]
                     }
                   },
-                  "required": [
-                    "caas"
-                  ]
+                  "required": ["caas"]
                 }
               },
-              "required": [
-                "services"
-              ]
+              "required": ["services"]
             }
           },
-          "required": [
-            "global"
-          ]
+          "required": ["global"]
         },
         {
           "properties": {
@@ -3267,24 +3134,16 @@
                           "const": true
                         }
                       },
-                      "required": [
-                        "enabled"
-                      ]
+                      "required": ["enabled"]
                     }
                   },
-                  "required": [
-                    "vmaas"
-                  ]
+                  "required": ["vmaas"]
                 }
               },
-              "required": [
-                "services"
-              ]
+              "required": ["services"]
             }
           },
-          "required": [
-            "global"
-          ]
+          "required": ["global"]
         },
         {
           "properties": {
@@ -3298,24 +3157,16 @@
                           "const": true
                         }
                       },
-                      "required": [
-                        "enabled"
-                      ]
+                      "required": ["enabled"]
                     }
                   },
-                  "required": [
-                    "bmaas"
-                  ]
+                  "required": ["bmaas"]
                 }
               },
-              "required": [
-                "services"
-              ]
+              "required": ["services"]
             }
           },
-          "required": [
-            "global"
-          ]
+          "required": ["global"]
         },
         {
           "properties": {
@@ -3329,24 +3180,16 @@
                           "const": true
                         }
                       },
-                      "required": [
-                        "enabled"
-                      ]
+                      "required": ["enabled"]
                     }
                   },
-                  "required": [
-                    "maas"
-                  ]
+                  "required": ["maas"]
                 }
               },
-              "required": [
-                "services"
-              ]
+              "required": ["services"]
             }
           },
-          "required": [
-            "global"
-          ]
+          "required": ["global"]
         }
       ]
     }

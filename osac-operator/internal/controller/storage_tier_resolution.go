@@ -51,11 +51,15 @@ func (r *tierResolutionResult) conditionMessage() string {
 
 var tierLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
 
-// osacInstanceIDLabel marks the StorageClasses a run's storage jobs create on a
-// cluster shared with other runs (the AAP osac_instance_labels group var).
+// osacInstanceIDLabel marks the objects a run creates on a cluster shared
+// with other runs: the StorageClasses of its storage jobs, its ClusterOrder
+// resources and its tenant namespaces (the AAP osac_instance_labels group
+// var stamps the same label on AAP-created objects).
 const osacInstanceIDLabel = "osac.openshift.io/instance"
 
-// storageInstanceID is OSAC_INSTANCE_ID; empty, StorageClass resolution is unscoped.
+// storageInstanceID is OSAC_INSTANCE_ID; empty, StorageClass resolution is
+// unscoped. It also scopes remote tenant-namespace ownership: a namespace
+// stamped with another run's instance label is never adopted.
 var storageInstanceID string
 
 // SetStorageInstanceID sets storageInstanceID once, before the controllers start.

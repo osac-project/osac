@@ -81,14 +81,29 @@ spec:
             # release; a standalone outer-cluster install (install-outer)
             # has neither in this namespace -- the consumers are the
             # per-run operators inside vclusters. Restart only what is
-            # here, like the BMF operator below.
-            if oc get deploy/osac-operator -n {{ .Release.Namespace }} &>/dev/null; then
+            # here, like the BMF operator below. In an install-osac
+            # release the deployment exists, so a failed lookup can only
+            # be an error (API timeout, RBAC hiccup): distinguish NotFound
+            # (standalone install, skip) from any other failure (fail the
+            # hook), like the vcluster scripts' outer_resource_exists --
+            # a swallowed API error would leave the running operator on a
+            # stale, possibly revoked token.
+            if operator_lookup="$(oc get deploy/osac-operator -n {{ .Release.Namespace }} 2>&1)"; then
               echo "Restarting operator to pick up new token..."
               oc rollout restart deploy/osac-operator -n {{ .Release.Namespace }}
               oc rollout status deploy/osac-operator -n {{ .Release.Namespace }} --timeout=120s
               echo "Operator restarted."
             else
-              echo "No osac-operator deployment in this namespace; nothing to restart (standalone outer install)."
+              case "${operator_lookup}" in
+                *"NotFound"*)
+                  echo "No osac-operator deployment in this namespace; nothing to restart (standalone outer install)."
+                  ;;
+                *)
+                  echo "ERROR: cannot read deploy/osac-operator in namespace {{ .Release.Namespace }}:" >&2
+                  echo "${operator_lookup}" >&2
+                  exit 1
+                  ;;
+              esac
             fi
             if oc get deploy/bmf-operator-controller-manager -n {{ .Release.Namespace }} &>/dev/null; then
               echo "Restarting BMF operator to pick up new token..."

@@ -31,10 +31,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clientscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	clocktesting "k8s.io/utils/clock/testing"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
@@ -4608,5 +4610,57 @@ var _ = Describe("configRunningSince", func() {
 		since := configRunningSince(instance)
 
 		Expect(since.Time).To(BeTemporally("~", time.Now(), 2*time.Second))
+	})
+})
+
+var _ = Describe("ensureTargetNamespace", func() {
+	ctx := context.Background()
+
+	BeforeEach(func() {
+		SetStorageInstanceID("this-run")
+		DeferCleanup(SetStorageInstanceID, "")
+	})
+
+	It("creates the VM namespace with the tenant association and instance labels", func() {
+		targetClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).Build()
+
+		Expect(ensureTargetNamespace(ctx, targetClient, "tenant1", "tenant1")).To(Succeed())
+
+		created := &corev1.Namespace{}
+		Expect(targetClient.Get(ctx, types.NamespacedName{Name: "tenant1"}, created)).To(Succeed())
+		Expect(created.Labels).To(HaveKeyWithValue(osacTenantRefLabel, "tenant1"))
+		Expect(created.Labels).To(HaveKeyWithValue(osacInstanceIDLabel, "this-run"))
+	})
+
+	It("adopts a pre-existing namespace of this run", func() {
+		targetClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name:   "tenant1",
+				Labels: map[string]string{osacTenantRefLabel: "tenant1", osacInstanceIDLabel: "this-run"},
+			}},
+			// The AAP networking job creates vm_attachment namespaces without
+			// the instance label; their names are network-unique.
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name:   "ns-vn-1234",
+				Labels: map[string]string{osacTenantKey: "tenant1"},
+			}},
+		).Build()
+
+		Expect(ensureTargetNamespace(ctx, targetClient, "tenant1", "tenant1")).To(Succeed())
+		Expect(ensureTargetNamespace(ctx, targetClient, "ns-vn-1234", "tenant1")).To(Succeed())
+	})
+
+	It("rejects a same-named namespace owned by another run sharing the cluster", func() {
+		labels := map[string]string{osacTenantRefLabel: "tenant1", osacInstanceIDLabel: "other-run"}
+		targetClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(&corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: "tenant1", Labels: labels},
+		}).Build()
+
+		err := ensureTargetNamespace(ctx, targetClient, "tenant1", "tenant1")
+
+		Expect(err).To(MatchError(ContainSubstring("belongs to instance")))
+		remoteNamespace := &corev1.Namespace{}
+		Expect(targetClient.Get(ctx, types.NamespacedName{Name: "tenant1"}, remoteNamespace)).To(Succeed())
+		Expect(remoteNamespace.Labels).To(Equal(labels))
 	})
 })

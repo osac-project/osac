@@ -125,6 +125,12 @@ path "+/sys/mounts/*" { capabilities = ["create", "read", "update", "delete", "s
 path "+/sys/mounts" { capabilities = ["read", "list"] }
 path "+/sys/policies/*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }
 path "+/sys/auth/*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }
+# The auth table itself: fulfillment's ListAuthWithContext (inside
+# enableJWTAuth) lists it to reuse an existing jwt/ mount on re-reconcile,
+# like +/sys/mounts for mountEngine. The rule matches bundled-openbao.yaml's
+# lifecycle policy exactly; without it every tenant reconcile 403s where the
+# jwt mount pre-exists.
+path "+/sys/auth" { capabilities = ["read"] }
 path "+/auth/*" { capabilities = ["create", "read", "update", "delete", "list", "sudo"] }
 POLICY
 bao policy write -namespace="${RUN}" "${POLICY_NAME}" "${POLICY_FILE}" >/dev/null

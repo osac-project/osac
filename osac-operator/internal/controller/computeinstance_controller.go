@@ -429,19 +429,38 @@ func vmNetwork(namespace, id string, enabled bool) map[string]any {
 }
 
 // ensureTargetNamespace creates the VM namespace on the target cluster when missing.
-// It never deletes it: every VM of the tenant shares it.
+// It never deletes it: every VM of the tenant shares it. A namespace that
+// already exists is adopted only when it carries this operator's instance
+// label (or no instance label at all): parallel runs share one target cluster
+// with same-named tenants, and a namespace stamped with another run's
+// instance label is foreign and must fail loudly instead of being adopted.
 func ensureTargetNamespace(ctx context.Context, targetClient client.Client, namespace, tenantName string) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 	err := targetClient.Get(ctx, client.ObjectKeyFromObject(ns), ns)
 	if err == nil {
-		return nil
+		return requireTargetNamespaceOwner(ns)
 	}
 	if !apierrors.IsNotFound(err) {
 		return fmt.Errorf("get VM namespace %q on target cluster: %w", namespace, err)
 	}
 	ns.Labels = map[string]string{osacTenantRefLabel: tenantName}
+	if storageInstanceID != "" {
+		ns.Labels[osacInstanceIDLabel] = storageInstanceID
+	}
 	if err := targetClient.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create VM namespace %q on target cluster: %w", namespace, err)
+	}
+	return nil
+}
+
+// requireTargetNamespaceOwner applies the tenant controller's instance-scoped
+// ownership rule to a pre-existing VM namespace: a namespace stamped with
+// another run's instance label belongs to that run and must not be adopted.
+func requireTargetNamespaceOwner(namespace *corev1.Namespace) error {
+	if instance, ok := namespace.Labels[osacInstanceIDLabel]; ok && instance != storageInstanceID {
+		return fmt.Errorf(
+			"VM namespace %q on target cluster belongs to instance %q, not this operator's instance %q",
+			namespace.Name, instance, storageInstanceID)
 	}
 	return nil
 }

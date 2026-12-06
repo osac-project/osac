@@ -11,6 +11,15 @@ INSTALLER_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev
 # to the run and must stay within the 63-character DNS label limit.
 RUN_NAME_REGEX='^[a-z0-9]{1,12}$'
 
+# Realm names a run must never take: the shared install imports the
+# "osac" realm (charts/osac-infra/files/realm.json) into the shared
+# Keycloak, Keycloak always carries its "master" realm, and "default" is
+# reserved by Keycloak's realm naming. keycloak-realm.sh's create DELETEs
+# the run's realm before re-importing it, so a run named like one of
+# these would destroy shared state (RUN=osac wipes the shared realm's
+# clients and secrets; RUN=master aims a DELETE at the master realm).
+RESERVED_RUN_NAMES='osac master default'
+
 log()  { echo -e "\033[0;32m[+]\033[0m $*" >&2; }
 warn() { echo -e "\033[1;33m[!]\033[0m $*" >&2; }
 err()  { echo -e "\033[0;31m[x]\033[0m $*" >&2; }
@@ -19,6 +28,11 @@ die()  { err "$*"; exit 1; }
 validate_run_name() {
     [[ "$1" =~ ${RUN_NAME_REGEX} ]] \
         || die "Run name '$1' must be 1-12 lowercase letters and digits, with no '-'."
+    local reserved
+    for reserved in ${RESERVED_RUN_NAMES}; do
+        [[ "$1" != "${reserved}" ]] \
+            || die "Run name '$1' is reserved: it names a shared Keycloak realm (${RESERVED_RUN_NAMES}); keycloak-realm.sh would delete and re-import that realm. Pick another run name."
+    done
 }
 
 require_remote_kubeconfig() {

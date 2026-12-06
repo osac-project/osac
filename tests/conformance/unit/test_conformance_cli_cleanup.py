@@ -360,6 +360,45 @@ def test_diagnostics_failure_still_writes_the_report(tmp_path: Path, monkeypatch
     assert _report(tmp_path)["result"] == "conformant"
 
 
+def test_keep_on_a_passing_run_still_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    identity = _identity()
+    outcome = TestOutcome(identity, Result.PASS, 0.1, "", tmp_path)
+    tree = _FakeTree((outcome,), register=lambda context: _api(context, delete=lambda: deleted.append("tenant-1")))
+
+    code = _run(tmp_path, tree, monkeypatch, "--keep")
+
+    assert code == 0
+    assert deleted == ["tenant-1"]
+    assert _report(tmp_path)["leftovers"] == []
+
+
+def test_diagnostics_logging_failure_still_cleans_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    identity = _identity()
+    outcome = TestOutcome(identity, Result.PASS, 0.1, "", tmp_path)
+    tree = _FakeTree((outcome,), register=lambda context: _api(context, delete=lambda: deleted.append("tenant-1")))
+
+    class FailingDiagnostics:
+        def collect(self, _context: object, _tenant: str | None) -> Path:
+            raise RuntimeError("diagnostics unavailable")
+
+    monkeypatch.setattr(cli, "DiagnosticsCollector", FailingDiagnostics)
+    runtime = _runtime(tmp_path, tree)
+    original_line = runtime.output.line
+
+    def line(text: str) -> None:
+        if text.startswith("diagnostics: collection failed"):
+            raise OSError("results filesystem is full")
+        original_line(text)
+
+    monkeypatch.setattr(runtime.output, "line", line)
+
+    assert cli.main(["run"], runtime=runtime) == 0
+    assert deleted == ["tenant-1"]
+    assert (tmp_path / "conformance-report.yaml").exists()
+
+
 def test_producers_recording_through_context_cleaner_reach_leftovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

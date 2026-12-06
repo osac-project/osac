@@ -12,6 +12,7 @@ import tests.conformance.cleaner as cleaner_module
 from tests.conformance.cleaner import Cleaner, Delete, load_records
 from tests.conformance.errors import ConfigError
 from tests.conformance.model import CreationPath, ObjectState
+from tests.conformance.output import conformance_name
 
 _RUN_ID = "abcd1234"
 _NAME = f"osac-conformance-{_RUN_ID}"
@@ -201,7 +202,7 @@ def test_cleanup_uses_local_records_when_journal_is_unreadable(tmp_path: Path) -
     leftovers = cleaner.run()
 
     assert deleted == ["api-1", "tenant-1"]
-    assert len(leftovers) == 2
+    assert leftovers == ()
 
 
 def test_logging_failure_does_not_stop_cleanup(tmp_path: Path) -> None:
@@ -261,7 +262,8 @@ def test_cleanup_continues_when_journal_writes_fail(tmp_path: Path, monkeypatch:
     leftovers = cleaner.run()
 
     assert deleted == ["vn-1", "api-1", "tenant-1"]
-    assert len(leftovers) == 3
+    assert leftovers == ()
+    assert [record.state for record in cleaner.records()] == [ObjectState.CREATED] * 3
 
 
 def test_duplicate_object_identity_is_rejected(tmp_path: Path) -> None:
@@ -441,6 +443,26 @@ def test_transitions_only_from_pending(tmp_path: Path) -> None:
         cleaner.created(record_id, "other-uuid")
     with pytest.raises(ConfigError):
         cleaner.rejected(record_id)
+
+
+def test_load_rejects_invalid_utf8_journal(tmp_path: Path) -> None:
+    path = tmp_path / "object-journal.yaml"
+    path.write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(ConfigError):
+        load_records(path)
+
+
+def test_refuses_to_rewrite_another_runs_journal(tmp_path: Path) -> None:
+    first = Cleaner(tmp_path, "run-a")
+    first.record(creation_path=CreationPath.API, object="Tenant", name=conformance_name("run-a"))
+    before = (tmp_path / "object-journal.yaml").read_text()
+    second = Cleaner(tmp_path, "run-b")
+
+    with pytest.raises(ConfigError):
+        second.record(creation_path=CreationPath.API, object="Tenant", name=conformance_name("run-b"))
+
+    assert (tmp_path / "object-journal.yaml").read_text() == before
 
 
 @pytest.mark.parametrize(

@@ -77,16 +77,23 @@ def _validate_address(record: ObjectRecord, run_id: str, source: str) -> None:
     _name(record.name, record.creation_path, run_id, source)
 
 
-def load_records(path: Path) -> tuple[ObjectRecord, ...]:
-    """Read the object journal and reject states that recovery could not trust."""
-    source = JOURNAL
+def _read_document(path: Path, source: str) -> Mapping[str, object]:
     try:
         text = path.read_text()
     except OSError as exc:
         raise ConfigError([f"{source} cannot be read: {exc}"]) from None
+    except UnicodeDecodeError as exc:
+        raise ConfigError([f"{source} is not valid UTF-8: {exc}"]) from None
     document = yamlio.loads(text, source)
     if not isinstance(document, Mapping):
         raise ConfigError([f"{source} must hold a mapping"])
+    return document
+
+
+def load_records(path: Path) -> tuple[ObjectRecord, ...]:
+    """Read the object journal and reject states that recovery could not trust."""
+    source = JOURNAL
+    document = _read_document(path, source)
     run_id = _string(document.get("runId"), "runId", source)
     objects = document.get("objects")
     if not isinstance(objects, list):
@@ -119,6 +126,12 @@ def load_records(path: Path) -> tuple[ObjectRecord, ...]:
 
 def _document(run_id: str, records: list[ObjectRecord]) -> dict[str, object]:
     return {"runId": run_id, "objects": [record_document(record) for record in records]}
+
+
+def _journal_run_id(path: Path) -> str:
+    source = path.name
+    document = _read_document(path, source)
+    return _string(document.get("runId"), "runId", source)
 
 
 def _write(path: Path, document: Mapping[str, object]) -> None:
@@ -284,6 +297,7 @@ class Cleaner:
     def run(self, *, keep: bool = False) -> tuple[ObjectRecord, ...]:
         if self._leftovers is not None:
             return self._leftovers
+        deleted: set[str] = set()
         for record in reversed(self._records_for_cleanup()):
             if record.state not in {ObjectState.PENDING, ObjectState.CREATED}:
                 continue
@@ -300,9 +314,14 @@ class Cleaner:
                 self._log(f"cleaner: could not delete {record.object}/{record.api_id}: {exc}")
                 self._record_state(record, ObjectState.FAILED)
             else:
+                deleted.add(record.record_id)
                 self._log(f"cleaner: deleted {record.object}/{record.api_id}")
                 self._record_state(record, ObjectState.DELETED)
-        self._leftovers = tuple(record for record in self._records_for_cleanup() if record.state in _LEFTOVER_STATES)
+        self._leftovers = tuple(
+            record
+            for record in self._records_for_cleanup()
+            if record.state in _LEFTOVER_STATES and record.record_id not in deleted
+        )
         return self._leftovers
 
     def _records_for_cleanup(self) -> tuple[ObjectRecord, ...]:
@@ -334,6 +353,10 @@ class Cleaner:
 
     def _mutate(self, mutate: Callable[[list[ObjectRecord]], None]) -> None:
         with _locked(self.journal_path):
+            if self.journal_path.exists():
+                existing_run = _journal_run_id(self.journal_path)
+                if existing_run != self.run_id:
+                    raise ConfigError([f"{self.journal_path.name} belongs to run {existing_run}, not {self.run_id}"])
             records = list(self._read())
             mutate(records)
             _write(self.journal_path, _document(self.run_id, records))

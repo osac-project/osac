@@ -279,7 +279,8 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
                 try:
                     DiagnosticsCollector().collect(context, context.tenant)
                 except Exception as exc:
-                    runtime.output.line(f"diagnostics: collection failed: {exc}")
+                    with contextlib.suppress(OSError):
+                        runtime.output.line(f"diagnostics: collection failed: {exc}")
             leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
             if error is not None:
                 raise error

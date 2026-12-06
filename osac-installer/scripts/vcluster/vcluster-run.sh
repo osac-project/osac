@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# vcluster-run.sh -- orchestrate one OSAC E2E run's vcluster lifecycle
+# (OSAC-8709). `up <run>` sequences every step that must happen before `make
+# install-osac` can run against the run's vcluster -- check, create-cluster,
+# overlay render, bootstrap, keycloak realm, kafka users, openbao namespace --
+# then prints the install command and the route follow-up. A phase failure
+# aborts with the phase name; no cleanup runs on failure: `down <run>` is the
+# remedy. `down <run>` tears down in a load-bearing order: the outer service
+# objects first (Kafka users, OpenBao, the Keycloak realm), then the
+# in-vcluster RBAC while the vcluster still exists (bootstrap delete runs
+# BEFORE delete-cluster, so its deletions can actually reach the API), then
+# the vcluster itself, the output directory, and finally a verification scan
+# that fails loudly when anything named after the run survived.
+# Env: RUN (or the argument), REMOTE_KUBECONFIG, CLUSTER_DOMAIN, SUITE
+# (default vmaas), KUBECONFIG (default $VCLUSTER_OUT_DIR/kubeconfig),
+# VCLUSTER_OUT_DIR (default <osac-installer>/.vcluster-runs/<run>; removed by
+# down), AAP_CONTROLLER_URL (default: resolved by overlay.sh).
+set -euo pipefail
+
+SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+# shellcheck source=common.sh
+source "${SCRIPT_DIR}/common.sh"
+# overlay.sh is sourced so the install command printed here is the one it
+# renders, never a drifting copy; its guard keeps it inert when sourced.
+# shellcheck source=overlay.sh
+source "${SCRIPT_DIR}/overlay.sh"
+
+RUN=""
+COMMAND=""
+# Leftovers collected by the verification scan.
+declare -a LEFTOVERS=()
+
+usage() {
+    cat >&2 <<EOF
+Usage:
+  REMOTE_KUBECONFIG=<outer kubeconfig> CLUSTER_DOMAIN=<domain> [SUITE=<suite>] \
+      $0 up <run>
+  REMOTE_KUBECONFIG=<outer kubeconfig> CLUSTER_DOMAIN=<domain> \
+      $0 down <run>
+
+SUITE is vmaas (default), bmaas or caas. The run name must be 1-12
+lowercase letters and digits, with no '-'.
+EOF
+}
+
+parse_args() {
+    [[ "${1:-}" == "up" || "${1:-}" == "down" ]] || { usage; exit 2; }
+    COMMAND="$1"
+    shift
+    [[ $# -eq 1 ]] || { usage; exit 2; }
+    RUN="$1"
+    validate_run_name "${RUN}"
+    VCLUSTER_OUT_DIR="${VCLUSTER_OUT_DIR:-${INSTALLER_DIR}/.vcluster-runs/${RUN}}"
+    KUBECONFIG="${KUBECONFIG:-${VCLUSTER_OUT_DIR}/kubeconfig}"
+}
+
+validate_env() {
+    require_remote_kubeconfig
+    require_cluster_domain
+    SUITE="${SUITE:-vmaas}"
+    require_suite
+    # Export the env contract every sibling and phase below reads.
+    export RUN SUITE CLUSTER_DOMAIN REMOTE_KUBECONFIG KUBECONFIG VCLUSTER_OUT_DIR
+}
+
+# Run one phase; abort with the phase name on failure.
+run_phase() {
+    local phase="$1"
+    shift
+    log "=== run ${RUN}: phase '${phase}' (start) ==="
+    if ! "$@"; then
+        err "=== run ${RUN}: phase '${phase}' FAILED ==="
+        err "No cleanup was performed. Tear the partial run down with:"
+        err "  ${SCRIPT_DIR}/vcluster-run.sh down ${RUN}"
+        exit 1
+    fi
+    log "=== run ${RUN}: phase '${phase}' (done) ==="
+}
+
+cmd_up() {
+    validate_env
+    log "Bringing run ${RUN} up (suite: ${SUITE}, outer: ${REMOTE_KUBECONFIG})."
+
+    run_phase "vcluster-check" "${SCRIPT_DIR}/vcluster-runtime.sh" check
+    run_phase "create-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" create-cluster "${RUN}"
+    run_phase "overlay" overlay_render "${RUN}"
+    run_phase "bootstrap" "${SCRIPT_DIR}/bootstrap-vcluster.sh" create "${RUN}"
+    run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" create "${RUN}"
+    run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" create "${RUN}"
+    run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" create "${RUN}"
+
+    log "=== run ${RUN}: up complete ==="
+    log "vcluster kubeconfig: ${KUBECONFIG}"
+    log "per-run values overlay: ${VCLUSTER_OUT_DIR}/instance-values.yaml"
+    log ""
+    log "Install OSAC into the vcluster with:"
+    overlay_print_install_command "${RUN}"
+    log ""
+    log "After install-osac finishes, publish and admit the run's routes:"
+    log "  make -C ${INSTALLER_DIR} vcluster-publish-routes RUN=${RUN}"
+    log ""
+    log "Tear the run down with: ${SCRIPT_DIR}/vcluster-run.sh down ${RUN}"
+}
+
+# The guard refuses an empty or root path so a broken VCLUSTER_OUT_DIR can
+# never become rm -rf /.
+remove_out_dir() {
+    # parse_args substitutes an empty VCLUSTER_OUT_DIR with the default, so
+    # only a caller passing "/" can reach this guard -- keep it for exactly
+    # that case: rm -rf on a caller-supplied path must never become rm -rf /.
+    if [[ "${VCLUSTER_OUT_DIR}" == "/" ]]; then
+        die "Refusing to remove VCLUSTER_OUT_DIR '/'."
+    fi
+    if [[ -d "${VCLUSTER_OUT_DIR}" ]]; then
+        rm -rf -- "${VCLUSTER_OUT_DIR}"
+        log "Removed ${VCLUSTER_OUT_DIR}."
+    else
+        log "Output directory ${VCLUSTER_OUT_DIR} does not exist."
+    fi
+}
+
+# (^|/)(vc-)?RUN(-|$) against namespace/name: run1 matches vc-run1,
+# run1-hosts and osac-kafka/run1-fulfillment-service, never run10 or pr-run1.
+matches_run() {
+    local pattern="(^|/)(vc-)?${RUN}(-|$)"
+    [[ "$1" =~ ${pattern} ]]
+}
+
+# Record every run-anchored entry as a leftover; the listing runs in a
+# command substitution first so an API failure dies here.
+scan_list() {
+    local description="$1"
+    shift
+    local output line
+    output="$(outer_kubectl "$@")" \
+        || die "Cannot run 'kubectl $*' against the outer cluster for the verification scan."
+    while IFS= read -r line; do
+        if [[ -n "${line}" ]] && matches_run "${line}"; then
+            LEFTOVERS+=("${description} ${line}")
+        fi
+    done <<<"${output}"
+}
+
+# The leftover line when the realm still answers, nothing when gone (404).
+# Subshell so its CA temp file is removed on every path; the discovery
+# endpoint needs no admin token.
+realm_leftover_line() (
+    local ca_file code
+    ca_file="$(mktemp)"
+    trap 'rm -f -- "${ca_file}"' EXIT
+    read_outer_secret cert-manager default-ca ca.crt >"${ca_file}" \
+        || { err "Cannot read the CI certificate authority (secret default-ca in cert-manager) for the realm check."; exit 1; }
+    [[ -s "${ca_file}" ]] \
+        || { err "The CI certificate authority for the realm check is empty."; exit 1; }
+    code="$(curl -s -o /dev/null -w '%{http_code}' --cacert "${ca_file}" \
+        --connect-timeout 10 --max-time 30 \
+        "https://keycloak-keycloak.${CLUSTER_DOMAIN}/realms/${RUN}")" \
+        || { err "Cannot reach the shared Keycloak at https://keycloak-keycloak.${CLUSTER_DOMAIN}/realms/${RUN} for the realm check."; exit 1; }
+    [[ "${code}" == "404" ]] || echo "keycloak realm ${RUN} (HTTP ${code})"
+)
+
+# Fail loudly when anything named after the run survived on the outer cluster.
+verify_cleanup() {
+    LEFTOVERS=()
+
+    # BareMetalHosts are NOT handled here: the CI workflow owns them
+    # (setup-virtual-bmh.sh), including the outer <run>-hosts namespace this
+    # only names, never touches.
+    if outer_kubectl get namespace "${RUN}-hosts" >/dev/null 2>&1; then
+        warn "Outer namespace ${RUN}-hosts still exists: its BareMetalHosts belong to the CI workflow (setup-virtual-bmh.sh), which owns and removes them. This tool does not touch that namespace."
+    fi
+
+    local ns_name_template='-o go-template={{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}'
+    local name_template='-o go-template={{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'
+    scan_list "kafkauser" get kafkausers.kafka.strimzi.io -A "${ns_name_template}"
+    scan_list "secret" get secrets -A "${ns_name_template}"
+    scan_list "namespace" get namespaces "${name_template}"
+    scan_list "clusterrole" get clusterroles "${name_template}"
+    scan_list "clusterrolebinding" get clusterrolebindings "${name_template}"
+
+    local releases release_lines line realm_leftover
+    releases="$(helm list --kubeconfig "${REMOTE_KUBECONFIG}" -A --all -o json)" \
+        || die "Cannot list the Helm releases on the outer cluster."
+    release_lines="$(printf '%s' "${releases}" | python3 -c '
+import json, sys
+for release in json.load(sys.stdin):
+    print(release["namespace"] + "/" + release["name"])
+')" || die "Cannot parse the Helm release list of the outer cluster."
+    while IFS= read -r line; do
+        if [[ -n "${line}" ]] && matches_run "${line}"; then
+            LEFTOVERS+=("helm release ${line}")
+        fi
+    done <<<"${release_lines}"
+
+    if ! realm_leftover="$(realm_leftover_line)"; then
+        die "The Keycloak realm check for run ${RUN} failed; see the errors above."
+    fi
+    if [[ -n "${realm_leftover}" ]]; then
+        LEFTOVERS+=("${realm_leftover}")
+    fi
+
+    if (( ${#LEFTOVERS[@]} > 0 )); then
+        err "Run ${RUN} left objects behind on the outer cluster:"
+        local leftover
+        for leftover in "${LEFTOVERS[@]}"; do
+            err "  - ${leftover}"
+        done
+        err "Remove them (or rerun ${SCRIPT_DIR}/vcluster-run.sh down ${RUN} after fixing the cause) and try again."
+        exit 1
+    fi
+    log "Verification scan found nothing named after run ${RUN} on the outer cluster."
+}
+
+cmd_down() {
+    validate_env
+    log "Tearing run ${RUN} down."
+
+    run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" delete "${RUN}"
+    run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" delete "${RUN}"
+    run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" delete "${RUN}"
+    run_phase "bootstrap" "${SCRIPT_DIR}/bootstrap-vcluster.sh" delete "${RUN}"
+    run_phase "delete-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" delete-cluster "${RUN}"
+    run_phase "output-dir" remove_out_dir
+    verify_cleanup
+    log "=== run ${RUN}: down complete ==="
+}
+
+parse_args "$@"
+case "${COMMAND}" in
+    up) cmd_up ;;
+    down) cmd_down ;;
+esac

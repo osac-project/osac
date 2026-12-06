@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Shared helpers for the vcluster run scripts (OSAC-8709). Every script in
+# scripts/vcluster/ sources this SCRIPT_DIR-relative; lib.sh is sourced
+# separately by the scripts using its functions (it declares readonly
+# variables, so a second sourcing in one shell would fail). All diagnostics
+# go to stderr so stdout stays clean.
+
+INSTALLER_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null && pwd)"
+
+# 1-12 lowercase letters and digits, no '-': generated names add prefixes
+# to the run and must stay within the 63-character DNS label limit.
+RUN_NAME_REGEX='^[a-z0-9]{1,12}$'
+
+log()  { echo -e "\033[0;32m[+]\033[0m $*" >&2; }
+warn() { echo -e "\033[1;33m[!]\033[0m $*" >&2; }
+err()  { echo -e "\033[0;31m[x]\033[0m $*" >&2; }
+die()  { err "$*"; exit 1; }
+
+validate_run_name() {
+    [[ "$1" =~ ${RUN_NAME_REGEX} ]] \
+        || die "Run name '$1' must be 1-12 lowercase letters and digits, with no '-'."
+}
+
+require_remote_kubeconfig() {
+    [[ -n "${REMOTE_KUBECONFIG:-}" ]] \
+        || die "REMOTE_KUBECONFIG is required: point it at the outer cluster's kubeconfig."
+    [[ -f "${REMOTE_KUBECONFIG}" ]] \
+        || die "REMOTE_KUBECONFIG (${REMOTE_KUBECONFIG}) is not a file."
+}
+
+require_cluster_domain() {
+    [[ -n "${CLUSTER_DOMAIN:-}" ]] \
+        || die "CLUSTER_DOMAIN is required: the outer cluster's ingress domain (the domain its routes publish)."
+}
+
+# SUITE selects the values overlays of a render.
+require_suite() {
+    case "${SUITE:-}" in
+        vmaas|bmaas|caas) ;;
+        *) die "SUITE must be vmaas, bmaas or caas (got '${SUITE:-unset}')." ;;
+    esac
+}
+
+# Parse "<create|delete> <run>" for the sourcing script (SC2034: its reads
+# of ACTION are invisible to shellcheck).
+# shellcheck disable=SC2034
+parse_create_delete() {
+    [[ $# -eq 2 ]] || die "Usage: $(basename "$0") <create|delete> <run>."
+    case "$1" in
+        create|delete) ACTION="$1" ;;
+        *) die "Unknown action '$1': use create or delete." ;;
+    esac
+    RUN="$2"
+    validate_run_name "${RUN}"
+}
+
+# Both kubeconfigs passed explicitly, so the outer cluster (reads) and the
+# run's vcluster (writes) can never be confused.
+outer_kubectl()    { kubectl --kubeconfig "${REMOTE_KUBECONFIG}" "$@"; }
+vcluster_kubectl() { kubectl --kubeconfig "${KUBECONFIG}" "$@"; }
+
+# One base64-decoded key of an outer-cluster secret, to stdout.
+read_outer_secret() {
+    local namespace="$1" secret="$2" key="$3"
+    outer_kubectl -n "${namespace}" get secret "${secret}" \
+        -o jsonpath="{.data.${key//./\\.}}" | base64 -d
+}
+
+# Create or update a Secret in the vcluster from KEY=FILE pairs; the
+# caller's file staging keeps values off command lines and out of logs.
+vc_secret_from_files() {
+    local namespace="$1" name="$2"
+    shift 2
+    local pair
+    local -a create_args=()
+    for pair in "$@"; do
+        create_args+=(--from-file="${pair%%=*}=${pair#*=}")
+    done
+    vcluster_kubectl -n "${namespace}" create secret generic "${name}" "${create_args[@]}" \
+        --dry-run=client -o yaml \
+        | vcluster_kubectl -n "${namespace}" apply -f - >/dev/null \
+        || die "Cannot create secret ${name} in vcluster namespace ${namespace}."
+    log "Created secret ${name} in vcluster namespace ${namespace}."
+}
+
+# Copy every data key of an outer secret into the vcluster, key for key
+# (chart-defined consumers read the secrets by name and key). Requires
+# WORK_DIR (with an EXIT cleanup trap) for staging values off command lines.
+copy_secret_verbatim() {
+    local source_namespace="$1" source_secret="$2" destination_namespace="$3"
+    local destination_secret="${4:-${2}}"
+    local keys key key_file
+    local -a key_list=()
+    local -a create_args=()
+    : "${WORK_DIR:?copy_secret_verbatim requires WORK_DIR}"
+    # The go-template must reach kubectl unexpanded, hence the single quotes.
+    # shellcheck disable=SC2016
+    keys="$(outer_kubectl -n "${source_namespace}" get secret "${source_secret}" \
+        -o go-template='{{range $key, $value := .data}}{{$key}} {{end}}')" \
+        || die "Secret ${source_secret} is missing in namespace ${source_namespace} of the outer cluster."
+    [[ -n "${keys}" ]] || die "Secret ${source_secret} in ${source_namespace} has no data keys."
+    read -r -a key_list <<<"${keys}"
+    for key in "${key_list[@]}"; do
+        key_file="${WORK_DIR}/${source_secret}.${key}"
+        read_outer_secret "${source_namespace}" "${source_secret}" "${key}" >"${key_file}" \
+            || die "Cannot read key '${key}' of secret ${source_secret} in ${source_namespace}."
+        [[ -s "${key_file}" ]] \
+            || die "Key '${key}' of secret ${source_secret} in ${source_namespace} is empty."
+        create_args+=(--from-file="${key}=${key_file}")
+    done
+    vcluster_kubectl -n "${destination_namespace}" create secret generic "${destination_secret}" \
+        "${create_args[@]}" --dry-run=client -o yaml \
+        | vcluster_kubectl -n "${destination_namespace}" apply -f - >/dev/null \
+        || die "Cannot create secret ${destination_secret} in vcluster namespace ${destination_namespace}."
+    log "Created secret ${destination_secret} in vcluster namespace ${destination_namespace}."
+}
+
+# Resolve the shared AAP's controller URL from its OpenShift route unless
+# the caller passed one. Idempotent.
+resolve_aap_controller_url() {
+    if [[ -n "${AAP_CONTROLLER_URL:-}" ]]; then
+        return 0
+    fi
+    local route_host
+    route_host="$(outer_kubectl -n "${AAP_NAMESPACE:-osac}" \
+        get route "${AAP_INSTANCE:-osac-aap}" -o jsonpath='{.spec.host}')" \
+        || die "Cannot read route ${AAP_INSTANCE:-osac-aap} in namespace ${AAP_NAMESPACE:-osac} of the outer cluster. Set AAP_CONTROLLER_URL."
+    [[ -n "${route_host}" ]] \
+        || die "Route ${AAP_INSTANCE:-osac-aap} in namespace ${AAP_NAMESPACE:-osac} has no host. Set AAP_CONTROLLER_URL."
+    AAP_CONTROLLER_URL="https://${route_host}"
+}
+
+# Keep the whole YAML documents of one kind from a multi-document render,
+# joined by --- so the result stays one valid apply input; prints the kept
+# count. With a fourth argument, also writes each kept document's
+# metadata.name one per line: the first two-space-indented name: line is
+# metadata.name (deeper name: keys belong to spec entries).
+extract_docs() {
+    local kind="$1" render_file="$2" out_file="$3" names_file="${4:-}"
+    python3 - "${kind}" "${render_file}" "${out_file}" "${names_file}" <<'PYEOF'
+import sys
+
+kind, render_path, out_path, names_path = sys.argv[1:5]
+docs, current = [], []
+with open(render_path) as source:
+    for line in source.read().splitlines():
+        if line == "---":
+            docs.append(current)
+            current = []
+        else:
+            current.append(line)
+docs.append(current)
+
+kept, names = [], []
+for doc in docs:
+    if not any(line == "kind: " + kind for line in doc):
+        continue
+    kept.append(doc)
+    for line in doc:
+        if line.startswith("  name: "):
+            names.append(line[len("  name: "):].strip().strip('"'))
+            break
+
+with open(out_path, "w") as out:
+    for doc in kept:
+        out.write("---\n" + "\n".join(doc).strip() + "\n")
+if names_path:
+    with open(names_path, "w") as out:
+        out.writelines(name + "\n" for name in names)
+print(len(kept))
+PYEOF
+}
+
+# helm template of the osac chart with the values layering every
+# vcluster-run render shares, plus the caller's extra helm arguments; the
+# render goes to stdout. Requires RUN, SUITE, CLUSTER_DOMAIN,
+# VCLUSTER_OUT_DIR. The issuer URL is set here because the ui subchart
+# requires it and only the run knows the realm.
+render_osac_suite() {
+    (
+        cd "${INSTALLER_DIR}"
+        helm template osac charts/osac \
+            -f "values/${SUITE}-ci/instance.yaml" \
+            -f values/vcluster-ci/instance.yaml \
+            -f "values/vcluster-ci/${SUITE}.yaml" \
+            -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
+            --set-string "global.instanceId=${RUN}" \
+            --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
+            --set "service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}" \
+            --set "service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}" \
+            --set "ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}" \
+            --set "ui.auth.oidcIssuerURL=https://keycloak-keycloak.${CLUSTER_DOMAIN}/realms/${RUN}" \
+            "$@"
+    ) || die "Rendering the osac chart for run ${RUN} failed; helm's diagnostics are above."
+}

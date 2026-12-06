@@ -220,6 +220,11 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 			"/osac.public.v1.Projects/Update",
 			"/osac.public.v1.Projects/Delete":
 			authContext.Name = auth.NormalizeProjectNameForAuthorization(metadata.GetName())
+		case "/osac.public.v1.ProjectMemberships/Create",
+			"/osac.public.v1.ProjectMemberships/Get",
+			"/osac.public.v1.ProjectMemberships/Update",
+			"/osac.public.v1.ProjectMemberships/Delete":
+			authContext.Project = metadata.GetProject()
 		}
 	}
 

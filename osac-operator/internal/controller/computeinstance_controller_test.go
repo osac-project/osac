@@ -109,6 +109,44 @@ func deleteTenantInNamespace(ctx context.Context, namespace, name string) {
 }
 
 var _ = Describe("ComputeInstance Controller", func() {
+	It("rejects a ComputeInstance with both user data references", func(ctx SpecContext) {
+		resource := &osacv1alpha1.ComputeInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: "user-data-source-validation", Namespace: "default"},
+			Spec:       newTestComputeInstanceSpec("test_template"),
+		}
+		resource.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+		resource.Spec.UserDataSecretRef = &corev1.LocalObjectReference{Name: "local-secret"}
+		Expect(k8sClient.Create(ctx, resource)).To(MatchError(ContainSubstring("mutually exclusive")))
+	})
+
+	DescribeTable("allows setting the Fulfillment Secret reference once",
+		func(ctx SpecContext, name string, localRef *corev1.LocalObjectReference) {
+			resource := &osacv1alpha1.ComputeInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec:       newTestComputeInstanceSpec("test_template"),
+			}
+			resource.Spec.UserDataSecretRef = localRef
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, resource)
+
+			updated := resource.DeepCopy()
+			updated.Spec.UserDataSecretRef = nil
+			updated.Spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}
+			Expect(k8sClient.Patch(ctx, updated, client.MergeFrom(resource))).To(Succeed())
+			Expect(updated.Spec.UserDataSecretRef).To(BeNil())
+			Expect(updated.Spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "user-data-id"}))
+			resource = updated.DeepCopy()
+
+			updated.Spec.UserDataFulfillmentSecretRef.ID = "another-id"
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+
+			updated = resource.DeepCopy()
+			updated.Spec.UserDataFulfillmentSecretRef = nil
+			Expect(k8sClient.Update(ctx, updated)).To(MatchError(ContainSubstring("userDataFulfillmentSecretRef is immutable")))
+		},
+		Entry("from no user data", "user-data-initial-reference", nil),
+		Entry("when replacing an inline staging reference", "user-data-reference-migration", &corev1.LocalObjectReference{Name: "local-secret"}),
+	)
 	Context("When reconciling a resource", func() {
 		const resourceName = "test-resource"
 		const namespaceName = "default"
@@ -2246,8 +2284,8 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Expect(reconciler.willTriggerProvisioning(staleCI)).To(BeTrue(), "expected true for stale job state %s", state)
 			}
 
-			Expect(storageGateCondition(nil)).To(Equal(osacv1alpha1.ComputeInstanceConditionProvisioned))
-			Expect(storageGateCondition(&kubevirtv1.VirtualMachine{})).To(Equal(osacv1alpha1.ComputeInstanceConditionConfigurationApplied))
+			Expect(storageGateCondition(nil, false)).To(Equal(osacv1alpha1.ComputeInstanceConditionProvisioned))
+			Expect(storageGateCondition(&kubevirtv1.VirtualMachine{}, false)).To(Equal(osacv1alpha1.ComputeInstanceConditionConfigurationApplied))
 
 			By("Subcase B: envtest Reconcile with ManagementStateManual bypasses CSP gate when CSP storage is unready")
 			const manualName = "test-ci-nontrigger-manual"
@@ -2295,7 +2333,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				wantReason  string
 			}{
 				{name: "test-ci-nontrigger-running", jobState: osacv1alpha1.NetworkJobStateRunning, wantRequeue: true, wantReason: osacv1alpha1.ReasonWaitingForVM},
-				{name: "test-ci-nontrigger-retrying", jobState: osacv1alpha1.NetworkJobStateRetrying, wantRequeue: true, wantReason: osacv1alpha1.ReasonWaitingForVM},
+				{name: "test-ci-nontrigger-retrying", jobState: osacv1alpha1.NetworkJobStateRetrying, wantRequeue: true, wantReason: "RetryScheduled"},
 				{name: "test-ci-nontrigger-succeeded", jobState: osacv1alpha1.NetworkJobStateSucceeded, wantRequeue: false, wantReason: osacv1alpha1.ReasonWaitingForVM},
 				// Failed is final until the spec changes, so unlike a backoff it
 				// does not requeue.
@@ -2349,6 +2387,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Expect(condJob).NotTo(BeNil())
 				Expect(condJob.Reason).NotTo(Equal(osacv1alpha1.ReasonTenantNotReady))
 				Expect(condJob.Reason).To(Equal(tc.wantReason))
+				Expect(updatedJob.Status.LastProvisioningFailure).To(BeNil())
 			}
 		})
 
@@ -3156,7 +3195,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(res.RequeueAfter).To(BeNumerically(">", defaultPreconditionRequeueInterval))
 			Expect(capture.count).To(Equal(1))
 			Expect(catalog.listCallCount).To(Equal(catalogCalls))
-			expectCondition(getCI(nn), osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, osacv1alpha1.ReasonWaitingForVM)
+			expectCondition(getCI(nn), osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "RetryScheduled")
 			waitForCachedCI(reconciler, nn)
 
 			By("Step 2: when backoff has elapsed but CSP tier silver is unmapped, the retry is gated on storage readiness")
@@ -3168,9 +3207,11 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(gated.Status.Jobs).To(HaveLen(1))
 			Expect(gated.Status.Jobs[0].State).To(Equal(osacv1alpha1.NetworkJobStateRetrying))
 			Expect(gated.Status.Jobs[0].Attempt).To(Equal(int32(1)))
-			cond := expectCondition(gated, osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, osacv1alpha1.ReasonTenantNotReady)
-			Expect(cond.Message).To(ContainSubstring("missing tier(s): silver"))
+			cond := expectCondition(gated, osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "RetryScheduled")
+			Expect(cond.Message).To(Equal("A provisioning attempt failed; another attempt is scheduled."))
+			Expect(gated.Status.LastProvisioningFailure).NotTo(BeNil())
 			Expect(gated.Status.Jobs[0].LastFailure).NotTo(BeNil())
+			Expect(gated.Status.LastProvisioningFailure.ObservedAt.Time.Equal(gated.Status.Jobs[0].LastFailure.ObservedAt.Time)).To(BeTrue())
 			waitForCachedCI(reconciler, nn)
 
 			By("clearing the old configuration failure while the due retry is still storage-gated")
@@ -3183,6 +3224,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(changed.Status.Jobs[0].Attempt).To(Equal(int32(1)))
 			Expect(changed.Status.Jobs[0].Message).To(Equal(gated.Status.Jobs[0].Message))
 			Expect(changed.Status.Jobs[0].LastFailure).To(BeNil())
+			Expect(changed.Status.LastProvisioningFailure).To(BeNil())
 			waitForCachedCI(reconciler, nn)
 
 			By("Step 3: once silver is mapped in Tenant.status.storageClasses, the elapsed-backoff retry triggers with injected StorageClasses and JIT tier/backend data")

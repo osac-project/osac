@@ -178,11 +178,14 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				Namespace:                "osac",
 				KVMountPath:              "secret",
 				KeycloakIssuerURL:        keycloakServer.URL,
-				KeycloakClientID:         "my-client",
+				KeycloakClientIDFile:     path + ".id",
 				KeycloakClientSecretFile: path,
 			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
+			_, err = source.VaultToken(ctx, "tenant-a")
+			Expect(err).To(MatchError(ContainSubstring("failed to read client identifier file")))
+			Expect(os.WriteFile(path+".id", []byte("my-client"), 0o600)).To(Succeed())
 			_, err = source.VaultToken(ctx, "tenant-a")
 			Expect(err).To(MatchError(ContainSubstring("failed to read client secret file")))
 			Expect(os.WriteFile(path, []byte("my-secret"), 0o600)).To(Succeed())

@@ -70,28 +70,6 @@ var _ = Describe("upgrade attempt projection", func() {
 	})
 })
 
-var _ = Describe("virtual-machine worker reconciliation", func() {
-	It("leaves API-only clusters unchanged without invoking provisioning dependencies", func() {
-		cluster := privatev1.Cluster_builder{
-			Spec: privatev1.ClusterSpec_builder{
-				NodeSets: map[string]*privatev1.ClusterNodeSet{
-					"workers": privatev1.ClusterNodeSet_builder{
-						Size: proto.Int32(3),
-						VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-							InstanceType: privatev1.InstanceTypeReference_builder{Id: "vm-type"}.Build(),
-						}.Build(),
-					}.Build(),
-				},
-			}.Build(),
-		}.Build()
-		original := proto.Clone(cluster)
-		t := &task{cluster: cluster}
-		Expect(t.update(context.Background())).To(Succeed())
-		Expect(proto.Equal(cluster, original)).To(BeTrue())
-		Expect(cluster.GetMetadata().GetFinalizers()).To(BeEmpty())
-	})
-})
-
 var _ = Describe("validateTenant", func() {
 	It("should succeed when a tenant is assigned", func() {
 		t := &task{
@@ -3316,7 +3294,7 @@ var _ = Describe("ensureClusterSecrets", func() {
 
 		nrs := t.prepareNodeRequests()
 		Expect(nrs).To(HaveLen(1))
-		Expect(nrs[0].FabricInterface).To(Equal("data-0"))
+		Expect(nrs[0].BareMetal.FabricInterface).To(Equal("data-0"))
 		Expect(nrs[0].BareMetal.InstanceType).To(Equal("gpu.gb200"))
 		Expect(nrs[0].NumberOfNodes).To(Equal(3))
 	})

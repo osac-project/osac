@@ -242,4 +242,50 @@ var _ = Describe("BareMetalHardwareSpec contract validation", func() {
 			Expect(err.Error()).To(ContainSubstring("network port names must be unique"))
 		})
 	})
+
+	Describe("Secure boot support declaration", func() {
+		secureBootPtr := func(value bool) *bool {
+			return &value
+		}
+
+		DescribeTable("exposes the same optional bool in both API schemas",
+			func(spec proto.Message) {
+				field := spec.ProtoReflect().Descriptor().Fields().ByName("uefi_secure_boot_supported")
+				Expect(field).ToNot(BeNil())
+				Expect(field.Number()).To(Equal(protoreflect.FieldNumber(7)))
+				Expect(field.Kind()).To(Equal(protoreflect.BoolKind))
+				Expect(field.HasPresence()).To(BeTrue())
+			},
+			Entry("private", privatev1.BareMetalHardwareSpec_builder{}.Build()),
+			Entry("public", publicv1.BareMetalHardwareSpec_builder{}.Build()),
+		)
+
+		DescribeTable("accepts a valid hardware spec with the declaration set or unset",
+			func(declaration *bool) {
+				spec := privatev1.BareMetalHardwareSpec_builder{
+					Cpu: privatev1.BareMetalCPUSpec_builder{
+						Cores:          16,
+						Architecture:   "amd64",
+						ThreadsPerCore: 2,
+					}.Build(),
+					Memory: privatev1.BareMetalMemorySpec_builder{
+						TotalGb: 64,
+					}.Build(),
+					NetworkPorts: []*privatev1.BareMetalNetworkPortSpec{
+						privatev1.BareMetalNetworkPortSpec_builder{
+							Name:  "data-0",
+							Role:  "fabric",
+							Type:  "Ethernet",
+							Speed: "25Gbps",
+						}.Build(),
+					},
+					UefiSecureBootSupported: declaration,
+				}.Build()
+				Expect(validator.Validate(spec)).To(Succeed())
+			},
+			Entry("unset", nil),
+			Entry("true", secureBootPtr(true)),
+			Entry("false", secureBootPtr(false)),
+		)
+	})
 })

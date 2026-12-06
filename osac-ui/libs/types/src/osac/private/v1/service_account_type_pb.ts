@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/service_account_type.proto.
  */
 export const file_osac_private_v1_service_account_type: GenFile = /*@__PURE__*/
-  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvc2VydmljZV9hY2NvdW50X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKlAgoOU2VydmljZUFjY291bnQSCgoCaWQYASABKAkSMwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGFCBrpIA8gBARIxCgRzcGVjGAMgASgLMiMub3NhYy5wcml2YXRlLnYxLlNlcnZpY2VBY2NvdW50U3BlYxI1CgZzdGF0dXMYBCABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VydmljZUFjY291bnRTdGF0dXM6aLpIZRpjChdzZXJ2aWNlX2FjY291bnQucHJvamVjdBIrc2VydmljZSBhY2NvdW50cyBjYW5ub3QgYmVsb25nIHRvIGEgcHJvamVjdBobdGhpcy5tZXRhZGF0YS5wcm9qZWN0ID09ICcnIhQKElNlcnZpY2VBY2NvdW50U3BlYyKkAwoUU2VydmljZUFjY291bnRTdGF0dXMSPAoNY2xpZW50X3NlY3JldBgBIAEoCzIlLm9zYWMucHJpdmF0ZS52MS5TZWNyZXRMb2NhbFJlZmVyZW5jZRIzCgVzdGF0ZRgCIAEoDjIkLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFN0YXRlEhQKB21lc3NhZ2UYAyABKAlIAIgBARJZChVzZWNyZXRfcm90YXRpb25fc3RhdGUYBCABKA4yMi5vc2FjLnByaXZhdGUudjEuU2VydmljZUFjY291bnRTZWNyZXRSb3RhdGlvblN0YXRlQgaKtRgCCAESJAoUa2V5Y2xvYWtfY2xpZW50X3V1aWQYBSABKAlCBoq1GAIIARJKChNyZWdpc3RyYXRpb25fc2VjcmV0GAYgASgLMiUub3NhYy5wcml2YXRlLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlQgaKtRgCCAESKgoac2VjcmV0X3JvdGF0aW9uX2dlbmVyYXRpb24YByABKAlCBoq1GAIIAUIKCghfbWVzc2FnZSqiAQoTU2VydmljZUFjY291bnRTdGF0ZRIlCiFTRVJWSUNFX0FDQ09VTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1TRVJWSUNFX0FDQ09VTlRfU1RBVEVfUEVORElORxABEh8KG1NFUlZJQ0VfQUNDT1VOVF9TVEFURV9SRUFEWRACEiAKHFNFUlZJQ0VfQUNDT1VOVF9TVEFURV9GQUlMRUQQAyr7AQohU2VydmljZUFjY291bnRTZWNyZXRSb3RhdGlvblN0YXRlEjUKMVNFUlZJQ0VfQUNDT1VOVF9TRUNSRVRfUk9UQVRJT05fU1RBVEVfVU5TUEVDSUZJRUQQABIxCi1TRVJWSUNFX0FDQ09VTlRfU0VDUkVUX1JPVEFUSU9OX1NUQVRFX1BFTkRJTkcQARIzCi9TRVJWSUNFX0FDQ09VTlRfU0VDUkVUX1JPVEFUSU9OX1NUQVRFX0NPTVBMRVRFRBACEi8KK1NFUlZJQ0VfQUNDT1VOVF9TRUNSRVRfUk9UQVRJT05fU1RBVEVfRVJST1IQAxoGirUYAggBQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type]);
+  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvc2VydmljZV9hY2NvdW50X3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSKlAgoOU2VydmljZUFjY291bnQSCgoCaWQYASABKAkSMwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGFCBrpIA8gBARIxCgRzcGVjGAMgASgLMiMub3NhYy5wcml2YXRlLnYxLlNlcnZpY2VBY2NvdW50U3BlYxI1CgZzdGF0dXMYBCABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VydmljZUFjY291bnRTdGF0dXM6aLpIZRpjChdzZXJ2aWNlX2FjY291bnQucHJvamVjdBIrc2VydmljZSBhY2NvdW50cyBjYW5ub3QgYmVsb25nIHRvIGEgcHJvamVjdBobdGhpcy5tZXRhZGF0YS5wcm9qZWN0ID09ICcnIlQKF1NlcnZpY2VBY2NvdW50UmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZ0ZW5hbnQYBCABKAkiFAoSU2VydmljZUFjY291bnRTcGVjIqQDChRTZXJ2aWNlQWNjb3VudFN0YXR1cxI8Cg1jbGllbnRfc2VjcmV0GAEgASgLMiUub3NhYy5wcml2YXRlLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlEjMKBXN0YXRlGAIgASgOMiQub3NhYy5wcml2YXRlLnYxLlNlcnZpY2VBY2NvdW50U3RhdGUSFAoHbWVzc2FnZRgDIAEoCUgAiAEBElkKFXNlY3JldF9yb3RhdGlvbl9zdGF0ZRgEIAEoDjIyLm9zYWMucHJpdmF0ZS52MS5TZXJ2aWNlQWNjb3VudFNlY3JldFJvdGF0aW9uU3RhdGVCBoq1GAIIARIkChRrZXljbG9ha19jbGllbnRfdXVpZBgFIAEoCUIGirUYAggBEkoKE3JlZ2lzdHJhdGlvbl9zZWNyZXQYBiABKAsyJS5vc2FjLnByaXZhdGUudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2VCBoq1GAIIARIqChpzZWNyZXRfcm90YXRpb25fZ2VuZXJhdGlvbhgHIAEoCUIGirUYAggBQgoKCF9tZXNzYWdlKqIBChNTZXJ2aWNlQWNjb3VudFN0YXRlEiUKIVNFUlZJQ0VfQUNDT1VOVF9TVEFURV9VTlNQRUNJRklFRBAAEiEKHVNFUlZJQ0VfQUNDT1VOVF9TVEFURV9QRU5ESU5HEAESHwobU0VSVklDRV9BQ0NPVU5UX1NUQVRFX1JFQURZEAISIAocU0VSVklDRV9BQ0NPVU5UX1NUQVRFX0ZBSUxFRBADKvsBCiFTZXJ2aWNlQWNjb3VudFNlY3JldFJvdGF0aW9uU3RhdGUSNQoxU0VSVklDRV9BQ0NPVU5UX1NFQ1JFVF9ST1RBVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEjEKLVNFUlZJQ0VfQUNDT1VOVF9TRUNSRVRfUk9UQVRJT05fU1RBVEVfUEVORElORxABEjMKL1NFUlZJQ0VfQUNDT1VOVF9TRUNSRVRfUk9UQVRJT05fU1RBVEVfQ09NUExFVEVEEAISLworU0VSVklDRV9BQ0NPVU5UX1NFQ1JFVF9ST1RBVElPTl9TVEFURV9FUlJPUhADGgaKtRgCCAFCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_osac_private_v1_metadata_type, file_osac_private_v1_secret_type]);
 
 /**
  * A tenant-owned machine identity. Its client credential is stored in a separate Secret resource.
@@ -74,6 +74,44 @@ export const ServiceAccountSchema: GenMessage<ServiceAccount> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_service_account_type, 0);
 
 /**
+ * Reference to a ServiceAccount resource.
+ *
+ * @generated from message osac.private.v1.ServiceAccountReference
+ */
+export type ServiceAccountReference = Message<"osac.private.v1.ServiceAccountReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * Service accounts currently live only in the default (empty) project.
+   *
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * Tenant where the referenced object lives.
+   *
+   * @generated from field: string tenant = 4;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ServiceAccountReference.
+ * Use `create(ServiceAccountReferenceSchema)` to create a new message.
+ */
+export const ServiceAccountReferenceSchema: GenMessage<ServiceAccountReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_service_account_type, 1);
+
+/**
  * ServiceAccountSpec is empty. Access is assigned through RoleBindings.
  *
  * @generated from message osac.private.v1.ServiceAccountSpec
@@ -86,7 +124,7 @@ export type ServiceAccountSpec = Message<"osac.private.v1.ServiceAccountSpec"> &
  * Use `create(ServiceAccountSpecSchema)` to create a new message.
  */
 export const ServiceAccountSpecSchema: GenMessage<ServiceAccountSpec> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_service_account_type, 1);
+  messageDesc(file_osac_private_v1_service_account_type, 2);
 
 /**
  * Server-controlled service-account identity. Credential bytes are stored in a separate Secret.
@@ -150,7 +188,7 @@ export type ServiceAccountStatus = Message<"osac.private.v1.ServiceAccountStatus
  * Use `create(ServiceAccountStatusSchema)` to create a new message.
  */
 export const ServiceAccountStatusSchema: GenMessage<ServiceAccountStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_service_account_type, 2);
+  messageDesc(file_osac_private_v1_service_account_type, 3);
 
 /**
  * Current lifecycle state of a service account.

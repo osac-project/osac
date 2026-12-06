@@ -44,8 +44,8 @@ var _ = Describe("BareMetalInstance networking", func() {
 		hostType := id
 		attachmentName := "baremetalinstance-" + id + "-data-0"
 
-		createAvailableBareMetalHostWithInterfaceMACs(hostName, namespace, hostType, interfaceMACAnnotation)
 		DeferCleanup(func() { deleteBareMetalHost(hostName, namespace) })
+		createAvailableBareMetalHostWithInterfaceMACs(hostName, namespace, hostType, interfaceMACAnnotation)
 
 		By("creating a tenant BareMetalInstance requesting the fake host")
 		cmd := exec.Command("kubectl", "create", "-f", "-")

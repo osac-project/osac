@@ -901,6 +901,8 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 				"/osac.public.v1.InstanceTypes/List":                 {},
 				"/osac.public.v1.NATGateways/Get":                    {},
 				"/osac.public.v1.NATGateways/List":                   {},
+				"/osac.public.v1.Notifications/Get":                  {},
+				"/osac.public.v1.Notifications/List":                 {},
 				"/osac.public.v1.ProjectMemberships/List":            {},
 				"/osac.public.v1.Projects/List":                      {},
 				"/osac.public.v1.QuotaUsage/Get":                     {},
@@ -1015,6 +1017,19 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 			adminCreate, err := evaluator.Evaluate(ctx, adminReader, "/osac.private.v1.Hubs/Create")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(adminCreate.Allowed).To(BeTrue())
+
+			clientNotificationCreate, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/Create")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(clientNotificationCreate.Allowed).To(BeFalse())
+
+			tenantAdminNotificationCreate, err := evaluator.Evaluate(ctx, makeUser([]any{"tenant-admin"}, []any{}),
+				"/osac.public.v1.Notifications/Create")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tenantAdminNotificationCreate.Allowed).To(BeTrue())
+
+			clientNotificationList, err := evaluator.Evaluate(ctx, clientContext, "/osac.public.v1.Notifications/List")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(clientNotificationList.Allowed).To(BeTrue())
 		})
 	})
 
@@ -1142,6 +1157,64 @@ var _ = Describe("OPA Authorization Evaluator", func() {
 			Entry("Update: cloud-provider-admin admin realm role", privateAssignmentsUpdate, "billing-test",
 				[]any{"cloud-provider-admin"}, []any{}, true),
 			Entry("Update: tenant user", privateAssignmentsUpdate, "billing-test", []any{"user"}, []any{}, false),
+		)
+	})
+
+	Describe("catalog pricing inputs authorization", func() {
+		const privateCatalogPricingInputsList = "/osac.private.v1.CatalogPricingInputs/List"
+		DescribeTable("only admins may list the metered catalog inventory",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"user"}, []any{"admins"}, true),
+			Entry("private: tenant admin", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateCatalogPricingInputsList, "catalog-pricing-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
+		)
+	})
+
+	Describe("provider rate card items authorization", func() {
+		const privateProviderRateCardItemsList = "/osac.private.v1.ProviderRateCardItems/List"
+		DescribeTable("only admins may list provider rate card items",
+			func(ctx context.Context, method string, username string, roles []any, groups []any, allowed bool) {
+				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+				Expect(err).ToNot(HaveOccurred())
+				authContext := &AuthContext{
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(Equal(allowed))
+			},
+			Entry("private: admin group", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"user"}, []any{"admins"}, true),
+			Entry("private: tenant admin", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-admin"}, []any{}, false),
+			Entry("private: tenant reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"tenant-reader"}, []any{}, false),
+			Entry("private: cloud provider reader", privateProviderRateCardItemsList, "rate-card-test",
+				[]any{"cloud-provider-reader"}, []any{}, false),
 		)
 	})
 

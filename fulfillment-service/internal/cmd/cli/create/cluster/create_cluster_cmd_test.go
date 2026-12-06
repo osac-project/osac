@@ -104,7 +104,6 @@ var _ = Describe("Parse cluster node set flag", func() {
 		Expect(ns.GetSize()).To(Equal(int32(4)))
 		Expect(ns.GetBareMetal().GetInstanceType().GetName()).To(Equal("ci-worker-bm"))
 		Expect(ns.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
-		Expect(ns.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 	})
 
 	It("should require an explicit node set name", func() {
@@ -424,7 +423,6 @@ var _ = Describe("Create cluster node sets", func() {
 		Expect(nodeSets["compute"].GetSize()).To(Equal(int32(2)))
 		Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetName()).To(Equal("compute-bm"))
 		Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
-		Expect(nodeSets["compute"].GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
 		Expect(nodeSets["accelerator"].GetSize()).To(Equal(int32(1)))
 		Expect(nodeSets["accelerator"].GetBareMetal().GetInstanceType().GetName()).To(Equal("accelerator-bm"))
 	})

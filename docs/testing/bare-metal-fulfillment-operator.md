@@ -32,8 +32,9 @@ make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=
 The infrastructure overlay disables Keycloak and its OpenBao integration.
 The fixture setup supplies test OAuth credentials for the mock token endpoint.
 The happy path checks host claim and release with credentials from a mock
-TLS gRPC Secret API. The suite loads the pinned WireMock gRPC extension into
-the Quay image and derives its descriptors from the generated OSAC APIs.
+TLS gRPC Secret API. The WireMock image includes the pinned gRPC extension.
+The suite derives descriptors from the generated OSAC APIs and mounts them
+through a ConfigMap.
 The recovery cases exercise empty NetBox lists, connections closed without a
 response, HTTP 500 responses, and timeouts. A missing BMC Secret makes BMF
 mark the device failed. Secret API timeouts and server errors preserve the

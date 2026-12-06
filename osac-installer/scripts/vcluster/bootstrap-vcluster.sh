@@ -65,30 +65,25 @@ copy_configmap_key() {
         || die "ConfigMap ${source_configmap} is missing in namespace ${source_namespace} of the outer cluster."
     [[ -s "${value_file}" ]] \
         || die "Key ${key} of ConfigMap ${source_configmap} in ${source_namespace} is empty."
+    vc_drop_for_recreate configmap "${destination_configmap}" "${destination_namespace}"
     vcluster_kubectl -n "${destination_namespace}" create configmap "${destination_configmap}" \
-        --from-file="${key}=${value_file}" --dry-run=client -o yaml \
-        | vcluster_kubectl -n "${destination_namespace}" apply -f - \
+        --from-file="${key}=${value_file}" \
         || die "Cannot create configmap ${destination_configmap} in vcluster namespace ${destination_namespace}."
     log "Created configmap ${destination_configmap} in vcluster namespace ${destination_namespace}."
 }
 
 create_namespaces() {
-    local namespace
-    for namespace in "${VCLUSTER_OSAC_NAMESPACE}" "${VCLUSTER_KAFKA_NAMESPACE}"; do
-        vcluster_kubectl create namespace "${namespace}" --dry-run=client -o yaml \
-            | vcluster_kubectl -n "${namespace}" apply -f - \
-            || die "Cannot create namespace ${namespace} in the vcluster."
-    done
+    vc_ensure_namespace "${VCLUSTER_OSAC_NAMESPACE}"
+    vc_ensure_namespace "${VCLUSTER_KAFKA_NAMESPACE}"
     log "Namespaces ${VCLUSTER_OSAC_NAMESPACE} and ${VCLUSTER_KAFKA_NAMESPACE} exist in the vcluster."
 }
 
 bind_system_admin() {
     # The E2E suites act as system:admin, OpenShift's admin user, which a
     # vcluster has no such user for: bind it to cluster-admin there.
+    vc_drop_for_recreate clusterrolebinding osac-e2e-system-admin
     vcluster_kubectl create clusterrolebinding osac-e2e-system-admin \
         --clusterrole=cluster-admin --user=system:admin \
-        --dry-run=client -o yaml \
-        | vcluster_kubectl apply -f - \
         || die "Cannot bind system:admin to cluster-admin in the vcluster."
     log "Bound system:admin to cluster-admin in the vcluster."
 }
@@ -109,7 +104,8 @@ copy_certificate_authority() {
     copy_secret_verbatim "${OUTER_CERT_MANAGER_NAMESPACE}" default-ca \
         cert-manager default-ca
 
-    vcluster_kubectl apply -f - <<'EOF' || die "Cannot create the default-ca ClusterIssuer in the vcluster."
+    vc_drop_for_recreate clusterissuer default-ca
+    vcluster_kubectl create -f - <<'EOF' || die "Cannot create the default-ca ClusterIssuer in the vcluster."
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -130,15 +126,13 @@ create_aap_service_account() {
     # Staged as Secret aap-vcluster-token (key token) for the chart's
     # config-as-code, which registers the run's AAP job credential from it;
     # the file copy serves out-of-band consumers.
+    vc_drop_for_recreate serviceaccount "${RUN}-aap" "${VCLUSTER_OSAC_NAMESPACE}"
     vcluster_kubectl -n "${VCLUSTER_OSAC_NAMESPACE}" create serviceaccount "${RUN}-aap" \
-        --dry-run=client -o yaml \
-        | vcluster_kubectl -n "${VCLUSTER_OSAC_NAMESPACE}" apply -f - \
         || die "Cannot create ServiceAccount ${RUN}-aap in the vcluster."
+    vc_drop_for_recreate clusterrolebinding "${RUN}-aap"
     vcluster_kubectl create clusterrolebinding "${RUN}-aap" \
         --clusterrole=cluster-admin \
         --serviceaccount="${VCLUSTER_OSAC_NAMESPACE}:${RUN}-aap" \
-        --dry-run=client -o yaml \
-        | vcluster_kubectl apply -f - \
         || die "Cannot bind ServiceAccount ${RUN}-aap to cluster-admin in the vcluster."
 
     local aap_token token_file="${WORK_DIR}/aap-token"

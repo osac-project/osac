@@ -79,7 +79,7 @@ while (( $# )); do
   a="$1"; shift
   val=""
   case "$a" in
-    --kubeconfig|--namespace|-n|-o|-l|--selector|--container|-f|--field-selector)
+    --kubeconfig|--namespace|-n|-o|-l|--selector|--container|--field-selector)
       val="${1:-}"; shift ;;
     -i|--ignore-not-found|--overwrite|--dry-run=client|--all) ;;
     --)
@@ -276,6 +276,14 @@ case "$cmd" in
       token)
         echo "${MOCK_CREATE_TOKEN-stub-aap-token-value}"
         exit 0 ;;
+      -f)
+        # A manifest from stdin (the ClusterIssuer create): consume it,
+        # log its kind and name like the apply branch does.
+        manifest="$(cat)"
+        kind="$(printf '%s\n' "$manifest" | awk '/^kind: /{print $2; exit}')"
+        name="$(printf '%s\n' "$manifest" | awk '/^  name: /{print $2; exit}')"
+        printf 'kubectl created %s %s\n' "${kind:-unknown}" "${name:-unknown}" >> "$MOCK_LOG"
+        exit 0 ;;
       *)
         echo "kubectl stub: unhandled create $*" >&2
         exit 1 ;;
@@ -311,7 +319,7 @@ case "$cmd" in
         fi
         # Fall through: an in-vcluster secret delete (bootstrap cleanup).
         ;&
-      clusterrolebinding|serviceaccount)
+      clusterrolebinding|serviceaccount|configmap|clusterissuer|secret)
         case "${MOCK_VC_DELETE:-ok}" in
           ok) exit 0 ;;
           notfound) echo 'Error from server (NotFound)' >&2; exit 1 ;;
@@ -1750,8 +1758,10 @@ class BootstrapVclusterTests(VclusterScriptsTest):
         remote = str(self.remote)
         vc = str(self.vc_kubeconfig)
         self.assert_in_order(
-            f"kubectl --kubeconfig {vc} create namespace osac"
-            " --dry-run=client -o yaml",
+            f"kubectl --kubeconfig {vc} get namespace osac -o name",
+            f"kubectl --kubeconfig {vc} create namespace osac",
+            f"kubectl --kubeconfig {vc} delete clusterrolebinding"
+            " osac-e2e-system-admin --ignore-not-found",
             f"kubectl --kubeconfig {vc} create clusterrolebinding"
             " osac-e2e-system-admin",
             f"make -C {INSTALLER} cert-manager",
@@ -1780,7 +1790,7 @@ class BootstrapVclusterTests(VclusterScriptsTest):
                          if c.startswith(f"kubectl --kubeconfig {self.vc_kubeconfig}"
                                          " -n cert-manager create secret generic"
                                          " default-ca")])
-        self.assertIn("kubectl applied ClusterIssuer default-ca", commands)
+        self.assertIn("kubectl created ClusterIssuer default-ca", commands)
         self.assertTrue([c for c in commands
                          if "wait --for=condition=Ready clusterissuer/default-ca"
                          " --timeout=120s" in c])

@@ -85,7 +85,10 @@ Install the published `osac` Helm chart into your namespace with
 `helm upgrade --install`. The chart deploys the OSAC Operator and its CRDs,
 the Fulfillment Service with an Envoy sidecar, an Ansible Automation
 Platform (AAP) instance and its bootstrap job, the OSAC web console, metering,
-and the Bare Metal Fulfillment Operator (BMaaS only).
+and the Bare Metal Fulfillment Operator (BMaaS only). On OpenShift, the
+APIs can alternatively be served through the cluster's own Gateway API
+instead of the bundled Envoy; see the
+[ingress drivers guide](ingress-drivers.md).
 
 The chart connects to the certificate issuer, CA bundle, Keycloak realm,
 PostgreSQL database, and Vault-compatible secret store supplied by your
@@ -738,7 +741,7 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | multicluster engine | `stable-2.17` | `v2.17.2` |
 | Streams for Apache Kafka | `stable` | `v3.2.1-10` |
 | trust-manager | `v0.20.0` (fixed) | `v0.20.0` |
-| Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` |
+| Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` (not deployed with `ingress.driver: gatewayapi`) |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
 | Keycloak | Not applicable | `26.6.4` |
 | Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.5.0`; confirm in `Chart.lock` | Release-specific |
@@ -1852,7 +1855,8 @@ Helm directly; the installation command in Section 4.3 supplies both.
 |---|---|
 | `service.externalHostname`, `service.internalHostname` | Public and internal API route host names. Set at installation. |
 | `service.variant` | `openshift` or `kind`. Use `openshift`. |
-| `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. |
+| `service.images.service`, `service.images.envoy` | Fulfillment Service and Envoy sidecar images. The Envoy image is unused with `ingress.driver: gatewayapi`. |
+| `service.ingress.driver` | Ingress driver: `envoy` (default, bundled proxy) or `gatewayapi` (the OpenShift CIO-managed Gateway API; OpenShift only). See the [ingress drivers guide](ingress-drivers.md). |
 | `service.certs.issuerRef.kind`, `service.certs.issuerRef.name` | cert-manager issuer for the service certificates. |
 | `service.certs.caBundle.configMap` | Name of the existing CA-bundle `ConfigMap` in the OSAC release namespace. OSAC components mount it, so it must contain the PEM bundle under the fixed `bundle.pem` key. This value does not create or rename the ConfigMap; the default name is `ca-bundle`. When using a custom name, set `operator.fulfillment.tls.caBundle.configMap`, `ui.api.fulfillment.certs.caBundle.configMap`, `ui.auth.certs.caBundle.configMap`, and `metering.certs.caBundle.configMap` to the same name. Include the Kafka broker CA and every other CA required by consumers of the bundle, including OSAC service connections and the OIDC/Keycloak endpoint. If BMaaS is enabled, also set `bmf.secretAPI.caBundle.configMap` to that name. Ask your platform administrators to make the bundle available under this name. See step 4 of [Section 7](#7-verifying-the-installation). |
 | `service.auth.issuerUrl` | OIDC issuer. Templated from `global.clusterDomain` by default. |
@@ -2706,8 +2710,11 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
    Depending on the enabled services, expect the following pods:
 
    - Always: `fulfillment-grpc-server`, `fulfillment-rest-gateway`,
-     `fulfillment-controller`, `fulfillment-ingress-proxy`, `osac-operator`,
-     and `osac-operator-console-proxy`.
+     `fulfillment-controller`, `osac-operator`,
+     and `osac-operator-console-proxy`. With the default `envoy` ingress
+     driver, also `fulfillment-ingress-proxy` (not deployed with
+     `ingress.driver: gatewayapi`; see the
+     [ingress drivers guide](ingress-drivers.md)).
    - When `aap.aap.instance.enabled` is `true`: the `osac-aap-*` pods.
    - With `ui.enabled`: `osac-ui`.
    - Always: the `osac-metering` pods.

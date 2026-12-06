@@ -89,6 +89,13 @@ The `osac` chart creates its database configuration Secrets and Certificate
 resources in this phase; cert-manager populates their client-certificate
 Secrets.
 
+The chart's APIs are served by one of two ingress drivers — the bundled
+Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
+Gateway API. The choice is a values toggle and changes nothing else in
+the phased flow; see the
+[ingress drivers guide](ingress-drivers.md) for the driver comparison,
+prerequisites, and the installer bridge the `gatewayapi` driver uses.
+
 ### Post-Install Hooks
 
 After phase 2, Helm runs post-install (and post-upgrade) hooks that

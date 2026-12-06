@@ -1283,7 +1283,8 @@ var _ = Describe("Synchronization", func() {
 
 			parentProject := privatev1.Project_builder{
 				Metadata: privatev1.Metadata_builder{
-					Name: "parent",
+					Name:   "parent",
+					Tenant: "acme",
 				}.Build(),
 				Spec: privatev1.ProjectSpec_builder{}.Build(),
 			}.Build()
@@ -1575,7 +1576,8 @@ var _ = Describe("Deletion Cleanup", func() {
 
 		parentProject := privatev1.Project_builder{
 			Metadata: privatev1.Metadata_builder{
-				Name: "parent",
+				Name:   "parent",
+				Tenant: "acme",
 			}.Build(),
 			Spec: privatev1.ProjectSpec_builder{}.Build(),
 		}.Build()

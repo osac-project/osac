@@ -75,9 +75,14 @@ def parse_time(s: str) -> datetime:
 
 
 # The CR stamps the API server writes and the meter's interval boundaries both
-# carry whole seconds, but they come from different clocks: comparisons between
-# the two allow one second of cross-clock truncation.
-CR_STAMP_TOLERANCE = timedelta(seconds=1)
+# carry whole seconds, but they come from different clocks, and the CR stamp
+# itself lags the metering stop: billing ends at the fulfillment DELETING
+# state transition while the anchor is the CR deletionTimestamp the controller
+# projects afterwards. Under parallel-suite load that projection was measured
+# at 3s (2026-11-30, 15-parallel cycle, c1v4), so the lower-bound tolerance
+# must cover it; it stays below one heartbeat interval (10s) so a genuinely
+# dropped final piece still fails the assertion.
+CR_STAMP_TOLERANCE = timedelta(seconds=5)
 
 # Release observations are taken on the test runner's clock after the resource
 # is confirmed gone, so they include polling delay and cross-clock skew. Allow

@@ -7,6 +7,22 @@ and skip conditions live in `tests/e2e/conftest.py` and the suite directories.
 Read both before extending or claiming coverage. Pytest collection proves
 import/selection readiness only, not deployed helper or lifecycle correctness.
 
+## Clusters
+
+`KUBECONFIG` is the hub, where the OSAC resources live. The infrastructure can
+live on another cluster: in a vcluster run the hub is the run's vcluster and the
+VMs, HyperShift objects and BareMetalHosts are on the outer cluster.
+
+| Variable | Meaning |
+|---|---|
+| `OSAC_VM_KUBECONFIG` | The cluster the operator creates infrastructure on: VMs, and for CaaS the Agents, InfraEnvs, HostedClusters, NodePools and HostedControlPlanes. Unset, CaaS reads them on the hub. |
+| `OSAC_BMH_KUBECONFIG` | The cluster holding the BareMetalHosts. Unset, the hub. |
+| `OSAC_CLUSTER_DOMAIN` | Ingress domain, for a hub without `ingresses.config.openshift.io` (a vcluster). Unset, read from the hub. |
+| `OSAC_KEYCLOAK_REALM` | The OSAC realm, default `osac`. Runs sharing one Keycloak each have their own. |
+
+The suites act as `system:admin`; a vcluster run binds that user to
+`cluster-admin` inside the vcluster.
+
 ## Suite boundaries
 
 | Suite (by directory/role) | Real | Faked or omitted |

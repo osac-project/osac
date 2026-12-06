@@ -129,6 +129,11 @@
             }
           },
           "additionalProperties": false
+        },
+        "mcpResourceURL": {
+          "type": "string",
+          "description": "Canonical MCP resource URL ending in /. When set, the bundled Keycloak scope hook configures the matching exchange client and synchronizes the installer-managed exchange secret.",
+          "default": ""
         }
       },
       "additionalProperties": true

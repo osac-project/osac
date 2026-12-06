@@ -556,6 +556,74 @@ helm upgrade --install osac-infra ./charts/osac-infra \
     --wait-for-jobs --timeout 30m
 ```
 
+When bundled Keycloak is enabled, `osac-infra` reconciles the `osac-api`
+client scope, its audience mapper, and the scope's first-party client
+assignments during install and upgrade. This repairs an existing realm without
+requiring `keycloak.realmOverwrite`. When `keycloak.enabled` is `false`,
+configure the same scope, mapper, and default-scope assignment in the external
+realm. If MCP token exchange fails, inspect the Keycloak hook job logs; the
+exchanged token must contain the `osac-api` audience.
+
+For bundled Keycloak with MCP enabled and development fixtures disabled, set
+`keycloak.mcpResourceURL` to the same canonical MCP resource URL used by
+`service.mcp.exchangeClientId`. When `keycloak.devFixtures.enabled` is `true`,
+set `keycloak.devFixtures.mcpResourceURL` instead. The upgrade hook creates the
+exchange client if it is absent, updates an existing client's configuration,
+and synchronizes its secret with the installer-managed exchange secret.
+
+For a configured bundled MCP installation, after the credential-copy hook
+completes, synchronize the exchange credential into the OSAC namespace. Set
+`MCP_EXCHANGE_CREDENTIALS_SECRET` to the value configured as
+`service.mcp.exchangeCredentialsSecret`; the bundled default is
+`osac-mcp-exchange-credentials`. If `fulfillment-mcp-server` already exists,
+restart it because the server reads that credential only at startup. On a fresh
+install, Phase 2 creates the server with the current credential, so no restart
+is needed:
+
+```bash
+set -euo pipefail
+MCP_EXCHANGE_CREDENTIALS_SECRET="${MCP_EXCHANGE_CREDENTIALS_SECRET:-osac-mcp-exchange-credentials}"
+keycloak_secret="$(oc get secret keycloak-client-secrets -n keycloak \
+    -o jsonpath='{.data.osac-mcp-exchange}')"
+if [[ -z "$keycloak_secret" ]]; then
+    echo "No MCP exchange credential is configured; skipping MCP verification"
+    exit 0
+fi
+if oc get secret "$MCP_EXCHANGE_CREDENTIALS_SECRET" -n "$NS" \
+    --ignore-not-found -o name | grep -q .; then
+    mcp_secret="$(oc get secret "$MCP_EXCHANGE_CREDENTIALS_SECRET" -n "$NS" \
+        -o jsonpath='{.data.client-secret}')"
+else
+    mcp_secret=""
+fi
+if [[ "$mcp_secret" != "$keycloak_secret" ]]; then
+    mcp_secret_file="$(mktemp)"
+    trap 'rm -f "$mcp_secret_file"' EXIT
+    chmod 600 "$mcp_secret_file"
+    printf '%s' "$keycloak_secret" | base64 -d > "$mcp_secret_file"
+    oc create secret generic "$MCP_EXCHANGE_CREDENTIALS_SECRET" \
+        --from-file=client-secret="$mcp_secret_file" \
+        -n "$NS" --dry-run=client -o yaml | oc apply -f -
+fi
+mcp_server_resource="$(oc get deployment fulfillment-mcp-server -n "$NS" \
+    --ignore-not-found -o name)"
+if [[ -n "$mcp_server_resource" ]]; then
+    oc rollout restart deployment/fulfillment-mcp-server -n "$NS"
+    oc rollout status deployment/fulfillment-mcp-server -n "$NS" --timeout=5m
+else
+    echo "fulfillment-mcp-server is not installed yet; Phase 2 will start it"
+fi
+```
+
+For an external realm, create a client scope named `osac-api` with
+`include.in.token.scope` set to `false`. Add the `osac-api-aud` audience mapper
+to that scope with type `oidc-audience-mapper`, protocol `openid-connect`,
+consent not required, `included.custom.audience` set to `osac-api`, and
+`access.token.claim` set to `true`. Assign `osac-api` as a default client scope
+on `osac-cli`, `osac-ui`, `osac-admin`, `osac-ui-backend`, and
+`osac-csi-driver`. Also assign it to the confidential MCP token-exchange client
+whose client ID is the canonical MCP public URL ending in `/`.
+
 ### Phase 2: install the OSAC platform
 
 Use Helm 4 when it supports your cluster's Kubernetes version. Helm 4 is

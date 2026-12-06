@@ -113,6 +113,8 @@ import {
   VolumesDeleteResponse,
   VolumesGetRequest,
   VolumesGetResponse,
+  VolumesListRequest,
+  VolumesListResponse,
 } from '@osac/types';
 import {
   BareMetalInstanceCatalogItems,
@@ -835,6 +837,9 @@ export type MockTransportOverrides = {
   onExternalIpAttachmentDelete?: (
     req: ExternalIPAttachmentsDeleteRequest,
   ) => ExternalIPAttachmentsDeleteResponse | Promise<ExternalIPAttachmentsDeleteResponse>;
+  onVolumeList?: (
+    req: VolumesListRequest,
+  ) => VolumesListResponse | Promise<VolumesListResponse>;
   onVolumeGet?: (req: VolumesGetRequest) => VolumesGetResponse | Promise<VolumesGetResponse>;
   onVolumeCreate?: (
     req: VolumesCreateRequest,
@@ -1897,11 +1902,16 @@ export const createMockConnectTransport = (
       });
 
       router.service(Volumes, {
-        list: () => ({
-          items: volumes,
-          size: volumes.length,
-          total: volumes.length,
-        }),
+        list: (req) => {
+          if (overrides.onVolumeList) {
+            return overrides.onVolumeList(req);
+          }
+          return {
+            items: volumes,
+            size: volumes.length,
+            total: volumes.length,
+          };
+        },
         get: (req) => {
           if (overrides.onVolumeGet) {
             return overrides.onVolumeGet(req);

@@ -34,7 +34,6 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, MCPToolError
 from tests.e2e.networking import cidrs
 from tests.e2e.networking.teardown import (
-    nat_gateway_ids,
     teardown_external_ip,
     teardown_external_ip_attachment,
     teardown_nat,
@@ -367,43 +366,29 @@ def _mcp_delete(client: MCPClient, tool: str, arguments: dict[str, Any], expecte
 
 
 _MCP_REMOVAL_SPECS = {
-    "external_ip_attachment": (
-        "list_external_ip_attachment_ids",
-        "externalipattachment",
-        "externalipattachment",
-        WaitResourceKind.EXTERNAL_IP_ATTACHMENT,
-    ),
-    "nat_gateway": ("", "natgateway", "natgateway", WaitResourceKind.NAT_GATEWAY),
-    "external_ip": ("list_external_ip_ids", "externalip", "externalip", WaitResourceKind.EXTERNAL_IP),
-    "subnet": ("list_subnet_ids", "subnets.osac.openshift.io", "subnet", WaitResourceKind.SUBNET),
-    "security_group": (
-        "list_security_group_ids",
-        "securitygroups.osac.openshift.io",
-        "securitygroup",
-        WaitResourceKind.SECURITY_GROUP,
-    ),
-    "virtual_network": (
-        "list_virtual_network_ids",
-        "virtualnetwork",
-        "virtualnetwork",
-        WaitResourceKind.VIRTUAL_NETWORK,
-    ),
+    "external_ip_attachment": ("externalipattachment", "externalipattachment", WaitResourceKind.EXTERNAL_IP_ATTACHMENT),
+    "nat_gateway": ("natgateway", "natgateway", WaitResourceKind.NAT_GATEWAY),
+    "external_ip": ("externalip", "externalip", WaitResourceKind.EXTERNAL_IP),
+    "subnet": ("subnets.osac.openshift.io", "subnet", WaitResourceKind.SUBNET),
+    "security_group": ("securitygroups.osac.openshift.io", "securitygroup", WaitResourceKind.SECURITY_GROUP),
+    "virtual_network": ("virtualnetwork", "virtualnetwork", WaitResourceKind.VIRTUAL_NETWORK),
 }
 
 
 def _wait_mcp_network_removal(
     *, grpc: GRPCClient, k8s_hub_client: K8sClient, resource_type: str, resource_id: str
 ) -> None:
-    list_method, cr_resource, label_kind, resource_kind = _MCP_REMOVAL_SPECS[resource_type]
+    cr_resource, label_kind, resource_kind = _MCP_REMOVAL_SPECS[resource_type]
+    id_filter = f'this.id == "{resource_id}"'
 
-    def api_ids() -> list[str]:
-        if resource_type == "nat_gateway":
-            return nat_gateway_ids(grpc)
-        return getattr(grpc, list_method)()
+    def api_gone() -> bool:
+        return not grpc.list_with_filter(
+            service=f"{PUBLIC_API}.{_PUBLIC_SERVICES[resource_type]}/List", filter_expr=id_filter
+        )
 
     wait_owned_gone(
         description=f"MCP-deleted {resource_type} {resource_id} gone",
-        api_gone=lambda: resource_id not in api_ids(),
+        api_gone=api_gone,
         cr_gone=lambda: k8s_hub_client.is_absent_by_label(
             resource=cr_resource, label=f"osac.openshift.io/{label_kind}-uuid={resource_id}"
         ),
@@ -591,6 +576,9 @@ def mcp_network_stack(
                     resource_kind=WaitResourceKind.SUBNET,
                 )
                 original_subnet = _public_object(grpc, "subnet", subnet["id"])
+                assert original_subnet["spec"]["ipv4Cidr"] == subnet_cidr, (
+                    f"Subnet {subnet['id']} was created with {original_subnet['spec']['ipv4Cidr']}, not {subnet_cidr}"
+                )
                 network.update(
                     original_subnet_cidr=original_subnet["spec"]["ipv4Cidr"],
                     original_subnet_vnet_id=original_subnet["spec"]["virtualNetwork"]["id"],

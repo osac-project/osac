@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -327,6 +328,10 @@ def _mcp_token_source(
     *, mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, username: str
 ) -> Callable[[], str]:
     resource_url = f"{mcp_url.rstrip('/')}/"
+    issuer_url = f"{keycloak_url.rstrip('/')}/realms/{keycloak_realm}"
+    parsed_issuer = urlsplit(issuer_url)
+    if parsed_issuer.scheme != "https" or not parsed_issuer.hostname:
+        pytest.fail("The Keycloak issuer URL must be HTTPS with a hostname")
 
     def token_source() -> str:
         return get_mcp_token(
@@ -406,10 +411,16 @@ def mcp_external_pool(
         if pool.get("owned"):
             pool_id = str(pool.get("id", ""))
             pool_cr = str(pool.get("cr", ""))
+
+            def cr_gone() -> bool:
+                return not pool_cr or k8s_hub_client.is_absent(
+                    resource="externalippools.osac.openshift.io", name=pool_cr
+                )
+
             wait_owned_gone(
                 description=f"ExternalIPPool {pool_id} gone",
                 api_gone=lambda: pool_id not in private_grpc.list_external_ip_pool_ids(),
-                cr_gone=lambda: not pool_cr or not k8s_hub_client.is_present(resource="externalippool", name=pool_cr),
+                cr_gone=cr_gone,
                 delete=lambda: private_grpc.delete_external_ip_pool(pool_id=pool_id),
                 resource_kind=WaitResourceKind.EXTERNAL_IP_POOL,
                 resource_id=pool_id,

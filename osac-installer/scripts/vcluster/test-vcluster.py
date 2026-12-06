@@ -402,11 +402,11 @@ case "$cmd" in
     esac ;;
   exec)
     rest=("${positional[@]:2}")
-    # exec deployment/postgres -- psql -U postgres ... -c SQL (the
-    # postgres-databases.sh teardown shapes)
+    # exec deployment/postgres -- psql -U postgres ... -c SQL (the up
+    # flow's stale-database refusal and the verification scan's survivor
+    # check)
     if [[ "${positional[1]:-}" == deployment/postgres ]]; then
       case "$*" in
-        *"DROP DATABASE"*|*"DROP ROLE"*) echo "$*"; exit 0 ;;
         *"pg_database"*) echo "${MOCK_PG_DATABASE_EXIST:-0}"; exit 0 ;;
         *) echo "kubectl stub: unexpected postgres exec: $*" >&2; exit 1 ;;
       esac
@@ -2477,6 +2477,8 @@ class VclusterRunTests(VclusterScriptsTest):
             f"sibling kafka-users.sh delete {self.run}",
             f"sibling openbao-namespace.sh delete {self.run}",
             f"sibling keycloak-realm.sh delete {self.run}",
+            f"make -C {self.sandbox} uninstall-osac NS=osac",
+            f"make KUBECONFIG={vc}",
             f"kubectl --kubeconfig {vc} delete clusterrolebinding"
             " osac-e2e-system-admin",
             f"sibling vcluster-runtime.sh delete-cluster {self.run}",
@@ -2486,31 +2488,37 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertFalse(self.out_dir.exists())
         self.assertIn("down complete", result.stderr)
 
-    def test_down_drops_the_runs_shared_postgres_databases(self):
-        # db-init creates <run>_service idempotently (WHERE NOT EXISTS),
-        # so a database surviving the teardown is silently inherited by
-        # the next same-named run: stale tenants without their Keycloak
-        # organizations (live-verified: a from-scratch rerun failed every
-        # e2e fixture on the missing organization). Down must drop both
-        # databases and their roles, and verify they are gone.
+    def test_down_uninstalls_the_release_firing_the_db_drop_hook(self):
+        # The drop of the run's databases is db-init's inverse, so the
+        # chart owns it: the db-drop post-delete hook fires on helm
+        # uninstall and fails loudly when a database survives (the
+        # stale-inheritance bug this teardown closes; a same-named rerun
+        # otherwise inherits its predecessor's tenants). The phase uses
+        # the installer's own target with the exported KUBECONFIG
+        # pointing at the run's vcluster, and runs while the vcluster
+        # still lives: post-delete hooks do NOT fire on bare namespace
+        # deletion.
         self.out_dir.mkdir(exist_ok=True)
         (self.out_dir / "kubeconfig").write_text("vcluster\n")
         result = self.run_script(self.scripts / "vcluster-run.sh", "down", self.run)
         self.assert_success(result)
-        self.assertIn("phase 'postgres-databases' (done)", result.stderr)
-
-        # The drop itself, asserted against the script directly: the
-        # phase runner does not propagate the child's output.
-        direct = self.run_script(
-            self.scripts / "postgres-databases.sh", "delete", self.run)
-        self.assert_success(direct)
-        out = direct.stdout + direct.stderr
-        self.assertIn(f"Dropping database and role '{self.run}_service'", out)
-        self.assertIn(f"Dropping database and role '{self.run}_metering'", out)
-        self.assertIn(
-            f"Databases of run {self.run} are gone from the shared PostgreSQL.",
-            out,
-        )
+        commands = self.commands()
+        vc = str(self.vc_kubeconfig)
+        self.assertIn(f"make -C {self.sandbox} uninstall-osac NS=osac", commands)
+        self.assertIn(f"make KUBECONFIG={vc}", commands)
+        self.assertIn("phase 'uninstall-osac' (done)", result.stderr)
+        # After the aap-organization phase (its deprovision pod reads the
+        # chart-owned config-as-code secret the uninstall deletes) and
+        # before the bootstrap deletes and the vcluster's deletion.
+        deprovision = next(i for i, c in enumerate(commands)
+                           if f" run osac-aap-deprovision-{self.run} " in f" {c} ")
+        uninstall = commands.index(
+            f"make -C {self.sandbox} uninstall-osac NS=osac")
+        bootstrap = next(i for i, c in enumerate(commands)
+                         if c.startswith(f"kubectl --kubeconfig {vc}"
+                                         " delete clusterrolebinding"))
+        self.assertLess(deprovision, uninstall)
+        self.assertLess(uninstall, bootstrap)
 
     def test_down_verification_scan_is_name_anchored(self):
         self.out_dir.mkdir(exist_ok=True)
@@ -2553,7 +2561,8 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertIn("The AAP, Kafka and PostgreSQL footprints were removed", result.stderr)
         # The PostgreSQL databases are NOT survivors: db-init's
         # idempotent create turned survivors into silent stale-state
-        # inheritance, so the postgres-databases phase now drops them.
+        # inheritance, so the db-drop post-delete hook now drops them
+        # (fired by the uninstall-osac phase).
         self.assertNotIn("PostgreSQL databases", result.stderr)
 
     def test_down_deletes_the_runs_kafka_topics(self):

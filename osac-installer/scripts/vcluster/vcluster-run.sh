@@ -6,8 +6,10 @@
 # then prints the install command and the route follow-up. A phase failure
 # aborts with the phase name; no cleanup runs on failure: `down <run>` is the
 # remedy. `down <run>` tears down in a load-bearing order: the outer service
-# objects first (Kafka users, OpenBao, the Keycloak realm), then the
-# in-vcluster RBAC while the vcluster still exists (bootstrap delete runs
+# objects first (Kafka users, OpenBao, the Keycloak realm, the AAP
+# organization), then the OSAC release uninstall while the vcluster still
+# exists (its db-drop post-delete hook removes the run's databases from the
+# shared outer PostgreSQL), then the in-vcluster RBAC (bootstrap delete runs
 # BEFORE delete-cluster, so its deletions can actually reach the API), then
 # the vcluster itself, the output directory, and finally a verification scan
 # that fails loudly when anything named after the run survived.
@@ -105,7 +107,7 @@ cmd_up() {
     if outer_kubectl -n osac-infra exec deployment/postgres -- \
         psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${RUN}_service'" 2>/dev/null \
         | grep -q 1; then
-        die "Database '${RUN}_service' already exists in the shared PostgreSQL: a previous incarnation of run ${RUN} left it behind. Run 'make vcluster-down RUN=${RUN}' first -- its postgres-databases phase drops it -- or drop the database manually. Refusing to inherit stale state."
+        die "Database '${RUN}_service' already exists in the shared PostgreSQL: a previous incarnation of run ${RUN} left it behind. Run 'make vcluster-down RUN=${RUN}' first -- its uninstall-osac phase fires the chart's db-drop hook, which drops it -- or drop the database manually. Refusing to inherit stale state."
     fi
 
     run_phase "vcluster-check" "${SCRIPT_DIR}/vcluster-runtime.sh" check
@@ -257,7 +259,8 @@ for release in json.load(sys.stdin):
     # install provisioned from), and fails loudly when the playbook
     # fails. The same holds for the run's Kafka share (the kafka-users
     # phase deletes the pre-created topic CRs with the users) and its
-    # PostgreSQL databases (postgres-databases phase). The lab validates
+    # PostgreSQL databases (the db-drop post-delete hook the
+    # uninstall-osac phase fires drops them). The lab validates
     # fresh installations: nothing of the run survives the teardown on
     # the outer cluster.
     warn "The AAP, Kafka and PostgreSQL footprints were removed by their phases; the scan below covers the rest."
@@ -281,8 +284,18 @@ cmd_down() {
     run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" delete "${RUN}"
     run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" delete "${RUN}"
     run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" delete "${RUN}"
-    run_phase "postgres-databases" "${SCRIPT_DIR}/postgres-databases.sh" delete "${RUN}"
     run_phase "aap-organization" "${SCRIPT_DIR}/aap-organization.sh" delete "${RUN}"
+    # The chart's own teardown of the run's databases: uninstalling the
+    # release fires the db-drop post-delete hook (db-init's inverse,
+    # colocated with it in the chart, so the two cannot drift). It must
+    # run after aap-organization, which reads the chart-owned
+    # config-as-code secret the uninstall deletes, and before bootstrap
+    # and delete-cluster: post-delete hooks do NOT fire on bare
+    # namespace deletion, so the release must be uninstalled while the
+    # vcluster still lives. The exported KUBECONFIG points the target's
+    # helm at the run's vcluster; a failed hook fails the uninstall, and
+    # a failed uninstall fails this phase.
+    run_phase "uninstall-osac" make -C "${INSTALLER_DIR}" uninstall-osac NS=osac
     run_phase "bootstrap" "${SCRIPT_DIR}/bootstrap-vcluster.sh" delete "${RUN}"
     run_phase "delete-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" delete-cluster "${RUN}"
     run_phase "output-dir" remove_out_dir

@@ -569,6 +569,56 @@ def check_hook_scc_shapes() -> None:
         )
 
 
+def check_db_drop_hook() -> None:
+    """(f) The db-drop post-delete hook mirrors db-init's declarations.
+
+    The drop of the run's databases is db-init's inverse: same
+    declarations, same connection machinery, colocated in the chart so
+    the inverse cannot drift from the create. Every db-drop resource
+    must carry the post-delete hook annotation (the drop fires on helm
+    uninstall, never on bare namespace deletion), keep db-init's hook
+    weights, and the Job must run the drop script with db-init's env
+    contract -- failing loudly when a database survives.
+    """
+    docs = render("vmaas")
+    weights = {
+        ("Certificate", "osac-db-drop"): "-5",
+        ("Job", "osac-db-drop"): "5",
+        ("ConfigMap", "osac-db-drop-scripts"): "-6",
+        ("ServiceAccount", "osac-db-drop"): "-6",
+        ("Role", "osac-db-drop"): "-6",
+        ("RoleBinding", "osac-db-drop"): "-6",
+    }
+    for (kind, name), weight in weights.items():
+        doc = resource(docs, kind, name)
+        annotations = doc["metadata"]["annotations"]
+        assert annotations["helm.sh/hook"] == "post-delete", (
+            f"{kind}/{name} must be a post-delete hook"
+        )
+        assert annotations["helm.sh/hook-weight"] == weight, (
+            f"{kind}/{name} must keep db-init's hook weight {weight}"
+        )
+
+    job = resource(docs, "Job", "osac-db-drop")
+    container = job["spec"]["template"]["spec"]["containers"][0]
+    assert container["command"] == ["/bin/bash", "/scripts/db-drop.sh"], (
+        "the db-drop Job must run the chart's drop script"
+    )
+    env = {entry["name"]: entry.get("value", "") for entry in container["env"]}
+    assert env["INSTANCE_PREFIX"] == INSTANCE_ID, (
+        "the drop must target the run's own prefix, like db-init"
+    )
+    assert env["PGUSER"] == "postgres"
+
+    scripts = resource(docs, "ConfigMap", "osac-db-drop-scripts")["data"]["db-drop.sh"]
+    assert "DROP DATABASE IF EXISTS" in scripts and "WITH (FORCE)" in scripts, (
+        "the drop script must drop both databases with WITH (FORCE)"
+    )
+    assert "SELECT 1 FROM pg_database WHERE datname IN" in scripts, (
+        "the drop script must verify absence and fail the hook on a survivor"
+    )
+
+
 def check_suite_layers() -> None:
     """(e) The bmaas and caas layers select their suite's toggles."""
 
@@ -617,6 +667,7 @@ def main() -> None:
     check_publish_hook_credential_guard()
     check_floating_image_guard()
     check_hook_scc_shapes()
+    check_db_drop_hook()
     check_derived_names()
     check_suite_layers()
     print("vcluster render checks passed.")

@@ -599,9 +599,6 @@ var _ = Describe("Cluster upgrade", func() {
 		applyControlPlaneState(cluster,
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
-		applyNodeSetState(cluster, "compute",
-			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
-			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
 
 		current, err := getPublicCluster(ctx, cluster)
 		Expect(err).NotTo(HaveOccurred())
@@ -619,27 +616,22 @@ var _ = Describe("Cluster upgrade", func() {
 		gate := findUpgradeAdmissibleCondition(stored)
 		Expect(gate).NotTo(BeNil())
 		Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		active := stored.GetStatus().GetActiveUpgradeAttempt()
+		Expect(active).NotTo(BeNil())
+		Expect(active.GetNodeSets()).To(HaveLen(1))
 
-		observed := proto.Clone(stored).(*privatev1.Cluster)
+		applyNodeSetState(cluster, "compute",
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+
+		observed := getPrivateCluster(ctx, cluster)
 		delete(observed.GetStatus().GetNodeSets(), "gpu")
 		observed.GetStatus().GetNodeSets()["compute"].SetObservedVersion(targetSemver)
-		active := observed.GetStatus().GetActiveUpgradeAttempt()
-		Expect(active).NotTo(BeNil())
-		for _, nodeSet := range active.GetNodeSets() {
-			if nodeSet.GetNodeSetId() != "compute" {
-				continue
-			}
-			nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
-			nodeSet.SetStateTransitionTime(timestamppb.New(
-				time.Now().Add(-time.Second).Truncate(time.Second)))
-		}
 		observeCtx, cancelObserve := context.WithTimeout(ctx, 30*time.Second)
 		defer cancelObserve()
 		_, err = privateClusters.Update(observeCtx, privatev1.ClustersUpdateRequest_builder{
-			Object: observed,
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-				"status.node_sets", "status.active_upgrade_attempt", "status.upgrade_history",
-			}},
+			Object:     observed,
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.node_sets"}},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		_, err = privateClusters.Signal(observeCtx, privatev1.ClustersSignalRequest_builder{Id: cluster.GetId()}.Build())

@@ -1,5 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import {
+  Alert,
   Button,
   Content,
   Flex,
@@ -69,15 +70,6 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
   const detailsError =
     Boolean(error) && !(error instanceof ConnectError && error.code === Code.NotFound);
   const name = operator?.title || status.name || t('Unnamed operator');
-  const compatibility = operator
-    ? operator.minOcpVersion && operator.maxOcpVersion
-      ? `${operator.minOcpVersion} – ${operator.maxOcpVersion}`
-      : operator.minOcpVersion
-        ? `${operator.minOcpVersion}+`
-        : operator.maxOcpVersion
-          ? `≤ ${operator.maxOcpVersion}`
-          : ''
-    : '';
 
   return (
     <article aria-label={name}>
@@ -105,44 +97,34 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
                 </FlexItem>
               </Flex>
             </StackItem>
+            {status.message && (
+              <StackItem>
+                {status.state === AddOnOperatorInstallState.FAILED ? (
+                  <Alert variant="danger" isInline title={t('Operator installation failed')}>
+                    {status.message}
+                  </Alert>
+                ) : (
+                  <Content component="p">{status.message}</Content>
+                )}
+              </StackItem>
+            )}
             {operator?.description && (
               <StackItem>
                 <Content component="p">{operator.description}</Content>
               </StackItem>
             )}
-            {operator &&
-              (compatibility ||
-                operator.dependencies.length > 0 ||
-                operator.exclusions.length > 0) && (
-                <StackItem>
-                  <Flex spaceItems={{ default: 'spaceItemsXs' }} flexWrap={{ default: 'wrap' }}>
-                    {compatibility && (
-                      <FlexItem>
-                        <Label color="grey" isCompact>
-                          {t('OpenShift compatibility: {{range}}', { range: compatibility })}
-                        </Label>
-                      </FlexItem>
-                    )}
-                    {operator.dependencies.map((dependency) => (
-                      <FlexItem key={dependency.id || dependency.name}>
-                        <Label color="purple" isCompact>
-                          {t('Includes {{name}}', { name: dependency.name || dependency.id })}
-                        </Label>
-                      </FlexItem>
-                    ))}
-                    {operator.exclusions.map((exclusion) => (
-                      <FlexItem key={exclusion.id || exclusion.name}>
-                        <Label color="grey" isCompact>
-                          {t('Excludes {{name}}', { name: exclusion.name || exclusion.id })}
-                        </Label>
-                      </FlexItem>
-                    ))}
-                  </Flex>
-                </StackItem>
-              )}
-            {status.message && (
+            {operator && operator.dependencies.length > 0 && (
               <StackItem>
-                <Content component="p">{status.message}</Content>
+                <Flex spaceItems={{ default: 'spaceItemsXs' }} flexWrap={{ default: 'wrap' }}>
+                  <FlexItem>{t('Includes')}:</FlexItem>
+                  {operator.dependencies.map((dependency) => (
+                    <FlexItem key={dependency.id || dependency.name}>
+                      <Label color="purple" isCompact>
+                        {dependency.name || dependency.id}
+                      </Label>
+                    </FlexItem>
+                  ))}
+                </Flex>
               </StackItem>
             )}
             {reference?.id && isLoading && (

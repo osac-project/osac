@@ -35,7 +35,7 @@ const operator = create(AddOnOperatorSchema, {
   description: 'Installs GPU workloads',
   minOcpVersion: '4.17',
   maxOcpVersion: '4.19',
-  dependencies: [{ name: 'certificate-operator' }],
+  dependencies: [{ name: 'certificate-operator' }, { name: 'logging-operator' }],
   exclusions: [{ name: 'legacy-gpu' }],
 });
 
@@ -110,12 +110,19 @@ describe('cluster add-on operator outcomes', () => {
         message: 'Operator installation failed',
       }),
     ];
-    renderPage(cluster);
+    renderPage(cluster, { operators: [operator] });
 
-    await screen.findByText('Subscription timed out');
-    const row = screen.getByRole('article', { name: 'gpu-operator' });
+    await screen.findByRole('heading', { name: 'GPU Operator' });
+    const row = screen.getByRole('article', { name: 'GPU Operator' });
     expect(within(row).getByText('Failed')).toBeInTheDocument();
+    const alertTitle = within(row).getByRole('heading', {
+      name: 'Danger alert: Operator installation failed',
+    });
     expect(within(row).getByText('Subscription timed out')).toBeInTheDocument();
+    expect(
+      alertTitle.compareDocumentPosition(within(row).getByText('Installs GPU workloads')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const conditions = screen.getByRole('grid', { name: 'Cluster conditions' });
     expect(within(conditions).getByText('DEGRADED')).toBeInTheDocument();
     expect(within(conditions).getByText('Operator installation failed')).toBeInTheDocument();
@@ -155,12 +162,14 @@ describe('cluster add-on operator outcomes', () => {
     await screen.findByRole('heading', { name: 'GPU Operator' });
     const row = screen.getByRole('article', { name: 'GPU Operator' });
     expect(screen.getByText('Installs GPU workloads')).toBeInTheDocument();
-    expect(within(row).getByText('OpenShift compatibility: 4.17 – 4.19')).toBeInTheDocument();
-    expect(within(row).getByText('Includes certificate-operator')).toBeInTheDocument();
-    expect(within(row).getByText('Excludes legacy-gpu')).toBeInTheDocument();
-    expect(
-      within(row).getByText('Includes certificate-operator').closest('.pf-v6-c-label'),
-    ).toHaveClass('pf-m-purple');
+    expect(within(row).getAllByText('Includes:')).toHaveLength(1);
+    expect(within(row).getByText('certificate-operator')).toBeInTheDocument();
+    expect(within(row).getByText('logging-operator')).toBeInTheDocument();
+    expect(within(row).queryByText(/OpenShift compatibility/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/Excludes/)).not.toBeInTheDocument();
+    expect(within(row).getByText('certificate-operator').closest('.pf-v6-c-label')).toHaveClass(
+      'pf-m-purple',
+    );
     expect(
       unary.mock.calls.filter(([method]) => method === AddOnOperators.method.get),
     ).toHaveLength(1);

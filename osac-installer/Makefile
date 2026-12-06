@@ -10,9 +10,13 @@
 #   make prepare-remote-cluster NS=osac REMOTE_KUBECONFIG=...
 #   make uninstall       PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make install-infra   PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
-#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
+#   make install-osac    PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|vcluster-ci  NS=osac
+#   make uninstall-osac  PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|vcluster-ci  NS=osac
 #   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
+#   make install-outer   PLATFORM=openshift PROFILE=full-ci NS=osac   (once per outer cluster)
+#   make vcluster-up     RUN= SUITE=vmaas|bmaas|caas REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
+#   make vcluster-publish-routes RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
+#   make vcluster-down   RUN= REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
 #   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|caas
 #
 # PROFILE=dev-full (kind only) is a superset of dev: it runs the same chart-based
@@ -20,6 +24,14 @@
 # UI, seeded catalog) via scripts/dev-full/. It needs a rootful container runtime
 # (Linux: rootful podman or Docker; macOS: Docker Desktop or Colima) and /dev/kvm on Linux —
 # see scripts/dev-full/kind-runtime.sh and README.md.
+#
+# PROFILE=vcluster-ci (install-osac only) is vmaas-ci for a run inside a vcluster
+# on a shared outer cluster, in remote mode against that cluster. CLUSTER_DOMAIN
+# and CLUSTER_OCP_VERSION supply what a vcluster cannot report. The installer
+# itself prepares the run: `make vcluster-up RUN=... SUITE=vmaas|bmaas|caas
+# REMOTE_KUBECONFIG=... CLUSTER_DOMAIN=...` creates the per-run vcluster and
+# the run's share of the outer cluster's shared services
+# (scripts/vcluster/vcluster-run.sh).
 #
 # Helm chart management (no parameters required):
 #   make helm-lint
@@ -149,7 +161,10 @@ REMOTE_CLUSTER_HELM_ARGS := \
 	--set-string operator.remoteClusterKubeconfigSecretName=$${REMOTE_KUBECONFIG_SECRET_NAME} \
 	--set-string operator.remoteClusterKubeconfigSecretKey=$${REMOTE_KUBECONFIG_SECRET_KEY} \
 	--set-string aap.configAsCode.remoteClusterKubeconfigSecretName=$${REMOTE_KUBECONFIG_SECRET_NAME} \
-	--set-string aap.configAsCode.remoteClusterKubeconfigSecretKey=$${REMOTE_KUBECONFIG_SECRET_KEY}
+	--set-string aap.configAsCode.remoteClusterKubeconfigSecretKey=$${REMOTE_KUBECONFIG_SECRET_KEY} \
+	--set-string bmf.remoteClusterKubeconfig=/var/run/secrets/remote/$${REMOTE_KUBECONFIG_SECRET_KEY} \
+	--set-string bmf.remoteClusterKubeconfigSecretName=$${REMOTE_KUBECONFIG_SECRET_NAME} \
+	--set-string bmf.remoteClusterKubeconfigSecretKey=$${REMOTE_KUBECONFIG_SECRET_KEY}
 endif
 
 # Work around HTTP/2 stream resets from proxy.golang.org during container
@@ -173,10 +188,10 @@ ifeq ($(filter $(PLATFORM),kind openshift),)
 $(error PLATFORM=$(PLATFORM) is invalid; must be kind or openshift)
 endif
 ifndef PROFILE
-$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci))
+$(error PROFILE is required (dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci|vcluster-ci))
 endif
-ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci),)
-$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, or full-ci)
+ifeq ($(filter $(PROFILE),dev dev-full vmaas-ci bmaas-ci bmaas-netbox-ci caas-ci full-ci vcluster-ci),)
+$(error PROFILE=$(PROFILE) is invalid; must be dev, dev-full, vmaas-ci, bmaas-ci, bmaas-netbox-ci, caas-ci, full-ci, or vcluster-ci)
 endif
 ifndef NS
 $(error NS is required (namespace for OSAC instance, e.g. NS=osac))
@@ -225,12 +240,17 @@ $(error install-devstack requires PROFILE=dev-full)
 endif
 endif
 ifneq ($(filter install-osac,$(MAKECMDGOALS)),)
+ifeq ($(PROFILE),vcluster-ci)
+ifeq ($(strip $(REMOTE_KUBECONFIG)),)
+$(error PROFILE=vcluster-ci requires REMOTE_KUBECONFIG (the outer cluster))
+endif
+endif
 ifneq ($(strip $(REMOTE_KUBECONFIG)$(REMOTE_API_ADDRESS)),)
 ifneq ($(PLATFORM),openshift)
 $(error remote-cluster installation requires PLATFORM=openshift)
 endif
-ifneq ($(PROFILE),vmaas-ci)
-$(error remote-cluster installation requires PROFILE=vmaas-ci)
+ifeq ($(filter $(PROFILE),vmaas-ci vcluster-ci),)
+$(error remote-cluster installation requires PROFILE=vmaas-ci or PROFILE=vcluster-ci)
 endif
 ifeq ($(strip $(REMOTE_KUBECONFIG)),)
 $(error REMOTE_KUBECONFIG is required when REMOTE_API_ADDRESS is set)
@@ -249,6 +269,48 @@ $(error NS is required (namespace for remote workload access, e.g. NS=osac))
 endif
 ifeq ($(strip $(REMOTE_KUBECONFIG)),)
 $(error REMOTE_KUBECONFIG is required (workload cluster kubeconfig))
+endif
+endif
+
+# vcluster lifecycle goals. RUN is the run id: it becomes the vcluster name,
+# the prefix of every outer-cluster object the run creates, and global.instanceId
+# for the install, so it must be 1-12 lowercase letters and digits with no '-'
+# (generated names add prefixes to it and must stay within the 63-character DNS
+# label limit). REMOTE_KUBECONFIG and CLUSTER_DOMAIN are read from the exported
+# environment (REMOTE_KUBECONFIG is frozen verbatim above), never through Make
+# expansion into shell text, so a value carrying shell metacharacters cannot
+# execute; RUN reaches the checks the same way because make exports
+# command-line variables.
+VCLUSTER_RUN_GOALS := vcluster-up vcluster-down vcluster-publish-routes
+ifneq ($(filter $(VCLUSTER_RUN_GOALS),$(MAKECMDGOALS)),)
+ifndef RUN
+$(error RUN is required (vcluster run id: 1-12 lowercase letters and digits, no '-'))
+endif
+ifneq ($(shell printf '%s' "$$RUN" | grep -Eq '^[a-z0-9]{1,12}$$' && echo ok),ok)
+$(error RUN=$(RUN) is invalid: it must be 1-12 lowercase letters and digits, with no '-')
+endif
+ifeq ($(strip $(REMOTE_KUBECONFIG)),)
+$(error REMOTE_KUBECONFIG is required (the outer cluster's kubeconfig))
+endif
+ifneq ($(shell [ -r "$$REMOTE_KUBECONFIG" ] && echo ok),ok)
+$(error REMOTE_KUBECONFIG is not readable; check the path or its permissions and retry)
+endif
+ifndef CLUSTER_DOMAIN
+$(error CLUSTER_DOMAIN is required (the outer cluster's ingress domain; a vcluster cannot report it))
+endif
+endif
+
+# install-outer prepares the long-lived outer cluster: the full-ci
+# infrastructure plus the shared AAP instance. full-ci is the only profile
+# covering everything the vcluster suites reach (metal3, MCE, CNV, Keycloak,
+# Kafka, bundled PostgreSQL/OpenBao, the AAP operator); anything weaker
+# leaves the outer cluster without a component a run will need mid-suite.
+ifneq ($(filter install-outer,$(MAKECMDGOALS)),)
+ifneq ($(PLATFORM),openshift)
+$(error install-outer requires PLATFORM=openshift)
+endif
+ifneq ($(PROFILE),full-ci)
+$(error install-outer requires PROFILE=full-ci (the only profile covering metal3, MCE, CNV, Keycloak, Kafka and the AAP operator together))
 endif
 endif
 
@@ -349,6 +411,10 @@ INFRA_VALUES         := values/bmaas-ci/infra.yaml
 INFRA_VALUES_EXTRA   := -f values/bmaas-netbox-ci/infra.yaml
 INSTANCE_VALUES      := values/bmaas-ci/instance.yaml
 INSTANCE_VALUES_EXTRA := -f values/bmaas-netbox-ci/instance.yaml
+else ifeq ($(PROFILE),vcluster-ci)
+INFRA_VALUES         := values/vmaas-ci/infra.yaml
+INSTANCE_VALUES      := values/vmaas-ci/instance.yaml
+INSTANCE_VALUES_EXTRA := -f values/vcluster-ci/instance.yaml
 else ifdef PROFILE
 INFRA_VALUES    := values/$(PROFILE)/infra.yaml
 INSTANCE_VALUES := values/$(PROFILE)/instance.yaml
@@ -484,6 +550,10 @@ ifeq ($(PLATFORM),kind)
 KIND_INSTALL_TARGET = --kubeconfig "$$KIND_KUBECONFIG"
 INSTALL_HELM_TARGET = $(KIND_INSTALL_TARGET) --kube-context "kind-$(KIND_CLUSTER_NAME)"
 KIND_KUBECTL_TARGET = $(KIND_INSTALL_TARGET) --context "kind-$(KIND_CLUSTER_NAME)"
+# The cert-manager install fragment below targets the Kind cluster whenever
+# a kind-platform goal expands it; without PLATFORM it keeps the ambient
+# KUBECONFIG (make cert-manager, openshift-style).
+CERT_MANAGER_HELM_ARGS = $(INSTALL_HELM_TARGET)
 endif
 # Use the caller's KUBECONFIG if they set a non-empty one. An empty-but-defined
 # value still gets a default, because a shell that exports KUBECONFIG= would
@@ -565,6 +635,27 @@ endif
 	$(MAKE) kind-load-images PLATFORM=kind PROFILE=dev-full NS=$(NS) KIND_CLUSTER_NAME=$(KIND_CLUSTER_NAME) CONTAINER_TOOL=$(CONTAINER_TOOL)
 ##@ Entity: Infra
 
+# The single pin for the cert-manager chart version and install shape: the
+# cert-manager target, install-infra's kind branch and install-dry-run's
+# render all expand this fragment. PLATFORM=kind points
+# CERT_MANAGER_HELM_ARGS at the Kind cluster (see the kind block above);
+# standalone `make cert-manager` keeps the ambient KUBECONFIG (helm's own
+# resolution) and needs no PLATFORM. The kind branch cannot call the target
+# recursively: recipe lines containing $(MAKE) run even under `make -n`,
+# and their child database pollutes the `make -p -n` output
+# scripts/test-input-validation.sh parses.
+CERT_MANAGER_VERSION ?= v1.20.0
+CERT_MANAGER_HELM_ARGS ?=
+define cert-manager-install
+	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+		--version $(CERT_MANAGER_VERSION) --namespace cert-manager --create-namespace \
+		--set crds.enabled=true $(CERT_MANAGER_HELM_ARGS) --wait --timeout 5m
+endef
+
+.PHONY: cert-manager
+cert-manager: ## Install the pinned cert-manager release (uses the ambient KUBECONFIG; no PLATFORM required)
+	$(cert-manager-install)
+
 .PHONY: install-infra
 install-infra: validate-inputs helm-infra-deps ## Install infrastructure (PLATFORM= PROFILE= NS= required)
 ifeq ($(PLATFORM),kind)
@@ -591,9 +682,7 @@ endif
 ifeq ($(HOST_IS_MAC_ARM),true)
 	@$(KIND_RUNTIME_ENV) $(KIND_ARM64_CLI_IMAGE_SCRIPT) $(KIND_CLUSTER_NAME) $(KIND_ARM64_CLI_IMAGE)
 endif
-	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-		--version v1.20.0 --namespace cert-manager --create-namespace \
-		--set crds.enabled=true $(INSTALL_HELM_TARGET) --wait --timeout 5m
+	$(cert-manager-install)
 	helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
 		--version v0.22.0 --namespace cert-manager \
 		--set defaultPackage.enabled=false $(INSTALL_HELM_TARGET) --wait --timeout 5m
@@ -871,8 +960,8 @@ ifeq ($(PROFILE),dev-full)
 	|| { echo "ERROR: invalid installer inputs for osac-devstack; no cluster changes were made. Fix the values reported above and retry." >&2; exit 1; }
 endif
 else
-	$(eval OCP_VERSION := $(shell oc get clusterversion version -o jsonpath='{.status.desired.version}' $(OC_QUERY_STDERR) | cut -d. -f1,2 | grep -Eo '^[0-9]+\.[0-9]+' | head -1))
-	$(eval DOMAIN := $(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1))
+	$(eval OCP_VERSION := $(or $(CLUSTER_OCP_VERSION),$(shell oc get clusterversion version -o jsonpath='{.status.desired.version}' $(OC_QUERY_STDERR) | cut -d. -f1,2 | grep -Eo '^[0-9]+\.[0-9]+' | head -1)))
+	$(eval DOMAIN := $(or $(CLUSTER_DOMAIN),$(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1)))
 	@[ -n "$(OCP_VERSION)" ] || { echo "ERROR: could not determine the OpenShift version for input validation. Is oc logged in?" >&2; exit 1; }
 	@[ -n "$(DOMAIN)" ] || { echo "ERROR: could not determine cluster domain for input validation. Is oc logged in?" >&2; exit 1; }
 	@source scripts/lib.sh && render_chart_offline osac-deps $(DEPS_CHART) \
@@ -968,7 +1057,7 @@ ifneq ($(PLATFORM),kind)
 		osac.openshift.io/project=osac-aap \
 		-n $(NS) --overwrite
 	@bash -c 'source scripts/lib.sh && check_postgres_prerequisites "$(NS)" "$(INFRA_VALUES)"'
-	$(eval DOMAIN := $(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1))
+	$(eval DOMAIN := $(or $(CLUSTER_DOMAIN),$(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' $(OC_QUERY_STDERR) | grep -Eo '^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*' | head -1)))
 	@[ -n "$(DOMAIN)" ] || { echo "ERROR: Could not determine cluster domain. Is oc logged in?" >&2; exit 1; }
 endif
 	@source scripts/lib.sh; \
@@ -1102,7 +1191,7 @@ endif
 install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
 ifeq ($(PLATFORM),kind)
 	helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \
-		--version v1.20.0 --namespace cert-manager \
+		--version $(CERT_MANAGER_VERSION) --namespace cert-manager \
 		--set crds.enabled=true
 	helm template trust-manager oci://quay.io/jetstack/charts/trust-manager \
 		--version v0.22.0 --namespace cert-manager \
@@ -1240,6 +1329,67 @@ prepare-remote-cluster: validate-ns helm-infra-deps ## Prepare the remote VMaaS 
 
 .PHONY: uninstall
 uninstall: uninstall-osac uninstall-infra ## Full uninstall: osac + infra (PLATFORM= PROFILE= required)
+
+##@ vcluster
+
+# The long-lived outer cluster a CI machine runs once: the full-ci
+# infrastructure (install-infra) plus the shared AAP instance. The AAP
+# instance is the one shared component install-infra does not create (it
+# deploys the operator only), and every vcluster run's config-as-code and
+# provisioning jobs launch through it, so the outer prep deploys the osac-aap
+# component chart with its bootstrap and API-token hooks: release osac-aap in
+# the NS the runs expect, creating the osac-aap route and the
+# osac-aap-api-token secret the run scripts read. Run once per cluster;
+# `make vcluster-up` layers the per-run vclusters on top.
+OUTER_AAP_CHART := ../osac-aap/charts/aap
+
+.PHONY: install-outer
+install-outer: install-infra ## Prepare the long-lived outer cluster for vcluster runs (PLATFORM=openshift PROFILE=full-ci NS= required)
+	helm upgrade --install osac-aap $(OUTER_AAP_CHART) \
+		--namespace $(NS) --create-namespace \
+		$(INSTALL_HELM_TARGET) --wait --wait-for-jobs --timeout 60m
+
+# Per-run vcluster lifecycle on the shared outer OpenShift cluster. The goals
+# delegate to scripts/vcluster/ (the run setup, teardown and route publishing
+# live there); RUN, SUITE, REMOTE_KUBECONFIG, CLUSTER_DOMAIN, AAP_CONTROLLER_URL
+# and VCLUSTER_OUT_DIR reach the scripts through the environment, and the
+# parse-time gate above has already validated RUN, REMOTE_KUBECONFIG and
+# CLUSTER_DOMAIN. SUITE selects the per-suite values layer
+# (values/vcluster-ci/<suite>.yaml) the run installs and extracts with.
+VCLUSTER_RUN_SCRIPT := scripts/vcluster/vcluster-run.sh
+VCLUSTER_PUBLISH_ROUTES_SCRIPT := scripts/vcluster/publish-routes.sh
+
+.PHONY: vcluster-up
+vcluster-up: SUITE ?= vmaas
+vcluster-up: ## Create a run's vcluster and its outer-cluster share (RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN= required)
+	RUN="$(RUN)" SUITE="$(SUITE)" \
+	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
+	AAP_CONTROLLER_URL="$${AAP_CONTROLLER_URL:-}" VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
+	bash $(VCLUSTER_RUN_SCRIPT) up "$(RUN)"
+
+.PHONY: vcluster-down
+vcluster-down: ## Tear a run's vcluster and its outer-cluster share down (RUN= REMOTE_KUBECONFIG= CLUSTER_DOMAIN= required)
+	RUN="$(RUN)" \
+	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
+	VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
+	bash $(VCLUSTER_RUN_SCRIPT) down "$(RUN)"
+
+.PHONY: vcluster-publish-routes
+vcluster-publish-routes: SUITE ?= vmaas
+vcluster-publish-routes: ## Publish a run's routes on the outer cluster (RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN= required)
+	RUN="$(RUN)" SUITE="$(SUITE)" \
+	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
+	bash $(VCLUSTER_PUBLISH_ROUTES_SCRIPT) create "$(RUN)"
+
+.PHONY: vcluster-test-scripts
+vcluster-test-scripts: ## Check the vcluster lifecycle scripts with command stubs
+	python3 scripts/vcluster/test-vcluster.py
+.PHONY: vcluster-render-test
+vcluster-render-test: helm-osac-deps ## Check the vcluster-ci renders: remote KafkaUsers, remote Routes and suite layers
+	uv run --project .. python scripts/test-vcluster-render.py
+
+.PHONY: vcluster-test
+vcluster-test: vcluster-test-scripts vcluster-render-test ## Run every vcluster check (stubs + renders)
 
 ##@ Entity: Test
 

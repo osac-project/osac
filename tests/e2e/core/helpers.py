@@ -334,6 +334,29 @@ def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
     )
 
 
+def wait_for_subnet_grpc_removal(*, grpc: GRPCClient, subnet_id: str) -> None:
+    """Wait for Get on the exact subnet ID to return NotFound."""
+
+    def subnet_is_absent() -> bool:
+        try:
+            grpc.get_subnet(subnet_id=subnet_id)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+                return True
+            raise
+        return False
+
+    poll_until(
+        fn=subnet_is_absent,
+        until=lambda gone: gone is True,
+        retries=120,
+        delay=5,
+        description=f"Subnet {subnet_id} API deletion",
+        resource_kind=WaitResourceKind.SUBNET,
+        resource_id=subnet_id,
+    )
+
+
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:
     """Delete a test InstanceType, tolerating cleanup after an earlier delete."""
     try:

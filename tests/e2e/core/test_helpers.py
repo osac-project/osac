@@ -84,6 +84,32 @@ def test_wait_for_grpc_removal_propagates_other_rpc_errors() -> None:
     grpc.get_compute_instance.assert_called_once_with(ci_id="test-vm")
 
 
+def test_wait_for_subnet_grpc_removal_polls_the_exact_subnet_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.get_subnet.side_effect = [
+        {"object": {"id": "test-subnet"}},
+        runner.CommandFailed(69, ["grpcurl"], stderr="ERROR:\n  Code: NotFound"),
+    ]
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+
+    helpers.wait_for_subnet_grpc_removal(grpc=grpc, subnet_id="test-subnet")
+
+    assert grpc.get_subnet.call_args_list == [call(subnet_id="test-subnet")] * 2
+    grpc.get_compute_instance.assert_not_called()
+
+
+def test_wait_for_subnet_grpc_removal_propagates_other_rpc_errors() -> None:
+    grpc = Mock()
+    error = runner.CommandFailed(71, ["grpcurl"], stderr="ERROR:\n  Code: PermissionDenied")
+    grpc.get_subnet.side_effect = error
+
+    with pytest.raises(runner.CommandFailed) as exc_info:
+        helpers.wait_for_subnet_grpc_removal(grpc=grpc, subnet_id="test-subnet")
+
+    assert exc_info.value is error
+    grpc.get_subnet.assert_called_once_with(subnet_id="test-subnet")
+
+
 def test_lifecycle_private_removal_polls_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
     grpc = Mock()
     grpc.call.side_effect = [{"object": {"id": "test-image"}}, runner.CommandFailed(69, ["grpcurl"])]

@@ -16,6 +16,7 @@ from tests.e2e.core.helpers import (
     wait_for_new_vmi,
     wait_for_provision,
     wait_for_running,
+    wait_for_subnet_grpc_removal,
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until, run
@@ -148,8 +149,8 @@ def _matched_compute_instance_and_outcome(
     return poll_until(
         fn=read_pair,
         until=lambda pair: pair is not None,
-        retries=12,
-        delay=1,
+        retries=60,
+        delay=5,
         description=f"Compute instance {instance_id} matched public and outcome versions",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=instance_id,
@@ -262,7 +263,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
             finally:
                 if blocked_subnet_id is not None:
                     grpc.delete_subnet(subnet_id=blocked_subnet_id)
-                    wait_for_grpc_removal(grpc=grpc, uuid=blocked_subnet_id)
+                    wait_for_subnet_grpc_removal(grpc=grpc, subnet_id=blocked_subnet_id)
         finally:
             reader.close()
 

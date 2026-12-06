@@ -1,3 +1,8 @@
 .osac-vm-storage-table > tbody > tr:last-child {
   border-block-end: 0;
 }
+
+.osac-vm-storage-volume-id {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

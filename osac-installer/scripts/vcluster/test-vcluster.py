@@ -2062,7 +2062,15 @@ class OverlayTests(VclusterScriptsTest):
                        if line.startswith("make -C "))
         self.assertIn("AAP_LICENSE_FILE=/tmp/license.zip", command)
         self.assertIn("--set aap.aap.instance.name=custom-aap", command)
-        self.assertIn(f"--values {extra}", command)
+        # The extra values ride the run directory copy, not the original
+        # path: every render of the run (install, routes, kafka-users)
+        # layers the same file.
+        run_dir = self.out_dir
+        self.assertTrue((run_dir / "extra-values.yaml").is_file(),
+                        "overlay.sh must copy VCLUSTER_EXTRA_VALUES into the run directory")
+        self.assertEqual((run_dir / "extra-values.yaml").read_text(),
+                         "# lab-specific values\n")
+        self.assertIn(f"--values {run_dir}/extra-values.yaml", command)
 
     def test_extra_values_missing_file_is_rejected(self):
         result = self.run_script(

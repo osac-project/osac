@@ -252,10 +252,11 @@ for release in json.load(sys.stdin):
 
     # The scan above is blind to the run's AAP footprint, so "found
     # nothing" would overstate the teardown -- but only until the
-    # aap-organization phase runs: it sweeps every <run>-prefixed object
-    # and both organizations, and fails loudly when anything survives.
-    # The same holds for the run's Kafka share (the kafka-users phase
-    # deletes the pre-created topic CRs with the users) and its
+    # aap-organization phase runs: it replays the run's own config-as-code
+    # declarations with platform_state: absent (the same source the
+    # install provisioned from), and fails loudly when the playbook
+    # fails. The same holds for the run's Kafka share (the kafka-users
+    # phase deletes the pre-created topic CRs with the users) and its
     # PostgreSQL databases (postgres-databases phase). The lab validates
     # fresh installations: nothing of the run survives the teardown on
     # the outer cluster.

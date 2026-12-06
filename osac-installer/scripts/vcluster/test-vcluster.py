@@ -223,11 +223,15 @@ case "$cmd" in
       services)
         printf '%s\n' "${MOCK_VC_SERVICES:-}"
         exit 0 ;;
-      deployment)
-        case "$out" in
-          *'{.spec.template.spec.containers[0].image}'*) echo "mock-ee-image:tag"; exit 0 ;;
-          *) echo "kubectl stub: unexpected deployment key: $out" >&2; exit 1 ;;
-        esac ;;
+      job)
+        case "$name" in
+          osac-aap-bootstrap)
+            case "$out" in
+              *'{.spec.template.spec.containers[0].image}'*) echo "mock-ee-image:tag"; exit 0 ;;
+              *) echo "kubectl stub: unexpected job key: $out" >&2; exit 1 ;;
+            esac ;;
+        esac
+        echo "kubectl stub: unhandled job get $name" >&2; exit 1 ;;
       pod|pods)
         case "$name" in
           osac-aap-deprovision-*)
@@ -2576,9 +2580,11 @@ class VclusterRunTests(VclusterScriptsTest):
     def test_down_deletes_the_runs_aap_footprint_by_replaying_its_declarations(self):
         # The deprovision is the configure playbook over the same
         # declarations with platform_state: absent, run in a pod of the
-        # EE image with the creation environment replayed from the run's
-        # own config-as-code secret -- the delete path cannot drift from
-        # the create path because there is only one path.
+        # very image the install's bootstrap job ran -- read from that
+        # job's spec, not tracked as a second pin -- with the creation
+        # environment replayed from the run's own config-as-code secret:
+        # the delete path cannot drift from the create path because
+        # there is only one path.
         self.out_dir.mkdir(exist_ok=True)
         result = self.run_script(self.scripts / "aap-organization.sh", "delete", self.run)
         self.assert_success(result)
@@ -2598,6 +2604,31 @@ class VclusterRunTests(VclusterScriptsTest):
         # config-as-code secret reaches the deprovision pod.
         self.assertTrue(
             any(f"--env OSAC_INSTANCE_ID={self.run}" in c for c in commands),
+            self.commands_text(),
+        )
+        # The image is the bootstrap job's own: derived, never pinned.
+        self.assertTrue(
+            any(
+                "get job osac-aap-bootstrap" in c
+                and "{.spec.template.spec.containers[0].image}" in c
+                for c in commands
+            ),
+            self.commands_text(),
+        )
+        run_commands = [
+            c for c in commands
+            if f" run osac-aap-deprovision-{self.run} " in f" {c} "
+        ]
+        self.assertTrue(run_commands, self.commands_text())
+        run_command = run_commands[0]
+        self.assertIn("mock-ee-image:tag", run_command)
+        self.assertIn("ca-bundle", run_command)
+        # Everything the deprovision needs comes from the run's own
+        # vcluster: the phase must not consult the outer cluster.
+        self.assertTrue(run_command.startswith(
+            f"kubectl --kubeconfig {self.vc_kubeconfig} "), run_command)
+        self.assertFalse(
+            any(f"--kubeconfig {self.remote}" in c for c in commands),
             self.commands_text(),
         )
 

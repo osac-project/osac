@@ -357,8 +357,17 @@ case "$cmd" in
       *) echo "kubectl stub: unhandled delete $*" >&2; exit 1 ;;
     esac ;;
   exec)
-    # exec -i POD --container server -- sh -s ARG...
     rest=("${positional[@]:2}")
+    # exec deployment/postgres -- psql -U postgres ... -c SQL (the
+    # postgres-databases.sh teardown shapes)
+    if [[ "${positional[1]:-}" == deployment/postgres ]]; then
+      case "$*" in
+        *"DROP DATABASE"*|*"DROP ROLE"*) echo "$*"; exit 0 ;;
+        *"pg_database"*) echo "0"; exit 0 ;;
+        *) echo "kubectl stub: unexpected postgres exec: $*" >&2; exit 1 ;;
+      esac
+    fi
+    # exec -i POD --container server -- sh -s ARG...
     if [[ "${rest[0]:-}" != sh || "${rest[1]:-}" != -s ]]; then
       echo "kubectl stub: unexpected exec shape: $*" >&2
       exit 1
@@ -2334,6 +2343,32 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertFalse(self.out_dir.exists())
         self.assertIn("down complete", result.stderr)
 
+    def test_down_drops_the_runs_shared_postgres_databases(self):
+        # db-init creates <run>_service idempotently (WHERE NOT EXISTS),
+        # so a database surviving the teardown is silently inherited by
+        # the next same-named run: stale tenants without their Keycloak
+        # organizations (live-verified: a from-scratch rerun failed every
+        # e2e fixture on the missing organization). Down must drop both
+        # databases and their roles, and verify they are gone.
+        self.out_dir.mkdir(exist_ok=True)
+        (self.out_dir / "kubeconfig").write_text("vcluster\n")
+        result = self.run_script(self.scripts / "vcluster-run.sh", "down", self.run)
+        self.assert_success(result)
+        self.assertIn("phase 'postgres-databases' (done)", result.stderr)
+
+        # The drop itself, asserted against the script directly: the
+        # phase runner does not propagate the child's output.
+        direct = self.run_script(
+            self.scripts / "postgres-databases.sh", "delete", self.run)
+        self.assert_success(direct)
+        out = direct.stdout + direct.stderr
+        self.assertIn(f"Dropping database and role '{self.run}_service'", out)
+        self.assertIn(f"Dropping database and role '{self.run}_metering'", out)
+        self.assertIn(
+            f"Databases of run {self.run} are gone from the shared PostgreSQL.",
+            out,
+        )
+
     def test_down_verification_scan_is_name_anchored(self):
         self.out_dir.mkdir(exist_ok=True)
         result = self.run_script(
@@ -2374,7 +2409,10 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertIn(f"AAP organization {self.run}", result.stderr)
         self.assertIn("job templates", result.stderr)
         self.assertIn("Kafka topics", result.stderr)
-        self.assertIn("PostgreSQL databases", result.stderr)
+        # The PostgreSQL databases are NOT survivors: db-init's
+        # idempotent create turned survivors into silent stale-state
+        # inheritance, so the postgres-databases phase now drops them.
+        self.assertNotIn("PostgreSQL databases", result.stderr)
 
     def test_down_warns_at_the_bmh_boundary_without_touching_the_namespace(self):
         self.out_dir.mkdir(exist_ok=True)

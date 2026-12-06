@@ -185,6 +185,17 @@ realm_leftover_line() (
 verify_cleanup() {
     LEFTOVERS=()
 
+    # The run's databases in the shared outer PostgreSQL: db-init creates
+    # them idempotently (WHERE NOT EXISTS), so a survivor is silently
+    # inherited by the next same-named run -- stale tenants whose Keycloak
+    # organizations the fresh realm lacks (live-verified: a from-scratch
+    # rerun failed every e2e fixture on the missing organization).
+    if outer_kubectl -n osac-infra exec deployment/postgres -- \
+        psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${RUN}_service'" 2>/dev/null \
+        | grep -q 1; then
+        LEFTOVERS+=("database ${RUN}_service on the shared PostgreSQL")
+    fi
+
     # BareMetalHosts are NOT handled here: the CI workflow owns them
     # (setup-virtual-bmh.sh), including the outer <run>-hosts namespace this
     # only names, never touches.
@@ -227,9 +238,12 @@ for release in json.load(sys.stdin):
     # nothing" would overstate the teardown: the chart's config-as-code
     # creates the AAP organization <run> and its job templates per run,
     # and this teardown deliberately does not delete the organization;
-    # the run's Kafka topics and PostgreSQL databases likewise survive
-    # it. An honest report, not an error; tracked in OSAC-8710.
-    warn "Known survivors of run ${RUN} (by design, tracked in OSAC-8710): the AAP organization ${RUN} and its job templates, the run's Kafka topics and its PostgreSQL databases."
+    # the run's Kafka topics likewise survive it. The run's PostgreSQL
+    # databases no longer do (the postgres-databases phase drops them:
+    # db-init's idempotent create made survivors a silent stale-state
+    # inheritance). An honest report, not an error; the organization and
+    # topics are tracked in OSAC-8710.
+    warn "Known survivors of run ${RUN} (by design, tracked in OSAC-8710): the AAP organization ${RUN} and its job templates, and the run's Kafka topics."
 
     if (( ${#LEFTOVERS[@]} > 0 )); then
         err "Run ${RUN} left objects behind on the outer cluster:"
@@ -250,6 +264,7 @@ cmd_down() {
     run_phase "kafka-users" "${SCRIPT_DIR}/kafka-users.sh" delete "${RUN}"
     run_phase "openbao-namespace" "${SCRIPT_DIR}/openbao-namespace.sh" delete "${RUN}"
     run_phase "keycloak-realm" "${SCRIPT_DIR}/keycloak-realm.sh" delete "${RUN}"
+    run_phase "postgres-databases" "${SCRIPT_DIR}/postgres-databases.sh" delete "${RUN}"
     run_phase "bootstrap" "${SCRIPT_DIR}/bootstrap-vcluster.sh" delete "${RUN}"
     run_phase "delete-cluster" "${SCRIPT_DIR}/vcluster-runtime.sh" delete-cluster "${RUN}"
     run_phase "output-dir" remove_out_dir

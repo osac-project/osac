@@ -3,7 +3,7 @@ module github.com/osac/proxy
 go 1.26.3
 
 require (
-	connectrpc.com/vanguard v0.4.0
+	connectrpc.com/vanguard v0.6.0
 	github.com/andybalholm/brotli v1.2.6
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/sirupsen/logrus v1.9.4
@@ -12,8 +12,7 @@ require (
 )
 
 require (
-	connectrpc.com/connect v1.19.1 // indirect
-	github.com/stretchr/testify v1.11.1 // indirect
+	connectrpc.com/connect/v2 v2.0.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect

@@ -3,10 +3,11 @@
 # print the `make install-osac` command that consumes it (OSAC-8709).
 #
 # $VCLUSTER_OUT_DIR/instance-values.yaml is the THIN overlay: the run's
-# instance id, its AAP endpoints, the vclusterCredential Secret wiring and
-# the suite's bmf keys (install-osac, PROFILE=vcluster-ci, does not layer
-# the per-suite values/vcluster-ci/<suite>.yaml, so those keys reach the
-# install only through this overlay). Every run-prefixed name derives from
+# instance id, its AAP endpoints and the vclusterCredential Secret wiring.
+# The suite profile (values/<suite>-ci/instance.yaml), the run layer
+# (values/vcluster-ci/instance.yaml) and the suite's run delta
+# (values/vcluster-ci/<suite>.yaml) are layered by the printed install
+# command's EXTRA_HELM_ARGS; every run-prefixed name derives from
 # global.instanceId through the chart's tpl-strings instead. The printed
 # install command is also re-printed by vcluster-run.sh's summary; both
 # call overlay_print_install_command, so they cannot drift.
@@ -83,13 +84,16 @@ EOF
 
     # The b and c suites run the BMF operator against the run's virtual
     # bare-metal hosts, in the outer <run>-hosts namespace the CI workflow owns.
-    # install-osac (PROFILE=vcluster-ci) does not layer the per-suite
-    # values/vcluster-ci/<suite>.yaml, so the suite's bmf keys reach the install
-    # only through this overlay; bmf.secretAPI needs nothing here (the chart
-    # derives its issuer and credentials secret from instanceId). Only bmaas
-    # enables the cluster fulfillment instance group. The instance-group keys
-    # continue the aap: mapping above (same indent), so the file keeps exactly
-    # one top-level aap key.
+    # The suite profile and the suite's run delta (which the install command
+    # layers) already carry these keys; the overlay repeats them as
+    # run-resolved literals so the per-run file describes the run's BMF
+    # wiring on its own, and carries the one genuinely run-specific value:
+    # bmf.env.aapUrl points at the outer AAP's gateway (the suite profiles
+    # spell the standalone installs' in-cluster URL). bmf.secretAPI needs
+    # nothing here (the chart derives its issuer and credentials secret from
+    # instanceId). Only bmaas enables the cluster fulfillment instance group.
+    # The instance-group keys continue the aap: mapping above (same indent),
+    # so the file keeps exactly one top-level aap key.
     if [[ "${SUITE}" == "bmaas" ]]; then
         cat >>"${VCLUSTER_OUT_DIR}/instance-values.yaml" <<EOF
   instanceGroups:
@@ -147,14 +151,22 @@ outer_ocp_version() {
 overlay_print_install_command() {
     overlay_validate "$1"
     local extra_helm_args
-    # The suite layer carries the toggles the install needs and the
-    # per-run overlay cannot spell out (global.services, networking,
-    # operator.controllers, clusterVersions): install-osac layers only
-    # vmaas-ci + vcluster-ci/instance.yaml, so the suite layer must ride
-    # EXTRA_HELM_ARGS. It precedes the per-run overlay, so run-specific
+    # install-osac (PROFILE=vcluster-ci) itself layers vmaas-ci's instance
+    # values and then the run layer (values/vcluster-ci/instance.yaml). The
+    # b and c suites layer their own profile (values/<suite>-ci/instance.yaml)
+    # under a re-applied run layer -- the suite profiles carry the run layer's
+    # keys as their standalone literals, so the run layer must win again --
+    # and then the suite's run delta (values/vcluster-ci/<suite>.yaml). vmaas
+    # needs no suite values: vmaas-ci is already the base and the run layer
+    # already sits on top of it. The per-run overlay follows, so run-specific
     # values win.
-    extra_helm_args="--values ${INSTALLER_DIR}/values/vcluster-ci/${SUITE}.yaml"
-    extra_helm_args="${extra_helm_args} --values ${VCLUSTER_OUT_DIR}/instance-values.yaml"
+    local suite_layer_args=""
+    if [[ "${SUITE}" != "vmaas" ]]; then
+        suite_layer_args="--values ${INSTALLER_DIR}/values/${SUITE}-ci/instance.yaml"
+        suite_layer_args="${suite_layer_args} --values ${INSTALLER_DIR}/values/vcluster-ci/instance.yaml"
+        suite_layer_args="${suite_layer_args} --values ${INSTALLER_DIR}/values/vcluster-ci/${SUITE}.yaml"
+    fi
+    extra_helm_args="${suite_layer_args:+${suite_layer_args} }--values ${VCLUSTER_OUT_DIR}/instance-values.yaml"
     extra_helm_args="${extra_helm_args} --set service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}"
     extra_helm_args="${extra_helm_args} --set service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}"
     extra_helm_args="${extra_helm_args} --set ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}"

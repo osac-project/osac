@@ -1,5 +1,7 @@
 # vcluster-ci: vmaas-ci for a run inside its own vcluster on a shared outer
 # cluster. The Makefile layers this file on values/vmaas-ci/instance.yaml, and
+# the bmaas and caas runs layer their own values/<suite>-ci/instance.yaml
+# underneath a re-applied copy of this file (overlay.sh's install command).
 # install-osac requires REMOTE_KUBECONFIG (the outer cluster), where the VMs,
 # hosted clusters and BareMetalHosts live. The outer cluster also runs the
 # shared Keycloak, Kafka, PostgreSQL, OpenBao and AAP. osac-test-infra's
@@ -8,7 +10,8 @@
 # suite bmf blocks). Every name that derives from the run id rides tpl-strings
 # here instead: with global.instanceId set they resolve to the run-prefixed
 # names, and without it they fall back to the unprefixed defaults, so this
-# profile renders exactly like vmaas-ci when no run id is set.
+# profile renders exactly like the profile layered beneath it when no run id
+# is set.
 
 operator:
   # null drops vmaas-ci's LVMS provisioner: it watches TopoLVM LogicalVolumes,

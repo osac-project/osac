@@ -1,58 +1,16 @@
-# CaaS suite layer for a vcluster run. Applied on top of
-# values/vmaas-ci/instance.yaml and values/vcluster-ci/instance.yaml; the
-# keys mirror values/caas-ci: all three services on (CaaS registers its
-# RHCOS DiskImage through the VMaaS-owned DiskImages API and gets its
-# bare-metal workers through BMaaS), agentless_net as the logical fabric
-# manager CaaS BMI validation needs, the ComputeInstance controller off
-# (vmaas is on for the DiskImages API only), the outer cluster's ingress CA
-# trusted for MCE's Assisted Service ignition URL (read through the remote
-# kubeconfig), and the cluster-fulfillment instance group the
-# hosted-cluster workflows launch through.
-#
-# The CaaS hosted-cluster/DNS block (SingleReplica availability policies,
-# HOSTED_CLUSTER_BASE_DOMAIN, CI_GUEST_INGRESS_IP_RANGE and the RFC 2136 DNS
-# settings) is deliberately NOT in-tree: it names lab-specific endpoints and
+# CaaS run delta for a vcluster run. The install and every extraction
+# render layer values/caas-ci/instance.yaml (the suite profile: all three
+# services on, agentless_net, the ComputeInstance controller off, the
+# ingress CA trusted for MCE's Assisted Service ignition URL, the cluster
+# versions) under values/vcluster-ci/instance.yaml (the run layer); this
+# file carries only what a caas run adds on top of its suite profile: the
+# tpl-strings deriving the run's <run>-hosts namespace and the run's AAP
+# job-template prefix from global.instanceId. The CaaS hosted-cluster/DNS
+# block (HOSTED_CLUSTER_BASE_DOMAIN, CI_GUEST_INGRESS_IP_RANGE and the RFC
+# 2136 DNS settings) stays out of tree: it names lab-specific endpoints and
 # ranges, so CI injects it through an extra values file at run time.
-# bmf.metal3.namespace and bmf.env.aapTemplatePrefix are tpl-strings deriving
-# the run's <run>-hosts namespace and the run's AAP template prefix from
-# global.instanceId.
-global:
-  services:
-    vmaas:
-      enabled: true
-    bmaas:
-      enabled: true
-    caas:
-      enabled: true
-  networking:
-    fabricManager: agentless_net
-
-operator:
-  controllers:
-    computeInstance: false
-  ignition:
-    trustIngressCA: true
-
-aap:
-  instanceGroups:
-    clusterFulfillment:
-      enabled: true
-
 bmf:
   metal3:
-    enabled: true
     namespace: '{{ with .Values.global.instanceId }}{{ . }}-hosts{{ end }}'
   env:
     aapTemplatePrefix: '{{ .Values.global.instanceId }}'
-
-clusterVersions:
-  enabled: true
-  versions:
-  - version: "4.20.0"
-    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
-  - version: "4.22.0"
-    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
-    default: true
-    diskImage:
-      name: rhcos-4-22
-      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0

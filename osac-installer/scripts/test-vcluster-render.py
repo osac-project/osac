@@ -74,8 +74,6 @@ def render_no_id() -> list[dict[str, Any]]:
         str(INSTALLER / "values/vmaas-ci/instance.yaml"),
         "--values",
         str(INSTALLER / "values/vcluster-ci/instance.yaml"),
-        "--values",
-        str(INSTALLER / "values/vcluster-ci/vmaas.yaml"),
         "--set-string",
         f"global.clusterDomain={CLUSTER_DOMAIN}",
         "--set",
@@ -96,21 +94,27 @@ def render_no_id() -> list[dict[str, Any]]:
 
 
 def render(suite: str, *extra: str) -> list[dict[str, Any]]:
-    """Render the osac chart the way the extraction command does for one suite."""
+    """Render the osac chart the way the extraction command does for one suite.
+
+    The extraction (common.sh render_osac_suite) layers the suite's profile
+    (values/<suite>-ci/instance.yaml), the run layer
+    (values/vcluster-ci/instance.yaml) and the suite's run delta
+    (values/vcluster-ci/<suite>.yaml) -- except for vmaas, whose profile is
+    the base the run layer already sits on, so it has no delta.
+    """
     command = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
         "osac",
         str(CHART),
         "--values",
-        str(INSTALLER / "values/vmaas-ci/instance.yaml"),
+        str(INSTALLER / f"values/{suite}-ci/instance.yaml"),
         "--values",
         str(INSTALLER / "values/vcluster-ci/instance.yaml"),
-        "--values",
-        str(INSTALLER / f"values/vcluster-ci/{suite}.yaml"),
-        *OVERLAY_SETS,
-        *extra,
     ]
+    if suite != "vmaas":
+        command += ["--values", str(INSTALLER / f"values/vcluster-ci/{suite}.yaml")]
+    command += [*OVERLAY_SETS, *extra]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"Helm render failed: {' '.join(command)}\n{result.stderr}")
@@ -409,8 +413,6 @@ def check_floating_image_guard() -> None:
             str(INSTALLER / "values/vmaas-ci/instance.yaml"),
             "--values",
             str(INSTALLER / "values/vcluster-ci/instance.yaml"),
-            "--values",
-            str(INSTALLER / "values/vcluster-ci/vmaas.yaml"),
             *OVERLAY_SETS,
             "--set",
             f"aap.bootstrap.image={floating}",

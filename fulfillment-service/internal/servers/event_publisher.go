@@ -1468,13 +1468,14 @@ const (
 )
 
 // ensureTopicRetention checks that a topic the publisher did not create carries the
-// configured retention. A topic created out of band, before the publisher's first
-// publish, gets the broker default, and the recovery window silently shrinks to that
-// default. The publisher refuses when it reads a different retention, and when the
-// broker denies the read: without the DescribeConfigs permission the check can never
-// run, and a denied read is a deployment misconfiguration someone must fix. Other
-// read failures log and continue: an unreachable broker is an outage, not a signal
-// about the topic.
+// full retention contract: the configured retention.ms, cleanup.policy=delete, and no
+// retention.bytes cap. A topic created out of band, before the publisher's first
+// publish, gets the broker default, and either a shorter retention, a compaction
+// policy, or a size cap silently destroys the history the fold rebuilds from. The
+// publisher refuses when it reads a different contract, and when the broker denies the
+// read: without the DescribeConfigs permission the check can never run, and a denied
+// read is a deployment misconfiguration someone must fix. Other read failures log and
+// continue: an unreachable broker is an outage, not a signal about the topic.
 func (p *EventPublisher) ensureTopicRetention(admin topicAdmin, topic string) error {
 	entries, err := admin.DescribeConfig(sarama.ConfigResource{
 		Type: sarama.TopicResource, Name: topic,
@@ -1490,18 +1491,28 @@ func (p *EventPublisher) ensureTopicRetention(admin topicAdmin, topic string) er
 			"topic", topic, "error", err)
 		return nil
 	}
-	wantRetention := p.retentionMS()
+	got := make(map[string]string, len(entries))
 	for _, entry := range entries {
-		if entry.Name != "retention.ms" {
-			continue
-		}
-		if entry.Value != wantRetention {
-			return fmt.Errorf(
-				"topic '%s' has retention.ms %s, want %s: fix the topic's configuration",
-				topic, entry.Value, wantRetention,
-			)
-		}
-		return nil
+		got[entry.Name] = entry.Value
+	}
+	wantRetention := p.retentionMS()
+	if got["retention.ms"] != wantRetention {
+		return fmt.Errorf(
+			"topic '%s' has retention.ms %q, want %s: fix the topic's configuration",
+			topic, got["retention.ms"], wantRetention,
+		)
+	}
+	if got["cleanup.policy"] != "delete" {
+		return fmt.Errorf(
+			"topic '%s' has cleanup.policy %q, want delete: fix the topic's configuration",
+			topic, got["cleanup.policy"],
+		)
+	}
+	if bytes, ok := got["retention.bytes"]; ok && bytes != "-1" {
+		return fmt.Errorf(
+			"topic '%s' caps retention.bytes at %s, want -1: fix the topic's configuration",
+			topic, bytes,
+		)
 	}
 	return nil
 }

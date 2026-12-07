@@ -15,6 +15,10 @@ from _render import INSTALLER, PROFILES, render, select_one, template_command
 
 SERVICE_CHART = INSTALLER.parent / "fulfillment-service/charts/service"
 GRPC_SOURCE = "# Source: osac/charts/service/templates/grpc-server/deployment.yaml\n"
+STANDALONE_GRPC_SOURCE = "# Source: fulfillment-service/templates/grpc-server/deployment.yaml\n"
+STANDALONE_PUBLISHER_SOURCE = (
+    "# Source: fulfillment-service/templates/event-publisher/deployment.yaml\n"
+)
 SCHEMA_PROFILE = PROFILES[0]
 PROVIDER = {
     "key": "m360",
@@ -94,6 +98,13 @@ def grpc_pod(doc: str) -> tuple[dict, dict]:
     return spec, container
 
 
+def container_env(doc: str, name: str) -> dict[str, str]:
+    """Return the named container's environment as a name-to-value mapping."""
+    spec = yaml.safe_load(doc.split("\n", 1)[1])["spec"]["template"]["spec"]
+    (container,) = [c for c in spec["containers"] if c["name"] == name]
+    return {item["name"]: item["value"] for item in container.get("env", [])}
+
+
 def check_grpc_env(doc: str) -> None:
     """The gRPC server container has exactly one env key holding a valid list."""
     _, container = grpc_pod(doc)
@@ -148,10 +159,10 @@ def standalone(extra: list[str], provider: bool = True) -> str:
 
 def check_standalone_subchart() -> None:
     """The subchart alone renders the billing environment with the default retry and breaker values."""
-    docs = [d for d in standalone([]).split("\n---\n") if "OSAC_BILLING_PROVIDER" in d]
-    assert len(docs) == 1, len(docs)
-    check_grpc_env(docs[0])
-    assert 'OSAC_BILLING_RETRY_COUNT\n          value: "3"' in docs[0]
+    docs = standalone([]).split("\n---\n")
+    doc = select_one(docs, lambda d: STANDALONE_GRPC_SOURCE in d, "gRPC server Deployment")
+    check_grpc_env(doc)
+    assert 'OSAC_BILLING_RETRY_COUNT\n          value: "3"' in doc
     breaker = "global.billing.tuning.pricingBreaker"
     leaves = {
         "failureThreshold": ("FAILURE_THRESHOLD", 5),
@@ -159,7 +170,7 @@ def check_standalone_subchart() -> None:
         "openSeconds": ("OPEN_SECONDS", 30),
     }
     for env, default in leaves.values():
-        assert f'OSAC_BILLING_PRICING_BREAKER_{env}\n          value: "{default}"' in docs[0], env
+        assert f'OSAC_BILLING_PRICING_BREAKER_{env}\n          value: "{default}"' in doc, env
     # A zero is valid for retryCount, but not for any breaker field.
     manifest = standalone(["--set", "global.billing.tuning.retryCount=0"])
     assert 'OSAC_BILLING_RETRY_COUNT\n          value: "0"' in manifest
@@ -194,6 +205,18 @@ def check_standalone_subchart() -> None:
         manifest = standalone(["--values", str(values)])
     for env in ["RETRY_COUNT"] + [f"PRICING_BREAKER_{env}" for env, _ in leaves.values()]:
         assert f'OSAC_BILLING_{env}\n          value: "1000000"' in manifest, env
+
+
+def check_standalone_publisher() -> None:
+    """The event publisher gets the provider name only, and nothing when the provider is unset."""
+    docs = standalone([]).split("\n---\n")
+    doc = select_one(docs, lambda d: STANDALONE_PUBLISHER_SOURCE in d, "event publisher Deployment")
+    env = container_env(doc, "event-publisher")
+    assert env == {"OSAC_BILLING_PROVIDER": "m360"}, env
+
+    docs = standalone([], provider=False).split("\n---\n")
+    doc = select_one(docs, lambda d: STANDALONE_PUBLISHER_SOURCE in d, "event publisher Deployment")
+    assert "OSAC_BILLING" not in doc, "billing environment rendered without a provider"
 
 
 def check_rejected(extra: list[str], why: str, reason: str) -> None:
@@ -316,6 +339,7 @@ if __name__ == "__main__":
     check_configured()
     check_ca_secret()
     check_standalone_subchart()
+    check_standalone_publisher()
     check_base_url_forms()
     check_invalid()
     check_standalone_base_url_schema()

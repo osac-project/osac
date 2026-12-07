@@ -260,6 +260,11 @@ These variables render only when `global.billing.provider` is set. Leave the
 provider unset and the chart renders no billing configuration at all; the
 catalog-pricing cache settings below are separate and always render.
 
+Only `provider.key` also reaches the event publisher, set there as
+`OSAC_BILLING_PROVIDER` and read for presence alone to decide whether usage
+events carry a billing state. The base URL, credential and tuning variables
+stay on the gRPC server.
+
 The credential never lives in values: name an existing Secret key in
 `credentialSecret`, and the chart mounts it into the gRPC server and passes
 only the file path. `caSecret` names an existing Secret holding PEM roots the

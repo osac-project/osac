@@ -39,6 +39,7 @@ var _ = Describe("Netris fixture admin access", func() {
 	It("uses the fixture HTTPS certificate for loopback-only admin calls", func(ctx SpecContext) {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.URL.Path).To(Equal("/__admin/state"))
+
 			_, _ = w.Write([]byte(`{"ready":true}`))
 		}))
 		DeferCleanup(server.Close)
@@ -48,6 +49,7 @@ var _ = Describe("Netris fixture admin access", func() {
 			Bytes: server.TLS.Certificates[0].Certificate[0],
 		})
 		previousCA, hadCA := os.LookupEnv("NETRIS_FAKE_ADMIN_CA")
+
 		DeferCleanup(func() {
 			if hadCA {
 				Expect(os.Setenv("NETRIS_FAKE_ADMIN_CA", previousCA)).To(Succeed())

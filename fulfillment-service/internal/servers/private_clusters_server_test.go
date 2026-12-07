@@ -6923,6 +6923,8 @@ var _ = Describe("Private clusters server", func() {
 				})
 				scheduled := sendControlPlaneState(accepted,
 					privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
+				scheduledHistoryTime := scheduled.GetStatus().GetUpgradeHistory()[0].
+					GetStateTransitionTime().AsTime()
 				candidate := proto.Clone(scheduled).(*privatev1.Cluster)
 				active := candidate.GetStatus().GetActiveUpgradeAttempt()
 				var compute *privatev1.ClusterUpgradeNodeSetState
@@ -6945,6 +6947,8 @@ var _ = Describe("Private clusters server", func() {
 					To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
 				Expect(entry.GetStateTransitionTime().AsTime()).
 					To(BeTemporally(">", computeSuccess))
+				Expect(entry.GetStateTransitionTime().AsTime()).
+					To(BeTemporally(">", scheduledHistoryTime))
 				Expect(completed.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
 			})
 

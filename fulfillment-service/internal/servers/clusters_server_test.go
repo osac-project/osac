@@ -1625,6 +1625,93 @@ var _ = Describe("Clusters server", func() {
 			Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
 		})
 
+		It("permits ordinary version updates after catalog item deletion", func() {
+			catalogs, err := NewPrivateClusterCatalogItemsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+			item, err := catalogs.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   fmt.Sprintf("ordinary-update-%s", uuid.NewString()[:8]),
+						Tenant: testTenant,
+					}.Build(),
+					Title:     "Ordinary update offering",
+					Published: true,
+					Template:  privatev1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
+					Fields: privatev1.ClusterCatalogItemFields_builder{
+						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+							Locked: privatev1.ClusterNodeSetMap_builder{
+								Items: map[string]*privatev1.ClusterCatalogNodeSet{
+									"workers": privatev1.ClusterCatalogNodeSet_builder{
+										Size: 1,
+										BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+											InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+												Id: "bmit_standard", Tenant: "shared",
+											}.Build(),
+										}.Build(),
+									}.Build(),
+								},
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			created, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   fmt.Sprintf("catalog-update-%s", uuid.NewString()[:8]),
+						Tenant: testTenant,
+					}.Build(),
+					Spec: publicv1.ClusterSpec_builder{
+						CatalogItem: publicv1.ClusterCatalogItemReference_builder{
+							Id: item.GetObject().GetId(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			privateClusterResponse, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			privateCluster := seedClusterObservedVersion(ctx, privateClusterResponse.GetObject(), "4.17.0")
+			privateCluster = openClusterUpgradeGate(ctx, server.private, privateCluster)
+
+			_, err = catalogs.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+				Id: item.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+				Id:       "cv-catalog-next",
+				Metadata: privatev1.Metadata_builder{Name: "4-18-catalog-next", Tenant: testTenant}.Build(),
+				Spec: privatev1.ClusterVersionSpec_builder{
+					Image:   "quay.io/openshift-release-dev/ocp-release:4.18.0-multi",
+					Enabled: proto.Bool(true), Version: "4.18.0",
+				}.Build(),
+			}.Build())
+			_, err = server.Update(ctx, publicv1.ClustersUpdateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Id: id,
+					Spec: publicv1.ClusterSpec_builder{
+						Version: publicv1.ClusterVersionReference_builder{Name: "4-18-catalog-next"}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			stored, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-catalog-next"))
+			Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
+		})
+
 		It("updates node-set size then version in separate masked requests", func() {
 			// Create the object:
 			createResponse, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{

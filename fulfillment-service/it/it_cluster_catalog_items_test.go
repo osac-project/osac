@@ -27,8 +27,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -960,15 +958,11 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 		})
 	})
 	Context("Lifecycle independence", func() {
-		It("applies policy edits only to future clusters and permits ordinary version updates after catalog item deletion", func(ctx context.Context) {
+		It("applies policy edits only to future clusters and preserves existing clusters after catalog item deletion", func(ctx context.Context) {
 			By("creating a cluster from the original version policy")
 			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
 			firstVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			secondVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.0")
-			// Ordinary updates must remain strictly newer than the stored version.
-			thirdVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.1")
-			fourthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.2")
-			fifthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.3")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
@@ -1014,133 +1008,6 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			stored, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
-			By("updating the original cluster through its ordinary version field")
-			privateClient := privatev1.NewClustersClient(tool.InternalView().AdminConn())
-			completeUpgrade := func(clusterID string) {
-				// Control-plane success schedules the frozen NodePool batch; the
-				// second feedback update completes that scheduled batch.
-				for phase := 0; phase < 2; phase++ {
-					current, e := privateClient.Get(ctx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
-					Expect(e).NotTo(HaveOccurred())
-					object := current.GetObject()
-					active := object.GetStatus().GetActiveUpgradeAttempt()
-					if active == nil {
-						return
-					}
-					if phase == 0 {
-						if controlPlane := active.GetControlPlane(); controlPlane != nil {
-							controlPlane.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
-							controlPlane.SetStateTransitionTime(timestamppb.New(
-								controlPlane.GetStateTransitionTime().AsTime().Add(time.Second)))
-						}
-					} else {
-						for _, nodeSet := range active.GetNodeSets() {
-							nodeSet.SetState(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
-							nodeSet.SetStateTransitionTime(timestamppb.New(
-								nodeSet.GetStateTransitionTime().AsTime().Add(time.Second)))
-						}
-					}
-					_, e = privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-						Object: object,
-						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-							"status.active_upgrade_attempt", "status.upgrade_attempt_id",
-						}},
-					}.Build())
-					Expect(e).NotTo(HaveOccurred())
-					_, e = privateClient.Signal(ctx, privatev1.ClustersSignalRequest_builder{Id: clusterID}.Build())
-					Expect(e).NotTo(HaveOccurred())
-				}
-			}
-
-			openUpgradeGate := func(clusterID string) {
-				current, e := privateClient.Get(ctx, privatev1.ClustersGetRequest_builder{Id: clusterID}.Build())
-				Expect(e).NotTo(HaveOccurred())
-				object := current.GetObject()
-				if object.GetStatus().GetStateTransitionTime() == nil ||
-					object.GetStatus().GetState() != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING {
-					object.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
-				}
-				object.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING)
-				conditions := make([]*privatev1.ClusterCondition, 0, len(object.GetStatus().GetConditions())+2)
-				for _, condition := range object.GetStatus().GetConditions() {
-					if condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE &&
-						condition.GetType() != privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY {
-						conditions = append(conditions, condition)
-					}
-				}
-				now := timestamppb.New(time.Now().Add(time.Second))
-				conditions = append(conditions,
-					privatev1.ClusterCondition_builder{
-						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
-						Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-						LastTransitionTime: now,
-					}.Build(),
-					privatev1.ClusterCondition_builder{
-						Type:               privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
-						Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
-						LastTransitionTime: now,
-					}.Build())
-				object.GetStatus().SetConditions(conditions)
-				observedVersion := object.GetStatus().GetObservedVersion()
-				Expect(observedVersion).NotTo(BeEmpty())
-				nodeSetStatuses := make(map[string]*privatev1.ClusterNodeSetStatus, len(object.GetSpec().GetNodeSets()))
-				for name, nodeSet := range object.GetSpec().GetNodeSets() {
-					status := &privatev1.ClusterNodeSetStatus{}
-					if existing := object.GetStatus().GetNodeSets()[name]; existing != nil {
-						status.SetVersion(existing.GetVersion())
-					}
-					status.SetObservedVersion(observedVersion)
-					status.SetSize(nodeSet.GetSize())
-					nodeSetStatuses[name] = status
-				}
-				object.GetStatus().SetNodeSets(nodeSetStatuses)
-				response, e := privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-					Object: object,
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-						"status.state", "status.state_transition_time", "status.conditions",
-						"status.observed_version", "status.node_sets",
-					}},
-				}.Build())
-				Expect(e).NotTo(HaveOccurred())
-				updated := response.GetObject()
-				Expect(updated.GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING))
-				Expect(updated.GetStatus().GetObservedVersion()).To(Equal(observedVersion))
-				Expect(updated.GetStatus().GetNodeSets()).To(HaveLen(len(object.GetSpec().GetNodeSets())))
-				for name, nodeSet := range object.GetSpec().GetNodeSets() {
-					status := updated.GetStatus().GetNodeSets()[name]
-					Expect(status).NotTo(BeNil())
-					Expect(status.GetObservedVersion()).To(Equal(observedVersion))
-					Expect(status.GetSize()).To(Equal(nodeSet.GetSize()))
-				}
-				var gate *privatev1.ClusterCondition
-				for _, condition := range updated.GetStatus().GetConditions() {
-					if condition.GetType() == privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
-						gate = condition
-					}
-				}
-				Expect(gate).NotTo(BeNil())
-				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-				Expect(gate.GetReason()).To(Equal("Admissible"))
-			}
-
-			current, e := privateClient.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			current.GetObject().GetStatus().SetObservedVersion("4.20.0")
-			_, e = privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-				Object:     current.GetObject(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.observed_version"}},
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			completeUpgrade(first.GetId())
-			openUpgradeGate(first.GetId())
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: secondVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			liveUpdate, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(liveUpdate.GetObject().GetSpec().GetVersion().GetId()).To(Equal(secondVersion))
 
 			By("unpublishing the catalog item while keeping the existing cluster usable")
 			_, e = items.Update(ctx, publicv1.ClusterCatalogItemsUpdateRequest_builder{
@@ -1150,59 +1017,17 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			_, e = createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
 			expectCatalogItemStatusCode(e, codes.NotFound)
-			completeUpgrade(first.GetId())
-			openUpgradeGate(first.GetId())
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: thirdVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			liveAfterUnpublish, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(liveAfterUnpublish.GetObject().GetSpec().GetVersion().GetId()).To(Equal(thirdVersion))
 
-			By("updating through the public API after catalog deletion")
-			// The stored catalog reference is provenance; ordinary updates use the materialized inputs.
+			By("deleting the catalog item while preserving the existing cluster's materialized spec")
 			_, e = items.Delete(ctx, publicv1.ClusterCatalogItemsDeleteRequest_builder{Id: item.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			completeUpgrade(first.GetId())
-			openUpgradeGate(first.GetId())
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object: publicv1.Cluster_builder{
-					Id: first.GetId(),
-					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
-						Version:     publicv1.ClusterVersionReference_builder{Id: fourthVersion, Tenant: "shared"}.Build(),
-					}.Build(),
-				}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
-					"spec.version"),
-			}.Build())
+			persisted, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			updated, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fourthVersion))
+			Expect(persisted.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
+			Expect(proto.Equal(persisted.GetObject().GetSpec().GetCatalogItem(), first.GetSpec().GetCatalogItem())).To(BeTrue())
+			Expect(persisted.GetObject().GetSpec().GetTemplate().GetId()).To(Equal(template))
 
 			internal := privatev1.NewClustersClient(tool.InternalView().AdminConn())
-			By("updating through the private API after catalog deletion")
-			completeUpgrade(first.GetId())
-			openUpgradeGate(first.GetId())
-			_, e = internal.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-				Object: privatev1.Cluster_builder{
-					Id: first.GetId(),
-					Spec: privatev1.ClusterSpec_builder{
-						CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
-						Version:     privatev1.ClusterVersionReference_builder{Id: fifthVersion, Tenant: "shared"}.Build(),
-					}.Build(),
-				}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
-					"spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			privateUpdated, e := internal.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fifthVersion))
-
 			By("rejecting provenance mutation through the public API")
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 				Object: publicv1.Cluster_builder{
@@ -1242,11 +1067,6 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				}.Build())
 				expectCatalogItemStatusCode(e, codes.InvalidArgument)
 			}
-			persisted, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(proto.Equal(persisted.GetObject().GetSpec().GetCatalogItem(), first.GetSpec().GetCatalogItem())).To(BeTrue())
-			Expect(persisted.GetObject().GetSpec().GetTemplate().GetId()).To(Equal(template))
-
 		})
 	})
 })

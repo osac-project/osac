@@ -41,7 +41,7 @@ import (
 
 // These are deployed component-integration regressions, not real-M360 or provider-provisioning E2E. The only
 // provider double is the TLS contract endpoint; deployed Fulfillment uses its real M360 adapter and PostgreSQL.
-var _ = Describe("Billing delivery regressions", Label("billing", "billing-configured", "billing-delivery"), Serial, func() {
+var _ = Describe("Billing delivery regressions", Ordered, ContinueOnFailure, Label("billing", "billing-configured", "billing-delivery"), Serial, func() {
 	var stub *billingstub.Stub
 	var accounts []billingfake.AccountSpec
 	var assignments privatev1.TenantBillingAssignmentsClient

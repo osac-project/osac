@@ -38,7 +38,7 @@ import (
 // The generated REST/CLI unit tests pin the marshaling contract; this spec checks private field and filter names on
 // the deployed service. It reuses the serial TLS stub fixture, so it is skipped unless the cluster can reach it and
 // runs serially because the fixture restarts the shared grpc-server.
-var _ = Describe("Billing account naming", Label("billing", "billing-configured", "billing-account-naming"), Serial, func() {
+var _ = Describe("Billing account naming", Ordered, ContinueOnFailure, Label("billing", "billing-configured", "billing-account-naming"), Serial, func() {
 	var (
 		stub     *billingstub.Stub
 		fixtures []billingfake.AccountSpec

@@ -82,7 +82,7 @@ var _ = Describe("Billing provider status", Label("billing"), func() {
 //	OSAC_IT_BILLING_STUB_URL     URL of that listener as seen from the cluster, such as https://172.18.0.1:18443
 //
 // They restart the shared grpc-server, so they must not overlap other specs.
-var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+var _ = Describe("Billing provider status with a stub M360", Ordered, ContinueOnFailure, Label("billing", "billing-configured"), Serial, func() {
 	var (
 		stub           *billingstub.Stub
 		stubURL        string

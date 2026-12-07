@@ -5,6 +5,8 @@ package fixtures
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -411,6 +413,14 @@ func ExpectTenantNetworkJobs(
 					continue
 				}
 
+				if class.Spec.K8sManager == "cudn_evpn" {
+					switch resource.(type) {
+					case *osacv1.ExternalIP, *osacv1.NATGateway:
+						g.Expect(managers.Kubernetes).To(BeNil(), "%T has no cudn_evpn task", resource)
+						continue
+					}
+				}
+
 				g.Expect(managers.Kubernetes).NotTo(BeNil())
 				g.Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
 			}
@@ -564,8 +574,26 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 		return nil, err
 	}
 
+	caPEM := os.Getenv("NETRIS_FAKE_ADMIN_CA")
+	if caPEM == "" {
+		return nil, fmt.Errorf("Netris fixture admin CA certificate is not configured")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
+		return nil, fmt.Errorf("parse Netris fixture admin CA certificate")
+	}
+
 	// #nosec G704 -- localNetrisAdminURL restricts this request to the local port forward.
-	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+		}},
+	}
+	defer client.CloseIdleConnections()
+
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +613,7 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 		return "", fmt.Errorf("parse Netris fixture admin URL: %w", err)
 	}
 
-	if parsed.Scheme != "http" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+	if parsed.Scheme != "https" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
 		(parsed.Path != "" && parsed.Path != "/") ||
 		(parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost") {
 		return "", fmt.Errorf("netris fixture admin URL must use a loopback-only port forward")
@@ -600,7 +628,7 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 		return "", fmt.Errorf("netris fixture admin URL must include a valid port")
 	}
 
-	return (&url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Path: path}).String(), nil
+	return (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Path: path}).String(), nil
 }
 
 // ExpectCUDNManagerReady verifies the production Kubernetes Manager created CUDNs accepted by the OVN fixture.

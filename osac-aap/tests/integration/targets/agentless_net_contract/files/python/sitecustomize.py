@@ -25,6 +25,12 @@ if os.environ.get("OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE") == "true":
     agentless_net_state.preflight_dhcp_supervisor = (
         agentless_net_subnet.preflight_dhcp_supervisor
     )
+    agentless_net_state.agentless_net_nat_gateway.reconcile_nat_gateway = (
+        lambda *_args, **_kwargs: False
+    )
+    agentless_net_state.agentless_net_nat_gateway.delete_nat_gateway = (
+        lambda *_args, **_kwargs: False
+    )
     agentless_net_state.ensure_subnet_data_plane = lambda *_args, **_kwargs: False
     agentless_net_state.prepare_subnet_delete_data_plane = lambda *_args, **_kwargs: False
     agentless_net_state.cleanup_virtual_network_dhcp = lambda *_args, **_kwargs: False

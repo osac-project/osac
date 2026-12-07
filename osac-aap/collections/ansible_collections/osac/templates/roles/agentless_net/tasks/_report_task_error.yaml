@@ -22,7 +22,7 @@
         all.children.net_nodes.hosts in the provider inventory.
       Validate AgentlessNet network-node connection fields: >-
         AgentlessNet network-node inventory requires ansible_host, ansible_user,
-        a valid optional ansible_port, and text SSH arguments.
+        a valid optional ansible_port, an ansible_become boolean, and text SSH arguments.
     _agentless_net_non_retryable_tasks:
       - Validate AgentlessNet manager contract input
       - Validate the AgentlessNet ExternalIPAttachment snapshot

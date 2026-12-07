@@ -245,7 +245,7 @@ const dimensionHash = (value: string): string => {
  * quotaNameFromDimension budget: at most 54 characters of sanitized dimension
  * plus a dash and the 32-bit hash, so the result is never longer than 63.
  */
-export const quotaResourceName = (dimension: string): string => {
+export const quotaResourceName = (dimension: string, suffix = ''): string => {
   const base =
     dimension
       .toLowerCase()
@@ -253,7 +253,7 @@ export const quotaResourceName = (dimension: string): string => {
       .replace(/^-+|-+$/g, '')
       .slice(0, 54)
       .replace(/-+$/g, '') || 'quota';
-  return `${base}-${dimensionHash(dimension)}`;
+  return `${base}-${dimensionHash(`${dimension}${suffix}`)}`;
 };
 
 /** Largest value an int64 quota field accepts. */

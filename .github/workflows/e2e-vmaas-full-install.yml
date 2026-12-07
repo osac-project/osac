@@ -43,7 +43,7 @@ on:
         type: string
         default: ""
       test-suite:
-        description: "Suite relative to tests/e2e; mcp selects the deployed MCP lifecycle"
+        description: "Suite relative to tests/e2e; mcp is reserved for the standalone MCP PR workflow"
         required: false
         type: string
         default: "vmaas"
@@ -71,7 +71,7 @@ on:
   workflow_dispatch:
     inputs:
       test-suite:
-        description: "Suite relative to tests/e2e (vmaas/sanity, vmaas/serial, vmaas, or mcp)"
+        description: "Suite relative to tests/e2e (vmaas/sanity, vmaas/serial, or vmaas for all)"
         required: false
         type: choice
         default: "vmaas/sanity"
@@ -79,7 +79,6 @@ on:
           - "vmaas/sanity"
           - "vmaas/serial"
           - "vmaas"
-          - "mcp"
       test-filter:
         description: "pytest -k filter"
         required: false

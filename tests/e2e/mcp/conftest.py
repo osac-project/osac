@@ -4,6 +4,7 @@ import json
 import secrets
 import subprocess
 from collections.abc import Callable, Iterator
+from enum import StrEnum
 from typing import Any
 
 import pytest
@@ -46,6 +47,12 @@ from tests.e2e.vmaas.networking_lifecycle_helpers import (
 )
 
 __all__ = ["default_disk_image", "default_instance_type", "k8s_virt_client", "test_run_id", "vm_template"]
+
+
+class ChildCleanupState(StrEnum):
+    NOT_CREATED = "not_created"
+    REMOVED = "removed"
+    UNRESOLVED = "unresolved"
 
 
 def _describe_cleanup_error(exc: BaseException) -> str:
@@ -111,6 +118,8 @@ def mcp_networking(
     subnet_cr_name: str | None = None
     security_group_id: str | None = None
     security_group_cr_name: str | None = None
+    security_group_cleanup = ChildCleanupState.NOT_CREATED
+    subnet_cleanup = ChildCleanupState.NOT_CREATED
 
     try:
         virtual_network_cidr = allocate_worker_subnet()
@@ -130,6 +139,7 @@ def mcp_networking(
             name_prefix=subnet_name,
             project=project,
         )
+        subnet_cleanup = ChildCleanupState.UNRESOLVED
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
 
         security_group_id = grpc.create_security_group_with_rules(
@@ -139,6 +149,7 @@ def mcp_networking(
             egress=[{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
             project=project,
         )
+        security_group_cleanup = ChildCleanupState.UNRESOLVED
         security_group_cr_name = wait_for_security_group_cr(k8s=k8s_hub_client, uuid=security_group_id)
         wait_for_security_group_ready(k8s=k8s_hub_client, name=security_group_cr_name)
         wait_for_grpc_security_group_ready(grpc=grpc, sg_id=security_group_id)
@@ -151,21 +162,23 @@ def mcp_networking(
         }
     finally:
         cleanup_errors: list[str] = []
-        security_group_removed = False
         if security_group_id is not None:
             try:
                 delete_and_wait_for_security_group(grpc, k8s_hub_client, security_group_id, security_group_cr_name)
-                security_group_removed = True
+                security_group_cleanup = ChildCleanupState.REMOVED
             except Exception as exc:
                 cleanup_errors.append(f"SecurityGroup: {_describe_cleanup_error(exc)}")
-        subnet_removed = False
         if subnet_id is not None:
             try:
                 delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
-                subnet_removed = True
+                subnet_cleanup = ChildCleanupState.REMOVED
             except Exception as exc:
                 cleanup_errors.append(f"Subnet: {_describe_cleanup_error(exc)}")
-        if virtual_network_id is not None and security_group_removed and subnet_removed:
+        if (
+            virtual_network_id is not None
+            and security_group_cleanup != ChildCleanupState.UNRESOLVED
+            and subnet_cleanup != ChildCleanupState.UNRESOLVED
+        ):
             try:
                 delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, virtual_network_cr_name)
             except Exception as exc:

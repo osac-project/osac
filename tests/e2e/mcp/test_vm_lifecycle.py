@@ -75,18 +75,104 @@ def _wait_for_vm_status(k8s: K8sClient, *, name: str, vm_namespace: str, expecte
 
 
 def _vmi_count(k8s: K8sClient, *, vm_namespace: str, compute_instance_name: str) -> int:
-    output = run(
-        *k8s.base_args(),
-        "get",
-        "virtualmachineinstance",
-        "-n",
-        vm_namespace,
-        "-l",
-        f"osac.openshift.io/computeinstance={compute_instance_name}",
-        "-o",
-        "json",
+    return _labeled_resource_count(
+        k8s,
+        resource="virtualmachineinstance",
+        namespace=vm_namespace,
+        label=f"osac.openshift.io/computeinstance={compute_instance_name}",
     )
+
+
+def _labeled_resource_count(k8s: K8sClient, *, resource: str, namespace: str, label: str) -> int:
+    output = run(*k8s.base_args(), "get", resource, "-n", namespace, "-l", label, "-o", "json")
     return len(json.loads(output).get("items", []))
+
+
+def _compute_instance_cr_count(k8s: K8sClient, *, uuid: str) -> int:
+    return _labeled_resource_count(
+        k8s, resource="computeinstance", namespace=k8s.namespace, label=f"osac.openshift.io/computeinstance-uuid={uuid}"
+    )
+
+
+def _provider_vm_count(k8s: K8sClient, *, vm_namespace: str, compute_instance_name: str) -> int:
+    return _labeled_resource_count(
+        k8s,
+        resource="virtualmachine",
+        namespace=vm_namespace,
+        label=f"osac.openshift.io/computeinstance={compute_instance_name}",
+    )
+
+
+def _wait_for_labeled_resource_removal(
+    k8s: K8sClient,
+    *,
+    resource: str,
+    namespace: str,
+    label: str,
+    description: str,
+    resource_kind: WaitResourceKind,
+    resource_id: str,
+) -> None:
+    poll_until(
+        fn=lambda: _labeled_resource_count(k8s, resource=resource, namespace=namespace, label=label),
+        until=lambda count: count == 0,
+        retries=120,
+        delay=5,
+        description=description,
+        resource_kind=resource_kind,
+        resource_id=resource_id,
+    )
+
+
+def _wait_for_compute_instance_cr_removal(k8s: K8sClient, *, uuid: str) -> None:
+    _wait_for_labeled_resource_removal(
+        k8s,
+        resource="computeinstance",
+        namespace=k8s.namespace,
+        label=f"osac.openshift.io/computeinstance-uuid={uuid}",
+        description=f"ComputeInstance CRs for {uuid} removal",
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        resource_id=uuid,
+    )
+
+
+def _wait_for_provider_vm_removal(k8s: K8sClient, *, vm_namespace: str, compute_instance_name: str) -> None:
+    _wait_for_labeled_resource_removal(
+        k8s,
+        resource="virtualmachine",
+        namespace=vm_namespace,
+        label=f"osac.openshift.io/computeinstance={compute_instance_name}",
+        description=f"{compute_instance_name} VirtualMachine removal",
+        resource_kind=WaitResourceKind.VIRTUAL_MACHINE,
+        resource_id=compute_instance_name,
+    )
+    _wait_for_labeled_resource_removal(
+        k8s,
+        resource="virtualmachineinstance",
+        namespace=vm_namespace,
+        label=f"osac.openshift.io/computeinstance={compute_instance_name}",
+        description=f"{compute_instance_name} VirtualMachineInstance removal",
+        resource_kind=WaitResourceKind.VIRTUAL_MACHINE_INSTANCE,
+        resource_id=compute_instance_name,
+    )
+
+
+def _assert_single_project_vm(
+    admin: MCPClient,
+    k8s_hub_client: K8sClient,
+    k8s_virt_client: K8sClient,
+    *,
+    project: str,
+    instance_id: str,
+    compute_instance_name: str,
+    vm_namespace: str,
+) -> None:
+    project_instances = _resource_items(admin, "compute_instance", field="metadata.project", value=project)
+    assert [item["id"] for item in project_instances] == [instance_id]
+    assert _compute_instance_cr_count(k8s_hub_client, uuid=instance_id) == 1
+    assert (
+        _provider_vm_count(k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name) == 1
+    )
 
 
 def _current_compute_instance_version(grpc: GRPCClient, instance_id: str) -> int:
@@ -172,6 +258,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
     admin = mcp_client_factory()
     instance_id: str | None = None
     compute_instance_name: str | None = None
+    provider_vm_namespace: str | None = None
     deleted_with_mcp = False
     guest_snapshot: dict[str, str] = {}
 
@@ -181,7 +268,11 @@ def test_deployed_vm_lifecycle_and_write_safety(
         if instance_id is not None:
             grpc.delete_compute_instance(ci_id=instance_id)
         if compute_instance_name is not None:
-            wait_for_deletion(k8s=k8s_hub_client, name=compute_instance_name)
+            _wait_for_compute_instance_cr_removal(k8s_hub_client, uuid=instance_id)
+            if provider_vm_namespace is not None:
+                _wait_for_provider_vm_removal(
+                    k8s_virt_client, vm_namespace=provider_vm_namespace, compute_instance_name=compute_instance_name
+                )
         if instance_id is not None:
             wait_for_grpc_removal(grpc=grpc, uuid=instance_id)
 
@@ -237,7 +328,6 @@ def test_deployed_vm_lifecycle_and_write_safety(
                     wait_for_grpc_removal(grpc=grpc, uuid=denied_vm_id)
 
             blocked_subnet_name = unique_name("mcp-blocked-subnet")
-            dependent_vm_name = unique_name("mcp-dependent-vm")
             blocked_subnet_id: str | None = None
             try:
                 try:
@@ -256,7 +346,6 @@ def test_deployed_vm_lifecycle_and_write_safety(
                     blocked_subnet_id = blocked_result["id"]
                     raise AssertionError("Reader unexpectedly created a subnet")
                 assert _resource_items(admin, "subnet", field="name", value=blocked_subnet_name) == []
-                assert _resource_items(admin, "compute_instance", field="name", value=dependent_vm_name) == []
             finally:
                 if blocked_subnet_id is not None:
                     grpc.delete_subnet(subnet_id=blocked_subnet_id)
@@ -276,11 +365,27 @@ def test_deployed_vm_lifecycle_and_write_safety(
             wait_for_provision(k8s=k8s_hub_client, name=compute_instance_name)
             wait_for_running(k8s=k8s_hub_client, name=compute_instance_name)
             vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=compute_instance_name)
+            provider_vm_namespace = vm_namespace
             guest_snapshot["vm_namespace"] = vm_namespace
             original_vmi_timestamp = k8s_virt_client.get_vmi_creation_timestamp(
                 vmi_namespace=vm_namespace, compute_instance_name=compute_instance_name
             )
             assert original_vmi_timestamp != ""
+            assert (
+                _provider_vm_count(
+                    k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name
+                )
+                == 1
+            )
+            _assert_single_project_vm(
+                admin,
+                k8s_hub_client,
+                k8s_virt_client,
+                project=mcp_project["name"],
+                instance_id=instance_id,
+                compute_instance_name=compute_instance_name,
+                vm_namespace=vm_namespace,
+            )
             assert (
                 _vmi_count(k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name) == 1
             )
@@ -368,14 +473,23 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 assert outcome["timing"]["observed_at"] != ""
                 assert outcome["timing"]["last_restarted_at"] != ""
                 facts = {fact["name"]: fact["value"] for fact in outcome["facts"]}
-                assert facts.get("internal_ip_address", "") != ""
+                public_interfaces = public_instance.get("status", {}).get("interfaces", [])
+                public_internal_ip = next(
+                    (interface.get("ipAddress", "") for interface in public_interfaces if interface.get("ipAddress")),
+                    "",
+                )
+                assert public_internal_ip != ""
+                assert facts.get("internal_ip_address") == public_internal_ip
                 assert facts.get("instance_type_id") == instance_type_id
                 if networking_provisioning_enabled:
                     assert facts.get("network_attachment.0.subnet_id") == subnet_id
                 else:
                     assert facts.get("network_attachment.0.subnet_id") is None
                 assert "readiness_freshness" in outcome["unknowns"]
-                assert outcome["next_actions"]
+                assert (
+                    "Call get_resource_outcome again when more evidence is needed; "
+                    "this result does not indicate whether reconciliation is active."
+                ) in outcome["next_actions"]
 
                 deleted = fresh.call_tool("delete_compute_instance", {"id": instance_id})
                 assert deleted["id"] == instance_id
@@ -383,7 +497,10 @@ def test_deployed_vm_lifecycle_and_write_safety(
             finally:
                 fresh.close()
 
-            wait_for_deletion(k8s=k8s_hub_client, name=compute_instance_name)
+            _wait_for_compute_instance_cr_removal(k8s_hub_client, uuid=instance_id)
+            _wait_for_provider_vm_removal(
+                k8s_virt_client, vm_namespace=vm_namespace, compute_instance_name=compute_instance_name
+            )
             wait_for_grpc_removal(grpc=grpc, uuid=instance_id)
 
             verification = mcp_client_factory()

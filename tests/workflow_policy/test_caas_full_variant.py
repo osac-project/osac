@@ -216,12 +216,23 @@ def test_service_commit_and_schedule_tiers(service: str, sanity_suite: str) -> N
     assert _selection(given["test-marker"], event="schedule") == SERVICES[service]
 
 
-def test_vmaas_commit_can_select_the_mcp_lifecycle() -> None:
-    """Keep the normal VMaaS commit selection while allowing the MCP lifecycle."""
+def test_mcp_uses_a_separate_pr_workflow_identity() -> None:
+    """Keep MCP-only results separate from the required VMaaS check."""
     given = _load(".github/workflows/e2e-vmaas-full-install.yml")["jobs"]["e2e-vmaas-full-install"]["with"]
+    vmaas = _load(".github/workflows/e2e-pr-vmaas.yml")
+    mcp = _load(".github/workflows/e2e-pr-mcp.yml")
+    policy = _load(".github/e2e-policy.yml")["jobs"]
+
     assert _selection(given["test-suite"], sha=SHA) == "vmaas"
     assert _selection(given["test-suite"], sha=SHA, suite="mcp") == "mcp"
     assert _selection(given["test-marker"], sha=SHA, suite="mcp") == "mcp"
+    assert "test-suite" not in vmaas[True]["workflow_dispatch"]["inputs"]
+    assert "test-suite" not in vmaas["jobs"]["vmaas"]["with"]
+    assert mcp["name"] == "E2E MCP PR suite"
+    assert mcp["run-name"] == "E2E suite · mcp · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
+    assert mcp["jobs"]["mcp"]["with"]["test-suite"] == "mcp"
+    assert policy["e2e-vmaas"]["check"] != policy["e2e-mcp"]["check"]
+    assert policy["e2e-mcp"]["manual_only"] is True
 
 
 @pytest.mark.parametrize("service", SERVICES)

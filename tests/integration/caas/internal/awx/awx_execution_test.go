@@ -130,6 +130,32 @@ var _ = Describe("Observed AWX execution evidence", func() {
 		Entry("rejects invalid job input", `{`, "unreadable task and manager inputs"),
 	)
 
+	It("rejects a manager type omitted by a named profile", func() {
+		selected.ProfileName = "bmaas-netris"
+		selected.ExpectedFabric = "netris"
+		selected.ExpectedK8s = ""
+
+		err := selected.checkNetworkManager(aap.Job{
+			ID:        7,
+			ExtraVars: `{"osac_job_vars":{"task":"create_subnet","manager":{"name":"cudn_evpn","type":"kubernetes"}}}`,
+		})
+
+		Expect(err).To(MatchError(ContainSubstring("selected unconfigured kubernetes manager")))
+	})
+
+	It("allows a custom profile to leave manager expectations unspecified", func() {
+		selected.ProfileName = "custom"
+		selected.ExpectedFabric = ""
+		selected.ExpectedK8s = ""
+
+		err := selected.checkNetworkManager(aap.Job{
+			ID:        7,
+			ExtraVars: `{"osac_job_vars":{"task":"create_subnet","manager":{"name":"custom-k8s","type":"kubernetes"}}}`,
+		})
+
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	DescribeTable(
 		"validates resource scope and selected deployment inputs",
 		func(change func(*aap.Job, *corev1.Pod), wantError string) {

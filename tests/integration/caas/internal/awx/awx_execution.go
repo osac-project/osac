@@ -382,6 +382,11 @@ func (selected *Installation) checkNetworkManager(job aap.Job) error {
 		return fmt.Errorf("network job %d has no selected %s manager name", job.ID, inputs.Vars.Manager.Type)
 	}
 
+	if expected == "" && selected.ProfileName != "custom" {
+		return fmt.Errorf("network job %d selected unconfigured %s manager %q for profile %q",
+			job.ID, inputs.Vars.Manager.Type, inputs.Vars.Manager.Name, selected.ProfileName)
+	}
+
 	if expected != "" && inputs.Vars.Manager.Name != expected {
 		return fmt.Errorf("network job %d selected %s manager %q; profile requires %q",
 			job.ID, inputs.Vars.Manager.Type, inputs.Vars.Manager.Name, expected)

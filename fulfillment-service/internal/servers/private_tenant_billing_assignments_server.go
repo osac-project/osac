@@ -358,6 +358,8 @@ func (s *PrivateTenantBillingAssignmentsServer) assignmentSnapshot(
 	// Preflight is strictly read-only. Finalization locks the original complete set, never a newly discovered
 	// previous account (which could have a lower SQL id). A changed required set aborts instead.
 	if expected != nil {
+		// Assignment-only finalization is fenced by this bounded tenant row lock, not the
+		// lifecycle identity key. Keep the canonical DAO reread and material checks below.
 		tx, err := database.TxFromContext(ctx)
 		if err != nil {
 			return snapshot, err
@@ -844,9 +846,6 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 	}
 	defer tx.ReportError(&err)
 	if err = lockBillingTenantAttribution(txCtx); err != nil {
-		return nil, err
-	}
-	if err = database.LockTenantIdentity(txCtx, in.TenantID); err != nil {
 		return nil, err
 	}
 	latest, err := s.assignmentSnapshot(txCtx, accountID, closeID, in, &snapshot)

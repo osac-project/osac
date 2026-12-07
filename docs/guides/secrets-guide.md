@@ -303,11 +303,16 @@ for the current Windows admission rules.
 
 **Purpose:** Store Windows answer-file XML for instance initialization.
 
-**Availability:** Secret creation and retrieval are supported. Referencing this
-type from a ComputeInstance is not yet supported; that work is tracked in
-[OSAC-7713](https://redhat.atlassian.net/browse/OSAC-7713). For current Windows
-ComputeInstances, use inline XML or a `user-data` Secret; see the
-[ComputeInstance guide](developer/computeinstance-guide.md#user-data-inline-or-secret).
+**Required key:** `userdata` (nonempty)
+
+**Usage:** Windows ComputeInstance Secret references require this type on
+creation and updates that select the user-data source, including an unchanged
+reference. Linux or unspecified images and BareMetalInstances require
+`user-data`. The Secret must be tenant-local and in the ComputeInstance's
+project; shared and cross-project references are rejected. Inline Windows XML
+is also supported. See the
+[ComputeInstance guide](developer/computeinstance-guide.md#user-data-inline-or-secret)
+for admission and immutable-reference rules.
 
 **Format:** One well-formed XML 1.0 document encoded as UTF-8. The `userdata`
 value must be at most 65,536 bytes (64 KiB), including any byte-order mark
@@ -340,7 +345,8 @@ The `describe` command shows metadata and data-key sizes, not the XML content.
 ##### Restrictions and troubleshooting
 
 Data and type are immutable after creation. Create a new Secret to use
-different XML; metadata updates remain supported. The private API's `HUB`
+different XML; metadata updates remain supported. Once set, a
+ComputeInstance's Secret reference is also immutable. The private API's `HUB`
 backend is not supported for this type.
 
 Validation failures return `InvalidArgument` without including submitted XML

@@ -37,11 +37,13 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"k8s.io/klog/v2"
 	crlog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -525,10 +527,26 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create default tenancy logic: %w", err)
 	}
 
+	// Prepare the transactions manager:
+	c.logger.InfoContext(ctx, "Creating transactions manager")
+	txManager, err := database.NewTxManager().
+		SetLogger(c.logger).
+		SetPool(dbPool).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create transactions manager: %w", err)
+	}
+
+	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+	if err != nil {
+		return fmt.Errorf("failed to create permission catalog: %w", err)
+	}
+
 	// Create the authorization evaluator:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
+		SetHumanRolePermissions(dao.GrantStore{}.LoadHumanRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
 	if err != nil {
@@ -536,16 +554,17 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 
 	// Prepare the authorization interceptor:
-	c.logger.InfoContext(ctx, "Creating Rego authorization interceptor")
+	c.logger.InfoContext(ctx, "Creating authorization interceptor")
 	authzInterceptor, err := auth.NewGrpcAuthzInterceptor().
 		SetLogger(c.logger).
 		AddAnonymousMethodRegex(anonymousMethodsRegex).
 		SetMetadataFetcher(metadataFetcher).
 		SetProjectMembershipMetadataFetcher(pmMetadataFetcher).
 		SetEvaluator(evaluator).
+		SetStreamTxManager(txManager).
 		Build()
 	if err != nil {
-		return fmt.Errorf("failed to create Rego authorization interceptor: %w", err)
+		return fmt.Errorf("failed to create authorization interceptor: %w", err)
 	}
 
 	// Create the private attribution logic:
@@ -619,16 +638,6 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		billingProvider,
 		billingAssignmentMethods()...,
 	)
-
-	// Prepare the transactions manager:
-	c.logger.InfoContext(ctx, "Creating transactions manager")
-	txManager, err := database.NewTxManager().
-		SetLogger(c.logger).
-		SetPool(dbPool).
-		Build()
-	if err != nil {
-		return fmt.Errorf("failed to create transactions manager: %w", err)
-	}
 
 	// Prepare the panic interceptor:
 	c.logger.InfoContext(ctx, "Creating panic interceptor")
@@ -759,6 +768,39 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err := registerBillingResourceServers(ctx, grpcServer, c.logger, billingProvider); err != nil {
 		return err
 	}
+	// Create the catalog pricing inputs servers:
+	c.logger.InfoContext(ctx, "Creating catalog pricing inputs servers")
+	privateCatalogPricingInputsServer, err := servers.NewPrivateCatalogPricingInputsServer().
+		SetLogger(c.logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private catalog pricing inputs server: %w", err)
+	}
+	// filterable-resource-exempt: derived aggregation over two existing catalog-item DAOs; the List RPC does have a
+	// CEL filter field, but it's evaluated in-memory against the aggregated rows (see
+	// filterCatalogPricingInputs in private_catalog_pricing_inputs_server.go), not through a DAO-backed
+	// GenericServer.List(), so it doesn't fit RegisterResourceServers's shared code path.
+	privatev1.RegisterCatalogPricingInputsServer(grpcServer, privateCatalogPricingInputsServer)
+
+	// Create the provider rate card items servers. Admin-only: no rego rule grants ProviderRateCardItems/List to
+	// client or tenant-admin subjects, so the default-deny policy keeps it Cloud-Provider-Admin-only.
+	c.logger.InfoContext(ctx, "Creating provider rate card items servers")
+	privateProviderRateCardItemsServer, err := servers.NewPrivateProviderRateCardItemsServer().
+		SetLogger(c.logger).
+		SetProvider(billingProvider).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create private provider rate card items server: %w", err)
+	}
+	// filterable-resource-exempt: derived, provider-computed rows, not DB-backed; the List RPC does have a CEL
+	// filter field, but it's evaluated in-memory against the normalized rows (see filterProviderRateCardItems in
+	// private_provider_rate_card_items_server.go), not through a DAO-backed GenericServer.List(), so it doesn't
+	// fit RegisterResourceServers's shared code path.
+	privatev1.RegisterProviderRateCardItemsServer(grpcServer, privateProviderRateCardItemsServer)
 
 	// Create the capabilities servers:
 	c.logger.InfoContext(ctx, "Creating capabilities servers")
@@ -836,6 +878,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SecretStore:              secretStore,
 		TierResolver:             tierResolver,
 		PrivateUsersServer:       privateUsersServer,
+		PermissionCatalog:        permissionCatalog,
 		Services:                 c.args.services,
 		NetworkingSettings:       networkingSettings,
 		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,

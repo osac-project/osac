@@ -38,6 +38,7 @@ author:
 description:
   - Initializes or advances endpoint TXT markers and replaces endpoint A RRsets using signed RFC 2136 transactions.
   - Confirms the published address and TTL using signed authoritative queries to the primary.
+  - Revokes a generation and removes its A RRsets atomically, then verifies the retained marker and record absence.
   - The caller must own the persisted endpoint identity and generation.
 requirements:
   - dnspython
@@ -45,7 +46,7 @@ options:
   operation:
     description: Lifecycle operation to perform.
     type: str
-    choices: [initialize, activate_replacement, publish]
+    choices: [initialize, activate_replacement, publish, revoke_and_remove]
     required: true
   endpoint_kind:
     description: Selects the managed marker and A owners.
@@ -65,7 +66,9 @@ options:
     type: raw
     required: true
   predecessor_generation:
-    description: Authorized predecessor, required only for replacement activation.
+    description:
+      - Authorized predecessor. Required for replacement activation and optional for revocation.
+      - Supply it for revocation when the persisted predecessor may still be current.
     type: raw
   zone:
     description: Authoritative update zone. If unset, use O(base_domain).
@@ -137,7 +140,11 @@ MAX_GENERATION = 10**247 - 1
 TIMEOUT = 5
 
 ARGUMENT_SPEC = {
-    "operation": {"type": "str", "choices": ["initialize", "activate_replacement", "publish"], "required": True},
+    "operation": {
+        "type": "str",
+        "choices": ["initialize", "activate_replacement", "publish", "revoke_and_remove"],
+        "required": True,
+    },
     "endpoint_kind": {"type": "str", "choices": ["api", "ingress"], "required": True},
     "cluster_name": {"type": "raw", "required": True},
     "base_domain": {"type": "raw", "required": True},
@@ -181,6 +188,10 @@ class EndpointRequest(NamedTuple):
     def active(self) -> str:
         return f'"active:{self.generation}"'
 
+    @property
+    def revoked(self) -> str:
+        return f'"revoked:{self.generation}"'
+
 
 def parse_decimal(value, low, high, failure="invalid_input") -> int:
     if isinstance(value, str) and len(value) <= len(str(high)) and DECIMAL.fullmatch(value):
@@ -207,7 +218,7 @@ def parse_request(params: dict) -> EndpointRequest:
     generation = parse_decimal(params["generation"], 1, MAX_GENERATION)
     predecessor = params["predecessor_generation"]
     address, ttl = params["address"], params["ttl"]
-    if operation == "activate_replacement":
+    if operation == "activate_replacement" or (operation == "revoke_and_remove" and predecessor is not None):
         predecessor = parse_decimal(predecessor, 1, MAX_GENERATION)
         if generation != predecessor + 1:
             raise DriverError("invalid_input")
@@ -320,10 +331,15 @@ def require_success(response: dns.message.Message) -> None:
         raise DriverError(failure)
 
 
-def read_singleton_rrset(request: EndpointRequest, owner: dns.name.Name, rdtype: int, failure: str) -> dns.rrset.RRset:
+def query_primary(request: EndpointRequest, owner: dns.name.Name, rdtype: int) -> dns.message.Message:
     query = dns.message.make_query(owner, rdtype, flags=0)
     query.use_tsig(request.key, algorithm=request.key.algorithm)
-    response = exchange(query, request)
+    return exchange(query, request)
+
+
+def read_singleton_rrset(
+    response: dns.message.Message, owner: dns.name.Name, rdtype: int, failure: str
+) -> dns.rrset.RRset:
     require_success(response)
     if not response.flags & dns.flags.AA or len(response.answer) != 1:
         raise DriverError(failure)
@@ -339,7 +355,8 @@ def read_singleton_rrset(request: EndpointRequest, owner: dns.name.Name, rdtype:
 
 
 def confirm_active(request: EndpointRequest, *, require_literal: bool) -> None:
-    rrset = read_singleton_rrset(request, request.marker, dns.rdatatype.TXT, "verification")
+    response = query_primary(request, request.marker, dns.rdatatype.TXT)
+    rrset = read_singleton_rrset(response, request.marker, dns.rdatatype.TXT, "verification")
     if rrset[0].strings != (f"active:{request.generation}".encode("ascii"),):
         raise DriverError("verification")
     if require_literal:
@@ -352,12 +369,73 @@ def confirm_active(request: EndpointRequest, *, require_literal: bool) -> None:
 def confirm_publication(request: EndpointRequest) -> None:
     # The primary can acknowledge the update but cap the stored TTL.
     for owner in request.owners:
-        rrset = read_singleton_rrset(request, owner, dns.rdatatype.A, "publication_verification")
+        response = query_primary(request, owner, dns.rdatatype.A)
+        rrset = read_singleton_rrset(response, owner, dns.rdatatype.A, "publication_verification")
         if rrset.ttl != request.ttl or rrset[0].address != request.address:
             raise DriverError("publication_verification")
 
 
+def require_absence(response: dns.message.Message, zone: dns.name.Name, failure: str) -> None:
+    if response.rcode() != dns.rcode.NXDOMAIN:
+        require_success(response)
+    # A negative answer must be from the configured zone, not a referral or
+    # a negative answer from a different zone served by the same primary.
+    if not response.flags & dns.flags.AA or response.answer or not any(
+        rrset.name == zone and rrset.rdtype == dns.rdatatype.SOA and rrset.rdclass == dns.rdataclass.IN
+        for rrset in response.authority
+    ):
+        raise DriverError(failure)
+
+
+def revocation_prerequisite(request: EndpointRequest) -> str | None:
+    response = query_primary(request, request.marker, dns.rdatatype.TXT)
+    if not response.answer and response.rcode() in (dns.rcode.NXDOMAIN, dns.rcode.NOERROR):
+        require_absence(response, request.zone, "cleanup_verification")
+        if request.generation == 1:
+            return None
+        raise DriverError("prerequisite")
+
+    candidates = [request.active, request.revoked]
+    if request.predecessor is not None:
+        candidates.append(f'"revoked:{request.predecessor}"')
+    rrset = read_singleton_rrset(response, request.marker, dns.rdatatype.TXT, "cleanup_verification")
+    for marker in candidates:
+        if rrset[0].strings == (marker[1:-1].encode("ascii"),):
+            return marker
+    raise DriverError("prerequisite")
+
+
+def revoke_and_remove(request: EndpointRequest) -> bool:
+    # Readback can select a prerequisite, but only the primary's conditional
+    # update can authorize a change. A race fails the job and retries afresh.
+    expected = revocation_prerequisite(request)
+    message = new_update(request)
+    if expected is None:
+        message.absent(request.marker)
+        message.add(request.marker, 1800, "TXT", request.revoked)
+    else:
+        message.present(request.marker, "TXT", expected)
+        if expected != request.revoked:
+            message.replace(request.marker, 1800, "TXT", request.revoked)
+    for owner in request.owners:
+        message.delete(owner, "A")
+
+    # A clean query alone cannot confirm a transaction with a lost reply.
+    require_success(exchange(message, request))
+    for owner in request.owners:
+        response = query_primary(request, owner, dns.rdatatype.A)
+        require_absence(response, request.zone, "cleanup_verification")
+    # Check the marker last to detect a replacement during readback.
+    response = query_primary(request, request.marker, dns.rdatatype.TXT)
+    rrset = read_singleton_rrset(response, request.marker, dns.rdatatype.TXT, "cleanup_verification")
+    if rrset[0].strings != (f"revoked:{request.generation}".encode("ascii"),):
+        raise DriverError("cleanup_verification")
+    return True
+
+
 def apply_request(request: EndpointRequest) -> bool:
+    if request.operation == "revoke_and_remove":
+        return revoke_and_remove(request)
     response = exchange(build_update(request), request)
     retry_code = {
         "initialize": dns.rcode.YXDOMAIN,

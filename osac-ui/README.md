@@ -38,8 +38,10 @@ Resolve a tag to its digest with `helm pull oci://ghcr.io/osac-project/charts/ui
 
 ## Quick start
 
-Prerequisites: Node.js 20+, pnpm 9+, Go 1.25.5+, and `oc` for automatic
-authentication with a protected API
+For local development, match the UI build's Node.js 22 release line, the pinned
+pnpm version and the monorepo's Go toolchain. Install `oc` for automatic
+authentication with a protected API. See the [Containerfile](Containerfile),
+[package.json](package.json) and [go.work](../go.work).
 
 ```bash
 pnpm install
@@ -82,5 +84,6 @@ appropriate CA bundle paths, or use the development-only
 | Document | Description |
 |----------|-------------|
 | [OpenShift deployment guide](docs/deployment-openshift-guide.md) | Step-by-step guide for deploying on OpenShift with Keycloak and fulfillment-service |
+| [UI architecture](UI-ARCHITECTURE.md) | Page layouts, shared components, form fields, wizard validation and UI testing patterns |
 | [API query architecture](docs/api-query-arch.md) | How the API layer is split between `ui-components` and the app |
 | [AGENTS.md](AGENTS.md) | Dev environment setup, scripts reference, and coding conventions |

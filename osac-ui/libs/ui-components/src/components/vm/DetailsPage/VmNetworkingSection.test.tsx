@@ -24,7 +24,6 @@ const vm = create(ComputeInstanceSchema, {
     ],
   },
   status: {
-    internalIpAddress: '10.0.0.5',
     computeNetworkAttachmentStatuses: [{ subnetRef: 'subnet-1', ipAddress: '10.0.0.5' }],
   },
 });

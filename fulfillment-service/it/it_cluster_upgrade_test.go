@@ -198,16 +198,24 @@ var _ = Describe("Cluster upgrade", func() {
 		return order
 	}
 
-	getPrivateCluster := func(ctx context.Context, cluster *publicv1.Cluster) *privatev1.Cluster {
+	getPrivateCluster := func(ctx context.Context, cluster *publicv1.Cluster) (*privatev1.Cluster, error) {
 		getCtx, cancel := context.WithTimeout(ctx, pollRequestTimeout)
 		defer cancel()
 		response, err := privateClusters.Get(getCtx, privatev1.ClustersGetRequest_builder{Id: cluster.GetId()}.Build())
+		if err != nil {
+			return nil, err
+		}
+		return response.GetObject(), nil
+	}
+
+	mustGetPrivateCluster := func(ctx context.Context, cluster *publicv1.Cluster) *privatev1.Cluster {
+		object, err := getPrivateCluster(ctx, cluster)
 		Expect(err).NotTo(HaveOccurred())
-		return response.GetObject()
+		return object
 	}
 
 	openUpgradeAdmissibility := func(ctx context.Context, cluster *publicv1.Cluster) *privatev1.Cluster {
-		current := getPrivateCluster(ctx, cluster)
+		current := mustGetPrivateCluster(ctx, cluster)
 		if current.GetStatus().GetStateTransitionTime() == nil ||
 			current.GetStatus().GetState() != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING {
 			current.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Add(time.Second)))
@@ -422,7 +430,7 @@ var _ = Describe("Cluster upgrade", func() {
 			g.Expect(nodeRequestImage(updated, "gpu")).To(Equal(defaultImage))
 		}, 5*time.Second, time.Second).Should(Succeed())
 
-		stored := getPrivateCluster(ctx, cluster)
+		stored := mustGetPrivateCluster(ctx, cluster)
 		Expect(stored.GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
 		Expect(stored.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 		entry := stored.GetStatus().GetUpgradeHistory()[0]
@@ -463,7 +471,7 @@ var _ = Describe("Cluster upgrade", func() {
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
-		stored := getPrivateCluster(ctx, cluster)
+		stored := mustGetPrivateCluster(ctx, cluster)
 		Expect(stored.GetStatus().GetNodeSets()).To(HaveKey("gpu"))
 		gate := findUpgradeAdmissibleCondition(stored)
 		Expect(gate).NotTo(BeNil())
@@ -476,7 +484,7 @@ var _ = Describe("Cluster upgrade", func() {
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 
-		observed := getPrivateCluster(ctx, cluster)
+		observed := mustGetPrivateCluster(ctx, cluster)
 		Expect(observed.GetStatus().GetNodeSets()).To(HaveKey("gpu"))
 		gate = findUpgradeAdmissibleCondition(observed)
 		Expect(gate).NotTo(BeNil())
@@ -494,7 +502,8 @@ var _ = Describe("Cluster upgrade", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Eventually(func(g Gomega) {
-			finished := getPrivateCluster(ctx, cluster)
+			finished, err := getPrivateCluster(ctx, cluster)
+			g.Expect(err).NotTo(HaveOccurred())
 			gate := findUpgradeAdmissibleCondition(finished)
 			g.Expect(gate).NotTo(BeNil())
 			g.Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
@@ -517,7 +526,7 @@ var _ = Describe("Cluster upgrade", func() {
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
 
 		waitForNodeSetImages(order, targetImage, "compute", "gpu")
-		stored := getPrivateCluster(ctx, cluster)
+		stored := mustGetPrivateCluster(ctx, cluster)
 		Expect(stored.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 		Expect(stored.GetStatus().GetUpgradeHistory()[0].GetState()).
 			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
@@ -554,7 +563,8 @@ var _ = Describe("Cluster upgrade", func() {
 		waitForNodeSetImages(order, defaultImage, "compute", "gpu")
 		kubeClient := tool.KubeClient()
 		Consistently(func(g Gomega) {
-			object := getPrivateCluster(ctx, cluster)
+			object, err := getPrivateCluster(ctx, cluster)
+			g.Expect(err).NotTo(HaveOccurred())
 			active := object.GetStatus().GetActiveUpgradeAttempt()
 			g.Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 			g.Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
@@ -565,7 +575,7 @@ var _ = Describe("Cluster upgrade", func() {
 			g.Expect(nodeRequestImage(updated, "compute")).To(Equal(defaultImage))
 			g.Expect(nodeRequestImage(updated, "gpu")).To(Equal(defaultImage))
 		}, 5*time.Second, time.Second).Should(Succeed())
-		stored := getPrivateCluster(ctx, cluster)
+		stored := mustGetPrivateCluster(ctx, cluster)
 		active := stored.GetStatus().GetActiveUpgradeAttempt()
 		Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
 		Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
@@ -589,7 +599,7 @@ var _ = Describe("Cluster upgrade", func() {
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
 
-		partial := getPrivateCluster(ctx, cluster)
+		partial := mustGetPrivateCluster(ctx, cluster)
 		Expect(partial.GetStatus().GetUpgradeHistory()[0].GetState()).
 			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
 		active := partial.GetStatus().GetActiveUpgradeAttempt()
@@ -609,7 +619,7 @@ var _ = Describe("Cluster upgrade", func() {
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
 			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 
-		finished := getPrivateCluster(ctx, cluster)
+		finished := mustGetPrivateCluster(ctx, cluster)
 		Expect(finished.GetStatus().GetActiveUpgradeAttempt()).To(BeNil())
 		Expect(finished.GetStatus().GetUpgradeHistory()[0].GetState()).
 			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
@@ -668,7 +678,7 @@ var _ = Describe("Cluster upgrade", func() {
 		_, err = updateClusterVersion(ctx, clustersClient, cluster, targetVersionName, false, 0)
 		Expect(err).NotTo(HaveOccurred())
 
-		stored := getPrivateCluster(ctx, cluster)
+		stored := mustGetPrivateCluster(ctx, cluster)
 		Expect(stored.GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
 		gate := findUpgradeAdmissibleCondition(stored)
 		Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))

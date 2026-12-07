@@ -1680,7 +1680,7 @@ var _ = Describe("Clusters server", func() {
 			privateClusterResponse, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			privateCluster := seedClusterObservedVersion(ctx, privateClusterResponse.GetObject(), "4.17.0")
-			privateCluster = openClusterUpgradeGate(ctx, server.private, privateCluster)
+			openClusterUpgradeGate(ctx, server.private, privateCluster)
 
 			_, err = catalogs.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: item.GetObject().GetId(),

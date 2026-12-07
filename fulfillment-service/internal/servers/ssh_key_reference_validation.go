@@ -48,6 +48,7 @@ func canonicalSSHKeySecretReference(secret *privatev1.Secret) *privatev1.SecretR
 	return privatev1.SecretReference_builder{
 		Id:      secret.GetId(),
 		Name:    secret.GetMetadata().GetName(),
+		Tenant:  secret.GetMetadata().GetTenant(),
 		Project: secret.GetMetadata().GetProject(),
 	}.Build()
 }

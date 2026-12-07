@@ -289,7 +289,7 @@ var _ = Describe("Type resolution", func() {
 			`{"spec": {"vcpus": 99, "memory_gib": 99}}`)
 		// A VM whose stored reference carries the shared type's scope:
 		db.insertObject("compute_instances", "vm-1", "acme", "", "user", "{}", `{
-			"spec": {"instance_type": {"name": "it-small", "tenant": "shared", "shared": true}}
+			"spec": {"instance_type": {"name": "it-small", "tenant": "shared", "tenant":"shared"}}
 		}`)
 		// A VM whose stored reference carries the tenant's own scope:
 		db.insertObject("compute_instances", "vm-2", "acme", "", "user", "{}", `{

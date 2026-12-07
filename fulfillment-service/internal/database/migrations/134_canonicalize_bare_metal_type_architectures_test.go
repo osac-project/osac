@@ -72,13 +72,13 @@ var _ = DescribeMigration("Canonicalize bare metal type architectures", func() {
 		}
 		_, err = tx.Exec(ctx, `insert into bare_metal_instances (id, name, tenant, data)
 			values ($1, $1, 'shared', $2::jsonb)`, instanceID,
-			`{"spec":{"instance_type":{"id":"architecture-type","name":"architecture-type","shared":true}}}`)
+			`{"spec":{"instance_type":{"id":"architecture-type","name":"architecture-type","tenant":"shared"}}}`)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `insert into bare_metal_instance_catalog_items (id, name, tenant, data)
 			values ($1, $1, 'shared', $2::jsonb)`, catalogItemID,
-			`{"fields":{"instance_type":{"locked":{"id":"architecture-type","name":"architecture-type","shared":true}}}}`)
+			`{"fields":{"instance_type":{"locked":{"id":"architecture-type","name":"architecture-type","tenant":"shared"}}}}`)
 		if err != nil {
 			return err
 		}

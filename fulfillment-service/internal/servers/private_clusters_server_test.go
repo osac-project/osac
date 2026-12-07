@@ -259,12 +259,12 @@ func (s *clusterCreationFixture) Create(ctx context.Context, request *privatev1.
 		spec = request.GetObject().GetSpec()
 		nodeSets := map[string]*privatev1.ClusterNodeSet{
 			"compute": privatev1.ClusterNodeSet_builder{
-				Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 			}.Build(),
 		}
 		if spec.GetTemplate().GetId() == "my-template-id" || spec.GetTemplate().GetName() == "my-template-name" {
 			nodeSets["gpu"] = privatev1.ClusterNodeSet_builder{
-				Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+				Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(),
 			}.Build()
 		}
 		spec.SetNodeSets(nodeSets)
@@ -789,7 +789,7 @@ var _ = Describe("Private clusters server", func() {
 				return privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(3),
 					VirtualMachine: privatev1.ClusterVirtualMachineWorkers_builder{
-						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Shared: true}.Build(),
+						InstanceType: privatev1.InstanceTypeReference_builder{Name: "vm-small", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build()
 			}
@@ -797,7 +797,7 @@ var _ = Describe("Private clusters server", func() {
 				return privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(3),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{
-						InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build(),
+						InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build()
 			}
@@ -832,7 +832,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(node.HasVirtualMachine()).To(BeTrue())
 				Expect(node.HasBareMetal()).To(BeFalse())
 				Expect(node.GetVirtualMachine().GetInstanceType().GetId()).To(Equal("vm-small"))
-				Expect(node.GetVirtualMachine().GetInstanceType().GetShared()).To(BeTrue())
+				Expect(node.GetVirtualMachine().GetInstanceType().GetTenant()).To(Equal("shared"))
 				Expect(object.GetSpec().GetAutoExternalIpAttachment()).To(BeTrue())
 				Expect(object.GetMetadata().GetFinalizers()).NotTo(ContainElement(finalizers.Controller))
 				stored, err := server.Get(ctx, privatev1.ClustersGetRequest_builder{Id: object.GetId()}.Build())
@@ -907,7 +907,7 @@ var _ = Describe("Private clusters server", func() {
 				ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetVirtualMachine().GetInstanceType()
 				Expect(ref.GetId()).To(Equal("vm-small"))
 				Expect(ref.GetName()).To(Equal("vm-small"))
-				Expect(ref.GetShared()).To(BeTrue())
+				Expect(ref.GetTenant()).To(Equal("shared"))
 			},
 				Entry("locked virtual-machine workers", false, false),
 				Entry("editable virtual-machine defaults", true, false),
@@ -948,7 +948,7 @@ var _ = Describe("Private clusters server", func() {
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			},
 				Entry("empty reference", &privatev1.InstanceTypeReference{}),
-				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Shared: true}.Build()),
+				Entry("missing type", privatev1.InstanceTypeReference_builder{Name: "missing", Tenant: "shared"}.Build()),
 				Entry("mismatched tenant", privatev1.InstanceTypeReference_builder{Id: "vm-small", Tenant: "other-tenant"}.Build()),
 			)
 
@@ -990,7 +990,7 @@ var _ = Describe("Private clusters server", func() {
 				}, nil))
 				Expect(err).ToNot(HaveOccurred())
 				object := proto.Clone(created.GetObject()).(*privatev1.Cluster)
-				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Shared: true}.Build())
+				object.GetSpec().GetNodeSets()["workers"].GetVirtualMachine().SetInstanceType(privatev1.InstanceTypeReference_builder{Name: "vm-large", Tenant: "shared"}.Build())
 				_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: object}.Build())
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 				Expect(err).To(MatchError(ContainSubstring("instance_type is immutable")))
@@ -1076,7 +1076,7 @@ var _ = Describe("Private clusters server", func() {
 				_, err = tenantServer.catalogItemsDao.Create().SetObject(privatev1.ClusterCatalogItem_builder{
 					Metadata:  privatev1.Metadata_builder{Name: "shared-offering", Tenant: auth.SharedTenant}.Build(),
 					Published: true,
-					Template:  privatev1.ClusterTemplateReference_builder{Name: "shared-template", Shared: true}.Build(),
+					Template:  privatev1.ClusterTemplateReference_builder{Name: "shared-template", Tenant: "shared"}.Build(),
 				}.Build()).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
 			})
@@ -1087,18 +1087,18 @@ var _ = Describe("Private clusters server", func() {
 						"workers": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(1),
 							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-								Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: true,
+								Id: "acme-bmit-id", Name: "acme-bmit-name", Tenant: "shared",
 							}.Build()}.Build(),
 						}.Build(),
 					}, nil)
 				request.GetObject().GetMetadata().SetTenant(tenant)
 				spec := request.GetObject().GetSpec()
-				spec.SetVersion(privatev1.ClusterVersionReference_builder{Id: "shared-version-id", Shared: true}.Build())
+				spec.SetVersion(privatev1.ClusterVersionReference_builder{Id: "shared-version-id", Tenant: "shared"}.Build())
 				if catalog {
 					spec.ClearTemplate()
-					spec.SetCatalogItem(privatev1.ClusterCatalogItemReference_builder{Name: "shared-offering", Shared: true}.Build())
+					spec.SetCatalogItem(privatev1.ClusterCatalogItemReference_builder{Name: "shared-offering", Tenant: "shared"}.Build())
 				} else {
-					spec.SetTemplate(privatev1.ClusterTemplateReference_builder{Name: "shared-template", Shared: true}.Build())
+					spec.SetTemplate(privatev1.ClusterTemplateReference_builder{Name: "shared-template", Tenant: "shared"}.Build())
 				}
 				return request
 			}
@@ -1412,7 +1412,7 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template:                 privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template:                 privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable", Tenant: "shared"}.Build(),
 						AutoExternalIpAttachment: proto.Bool(false),
 					}.Build(),
 				}.Build(),
@@ -1452,7 +1452,7 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("deferred-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1716,7 +1716,7 @@ var _ = Describe("Private clusters server", func() {
 			created, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{Object: privatev1.Cluster_builder{
 				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("dns-hold-%s", uuid.New()[24:32])}.Build(),
 				Spec: privatev1.ClusterSpec_builder{
-					Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small"}.Build(),
+					Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small", Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build()}.Build())
 			Expect(err).NotTo(HaveOccurred())
@@ -1777,7 +1777,7 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("ci-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_ci_small"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_ci_small", Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1787,8 +1787,8 @@ var _ = Describe("Private clusters server", func() {
 
 		It("Preserves direct add-on operators through create and get", func() {
 			operators := []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
-				privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-2", Name: "operator-two"}.Build(),
 			}
 
 			createResponse, err := server.Create(ctx, privatev1.ClustersCreateRequest_builder{
@@ -1811,7 +1811,7 @@ var _ = Describe("Private clusters server", func() {
 			for i, operator := range operators {
 				Expect(storedOperators[i].GetId()).To(Equal(operator.GetId()))
 				Expect(storedOperators[i].GetName()).To(Equal(operator.GetName()))
-				Expect(storedOperators[i].GetShared()).To(BeTrue())
+				Expect(storedOperators[i].GetTenant()).To(Equal("shared"))
 				Expect(storedOperators[i].GetProject()).To(BeEmpty())
 			}
 		})
@@ -1823,7 +1823,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: "operator-one"}.Build(),
+							privatev1.AddOnOperatorReference_builder{Tenant: "shared", Name: "operator-one"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -1852,8 +1852,8 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, second)
 
 			object, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: first.GetId()}.Build(),
-				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: first.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: second.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 
@@ -1901,7 +1901,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: root.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("maximum of 32 operators"))
@@ -1926,7 +1926,7 @@ var _ = Describe("Private clusters server", func() {
 			object, err := createClusterWithAddOnOperators(ctx, server, func() []*privatev1.AddOnOperatorReference {
 				refs := make([]*privatev1.AddOnOperatorReference, 0, len(rootIDs))
 				for _, rootID := range rootIDs {
-					refs = append(refs, privatev1.AddOnOperatorReference_builder{Id: rootID}.Build())
+					refs = append(refs, privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: rootID}.Build())
 				}
 				return refs
 			}())
@@ -1950,7 +1950,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, root)
 
 			firstCluster, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: root.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 
@@ -1972,7 +1972,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			secondCluster, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: root.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 
@@ -2001,7 +2001,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, second)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: first.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: first.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("dependency cycle detected"))
@@ -2017,8 +2017,8 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, second)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: first.GetId()}.Build(),
-				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: first.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
@@ -2036,8 +2036,8 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, second)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: first.GetId()}.Build(),
-				privatev1.AddOnOperatorReference_builder{Id: second.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: first.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: second.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[1]")
@@ -2049,7 +2049,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, operator)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
@@ -2062,7 +2062,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, operator)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
@@ -2076,7 +2076,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, operator)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operator.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 		})
@@ -2086,7 +2086,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, operator)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
@@ -2103,7 +2103,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, root)
 
 			object, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: root.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: root.GetId()}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 			operators := object.GetSpec().GetAddOnOperators()
@@ -2119,7 +2119,7 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, operator)
 
 			_, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared",
 					Id:   operator.GetId(),
 					Name: "different-name",
 				}.Build(),
@@ -2138,14 +2138,14 @@ var _ = Describe("Private clusters server", func() {
 			seedAddOnOperatorObject(ctx, local)
 
 			object, err := createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Name: "same-operator-name", Shared: true}.Build(),
+				privatev1.AddOnOperatorReference_builder{Name: "same-operator-name", Tenant: "shared"}.Build(),
 			})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(object.GetSpec().GetAddOnOperators()).To(HaveLen(1))
 			resolved := object.GetSpec().GetAddOnOperators()[0]
 			Expect(resolved.GetId()).To(Equal(shared.GetId()))
 			Expect(resolved.GetName()).To(Equal(shared.GetMetadata().GetName()))
-			Expect(resolved.GetShared()).To(BeTrue())
+			Expect(resolved.GetTenant()).To(Equal("shared"))
 			Expect(resolved.GetProject()).To(Equal(shared.GetMetadata().GetProject()))
 
 			updateResponse, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
@@ -2154,8 +2154,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						AddOnOperators: []*privatev1.AddOnOperatorReference{
 							privatev1.AddOnOperatorReference_builder{
-								Name:   shared.GetMetadata().GetName(),
-								Shared: true,
+								Name: shared.GetMetadata().GetName(), Tenant: "shared",
 							}.Build(),
 						},
 					}.Build(),
@@ -2164,10 +2163,10 @@ var _ = Describe("Private clusters server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()).To(HaveLen(1))
-			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetShared()).To(BeTrue())
+			Expect(updateResponse.GetObject().GetSpec().GetAddOnOperators()[0].GetTenant()).To(Equal("shared"))
 		})
 
-		It("resolves an unscoped shared operator name from a non-default project", func() {
+		It("resolves an explicitly shared operator name from a non-default project", func() {
 			operator := newTestAddOnOperator("operator-project-scope", "operator-project-scope", true)
 			seedAddOnOperatorObject(ctx, operator)
 			projectsDAO, err := dao.NewGenericDAO[*privatev1.Project]().
@@ -2188,7 +2187,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Name: operator.GetMetadata().GetName()}.Build(),
+							privatev1.AddOnOperatorReference_builder{Tenant: "shared", Name: operator.GetMetadata().GetName()}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -2223,7 +2222,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(resolvedByID).To(HaveKey(local.GetId()))
 			Expect(resolvedByID[shared.GetId()].GetTenant()).To(Equal(auth.SharedTenant))
 			Expect(resolvedByID[local.GetId()].GetTenant()).To(Equal(testTenant))
-			Expect(resolvedByID[local.GetId()].GetShared()).To(BeFalse())
+			Expect(resolvedByID[local.GetId()].GetTenant()).ToNot(Equal("shared"))
 		})
 
 		It("rejects a deleted operator", func() {
@@ -2238,7 +2237,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = createClusterWithAddOnOperators(ctx, server, []*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: operator.GetId()}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operator.GetId()}.Build(),
 			})
 			Expect(err).To(HaveOccurred())
 			expectAddOnOperatorFieldViolation(err, "spec.add_on_operators[0]")
@@ -2257,7 +2256,7 @@ var _ = Describe("Private clusters server", func() {
 					privatev1.AddOnOperatorLocalReference_builder{Id: dependencyID}.Build(),
 				})
 				seedAddOnOperatorObject(ctx, operator)
-				operators = append(operators, privatev1.AddOnOperatorReference_builder{Id: operatorID}.Build())
+				operators = append(operators, privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operatorID}.Build())
 			}
 
 			_, err := createClusterWithAddOnOperators(ctx, server, operators)
@@ -2272,7 +2271,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2282,7 +2281,7 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Id: createResponse.GetObject().GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build()},
+						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-2", Name: "operator-two"}.Build()},
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.add_on_operators"}},
@@ -2301,7 +2300,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2309,7 +2308,7 @@ var _ = Describe("Private clusters server", func() {
 
 			updated := proto.Clone(createResponse.GetObject()).(*privatev1.Cluster)
 			updated.GetSpec().SetAddOnOperators([]*privatev1.AddOnOperatorReference{
-				privatev1.AddOnOperatorReference_builder{Id: "operator-2", Name: "operator-two"}.Build(),
+				privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-2", Name: "operator-two"}.Build(),
 			})
 			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
 			Expect(err).To(HaveOccurred())
@@ -2326,7 +2325,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2351,7 +2350,7 @@ var _ = Describe("Private clusters server", func() {
 					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.New()[24:32])}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template:       privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
-						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build()},
+						AddOnOperators: []*privatev1.AddOnOperatorReference{privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build()},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -2382,7 +2381,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						AddOnOperators: []*privatev1.AddOnOperatorReference{
-							privatev1.AddOnOperatorReference_builder{Id: "operator-1", Name: "operator-one"}.Build(),
+							privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: "operator-1", Name: "operator-one"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -2465,7 +2464,7 @@ var _ = Describe("Private clusters server", func() {
 		DescribeTable("checks CaaS NodeSet hardware lifecycle without rewriting resolved references",
 			func(path string, shared bool, project string) {
 				ref := privatev1.BareMetalInstanceTypeReference_builder{
-					Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: shared, Project: project,
+					Id: "acme-bmit-id", Name: "acme-bmit-name", Project: project, Tenant: map[bool]string{true: "shared"}[shared],
 				}.Build()
 				original := proto.Clone(ref)
 				cluster := newCaaSNodeSetCreateRequest("reference-selectors", map[string]*privatev1.ClusterNodeSet{
@@ -2490,9 +2489,9 @@ var _ = Describe("Private clusters server", func() {
 				}
 				Expect(proto.Equal(ref, original)).To(BeTrue())
 			},
-			Entry("create without shared=true", "create", false, ""),
-			Entry("update without shared=true", "update", false, ""),
-			Entry("fabric without shared=true", "fabric", false, ""),
+			Entry("create with omitted tenant", "create", false, ""),
+			Entry("update with omitted tenant", "update", false, ""),
+			Entry("fabric with omitted tenant", "fabric", false, ""),
 			Entry("create with a project", "create", true, "other"),
 			Entry("update with a project", "update", true, "other"),
 			Entry("fabric with a project", "fabric", true, "other"),
@@ -2503,7 +2502,7 @@ var _ = Describe("Private clusters server", func() {
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Name: "acme-bmit-name", Shared: true,
+						Name: "acme-bmit-name", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build(),
 			}, nil)
@@ -2514,7 +2513,7 @@ var _ = Describe("Private clusters server", func() {
 			resolved := response.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType()
 			Expect(resolved.GetId()).To(Equal("acme-bmit-id"))
 			Expect(resolved.GetName()).To(Equal("acme-bmit-name"))
-			Expect(resolved.GetShared()).To(BeTrue())
+			Expect(resolved.GetTenant()).To(Equal("shared"))
 		})
 
 		DescribeTable("rejects unavailable resolved CaaS NodeSet hardware", func(path, state string) {
@@ -2534,7 +2533,7 @@ var _ = Describe("Private clusters server", func() {
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Id: id, Name: "acme-bmit-name", Shared: true,
+						Id: id, Name: "acme-bmit-name", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build(),
 			}, nil).GetObject()
@@ -2573,7 +2572,7 @@ var _ = Describe("Private clusters server", func() {
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Name: "fabric-worker", Shared: true,
+						Name: "fabric-worker", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build(),
 			}, privatev1.ClusterNetworkAttachment_builder{
@@ -2582,16 +2581,16 @@ var _ = Describe("Private clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			resolved := response.GetObject().GetSpec().GetNodeSets()["workers"]
 			Expect(resolved.GetBareMetal().GetInstanceType().GetId()).To(Equal("shared-fabric-worker-id"))
-			Expect(resolved.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
+			Expect(resolved.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
 			Expect(resolved.GetBareMetal().GetFabricInterface()).To(Equal("data-0"))
 		})
 
 		DescribeTable("preserves hardware immutability without validating reference selectors on update",
-			func(nodeSetName string, shared bool, project string) {
+			func(nodeSetName, tenant, project string) {
 				created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("invalid-scope-update", map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
 						Size:      proto.Int32(2),
-						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 					}.Build(),
 				}, nil))
 				Expect(err).ToNot(HaveOccurred())
@@ -2602,7 +2601,7 @@ var _ = Describe("Private clusters server", func() {
 							nodeSetName: privatev1.ClusterNodeSet_builder{
 								Size: proto.Int32(1),
 								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-									Name: "acme-gpu-name", Shared: shared, Project: project,
+									Name: "acme-gpu-name", Tenant: tenant, Project: project,
 								}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
@@ -2622,7 +2621,11 @@ var _ = Describe("Private clusters server", func() {
 					ref := expectedSpec.GetNodeSets()[nodeSetName].GetBareMetal().GetInstanceType()
 					Expect(ref.GetId()).To(Equal("acme-gpu-bmit-id"))
 					Expect(ref.GetName()).To(Equal("acme-gpu-name"))
-					Expect(ref.GetShared()).To(Equal(shared))
+					if tenant != "" {
+						Expect(ref.GetTenant()).To(Equal(tenant))
+					} else {
+						Expect(ref.GetTenant()).To(BeEmpty())
+					}
 					Expect(ref.GetProject()).To(Equal(project))
 				}
 				Expect(proto.Equal(request, original)).To(BeTrue())
@@ -2630,14 +2633,14 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(proto.Equal(stored.GetObject().GetSpec(), expectedSpec)).To(BeTrue())
 			},
-			Entry("new NodeSet without shared=true", "gpu", false, ""),
-			Entry("changed NodeSet without shared=true", "compute", false, ""),
+			Entry("new NodeSet with omitted tenant", "gpu", "", ""),
+			Entry("changed NodeSet with omitted tenant", "compute", "", ""),
 			// The fixture resource lives in shared/""; after
 			// OSAC-6381 the validator scopes name lookups to the
 			// resolved project, so these entries must use the
 			// resource's actual project.
-			Entry("new NodeSet with shared=true", "gpu", true, ""),
-			Entry("changed NodeSet with shared=true", "compute", true, ""),
+			Entry("new NodeSet with explicit shared tenant", "gpu", "shared", ""),
+			Entry("changed NodeSet with explicit shared tenant", "compute", "shared", ""),
 		)
 
 		It("canonicalizes newly added shared NodeSets on update and preserves them on size-only updates", func() {
@@ -2645,7 +2648,7 @@ var _ = Describe("Private clusters server", func() {
 				"compute": privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Id: "acme-bmit-id", Shared: true,
+						Id: "acme-bmit-id", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build(),
 			}, nil))
@@ -2658,13 +2661,13 @@ var _ = Describe("Private clusters server", func() {
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(2),
 							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-								Id: "acme-bmit-id", Shared: true,
+								Id: "acme-bmit-id", Tenant: "shared",
 							}.Build()}.Build(),
 						}.Build(),
 						"gpu": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(1),
 							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-								Name: "acme-gpu-name", Shared: true,
+								Name: "acme-gpu-name", Tenant: "shared",
 							}.Build()}.Build(),
 						}.Build(),
 					}}.Build(),
@@ -2675,7 +2678,7 @@ var _ = Describe("Private clusters server", func() {
 			gpu := updated.GetObject().GetSpec().GetNodeSets()["gpu"]
 			Expect(gpu.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
 			Expect(gpu.GetBareMetal().GetInstanceType().GetName()).To(Equal("acme-gpu-name"))
-			Expect(gpu.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
+			Expect(gpu.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
 
 			sized, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
 				Object: privatev1.Cluster_builder{
@@ -2690,7 +2693,7 @@ var _ = Describe("Private clusters server", func() {
 			gpu = sized.GetObject().GetSpec().GetNodeSets()["gpu"]
 			Expect(gpu.GetSize()).To(Equal(int32(4)))
 			Expect(gpu.GetBareMetal().GetInstanceType().GetId()).To(Equal("acme-gpu-bmit-id"))
-			Expect(gpu.GetBareMetal().GetInstanceType().GetShared()).To(BeTrue())
+			Expect(gpu.GetBareMetal().GetInstanceType().GetTenant()).To(Equal("shared"))
 		})
 
 		It("preserves legacy tenant BMIT and fabric interface when only scaling a NodeSet", func() {
@@ -2735,7 +2738,7 @@ var _ = Describe("Private clusters server", func() {
 			Expect(workers.GetSize()).To(Equal(int32(3)))
 			Expect(workers.GetBareMetal().GetInstanceType().GetId()).To(Equal("legacy-tenant-bmit-id"))
 			Expect(workers.GetBareMetal().GetInstanceType().GetName()).To(Equal("legacy-tenant-bmit"))
-			Expect(workers.GetBareMetal().GetInstanceType().GetShared()).To(BeFalse())
+			Expect(workers.GetBareMetal().GetInstanceType().GetTenant()).To(BeEmpty())
 			Expect(workers.GetBareMetal().GetFabricInterface()).To(Equal("legacy-fabric"))
 		})
 
@@ -2743,7 +2746,7 @@ var _ = Describe("Private clusters server", func() {
 			created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("size-only-new-node-set", map[string]*privatev1.ClusterNodeSet{
 				"workers": privatev1.ClusterNodeSet_builder{
 					Size:      proto.Int32(2),
-					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 				}.Build(),
 			}, nil))
 			Expect(err).ToNot(HaveOccurred())
@@ -2764,7 +2767,7 @@ var _ = Describe("Private clusters server", func() {
 		It("refuses an incomplete node set through the quota check and accepts a complete one", func() {
 			workers := privatev1.ClusterNodeSet_builder{
 				Size:      proto.Int32(2),
-				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 			}.Build()
 			created, err := server.Create(ctx, newCaaSNodeSetCreateRequest("incomplete-new-node-set", map[string]*privatev1.ClusterNodeSet{
 				"workers": workers,
@@ -2809,7 +2812,7 @@ var _ = Describe("Private clusters server", func() {
 			// A complete node set passes the check:
 			updated, err := updateNodeSets(privatev1.ClusterNodeSet_builder{
 				Size:      proto.Int32(1),
-				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(updated.GetObject().GetSpec().GetNodeSets()).To(HaveLen(2))
@@ -2827,7 +2830,7 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Name: "my-template-name"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(7),
 							}.Build(),
 						},
@@ -2864,7 +2867,7 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "does-not-exist", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "does-not-exist", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(5),
 							}.Build(),
 						},
@@ -2891,7 +2894,7 @@ var _ = Describe("Private clusters server", func() {
 						Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"does-not-exist": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(5),
 							}.Build(),
 						},
@@ -3353,15 +3356,15 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(3),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1),
 							}.Build(),
 							"storage": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(2),
 							}.Build(),
 						},
@@ -3397,7 +3400,7 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(3),
 							}.Build(),
 						},
@@ -3463,11 +3466,11 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(), // Changed from acme-bmit-id
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(), // Changed from acme-bmit-id
 								Size:      proto.Int32(3),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1),
 							}.Build(),
 						},
@@ -3497,7 +3500,7 @@ var _ = Describe("Private clusters server", func() {
 			original := created.GetObject()
 			updated := proto.Clone(original).(*privatev1.Cluster)
 			updated.GetSpec().GetNodeSets()["compute"].GetBareMetal().SetInstanceType(
-				privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build())
+				privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build())
 
 			_, err = server.Update(ctx, privatev1.ClustersUpdateRequest_builder{Object: updated}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
@@ -3529,11 +3532,11 @@ var _ = Describe("Private clusters server", func() {
 					Spec: privatev1.ClusterSpec_builder{
 						NodeSets: map[string]*privatev1.ClusterNodeSet{
 							"compute": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(5),
 							}.Build(),
 							"gpu": privatev1.ClusterNodeSet_builder{
-								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1),
 							}.Build(),
 						},
@@ -4387,8 +4390,8 @@ var _ = Describe("Private clusters server", func() {
 					fields.SetNodeSets(privatev1.ClusterNodeSetMapPolicy_builder{
 						Editable: privatev1.EditableClusterNodeSetMap_builder{
 							DefaultValue: privatev1.ClusterNodeSetMap_builder{Items: map[string]*privatev1.ClusterCatalogNodeSet{
-								"compute": privatev1.ClusterCatalogNodeSet_builder{Size: 3, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Name: "acme-bmit-name", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterCatalogNodeSet_builder{Size: 1, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Name: "acme-gpu-name", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterCatalogNodeSet_builder{Size: 3, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Name: "acme-bmit-name", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterCatalogNodeSet_builder{Size: 1, BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Name: "acme-gpu-name", Tenant: "shared"}.Build()}.Build()}.Build(),
 							}}.Build(),
 						}.Build(),
 					}.Build())
@@ -4417,7 +4420,7 @@ var _ = Describe("Private clusters server", func() {
 					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Locked: privatev1.AddOnOperatorReferenceList_builder{
 							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
+								privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operatorID, Name: operatorName}.Build(),
 							},
 						}.Build(),
 					}.Build(),
@@ -4442,7 +4445,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-locked-operators"}.Build(),
 							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: operatorID, Name: operatorName}.Build(),
+								privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: operatorID, Name: operatorName}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
@@ -4463,7 +4466,7 @@ var _ = Describe("Private clusters server", func() {
 						Editable: privatev1.EditableAddOnOperatorReferenceList_builder{
 							DefaultValue: privatev1.AddOnOperatorReferenceList_builder{
 								Items: []*privatev1.AddOnOperatorReference{
-									privatev1.AddOnOperatorReference_builder{Id: defaultID, Name: defaultName}.Build(),
+									privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: defaultID, Name: defaultName}.Build(),
 								},
 							}.Build(),
 						}.Build(),
@@ -4488,7 +4491,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-editable-operators"}.Build(),
 							AddOnOperators: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: callerID, Name: callerName}.Build(),
+								privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: callerID, Name: callerName}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
@@ -4515,7 +4518,7 @@ var _ = Describe("Private clusters server", func() {
 					AddOnOperators: privatev1.AddOnOperatorReferenceListFieldPolicy_builder{
 						Locked: privatev1.AddOnOperatorReferenceList_builder{
 							Items: []*privatev1.AddOnOperatorReference{
-								privatev1.AddOnOperatorReference_builder{Id: rootID, Name: rootName}.Build(),
+								privatev1.AddOnOperatorReference_builder{Tenant: "shared", Id: rootID, Name: rootName}.Build(),
 							},
 						}.Build(),
 					}.Build(),
@@ -4797,7 +4800,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-with-defaults"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -4882,7 +4885,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-version-pinned"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -4959,7 +4962,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-fd-override"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -5017,7 +5020,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: &privatev1.ClusterCatalogItemReference{Id: "cat-no-version"},
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"worker": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -5165,7 +5168,7 @@ var _ = Describe("Private clusters server", func() {
 			nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(2),
 				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-					Id: "acme-bmit-id", Shared: true,
+					Id: "acme-bmit-id", Tenant: "shared",
 				}.Build()}.Build(),
 			}.Build()
 			updated, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
@@ -5920,7 +5923,7 @@ var _ = Describe("Private clusters server", func() {
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Id: "acme-bmit-id", Shared: true,
+						Id: "acme-bmit-id", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build()
 				candidate.GetSpec().SetNodeSets(nodeSets)
@@ -6985,7 +6988,7 @@ var _ = Describe("Private clusters server", func() {
 					"storage": {
 						Size: proto.Int32(1),
 						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-							Id: "acme-bmit-id", Shared: true,
+							Id: "acme-bmit-id", Tenant: "shared",
 						}.Build()}.Build()},
 					},
 				}
@@ -7009,7 +7012,7 @@ var _ = Describe("Private clusters server", func() {
 					"storage": {
 						Size: proto.Int32(1),
 						Worker: &privatev1.ClusterNodeSet_BareMetal{BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-							Id: "acme-bmit-id", Shared: true,
+							Id: "acme-bmit-id", Tenant: "shared",
 						}.Build()}.Build()},
 					},
 				})
@@ -7313,7 +7316,7 @@ var _ = Describe("Private clusters server", func() {
 				candidate.GetSpec().GetNodeSets()["storage"] = privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(1),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Id: "acme-bmit-id", Shared: true,
+						Id: "acme-bmit-id", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build()
 				withStorage := updateCandidate(candidate)
@@ -7442,7 +7445,7 @@ var _ = Describe("Private clusters server", func() {
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size: proto.Int32(2),
 					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-						Id: "acme-bmit-id", Shared: true,
+						Id: "acme-bmit-id", Tenant: "shared",
 					}.Build()}.Build(),
 				}.Build()
 				return nodeSets
@@ -7596,10 +7599,10 @@ var _ = Describe("Private clusters server", func() {
 					Version:  oldVersion,
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"compute": privatev1.ClusterNodeSet_builder{
-							Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+							Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 						}.Build(),
 						"gpu": privatev1.ClusterNodeSet_builder{
-							Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build(),
+							Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build(),
 						}.Build(),
 					},
 				}.Build(),
@@ -8572,7 +8575,7 @@ var _ = Describe("Private clusters server", func() {
 						Id: id,
 						Spec: privatev1.ClusterSpec_builder{
 							Version: privatev1.ClusterVersionReference_builder{
-								Name: name, Shared: true, Project: project,
+								Name: name, Project: project, Tenant: "shared",
 							}.Build(),
 						}.Build(),
 					}.Build(),
@@ -8623,7 +8626,7 @@ var _ = Describe("Private clusters server", func() {
 						Id: object.GetId(),
 						Spec: privatev1.ClusterSpec_builder{
 							Version: privatev1.ClusterVersionReference_builder{
-								Name: "4-18-0", Shared: true, Project: "cluster-version-next",
+								Name: "4-18-0", Tenant: "shared", Project: "cluster-version-next",
 							}.Build(),
 						}.Build(),
 					}.Build(),
@@ -8750,11 +8753,11 @@ var _ = Describe("Private clusters server", func() {
 					Object: privatev1.Cluster_builder{
 						Id: updated.GetId(),
 						Spec: privatev1.ClusterSpec_builder{
-							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0", Shared: true, Project: "cluster-version-next"}.Build(),
+							Version: privatev1.ClusterVersionReference_builder{Name: "4-18-0", Project: "cluster-version-next", Tenant: "shared"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
 									Size:      proto.Int32(3),
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -8778,7 +8781,7 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Name: "my-template-name"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Shared: true}.Build()}.Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "acme-bmit-name", Tenant: "shared"}.Build()}.Build(),
 									Size:      proto.Int32(7),
 								}.Build(),
 							},
@@ -8824,7 +8827,7 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: "cat-dry-run"}.Build(),
-							NodeSets:    map[string]*privatev1.ClusterNodeSet{"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build()},
+							NodeSets:    map[string]*privatev1.ClusterNodeSet{"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build()},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
 							Hub: "my-hub-id",
@@ -8935,8 +8938,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "my-secret-id"}.Build(),
 						}.Build(),
@@ -8960,8 +8963,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Name: "my-secret-name"}.Build(),
 						}.Build(),
@@ -8984,8 +8987,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "nonexistent-secret"}.Build(),
 						}.Build(),
@@ -9018,8 +9021,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{Id: "shared-secret-direct-id"}.Build(),
 						}.Build(),
@@ -9039,8 +9042,8 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
-								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
+								"gpu":     privatev1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-gpu-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -9099,7 +9102,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "template-with-secret-ref"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{
@@ -9152,10 +9155,11 @@ var _ = Describe("Private clusters server", func() {
 						}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{
-								Id: "shared-template-with-secret-ref",
+								Id:     "shared-template-with-secret-ref",
+								Tenant: "shared",
 							}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 						}.Build(),
 						Status: privatev1.ClusterStatus_builder{Hub: "my-hub-id"}.Build(),
@@ -9214,7 +9218,7 @@ var _ = Describe("Private clusters server", func() {
 						Spec: privatev1.ClusterSpec_builder{
 							Template: privatev1.ClusterTemplateReference_builder{Id: "template-override-secret"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
-								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build()}.Build(),
+								"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build()}.Build(),
 							},
 							PullSecretSecret: privatev1.SecretLocalReference_builder{
 								Id: "override-secret-id",
@@ -9808,7 +9812,7 @@ var _ = Describe("Private clusters server", func() {
 
 			It("Loads fabric hardware by ID without revalidating the reference name", func() {
 				ref := privatev1.BareMetalInstanceTypeReference_builder{
-					Id: "bmit-fabric-id", Name: "bmit-no-fabric-name", Shared: true,
+					Id: "bmit-fabric-id", Name: "bmit-no-fabric-name", Tenant: "shared",
 				}.Build()
 				cluster := newCaaSNodeSetCreateRequest("fabric-by-id", map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: ref}.Build()}.Build(),
@@ -9825,7 +9829,7 @@ var _ = Describe("Private clusters server", func() {
 					"compute": privatev1.ClusterNodeSet_builder{
 						Size: proto.Int32(3),
 						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-							Name: "bmit-fabric-name", Shared: true,
+							Name: "bmit-fabric-name", Tenant: "shared",
 						}.Build()}.Build(),
 					}.Build(),
 				}, nil).GetObject()
@@ -9843,7 +9847,7 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -9872,7 +9876,7 @@ var _ = Describe("Private clusters server", func() {
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
 									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-										Id: "bmit-fabric-id", Shared: true,
+										Id: "bmit-fabric-id", Tenant: "shared",
 									}.Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -9925,7 +9929,7 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-no-fabric-id", Shared: true}.
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-no-fabric-id", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -9950,7 +9954,7 @@ var _ = Describe("Private clusters server", func() {
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(3),
 							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-								Id: "acme-bmit-id", Shared: true,
+								Id: "acme-bmit-id", Tenant: "shared",
 							}.Build()}.Build(),
 						}.Build(),
 					}, nil))
@@ -10007,7 +10011,7 @@ var _ = Describe("Private clusters server", func() {
 						"compute": privatev1.ClusterNodeSet_builder{
 							Size: proto.Int32(3),
 							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-								Id: "bmit-fabric-id", Shared: true,
+								Id: "bmit-fabric-id", Tenant: "shared",
 							}.Build()}.Build(),
 						}.Build(),
 					}, privatev1.ClusterNetworkAttachment_builder{
@@ -10033,11 +10037,11 @@ var _ = Describe("Private clusters server", func() {
 					Object: privatev1.Cluster_builder{
 						Metadata: privatev1.Metadata_builder{Name: "networking-disabled"}.Build(),
 						Spec: privatev1.ClusterSpec_builder{
-							Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small"}.Build(),
+							Template: privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small", Tenant: "shared"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
 									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
-										Id: "bmit-fabric-id", Shared: true,
+										Id: "bmit-fabric-id", Tenant: "shared",
 									}.Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -10068,7 +10072,7 @@ var _ = Describe("Private clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my-template-id"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Shared: true}.
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit-fabric-id", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -10335,8 +10339,8 @@ var _ = Describe("Private clusters server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(object.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()))
 				Expect(object.GetSpec().GetSshKey().GetName()).To(Equal(secret.GetMetadata().GetName()))
-				Expect(object.GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
-				Expect(object.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+				Expect(object.GetSpec().GetSshKey().GetTenant()).To(Equal(testTenant))
+				Expect(object.GetSpec().GetSshKey().GetTenant()).ToNot(Equal("shared"))
 
 				encoded, err := protojson.Marshal(object)
 				Expect(err).ToNot(HaveOccurred())
@@ -10412,9 +10416,9 @@ var _ = Describe("Private clusters server", func() {
 					map[string][]byte{"public_key": []byte(testSSHPublicKey)},
 				)
 
-				_, err := createCluster(privatev1.SecretReference_builder{Id: secret.GetId(), Shared: true}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must be tenant-scoped"))
+				_, err := createCluster(privatev1.SecretReference_builder{Id: secret.GetId(), Tenant: "shared"}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("not found or is not visible"))
 			})
 
 			It("rejects a cross-tenant SSH key Secret reference", func() {

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Callable
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    wait_for_grpc_absence,
     wait_for_security_group_deletion,
     wait_for_subnet_cr,
     wait_for_subnet_deletion,
@@ -15,11 +15,7 @@ from tests.e2e.core.helpers import (
     wait_for_virtual_network_ready,
 )
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
-
-# grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
-_GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 
 
 def create_and_wait_for_virtual_network(
@@ -124,24 +120,14 @@ def _delete_and_wait_for_network_resource(
     wait_for_cr_deletion: Callable[[], None] | None,
     get_resource: Callable[[], object],
 ) -> None:
-    def is_removed() -> bool:
-        try:
-            get_resource()
-        except subprocess.CalledProcessError as exc:
-            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
-                return True
-            raise
-        return False
-
     delete()
     if wait_for_cr_deletion is not None:
         wait_for_cr_deletion()
-    poll_until(
-        fn=is_removed,
-        until=lambda v: v is True,
-        retries=30,
-        delay=5,
+    wait_for_grpc_absence(
+        get_resource=get_resource,
         description=f"{resource_kind} {resource_id} removal from API",
         resource_kind=resource_kind,
         resource_id=resource_id,
+        retries=30,
+        delay=5,
     )

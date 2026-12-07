@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import html
 import json
 import os
-import re
 import secrets
 from collections.abc import Callable
+from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
-_LOGIN_FORM_ACTION = re.compile(r'<form[^>]+action="([^"]+)"', re.IGNORECASE)
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -49,6 +47,40 @@ class MCPToolError(RuntimeError):
         self.envelope = envelope
 
 
+class _LoginFormParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.action: str | None = None
+        self.inputs: dict[str, str] = {}
+        self._in_first_form = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "form":
+            if self.action is None:
+                self._in_first_form = True
+                self.action = attributes.get("action")
+            return
+        if not self._in_first_form or tag != "input":
+            return
+        name = attributes.get("name")
+        if name:
+            self.inputs[name] = attributes.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self._in_first_form:
+            self._in_first_form = False
+
+
+def _login_form(text: str) -> tuple[str, dict[str, str]]:
+    parser = _LoginFormParser()
+    parser.feed(text)
+    parser.close()
+    if parser.action is None:
+        raise RuntimeError("Keycloak did not present an MCP login form")
+    return parser.action, parser.inputs
+
+
 class MCPClient:
     def __init__(self, *, endpoint: str, token_factory: Callable[[], str]) -> None:
         self._endpoint = endpoint.rstrip("/")
@@ -74,14 +106,22 @@ class MCPClient:
         self._notify("notifications/initialized", {})
 
     def close(self) -> None:
-        if self._closed or self._session_id is None:
+        if self._closed:
             return
-        response = self._session.delete(self._endpoint, headers=self._headers(), timeout=30)
-        if response.status_code == 401:
-            response = self._session.delete(self._endpoint, headers=self._headers(refresh=True), timeout=30)
-        if response.status_code not in {200, 202, 204, 404}:
-            response.raise_for_status()
-        self._closed = True
+        try:
+            if self._session_id is not None:
+                response = self._session.delete(
+                    self._endpoint, headers=self._headers(), timeout=30, allow_redirects=False
+                )
+                if response.status_code == 401:
+                    response = self._session.delete(
+                        self._endpoint, headers=self._headers(refresh=True), timeout=30, allow_redirects=False
+                    )
+                if response.status_code not in {200, 202, 204, 404}:
+                    response.raise_for_status()
+        finally:
+            self._session.close()
+            self._closed = True
 
     def list_tools(self) -> list[dict[str, Any]]:
         result = self._request("tools/list", {})
@@ -138,7 +178,7 @@ class MCPClient:
         response: requests.Response | None = None
         for refresh in (False, True):
             response = self._session.post(
-                self._endpoint, json=payload, headers=self._headers(refresh=refresh), timeout=30
+                self._endpoint, json=payload, headers=self._headers(refresh=refresh), timeout=30, allow_redirects=False
             )
             if response.status_code == 401 and not refresh:
                 continue
@@ -178,6 +218,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
+    state = secrets.token_urlsafe(24)
     session = requests.Session()
     session.verify = _tls_verify()
     authorization_url = f"{keycloak_url}/realms/{realm}/protocol/openid-connect/auth"
@@ -187,7 +228,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
             "client_id": "osac-mcp-client",
             "response_type": "code",
             "redirect_uri": callback_url,
-            "state": secrets.token_urlsafe(24),
+            "state": state,
             "scope": "openid organization",
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -197,6 +238,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
         timeout=30,
     )
     submitted_credentials = False
+    username_submitted = False
     authorization_code: str | None = None
     for _ in range(12):
         if response.status_code in _REDIRECT_STATUSES:
@@ -208,6 +250,8 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
                 authorization_code = query.get("code", [None])[0]
                 if authorization_code is None:
                     raise RuntimeError("Keycloak callback returned no authorization code")
+                if query.get("state", [None])[0] != state:
+                    raise RuntimeError("Keycloak callback state did not match the MCP login")
                 break
             redirect_destination = urljoin(response.url, location)
             if not _same_keycloak_origin(redirect_destination, keycloak_url):
@@ -215,18 +259,23 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
             response = session.get(redirect_destination, allow_redirects=False, timeout=30)
             continue
         if response.status_code == 200:
-            if submitted_credentials:
-                raise RuntimeError("Keycloak did not accept the MCP login")
-            match = _LOGIN_FORM_ACTION.search(response.text)
-            if match is None:
-                raise RuntimeError("Keycloak did not present an MCP login form")
-            action = urljoin(response.url, html.unescape(match.group(1)))
+            action, fields = _login_form(response.text)
+            data = dict(fields)
             if not _same_keycloak_origin(action, keycloak_url):
                 raise RuntimeError("Keycloak MCP login form targets a different origin")
-            response = session.post(
-                action, data={"username": username, "password": password}, allow_redirects=False, timeout=30
-            )
-            submitted_credentials = True
+            if "password" in fields:
+                if submitted_credentials:
+                    raise RuntimeError("Keycloak did not accept the MCP login")
+                data["password"] = password
+                submitted_credentials = True
+            elif "username" in fields:
+                if username_submitted:
+                    raise RuntimeError("Keycloak did not accept the MCP login")
+                data["username"] = username
+                username_submitted = True
+            else:
+                raise RuntimeError("Keycloak did not present an MCP login form")
+            response = session.post(action, data=data, allow_redirects=False, timeout=30)
             continue
         response.raise_for_status()
         raise RuntimeError("Keycloak MCP login ended unexpectedly")

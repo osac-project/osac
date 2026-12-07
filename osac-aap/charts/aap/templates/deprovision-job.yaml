@@ -1,0 +1,83 @@
+{{- if .Values.bootstrap.enabled }}
+{{- /* The delete-side sibling of the bootstrap Job: the same collection
+build (bootstrap.image), the same creation environment (configAsCode.secret
+replayed verbatim through envFrom) and the same admin password drive the
+deprovision playbook, so the remove path cannot drift from the create path.
+It must be a pre-delete hook, not post-delete: the config-as-code Secret
+(helm-owned) and the admin-password Secret still have to exist when it
+runs, and both are gone once the release's resources are removed. The
+early weight keeps it ahead of any other pre-delete resource. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "osac-aap.fullname" . }}-deprovision
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-delete
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+    "helm.sh/hook-output-log-policy": hook-failed
+spec:
+  backoffLimit: 2
+  # The deprovision removes ~50 objects through the gateway API, one
+  # request per object, against an AAP the run shares with others; 1800s
+  # covers a slow shared controller with retries to spare.
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        {{- include "osac-aap.labels" . | nindent 8 }}
+    spec:
+      {{- /* No ServiceAccount/RBAC and no wait init containers, unlike the
+      bootstrap Job: this pod only talks to the AAP API over HTTPS, never
+      to Kubernetes, and the release existed, so the Secrets it references
+      are already there. Secret env references and volume mounts resolve
+      through the kubelet, not the pod's service account, so the default
+      one suffices (the bootstrap SA exists solely for its oc-polling
+      init containers). */}}
+      restartPolicy: Never
+      containers:
+      - name: deprovision
+        image: {{ .Values.bootstrap.image }}
+        args:
+        - ansible-playbook
+        - osac.config_as_code.deprovision
+        envFrom:
+        - secretRef:
+            name: {{ .Values.configAsCode.secret }}
+        env:
+        {{- if not .Values.aap.instance.enabled }}
+        # Python urllib and requests verify the external AAP against the CA bundle.
+        - name: SSL_CERT_FILE
+          value: /etc/ca-bundle/bundle.pem
+        - name: REQUESTS_CA_BUNDLE
+          value: /etc/ca-bundle/bundle.pem
+        {{- end }}
+        - name: AAP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "osac-aap.instanceName" . }}-admin-password
+              key: password
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        # Ansible is not BestEffort-friendly (live-verified against the
+        # runner-side pod this hook replaces).
+        resources:
+          requests:
+            memory: 256Mi
+          limits:
+            memory: 1Gi
+        volumeMounts:
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
+      volumes:
+      - name: ca-bundle
+        configMap:
+          name: ca-bundle
+          optional: true
+{{- end }}

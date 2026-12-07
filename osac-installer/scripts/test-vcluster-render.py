@@ -396,6 +396,62 @@ def check_publish_hook_credential_guard() -> None:
     )
 
 
+def check_aap_deprovision_hook() -> None:
+    """(d) The aap chart renders the deprovision as a pre-delete hook Job.
+
+    The down flow's `helm uninstall osac` fires it while the release's
+    Secrets still exist -- pre-delete, not post-delete: the config-as-code
+    Secret holds the creation environment and the admin-password Secret
+    holds the AAP login. It must reuse the bootstrap job's image (the
+    collection build that provisioned the objects) and replay the creation
+    environment verbatim, so the remove path cannot drift from the create
+    path. It needs no ServiceAccount or init containers: it only talks to
+    the AAP API over HTTPS, and the Secrets it references are kubelet-
+    resolved env, not oc-polled.
+    """
+    docs = render("vmaas")
+    job = resource(docs, "Job", "osac-aap-deprovision")
+    annotations = job["metadata"]["annotations"]
+    assert annotations["helm.sh/hook"] == "pre-delete", (
+        "the deprovision job must run before helm removes the release's Secrets"
+    )
+    assert annotations["helm.sh/hook-weight"] == "-10"
+    assert annotations["helm.sh/hook-delete-policy"] == "before-hook-creation"
+    assert annotations["helm.sh/hook-output-log-policy"] == "hook-failed"
+
+    pod_spec = job["spec"]["template"]["spec"]
+    container = pod_spec["containers"][0]
+    assert container["image"] == "quay.io/example/osac-aap:vc-e2e-render-test", (
+        "the deprovision job must run the same image as the bootstrap job"
+    )
+    assert container["args"] == ["ansible-playbook", "osac.config_as_code.deprovision"]
+    assert container["envFrom"] == [{"secretRef": {"name": "config-as-code-ig"}}], (
+        "the deprovision must replay the creation environment verbatim"
+    )
+    env = {entry["name"]: entry for entry in container["env"]}
+    assert env["AAP_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": "osac-aap-admin-password",
+        "key": "password",
+    }
+    # The vcluster-ci render targets an external AAP, so the job verifies
+    # it through the mounted CI CA bundle.
+    assert env["SSL_CERT_FILE"]["value"] == "/etc/ca-bundle/bundle.pem"
+    assert env["REQUESTS_CA_BUNDLE"]["value"] == "/etc/ca-bundle/bundle.pem"
+    assert "serviceAccountName" not in pod_spec, (
+        "the deprovision job talks to the AAP API, not Kubernetes"
+    )
+    assert "initContainers" not in pod_spec, (
+        "at uninstall time the Secrets the job references already exist"
+    )
+
+    # The same gate as the bootstrap job: a release that never ran
+    # config-as-code has nothing to deprovision.
+    disabled = render("vmaas", "--set", "aap.bootstrap.enabled=false")
+    assert not [doc for doc in of_kind(disabled, "Job") if doc["metadata"]["name"] == "osac-aap-deprovision"], (
+        "the deprovision job must be gated on aap.bootstrap.enabled"
+    )
+
+
 def check_floating_image_guard() -> None:
     """(d) A vcluster run refuses a floating bootstrap image at render time.
 
@@ -667,6 +723,7 @@ def main() -> None:
     check_remote_routes()
     check_aap_identity()
     check_publish_hook_credential_guard()
+    check_aap_deprovision_hook()
     check_floating_image_guard()
     check_hook_scc_shapes()
     check_db_drop_hook()

@@ -197,7 +197,7 @@ var _ = Describe("Worker observation read budget", func() {
 		})
 	}
 })
-var _ = Describe("Worker observation failures precede prerequisite resolution", func() {
+var _ = Describe("Worker BMI List failures are deferred past independent work", func() {
 	for _, err := range []error{status.Error(codes.Internal, "list outage"), ErrFulfillmentServiceUnavailable} {
 		It(err.Error(), func() {
 			r, fc, co := workerReadHarness()
@@ -214,9 +214,72 @@ var _ = Describe("Worker observation failures precede prerequisite resolution", 
 			Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 			Expect(before.Status.Workers).To(Equal(co.Status.Workers), "outage changed workers")
 			Expect(fc.lists).To(Equal(1), "outage lists=%d gets=%d", fc.lists, fc.gets)
-			Expect(fc.gets).To(Equal(0), "outage lists=%d gets=%d", fc.lists, fc.gets)
+			Expect(fc.gets).To(Equal(1), "recorded BMI was not verified through fallback Get: lists=%d gets=%d", fc.lists, fc.gets)
 		})
 	}
+})
+
+var _ = It("expires a stored Agent deadline despite a failed BMI List", func() {
+	r, fc, co := workerReadHarness()
+	fc.bmis = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "recorded-id")}
+	fc.listErr = status.Error(codes.Internal, "transient NetworkAttachment list error")
+	started := metav1.NewTime(time.Now().Add(-agentRegistrationTimeout - time.Minute))
+	co.Status.Workers[0].AttemptStartedAt = &started
+	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
+
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+	Expect(err).NotTo(HaveOccurred(), "deadline boundary: result=%+v err=%v", res, err)
+	Expect(res.RequeueAfter).To(Equal(time.Second), "deadline boundary: result=%+v err=%v", res, err)
+	Expect(r.apiReader.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
+	Expect(co.Status.Workers[0].Phase).To(Equal(workerPhaseFailed), "stored deadline did not advance: %+v", co.Status.Workers[0])
+	Expect(co.Status.Workers[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout))
+	Expect(fc.gets).To(Equal(1), "recorded BMI was not verified before deadline processing")
+	Expect(fc.names).To(BeEmpty(), "worker was created while the BMI index was incomplete")
+})
+
+var _ = It("continues failed-worker cleanup after the initial BMI List fails", func() {
+	r, fc, co := workerReadHarness()
+	co.Status.Workers[0].Phase = workerPhaseFailed
+	co.Status.Workers[0].LastFailureReason = eventReasonAgentRegistrationTimeout
+	Expect(r.Status().Update(context.Background(), co)).To(Succeed())
+	fc.listErr = status.Error(codes.Internal, "transient NetworkAttachment list error")
+	provider := &cleanupDeleteClient{teardownReadClient: &teardownReadClient{workerReadClient: fc}}
+	provider.returned = ownedBMIFixture(co, "recorded-bmi", "recorded-id")
+	r.fulfillment = provider
+
+	observed, res, err := r.observeWorkerResources(context.Background(), co)
+	Expect(err).NotTo(HaveOccurred(), "observation: result=%+v err=%v", res, err)
+	Expect(observed.listErr).To(HaveOccurred(), "initial BMI List failure was lost")
+	workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
+	Expect(err).NotTo(HaveOccurred(), "existing-worker observation: %v", err)
+	_, err = r.reconcileWorkerLifecycle(context.Background(), co, "tenant")
+	Expect(err).NotTo(HaveOccurred(), "failed-worker cleanup: %v", err)
+	Expect(provider.deletes).To(Equal(1), "failed-worker cleanup did not reach the independent Delete")
+	Expect(workers[0].Phase).To(Equal(workerPhaseFailed), "observation changed failed-worker disposition")
+})
+
+var _ = It("fails closed before Agent correlation when the BMI index is incomplete", func() {
+	r, fc, co := bmiStageHarness(workerPhaseWaitingForAgent, "recorded-id")
+	fc.bmis = []*privatev1.BareMetalInstance{ownedBMIFixture(co, "recorded-bmi", "recorded-id")}
+	fc.listErr = status.Error(codes.Internal, "transient NetworkAttachment list error")
+	agent := agentPhaseFixture("slot", false)
+	agent.SetNamespace(co.Namespace)
+	agent.SetLabels(map[string]string{infraEnvAgentLabel: co.Name + infraEnvNameSuffix})
+	Expect(r.Create(context.Background(), agent)).To(Succeed())
+
+	observed, res, err := r.observeWorkerResources(context.Background(), co)
+	Expect(err).NotTo(HaveOccurred(), "observation: result=%+v err=%v", res, err)
+	workers, err := r.observeExistingWorkers(context.Background(), co, "tenant", observed)
+	Expect(err).NotTo(HaveOccurred(), "existing-worker observation: %v", err)
+	updated, _, err := r.reconcileObservedAgents(context.Background(), co, workers, observed)
+	Expect(errors.Is(err, fc.listErr)).To(BeTrue(), "deferred List error was not surfaced: %v", err)
+	Expect(updated).NotTo(BeNil(), "deadline result was not preserved alongside the deferred error")
+	latest := &unstructured.Unstructured{}
+	latest.SetGroupVersionKind(agentGVK)
+	Expect(r.Get(context.Background(), client.ObjectKeyFromObject(agent), latest)).To(Succeed())
+	approved, found, getErr := unstructured.NestedBool(latest.Object, "spec", "approved")
+	Expect(getErr).NotTo(HaveOccurred())
+	Expect(found && approved).To(BeFalse(), "Agent was approved without a complete BMI index")
 })
 var _ = It("BMI recovery rejects ambiguous names", func() {
 	r, fc, co := bmiStageHarness(workerPhaseProvisioning, "")

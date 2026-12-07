@@ -32,6 +32,10 @@ type workerObservation struct {
 	byName map[string][]*privatev1.BareMetalInstance
 	gets   map[string]bmiGetResult
 	agents *unstructured.UnstructuredList
+	// listErr marks the invocation's BMI index as incomplete. Independent
+	// lifecycle work may still use recorded IDs and fresh reads, but callers
+	// must not use this snapshot for name recovery, creation, or Agent binding.
+	listErr error
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
@@ -78,12 +82,19 @@ func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, na
 func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.ClusterOrder) (*workerObservation, ctrl.Result, error) {
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
 	bmis, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
-	if err != nil {
-		return nil, ctrl.Result{}, fmt.Errorf("observing worker BMIs: %w", err)
-	}
 	o := indexWorkerBMIs(bmis)
+	if err != nil {
+		// Do not mistake an incomplete List for an empty inventory. Keep the
+		// failure on this invocation so independent worker lifecycle and
+		// deadline work can proceed while index-dependent work fails closed.
+		o = indexWorkerBMIs(nil)
+		o.listErr = fmt.Errorf("observing worker BMIs: %w", err)
+	}
 	o.agents, err = r.listAgents(ctx, co)
-	return o, ctrl.Result{}, err
+	if err != nil {
+		return nil, ctrl.Result{}, err
+	}
+	return o, ctrl.Result{}, nil
 }
 
 func (r *Reconciler) workerMACResolver(o *workerObservation) MACResolver {

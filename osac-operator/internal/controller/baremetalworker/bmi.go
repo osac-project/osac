@@ -222,6 +222,13 @@ func checkBMIRecoveryCandidate(bmi *privatev1.BareMetalInstance) error {
 // continue. Neither this lookup nor reconcileBMI persists status.
 func (r *Reconciler) verifyRecordedBMI(ctx context.Context, co *v1alpha1.ClusterOrder, tenant string, w v1alpha1.WorkerStatus, o *workerObservation) (bmiState, error) {
 	if w.BareMetalInstance.ID == "" {
+		if o.listErr != nil {
+			// A failed List cannot prove that an ID-less reservation is absent
+			// or identify its BMI by name. Preserve the reservation and let
+			// independent lifecycle work continue; recovery waits for a complete
+			// index on a later invocation.
+			return bmiState{}, nil
+		}
 		bmi, err := o.exactOwnedName(co, tenant, w.BareMetalInstance.Name)
 		if err != nil {
 			return bmiState{}, r.rejectWorkerIdentity(co, err.Error())

@@ -208,7 +208,7 @@ var _ = Describe("BMI observation preserves protected workers", func() {
 	}
 })
 
-var _ = Describe("BMI observation rejects List errors and missing recorded names", func() {
+var _ = Describe("BMI observation defers incomplete List errors and rejects missing recorded names", func() {
 	for _, reason := range []string{"missing name", "list error", "unavailable"} {
 		It(reason, func() {
 			r, fc, co := bmiStageHarness(workerPhaseProvisioning, "")
@@ -224,11 +224,10 @@ var _ = Describe("BMI observation rejects List errors and missing recorded names
 			}
 			before := co.DeepCopy()
 			_, res, err := runBMIStage(context.Background(), r, co)
-			if reason == "unavailable" {
-				Expect(errors.Is(err, ErrFulfillmentServiceUnavailable)).To(BeTrue(), "unavailable result=%+v err=%v", res, err)
-				Expect(res.IsZero()).To(BeTrue(), "unavailable result=%+v err=%v", res, err)
-			} else {
+			if reason == "missing name" {
 				Expect(err).To(HaveOccurred(), "expected reference/list error")
+			} else {
+				Expect(err).NotTo(HaveOccurred(), "incomplete List should be deferred: result=%+v err=%v", res, err)
 			}
 			Expect(r.Get(context.Background(), client.ObjectKeyFromObject(co), co)).To(Succeed())
 			Expect(before.Status.Workers).To(Equal(co.Status.Workers), "error altered workers")

@@ -51,6 +51,12 @@ func (r *Reconciler) reconcileObservedAgents(
 	ctx context.Context, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, o *workerObservation,
 ) ([]v1alpha1.WorkerStatus, ctrl.Result, error) {
 	workers = append([]v1alpha1.WorkerStatus(nil), workers...)
+	if o.listErr != nil {
+		// Agent correlation and approval consume the complete BMI index. Keep
+		// them fail-closed, but still apply the independent durable deadline.
+		workers = r.checkAgentRegistrationTimeout(ctx, co, workers, time.Now())
+		return workers, ctrl.Result{}, o.listErr
+	}
 	if o.agents != nil {
 		if _, err := r.matchAndBindAgents(ctx, co, o.agents, workers, r.workerMACResolver(o)); err != nil {
 			return nil, ctrl.Result{}, err

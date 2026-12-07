@@ -25,7 +25,11 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDimensionField from './QuotaDimensionField';
-import { describeQuotaDimension, quotaDimensionCatalog } from './quotaDimensions';
+import {
+  describeQuotaDimension,
+  quotaDimensionCatalog,
+  quotaResourceName,
+} from './quotaDimensions';
 
 interface QuotaDefaultLimitDialogProps {
   isOpen: boolean;
@@ -101,7 +105,7 @@ const QuotaDefaultLimitDialog = ({
       } else {
         await createDefault.mutateAsync({
           object: {
-            metadata: {},
+            metadata: { name: quotaResourceName('quota-default', dimensionId) },
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
         });

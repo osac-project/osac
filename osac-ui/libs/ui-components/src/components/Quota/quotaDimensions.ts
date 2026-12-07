@@ -196,3 +196,28 @@ export const quotaToneColor = {
   success: 'green',
   info: 'grey',
 } as const;
+
+/** Short stable hash so two dimension ids that normalize alike get distinct names. */
+const dimensionHash = (value: string): string => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36).slice(0, 7);
+};
+
+/**
+ * A Kubernetes-safe resource name for a quota object. The server keeps the
+ * supplied name and enforces uniqueness per scope, so the full dimension id
+ * is folded into a short hash to keep custom dimensions distinct.
+ */
+export const quotaResourceName = (prefix: string, dimension: string): string => {
+  const base =
+    dimension
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 44) || 'dimension';
+  return `${prefix}-${base}-${dimensionHash(dimension)}`;
+};

@@ -23,7 +23,11 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDimensionField from './QuotaDimensionField';
-import { describeQuotaDimension, quotaDimensionCatalog } from './quotaDimensions';
+import {
+  describeQuotaDimension,
+  quotaDimensionCatalog,
+  quotaResourceName,
+} from './quotaDimensions';
 
 interface QuotaThresholdDialogProps {
   isOpen: boolean;
@@ -33,13 +37,6 @@ interface QuotaThresholdDialogProps {
   existing?: QuotaThreshold;
   defaultProject?: string;
 }
-
-const thresholdName = (dimension: string): string =>
-  dimension
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63) || 'quota-threshold';
 
 const QuotaThresholdDialog = ({
   isOpen,
@@ -111,7 +108,7 @@ const QuotaThresholdDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name ?? thresholdName(dimensionId),
+              name: existing.metadata?.name ?? quotaResourceName('quota-threshold', dimensionId),
               tenant,
               project: projectPath,
               version: existing.metadata?.version,
@@ -123,7 +120,11 @@ const QuotaThresholdDialog = ({
       } else {
         await createThreshold.mutateAsync({
           object: {
-            metadata: { tenant, project: projectPath },
+            metadata: {
+              name: quotaResourceName('quota-threshold', dimensionId),
+              tenant,
+              project: projectPath,
+            },
             spec: { dimension: dimensionId, percent: percentNumber, scope },
           },
         });

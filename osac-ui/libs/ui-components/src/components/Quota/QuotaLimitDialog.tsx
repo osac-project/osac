@@ -26,6 +26,7 @@ import {
   type QuotaDimensionCeiling,
   describeQuotaDimension,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaLimitDialogProps {
@@ -40,13 +41,6 @@ interface QuotaLimitDialogProps {
   initialDimension?: string;
   maxDimensions?: readonly QuotaDimensionCeiling[];
 }
-
-const limitName = (dimension: string): string =>
-  dimension
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63) || 'quota-limit';
 
 const QuotaLimitDialog = ({
   isOpen,
@@ -117,7 +111,7 @@ const QuotaLimitDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name ?? limitName(dimensionId),
+              name: existing.metadata?.name ?? quotaResourceName('quota-limit', dimensionId),
               tenant,
               project,
               version: existing.metadata?.version,
@@ -129,7 +123,7 @@ const QuotaLimitDialog = ({
       } else {
         await createLimit.mutateAsync({
           object: {
-            metadata: { tenant, project },
+            metadata: { name: quotaResourceName('quota-limit', dimensionId), tenant, project },
             spec: { dimension: dimensionId, value: BigInt(value), scope },
           },
         });

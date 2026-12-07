@@ -319,7 +319,7 @@ const QuotaCell = ({
             <TextInput
               type="text"
               inputMode="numeric"
-              size={4}
+              size={8}
               value={value}
               placeholder={t('Inherit')}
               isDisabled={isDisabled}

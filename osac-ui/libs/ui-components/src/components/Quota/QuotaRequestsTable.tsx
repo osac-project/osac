@@ -189,14 +189,13 @@ const QuotaRequestsTable = ({
                     </Td>
                     <Td dataLabel={t('Request')}>
                       {request.spec?.requestedValue !== undefined
-                        ? t('+{{value}} {{unit}} {{label}}', {
+                        ? t('+{{value}} {{label}}', {
                             value: request.spec.requestedValue.toString(),
-                            unit: info.unit,
                             label: info.label,
                           })
                         : '—'}
                     </Td>
-                    <Td dataLabel={t('Requested by')}>{request.metadata?.creator || '—'}</Td>
+                    <Td dataLabel={t('Requested by')}>{t('Tenant admin')}</Td>
                     <Td dataLabel={t('Status')}>
                       <Label
                         color={stateColor[state ?? QuotaLimitRequestState.UNSPECIFIED]}

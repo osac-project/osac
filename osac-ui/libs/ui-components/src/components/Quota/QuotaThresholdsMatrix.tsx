@@ -45,7 +45,10 @@ interface QuotaThresholdsMatrixProps {
 const clampPercent = (value: number): number => Math.min(100, Math.max(1, Math.round(value)));
 
 /** The service area a dimension belongs to, as the threshold matrix names it. */
-const dimensionContext = (t: (key: string) => string, domain: string): string => {
+const dimensionContext = (t: (key: string) => string, domain: string, label: string): string => {
+  if (domain === 'Bare metal' && label.toLowerCase().includes('bare metal')) {
+    return '';
+  }
   if (domain === 'Compute') {
     return t('Virtual machines');
   }
@@ -56,7 +59,7 @@ const dimensionContext = (t: (key: string) => string, domain: string): string =>
 };
 
 const dimensionLabel = (t: (key: string) => string, info: QuotaDimensionInfo): string => {
-  const context = dimensionContext(t, info.domain);
+  const context = dimensionContext(t, info.domain, info.label);
   return context && context !== info.label ? `${info.label} (${context})` : info.label;
 };
 

@@ -63,6 +63,18 @@ const KNOWN_DIMENSIONS: Record<string, Omit<QuotaDimensionInfo, 'id'>> = {
     domain: 'Networking',
     order: 62,
   },
+  'network.security_groups': {
+    label: 'Security groups',
+    unit: 'units',
+    domain: 'Networking',
+    order: 63,
+  },
+  'network.subnets': {
+    label: 'Subnets',
+    unit: 'units',
+    domain: 'Networking',
+    order: 64,
+  },
 };
 
 const titleCase = (value: string): string =>

@@ -33,8 +33,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/util"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -149,8 +151,25 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 		err = fmt.Errorf("failed to create CEL environment: %w", err)
 		return
 	}
+	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
+		return
+	}
+	lookupWithTransaction := func(
+		ctx context.Context,
+		tenant, project, id, name string,
+	) (*references.ResolvedRef, error) {
+		if _, txErr := database.TxFromContext(ctx); txErr == nil {
+			return secretReferenceLookup(ctx, tenant, project, id, name)
+		}
+		return database.WithNewTx(ctx, func(txCtx context.Context) (*references.ResolvedRef, error) {
+			return secretReferenceLookup(txCtx, tenant, project, id, name)
+		})
+	}
 	mapper, err := NewGenericMapper[*privatev1.Event, *publicv1.Event]().
 		SetLogger(b.logger).
+		SetSecretReferenceLookup(lookupWithTransaction).
 		Build()
 	if err != nil {
 		err = fmt.Errorf("failed to create mapper: %w", err)
@@ -491,12 +510,28 @@ func (s *eventsServerSubscription) processMessage(message *sarama.ConsumerMessag
 		return nil
 	}
 	metadata := s.server.extractMetadata(s.ctx, private)
-	if metadata == nil || !s.visibility.IsProjectVisible(metadata.GetTenant(), metadata.GetProject()) {
+	if metadata == nil || metadata.GetTenant() == auth.SystemTenant {
+		return nil
+	}
+	if private.HasProject() && s.visibility.HidesSystemProjects() &&
+		auth.IsReservedSystemProject(metadata.GetTenant(), metadata.GetName(), metadata.GetProject()) {
+		return nil
+	}
+	if !s.visibility.IsProjectVisible(metadata.GetTenant(), metadata.GetProject()) {
 		return nil
 	}
 	public := &publicv1.Event{}
 	err = s.server.mapper.Copy(s.ctx, private, public)
 	if err != nil {
+		var referenceErr secretReferenceProjectionError
+		if errors.As(err, &referenceErr) {
+			s.logger.WarnContext(
+				s.ctx,
+				"Withheld public event after Secret reference metadata lookup failure",
+				slog.String("reason", err.Error()),
+			)
+			return nil
+		}
 		return fmt.Errorf("failed to translate event: %w", err)
 	}
 

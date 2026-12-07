@@ -367,16 +367,20 @@ func filterReservedMetadata(message protoreflect.Message) {
 func filterSystemTenantReferences(
 	ctx context.Context,
 	message protoreflect.Message,
-	ownerTenant string,
-	ownerProject string,
+	scopeTenant string,
+	scopeProject string,
 	userReferenceLookup references.ReferenceLookupFunc,
 	secretReferenceLookup references.ReferenceLookupFunc,
 ) error {
 	if !message.IsValid() {
 		return nil
 	}
+	if metadataField := message.Descriptor().Fields().ByName("metadata"); metadataField != nil && message.Has(metadataField) {
+		scopeTenant = ownerTenant(message)
+		scopeProject = ownerProject(message)
+	}
 	if message.Descriptor().Name() == "SecretLocalReference" &&
-		(ownerTenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(ownerTenant, ownerProject)) {
+		(scopeTenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(scopeTenant, scopeProject)) {
 		clearFullResourceReference(message)
 		return nil
 	}
@@ -388,7 +392,7 @@ func filterSystemTenantReferences(
 		}
 		if message.Descriptor().Name() == "SecretReference" {
 			protected, err := secretReferenceIsProtected(
-				ctx, message, ownerTenant, ownerProject, secretReferenceLookup,
+				ctx, message, scopeTenant, scopeProject, secretReferenceLookup,
 			)
 			if err != nil {
 				clearFullResourceReference(message)
@@ -402,7 +406,7 @@ func filterSystemTenantReferences(
 
 		if message.Descriptor().Name() == "UserReference" &&
 			message.Get(tenantField).String() == "" && userReferenceLookup != nil {
-			if err := retainVisibleUserReference(ctx, message, ownerTenant, userReferenceLookup); err != nil {
+			if err := retainVisibleUserReference(ctx, message, scopeTenant, userReferenceLookup); err != nil {
 				return err
 			}
 		}
@@ -421,7 +425,7 @@ func filterSystemTenantReferences(
 			list := message.Mutable(field).List()
 			for j := range list.Len() {
 				if err := filterSystemTenantReferences(
-					ctx, list.Get(j).Message(), ownerTenant, ownerProject,
+					ctx, list.Get(j).Message(), scopeTenant, scopeProject,
 					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
@@ -441,7 +445,7 @@ func filterSystemTenantReferences(
 			})
 			for _, key := range keys {
 				if err := filterSystemTenantReferences(
-					ctx, values.Mutable(key).Message(), ownerTenant, ownerProject,
+					ctx, values.Mutable(key).Message(), scopeTenant, scopeProject,
 					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
@@ -451,7 +455,7 @@ func filterSystemTenantReferences(
 		}
 		if field.Message() != nil {
 			if err := filterSystemTenantReferences(
-				ctx, message.Mutable(field).Message(), ownerTenant, ownerProject,
+				ctx, message.Mutable(field).Message(), scopeTenant, scopeProject,
 				userReferenceLookup, secretReferenceLookup,
 			); err != nil {
 				return err

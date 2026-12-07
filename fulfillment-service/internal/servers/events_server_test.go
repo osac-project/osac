@@ -35,6 +35,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
+	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -44,6 +45,7 @@ import (
 type eventsCollector struct {
 	lock   sync.Mutex
 	events []*publicv1.Event
+	err    error
 }
 
 // Collect reads events from the stream in a goroutine until the stream ends or the context is canceled.
@@ -52,7 +54,12 @@ func (c *eventsCollector) Collect(stream publicv1.Events_WatchClient) {
 		defer GinkgoRecover()
 		for {
 			response, err := stream.Recv()
-			if errors.Is(err, io.EOF) || err != nil {
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					c.lock.Lock()
+					c.err = err
+					c.lock.Unlock()
+				}
 				return
 			}
 			c.lock.Lock()
@@ -69,6 +76,12 @@ func (c *eventsCollector) Events() []*publicv1.Event {
 	result := make([]*publicv1.Event, len(c.events))
 	copy(result, c.events)
 	return result
+}
+
+func (c *eventsCollector) Err() error {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	return c.err
 }
 
 var _ = Describe("Events server visibility", Ordered, func() {
@@ -100,7 +113,7 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(admin.Close)
 		retention := "-1"
-		for _, tenant := range []string{"tenant-a", "tenant-b", auth.SharedTenant} {
+		for _, tenant := range []string{"tenant-a", "tenant-b", auth.SharedTenant, auth.SystemTenant} {
 			err = admin.CreateTopic(DefaultEventTopicPrefix+tenant, &sarama.TopicDetail{
 				NumPartitions:     1,
 				ReplicationFactor: 1,
@@ -115,7 +128,7 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		settleClient, err := sarama.NewClient([]string{broker.Brokers()}, kafkaConfig)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(settleClient.Close)
-		for _, tenant := range []string{"tenant-a", "tenant-b", auth.SharedTenant} {
+		for _, tenant := range []string{"tenant-a", "tenant-b", auth.SharedTenant, auth.SystemTenant} {
 			topic := DefaultEventTopicPrefix + tenant
 			Eventually(func() error {
 				return settleClient.RefreshMetadata(topic)
@@ -181,6 +194,19 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		}
 	}
 
+	// sendEventToTopic lets tests verify filtering independently of publisher topic routing.
+	sendEventToTopic := func(event *privatev1.Event, tenant string) {
+		data, err := proto.Marshal(event)
+		Expect(err).ToNot(HaveOccurred())
+		topic := DefaultEventTopicPrefix + tenant
+		ensureTopic(tenant)
+		_, _, err = producer.SendMessage(&sarama.ProducerMessage{
+			Topic: topic,
+			Value: sarama.ByteEncoder(data),
+		})
+		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	}
+
 	// sendEvent writes an event to the tenant topic selected from its payload metadata.
 	sendEvent := func(event *privatev1.Event) {
 		payloadOneof := event.ProtoReflect().Descriptor().Oneofs().ByName(eventsServerPayloadOneofField)
@@ -191,15 +217,7 @@ var _ = Describe("Events server visibility", Ordered, func() {
 			GetMetadata() *privatev1.Metadata
 		})
 		ExpectWithOffset(1, ok).To(BeTrue())
-		data, err := proto.Marshal(event)
-		Expect(err).ToNot(HaveOccurred())
-		topic := DefaultEventTopicPrefix + metadataGetter.GetMetadata().GetTenant()
-		ensureTopic(metadataGetter.GetMetadata().GetTenant())
-		_, _, err = producer.SendMessage(&sarama.ProducerMessage{
-			Topic: topic,
-			Value: sarama.ByteEncoder(data),
-		})
-		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+		sendEventToTopic(event, metadataGetter.GetMetadata().GetTenant())
 	}
 
 	// startServer creates a Kafka-backed events server behind a bufconn gRPC server.
@@ -267,6 +285,7 @@ var _ = Describe("Events server visibility", Ordered, func() {
 	makeTenancyWithProject := func(tenant, project string) *auth.MockTenancyLogic {
 		builder := auth.NewVisibility()
 		builder.AddVisibleTenants(auth.SharedTenant)
+		builder.SetSystemProjectsHidden(true)
 		builder.AddVisibleProject(tenant, project)
 		visibility, err := builder.Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -277,6 +296,15 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		mock.EXPECT().DetermineVisibility(gomock.Any()).
 			Return(visibility, nil).
 			AnyTimes()
+		return mock
+	}
+
+	makeTenancyWithSystemProjectsHidden := func(tenant string) *auth.MockTenancyLogic {
+		visibility, err := auth.NewVisibility().SetTotal(true).SetSystemProjectsHidden(true).Build()
+		Expect(err).ToNot(HaveOccurred())
+		mock := auth.NewMockTenancyLogic(ctrl)
+		mock.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(tenant, nil).AnyTimes()
+		mock.EXPECT().DetermineVisibility(gomock.Any()).Return(visibility, nil).AnyTimes()
 		return mock
 	}
 
@@ -468,6 +496,132 @@ var _ = Describe("Events server visibility", Ordered, func() {
 			}.Build(),
 		)
 		Consistently(collector.Events, time.Second).Should(BeEmpty())
+	})
+
+	It("suppresses reserved-project events while delivering same-partition visible controls in order", func() {
+		server, client := startServer(makeTenancyWithSystemProjectsHidden("tenant-a"))
+		collector, cancel := startWatch(server, client)
+		defer cancel()
+
+		reservedProjectID := uuid.New()
+		protectedID := uuid.New()
+		systemTenantID := uuid.New()
+		firstControlID := uuid.New()
+		secondControlID := uuid.New()
+		sendEvent(privatev1.Event_builder{
+			Id: reservedProjectID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Project: privatev1.Project_builder{
+				Id: uuid.New(),
+				Metadata: privatev1.Metadata_builder{
+					Tenant: "tenant-a",
+					Name:   auth.SystemProjectName,
+				}.Build(),
+			}.Build(),
+		}.Build())
+		sendEvent(privatev1.Event_builder{
+			Id: protectedID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "system"}.Build(),
+			}.Build(),
+		}.Build())
+		// The production publisher routes this payload to the system topic, which
+		// the tenant Watch does not subscribe to. Place it on the tenant topic here
+		// to exercise the visibility gate for the built-in system tenant payload.
+		sendEventToTopic(privatev1.Event_builder{
+			Id: systemTenantID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SystemTenant}.Build(),
+			}.Build(),
+		}.Build(), "tenant-a")
+		sendEvent(privatev1.Event_builder{
+			Id: firstControlID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "apps"}.Build(),
+			}.Build(),
+		}.Build())
+		sendEvent(privatev1.Event_builder{
+			Id: secondControlID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "apps"}.Build(),
+			}.Build(),
+		}.Build())
+
+		Eventually(collector.Events, 5*time.Second).Should(HaveLen(2))
+		Expect(collector.Events()[0].GetId()).To(Equal(firstControlID))
+		Expect(collector.Events()[1].GetId()).To(Equal(secondControlID))
+		Consistently(collector.Events, time.Second).Should(HaveLen(2))
+	})
+
+	It("redacts Secret references into the reserved project and built-in system tenant", func() {
+		server, client := startServer(makeTenancyWithProject("tenant-a", "apps"))
+		collector, cancel := startWatch(server, client)
+		defer cancel()
+
+		for _, reference := range []*privatev1.SecretReference{
+			privatev1.SecretReference_builder{
+				Id: "reserved-secret-id", Name: "reserved-secret", Project: "system",
+			}.Build(),
+			privatev1.SecretReference_builder{
+				Id: "system-secret-id", Name: "system-secret", Project: "internal", Tenant: auth.SystemTenant,
+			}.Build(),
+		} {
+			sendEvent(privatev1.Event_builder{
+				Id: uuid.New(), Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+				Cluster: privatev1.Cluster_builder{
+					Id:       uuid.New(),
+					Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "apps"}.Build(),
+					Spec:     privatev1.ClusterSpec_builder{SshKey: reference}.Build(),
+				}.Build(),
+			}.Build())
+		}
+
+		Eventually(func() bool { return collector.Err() != nil || len(collector.Events()) > 0 }, 5*time.Second).Should(BeTrue())
+		Expect(collector.Err()).ToNot(HaveOccurred())
+		Eventually(collector.Events, 5*time.Second).Should(HaveLen(2))
+		for _, event := range collector.Events() {
+			Expect(event.GetCluster().GetSpec().GetSshKey()).ToNot(BeNil())
+			Expect(event.GetCluster().GetSpec().GetSshKey().GetId()).To(BeEmpty())
+			Expect(event.GetCluster().GetSpec().GetSshKey().GetName()).To(BeEmpty())
+			Expect(event.GetCluster().GetSpec().GetSshKey().GetProject()).To(BeEmpty())
+			Expect(event.GetCluster().GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
+		}
+	})
+
+	It("withholds an event when Secret metadata lookup fails and continues the watch", func() {
+		server, client := startServer(makeTenancy("tenant-a"))
+		server.mapper.secretReferenceLookup = func(context.Context, string, string, string, string) (*references.ResolvedRef, error) {
+			return nil, errors.New("metadata database unavailable")
+		}
+		collector, cancel := startWatch(server, client)
+		defer cancel()
+
+		withUnresolvedReferenceID := uuid.New()
+		controlID := uuid.New()
+		sendEvent(privatev1.Event_builder{
+			Id: withUnresolvedReferenceID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SshKey: privatev1.SecretReference_builder{Id: "unresolved-secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		sendEvent(privatev1.Event_builder{
+			Id: controlID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+			}.Build(),
+		}.Build())
+
+		Eventually(collector.Events, 5*time.Second).Should(HaveLen(1))
+		Expect(collector.Events()[0].GetId()).To(Equal(controlID))
+		Consistently(collector.Events, time.Second).Should(HaveLen(1))
 	})
 
 	It("evaluates filters against the public metadata projection", func() {

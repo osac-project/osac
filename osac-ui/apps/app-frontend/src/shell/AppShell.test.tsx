@@ -169,6 +169,18 @@ describe('AppShell', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('routes provider admins to Rates and denies the route to tenant admins', async () => {
+    renderAppShell('/admin/rates');
+
+    expect(await screen.findByRole('heading', { name: 'Rates', level: 1 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Billing is not configured' }),
+    ).toBeInTheDocument();
+
+    renderAppShell('/admin/rates', 'tenant-admin');
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+  });
+
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');
 

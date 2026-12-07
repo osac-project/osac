@@ -1496,6 +1496,12 @@ var _ = Describe("Clusters server", func() {
 			Expect(err).NotTo(HaveOccurred())
 			privateCluster.GetObject().GetSpec().SetSupportsAutomaticCaasEndpoints(true)
 			privateCluster.GetObject().GetStatus().SetObservedVersion("4.17.0")
+			privateCluster.GetObject().GetStatus().SetConditions([]*privatev1.ClusterCondition{
+				privatev1.ClusterCondition_builder{
+					Type:   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE, Reason: proto.String("InstallationFailed"),
+				}.Build(),
+			})
 			clustersDAO, err := dao.NewGenericDAO[*privatev1.Cluster]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).
@@ -1526,6 +1532,11 @@ var _ = Describe("Clusters server", func() {
 
 			updated, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
+			Expect(updated.GetObject().GetStatus().GetConditions()).To(HaveLen(1))
+			condition := updated.GetObject().GetStatus().GetConditions()[0]
+			Expect(condition.GetType()).To(Equal(publicv1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED))
+			Expect(condition.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(condition.GetReason()).To(Equal("InstallationFailed"))
 			full := proto.Clone(updated.GetObject()).(*publicv1.Cluster)
 			full.GetMetadata().SetLabels(map[string]string{"example.com/review": "updated"})
 			full.GetSpec().GetNodeSets()["compute"].SetSize(4)

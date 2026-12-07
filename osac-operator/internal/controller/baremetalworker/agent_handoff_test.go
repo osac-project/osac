@@ -46,7 +46,7 @@ var _ = Describe("CAP-Agent handoff phase projection", func() {
 			}
 			before := a.DeepCopy()
 			worker := newWorkerStatus("standard", "workers", "worker", "bmi-id", workerPhaseBinding)
-			got, err := projectAgentWorkerPhases(co, []v1alpha1.WorkerStatus{worker}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
+			got, _, err := projectAgentWorkerPhases(co, []v1alpha1.WorkerStatus{worker}, &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got[0].Phase).To(Equal(want), "handoff projection = %+v, want phase %s with original BMI", got[0], want)
 			Expect(got[0].BareMetalInstance).To(Equal(worker.BareMetalInstance), "handoff projection = %+v, want phase %s with original BMI", got[0], want)

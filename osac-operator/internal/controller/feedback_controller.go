@@ -683,6 +683,9 @@ func syncClusterOrderConditions(ctx context.Context, clusterOrder *ckv1alpha1.Cl
 
 	for i := range clusterOrder.Status.Conditions {
 		condition := clusterOrder.Status.Conditions[i]
+		if condition.Type == ckv1alpha1.ConditionWorkerInstallationFailed {
+			continue // Combined with retry failures by syncClusterOrderWorkerConditions.
+		}
 		if protoType, ok := clusterOrderConditionMappings[condition.Type]; ok {
 			if condition.Type == ckv1alpha1.ConditionClusterAvailable &&
 				clusterOrder.Status.Phase != ckv1alpha1.ClusterOrderPhaseReady {
@@ -854,7 +857,24 @@ func syncClusterOrderWorkerConditions(obj *ckv1alpha1.ClusterOrder, remote *priv
 		failedStatus = privatev1.ConditionStatus_CONDITION_STATUS_TRUE
 		failedMessage = buildWorkerFailedMessage(obj.Status.Workers, desired)
 	}
+	installation := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionWorkerInstallationFailed)
+	reason := ""
+	if installation != nil && installation.Status == metav1.ConditionTrue && installation.Reason == "InstallationFailed" {
+		failedStatus = privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+		reason = "InstallationFailed"
+		if failedMessage != "" {
+			failedMessage += "; "
+		}
+		failedMessage += "Worker installation failed"
+	}
 	setWorkerCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED, failedStatus, failedMessage)
+	if condition := findExistingClusterCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED); condition != nil {
+		if reason == "" {
+			condition.ClearReason()
+		} else {
+			condition.SetReason(reason)
+		}
+	}
 
 	infraEnvReady := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionInfraEnvReady)
 	rhcosNotFound := apimeta.FindStatusCondition(obj.Status.Conditions, ckv1alpha1.ConditionRHCOSImageNotFound)

@@ -178,10 +178,14 @@ class _AvailableCluster(_ClusterResources):
     original_size: int
 
 
-def _assert_worker_agents_and_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected: int) -> None:
+def _assert_worker_agents_and_installation(
+    *, grpc: GRPCClient, uuid: str, k8s: K8sClient, co_name: str, namespace: str, expected: int
+) -> None:
     """Report registration and installation as separate, named bring-up phases."""
     wait_for_worker_agents(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
-    wait_for_worker_installation(k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected)
+    wait_for_worker_installation(
+        grpc=grpc, uuid=uuid, k8s=k8s, co_name=co_name, namespace=namespace, expected_agents=expected
+    )
 
 
 def _assert_operator_worker_metrics(*, k8s: K8sClient, co_name: str) -> None:
@@ -395,7 +399,7 @@ def _assert_worker_provisioning(
     namespace = co["metadata"]["namespace"]
     assert namespace == k8s.namespace
     _assert_worker_agents_and_installation(
-        k8s=k8s, co_name=co_name, namespace=namespace, expected=_expected_worker_count(co)
+        grpc=grpc, uuid=uuid, k8s=k8s, co_name=co_name, namespace=namespace, expected=_expected_worker_count(co)
     )
     _assert_worker_aggregates(k8s=k8s, co_name=co_name, expected_workers=_expected_worker_count(co))
     _assert_operator_worker_metrics(k8s=k8s, co_name=co_name)
@@ -1054,7 +1058,12 @@ def assert_cluster_with_two_node_sets_available(
     )
     hosted_cluster_name, hosted_cluster_namespace = wait_for_hosted_cluster_reference(k8s=k8s, co_name=co_name)
     _assert_worker_agents_and_installation(
-        k8s=k8s, co_name=co_name, namespace=k8s.namespace, expected=sum(expected_replicas.values())
+        grpc=grpc,
+        uuid=uuid,
+        k8s=k8s,
+        co_name=co_name,
+        namespace=k8s.namespace,
+        expected=sum(expected_replicas.values()),
     )
     _assert_worker_aggregates(k8s=k8s, co_name=co_name, expected_workers=sum(expected_replicas.values()))
     _assert_installed_agents_by_node_set(

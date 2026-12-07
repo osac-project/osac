@@ -36,7 +36,6 @@ const (
 	eventReasonAgentCorrelated          = "AgentCorrelated"
 	eventReasonAgentRegistrationTimeout = "AgentRegistrationTimeout"
 	eventReasonWorkerReady              = "WorkerReady"
-	eventReasonInstallationFailed       = "InstallationFailed"
 )
 
 var agentGVK = schema.GroupVersionKind{
@@ -84,53 +83,6 @@ func (r *Reconciler) observeAgentReadiness(
 		observeProvisioningDuration(tenantOf(co), observed[i])
 		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerReady, "AdvanceWorker",
 			"worker %s is ready", observed[i].Name)
-	}
-}
-
-// observeAgentInstallationFailures reports the same snapshot used for readiness.
-// This diagnostic never changes lifecycle or retries and needs no separate read.
-func (r *Reconciler) observeAgentInstallationFailures(
-	co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
-) {
-	if agents == nil {
-		return
-	}
-	for _, w := range planWorkerSlotsFor(co, workers).selected {
-		if !eligibleForAgentObservation(w) {
-			continue
-		}
-		association := associateEstablishedAgent(agents.Items, co, w.Name)
-		if association.state != agentEstablished {
-			continue
-		}
-		agent := association.agent
-		if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
-			continue
-		}
-		name, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "name")
-		namespace, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "namespace")
-		state, _, _ := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")
-		if agent.GetUID() == "" || !agent.GetDeletionTimestamp().IsZero() ||
-			name == "" || namespace == "" ||
-			state == agentUnbindingState || state == agentKnownUnboundState {
-			continue
-		}
-		conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
-		for _, raw := range conditions {
-			condition, ok := raw.(map[string]interface{})
-			if !ok || condition["type"] != "Installed" {
-				continue
-			}
-			if condition["status"] == "False" && condition["reason"] == eventReasonInstallationFailed {
-				// Stable references aggregate observations; Related separates workers.
-				regarding, related := co.DeepCopy(), agent.DeepCopy()
-				regarding.ResourceVersion = ""
-				related.SetResourceVersion("")
-				r.recorder.Eventf(regarding, related, corev1.EventTypeWarning, eventReasonInstallationFailed, "ObserveWorker",
-					"worker %s: InstallationFailed", w.Name)
-			}
-			break
-		}
 	}
 }
 

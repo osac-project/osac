@@ -1230,7 +1230,14 @@ def test_wait_for_worker_installation_reports_the_install_stage(
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
     caplog.set_level("INFO", logger="tests.e2e.core.helpers")
 
-    helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+    helpers.wait_for_worker_installation(
+        grpc=Mock(get_cluster=Mock(return_value={})),
+        uuid="cluster-a",
+        k8s=k8s,
+        co_name="order-a",
+        namespace="osac",
+        expected_agents=1,
+    )
 
     messages = [record.getMessage() for record in caplog.records if record.name == helpers.logger.name]
     assert messages == [
@@ -1243,29 +1250,22 @@ def test_wait_for_worker_installation_reports_the_install_stage(
 
 
 def test_worker_installation_failure_precedes_installed_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    failed = _agent(name="agent-0")
-    failed["metadata"]["labels"]["osac.openshift.io/worker-name"] = "worker-0"
-    failed["spec"] = {"clusterDeploymentName": {"name": "order-a", "namespace": "clusters-order-a"}}
-    failed["status"]["conditions"][0].update(reason="InstallationFailed", message="private detail")
-    k8s = Mock()
-    k8s.list_json.return_value = {"items": [_agent(name="agent-1", installed=True), failed]}
-    k8s.get_json.return_value = {
-        "status": {
-            "clusterReference": {"hostedClusterName": "order-a", "namespace": "clusters"},
-            "workers": [
-                {
-                    "name": "worker-0",
-                    "kind": "BareMetalInstance",
-                    "bareMetalInstance": {"id": "bmi-0"},
-                    "phase": "Binding",
-                }
-            ],
-        }
+    condition = {
+        "type": "CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED",
+        "status": "CONDITION_STATUS_TRUE",
+        "reason": "InstallationFailed",
+        "message": "private detail",
     }
+    grpc = Mock()
+    grpc.get_cluster.return_value = {"object": {"status": {"conditions": [condition]}}}
+    k8s = Mock()
+    k8s.list_json.return_value = {"items": [_agent(name="agent-0", installed=True)]}
     sleep = Mock()
     monkeypatch.setattr(runner.time, "sleep", sleep)
-    with pytest.raises(AssertionError, match=r"^order-a worker worker-0: InstallationFailed$"):
-        helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+    with pytest.raises(AssertionError, match=r"^Worker installation failed: InstallationFailed$"):
+        helpers.wait_for_worker_installation(
+            grpc=grpc, uuid="cluster-a", k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1
+        )
     sleep.assert_not_called()
 
 

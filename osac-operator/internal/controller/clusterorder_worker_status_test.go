@@ -202,6 +202,10 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 					Message: "all workers healthy",
 				}},
 			}
+			computed.Conditions = append(computed.Conditions, metav1.Condition{
+				Type: v1alpha1.ConditionWorkerInstallationFailed, Status: metav1.ConditionTrue,
+				Reason: "InstallationFailed", Message: "1 worker nodes failed installation",
+			})
 			_, err := r.patchStatusWithRetry(ctx, key, computed)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -212,6 +216,8 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 			Expect(workersFailed.Status).To(Equal(metav1.ConditionTrue))
 			Expect(workersFailed.Reason).To(Equal("WorkersRetrying"))
 			Expect(workersFailed.Message).To(Equal("1 of 1 worker nodes failed to provision"))
+			Expect(apimeta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionWorkerInstallationFailed)).To(BeNil(),
+				"the primary controller must not restore a cleared worker observation")
 		})
 	})
 })

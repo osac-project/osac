@@ -45,6 +45,9 @@ const (
 
 // Worker failure condition constants
 const (
+	// ConditionWorkerInstallationFailed is an observation only; it never drives recovery.
+	ConditionWorkerInstallationFailed = "WorkerInstallationFailed"
+
 	// ConditionWorkerProvisioningFailed indicates that provisioning of one or more
 	// bare-metal workers has failed and a replacement attempt is in progress.
 	ConditionWorkerProvisioningFailed = "WorkerProvisioningFailed"

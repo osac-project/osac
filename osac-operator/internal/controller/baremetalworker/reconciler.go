@@ -130,6 +130,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, nil
 	}
 	if !co.HasBareMetalNodeSet() {
+		next := co.DeepCopy()
+		if next.RemoveStatusCondition(v1alpha1.ConditionWorkerInstallationFailed) {
+			return ctrl.Result{}, r.patchStatusFromBase(ctx, co, next)
+		}
 		return ctrl.Result{}, nil
 	}
 	if err := validateBareMetalNodeSets(co); err != nil {

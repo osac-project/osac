@@ -25,6 +25,7 @@ import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { CatalogPricingInputsPage } from '@osac/ui-components/pages/admin/CatalogPricingInputsPage';
 import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
@@ -255,6 +256,14 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
           element={
             <ShellRoute>
               <BillingPage />
+            </ShellRoute>
+          }
+        />
+        <Route
+          path="/admin/catalog-inventory"
+          element={
+            <ShellRoute>
+              <CatalogPricingInputsPage />
             </ShellRoute>
           }
         />

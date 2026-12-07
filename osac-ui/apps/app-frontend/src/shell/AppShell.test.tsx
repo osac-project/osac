@@ -151,6 +151,24 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Billing', level: 1 })).not.toBeInTheDocument();
   });
 
+  it('routes provider admins to the catalog inventory page', async () => {
+    renderAppShell('/admin/catalog-inventory');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Catalog inventory', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('No catalog pricing inputs found')).toBeInTheDocument();
+  });
+
+  it('shows an unauthorized catalog inventory page to tenant admins', async () => {
+    renderAppShell('/admin/catalog-inventory', 'tenant-admin');
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Catalog inventory', level: 1 }),
+    ).not.toBeInTheDocument();
+  });
+
   it('renders the storage route through the admin shell', async () => {
     renderAppShell('/admin/infrastructure/storage/backends');
 

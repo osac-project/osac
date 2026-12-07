@@ -14,6 +14,7 @@ import yaml
 
 from tests.conformance import yamlio
 from tests.conformance.catalog import Catalog, ProfileDefinition, expand_profiles, load_catalog
+from tests.conformance.cleaner import Cleaner
 from tests.conformance.config import Config, load_config
 from tests.conformance.diagnostics import DiagnosticsCollector
 from tests.conformance.errors import CommandLineError, ConfigError
@@ -213,6 +214,18 @@ def _derive_profiles(plan: Plan, outcomes: Sequence[TestOutcome], catalog: Catal
     return tuple(results)
 
 
+def _blocking_failed(plan: Plan, outcomes: Sequence[TestOutcome]) -> bool:
+    """Whether a blocking test in the plan reported a failure, not just a skip."""
+    by_id = {outcome.identity.id: outcome for outcome in outcomes}
+    for test in plan.tests:
+        if test.classification is not Classification.BLOCKING:
+            continue
+        outcome = by_id.get(test.id)
+        if outcome is not None and outcome.result is Result.FAIL:
+            return True
+    return False
+
+
 def _run_list(runtime: Runtime) -> int:
     selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
     raw = runtime.tree.collect()
@@ -235,41 +248,58 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
         raise ConfigError(["the execution plan holds no tests"])
 
     run_id = new_run_id()
+    cleaner = Cleaner(runtime.results, run_id, runtime.output)
     context = RunContext(
         run_id=run_id,
         results_dir=runtime.results,
         config=runtime.config,
         redactor=runtime.redactor,
         output=runtime.output,
+        cleaner=cleaner,
     )
     runtime.output.line(f"run {run_id}: {len(plan.tests)} tests")
     gate = InterruptGate()
     gate.install()
     interrupted = False
     outcomes: tuple[TestOutcome, ...] = ()
+    error: Exception | None = None
     try:
-        outcomes = runtime.tree.run(plan, context, keep=keep, interrupt=gate)
-    except Interrupted as exc:
-        outcomes = exc.outcomes
-        interrupted = True
+        try:
+            outcomes = runtime.tree.run(plan, context, keep=keep, interrupt=gate)
+        except Interrupted as exc:
+            outcomes = exc.outcomes
+            interrupted = True
+        except KeyboardInterrupt:
+            return 130
+        except Exception as exc:
+            error = exc
+
+        with gate.absorb_first():
+            if error is None:
+                try:
+                    DiagnosticsCollector().collect(context, context.tenant)
+                except Exception as exc:
+                    with contextlib.suppress(OSError):
+                        runtime.output.line(f"diagnostics: collection failed: {exc}")
+            leftovers = cleaner.run(keep=keep and _blocking_failed(plan, outcomes))
+            if error is not None:
+                raise error
+            profiles = _derive_profiles(plan, outcomes, runtime.catalog)
+            report = evaluate(
+                plan,
+                outcomes,
+                profiles,
+                leftovers,
+                osac_release=runtime.config.osac_release,
+                suite_image_digest=runtime.suite_image_digest,
+            )
+            write_report(report, runtime.results, runtime.redactor)
+            write_junit(report, runtime.results, runtime.redactor)
     except KeyboardInterrupt:
         return 130
     finally:
         gate.restore()
     interrupted = interrupted or gate.first
-
-    profiles = _derive_profiles(plan, outcomes, runtime.catalog)
-    report = evaluate(
-        plan,
-        outcomes,
-        profiles,
-        (),
-        osac_release=runtime.config.osac_release,
-        suite_image_digest=runtime.suite_image_digest,
-    )
-    write_report(report, runtime.results, runtime.redactor)
-    write_junit(report, runtime.results, runtime.redactor)
-    DiagnosticsCollector().collect(context, context.tenant)
     runtime.output.line(f"result: {report.result.value}, exit {exit_code(report, focused=not plan.complete)}")
     if interrupted:
         return 130

@@ -24,6 +24,13 @@
     # state; the aap role reverses it when platform_state is absent
     # (see roles/aap/tasks/main.yml).
     platform_state: absent
+    # Action roles have no absent-state semantics: the inventory-source
+    # update role launches syncs, and the dispatch role that follows it
+    # in the reversed order then cannot delete the sources ("Resource
+    # is being used by running jobs" -- live-verified). Keep it out of
+    # the deprovision dispatch.
+    aap_configuration_dispatcher_exclude_roles:
+      - controller_inventory_source_update
 
   tasks:
     # The aap role loads the declarations (controller.yml) and drives

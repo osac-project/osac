@@ -85,10 +85,15 @@ spec:
       labels:
         {{- include "osac.labels" . | nindent 8 }}
     spec:
+      # No runAsUser/fsGroup pin: this Job runs on the outer OpenShift
+      # cluster, where the namespace's pre-allocated UID range rejects
+      # a pinned 1000 (live-verified: the pod never scheduled --
+      # "must be in the ranges: [1000800000, 1000809999]"). The SCC
+      # assigns; seccompProfile satisfies PodSecurity restricted.
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: reconcile-routes
         image: {{ .Values.cliImage }}

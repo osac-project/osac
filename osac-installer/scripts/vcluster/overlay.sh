@@ -114,11 +114,10 @@ EOF
     fi
 
     # The run-specific extra values (VCLUSTER_EXTRA_VALUES: the PR-branch
-    # image pins, never committed) land beside the overlay so every later
-    # render of this run -- install-osac, publish-routes, kafka-users --
-    # layers the SAME values. Without this, the extraction renders build
-    # a different manifest than the installed one and the aap chart's
-    # floating-image guard rightly fails them (live-verified: run 5's
+    # image pins, never committed) land beside the overlay so the run's
+    # install-osac render layers the SAME values. Without this, the
+    # install would use the :latest defaults the aap chart's
+    # floating-image guard rightly rejects (live-verified: run 5's
     # routes step rendered with the :latest default while the install
     # used the pinned image).
     if [[ -n "${VCLUSTER_EXTRA_VALUES:-}" ]]; then

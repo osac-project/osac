@@ -1,6 +1,11 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
 
-import { type ClusterCatalogItem, ClusterCatalogItemSchema } from '@osac/types';
+import {
+  type ClusterCatalogItem,
+  ClusterCatalogItemSchema,
+  ClusterCatalogNodeSetSchema,
+  ClusterNodeSetMapSchema,
+} from '@osac/types';
 
 import type { ClusterCatalogItemValues } from './values';
 import { catalogGeneralItemPayload } from '../../CatalogItem/CatalogGeneralStep';
@@ -23,26 +28,29 @@ const toVersionReference = (value: ResourceSelectValue) => ({
   tenant: 'shared',
 });
 
-const toNodeSetMap = (value: ClusterNodeSetRow[]) => {
-  if (value.length > 0) {
-    return {
-      items: Object.fromEntries(
-        value.map((row) => [
-          row.name,
-          {
-            baremetalInstanceType: {
-              id: row.hostType.id,
-              name: row.hostType.name,
-              tenant: 'shared',
-            },
-            size: row.size,
+const toNodeSetMap = (
+  value: ClusterNodeSetRow[],
+): MessageInitShape<typeof ClusterNodeSetMapSchema> => {
+  const items: NonNullable<MessageInitShape<typeof ClusterNodeSetMapSchema>['items']> = {};
+
+  for (const row of value) {
+    const nodeSet: MessageInitShape<typeof ClusterCatalogNodeSetSchema> = {
+      ...(row.size !== undefined ? { size: row.size } : {}),
+      worker: {
+        case: 'bareMetal',
+        value: {
+          instanceType: {
+            id: row.hostType.id,
+            name: row.hostType.name,
+            tenant: 'shared',
           },
-        ]),
-      ),
+        },
+      },
     };
+    items[row.name] = nodeSet;
   }
 
-  return { items: undefined };
+  return { items: value.length > 0 ? items : undefined };
 };
 
 const buildClusterCatalogItemFieldsPayload = (

@@ -55,8 +55,7 @@ const ClusterCatalogItemResources = ({
   const versionLabel = formatClusterCatalogVersionRow(fields, clusterVersion, versionReference);
   const showClusterVersionIcon = Boolean(versionReference || clusterVersion);
   const nodeSetLabel = formatClusterCatalogNodeSetRow(nodeSetsPolicy, primaryNodeSet);
-  const hostTypeLabel = primaryNodeSet?.nodeSet.baremetalInstanceType?.name;
-
+  const hostTypeLabel = primaryNodeSet?.nodeSet.worker.value?.instanceType?.name;
   return (
     <DescriptionList isHorizontal isCompact>
       <DescriptionListGroup>

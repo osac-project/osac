@@ -118,11 +118,12 @@ Routes exposed per grid:
 IdP that federates to the same Keycloak host and realm the browser logged
 into during OSAC login. The proxy cannot prove that federation from
 `grids.json` alone — hub deploy/verify tooling must assert IdP issuer ==
-this hub’s Keycloak realm URL (same host and realm). In AI Grid env-setup
-that check lives in `verify/12-hub-federation.sh` (IdP name present,
-`openID.issuer` matches recorded `osacIssuer`, issuer is the hub Keycloak
-route `/realms/<realm>`; override the route name with `KEYCLOAK_ROUTE` on
-labs that are not stock `maas-keycloak`).
+this hub’s Keycloak realm URL (same host and realm). That ownership lives in
+[ai-grid-cluster-gitops](https://github.com/ai-grid-cloud/ai-grid-cluster-gitops)
+(`scripts/osac-single-login/`, `docs/osac-single-login/`): hub federation,
+`grids-config` / `grids-secret` → Secret `osac-ui-grids`, then set
+`ui.grids.existingSecret: osac-ui-grids` on the OSAC install. Do not put hub
+client secrets in `osac-installer` values.
 
 Contract for API callers (Control Panel / embedders): when no token is
 cached (or the hub rejected one), fetch/XHR requests receive `401` with an

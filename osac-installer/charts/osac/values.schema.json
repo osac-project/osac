@@ -1718,24 +1718,11 @@
         },
         "grids": {
           "type": "object",
-          "description": "Per-grid hub single login (OSAC-8173). Passed through to the osac-ui chart.",
+          "description": "Per-grid hub single login (OSAC-8173). Passed through to the osac-ui chart. Inventory comes from ai-grid-cluster-gitops (Secret osac-ui-grids), not installer values.",
           "properties": {
-            "config": {
-              "type": "object",
-              "description": "Inline grid entries rendered into a Secret by the osac-ui chart.",
-              "properties": {
-                "grids": {
-                  "type": "array",
-                  "description": "Grid entries (id, hubURL, oauthURL, clientID, optional clientSecret, idp).",
-                  "items": { "type": "object" },
-                  "default": []
-                }
-              },
-              "additionalProperties": false
-            },
             "existingSecret": {
               "type": "string",
-              "description": "Existing Secret with a grids.json key, managed out-of-band. Mutually exclusive with config.grids.",
+              "description": "Existing Secret with a grids.json key (typically osac-ui-grids from ai-grid-cluster-gitops scripts/osac-single-login).",
               "default": ""
             },
             "certs": {

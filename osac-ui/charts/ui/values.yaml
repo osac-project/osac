@@ -39,8 +39,13 @@ auth:
 # /api/grids/<id>/* to those hubs. Leave both sources empty to keep the
 # grid routes disabled.
 grids:
-  # Inline grid entries rendered into a Secret by this chart (entries can
-  # carry a clientSecret, so they never go into a ConfigMap). Shape:
+  # Preferred: Secret created by ai-grid-cluster-gitops
+  # scripts/osac-single-login/grids-secret.sh (key grids.json). Production
+  # and lab installs should use this path — not installer-inlined hubs.
+  existingSecret: ""
+  # Dev-only alternative: inline entries rendered into a Secret by this chart.
+  # Mutually exclusive with existingSecret. Prefer existingSecret for any
+  # shared environment.
   #   grids:
   #     config:
   #       grids:
@@ -52,10 +57,6 @@ grids:
   #           idp: osac
   config:
     grids: []
-  # Alternative to config: name of an existing Secret in the release
-  # namespace with a grids.json key, managed out-of-band (for example
-  # generated from live hub state). Mutually exclusive with config.
-  existingSecret: ""
   # Certificate configuration for grid hubs. This defines the trusted CA
   # certificates bundle. It must be the name of a configmap in the release
   # namespace that contains trusted CA certificates in PEM format. Optional:

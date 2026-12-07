@@ -516,7 +516,7 @@ def test_bind_job_rejects_inconsistent_launch_inputs(tmp_path, task, operation, 
         assert not server.state.requests
 
 
-@pytest.mark.parametrize("address", [None, "192.0.2.300", "not-an-address", "2001:db8::1"])
+@pytest.mark.parametrize("address", [None, "192.0.2.300", "not-an-address", "2001:db8::1", "192.0.2.175/24"])
 def test_bind_job_rejects_a_publish_address_before_dns(tmp_path, address):
     with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
         proc, _ = _bind_request(

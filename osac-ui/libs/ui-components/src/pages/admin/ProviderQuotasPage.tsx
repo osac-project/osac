@@ -11,7 +11,6 @@ import {
   Tab,
   TabTitleText,
   Tabs,
-  Title,
 } from '@patternfly/react-core';
 
 import { QuotaScope } from '@osac/types';
@@ -20,10 +19,12 @@ import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { useQuotaDimensionSources, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import QuotaAttention from '@osac/ui-components/components/Quota/QuotaAttention';
 import QuotaDefaultsMatrix from '@osac/ui-components/components/Quota/QuotaDefaultsMatrix';
+import { describeQuotaDimension } from '@osac/ui-components/components/Quota/quotaDimensions';
 import QuotaLimitsEditor from '@osac/ui-components/components/Quota/QuotaLimitsEditor';
+import QuotaMeasuresTable from '@osac/ui-components/components/Quota/QuotaMeasuresTable';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
-import QuotaUsageGrid from '@osac/ui-components/components/Quota/QuotaUsageGrid';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
@@ -102,32 +103,45 @@ const ProviderQuotasPage = () => {
                           return <FormSelectOption key={name} value={name} label={name} />;
                         })}
                       </FormSelect>
+                      {usage ? (
+                        <Content component="p">
+                          {usage.dimensions
+                            .filter((dimension) =>
+                              ['compute.vcpus', 'compute.memory_gib', 'images.count'].includes(
+                                dimension.dimension,
+                              ),
+                            )
+                            .map((dimension) => {
+                              const info = describeQuotaDimension(dimension.dimension);
+                              return `${info.label} ${dimension.usage.toString()}/${dimension.limit.toString()} ${info.unit}`;
+                            })
+                            .join(' · ')}
+                        </Content>
+                      ) : null}
                     </CardBody>
                   </Card>
                 </StackItem>
                 <StackItem>
                   <Card>
                     <CardBody>
-                      <Stack hasGutter>
-                        <StackItem>
-                          <Title headingLevel="h3" size="lg">
-                            {t('Usage')}
-                          </Title>
-                        </StackItem>
-                        <StackItem>
-                          {usageLoading ? (
-                            <Content component="p">{t('Loading usage…')}</Content>
-                          ) : usageError ? (
-                            <Content component="p">
-                              {t('Failed to load usage: {{error}}', {
-                                error: getErrorMessage(usageError),
-                              })}
-                            </Content>
-                          ) : (
-                            <QuotaUsageGrid dimensions={usage?.dimensions ?? []} />
-                          )}
-                        </StackItem>
-                      </Stack>
+                      {usageLoading ? (
+                        <Content component="p">{t('Loading usage…')}</Content>
+                      ) : usageError ? (
+                        <Content component="p">
+                          {t('Failed to load usage: {{error}}', {
+                            error: getErrorMessage(usageError),
+                          })}
+                        </Content>
+                      ) : (
+                        <Stack hasGutter>
+                          <StackItem>
+                            <QuotaAttention dimensions={usage?.dimensions ?? []} />
+                          </StackItem>
+                          <StackItem>
+                            <QuotaMeasuresTable dimensions={usage?.dimensions ?? []} />
+                          </StackItem>
+                        </Stack>
+                      )}
                     </CardBody>
                   </Card>
                 </StackItem>

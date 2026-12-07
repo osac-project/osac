@@ -35,6 +35,7 @@ const (
 	eventReasonAgentCorrelated          = "AgentCorrelated"
 	eventReasonAgentRegistrationTimeout = "AgentRegistrationTimeout"
 	eventReasonWorkerReady              = "WorkerReady"
+	eventReasonInstallationFailed       = "InstallationFailed"
 )
 
 var agentGVK = schema.GroupVersionKind{
@@ -83,6 +84,89 @@ func (r *Reconciler) observeAgentReadiness(
 		r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerReady, "AdvanceWorker",
 			"worker %s is ready", observed[i].Name)
 	}
+}
+
+// observeAgentInstallationFailures is diagnostic only: Installed=False does not
+// enter worker recovery or replace the journal's previous provisioning failure.
+func (r *Reconciler) observeAgentInstallationFailures(
+	ctx context.Context, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
+) {
+	if agents == nil {
+		return
+	}
+	for _, w := range planWorkerSlotsFor(co, workers).selected {
+		if !eligibleForAgentObservation(w) {
+			continue
+		}
+		association := associateEstablishedAgent(agents.Items, co, w.Name)
+		if association.state != agentEstablished || !boundAgentInstallationFailed(association.agent, co, w.Name) {
+			continue
+		}
+		agent := association.agent
+		// Confirm the incarnation, binding and uniqueness without trusting cache
+		// omission. Read uncertainty suppresses only the diagnostic.
+		current := &unstructured.UnstructuredList{}
+		current.SetGroupVersionKind(agentGVK.GroupVersion().WithKind("AgentList"))
+		if err := r.apiReader.List(ctx, current, client.InNamespace(co.Namespace), client.MatchingLabels{workerNameLabel: w.Name}); err != nil {
+			continue
+		}
+		confirmed := associateEstablishedAgent(current.Items, co, w.Name)
+		if confirmed.state != agentEstablished || confirmed.agent.GetUID() != agent.GetUID() {
+			continue
+		}
+		// Recheck the live condition and binding below; unrelated Agent updates
+		// must not hide a current failure just because the informer lags.
+		latest := co.DeepCopy()
+		if err := r.readAuthoritativeOrder(ctx, latest); err != nil || !sameCapacityPlan(co, latest) ||
+			latest.Annotations[managementStateAnnotation] == managementStateUnmanaged ||
+			!boundAgentInstallationFailed(confirmed.agent, latest, w.Name) {
+			continue
+		}
+		// The broadcaster keys series by object references, including resource
+		// version. Stable UID references aggregate repeat observations across
+		// updates; Related separates workers' Agents on the same ClusterOrder.
+		regarding := &corev1.ObjectReference{
+			APIVersion: v1alpha1.GroupVersion.String(), Kind: "ClusterOrder",
+			Namespace: co.Namespace, Name: co.Name, UID: co.UID,
+		}
+		related := &corev1.ObjectReference{
+			APIVersion: agentGVK.GroupVersion().String(), Kind: agentGVK.Kind,
+			Namespace: agent.GetNamespace(), Name: agent.GetName(), UID: agent.GetUID(),
+		}
+		r.recorder.Eventf(regarding, related, corev1.EventTypeWarning, eventReasonInstallationFailed, "ObserveWorker",
+			"worker %s: InstallationFailed", w.Name)
+	}
+}
+
+func boundAgentInstallationFailed(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder, workerName string) bool {
+	if agent.GetUID() == "" || !agent.GetDeletionTimestamp().IsZero() || agentBindingConflict(agent, co, workerName) != nil {
+		return false
+	}
+	labels := agent.GetLabels()
+	if labels[workerNameLabel] != workerName ||
+		(labels[clusterOrderLabel] != co.Name && labels["osac.openshift.io/clusterorder"] != co.Name) {
+		return false
+	}
+	if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
+		return false
+	}
+	name, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "name")
+	namespace, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "namespace")
+	if (name != co.Name || namespace != co.Namespace) && !isCAPAgentWorkerBinding(agent, co, workerName) {
+		return false
+	}
+	state, _, _ := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")
+	if state == agentUnbindingState || state == agentKnownUnboundState {
+		return false
+	}
+	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
+	for _, raw := range conditions {
+		condition, ok := raw.(map[string]interface{})
+		if ok && condition["type"] == "Installed" {
+			return condition["status"] == "False" && condition["reason"] == eventReasonInstallationFailed
+		}
+	}
+	return false
 }
 
 // matchAndBindAgents correlates unbound Agents to BMIs by MAC and prepares them for CAP-Agent.

@@ -160,6 +160,7 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	// persists the projection afterwards or returns a conflict without
 	// pretending the transition happened.
 	r.observeAgentReadiness(ctx, co, co.Status.Workers, workers)
+	r.observeAgentInstallationFailures(ctx, co, workers, o.agents)
 	return workers, nil
 }
 

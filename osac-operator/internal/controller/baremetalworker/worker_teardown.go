@@ -21,6 +21,7 @@ import (
 
 const (
 	agentUnbindingState              = "unbinding-pending-user-action"
+	agentKnownUnboundState           = "known-unbound"
 	agentUnbindingTimeout            = 30 * time.Minute
 	eventReasonAgentUnbindingTimeout = "AgentUnbindingTimeout"
 	teardownRequeueInterval          = 30 * time.Second
@@ -166,7 +167,7 @@ func hasTeardownWorkers(workers []v1alpha1.WorkerStatus) bool {
 }
 
 func isDetachedKnownUnbound(agent *unstructured.Unstructured, state string) bool {
-	if state != "known-unbound" {
+	if state != agentKnownUnboundState {
 		return false
 	}
 	_, boundToCluster, err := unstructured.NestedFieldNoCopy(agent.Object, "spec", "clusterDeploymentName")

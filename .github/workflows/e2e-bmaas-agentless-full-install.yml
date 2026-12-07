@@ -44,13 +44,14 @@ jobs:
       id-token: write
       checks: write
       pull-requests: read
-    # Shared BMaaS AgentlessNet deploy workflow introduced in test-infra PR #915.
-    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@main
+    # Pin the workflow and its script checkout to the same reviewed PR #915 commit.
+    # This keeps both the deploy logic and the scripts it calls at fixed revisions.
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@98dc60c83d0e5b8258c8d73051e250ec7f307346
     with:
       osac-repository: ${{ inputs.repo }}
       osac-ref: ${{ inputs.sha }}
       test-infra-repository: osac-project/osac-test-infra
-      test-infra-ref: main
+      test-infra-ref: 98dc60c83d0e5b8258c8d73051e250ec7f307346
       # The backend checks the PR head before provisioning and authorizes forks.
       pr-repository: ${{ inputs.pr-number != '' && inputs.repo || '' }}
       pr-sha: ${{ inputs.pr-number != '' && inputs.sha || '' }}

@@ -124,6 +124,7 @@ var _ = Describe("platform-only tenant Vault access", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(claims["iss"]).To(Equal(fmt.Sprintf("https://%s/realms/osac", keycloakAddr)))
 		Expect(claims["azp"]).To(Equal("osac-cli"))
+		Expect(jwtAudiences(claims)).To(ContainElement("osac-api"))
 		for _, tenant := range tenants {
 			unauthorizedClient, err := vaultClient.Clone()
 			Expect(err).ToNot(HaveOccurred())

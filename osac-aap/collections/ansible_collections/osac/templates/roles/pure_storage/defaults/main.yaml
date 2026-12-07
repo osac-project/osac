@@ -33,6 +33,17 @@ pure_storage_realm_claim_holder: "{{ tenant_name }}/{{ _pure_backend_id }}"
 # Namespace for hub-cluster config Secrets
 pure_storage_config_namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE') | default('osac-system', true) }}"
 
+# osac-csi-driver Pure controller resources (per-tenant controllers)
+pure_storage_backends_namespace: "osac-csi-backends"
+pure_storage_controller_service_account: "pure-vendor-sa"
+pure_storage_controller_image: "docker.io/portworx/px-pure-csi-driver:26.3.0"
+pure_storage_controller_cpu_request: "100m"
+pure_storage_controller_memory_request: "128Mi"
+
+# Legacy shared controller credential Secret (unused with per-tenant controllers)
+pure_storage_csi_backends_namespace: "osac-csi-backends"
+pure_storage_csi_credential_secret_name: "pure-csi-credentials"
+
 # Realm-scoped resource naming conventions
 # Format: {{ realm_name }}::{{ suffix }}
 pure_storage_nfs_server_suffix: "nfs-server"

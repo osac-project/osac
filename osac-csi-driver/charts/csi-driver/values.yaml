@@ -184,11 +184,10 @@ vendors:
     enabled: false
     image:
       repository: docker.io/portworx/px-pure-csi-driver
-      tag: "26.2.2"
+      tag: "26.3.0"
     config:
       credentialsSecret: ""
       clusterUuid: ""
     node:
-      socketPath: /var/lib/kubelet/plugins/csi.pure.purestorage.com
-      sanType: "ISCSI"
+      socketPath: /var/lib/kubelet/plugins/pxd.portworx.com
       clusterName: ""

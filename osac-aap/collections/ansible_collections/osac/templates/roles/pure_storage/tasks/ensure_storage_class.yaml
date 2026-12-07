@@ -172,6 +172,10 @@
       no_log: true
 
     # ── Create StorageClasses per tier ──
+    # Use OSAC CSI datapath (csi.osac.openshift.io) instead of direct
+    # Portworx provisioner. The OSAC CSI driver routes to fulfillment-service,
+    # which creates Volume CRs on the hub. PureVendorProvisioner then provisions
+    # via the per-tenant Portworx controller.
     - name: Create StorageClass per tier
       when: not (_pure_all_sc_exist | bool)
       kubernetes.core.k8s:
@@ -186,19 +190,19 @@
               osac.openshift.io/tenant: "{{ tenant_name }}"
               osac.openshift.io/storage-provider: pure
               osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
-              osac.openshift.io/tier: "{{ item.name }}"
-          provisioner: "{{ pure_storage_csi_provisioner }}"
+              osac.openshift.io/storage-tier: "{{ item.name }}"
+          provisioner: csi.osac.openshift.io
           parameters:
-            backend: pure_file
-            pure_nfs_server: "{{ _pure_nfs_server }}"
-            pure_nfs_policy: "{{ _pure_nfs_policy }}"
-            pure_fb_hard_limit_enabled: "true"
-            csi.storage.k8s.io/provisioner-secret-name: "{{ _pure_csi_secret_name }}"
-            csi.storage.k8s.io/provisioner-secret-namespace: "{{ tenant_namespace }}"
-            csi.storage.k8s.io/controller-expand-secret-name: "{{ _pure_csi_secret_name }}"
-            csi.storage.k8s.io/controller-expand-secret-namespace: "{{ tenant_namespace }}"
-            csi.storage.k8s.io/node-publish-secret-name: "{{ _pure_csi_secret_name }}"
-            csi.storage.k8s.io/node-publish-secret-namespace: "{{ tenant_namespace }}"
+            # OSAC CSI routing parameters
+            tier: "{{ item.name }}"
+            csi.storage.k8s.io/provisioner-secret-name: ""
+            csi.storage.k8s.io/provisioner-secret-namespace: ""
+            csi.storage.k8s.io/controller-publish-secret-name: ""
+            csi.storage.k8s.io/controller-publish-secret-namespace: ""
+            csi.storage.k8s.io/node-stage-secret-name: ""
+            csi.storage.k8s.io/node-stage-secret-namespace: ""
+            csi.storage.k8s.io/node-publish-secret-name: ""
+            csi.storage.k8s.io/node-publish-secret-namespace: ""
           mountOptions:
             - "{{ pure_storage_nfs_version }}"
             - tcp
@@ -230,5 +234,6 @@
         _pure_nfs_endpoint: ""
         _pure_nfs_server: ""
         _pure_nfs_policy: ""
+        _pure_realm_name: ""
         _pure_hub_secret: {}
       no_log: true

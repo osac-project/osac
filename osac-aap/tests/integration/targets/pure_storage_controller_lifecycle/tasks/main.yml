@@ -1,0 +1,451 @@
+---
+# Integration test for Pure FlashBlade per-tenant controller lifecycle.
+#
+# Verifies:
+# - setup.yaml creates Deployment, Service, px-pure-secret per tenant
+# - Controller Deployment reaches Ready status
+# - Hub Secret includes csi_controller_endpoint key
+# - Rescue block cleanup removes Deployment/Service/Secret on failure
+#
+# Requires: kind cluster with osac-system namespace, osac-csi-backends namespace,
+# and the mock FlashBlade server on 127.0.0.1:18444 (started by setup_test_env.sh).
+
+# ── Prepare ──
+- name: "Pure Storage Controller Lifecycle - Prepare"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Reset the mock FlashBlade
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:18444/_reset"
+        validate_certs: false
+        method: GET
+
+    - name: Seed test Realm
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:18444/_seed"
+        validate_certs: false
+        method: POST
+        body_format: json
+        body:
+          resource: "{{ item.resource }}"
+          name: "{{ item.name }}"
+      loop:
+        - resource: realms
+          name: ps-controller-test-realm
+        - resource: servers
+          name: "ps-controller-test-realm::nfs-server"
+        - resource: nfs-export-policies
+          name: "ps-controller-test-realm::nfs-export"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Create Realm credential Secret
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: pure-realm-ps-controller-test-realm
+            namespace: osac-system
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/pure-realm-credential: ps-controller-test-realm
+          stringData:
+            realm_name: ps-controller-test-realm
+            api_token: "PLACEHOLDER_DO_NOT_USE_realm_token"
+            mgmt_endpoint: "127.0.0.1:18444"
+            nfs_endpoint: "192.0.2.20"
+            nfs_server: "ps-controller-test-realm::nfs-server"
+            nfs_policy: "ps-controller-test-realm::nfs-export"
+
+    - name: Seed Realm pool ConfigMap
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pure-realm-pool
+            namespace: osac-system
+          data:
+            PURE_REALM_POOL: |
+              [{"realm_name":"ps-controller-test-realm","secret_name":"pure-realm-ps-controller-test-realm"}]
+
+    - name: Ensure osac-csi-backends namespace exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: osac-csi-backends
+
+    - name: Create ServiceAccount for controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: pure-vendor-sa
+            namespace: osac-csi-backends
+
+
+# ── Test: Controller Deployment created ──
+- name: "Pure Storage Controller Lifecycle - Verify controller creation"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    pure_storage_config_namespace: osac-system
+    tenant_namespace: osac-system
+    storage_provider_action: setup
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "127.0.0.1:18444"
+
+  tasks:
+    - name: Run setup for a new tenant
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        tenant_name: ps-controller-test
+        tenant_uid: test-uid-controller
+
+    - name: Compute expected controller name
+      ansible.builtin.set_fact:
+        _expected_controller_name: "pure-csi-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _expected_secret_name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+
+    - name: Check Deployment exists
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ _expected_controller_name }}"
+        namespace: osac-csi-backends
+      register: _controller_deployment
+
+    - name: Assert Deployment was created with correct labels
+      ansible.builtin.assert:
+        that:
+          - _controller_deployment.resources | length == 1
+          - _controller_deployment.resources[0].metadata.labels['osac.openshift.io/storage-provider'] == 'pure'
+          - _controller_deployment.resources[0].metadata.labels['osac.openshift.io/tenant'] == 'ps-controller-test'
+          - _controller_deployment.resources[0].metadata.labels['app.kubernetes.io/managed-by'] == 'osac-aap'
+          - _controller_deployment.resources[0].spec.replicas == 1
+        fail_msg: "Deployment {{ _expected_controller_name }} not found or incorrect"
+        success_msg: "Deployment {{ _expected_controller_name }} created with correct labels"
+
+    - name: Assert Deployment uses correct image and args
+      vars:
+        _container: "{{ _controller_deployment.resources[0].spec.template.spec.containers[0] }}"
+      ansible.builtin.assert:
+        that:
+          - _container.image is search('portworx/px-pure-csi-driver')
+          - '"--plugin=controller" in _container.args'
+          - '"--mode=standalone" in _container.args'
+          - '"--endpoint=tcp://0.0.0.0:50051" in _container.args'
+          - _container.env | selectattr('name', 'equalto', 'CLUSTER_UUID') | list | length == 1
+        fail_msg: "Deployment container config incorrect"
+        success_msg: "Deployment container configured correctly"
+
+    - name: Check Service exists
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        name: "{{ _expected_controller_name }}"
+        namespace: osac-csi-backends
+      register: _controller_service
+
+    - name: Assert Service was created with correct port
+      ansible.builtin.assert:
+        that:
+          - _controller_service.resources | length == 1
+          - _controller_service.resources[0].spec.ports[0].port == 50051
+          - _controller_service.resources[0].spec.ports[0].name == 'grpc'
+          - _controller_service.resources[0].metadata.labels['osac.openshift.io/tenant'] == 'ps-controller-test'
+        fail_msg: "Service {{ _expected_controller_name }} not found or incorrect"
+        success_msg: "Service {{ _expected_controller_name }} created on port 50051"
+
+    - name: Check px-pure-secret exists
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ _expected_secret_name }}"
+        namespace: osac-csi-backends
+      register: _px_pure_secret
+
+    - name: Assert px-pure-secret contains pure.json
+      ansible.builtin.assert:
+        that:
+          - _px_pure_secret.resources | length == 1
+          - "'pure.json' in _px_pure_secret.resources[0].data"
+          - _px_pure_secret.resources[0].metadata.labels['osac.openshift.io/storage-provider'] == 'pure'
+          - _px_pure_secret.resources[0].metadata.labels['osac.openshift.io/tenant'] == 'ps-controller-test'
+        fail_msg: "Secret {{ _expected_secret_name }} not found or missing pure.json"
+        success_msg: "Secret {{ _expected_secret_name }} created with pure.json"
+
+    - name: Wait for Deployment to be Ready (up to 60s)
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ _expected_controller_name }}"
+        namespace: osac-csi-backends
+      register: _deployment_status
+      until: >-
+        _deployment_status.resources | length > 0 and
+        _deployment_status.resources[0].status.conditions |
+        selectattr('type', 'equalto', 'Available') |
+        selectattr('status', 'equalto', 'True') | list | length > 0
+      retries: 30
+      delay: 2
+
+    - name: Assert Deployment reached Ready status
+      ansible.builtin.assert:
+        that:
+          - _deployment_status.resources[0].status.availableReplicas | default(0) == 1
+        fail_msg: "Deployment {{ _expected_controller_name }} did not reach Ready status"
+        success_msg: "Deployment {{ _expected_controller_name }} is Ready"
+
+    - name: Read hub Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: pure-tenant-config-ps-controller-test
+        namespace: osac-system
+      register: _hub_secret
+
+    - name: Assert hub Secret includes csi_controller_endpoint
+      vars:
+        _expected_endpoint: "{{ _expected_controller_name }}.osac-csi-backends.svc:50051"
+      ansible.builtin.assert:
+        that:
+          - _hub_secret.resources | length == 1
+          - "'csi_controller_endpoint' in _hub_secret.resources[0].data"
+          - (_hub_secret.resources[0].data.csi_controller_endpoint | b64decode) == _expected_endpoint
+        fail_msg: >-
+          Hub Secret missing csi_controller_endpoint or has wrong value.
+          Expected: {{ _expected_endpoint }}
+          Got: {{ (_hub_secret.resources[0].data.csi_controller_endpoint | default('') | b64decode) or 'missing' }}
+        success_msg: "Hub Secret contains correct csi_controller_endpoint: {{ _expected_endpoint }}"
+
+
+# ── Test: Rescue block cleanup ──
+- name: "Pure Storage Controller Lifecycle - Verify rescue cleanup"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    pure_storage_config_namespace: osac-system
+    tenant_namespace: osac-system
+    storage_provider_action: setup
+    storage_provider_provisioning_target: vmaas
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "127.0.0.1:18444"
+
+  tasks:
+    - name: Compute expected controller resources for rollback tenant
+      ansible.builtin.set_fact:
+        _rollback_controller_name: "pure-csi-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_secret_name: "px-pure-secret-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+
+    - name: Corrupt Realm pool to trigger failure after controller creation
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pure-realm-pool
+            namespace: osac-system
+          data:
+            # Missing required 'secret_name' field will cause validation failure
+            # after the controller is created but before hub Secret is written
+            PURE_REALM_POOL: '[{"realm_name":"ps-controller-test-realm"}]'
+
+    - name: Run setup and expect failure
+      block:
+        - name: Dispatch setup with corrupted pool
+          ansible.builtin.include_role:
+            name: osac.service.storage_provider
+          vars:
+            tenant_name: ps-rollback-test
+            tenant_uid: test-uid-rollback
+
+        - name: Fail test if setup succeeded with corrupted pool
+          ansible.builtin.fail:
+            msg: "Setup succeeded despite corrupted Realm pool"
+
+      rescue:
+        - name: Assert failure came from pool validation
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('required fields')
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default('') }}"
+            success_msg: "Setup failed on pool validation as expected"
+
+      always:
+        - name: Restore valid Realm pool
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: pure-realm-pool
+                namespace: osac-system
+              data:
+                PURE_REALM_POOL: |
+                  [{"realm_name":"ps-controller-test-realm","secret_name":"pure-realm-ps-controller-test-realm"}]
+
+    - name: Check if Deployment was cleaned up by rescue block
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ _rollback_controller_name }}"
+        namespace: osac-csi-backends
+      register: _rollback_deployment
+
+    - name: Check if Service was cleaned up by rescue block
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Service
+        name: "{{ _rollback_controller_name }}"
+        namespace: osac-csi-backends
+      register: _rollback_service
+
+    - name: Check if px-pure-secret was cleaned up by rescue block
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ _rollback_secret_name }}"
+        namespace: osac-csi-backends
+      register: _rollback_secret
+
+    - name: Check if hub Secret was cleaned up
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: pure-tenant-config-ps-rollback-test
+        namespace: osac-system
+      register: _rollback_hub_secret
+
+    - name: Assert rescue block removed all controller resources
+      ansible.builtin.assert:
+        that:
+          - _rollback_deployment.resources | length == 0
+          - _rollback_service.resources | length == 0
+          - _rollback_secret.resources | length == 0
+          - _rollback_hub_secret.resources | length == 0
+        fail_msg: >-
+          Rescue block failed to clean up resources:
+          Deployment={{ _rollback_deployment.resources | length }},
+          Service={{ _rollback_service.resources | length }},
+          Secret={{ _rollback_secret.resources | length }},
+          Hub Secret={{ _rollback_hub_secret.resources | length }}
+        success_msg: "Rescue block successfully cleaned up all controller resources"
+
+
+# ── Cleanup ──
+- name: "Pure Storage Controller Lifecycle - Cleanup"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Compute controller resource names for cleanup
+      ansible.builtin.set_fact:
+        _test_controller_name: "pure-csi-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _test_secret_name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_controller_name: "pure-csi-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_secret_name: "px-pure-secret-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+
+    - name: Delete controller Deployments
+      kubernetes.core.k8s:
+        state: absent
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ item }}"
+        namespace: osac-csi-backends
+      loop:
+        - "{{ _test_controller_name }}"
+        - "{{ _rollback_controller_name }}"
+      failed_when: false
+
+    - name: Delete controller Services
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Service
+        name: "{{ item }}"
+        namespace: osac-csi-backends
+      loop:
+        - "{{ _test_controller_name }}"
+        - "{{ _rollback_controller_name }}"
+      failed_when: false
+
+    - name: Delete px-pure-secrets
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ item }}"
+        namespace: osac-csi-backends
+      loop:
+        - "{{ _test_secret_name }}"
+        - "{{ _rollback_secret_name }}"
+      failed_when: false
+
+    - name: Delete hub Secrets
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ item }}"
+        namespace: osac-system
+      loop:
+        - pure-tenant-config-ps-controller-test
+        - pure-tenant-config-ps-rollback-test
+        - pure-realm-ps-controller-test-realm
+      failed_when: false
+
+    - name: Delete Realm claim Leases
+      kubernetes.core.k8s:
+        state: absent
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ item }}"
+        namespace: osac-system
+      loop:
+        - pure-realm-claim-ps-controller-test-realm
+      failed_when: false
+
+    - name: Delete test ConfigMap
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: ConfigMap
+        name: pure-realm-pool
+        namespace: osac-system
+      failed_when: false
+
+    - name: Reset mock FlashBlade
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:18444/_reset"
+        validate_certs: false
+        method: GET
+      failed_when: false

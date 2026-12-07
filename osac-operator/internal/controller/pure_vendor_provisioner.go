@@ -1,0 +1,227 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+)
+
+// Hub Secret keys (Secret "pure-tenant-config-<tenant>-<backend_id>"), populated
+// during Pure FlashBlade tenant onboarding. Kept in sync with the writer in
+// osac-aap's pure_storage role (setup.yaml).
+const (
+	pureSecretKeyRealmName             = "realm_name"
+	pureSecretKeyNFSServer             = "nfs_server"
+	pureSecretKeyNFSPolicy             = "nfs_policy"
+	pureSecretKeyCSIControllerEndpoint = "csi_controller_endpoint"
+	pureSecretKeyTenantUIDHash         = "tenant_uid_hash"
+)
+
+// PureVendorProvisioner is the production VendorProvisioner for Pure FlashBlade.
+// It provisions volumes by calling a per-tenant Portworx CSI controller over gRPC.
+//
+// Per-tenant controller model:
+// Each tenant gets its own Portworx controller Deployment, created during
+// onboarding and recorded in the hub Secret's "csi_controller_endpoint" field.
+// The controller is provisioned with the tenant's realm-scoped credentials at
+// startup via px-pure-secret; Portworx ignores per-request CSI secrets, so this
+// provisioner passes no credentials in the CreateVolume/DeleteVolume calls.
+//
+// Only NFS volumes are implemented. The CSI contract is verified against the
+// Portworx Pure CSI driver (docker.io/portworx/px-pure-csi-driver:26.3.0):
+//
+//	https://github.com/purestorage/purestorage.csi.driver
+//
+// NFS parameters: "backend: pure_file", "pure_nfs_server", "pure_nfs_policy",
+// and "pure_fb_hard_limit_enabled: true".
+type PureVendorProvisioner struct {
+	// reader reads the per-tenant hub Secret. The operator already has
+	// cluster-wide secret read via its manager ClusterRole, so no extra RBAC is
+	// required.
+	reader client.Reader
+	// configNamespace is where the hub "pure-tenant-config-<tenant>-<backend_id>"
+	// Secrets live (OSAC_STORAGE_CONFIG_NAMESPACE).
+	configNamespace string
+	dial            vendorDialer
+}
+
+// NewPureVendorProvisioner constructs a PureVendorProvisioner and fails fast on
+// invalid configuration.
+func NewPureVendorProvisioner(reader client.Reader, configNamespace string) (*PureVendorProvisioner, error) {
+	if reader == nil {
+		return nil, fmt.Errorf("client reader is required")
+	}
+	if configNamespace == "" {
+		return nil, fmt.Errorf("storage config namespace is required")
+	}
+	return &PureVendorProvisioner{
+		reader:          reader,
+		configNamespace: configNamespace,
+		dial:            dialVendorController,
+	}, nil
+}
+
+// pureTenantConfig holds the per-tenant values read from the hub Secret.
+type pureTenantConfig struct {
+	realmName             string
+	nfsServer             string
+	nfsPolicy             string
+	csiControllerEndpoint string
+	uidHash               string
+}
+
+// CreateVolume provisions an NFS volume on the Pure FlashBlade. It reads the
+// per-tenant config from the hub Secret (including the per-tenant controller
+// endpoint), dials that controller, and issues a CSI CreateVolume with NFS
+// parameters. CSI CreateVolume is idempotent, so a retried call for an existing
+// volume returns that volume rather than erroring.
+func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCreateVolumeRequest) (VendorCreateVolumeResponse, error) {
+	if req.Protocol != v1alpha1.VolumeProtocolNFS {
+		return VendorCreateVolumeResponse{}, fmt.Errorf(
+			"vendor provisioner supports only NFS volumes; protocol %q is not yet implemented", req.Protocol)
+	}
+
+	cfg, err := p.readTenantConfig(ctx, req.Tenant)
+	if err != nil {
+		return VendorCreateVolumeResponse{}, err
+	}
+
+	cli, closeConn, err := p.dial(ctx, cfg.csiControllerEndpoint)
+	if err != nil {
+		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", cfg.csiControllerEndpoint, err)
+	}
+	defer func() { _ = closeConn() }()
+
+	// Portworx Pure CSI driver parameters for NFS file volumes
+	csiReq := &csi.CreateVolumeRequest{
+		Name:               req.Name,
+		CapacityRange:      &csi.CapacityRange{RequiredBytes: req.SizeGiB * bytesPerGiB},
+		VolumeCapabilities: []*csi.VolumeCapability{nfsVolumeCapability(req.AccessMode)},
+		Parameters: map[string]string{
+			"backend":                    "pure_file",
+			"pure_nfs_server":            cfg.nfsServer,
+			"pure_nfs_policy":            cfg.nfsPolicy,
+			"pure_fb_hard_limit_enabled": "true",
+		},
+		// Portworx reads credentials from px-pure-secret at startup,
+		// not from per-request CSI secrets. Pass empty secrets map.
+		Secrets: map[string]string{},
+	}
+
+	resp, err := cli.CreateVolume(ctx, csiReq)
+	if err != nil {
+		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q: %w", req.Name, err)
+	}
+	vol := resp.GetVolume()
+	if vol == nil || vol.GetVolumeId() == "" {
+		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
+	}
+
+	return VendorCreateVolumeResponse{
+		VendorVolumeID: vol.GetVolumeId(),
+		Protocol:       string(v1alpha1.VolumeProtocolNFS),
+		// NodeStageVolume needs the same parameters CreateVolume used, so return
+		// csiReq.Parameters as VendorContext for the node plugin to replay.
+		VendorContext: csiReq.Parameters,
+	}, nil
+}
+
+// DeleteVolume deprovisions the Pure FlashBlade volume. CSI DeleteVolume is
+// idempotent: a NotFound response is treated as success so a retried delete of
+// an already-removed volume does not block finalizer removal.
+func (p *PureVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDeleteVolumeRequest) error {
+	cfg, err := p.readTenantConfig(ctx, req.Tenant)
+	if err != nil {
+		return err
+	}
+
+	cli, closeConn, err := p.dial(ctx, cfg.csiControllerEndpoint)
+	if err != nil {
+		return fmt.Errorf("dial vendor controller %q: %w", cfg.csiControllerEndpoint, err)
+	}
+	defer func() { _ = closeConn() }()
+
+	// No per-request secrets
+	_, err = cli.DeleteVolume(ctx, &csi.DeleteVolumeRequest{
+		VolumeId: req.VendorVolumeID,
+		Secrets:  map[string]string{},
+	})
+	if err != nil {
+		if grpcstatus.Code(err) == codes.NotFound {
+			return nil
+		}
+		return fmt.Errorf("vendor DeleteVolume for %q: %w", req.VendorVolumeID, err)
+	}
+	return nil
+}
+
+// readTenantConfig reads and validates the per-tenant hub Secret.
+func (p *PureVendorProvisioner) readTenantConfig(ctx context.Context, tenant string) (pureTenantConfig, error) {
+	if tenant == "" {
+		return pureTenantConfig{}, fmt.Errorf("volume has no tenant annotation; cannot select vendor configuration")
+	}
+	name := fmt.Sprintf("pure-tenant-config-%s", tenant)
+	secret := &corev1.Secret{}
+	if err := p.reader.Get(ctx, client.ObjectKey{Namespace: p.configNamespace, Name: name}, secret); err != nil {
+		return pureTenantConfig{}, fmt.Errorf("read hub secret %s/%s: %w", p.configNamespace, name, err)
+	}
+
+	cfg := pureTenantConfig{
+		realmName:             string(secret.Data[pureSecretKeyRealmName]),
+		nfsServer:             string(secret.Data[pureSecretKeyNFSServer]),
+		nfsPolicy:             string(secret.Data[pureSecretKeyNFSPolicy]),
+		csiControllerEndpoint: string(secret.Data[pureSecretKeyCSIControllerEndpoint]),
+		uidHash:               string(secret.Data[pureSecretKeyTenantUIDHash]),
+	}
+	if cfg.realmName == "" {
+		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyRealmName)
+	}
+	if cfg.nfsServer == "" {
+		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyNFSServer)
+	}
+	if cfg.nfsPolicy == "" {
+		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyNFSPolicy)
+	}
+	if cfg.csiControllerEndpoint == "" {
+		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyCSIControllerEndpoint)
+	}
+	if cfg.uidHash == "" {
+		return pureTenantConfig{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, pureSecretKeyTenantUIDHash)
+	}
+	return cfg, nil
+}
+
+// nfsVolumeCapability builds an NFS CSI volume capability from the CRD access mode.
+func nfsVolumeCapability(mode v1alpha1.VolumeAccessMode) *csi.VolumeCapability {
+	return &csi.VolumeCapability{
+		AccessType: &csi.VolumeCapability_Mount{
+			Mount: &csi.VolumeCapability_MountVolume{
+				FsType: "nfs",
+			},
+		},
+		AccessMode: &csi.VolumeCapability_AccessMode{Mode: toCSIAccessMode(mode)},
+	}
+}

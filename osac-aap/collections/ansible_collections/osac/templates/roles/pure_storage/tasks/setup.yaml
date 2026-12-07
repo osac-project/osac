@@ -60,7 +60,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
         namespace: "{{ pure_storage_config_namespace }}"
       module_defaults:
         kubernetes.core.k8s_info:
@@ -315,6 +315,157 @@
         _pure_nfs_policy: "{{ _pure_existing_config.nfs_policy }}"
       no_log: true
 
+    # ── Derive tenant-scoped resource names ──
+    - name: Compute tenant hash for per-tenant controller resources
+      ansible.builtin.set_fact:
+        _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+        _pure_controller_name: "pure-csi-{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+
+    # ── Create per-tenant Portworx controller ──
+    - name: Create px-pure-secret for tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "px-pure-secret-{{ _pure_tenant_hash }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+          type: Opaque
+          stringData:
+            pure.json: >-
+              {{
+                {
+                  "FlashBlades": [{
+                    "MgmtEndPoint": _pure_mgmt_endpoint,
+                    "NFSEndPoint": _pure_nfs_endpoint,
+                    "APIToken": _pure_api_token,
+                    "Realm": _pure_realm_name
+                  }]
+                } | to_json
+              }}
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      no_log: true
+
+    - name: Create Portworx controller Deployment for tenant
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: "{{ _pure_controller_name }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              app: "{{ _pure_controller_name }}"
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: "{{ _pure_controller_name }}"
+            template:
+              metadata:
+                labels:
+                  app: "{{ _pure_controller_name }}"
+                  osac.openshift.io/storage-provider: pure
+                  osac.openshift.io/tenant: "{{ tenant_name }}"
+              spec:
+                serviceAccountName: "{{ pure_storage_controller_service_account }}"
+                containers:
+                  - name: pure-csi-controller
+                    image: "{{ pure_storage_controller_image }}"
+                    args:
+                      - "--plugin=controller"
+                      - "--mode=standalone"
+                      - "--endpoint=tcp://0.0.0.0:50051"
+                    env:
+                      - name: PURE_DISCOVERY_CONF
+                        value: /config/pure.json
+                      - name: CLUSTER_UUID
+                        value: "{{ tenant_uid }}"
+                      - name: NAMESPACE
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.namespace
+                    volumeMounts:
+                      - name: pure-config
+                        mountPath: /config
+                        readOnly: true
+                    ports:
+                      - containerPort: 50051
+                        name: grpc
+                        protocol: TCP
+                    resources:
+                      requests:
+                        cpu: "{{ pure_storage_controller_cpu_request }}"
+                        memory: "{{ pure_storage_controller_memory_request }}"
+                volumes:
+                  - name: pure-config
+                    secret:
+                      secretName: "px-pure-secret-{{ _pure_tenant_hash }}"
+                      items:
+                        - key: pure.json
+                          path: pure.json
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Create Service for Portworx controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: "{{ _pure_controller_name }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+          spec:
+            selector:
+              app: "{{ _pure_controller_name }}"
+            ports:
+              - port: 50051
+                targetPort: 50051
+                name: grpc
+                protocol: TCP
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Wait for Portworx controller to be ready
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ _pure_controller_name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_controller_status
+      until: >-
+        _pure_controller_status.resources | length > 0 and
+        _pure_controller_status.resources[0].status.conditions |
+        selectattr('type', 'equalto', 'Available') |
+        selectattr('status', 'equalto', 'True') | list | length > 0
+      retries: 60
+      delay: 2
+
+    - name: Set CSI controller endpoint
+      ansible.builtin.set_fact:
+        _pure_csi_controller_endpoint: "{{ _pure_controller_name }}.{{ pure_storage_backends_namespace }}.svc:50051"
+
     # ── Create or update hub Secret with tenant allocation ──
     - name: Create hub Secret recording tenant-to-Realm allocation
       kubernetes.core.k8s:
@@ -323,7 +474,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+            name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
             namespace: "{{ pure_storage_config_namespace }}"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -341,6 +492,7 @@
             mgmt_endpoint: "{{ _pure_mgmt_endpoint }}"
             nfs_endpoint: "{{ _pure_nfs_endpoint }}"
             storage_provider_type: "pure"
+            csi_controller_endpoint: "{{ _pure_csi_controller_endpoint }}"
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
@@ -355,6 +507,56 @@
         _pure_hub_secret_created_this_run: true
 
   rescue:
+    # ── Rollback: delete per-tenant controller resources ──
+    - name: Rollback - delete Portworx controller Deployment
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_controller_name is defined
+        - _pure_controller_name | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ _pure_controller_name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Rollback - delete Portworx controller Service
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_controller_name is defined
+        - _pure_controller_name | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Service
+        name: "{{ _pure_controller_name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Rollback - delete px-pure-secret
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_tenant_hash is defined
+        - _pure_tenant_hash | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "px-pure-secret-{{ _pure_tenant_hash }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+      no_log: true
+
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──
     - name: Rollback - delete hub Secret if it was created this run
       when:
@@ -364,7 +566,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
         namespace: "{{ pure_storage_config_namespace }}"
       module_defaults:
         kubernetes.core.k8s:
@@ -415,6 +617,9 @@
         _pure_realm_claim_conflicts: []
         _pure_realm_claim_created: false
         _pure_hub_secret_created_this_run: false
+        _pure_tenant_hash: ""
+        _pure_controller_name: ""
+        _pure_csi_controller_endpoint: ""
       no_log: true
 
 # ── Return output to dispatcher ──

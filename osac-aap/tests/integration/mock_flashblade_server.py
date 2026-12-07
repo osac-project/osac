@@ -28,6 +28,13 @@ _NEXT_ID = {r: 1 for r in (
 _STORE = {r: {} for r in _NEXT_ID}
 _LOCK = threading.Lock()
 
+# Maps realm name to its API token for per-realm authorization.
+# Populated when API tokens are issued for realm admins.
+_REALM_TOKENS = {}
+
+# Maps file-system name to its parent realm name for token authorization.
+_FILESYSTEM_REALMS = {}
+
 CANNED_DEFAULTS = {
     "realms": {"name": "", "destroyed": False, "created": 0},
     "file-systems": {"name": "", "provisioned": 0, "destroyed": False},
@@ -73,6 +80,26 @@ def _seed_defaults():
 
 
 _seed_defaults()
+
+
+def _get_filesystem_realm(fs_name):
+    """Look up the parent realm of a file system."""
+    return _FILESYSTEM_REALMS.get(fs_name)
+
+
+def _authorize_realm_access(auth_token, realm_name):
+    """Check if the given auth token is authorized for the given realm.
+
+    Returns True if authorized, False otherwise.
+    """
+    if not realm_name:
+        # No realm constraint means allow access (backward compat for tests)
+        return True
+    expected_token = _REALM_TOKENS.get(realm_name)
+    if not expected_token:
+        # Realm has no token yet (e.g., during setup) - allow
+        return True
+    return auth_token == expected_token
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -218,8 +245,18 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                     )
                     return
                 admin["api_token_issued"] = True
+
+                # Map realm to token for authorization. The admin name in the role's
+                # setup.yaml is realm_<realm_name>_admin, so extract the realm.
+                # Each tenant's realm admin gets a unique token.
+                if admin_name.startswith("realm_") and admin_name.endswith("_admin"):
+                    realm_name = admin_name[6:-6]  # Strip "realm_" prefix and "_admin" suffix
+                    token = f"mock-realm-api-token-{realm_name}"
+                    _REALM_TOKENS[realm_name] = token
+                else:
+                    token = "mock-realm-api-token"
             self._send_json(
-                {"items": [{"api_token": {"token": "mock-realm-api-token"}}]},
+                {"items": [{"api_token": {"token": token}}]},
                 status=200
             )
             return
@@ -258,6 +295,15 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
             item["name"] = name
 
             _STORE[resource][name] = item
+
+            # Track filesystem -> realm mapping for token authorization.
+            # The AAP role creates file-systems with realm=<realm_name> in the body.
+            if resource == "file-systems" and "realm" in body:
+                realm_ref = body["realm"]
+                # realm_ref is typically {"name": "realm-name"}
+                realm_name = realm_ref.get("name") if isinstance(realm_ref, dict) else realm_ref
+                if realm_name:
+                    _FILESYSTEM_REALMS[name] = realm_name
 
         self._send_json({"items": [item]}, status=200)
 
@@ -314,6 +360,8 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                     _STORE[resource].clear()
                 for resource in _NEXT_ID:
                     _NEXT_ID[resource] = 1
+                _REALM_TOKENS.clear()
+                _FILESYSTEM_REALMS.clear()
                 _seed_defaults()
             self._send_json({"status": "reset"})
             return
@@ -357,6 +405,20 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                 return
             items = [item for item in items if item["name"] in filter_names]
 
+            # For file-systems with specific names requested, enforce realm authorization.
+            # List-all (no names filter) is allowed for discovery.
+            if resource == "file-systems":
+                auth_token = self.headers.get("x-auth-token", "")
+                with _LOCK:
+                    for fs_name in filter_names:
+                        realm_name = _FILESYSTEM_REALMS.get(fs_name)
+                        if realm_name and not _authorize_realm_access(auth_token, realm_name):
+                            self._send_json(
+                                {"errors": [{"message": f"Access denied to file-system '{fs_name}' in realm '{realm_name}'"}]},
+                                status=403
+                            )
+                            return
+
         self._send_json({
             "items": items,
             "total_item_count": len(items),
@@ -385,6 +447,18 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
             return
 
         name = unquote(names[0])
+
+        # For file-systems, enforce realm authorization
+        if resource == "file-systems":
+            auth_token = self.headers.get("x-auth-token", "")
+            with _LOCK:
+                realm_name = _FILESYSTEM_REALMS.get(name)
+                if realm_name and not _authorize_realm_access(auth_token, realm_name):
+                    self._send_json(
+                        {"errors": [{"message": f"Access denied to file-system '{name}' in realm '{realm_name}'"}]},
+                        status=403
+                    )
+                    return
 
         with _LOCK:
             if name not in _STORE[resource]:
@@ -424,8 +498,43 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                         del _STORE[resource][name]
                         break
             self._send_json({"items": []})
+        elif "names" in query_params:
+            # Delete by name (file-systems, realms, servers, policies, etc.)
+            names = [unquote(n) for n in query_params["names"][0].split(",")]
+
+            # For file-systems, enforce realm authorization
+            if resource == "file-systems":
+                auth_token = self.headers.get("x-auth-token", "")
+                with _LOCK:
+                    for name in names:
+                        realm_name = _FILESYSTEM_REALMS.get(name)
+                        if realm_name and not _authorize_realm_access(auth_token, realm_name):
+                            self._send_json(
+                                {"errors": [{"message": f"Access denied to file-system '{name}' in realm '{realm_name}'"}]},
+                                status=403
+                            )
+                            return
+
+            with _LOCK:
+                # Check all names exist before deleting any
+                missing = [n for n in names if n not in _STORE[resource]]
+                if missing:
+                    self._send_json(
+                        {"errors": [{"message": f"{resource} '{missing[0]}' not found"}]},
+                        status=404
+                    )
+                    return
+
+                # Delete all requested resources
+                for name in names:
+                    del _STORE[resource][name]
+                    # Clean up filesystem realm mapping
+                    if resource == "file-systems" and name in _FILESYSTEM_REALMS:
+                        del _FILESYSTEM_REALMS[name]
+
+            self._send_json({"items": []})
         else:
-            self._send_json({"errors": [{"message": "DELETE not implemented"}]}, status=501)
+            self._send_json({"errors": [{"message": "DELETE requires 'ids' or 'names' parameter"}]}, status=400)
 
     def log_message(self, format, *args):
         """Suppress default logging."""

@@ -776,7 +776,6 @@ func enableWindowsUserDataBodyLogging(ctx context.Context) {
 	DeferCleanup(func(ctx context.Context) {
 		Expect(setCommand(ctx, originalCommand)).To(Succeed())
 		Expect(rolloutBillingDeployment(ctx, tool.KubeClient())).To(Succeed())
-		waitBillingAPIsReady(ctx)
 	}, NodeTimeout(6*time.Minute))
 	Expect(setCommand(ctx, enabledCommand)).To(Succeed())
 	Expect(rolloutBillingDeployment(ctx, tool.KubeClient())).To(Succeed())

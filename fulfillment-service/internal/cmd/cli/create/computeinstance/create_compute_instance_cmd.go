@@ -188,6 +188,7 @@ type runnerContext struct {
 		templateParameterFiles  []string
 		setFields               []string
 		instanceType            string
+		instanceTypeTenant      string
 		diskImage               string
 		sshKey                  string
 		bootDiskSizeGiB         int32
@@ -279,6 +280,15 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.templatesClient = publicv1.NewComputeInstanceTemplatesClient(conn)
 	c.catalogItemsClient = publicv1.NewComputeInstanceCatalogItemsClient(conn)
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
+	if c.args.instanceType != "" {
+		instanceType, err := publicv1.NewInstanceTypesClient(conn).Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+			Id: c.args.instanceType,
+		}.Build())
+		if err != nil {
+			return fmt.Errorf("failed to get instance type: %w", err)
+		}
+		c.args.instanceTypeTenant = instanceType.GetObject().GetMetadata().GetTenant()
+	}
 
 	if c.args.catalogItem != "" {
 		// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
@@ -781,7 +791,7 @@ func (c *runnerContext) buildSpec(templateID, templateTenant string,
 		spec.DiskImage = &publicv1.DiskImageReference{Name: c.args.diskImage}
 	}
 	if c.args.instanceType != "" {
-		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType}
+		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType, Tenant: c.args.instanceTypeTenant}
 	}
 	if sshKey, err := c.sshKeyReference(); err != nil {
 		return nil, err
@@ -884,7 +894,7 @@ func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID, catalogItemTenan
 		spec.DiskImage = &publicv1.DiskImageReference{Name: c.args.diskImage}
 	}
 	if c.args.instanceType != "" {
-		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType}
+		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType, Tenant: c.args.instanceTypeTenant}
 	}
 	if sshKey, err := c.sshKeyReference(); err != nil {
 		return nil, err

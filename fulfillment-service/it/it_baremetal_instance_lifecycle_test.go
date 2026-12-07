@@ -308,10 +308,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 					Name: fmt.Sprintf("test-bmi-network-status-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+					CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
 					InstanceType:   publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:      publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -528,10 +528,10 @@ var _ = Describe("BareMetalInstance lifecycle", func() {
 			Object: publicv1.BareMetalInstance_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 				Spec: publicv1.BareMetalInstanceSpec_builder{
-					CatalogItem:              publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId}.Build(),
+					CatalogItem:              publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemId, Tenant: "shared"}.Build(),
 					InstanceType:             publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeId, Tenant: "shared"}.Build(),
 					UserDataSource:           publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-					DiskImage:                publicv1.DiskImageReference_builder{Id: defaultDiskImageId}.Build(),
+					DiskImage:                publicv1.DiskImageReference_builder{Id: defaultDiskImageId, Tenant: "shared"}.Build(),
 					AutoExternalIpAttachment: new(true),
 				}.Build(),
 			}.Build(),

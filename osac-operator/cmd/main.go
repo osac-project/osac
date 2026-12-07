@@ -782,11 +782,11 @@ func setupControllers(
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 ) error {
 	if grpcConn != nil {
-		maasWorkloadClusters := controller.NewMaaSWorkloadClusterReconciler(
+		workloadClusters := controller.NewWorkloadClusterReconciler(
 			mgr.GetLocalManager().GetClient(), grpcConn, os.Getenv(envTenantNamespace),
 		)
-		if err := maasWorkloadClusters.SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("MaaS WorkloadCluster controller: %w", err)
+		if err := workloadClusters.SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("WorkloadCluster controller: %w", err)
 		}
 		if err := controller.NewWorkloadClusterFeedbackReconciler(
 			mgr.GetLocalManager().GetClient(), grpcConn, os.Getenv(envTenantNamespace),

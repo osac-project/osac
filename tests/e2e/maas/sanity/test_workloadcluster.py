@@ -9,7 +9,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
+import pytest
+
+from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
@@ -17,23 +19,11 @@ from tests.e2e.core.runner import poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 _MANAGED_CLUSTER_API = "cluster.open-cluster-management.io/v1"
+pytestmark = pytest.mark.sanity
 
 
 def _workloadclusters(client: GRPCClient) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        response = client.call(
-            service=f"{PRIVATE_API}.WorkloadClusters/List",
-            data={"offset": offset, "limit": 100},
-        )
-        page = response.get("items", [])
-        if not page:
-            return items
-        items.extend(page)
-        offset += len(page)
-        if offset >= response.get("total", offset):
-            return items
+    return client.list_workloadclusters()
 
 
 def _find_registration(client: GRPCClient, name: str) -> dict[str, Any] | None:
@@ -94,7 +84,7 @@ def _apply_managedcluster(
                 "status": "True" if available else "False",
                 "reason": reason,
                 "message": "ManagedCluster is available." if available else "ManagedCluster is unavailable.",
-            }
+            },
         ],
     }
     run(
@@ -206,53 +196,38 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             maas_host_kubeconfig,
             "apply",
             "-f",
-            str(Path(__file__).with_name("managedcluster-crd.yaml")),
+            str(Path(__file__).parents[1] / "managedcluster-crd.yaml"),
         )
         _apply_managedcluster(
             maas_host_kubeconfig, manual_managedcluster_name, {"acm.example.com/owner": "acm"}, True, "ManualImport"
         )
-        hubs = private_grpc.call(service=f"{PRIVATE_API}.Hubs/List").get("items", [])
+        hubs = private_grpc.list_hubs()
         source_hub = next(item for item in hubs if item.get("metadata", {}).get("name") == "hub")
         source_hub_name = source_hub["metadata"]["name"]
 
-        private_cli._run(
-            "create",
-            "secret",
-            "--name",
-            secret_name,
-            "--type",
-            "kubeconfig",
-            "--from-file",
-            f"kubeconfig={maas_kubeconfig}",
+        private_cli.create_secret(
+            name=secret_name, secret_type="kubeconfig", from_files={"kubeconfig": maas_kubeconfig}
         )
 
-        private_cli._run(
-            "create",
-            "workloadcluster",
-            "--name",
-            hub_name,
-            "--source-hub",
-            source_hub_name,
-            "--types",
-            "maas-hub",
-            "--secret",
-            secret_name,
-            "--namespace",
-            "ai-grid",
+        private_cli.create_workloadcluster(
+            name=hub_name, source_hub=source_hub_name, types="maas-hub", secret=secret_name, namespace="ai-grid"
         )
         hub = _wait_for_registration(
             private_grpc,
             hub_name,
-            lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True",
+            lambda item: (
+                _condition(item, "Available") is not None and _condition(item, "Available")["status"] == "True"
+            ),
             "MaaS Hub WorkloadCluster",
         )
 
         projected_hub = poll_until(
             fn=lambda: _get_projected_workloadcluster(k8s_hub_client, hub["id"], namespace),
-            until=lambda item: item is not None
-            and _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True",
+            until=lambda item: (
+                item is not None
+                and _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "True"
+            ),
             retries=60,
             delay=3,
             description="projected MaaS Hub WorkloadCluster status",
@@ -262,31 +237,23 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         )
         assert projected_hub["spec"]["sourceHub"] == source_hub["id"]
 
-        private_cli._run(
-            "create",
-            "workloadcluster",
-            "--name",
-            manual_spoke_name,
-            "--source-hub",
-            source_hub_name,
-            "--types",
-            "maas-spoke",
-            "--maas-hub",
-            hub_name,
-            "--role",
-            "inference",
-            "--managed-cluster-label",
-            "ai-grid/enabled=true",
-            "--managed-cluster-label",
-            "location=west",
+        private_cli.create_workloadcluster(
+            name=manual_spoke_name,
+            source_hub=source_hub_name,
+            types="maas-spoke",
+            maas_hub=hub_name,
+            role="inference",
+            managed_cluster_labels=["ai-grid/enabled=true", "location=west"],
         )
         manual_spoke = _wait_for_registration(
             private_grpc,
             manual_spoke_name,
-            lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True"
-            and _condition(item, "LabelsReconciled") is not None
-            and _condition(item, "LabelsReconciled")["status"] == "True",
+            lambda item: (
+                _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "True"
+                and _condition(item, "LabelsReconciled") is not None
+                and _condition(item, "LabelsReconciled")["status"] == "True"
+            ),
             "manually registered MaaS spoke",
         )
         assert manual_spoke["spec"]["maasSpokeConfig"]["maasHub"]["id"] == hub["id"]
@@ -296,15 +263,17 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "ai-grid/enabled": "true",
             "location": "west",
         }
-        workloadcluster_table = private_cli._run("get", "workloadclusters")
+        workloadcluster_table = private_cli.get("workloadclusters")
         table_rows = workloadcluster_table.splitlines()
         assert "LABELS-RECONCILED" in table_rows[0]
         assert any(manual_spoke_name in row and "True" in row for row in table_rows[1:])
         manual_observed = poll_until(
             fn=lambda: _get_managedcluster(maas_host_kubeconfig, manual_managedcluster_name),
-            until=lambda item: item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference"
-            and item.get("metadata", {}).get("labels", {}).get("ai-grid/enabled") == "true"
-            and item.get("metadata", {}).get("labels", {}).get("location") == "west",
+            until=lambda item: (
+                item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference"
+                and item.get("metadata", {}).get("labels", {}).get("ai-grid/enabled") == "true"
+                and item.get("metadata", {}).get("labels", {}).get("location") == "west"
+            ),
             retries=60,
             delay=3,
             description="manual spoke desired labels on ACM ManagedCluster",
@@ -333,9 +302,11 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         replacement = _wait_for_registration(
             private_grpc,
             manual_spoke_name,
-            lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "False"
-            and _condition(item, "Available")["reason"] == "ManagedClusterIdentityMismatch",
+            lambda item: (
+                _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "False"
+                and _condition(item, "Available")["reason"] == "ManagedClusterIdentityMismatch"
+            ),
             "replacement ManagedCluster identity mismatch feedback",
         )
         assert replacement["status"]["managedClusterIdentity"] == original_identity
@@ -347,11 +318,13 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         _apply_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name, initial_labels, True, "Joined")
         discovered = poll_until(
             fn=lambda: _find_discovered_spoke(private_grpc, hub["id"], discovered_managedcluster_name),
-            until=lambda item: item is not None
-            and _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "True"
-            and _condition(item, "LabelsReconciled") is not None
-            and _condition(item, "LabelsReconciled")["status"] == "True",
+            until=lambda item: (
+                item is not None
+                and _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "True"
+                and _condition(item, "LabelsReconciled") is not None
+                and _condition(item, "LabelsReconciled")["status"] == "True"
+            ),
             retries=60,
             delay=3,
             description="label-discovered MaaS spoke",
@@ -374,24 +347,28 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         updated = _wait_for_registration(
             private_grpc,
             discovered_spoke_name,
-            lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "False"
-            and _condition(item, "Available")["reason"] == "KubeAPINotReachable"
-            and item.get("spec", {}).get("maasSpokeConfig", {}).get("role") == "AI_GRID_ROLE_INFERENCE"
-            and item.get("spec", {}).get("maasSpokeConfig", {}).get("managedClusterLabels")
-            == {"ai-grid/enabled": "true"},
+            lambda item: (
+                _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "False"
+                and _condition(item, "Available")["reason"] == "KubeAPINotReachable"
+                and item.get("spec", {}).get("maasSpokeConfig", {}).get("role") == "AI_GRID_ROLE_INFERENCE"
+                and item.get("spec", {}).get("maasSpokeConfig", {}).get("managedClusterLabels")
+                == {"ai-grid/enabled": "true"}
+            ),
             "spoke availability feedback while desired role and labels remain unchanged",
         )
         assert _condition(updated, "Unreachable")["status"] == "False"
 
         poll_until(
             fn=lambda: _get_projected_workloadcluster(k8s_hub_client, updated["id"], namespace),
-            until=lambda item: item is not None
-            and item.get("spec", {}).get("maasSpokeConfig", {}).get("role") == "INFERENCE"
-            and item.get("spec", {}).get("maasSpokeConfig", {}).get("managedClusterLabels")
-            == {"ai-grid/enabled": "true"}
-            and _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "False",
+            until=lambda item: (
+                item is not None
+                and item.get("spec", {}).get("maasSpokeConfig", {}).get("role") == "INFERENCE"
+                and item.get("spec", {}).get("maasSpokeConfig", {}).get("managedClusterLabels")
+                == {"ai-grid/enabled": "true"}
+                and _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "False"
+            ),
             retries=60,
             delay=3,
             description="projected MaaS spoke status and desired labels",
@@ -428,8 +405,10 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         )
         poll_until(
             fn=lambda: _get_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name),
-            until=lambda item: item.get("metadata", {}).get("labels", {}).get("ai-grid/enabled") == "true"
-            and item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference",
+            until=lambda item: (
+                item.get("metadata", {}).get("labels", {}).get("ai-grid/enabled") == "true"
+                and item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference"
+            ),
             retries=60,
             delay=3,
             description="reconcile externally removed desired labels",
@@ -441,9 +420,11 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         missing_spoke = _wait_for_registration(
             private_grpc,
             discovered_spoke_name,
-            lambda item: _condition(item, "Available") is not None
-            and _condition(item, "Available")["status"] == "False"
-            and _condition(item, "Available")["reason"] == "ManagedClusterNotFound",
+            lambda item: (
+                _condition(item, "Available") is not None
+                and _condition(item, "Available")["status"] == "False"
+                and _condition(item, "Available")["reason"] == "ManagedClusterNotFound"
+            ),
             "retained auto-discovered spoke with missing ManagedCluster condition",
         )
         assert missing_spoke["id"] == discovered["id"]

@@ -715,6 +715,46 @@ var _ = Describe("Private secrets server", func() {
 			Expect(st.Message()).To(ContainSubstring("in use"))
 		})
 
+		It("Rejects deleting a kubeconfig Secret referenced by a MaaS Hub WorkloadCluster", func() {
+			secretName := fmt.Sprintf("maas-kubeconfig-%s", uuid.NewString()[:8])
+			secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			secretResponse, err := secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Type: privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+				Metadata: privatev1.Metadata_builder{
+					Name: secretName, Tenant: auth.SharedTenant,
+				}.Build(),
+				Data: map[string][]byte{"kubeconfig": []byte("test-kubeconfig")},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			workloadClustersDao, err := dao.NewGenericDAO[*privatev1.WorkloadCluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = workloadClustersDao.Create().SetObject(privatev1.WorkloadCluster_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: fmt.Sprintf("maas-hub-%s", uuid.NewString()[:8]), Tenant: auth.SharedTenant,
+				}.Build(),
+				Spec: privatev1.WorkloadClusterSpec_builder{
+					Secret:        privatev1.SecretLocalReference_builder{Id: secretResponse.GetObject().GetId()}.Build(),
+					ClusterTypes:  []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+					MaasHubConfig: privatev1.MaasHubConfig_builder{Namespace: "ai-grid"}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Delete(ctx, privatev1.SecretsDeleteRequest_builder{
+				Id: secretResponse.GetObject().GetId(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("in use by WorkloadCluster"))
+		})
+
 		It("Ignores caller-provided id and data revision on create", func() {
 			callerProvidedId := "my-custom-id"
 			response, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{

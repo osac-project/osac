@@ -31,6 +31,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/securitygroup"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/subnet"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/virtualnetwork"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/describe/workloadcluster"
 )
 
 var _ = Describe("Describe command", func() {
@@ -51,6 +52,7 @@ var _ = Describe("Describe command", func() {
 		Entry("subnet", subnet.Cmd, "subnets"),
 		Entry("secret", secret.Cmd, "secrets"),
 		Entry("securitygroup", securitygroup.Cmd, "securitygroups"),
+		Entry("workloadcluster", workloadcluster.Cmd, "workloadclusters"),
 	)
 
 	Describe("Subcommands", func() {
@@ -63,7 +65,7 @@ var _ = Describe("Describe command", func() {
 				subcommandNames = append(subcommandNames, subcmd.Name())
 			}
 
-			Expect(subcommandNames).To(ContainElements("baremetalinstancetype", "baremetalinstancecatalogitem", "cluster", "clustercatalogitem", "clusterversion", "computeinstance", "computeinstancecatalogitem", "fabricdomain", "secret", "virtualnetwork", "subnet", "securitygroup"))
+			Expect(subcommandNames).To(ContainElements("baremetalinstancetype", "baremetalinstancecatalogitem", "cluster", "clustercatalogitem", "clusterversion", "computeinstance", "computeinstancecatalogitem", "fabricdomain", "secret", "virtualnetwork", "subnet", "securitygroup", "workloadcluster"))
 			Expect(subcommandNames).ToNot(ContainElement("networkclass"))
 		})
 	})
@@ -72,7 +74,8 @@ var _ = Describe("Describe command", func() {
 		It("should annotate private-API subcommands", func() {
 			cmd := Cmd()
 			privateNames := map[string]bool{
-				"storagebackend": true,
+				"storagebackend":  true,
+				"workloadcluster": true,
 			}
 			for _, sub := range cmd.Commands() {
 				if privateNames[sub.Name()] {

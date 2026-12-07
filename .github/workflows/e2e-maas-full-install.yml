@@ -1,0 +1,101 @@
+---
+# Runs the MaaS Kind end-to-end demo as a test. It builds and installs OSAC on
+# one Kind cluster, imports a second Kind cluster as the MaaS ACM hub, and runs
+# the MaaS scenarios. The caller selects the exact commit to test.
+name: E2E MaaS Full Install
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository that holds the commit to test, owner/name
+        required: true
+        type: string
+      sha:
+        description: Exact commit to test
+        required: true
+        type: string
+
+jobs:
+  maas-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OPENSHIFT_CLIENT_VERSION: 4.20.0
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          working-directory: osac-operator
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version-file: pyproject.toml
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+
+      - name: Install Kind and kubectl
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
+        with:
+          install_only: true
+          version: v0.31.0
+          kubectl_version: v1.35.0
+
+      - name: Set up Helm
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+        with:
+          version: v3.22.0
+
+      - name: Install Podman and OpenShift client
+        shell: bash
+        run: |
+          packages=()
+          command -v podman >/dev/null || packages+=(podman)
+          command -v jq >/dev/null || packages+=(jq)
+          if ((${#packages[@]})); then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y "${packages[@]}"
+          fi
+
+          client_dir="${RUNNER_TEMP}/openshift-client"
+          mkdir -p "${client_dir}"
+          curl --retry 3 --fail --silent --show-error --location \
+            "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OPENSHIFT_CLIENT_VERSION}/openshift-client-linux.tar.gz" \
+            --output "${RUNNER_TEMP}/openshift-client.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/openshift-client.tar.gz" -C "${client_dir}" oc
+          chmod +x "${client_dir}/oc"
+          echo "${client_dir}" >> "${GITHUB_PATH}"
+
+      - name: Set up MaaS Kind clusters
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/e2e/maas/run-kind.sh --setup-only
+
+      - name: Run MaaS end-to-end tests
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: tests/e2e/maas/run-kind.sh
+
+      - name: Clean up Kind clusters
+        if: always()
+        shell: bash
+        env:
+          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
+        run: |
+          if [[ -f "${OSAC_MAAS_DEMO_DIR}/.osac-maas-demo" ]]; then
+            tests/e2e/maas/run-kind.sh --cleanup-only
+          else
+            echo "No MaaS demo setup marker; no clusters to clean up."
+          fi

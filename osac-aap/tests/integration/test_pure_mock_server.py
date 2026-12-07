@@ -96,14 +96,14 @@ def test_realm_token_authorization(base_url):
     )
     assert resp.status_code == 200, f"Failed to issue token1: {resp.text}"
     token1 = resp.json()["items"][0]["api_token"]["token"]
-    print(f"✓ Issued token for realm1: {token1}")
+    print("✓ Issued token for realm1")
 
     resp = requests.post(
         f"{base_url}/api/2.26/admins/api-tokens?admin_names={admin2_name}"
     )
     assert resp.status_code == 200, f"Failed to issue token2: {resp.text}"
     token2 = resp.json()["items"][0]["api_token"]["token"]
-    print(f"✓ Issued token for realm2: {token2}")
+    print("✓ Issued token for realm2")
 
     # Tokens should be different
     assert token1 != token2, "Realm tokens should be unique"
@@ -226,7 +226,7 @@ def test_delete_filesystem_by_name(base_url):
         f"{base_url}/api/2.26/admins/api-tokens?admin_names={admin_name}"
     )
     token = resp.json()["items"][0]["api_token"]["token"]
-    print(f"✓ Issued token: {token}")
+    print("✓ Issued token")
 
     # Create file-system
     fs_name = "test-fs-to-delete"

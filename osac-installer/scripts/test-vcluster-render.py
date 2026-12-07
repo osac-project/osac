@@ -417,6 +417,11 @@ def check_share_release() -> None:
             ("KafkaTopic", f"{INSTANCE_ID}.events.{tenant}")
             for tenant in ("osac", "shared", "system", "tenant1", "tenant2")
         ],
+        # The run's inference topics: the adapters' consumer group
+        # subscribes to the inference topic, so it must exist and be
+        # run-scoped before the group forms.
+        ("KafkaTopic", f"{INSTANCE_ID}.metering.inference"),
+        ("KafkaTopic", f"{INSTANCE_ID}.metering.inference.dlq"),
         ("Route", "fulfillment-api"),
         ("Route", "fulfillment-internal-api"),
         ("Route", "osac-ui"),

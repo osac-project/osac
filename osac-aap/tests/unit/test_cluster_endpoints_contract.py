@@ -623,7 +623,9 @@ def test_marker_aware_payload_cannot_fall_back_to_legacy_publish(tmp_path):
         )
         assert proc.returncode != 0
         assert "backend selection is not supported" in proc.stdout
-        assert "osac_result" not in _custom_stats(proc)
+        stats = _custom_stats(proc)
+        assert stats["osac_error"]["retryable"] is False
+        assert "osac_result" not in stats
         assert not server.state.requests
 
 
@@ -633,5 +635,54 @@ def test_marker_aware_payload_cannot_dispatch_guest_ingress(tmp_path):
         assert proc.returncode != 0
         assert "backend selection is not supported" in proc.stdout
         assert "Read the service-network admin kubeconfig" not in proc.stdout
-        assert "osac_result" not in _custom_stats(proc)
+        stats = _custom_stats(proc)
+        assert stats["osac_error"]["retryable"] is False
+        assert "osac_result" not in stats
         assert not server.state.requests
+
+
+def test_bind_publish_address_assertion_is_boolean_typed(tmp_path):
+    # ansible-core 2.20 rejects non-Boolean assert conditions, and
+    # ipaddr('ipv4') returns the address string for valid input.
+    tasks = load(TASKS / "bind_dns.yaml")
+    launch_check = next(
+        task["block"] for task in tasks if task.get("name") == "Run the ClusterOrder BIND operation"
+    )
+    check = next(
+        task for task in launch_check
+        if task.get("name") == "Check the persisted BIND endpoint launch data"
+    )
+    condition = next(
+        that for that in check["ansible.builtin.assert"]["that"] if "ipaddr('ipv4')" in that
+    )
+    playbook = tmp_path / "types.yml"
+    playbook.write_text(
+        "- hosts: localhost\n"
+        "  gather_facts: false\n"
+        "  vars:\n"
+        "    _bind_task: {operation: publish}\n"
+        "    osac_job_vars: {external_ip: {address: '192.0.2.175'}}\n"
+        "  tasks:\n"
+        "    - name: Report the address condition type\n"
+        "      ansible.builtin.debug:\n"
+        "        msg: \"{{ (" + condition + ") | type_debug }}\"\n"
+    )
+    result = subprocess.run(
+        [
+            str(ANSIBLE_PLAYBOOK), "-i", "localhost,", "-c", "local", str(playbook),
+        ],
+        cwd=AAP_ROOT,
+        env={
+            **os.environ,
+            "ANSIBLE_COLLECTIONS_PATH": os.pathsep.join(
+                (str(AAP_ROOT / "vendor"), str(AAP_ROOT / "collections"))
+            ),
+            "ANSIBLE_NOCOLOR": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"msg": "bool"' in result.stdout

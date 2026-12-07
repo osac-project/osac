@@ -68,8 +68,7 @@ type Client interface {
 	UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error
 
 	// GetHostNICs returns the physical network interfaces for an allocated host.
-	// Returns an empty slice when the host has no NIC inventory; the
-	// orchestration layer treats that as an error for an allocated host.
+	// Returns an empty slice when no NIC inventory is available.
 	// Returns an error for backend failures.
 	GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error)
 

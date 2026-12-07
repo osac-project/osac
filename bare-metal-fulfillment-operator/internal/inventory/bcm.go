@@ -740,8 +740,7 @@ func (c *BCMClient) clearBCMAssignment(ctx context.Context, hostname, bareMetalI
 // GetHostNICs reads all NIC MAC addresses from the BareMetalHost CR hardware inspection data.
 // inventoryHostID must be in namespace/hostname format where hostname is the BMH name.
 // Reading from the BMH CR avoids a costly GetDevices round-trip to the BCM API.
-// Returns nil, nil when the BMH has no hardware inspection data. The orchestration
-// layer currently treats an empty result as an error for an allocated host.
+// Returns nil, nil when the BMH has no hardware inspection data.
 // TODO(OSAC-7290): Decide with BMaaS whether BCM should return an error here like
 // the other backends or keep this documented exception.
 func (c *BCMClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {

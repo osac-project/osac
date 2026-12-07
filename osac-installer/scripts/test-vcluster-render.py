@@ -104,9 +104,9 @@ def render_no_id() -> list[dict[str, Any]]:
 
 
 def render(suite: str, *extra: str) -> list[dict[str, Any]]:
-    """Render the osac chart the way the extraction command does for one suite.
+    """Render the osac chart the way one suite's install does.
 
-    The extraction (common.sh render_osac_suite) layers the suite's profile
+    The install layers the suite's profile
     (values/<suite>-ci/instance.yaml), the run layer
     (values/vcluster-ci/instance.yaml) and the suite's run delta
     (values/vcluster-ci/<suite>.yaml) -- except for vmaas, whose profile is

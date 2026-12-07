@@ -270,8 +270,8 @@ mirror_kafka_secrets() {
     while IFS= read -r user; do
         [[ -z "${user}" ]] && continue
         WAITING_NAME="${user}"
-        # Env-tunable (like vcluster-runtime's UID poll) so the self-test
-        # can exercise the loud-timeout die path without waiting 300s.
+        # Env-tunable for debugging a slow lab (no test steers it: the
+        # loud-timeout semantics are retry_until's, covered elsewhere).
         retry_until "${VCLUSTER_STRIMZI_WAIT:-300}" 5 strimzi_secret_ready \
             || die "Strimzi did not generate secret ${user} in namespace ${KAFKA_NAMESPACE} within ${VCLUSTER_STRIMZI_WAIT:-300}s."
         log "Strimzi secret ${user} is ready."
@@ -449,6 +449,20 @@ verify_cleanup() {
     local -a ns_name_template=(-o 'go-template={{range .items}}{{.metadata.namespace}}/{{.metadata.name}}{{"\n"}}{{end}}')
     local -a name_template=(-o 'go-template={{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')
     scan_list "kafkauser" get kafkausers.kafka.strimzi.io -A "${ns_name_template[@]}"
+    # The event topics are named <run>.events.<tenant> (dots, which the
+    # name-anchored pattern cannot match) but carry the run-identity
+    # label, so a label-scoped listing is their survivor gate: the share
+    # release's uninstall deletes them through their CRs, and a wedged
+    # Strimzi finalizer must fail the teardown loudly, not leak the
+    # stream to the next same-named run (the deleted kafka-users.sh's
+    # delete-phase contract, kept).
+    local topic_survivors
+    topic_survivors="$(outer_kubectl -n "${KAFKA_NAMESPACE}" get kafkatopics.kafka.strimzi.io \
+        -l "${INSTANCE_LABEL_KEY}=${RUN}" -o name)" \
+        || die "Cannot list the KafkaTopics labelled ${INSTANCE_LABEL_KEY}=${RUN} in namespace ${KAFKA_NAMESPACE}."
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && LEFTOVERS+=("KafkaTopic ${line}")
+    done <<<"${topic_survivors}"
     scan_list "secret" get secrets -A "${ns_name_template[@]}"
     scan_list "namespace" get namespaces "${name_template[@]}"
     scan_list "clusterrole" get clusterroles "${name_template[@]}"
@@ -523,11 +537,14 @@ cmd_down() {
     # The share release owns the run's KafkaUsers, KafkaTopics and
     # Routes; its uninstall is their delete. --ignore-not-found, like
     # uninstall-osac: a run whose up failed before the share install
-    # still tears down. The timeout covers the Strimzi operators
-    # releasing the KafkaUser/KafkaTopic finalizers.
+    # still tears down. --wait is load-bearing: helm uninstall's
+    # --timeout alone covers only hooks -- without --wait, helm returns
+    # once the delete requests are issued, and a Strimzi finalizer
+    # wedged on a KafkaTopic would leak the topic silently (the topic
+    # survivor gate in verify_cleanup is the second line of defense).
     run_phase "uninstall-share" helm uninstall "${RUN}-share" \
         -n "${KAFKA_NAMESPACE}" --kubeconfig "${REMOTE_KUBECONFIG}" \
-        --ignore-not-found --timeout 10m
+        --ignore-not-found --wait --timeout 10m
     # The infra release's pre-delete Job deletes the run's realm (and
     # the realm-secrets Secret its create Job wrote); the same
     # ignore-not-found applies, and the timeout must exceed the Job's

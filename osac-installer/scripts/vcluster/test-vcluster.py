@@ -260,6 +260,7 @@ case "$cmd" in
         [[ -f "${MOCK_KAFKAUSER_LIST:?}" ]] && cat "${MOCK_KAFKAUSER_LIST}"
         exit 0 ;;
       kafkausers.kafka.strimzi.io) printf '%s\n' "${MOCK_KAFKA_USERS:-}"; exit 0 ;;
+      kafkatopics.kafka.strimzi.io) printf '%s\n' "${MOCK_KAFKA_TOPICS:-}"; exit 0 ;;
       clusterroles|clusterrolebindings) exit 0 ;;
       *) echo "kubectl stub: unhandled resource $resource" >&2; exit 1 ;;
     esac ;;
@@ -1746,7 +1747,8 @@ class VclusterRunTests(VclusterScriptsTest):
             # and Routes) and the infra release (its pre-delete Job
             # deletes the realm).
             f"helm uninstall {self.run}-share -n osac-kafka"
-            f" --kubeconfig {remote} --ignore-not-found --timeout 10m",
+            f" --kubeconfig {remote} --ignore-not-found --wait"
+            f" --timeout 10m",
             f"helm uninstall {self.run}-infra -n keycloak"
             f" --kubeconfig {remote} --ignore-not-found --timeout 15m",
             f"sibling openbao-namespace.sh delete {self.run}",
@@ -1809,6 +1811,10 @@ class VclusterRunTests(VclusterScriptsTest):
         self.assertIn("-n osac-kafka", share)
         self.assertIn(f"--kubeconfig {remote}", share)
         self.assertIn("--ignore-not-found", share)
+        # --wait is load-bearing: without it helm returns once the delete
+        # requests are issued (its --timeout covers only hooks), and a
+        # Strimzi finalizer wedged on a KafkaTopic would leak the topic.
+        self.assertIn("--wait", share)
         infra = next(c for c in self.commands()
                      if c.startswith(f"helm uninstall {self.run}-infra"))
         self.assertIn("-n keycloak", infra)
@@ -1832,6 +1838,28 @@ class VclusterRunTests(VclusterScriptsTest):
                       result.stderr)
         self.assertNotIn(f"{self.run}0-other", result.stderr)
         self.assertIn("left objects behind", result.stderr)
+
+    def test_down_verification_scan_gates_on_label_scoped_topics(self):
+        # The event topics are named <run>.events.<tenant> -- dots, which
+        # the name-anchored pattern cannot match -- so the scan lists them
+        # by the run-identity label instead. A wedged Strimzi finalizer
+        # that survives the share release's --wait uninstall must fail
+        # the teardown loudly, not leak the stream to the next run.
+        self.out_dir.mkdir(exist_ok=True)
+        result = self.run_script(
+            self.scripts / "vcluster-run.sh", "down", self.run,
+            env={"MOCK_KAFKA_TOPICS":
+                 f"kafkatopic.kafka.strimzi.io/{self.run}.events.osac\n"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"KafkaTopic kafkatopic.kafka.strimzi.io/{self.run}.events.osac",
+                      result.stderr)
+        self.assertIn("left objects behind", result.stderr)
+        commands = self.commands()
+        remote = str(self.remote)
+        self.assertTrue(
+            any(f"--kubeconfig {remote} -n osac-kafka get kafkatopics" in c
+                or f"-n osac-kafka get kafkatopics" in c for c in commands),
+            self.commands_text())
 
     def test_down_verification_scan_covers_helm_releases_and_realm(self):
         self.out_dir.mkdir(exist_ok=True)

@@ -361,7 +361,7 @@ unit-tests-e2e-policy:
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 # The vcluster scripts and render test back the vcluster-up/vcluster-down lifecycle
-# and the extraction renders the per-run scripts perform.
+# and the share release render the share mode pins.
 unit-tests-osac-installer:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/test-vcluster-render.py,osac-installer/scripts/vcluster/**,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:

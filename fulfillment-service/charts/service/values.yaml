@@ -49,7 +49,7 @@ eventPublisher:
 
 audit:
   consumer:
-    enabled: true
+    enabled: false
     database:
       connection: []
       clientCertSecret: osac-db-audit-client-cert

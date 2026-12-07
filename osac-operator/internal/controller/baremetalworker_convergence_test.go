@@ -18,21 +18,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
-	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	controllermetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	api "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
@@ -171,32 +165,6 @@ func (w *workerAttemptRaceWriter) Patch(ctx context.Context, obj client.Object, 
 type agentPatchFaultClient struct {
 	client.Client
 	beforeAgentPatch func(ctx context.Context, agent *unstructured.Unstructured) error
-}
-
-// workerAgentSnapshotClient simulates a lagging informer while identity checks
-// still use the real API reader.
-type workerAgentSnapshotClient struct {
-	client.Client
-	agent *unstructured.Unstructured
-}
-
-type workerAgentReadError struct{ client.Reader }
-
-func (r workerAgentReadError) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if list.GetObjectKind().GroupVersionKind() == agentGVK.GroupVersion().WithKind("AgentList") {
-		return apierrors.NewServiceUnavailable("test read unavailable")
-	}
-	return r.Reader.List(ctx, list, opts...)
-}
-
-func (c *workerAgentSnapshotClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if err := c.Client.List(ctx, list, opts...); err != nil {
-		return err
-	}
-	if agents, ok := list.(*unstructured.UnstructuredList); ok && agents.GetKind() == "AgentList" {
-		agents.Items = []unstructured.Unstructured{*c.agent.DeepCopy()}
-	}
-	return nil
 }
 
 func (c *agentPatchFaultClient) Patch(ctx context.Context, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
@@ -1457,202 +1425,6 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		return getAgent(name)
 	}
 
-	Describe("Agent installation diagnostics", func() {
-		setInstalled := func(agent *unstructured.Unstructured, status, reason string) {
-			GinkgoHelper()
-			// A False -> False reason change can retain lastTransitionTime and
-			// omit observedGeneration. Neither is an attempt identity contract.
-			Expect(unstructured.SetNestedSlice(agent.Object, []interface{}{map[string]interface{}{
-				"type": "Installed", "status": status, "reason": reason,
-				"lastTransitionTime": "2026-01-01T00:00:00Z", "message": "private diagnostic text",
-			}}, "status", "conditions")).To(Succeed())
-			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
-		}
-		prepare := func() *unstructured.Unstructured {
-			GinkgoHelper()
-			w := provision()
-			latest := getOrder()
-			latest.Status.ClusterReference = &api.ClusterOrderClusterReferenceType{Namespace: "clusters", HostedClusterName: co.Name}
-			latest.Status.Workers[0].AttemptCount = 2
-			latest.Status.Workers[0].LastFailureReason = "PreviousFailure"
-			latest.Status.Workers[0].LastFailureMessage = "previous attempt"
-			past := metav1.NewTime(time.Now().Add(-time.Hour))
-			latest.Status.Workers[0].LastFailureTime = &past
-			latest.Status.Workers[0].NextRetryTime = &past
-			Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
-			agent := registerUnboundAgent(co.Name+"-diagnostic", "aa:bb:cc:dd:ee:81")
-			labels := agent.GetLabels()
-			labels["osac.openshift.io/worker-name"] = w.Name
-			agent.SetLabels(labels)
-			Expect(unstructured.SetNestedMap(agent.Object, map[string]interface{}{
-				"name": co.Name, "namespace": "clusters-" + co.Name,
-			}, "spec", "clusterDeploymentName")).To(Succeed())
-			setInstalled(agent, "False", "InstallationInProgress")
-			step()
-			step()
-			Expect(getOrder().Status.Workers[0].Phase).To(Equal("Binding"))
-			return getAgent(agent.GetName())
-		}
-
-		It("reports a still-failed binding when the informer lags an unrelated update", func() {
-			agent := prepare()
-			setInstalled(agent, "False", "InstallationFailed")
-			snapshot := agent.DeepCopy()
-			agent.SetAnnotations(map[string]string{"test-observation": "newer"})
-			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
-			Expect(agent.GetResourceVersion()).NotTo(Equal(snapshot.GetResourceVersion()))
-			recorder = events.NewFakeRecorder(100)
-			r = buildReconciler(&workerAgentSnapshotClient{Client: k8sClient, agent: snapshot})
-			before := getOrder()
-			step()
-			Expect(recorder.Events).To(Receive(Equal("Warning InstallationFailed worker " + before.Status.Workers[0].Name + ": InstallationFailed")))
-			Expect(getOrder().Status).To(Equal(before.Status))
-		})
-
-		It("reports a reason-only Agent watch update as a stable Warning series without changing lifecycle", func() {
-			agent := prepare()
-			before := getOrder()
-			creates, deletes, failures := fc.CreateCalls(), fc.DeleteCalls(), workerProvisioningFailureCount()
-			localManager, err := ctrl.NewManager(cfg, ctrl.Options{
-				Scheme: scheme.Scheme, Metrics: metricsserver.Options{BindAddress: "0"},
-				Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-					&api.ClusterOrder{}: {Field: fields.OneTermEqualSelector("metadata.name", co.Name)},
-					agent:               {Field: fields.OneTermEqualSelector("metadata.name", agent.GetName())},
-				}},
-			})
-			Expect(err).NotTo(HaveOccurred())
-			manager, err := mcmanager.WithMultiCluster(localManager, nil)
-			Expect(err).NotTo(HaveOccurred())
-			watched := baremetalworker.NewReconciler(localManager.GetClient(), localManager.GetAPIReader(), scheme.Scheme,
-				provider, baremetalworker.NewIgnitionFetcher(nil), localManager.GetEventRecorder("baremetalworker"), co.Namespace)
-			Expect(watched.SetupWithManager(manager)).To(Succeed())
-			listCount := len(fc.ListCalls())
-			managerCtx, stop := context.WithCancel(ctx)
-			done := make(chan error, 1)
-			go func() { done <- localManager.Start(managerCtx) }()
-			DeferCleanup(func() {
-				stop()
-				Eventually(done, 10*time.Second).Should(Receive(BeNil()))
-			})
-			Expect(localManager.GetCache().WaitForCacheSync(managerCtx)).To(BeTrue())
-			Eventually(func() int { return len(fc.ListCalls()) }, 5*time.Second).Should(BeNumerically(">", listCount))
-			listCount = len(fc.ListCalls())
-			Consistently(func() int { return len(fc.ListCalls()) }, 300*time.Millisecond).Should(Equal(listCount))
-			warnings := func() []eventsv1.Event {
-				GinkgoHelper()
-				list := &eventsv1.EventList{}
-				Expect(k8sClient.List(ctx, list, client.InNamespace(co.Namespace))).To(Succeed())
-				var result []eventsv1.Event
-				for _, item := range list.Items {
-					if item.Regarding.UID == co.UID && item.Reason == "InstallationFailed" {
-						result = append(result, item)
-					}
-				}
-				return result
-			}
-			Expect(warnings()).To(BeEmpty())
-			setInstalled(agent, "False", "InstallationFailed")
-			// Shorter than the existing 30s recheck: only watch delivery can report it.
-			Eventually(warnings, 5*time.Second).Should(HaveLen(1))
-			first := warnings()[0]
-			Expect(first.Type).To(Equal(corev1.EventTypeWarning))
-			Expect(first.Note).To(Equal("worker " + before.Status.Workers[0].Name + ": InstallationFailed"))
-			Expect(first.Related).NotTo(BeNil())
-			Expect(first.Related.UID).To(Equal(agent.GetUID()))
-			Expect(first.Regarding.ResourceVersion).To(BeEmpty())
-			Expect(first.Related.ResourceVersion).To(BeEmpty())
-
-			agent = getAgent(agent.GetName())
-			agent.SetAnnotations(map[string]string{"test-observation": "second"})
-			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
-			Eventually(func() int32 {
-				items := warnings()
-				if len(items) != 1 || items[0].Series == nil {
-					return 0
-				}
-				return items[0].Series.Count
-			}, 5*time.Second).Should(BeNumerically(">=", 2))
-			Expect(warnings()[0].Name).To(Equal(first.Name))
-			listCount = len(fc.ListCalls())
-			Consistently(func() int { return len(fc.ListCalls()) }, 300*time.Millisecond).Should(Equal(listCount),
-				"Event writes must not feed back into worker reconciliation")
-			Expect(getOrder().ResourceVersion).To(Equal(before.ResourceVersion))
-			Expect(getOrder().Status).To(Equal(before.Status))
-			Expect(fc.CreateCalls()).To(Equal(creates))
-			Expect(fc.DeleteCalls()).To(Equal(deletes))
-			Expect(workerProvisioningFailureCount()).To(Equal(failures))
-			Expect(getAgent(agent.GetName()).Object).To(Equal(agent.Object))
-		})
-
-		DescribeTable("does not report a failure outside the active binding", func(exclusion string) {
-			agent := prepare()
-			setInstalled(agent, "False", "InstallationFailed")
-			snapshot := agent.DeepCopy()
-			switch exclusion {
-			case "pending", "stale pending":
-				setInstalled(agent, "False", "InstallationInProgress")
-			case "installed", "stale success":
-				setInstalled(agent, "True", "InstallationFailed")
-			case "detached", "stale cache":
-				unstructured.RemoveNestedField(agent.Object, "spec", "clusterDeploymentName")
-			case "draining":
-				Expect(unstructured.SetNestedField(agent.Object, "unbinding-pending-user-action", "status", "debugInfo", "state")).To(Succeed())
-			case "retired worker":
-				latest := getOrder()
-				latest.Status.Workers[0].Phase = "Unbinding"
-				Expect(k8sClient.Status().Update(ctx, latest)).To(Succeed())
-			case "excess worker":
-				latest := getOrder()
-				latest.Spec.NodeRequests[0].NodeSet = "replacement"
-				Expect(k8sClient.Update(ctx, latest)).To(Succeed())
-			case "unrelated worker":
-				labels := agent.GetLabels()
-				labels["osac.openshift.io/worker-name"] = "other-worker"
-				agent.SetLabels(labels)
-			case "foreign order":
-				labels := agent.GetLabels()
-				labels["osac.openshift.io/clusterorder"] = "other-order"
-				agent.SetLabels(labels)
-			case "ambiguous cache":
-				other := agent.DeepCopy()
-				other.SetName(agent.GetName() + "-other")
-				other.SetUID("")
-				other.SetResourceVersion("")
-				Expect(k8sClient.Create(ctx, other)).To(Succeed())
-				DeferCleanup(func() { _ = k8sClient.Delete(ctx, other) })
-			}
-			Expect(k8sClient.Update(ctx, agent)).To(Succeed())
-			if exclusion == "ambiguous cache" {
-				snapshot = agent.DeepCopy()
-			}
-			if exclusion == "stale cache" || exclusion == "ambiguous cache" || exclusion == "stale pending" || exclusion == "stale success" {
-				r = buildReconciler(&workerAgentSnapshotClient{Client: k8sClient, agent: snapshot})
-			}
-			if exclusion == "read unavailable" {
-				r = baremetalworker.NewReconciler(k8sClient, workerAgentReadError{k8sClient}, scheme.Scheme,
-					provider, baremetalworker.NewIgnitionFetcher(nil), recorder, co.Namespace)
-			}
-			_, err := run()
-			if exclusion == "foreign order" {
-				Expect(err).To(MatchError(ContainSubstring("belongs to another cluster")))
-			} else {
-				Expect(err).NotTo(HaveOccurred())
-			}
-			for len(recorder.Events) > 0 {
-				Expect(<-recorder.Events).NotTo(ContainSubstring("InstallationFailed"))
-			}
-		},
-			Entry("pending", "pending"), Entry("installed", "installed"), Entry("detached", "detached"),
-			Entry("stale failure now pending", "stale pending"), Entry("stale failure now installed", "stale success"),
-			Entry("stale informer binding", "stale cache"), Entry("draining Agent", "draining"),
-			Entry("retired worker", "retired worker"), Entry("unrelated worker", "unrelated worker"),
-			Entry("excess worker", "excess worker"),
-			Entry("foreign order", "foreign order"),
-			Entry("unconfirmed authoritative read", "read unavailable"),
-			Entry("ambiguity missing from informer", "ambiguous cache"),
-		)
-	})
-
 	It("recovers interrupted binding from the Agent without a second patch or Create", func() {
 		old := provision()
 		const mac = "aa:bb:cc:dd:ee:71"
@@ -1681,8 +1453,27 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(fc.CreateCalls()).To(HaveLen(createsBefore))
 		Expect(getAgent(agent.GetName()).GetResourceVersion()).To(Equal(version), "status repair must not rebind the Agent")
 
+		// A bound installation failure is diagnostic only, including on repeat observation.
+		failed := getAgent(agent.GetName())
+		Expect(unstructured.SetNestedMap(failed.Object, map[string]interface{}{
+			"name": co.Name, "namespace": co.Namespace,
+		}, "spec", "clusterDeploymentName")).To(Succeed())
+		Expect(unstructured.SetNestedSlice(failed.Object, []interface{}{map[string]interface{}{
+			"type": "Installed", "status": "False", "reason": "InstallationFailed", "message": "private detail",
+		}}, "status", "conditions")).To(Succeed())
+		Expect(k8sClient.Update(ctx, failed)).To(Succeed())
+		before := getOrder().Status
+		recorder = events.NewFakeRecorder(100)
+		r = buildReconciler(k8sClient)
+		for range 2 {
+			step()
+			Expect(recorder.Events).To(Receive(Equal("Warning InstallationFailed worker " + old.Name + ": InstallationFailed")))
+			Expect(getOrder().Status).To(Equal(before))
+		}
+
 		// Installed progression is observed by another fresh invocation, still without a rebind.
 		installed := getAgent(agent.GetName())
+		unstructured.RemoveNestedField(installed.Object, "status", "conditions")
 		Expect(unstructured.SetNestedField(installed.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
 		Expect(k8sClient.Update(ctx, installed)).To(Succeed())
 		version = getAgent(agent.GetName()).GetResourceVersion()

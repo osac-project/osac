@@ -40,7 +40,12 @@ const (
 
 type cudnStatusResource struct {
 	Metadata metav1.ObjectMeta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		Network struct {
+			Transport string `json:"transport"`
+		} `json:"network"`
+	} `json:"spec"`
+	Status struct {
 		Conditions []metav1.Condition `json:"conditions"`
 	} `json:"status"`
 }
@@ -489,25 +494,27 @@ func ExpectAgentlessFixtureState() {
 		return body
 	}
 
-	seedBody := readFixtureFile("seed-switch.json")
 	body := readFixtureFile("switch.json")
-	Expect(body).NotTo(Equal(seedBody), "production AgentlessNet jobs must change switch state from the seed")
 
 	var state struct {
 		Ports      map[string][]int `json:"ports"`
-		Tombstones []any            `json:"tombstones"`
+		VLANs      []int            `json:"vlans"`
+		TrunkPorts []string         `json:"trunk_ports"`
+		TrunkVLANs map[string][]int `json:"trunk_vlans"`
 	}
 
 	Expect(json.Unmarshal(body, &state)).To(Succeed())
-	Expect(state.Ports).NotTo(BeEmpty(), "production AgentlessNet jobs must leave switch port state")
+	Expect(state.Ports).To(Equal(map[string][]int{
+		"swp1": {30}, "swp2": {30}, "swp3": {200},
+	}), "default Subnet setup must preserve the seeded access-port VLANs")
+	Expect(state.VLANs).To(ContainElement(1), "default Subnet setup must create its reserved VLAN")
+	Expect(state.TrunkPorts).To(Equal([]string{"swp100"}), "default Subnet setup must configure the declared trunk")
+	Expect(state.TrunkVLANs).To(Equal(map[string][]int{"swp100": {1}}),
+		"the declared trunk must carry the VLAN assigned to the default Subnet")
 
-	observed := map[string]int{}
-	for port, vlans := range state.Ports {
-		observed[port] = len(vlans)
-		Expect(vlans).NotTo(BeEmpty(), "switch port %s must record VLAN membership", port)
-	}
-
-	AddReportEntry("AgentlessNet fixture switch ports", observed)
+	AddReportEntry("AgentlessNet fixture switch state", map[string]any{
+		"vlans": state.VLANs, "trunkPorts": state.TrunkPorts, "trunkVlans": state.TrunkVLANs,
+	})
 	AddReportEntry("AgentlessNet fixture workspace", workspace)
 }
 
@@ -673,7 +680,7 @@ func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment) {
 
 		selected := make([]cudnStatusResource, 0, len(list.Items))
 		for _, cudn := range list.Items {
-			if cudn.Metadata.Labels["osac.openshift.io/k8s-manager"] == "cudn_evpn" {
+			if cudn.Spec.Network.Transport == "EVPN" {
 				selected = append(selected, cudn)
 			}
 		}
@@ -682,6 +689,8 @@ func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment) {
 
 		observed = len(selected)
 		for _, cudn := range selected {
+			g.Expect(cudn.Metadata.Labels["osac.openshift.io/k8s-manager"]).To(Equal("cudn_evpn"),
+				"CUDN %s created by OSAC must identify its Kubernetes Manager", cudn.Metadata.Name)
 			g.Expect(cudn.Status.Conditions).NotTo(BeEmpty(),
 				"CUDN %s must receive OVN fixture status", cudn.Metadata.Name)
 

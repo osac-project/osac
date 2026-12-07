@@ -358,6 +358,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 		fakeCRDs := []string{
 			filepath.Join(projectDir, "config/crd/fakes/kubevirt.io_virtualmachines.yaml"),
 			filepath.Join(projectDir, "config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml"),
+			filepath.Join(projectDir, "test/integration/testdata/datavolumes.yaml"),
 		}
 		for _, crdPath := range fakeCRDs {
 			_, err := runKubectlWithKubeconfig(
@@ -479,6 +480,9 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 				{Name: remoteWorkloadStorageClass, Tier: "gold"},
 			}))
 		}, 60*time.Second, 2*time.Second).Should(Succeed())
+
+		By("provisioning an owned Volume on the VM target using that tier")
+		verifyRemoteVolumeProvisioning(remoteKubeconfigPath, remoteTestTenantName, tenantUID, remoteWorkloadStorageClass)
 
 		By("creating a second-tier StorageClass on the remote Kind cluster and verifying live watch updates")
 		_, err = runKubectlWithStdin(
@@ -2490,6 +2494,9 @@ rules:
 - apiGroups: ["k8s.ovn.org"]
   resources: ["userdefinednetworks"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["cdi.kubevirt.io"]
+  resources: ["datavolumes"]
+  verbs: ["get", "create"]
 - apiGroups: ["kubevirt.io"]
   resources: ["virtualmachines", "virtualmachineinstances"]
   verbs: ["get", "list", "watch"]

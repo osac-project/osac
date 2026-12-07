@@ -38,7 +38,10 @@ import (
 	mcbuilder "sigs.k8s.io/multicluster-runtime/pkg/builder"
 	mchandler "sigs.k8s.io/multicluster-runtime/pkg/handler"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
+	mc "sigs.k8s.io/multicluster-runtime/pkg/multicluster"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
+
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -121,21 +124,19 @@ type VendorDeleteVolumeRequest struct {
 	VendorContext  map[string]string
 }
 
-// VolumeReconciler reconciles Volume CRs created by the fulfillment-service
-// reconciler. It selects a provider-specific VendorProvisioner to create volumes on the backend
-// storage array and updates the CR status with vendor-assigned identifiers.
-// The feedback controller then syncs that status back to fulfillment-service.
-//
-// Unlike networking and compute controllers that use AAP for provisioning,
-// this controller invokes a provider-specific provisioner directly. A
-// provisioner may complete synchronously or persist backend state and ask the
-// controller to requeue while that state becomes ready.
+// VolumeReconciler provisions owned VM disks as DataVolumes on the VM target.
+// Ownerless Volumes use the provider-specific vendor lifecycle.
 type VolumeReconciler struct {
 	client.Client
-	Scheme             *runtime.Scheme
-	mgr                mcmanager.Manager
-	VolumeNamespace    string
-	VendorProvisioners VendorProvisionerRegistry
+	Scheme              *runtime.Scheme
+	mgr                 mcmanager.Manager
+	VolumeNamespace     string
+	VendorProvisioners  VendorProvisionerRegistry
+	targetCluster       mc.ClusterName
+	tenantNamespace     string
+	networkingNamespace string
+	networkingEnabled   bool
+	DiskImagesClient    privatev1.DiskImagesClient
 }
 
 // NewVolumeReconciler creates a new reconciler for Volume resources. The
@@ -144,7 +145,9 @@ type VolumeReconciler struct {
 // namespace), defaulting to "osac-volume" for local development.
 func NewVolumeReconciler(
 	mgr mcmanager.Manager,
-	volumeNamespace string,
+	volumeNamespace, tenantNamespace, networkingNamespace string,
+	targetCluster mc.ClusterName,
+	networkingEnabled bool,
 	provisioners VendorProvisionerRegistry,
 ) *VolumeReconciler {
 	if mgr == nil {
@@ -154,11 +157,15 @@ func NewVolumeReconciler(
 		volumeNamespace = defaultVolumeNamespace
 	}
 	return &VolumeReconciler{
-		Client:             mgr.GetLocalManager().GetClient(),
-		Scheme:             mgr.GetLocalManager().GetScheme(),
-		mgr:                mgr,
-		VolumeNamespace:    volumeNamespace,
-		VendorProvisioners: provisioners,
+		Client:              mgr.GetLocalManager().GetClient(),
+		Scheme:              mgr.GetLocalManager().GetScheme(),
+		mgr:                 mgr,
+		VolumeNamespace:     volumeNamespace,
+		VendorProvisioners:  provisioners,
+		targetCluster:       targetCluster,
+		tenantNamespace:     tenantNamespace,
+		networkingNamespace: networkingNamespace,
+		networkingEnabled:   networkingEnabled,
 	}
 }
 
@@ -166,6 +173,9 @@ func NewVolumeReconciler(
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=volumes/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=osac.openshift.io,resources=volumes/finalizers,verbs=update
 // +kubebuilder:rbac:groups=topolvm.io,resources=logicalvolumes,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups=cdi.kubevirt.io,resources=datavolumes,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;list;watch
 
 // Reconcile is part of the main Kubernetes reconciliation loop. It drives
 // Volume CRs through the provisioning lifecycle: Progressing -> Ready (on
@@ -188,8 +198,19 @@ func (r *VolumeReconciler) Reconcile(ctx context.Context, req mcreconcile.Reques
 
 	log.Info("start reconcile")
 
+	deleting := !vol.DeletionTimestamp.IsZero()
+	switch {
+	case vol.Spec.Cluster != nil:
+		// Cluster-owned volumes are handled by their own provisioning flow.
+		return ctrl.Result{}, nil
+	case vol.Spec.ComputeInstance != nil:
+		if deleting {
+			return ctrl.Result{}, nil
+		}
+		return r.ensureDataVolume(ctx, vol)
+	}
+
 	oldstatus := vol.Status.DeepCopy()
-	deleting := !vol.ObjectMeta.DeletionTimestamp.IsZero()
 
 	var res ctrl.Result
 	var err error

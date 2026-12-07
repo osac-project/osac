@@ -15,7 +15,6 @@
 #   make uninstall-infra PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac
 #   make install-outer   PLATFORM=openshift PROFILE=full-ci NS=osac   (once per outer cluster)
 #   make vcluster-up     RUN= SUITE=vmaas|bmaas|caas REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
-#   make vcluster-publish-routes RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
 #   make vcluster-down   RUN= REMOTE_KUBECONFIG= CLUSTER_DOMAIN=
 #   make test            PLATFORM=kind|openshift  PROFILE=dev|dev-full|vmaas-ci|bmaas-ci|bmaas-netbox-ci|caas-ci|full-ci  NS=osac  SUITE=all|fulfillment|compute-storage|operator|bmf|caas
 #
@@ -281,7 +280,7 @@ endif
 # expansion into shell text, so a value carrying shell metacharacters cannot
 # execute; RUN reaches the checks the same way because make exports
 # command-line variables.
-VCLUSTER_RUN_GOALS := vcluster-up vcluster-down vcluster-publish-routes
+VCLUSTER_RUN_GOALS := vcluster-up vcluster-down
 ifneq ($(filter $(VCLUSTER_RUN_GOALS),$(MAKECMDGOALS)),)
 ifndef RUN
 $(error RUN is required (vcluster run id: 1-12 lowercase letters and digits, no '-'))
@@ -298,7 +297,7 @@ endif
 ifndef CLUSTER_DOMAIN
 $(error CLUSTER_DOMAIN is required (the outer cluster's ingress domain; a vcluster cannot report it))
 endif
-ifneq ($(filter $(VCLUSTER_RUN_GOALS),vcluster-up vcluster-publish-routes),)
+ifneq ($(filter $(VCLUSTER_RUN_GOALS),vcluster-up),)
 ifneq ($(SUITE),)
 ifneq ($(shell printf '%s' "$$SUITE" | grep -Eq '^(vmaas|bmaas|caas)$$' && echo ok),ok)
 $(error SUITE=$(SUITE) is invalid: it must be vmaas, bmaas or caas)
@@ -1088,7 +1087,12 @@ endif
 		$(INSTALL_HELM_TARGET) --wait --timeout 40m
 .PHONY: uninstall-osac
 uninstall-osac: validate-ns ## Uninstall OSAC instance (PLATFORM= PROFILE= NS= required)
-	helm uninstall osac --namespace $(NS) --ignore-not-found
+	# The aap subchart's pre-delete deprovision hook (activeDeadlineSeconds
+	# 1800) and the db-drop post-delete hook (300s) both run inside this
+	# uninstall, and helm blocks on hooks: the timeout must exceed their
+	# combined deadlines (2100s) with margin, or the hook is orphaned
+	# mid-flight while helm has already given up.
+	helm uninstall osac --namespace $(NS) --ignore-not-found --timeout 40m
 
 ##@ Entity: Dev Stack (kind PROFILE=dev-full only)
 
@@ -1384,14 +1388,13 @@ install-outer: install-infra ## Prepare the long-lived outer cluster for vcluste
 		$(INSTALL_HELM_TARGET) --wait --wait-for-jobs --timeout 60m
 
 # Per-run vcluster lifecycle on the shared outer OpenShift cluster. The goals
-# delegate to scripts/vcluster/ (the run setup, teardown and route publishing
-# live there); RUN, SUITE, REMOTE_KUBECONFIG, CLUSTER_DOMAIN, AAP_CONTROLLER_URL
-# and VCLUSTER_OUT_DIR reach the scripts through the environment, and the
+# delegate to scripts/vcluster/ (the run setup and teardown live there); RUN,
+# SUITE, REMOTE_KUBECONFIG, CLUSTER_DOMAIN, AAP_CONTROLLER_URL and
+# VCLUSTER_OUT_DIR reach the scripts through the environment, and the
 # parse-time gate above has already validated RUN, REMOTE_KUBECONFIG and
 # CLUSTER_DOMAIN. SUITE selects the per-suite values layer
-# (values/vcluster-ci/<suite>.yaml) the run installs and extracts with.
+# (values/vcluster-ci/<suite>.yaml) the run installs with.
 VCLUSTER_RUN_SCRIPT := scripts/vcluster/vcluster-run.sh
-VCLUSTER_PUBLISH_ROUTES_SCRIPT := scripts/vcluster/publish-routes.sh
 
 .PHONY: vcluster-up
 vcluster-up: SUITE ?= vmaas
@@ -1410,14 +1413,6 @@ vcluster-down: ## Tear a run's vcluster and its outer-cluster share down (RUN= R
 	VCLUSTER_OUT_DIR="$${VCLUSTER_OUT_DIR:-}" \
 	KUBECONFIG= \
 	bash $(VCLUSTER_RUN_SCRIPT) down "$(RUN)"
-
-.PHONY: vcluster-publish-routes
-vcluster-publish-routes: SUITE ?= vmaas
-vcluster-publish-routes: ## Publish a run's routes on the outer cluster (RUN= SUITE= REMOTE_KUBECONFIG= CLUSTER_DOMAIN= required)
-	RUN="$(RUN)" SUITE="$(SUITE)" \
-	REMOTE_KUBECONFIG="$${REMOTE_KUBECONFIG}" CLUSTER_DOMAIN="$${CLUSTER_DOMAIN}" \
-	KUBECONFIG= \
-	bash $(VCLUSTER_PUBLISH_ROUTES_SCRIPT) create "$(RUN)"
 
 .PHONY: vcluster-test-scripts
 vcluster-test-scripts: ## Check the vcluster lifecycle scripts with command stubs

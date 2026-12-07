@@ -24,6 +24,8 @@ import (
 	"github.com/IBM/sarama"
 	"github.com/go-logr/logr"
 
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+
 	"github.com/osac-project/osac-metering/internal/database"
 	"github.com/osac-project/osac-metering/internal/heartbeat"
 	"github.com/osac-project/osac-metering/internal/metrics"
@@ -39,11 +41,6 @@ const CatchUpBatch = 500
 // ClockSkewLimit is how far a pod's clock may differ from PostgreSQL's before rounds are
 // skipped.
 const ClockSkewLimit = 5 * time.Minute
-
-const (
-	billingAssignmentReadTimeout       = 2 * time.Second
-	billingAssignmentReadFailureReason = "FULFILLMENT_READ_FAILED"
-)
 
 // clockSkewTooLarge reports whether the pod clock and the database clock differ by more
 // than ClockSkewLimit. A round run at a stale time computes wrong usage and sends wrong
@@ -79,19 +76,13 @@ type Calculator interface {
 	) ([]usage.Piece, error)
 }
 
-// BillingAssignmentReader reads the connected assignment token for one tenant.
-type BillingAssignmentReader interface {
-	GetActiveBillingAssignment(ctx context.Context, tenantID string) (string, error)
-}
-
 // Round runs a tenant's heartbeat rounds.
 type Round struct {
-	store            *database.Store
-	calculator       Calculator
-	client           sarama.Client
-	consumer         sarama.Consumer
-	logger           logr.Logger
-	assignmentReader BillingAssignmentReader
+	store      *database.Store
+	calculator Calculator
+	client     sarama.Client
+	consumer   sarama.Consumer
+	logger     logr.Logger
 
 	// rulesGate is held for its read side by every tick, so a rule-revision change
 	// (which holds the write side) can neither swap the calculator between one
@@ -117,8 +108,9 @@ type Round struct {
 }
 
 // New creates a round runner. The client reads topic watermarks; the consumer reads the
-// heartbeat topic during catch-up. The assignment reader is queried at heartbeat production
-// time, and the rulesGate brackets each tick. Empty eventPrefix uses the default.
+// heartbeat topic during catch-up. The rulesGate's read side brackets every tick; the
+// service's rules check holds the write side. eventPrefix is fulfillment's event-topic
+// prefix; empty uses the default.
 func New(
 	store *database.Store,
 	calculator Calculator,
@@ -127,12 +119,10 @@ func New(
 	logger logr.Logger,
 	rulesGate *sync.RWMutex,
 	eventPrefix string,
-	assignmentReader BillingAssignmentReader,
 ) (*Round, error) {
 	return &Round{
 		store: store, calculator: calculator, client: client, consumer: consumer, logger: logger,
-		assignmentReader: assignmentReader,
-		rulesGate:        rulesGate, eventTarget: map[string]int64{}, catchUpBatch: CatchUpBatch,
+		rulesGate: rulesGate, eventTarget: map[string]int64{}, catchUpBatch: CatchUpBatch,
 		eventPrefix: topics.ResolvePrefix(eventPrefix),
 	}, nil
 }
@@ -250,20 +240,23 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		return nil
 	}
 
-	externalBillingAccountID := ""
-	if r.assignmentReader != nil {
-		lookupCtx, cancel := context.WithTimeout(ctx, billingAssignmentReadTimeout)
-		externalBillingAccountID, err = r.assignmentReader.GetActiveBillingAssignment(lookupCtx, tenant)
-		cancel()
-		if err != nil {
-			externalBillingAccountID = ""
-			if ctx.Err() == nil {
-				r.logger.Error(nil, "active billing assignment lookup failed",
-					"tenant", tenant, "reason", billingAssignmentReadFailureReason)
-			}
-		}
+	billingID, _, err := database.LatestFactValue(
+		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingField,
+	)
+	if err != nil {
+		return err
 	}
-	if err := r.compare(ctx, tx, tenant, progress, roundTime, externalBillingAccountID); err != nil {
+	billingState, _, err := database.LatestFactValue(
+		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingStateField,
+	)
+	if err != nil {
+		return err
+	}
+	if billingState != privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String() {
+		// Heartbeats name the account only while the tenant is connected to it.
+		billingID = ""
+	}
+	if err := r.compare(ctx, tx, tenant, progress, roundTime, billingID); err != nil {
 		return err
 	}
 	if err := database.SetLastRound(ctx, tx, tenant, roundTime, progress.EventOffset, r.eventPrefix+tenant); err != nil {
@@ -608,7 +601,8 @@ func tenantResources(
 }
 
 // metered reports whether a history row is a resource the round bills. The tenant billing
-// id is stored as history so later rounds can read it, and it is not a metered resource.
+// id and state are stored as history so later rounds can read them, and they are not metered
+// resources.
 func metered(key database.LedgerKey) bool {
 	return key.ResourceType != database.BillingResourceType
 }

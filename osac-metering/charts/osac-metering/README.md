@@ -12,33 +12,6 @@ See `values.yaml`. The notable groups:
 - `readers` — outside systems allowed to read every tenant's heartbeat topics.
 - `echoAdapter.enabled`, `m360Adapter.enabled` — the provider adapters.
 - `database.connection` — the projected secret holding the database URL.
-- `fulfillment` — the optional private API connection used to read the current billing assignment.
-
-## Fulfillment assignment reads
-
-To include the active assignment token on usage heartbeats, configure the
-Fulfillment gRPC address, the OAuth client-credentials token endpoint, and a
-Secret containing the `osac-metering` client's secret:
-
-```yaml
-fulfillment:
-  address: fulfillment-grpc-server:8000
-  tokenUrl: https://keycloak.example/realms/osac/protocol/openid-connect/token
-  credentialsSecret: osac-metering-fulfillment-credentials
-  clientSecretKey: client-secret
-```
-
-Provision the `osac-metering` OAuth client through the existing OIDC
-client-credentials mechanism. Its service-account subject must be
-`service-account-osac-metering`; Fulfillment grants that identity only the
-active-assignment read. The referenced Secret is managed outside this chart.
-The existing `certs.caBundle.configMap` supplies TLS trust for both the gRPC
-server and token endpoint.
-
-When this connection is not configured, or a bounded read fails, metering keeps
-producing heartbeats and omits `external_billing_account_id`. A read timeout or
-error is logged with a stable reason code; the account token is never logged or
-used as a metric label.
 
 ## Reader grants
 

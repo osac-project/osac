@@ -252,6 +252,18 @@
       "type": "string",
       "description": "Default OpenShift CLI image used by hook jobs. When Netris CA validation is enabled it must provide kubectl, sh, grep, mktemp, rm and openssl."
     },
+    "shareRelease": {
+      "type": "object",
+      "description": "vcluster share release mode: render only the run's remote KafkaUsers, KafkaTopics and Routes",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render only the run's remote share as a <run>-share release on the outer cluster (values/vcluster-ci/share.yaml); every component and install-time template is switched off",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
     "dbInit": {
       "type": "object",
       "description": "Shared PostgreSQL host for the db-init hook",
@@ -1271,6 +1283,11 @@
       "type": "object",
       "description": "AAP bootstrap and instance configuration",
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render the aap subchart (false only for the vcluster share release)",
+          "default": true
+        },
         "controllerUrl": {
           "type": "string",
           "description": "Base URL of an external AAP, used when aap.aap.instance.enabled is false",
@@ -2018,6 +2035,11 @@
       "type": "object",
       "description": "OSAC Metering Service configuration",
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render the metering subchart (false only for the vcluster share release; metering is not optional for an OSAC install)",
+          "default": true
+        },
         "image": {
           "type": "object",
           "properties": {
@@ -2222,7 +2244,14 @@
     },
     "bmfCrds": {
       "type": "object",
-      "description": "Bare Metal Fulfillment Operator CRDs configuration"
+      "description": "Bare Metal Fulfillment Operator CRDs configuration",
+      "properties": {
+        "install": {
+          "type": "boolean",
+          "description": "Install the BareMetalInstance CRD",
+          "default": true
+        }
+      }
     },
     "bmf": {
       "type": "object",

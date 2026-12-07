@@ -1,3 +1,7 @@
+{{- /* Never rendered by the share release (<run>-share): the run's databases
+     belong to the in-vcluster osac release, whose uninstall fires this drop
+     while the vcluster still exists. */}}
+{{- if not .Values.shareRelease.enabled }}
 {{- $serviceDb := include "osac.dbNameService" . }}
 {{- $meteringDb := include "osac.dbNameMetering" . }}
 apiVersion: cert-manager.io/v1
@@ -202,3 +206,4 @@ subjects:
 - kind: ServiceAccount
   name: {{ include "osac.fullname" . }}-db-drop
   namespace: {{ .Release.Namespace }}
+{{- end }}

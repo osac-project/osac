@@ -10,6 +10,36 @@
 {{- if and .Values.kafka.remoteUsers.enabled (not .Values.global.instanceId) -}}
 {{- fail "kafka.remoteUsers.enabled=true requires global.instanceId (the run id that prefixes the KafkaUser names and their ACLs)" -}}
 {{- end -}}
+{{- if .Values.shareRelease.enabled -}}
+{{- /* The share release renders only the run's remote share. Every component
+       must be off: a component left on would deploy into the outer
+       osac-kafka namespace, and the service subchart would additionally
+       render the fulfillment Routes a second time (helm refuses the
+       duplicate). */ -}}
+{{- $on := list -}}
+{{- if .Values.service.enabled }}{{ $on = append $on "service.enabled" }}{{ end -}}
+{{- if .Values.operator.enabled }}{{ $on = append $on "operator.enabled" }}{{ end -}}
+{{- if .Values.ui.enabled }}{{ $on = append $on "ui.enabled" }}{{ end -}}
+{{- if .Values.aap.enabled }}{{ $on = append $on "aap.enabled" }}{{ end -}}
+{{- if .Values.metering.enabled }}{{ $on = append $on "metering.enabled" }}{{ end -}}
+{{- if .Values.global.services.bmaas.enabled }}{{ $on = append $on "global.services.bmaas.enabled" }}{{ end -}}
+{{- if .Values.kafka.enabled }}{{ $on = append $on "kafka.enabled" }}{{ end -}}
+{{- if $on -}}
+{{- fail (printf "shareRelease.enabled=true renders only the run's remote share and requires these to be false: %s" (join ", " $on)) -}}
+{{- end -}}
+{{- if not .Values.global.instanceId -}}
+{{- fail "shareRelease.enabled=true requires global.instanceId (the run id behind every user name, topic name, label and route backend)" -}}
+{{- end -}}
+{{- if not .Values.kafka.remoteUsers.enabled -}}
+{{- fail "shareRelease.enabled=true requires kafka.remoteUsers.enabled=true (the share release exists to deliver the run's KafkaUsers)" -}}
+{{- end -}}
+{{- if not .Values.kafka.remoteTopics.enabled -}}
+{{- fail "shareRelease.enabled=true requires kafka.remoteTopics.enabled=true (the share release pre-creates the run's event topics)" -}}
+{{- end -}}
+{{- if not .Values.service.remoteRoutes.enabled -}}
+{{- fail "shareRelease.enabled=true requires service.remoteRoutes.enabled=true (the share release publishes the run's Routes before install-osac)" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.service.remoteRoutes.enabled (ne .Values.service.variant "vcluster") -}}
 {{- fail "service.remoteRoutes.enabled=true requires service.variant=vcluster (the other variants render their own ingress)" -}}
 {{- end -}}

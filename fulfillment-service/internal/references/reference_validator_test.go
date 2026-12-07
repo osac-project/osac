@@ -1633,13 +1633,13 @@ var _ = Describe("Reference validator", func() {
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 		})
 
-		It("rejects conflicting tenant and legacy shared selectors before lookup", func() {
+		It("rejects a target outside the owner tenant when tenant is omitted", func() {
 			lookupCalls := 0
 			validator.Register("osac.private.v1.DiskImageReference", func(
 				ctx context.Context, tenant, project, id, name string,
 			) (*ResolvedRef, error) {
 				lookupCalls++
-				return &ResolvedRef{ID: id, Tenant: tenant, Project: project, Name: name}, nil
+				return &ResolvedRef{ID: id, Tenant: "tenant-b", Project: project, Name: name}, nil
 			})
 
 			request := privatev1.ComputeInstancesCreateRequest_builder{
@@ -1647,7 +1647,7 @@ var _ = Describe("Reference validator", func() {
 					Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
 					Spec: privatev1.ComputeInstanceSpec_builder{
 						DiskImage: privatev1.DiskImageReference_builder{
-							Name: "image", Tenant: "tenant-b", Shared: true,
+							Name: "image",
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -1661,7 +1661,7 @@ var _ = Describe("Reference validator", func() {
 			)
 
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(lookupCalls).To(BeZero())
+			Expect(lookupCalls).To(Equal(1))
 		})
 
 		// OSAC-6381 regression: a global reference with an empty

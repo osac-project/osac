@@ -253,7 +253,8 @@ func (s *PrivateComputeInstanceCatalogItemsServer) prepareCatalogItemCandidate(
 }
 
 // validateAndCanonicalizeTemplate finds the Template named by this Catalog Item. A name lookup
-// starts in the item's tenant/project; project or shared selectors can choose another scope.
+// starts in the item's tenant/project; tenant selectors may choose shared dependencies, and
+// project selectors may choose another project in the same tenant.
 // It stores the Template's actual ID/name/scope, checks parameter policies against that
 // Template, and forbids changing the Template on Update.
 func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTemplate(

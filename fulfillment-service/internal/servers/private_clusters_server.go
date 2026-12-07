@@ -609,7 +609,7 @@ func (s *PrivateClustersServer) validateUpdatedClusterSpec(ctx context.Context, 
 	if updateIncludesField(mask, "spec.ssh_key") {
 		existingKey := current.GetSpec().GetSshKey()
 		candidateKey := candidate.GetSpec().GetSshKey()
-		if !sameImmutableSSHKeyReference(existingKey, candidateKey) {
+		if !sameImmutableSSHKeyReference(existingKey, candidateKey, current.GetMetadata().GetTenant()) {
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"cannot change spec.ssh_key: ssh_key is immutable after creation")
 		}

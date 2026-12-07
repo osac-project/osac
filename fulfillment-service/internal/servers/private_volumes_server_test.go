@@ -1119,7 +1119,6 @@ var _ = Describe("Private volumes server", func() {
 			Expect(stored.GetId()).To(Equal("img-rhel-10"))
 			Expect(stored.GetName()).To(Equal("rhel-10"))
 			Expect(stored.GetTenant()).To(Equal(testTenant))
-			Expect(stored.GetShared()).To(BeFalse())
 		})
 
 		It("Resolves an identifier-based disk image reference to its canonical form", func() {

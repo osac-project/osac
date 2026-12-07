@@ -620,10 +620,15 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	}
 	nics, err := r.InventoryClient.GetHostNICs(ctx, bmi.Spec.ExternalHostID)
 	if err != nil {
-		return err
+		if errors.Is(err, inventory.ErrNICDiscoveryUnsupported) {
+			// NIC discovery is not applicable for this host class.
+			return nil
+		}
+		return fmt.Errorf("%w: %w", inventory.ErrNICInventoryUnavailable, err)
 	}
 	if len(nics) == 0 {
-		return fmt.Errorf("host %s has no NIC inventory despite being allocated", bmi.Spec.ExternalHostID)
+		return fmt.Errorf("%w: host %s has no NIC inventory despite being allocated",
+			inventory.ErrNICInventoryUnavailable, bmi.Spec.ExternalHostID)
 	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {

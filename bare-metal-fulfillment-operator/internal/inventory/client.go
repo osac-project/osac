@@ -69,6 +69,8 @@ type Client interface {
 
 	// GetHostNICs returns the physical network interfaces for an allocated host.
 	// Returns an empty slice when no NIC inventory is available.
+	// Returns an error wrapping ErrNICDiscoveryUnsupported when the backend does
+	// not support NIC discovery for this host class.
 	// Returns an error for backend failures.
 	GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error)
 

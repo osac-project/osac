@@ -21,6 +21,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import {
   type QuotaDimensionCeiling,
+  type QuotaDimensionInfo,
   describeQuotaDimension,
   quotaStatusLabel,
   quotaTone,
@@ -37,6 +38,7 @@ interface QuotaLimitsEditorProps {
   description?: string;
   usageDimensions: readonly QuotaUsageDimension[];
   maxDimensions?: readonly QuotaDimensionCeiling[];
+  dimensions?: readonly QuotaDimensionInfo[];
 }
 
 const scopeOf = (limit: QuotaLimit): QuotaScope =>
@@ -59,6 +61,7 @@ const QuotaLimitsEditor = ({
   description,
   usageDimensions,
   maxDimensions,
+  dimensions,
 }: QuotaLimitsEditorProps) => {
   const { t } = useTranslation();
   const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, project);
@@ -240,6 +243,7 @@ const QuotaLimitsEditor = ({
         takenDimensions={takenDimensions}
         initialDimension={createDimension}
         maxDimensions={maxDimensions}
+        catalog={dimensions}
       />
       {deleting ? (
         <DeleteResourceModal

@@ -25,6 +25,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDimensionField from './QuotaDimensionField';
+import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   quotaDimensionCatalog,
@@ -37,6 +38,7 @@ interface QuotaDefaultLimitDialogProps {
   existing?: QuotaDefaultLimit;
   takenDimensions?: readonly string[];
   initialDimension?: string;
+  dimensions?: readonly QuotaDimensionInfo[];
 }
 
 const QuotaDefaultLimitDialog = ({
@@ -45,6 +47,7 @@ const QuotaDefaultLimitDialog = ({
   existing,
   takenDimensions = [],
   initialDimension,
+  dimensions,
 }: QuotaDefaultLimitDialogProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
@@ -67,13 +70,13 @@ const QuotaDefaultLimitDialog = ({
 
   const options = useMemo(() => {
     const taken = new Set(takenDimensions);
-    return quotaDimensionCatalog().filter(
+    return (dimensions ?? quotaDimensionCatalog()).filter(
       (entry) =>
         !taken.has(entry.id) ||
         entry.id === existing?.spec?.dimension ||
         entry.id === initialDimension,
     );
-  }, [existing, initialDimension, takenDimensions]);
+  }, [dimensions, existing, initialDimension, takenDimensions]);
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;

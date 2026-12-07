@@ -19,9 +19,14 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDefaultLimitDialog from './QuotaDefaultLimitDialog';
+import type { QuotaDimensionInfo } from './quotaDimensions';
 import { describeQuotaDimension, quotaDimensionCatalog } from './quotaDimensions';
 
-const QuotaDefaultsEditor = () => {
+interface QuotaDefaultsEditorProps {
+  dimensions?: readonly QuotaDimensionInfo[];
+}
+
+const QuotaDefaultsEditor = ({ dimensions }: QuotaDefaultsEditorProps) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useQuotaDefaults();
   const deleteDefault = useDeleteQuotaDefaultLimit();
@@ -33,14 +38,14 @@ const QuotaDefaultsEditor = () => {
   const rows = useMemo(() => {
     const defaults = new Map((data?.items ?? []).map((item) => [item.spec?.dimension ?? '', item]));
     const ids = new Set<string>([
-      ...quotaDimensionCatalog().map((entry) => entry.id),
+      ...(dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id),
       ...defaults.keys(),
     ]);
     return [...ids]
       .filter(Boolean)
       .map((id) => ({ info: describeQuotaDimension(id), item: defaults.get(id) }))
       .sort((left, right) => left.info.label.localeCompare(right.info.label));
-  }, [data?.items]);
+  }, [data?.items, dimensions]);
 
   const openCreate = (dimension?: string) => {
     setEditing(undefined);
@@ -163,6 +168,7 @@ const QuotaDefaultsEditor = () => {
         existing={editing}
         takenDimensions={takenDimensions}
         initialDimension={createDimension}
+        dimensions={dimensions}
       />
       {deleting ? (
         <DeleteResourceModal

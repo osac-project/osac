@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Card,
   CardBody,
   Content,
@@ -16,7 +17,7 @@ import {
 import { QuotaScope } from '@osac/types';
 import { Tenants } from '@osac/types/private';
 import { useListAllResources } from '@osac/ui-components/api/use-resource';
-import { useQuotaUsage } from '@osac/ui-components/api/v1/quota';
+import { useQuotaDimensionSources, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import QuotaDefaultsEditor from '@osac/ui-components/components/Quota/QuotaDefaultsEditor';
@@ -32,6 +33,7 @@ const ProviderQuotasPage = () => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<QuotasTabId>('defaults');
   const [selectedTenant, setSelectedTenant] = useState('');
+  const { dimensions: sourceDimensions, error: sourceError } = useQuotaDimensionSources();
 
   const {
     data: tenantsReply,
@@ -64,6 +66,11 @@ const ProviderQuotasPage = () => {
       )}
     >
       <ListPageBody isLoading={tenantsLoading} error={tenantsError}>
+        {sourceError ? (
+          <Alert isInline variant="danger" title={t('Failed to load quota dimensions')}>
+            {getErrorMessage(sourceError)}
+          </Alert>
+        ) : null}
         {/* The page section is a column flex container; without a block wrapper the tab list collapses to its border. */}
         <div>
           <Tabs
@@ -74,7 +81,7 @@ const ProviderQuotasPage = () => {
             <Tab eventKey="defaults" title={<TabTitleText>{t('Defaults')}</TabTitleText>}>
               <Card>
                 <CardBody>
-                  <QuotaDefaultsEditor />
+                  <QuotaDefaultsEditor dimensions={sourceDimensions} />
                 </CardBody>
               </Card>
             </Tab>
@@ -129,6 +136,7 @@ const ProviderQuotasPage = () => {
                     <CardBody>
                       <QuotaLimitsEditor
                         key={selectedTenant}
+                        dimensions={sourceDimensions}
                         tenant={selectedTenant}
                         project=""
                         scope={QuotaScope.TENANT}

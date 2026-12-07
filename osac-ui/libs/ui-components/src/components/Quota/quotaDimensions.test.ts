@@ -1,10 +1,13 @@
+import { create } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 
+import { BareMetalInstanceTypeSchema, InstanceTypeSchema, StorageTierSchema } from '@osac/types';
 import { tIdentity } from '@osac/ui-components/test-utils/i18n';
 
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
+  dynamicQuotaDimensions,
   quotaPercent,
   quotaStatusLabel,
   quotaTone,
@@ -78,5 +81,49 @@ describe('quotaDimensions', () => {
     expect(quotaStatusLabel(tIdentity, 2n, 2n)).toBe('At limit');
     expect(quotaStatusLabel(tIdentity, 3n, 2n)).toBe('Over limit');
     expect(quotaStatusLabel(tIdentity, 0n, 0n)).toBe('Blocked');
+  });
+});
+
+describe('dynamicQuotaDimensions', () => {
+  it('derives storage, bare metal and GPU dimensions from the type lists', () => {
+    const dimensions = dynamicQuotaDimensions({
+      storageTiers: [
+        create(StorageTierSchema, { id: 'local', metadata: { name: 'local' } }),
+        create(StorageTierSchema, { id: 'fast', metadata: { name: 'fast' } }),
+      ],
+      bareMetalInstanceTypes: [
+        create(BareMetalInstanceTypeSchema, { id: 'worker-x', metadata: { name: 'worker-x' } }),
+      ],
+      instanceTypes: [
+        create(InstanceTypeSchema, {
+          id: 'gpu-large',
+          metadata: { name: 'gpu-large' },
+          spec: {
+            vcpus: 8,
+            memoryGib: 32,
+            description: 'gpu',
+            state: 1,
+            gpu: { pciDeviceSelector: '10DE:20B0', resourceName: 'nvidia.com/A100', count: 1 },
+          },
+        }),
+        create(InstanceTypeSchema, {
+          id: 'plain',
+          metadata: { name: 'plain' },
+          spec: { vcpus: 2, memoryGib: 4, description: 'plain', state: 1 },
+        }),
+      ],
+    });
+    expect(dimensions.map((dimension) => dimension.id)).toEqual([
+      'bare_metal.instances.worker-x',
+      'compute.gpu.nvidia.com/A100',
+      'storage.local.gib',
+      'storage.fast.gib',
+    ]);
+    expect(dimensions.find((dimension) => dimension.id === 'storage.fast.gib')?.label).toBe(
+      'Fast capacity',
+    );
+    expect(
+      dimensions.find((dimension) => dimension.id === 'bare_metal.instances.worker-x')?.label,
+    ).toBe('Bare metal (Worker X)');
   });
 });

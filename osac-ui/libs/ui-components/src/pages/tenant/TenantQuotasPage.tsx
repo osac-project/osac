@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
   CardBody,
@@ -14,7 +15,7 @@ import {
 } from '@patternfly/react-core';
 
 import { QuotaScope } from '@osac/types';
-import { useQuotaUsage } from '@osac/ui-components/api/v1/quota';
+import { useQuotaDimensionSources, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import type { QuotaDimensionCeiling } from '@osac/ui-components/components/Quota/quotaDimensions';
@@ -25,6 +26,7 @@ import QuotaThresholdsEditor from '@osac/ui-components/components/Quota/QuotaThr
 import QuotaUsageGrid from '@osac/ui-components/components/Quota/QuotaUsageGrid';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 type QuotasTabId = 'ceiling' | 'projects' | 'thresholds' | 'requests';
 
@@ -33,6 +35,7 @@ const TenantQuotasPage = () => {
   const { tenantId } = useSession();
   const [activeTab, setActiveTab] = useState<QuotasTabId>('ceiling');
   const { data: usage, isLoading, error } = useQuotaUsage(tenantId);
+  const { dimensions: sourceDimensions, error: sourceError } = useQuotaDimensionSources();
 
   const projects = useMemo(
     () => (usage?.projects ?? []).filter((project) => project.project !== ''),
@@ -80,8 +83,9 @@ const TenantQuotasPage = () => {
     () => [
       ...(usage?.dimensions ?? []).map((dimension) => dimension.dimension),
       ...projects.flatMap((project) => project.dimensions.map((dimension) => dimension.dimension)),
+      ...sourceDimensions.map((dimension) => dimension.id),
     ],
-    [projects, usage?.dimensions],
+    [projects, sourceDimensions, usage?.dimensions],
   );
 
   return (
@@ -97,6 +101,11 @@ const TenantQuotasPage = () => {
       }
     >
       <ListPageBody isLoading={isLoading} error={error}>
+        {sourceError ? (
+          <Alert isInline variant="danger" title={t('Failed to load quota dimensions')}>
+            {getErrorMessage(sourceError)}
+          </Alert>
+        ) : null}
         {/* The page section is a column flex container; without a block wrapper the tab list collapses to its border. */}
         <div>
           <Tabs
@@ -126,6 +135,7 @@ const TenantQuotasPage = () => {
                   <Card>
                     <CardBody>
                       <QuotaLimitsEditor
+                        dimensions={sourceDimensions}
                         tenant={tenantId}
                         project=""
                         scope={QuotaScope.TENANT}
@@ -171,6 +181,7 @@ const TenantQuotasPage = () => {
                               </StackItem>
                               <StackItem>
                                 <QuotaLimitsEditor
+                                  dimensions={sourceDimensions}
                                   tenant={tenantId}
                                   project={project.project}
                                   scope={QuotaScope.PROJECT}
@@ -197,7 +208,11 @@ const TenantQuotasPage = () => {
             <Tab eventKey="thresholds" title={<TabTitleText>{t('Thresholds')}</TabTitleText>}>
               <Card>
                 <CardBody>
-                  <QuotaThresholdsEditor tenant={tenantId} projects={projectNames} />
+                  <QuotaThresholdsEditor
+                    dimensions={sourceDimensions}
+                    tenant={tenantId}
+                    projects={projectNames}
+                  />
                 </CardBody>
               </Card>
             </Tab>

@@ -18,12 +18,14 @@ import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteR
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import type { QuotaDimensionInfo } from './quotaDimensions';
 import { describeQuotaDimension } from './quotaDimensions';
 import QuotaThresholdDialog from './QuotaThresholdDialog';
 
 interface QuotaThresholdsEditorProps {
   tenant: string;
   projects: readonly string[];
+  dimensions?: readonly QuotaDimensionInfo[];
 }
 
 const scopeLabel = (
@@ -37,7 +39,7 @@ const scopeLabel = (
   return t('Entire tenant');
 };
 
-const QuotaThresholdsEditor = ({ tenant, projects }: QuotaThresholdsEditorProps) => {
+const QuotaThresholdsEditor = ({ tenant, projects, dimensions }: QuotaThresholdsEditorProps) => {
   const { t } = useTranslation();
   const { data, isLoading, error } = useQuotaThresholds(tenant);
   const deleteThreshold = useDeleteQuotaThreshold();
@@ -162,6 +164,7 @@ const QuotaThresholdsEditor = ({ tenant, projects }: QuotaThresholdsEditorProps)
         tenant={tenant}
         projects={projects}
         existing={editing}
+        dimensions={dimensions}
       />
       {deleting ? (
         <DeleteResourceModal

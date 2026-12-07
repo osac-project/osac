@@ -1,4 +1,8 @@
+import { useMemo } from 'react';
+
 import {
+  BareMetalInstanceTypes,
+  InstanceTypes,
   QuotaDefaultLimits,
   type QuotaLimit,
   type QuotaLimitRequest,
@@ -7,7 +11,9 @@ import {
   type QuotaThreshold,
   QuotaThresholds,
   QuotaUsage,
+  StorageTiers,
 } from '@osac/types';
+import { dynamicQuotaDimensions } from '@osac/ui-components/components/Quota/quotaDimensions';
 
 import { cel } from '../cel';
 import {
@@ -44,6 +50,31 @@ export const useQuotaLimits = (tenant: string, project?: string) =>
   });
 
 export const useQuotaDefaults = () => useListAllResources(QuotaDefaultLimits);
+
+export const useQuotaDimensionSources = () => {
+  const storageTiers = useStorageTiers();
+  const bareMetalInstanceTypes = useBareMetalInstanceTypes();
+  const instanceTypes = useInstanceTypes();
+  const dimensions = useMemo(
+    () =>
+      dynamicQuotaDimensions({
+        storageTiers: storageTiers.data?.items,
+        bareMetalInstanceTypes: bareMetalInstanceTypes.data?.items,
+        instanceTypes: instanceTypes.data?.items,
+      }),
+    [bareMetalInstanceTypes.data, instanceTypes.data, storageTiers.data],
+  );
+  return {
+    dimensions,
+    isLoading:
+      storageTiers.isLoading || bareMetalInstanceTypes.isLoading || instanceTypes.isLoading,
+    error: storageTiers.error ?? bareMetalInstanceTypes.error ?? instanceTypes.error,
+  };
+};
+
+export const useStorageTiers = () => useListAllResources(StorageTiers);
+export const useBareMetalInstanceTypes = () => useListAllResources(BareMetalInstanceTypes);
+export const useInstanceTypes = () => useListAllResources(InstanceTypes);
 
 export const quotaThresholdsFilter = (tenant: string, project?: string) =>
   cel<QuotaThreshold>((filter) =>

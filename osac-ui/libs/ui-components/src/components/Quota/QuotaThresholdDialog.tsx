@@ -23,6 +23,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDimensionField from './QuotaDimensionField';
+import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   quotaDimensionCatalog,
@@ -36,6 +37,7 @@ interface QuotaThresholdDialogProps {
   projects: readonly string[];
   existing?: QuotaThreshold;
   defaultProject?: string;
+  dimensions?: readonly QuotaDimensionInfo[];
 }
 
 const QuotaThresholdDialog = ({
@@ -45,6 +47,7 @@ const QuotaThresholdDialog = ({
   projects,
   existing,
   defaultProject = '',
+  dimensions,
 }: QuotaThresholdDialogProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
@@ -71,14 +74,14 @@ const QuotaThresholdDialog = ({
   }, [defaultProject, existing, isOpen]);
 
   const options = useMemo(() => {
-    const ids = new Set(quotaDimensionCatalog().map((entry) => entry.id));
+    const ids = new Set((dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id));
     if (existing?.spec?.dimension) {
       ids.add(existing.spec.dimension);
     }
     return [...ids]
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [existing]);
+  }, [dimensions, existing]);
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;

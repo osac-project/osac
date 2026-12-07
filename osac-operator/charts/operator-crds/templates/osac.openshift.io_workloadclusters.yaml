@@ -142,6 +142,21 @@ spec:
                   - type
                   type: object
                 type: array
+              maasSpoke:
+                properties:
+                  aiGridEnabled:
+                    type: boolean
+                  aiGridRole:
+                    enum:
+                    - INFERENCE
+                    - INGRESS
+                    - COMBINED
+                    type: string
+                  location:
+                    type: string
+                  site:
+                    type: string
+                type: object
               managedClusterIdentity:
                 type: string
             type: object

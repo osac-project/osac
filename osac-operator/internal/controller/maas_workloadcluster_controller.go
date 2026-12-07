@@ -216,6 +216,9 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 	if err := r.ensureInformer(registration, secretVersion, kubeconfigDigest, remote); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
+	if err := r.reportCatalogApplications(ctx, registration.Name, remote); err != nil {
+		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
+	}
 	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
 }
 
@@ -1155,6 +1158,14 @@ func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *
 	result := privatev1.WorkloadClusterStatus_builder{
 		ManagedClusterIdentity: statusObject.ManagedClusterIdentity,
 	}.Build()
+	if spoke := statusObject.MaasSpoke; spoke != nil {
+		result.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+			AiGridEnabled: spoke.AIGridEnabled,
+			AiGridRole:    aiGridRoleToProto(spoke.AIGridRole),
+			Location:      spoke.Location,
+			Site:          spoke.Site,
+		}.Build())
+	}
 	for _, condition := range statusObject.Conditions {
 		converted := privatev1.WorkloadClusterCondition_builder{
 			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
@@ -1172,6 +1183,14 @@ func privateWorkloadClusterStatus(statusObject v1alpha1.WorkloadClusterStatus) *
 
 func kubernetesWorkloadClusterStatus(statusObject *privatev1.WorkloadClusterStatus) v1alpha1.WorkloadClusterStatus {
 	result := v1alpha1.WorkloadClusterStatus{ManagedClusterIdentity: statusObject.GetManagedClusterIdentity()}
+	if spoke := statusObject.GetMaasSpoke(); spoke != nil {
+		result.MaasSpoke = &v1alpha1.MaasSpokeObservation{
+			AIGridEnabled: spoke.GetAiGridEnabled(),
+			AIGridRole:    aiGridRoleFromProto(spoke.GetAiGridRole()),
+			Location:      spoke.GetLocation(),
+			Site:          spoke.GetSite(),
+		}
+	}
 	for _, condition := range statusObject.GetConditions() {
 		converted := v1alpha1.WorkloadClusterCondition{
 			Type: condition.GetType(), Status: metav1.ConditionStatus(condition.GetStatus()),
@@ -1270,6 +1289,52 @@ func setObservationConditions(statusObject *privatev1.WorkloadClusterStatus, man
 	setCondition(statusObject, "Available", available, reason, message)
 	setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
 	setCondition(statusObject, "CapabilityMissing", string(metav1.ConditionUnknown), "NotEvaluated", "Capability checks are not implemented.")
+	labels := managedCluster.GetLabels()
+	statusObject.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+		AiGridEnabled: labels[aiGridEnabledLabel] == "true",
+		AiGridRole:    aiGridRoleToProto(aiGridRoleFromLabel(labels[aiGridRoleLabel])),
+		Location:      labels["location"],
+		Site:          labels["ai-grid/site"],
+	}.Build())
+}
+
+func aiGridRoleFromLabel(label string) v1alpha1.AIGridRole {
+	switch label {
+	case aiGridRoleInference:
+		return v1alpha1.AIGridRoleInference
+	case aiGridRoleIngress:
+		return v1alpha1.AIGridRoleIngress
+	case aiGridRoleCombined:
+		return v1alpha1.AIGridRoleCombined
+	default:
+		return ""
+	}
+}
+
+func aiGridRoleToProto(role v1alpha1.AIGridRole) privatev1.AIGridRole {
+	switch role {
+	case v1alpha1.AIGridRoleInference:
+		return privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
+	case v1alpha1.AIGridRoleIngress:
+		return privatev1.AIGridRole_AI_GRID_ROLE_INGRESS
+	case v1alpha1.AIGridRoleCombined:
+		return privatev1.AIGridRole_AI_GRID_ROLE_COMBINED
+	default:
+		return privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
+	}
+}
+
+func aiGridRoleFromProto(role privatev1.AIGridRole) v1alpha1.AIGridRole {
+	switch role {
+	case privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE:
+		return v1alpha1.AIGridRoleInference
+	case privatev1.AIGridRole_AI_GRID_ROLE_INGRESS:
+		return v1alpha1.AIGridRoleIngress
+	case privatev1.AIGridRole_AI_GRID_ROLE_COMBINED:
+		return v1alpha1.AIGridRoleCombined
+	default:
+		return ""
+	}
 }
 
 func setFailureConditions(

@@ -73,7 +73,7 @@ func newWorkloadClusterFeedbackReconciler(
 		Save: func(ctx context.Context, object *privatev1.WorkloadCluster) error {
 			_, err := client.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
 				Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-					"status.conditions", "status.managed_cluster_identity",
+					"status.conditions", "status.managed_cluster_identity", "status.maas_spoke",
 				}},
 			}.Build())
 			if err != nil {
@@ -117,7 +117,7 @@ func (r *WorkloadClusterFeedbackReconciler) Reconcile(ctx context.Context, reque
 func syncWorkloadClusterStatus(
 	_ context.Context, object *v1alpha1.WorkloadCluster, remote *privatev1.WorkloadCluster,
 ) error {
-	if len(object.Status.Conditions) == 0 && object.Status.ManagedClusterIdentity == "" {
+	if len(object.Status.Conditions) == 0 && object.Status.ManagedClusterIdentity == "" && object.Status.MaasSpoke == nil {
 		return nil
 	}
 	status := remote.GetStatus()
@@ -139,6 +139,14 @@ func syncWorkloadClusterStatus(
 	}
 	if object.Status.ManagedClusterIdentity != "" {
 		status.SetManagedClusterIdentity(object.Status.ManagedClusterIdentity)
+	}
+	if spoke := object.Status.MaasSpoke; spoke != nil {
+		status.SetMaasSpoke(privatev1.MaasSpokeObservation_builder{
+			AiGridEnabled: spoke.AIGridEnabled,
+			AiGridRole:    aiGridRoleToProto(spoke.AIGridRole),
+			Location:      spoke.Location,
+			Site:          spoke.Site,
+		}.Build())
 	}
 	return nil
 }

@@ -72,6 +72,10 @@ message WorkloadClustersDeleteResponse {}
 
 message WorkloadClustersSignalRequest {
   string id = 1;
+  // Latest catalog Application observations from the registered MaaS Hub.
+  CatalogApplicationsObservation observed_catalog = 2;
+  // Current WorkloadCluster version used to reject stale observations.
+  int32 resource_version = 3;
 }
 
 message WorkloadClustersSignalResponse {}

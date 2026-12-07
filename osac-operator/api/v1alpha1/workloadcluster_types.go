@@ -66,6 +66,14 @@ type MaasSpokeConfig struct {
 type WorkloadClusterStatus struct {
 	Conditions             []WorkloadClusterCondition `json:"conditions,omitempty"`
 	ManagedClusterIdentity string                     `json:"managedClusterIdentity,omitempty"`
+	MaasSpoke              *MaasSpokeObservation      `json:"maasSpoke,omitempty"`
+}
+
+type MaasSpokeObservation struct {
+	AIGridEnabled bool       `json:"aiGridEnabled,omitempty"`
+	AIGridRole    AIGridRole `json:"aiGridRole,omitempty"`
+	Location      string     `json:"location,omitempty"`
+	Site          string     `json:"site,omitempty"`
 }
 
 type WorkloadClusterCondition struct {

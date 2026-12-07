@@ -71,7 +71,8 @@ func finalizerBearingServices() []string {
 		services := file.Services()
 		for i := range services.Len() {
 			service := services.Get(i)
-			if service.Methods().ByName("Delete") == nil {
+			// Models are stored in the AI Grid Git catalog, not through GenericServer.
+			if service.Methods().ByName("Delete") == nil || string(service.FullName()) == privatev1.Models_ServiceDesc.ServiceName {
 				continue
 			}
 			update := service.Methods().ByName("Update")
@@ -388,6 +389,31 @@ func finalizerCases() []finalizerCase {
 			},
 			func(b *GenericServerBuilder[*privatev1.WorkloadCluster]) {
 				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.Subscriptions_ServiceDesc,
+			func() *privatev1.Subscription {
+				name := finalizerName("subscription")
+				return privatev1.Subscription_builder{
+					Id: name,
+					Metadata: privatev1.Metadata_builder{
+						Name: name,
+					}.Build(),
+					Spec: privatev1.SubscriptionSpec_builder{
+						Owner: privatev1.SubscriptionOwner_builder{
+							Groups: []string{"developers"},
+							Users:  []string{"service-account"},
+						}.Build(),
+						ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
+							Name: "granite-3b",
+							TokenRateLimits: []*privatev1.TokenRateLimit{privatev1.TokenRateLimit_builder{
+								Limit:  1000,
+								Window: "1m",
+							}.Build()},
+						}.Build()},
+						Organization: privatev1.SubscriptionOrganization_builder{Id: "tenant-a"}.Build(),
+					}.Build(),
+				}.Build()
 			},
 		),
 		newFinalizerCase(privatev1.Roles_ServiceDesc,

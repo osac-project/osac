@@ -492,7 +492,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-obmulti-{{ item }}"
+        name: "vast-tenant-backend-config-test-obmulti-{{ item }}"
         namespace: "osac-system"
       loop:
         - be-one

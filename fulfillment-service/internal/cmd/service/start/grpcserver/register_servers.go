@@ -52,6 +52,8 @@ type ResourceServerDeps struct {
 	// called. It's threaded through here so registration still happens in one place.
 	PrivateUsersServer privatev1.UsersServer
 
+	PermissionCatalog *catalog.Catalog
+
 	Services *services.Flags
 
 	// QuotaDefaultLimitScanner is the shared worker that writes the warnings a default limit
@@ -729,11 +731,12 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterStorageTiersServer(registrar, storageTiersServer)
 
-	// Create the permission catalog, derived from the proto registry of the running build:
-	deps.Logger.InfoContext(ctx, "Creating permission catalog")
-	permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create permission catalog: %w", err)
+	permissionCatalog := deps.PermissionCatalog
+	if permissionCatalog == nil {
+		permissionCatalog, err = catalog.Build(protoregistry.GlobalFiles)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create permission catalog: %w", err)
+		}
 	}
 
 	// Create the roles server:

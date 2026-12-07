@@ -17,8 +17,6 @@ limitations under the License.
 package v1alpha1
 
 import (
-	"strings"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	opv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -350,19 +348,6 @@ func (h *BareMetalInstance) PrimaryIPAddress() string {
 		return h.Status.NetworkAttachmentStatuses[0].IPAddress
 	}
 	return ""
-}
-
-// GetPoolID returns the owning BareMetalPool UID if the BareMetalInstance is owned by a BareMetalPool.
-func (h *BareMetalInstance) GetPoolID() (string, bool) {
-	for _, ownerReference := range h.OwnerReferences {
-		if ownerReference.Controller == nil || !*ownerReference.Controller {
-			continue
-		}
-		if strings.Contains(ownerReference.APIVersion, "osac.openshift.io") && ownerReference.Kind == "BareMetalPool" {
-			return string(ownerReference.UID), true
-		}
-	}
-	return "", false
 }
 
 // +kubebuilder:object:root=true

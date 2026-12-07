@@ -35,6 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -537,7 +538,7 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 					Secret: publicv1.SecretLocalReference_builder{Id: secretID}.Build(),
 				}.Build(),
 				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Id: instanceType, Shared: true,
+					Id: instanceType, Tenant: auth.SharedTenant,
 				}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{
 					network.bareMetalInstanceAttachment(),

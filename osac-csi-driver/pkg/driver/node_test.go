@@ -1545,6 +1545,33 @@ func TestNodePublishChecksPublishContextHost(t *testing.T) {
 		}
 	})
 
+	t.Run("bracketed IPv6 nfs_server_ip is probed cleanly without mutating publish_context", func(t *testing.T) {
+		sock, plugin, cleanup := startFakeNodePlugin(t)
+		defer cleanup()
+		checker := &fakeChecker{}
+		ns := newTestNodeServer(t, "vast", sock, withReachabilityChecker(checker.check))
+		publishCtx := map[string]string{"nfs_server_ip": "[fd00::42]"}
+
+		_, err := ns.NodePublishVolume(context.Background(), &csi.NodePublishVolumeRequest{
+			VolumeId: "vol-n", TargetPath: "/target/vol-n",
+			VolumeCapability: blockCap(),
+			VolumeContext:    nfsContext(nil),
+			PublishContext:   publishCtx,
+		})
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if len(checker.checked) != 1 || checker.checked[0] != "[fd00::42]:2049" {
+			t.Errorf("checked %v, want [[fd00::42]:2049]", checker.checked)
+		}
+		if publishCtx["nfs_server_ip"] != "[fd00::42]" {
+			t.Errorf("publish_context mutated to %q, want [fd00::42]", publishCtx["nfs_server_ip"])
+		}
+		if !plugin.publishCalled {
+			t.Error("vendor was not called")
+		}
+	})
+
 	t.Run("publish_context nfs_server_ip works without vip_pool_fqdn and fails storage-agnostically", func(t *testing.T) {
 		sock, plugin, cleanup := startFakeNodePlugin(t)
 		defer cleanup()

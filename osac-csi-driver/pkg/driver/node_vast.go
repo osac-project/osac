@@ -67,8 +67,8 @@ func withReachabilityChecker(c reachabilityChecker) NodeOption {
 // vendor remounts an existing target on every publish, so a mounted target is
 // probed too before the vendor can tear down a working mount.
 func (h *vastNFSPublishHook) PrePublish(ctx context.Context, volumeID, targetPath string, volumeContext, publishContext map[string]string, m mounter) error {
-	publishHost := strings.TrimSpace(publishContext[nfsServerIPPublishKey])
-	fqdn := strings.TrimSpace(volumeContext[vipPoolFQDNContextKey])
+	publishHost := stripHostBrackets(strings.TrimSpace(publishContext[nfsServerIPPublishKey]))
+	fqdn := stripHostBrackets(strings.TrimSpace(volumeContext[vipPoolFQDNContextKey]))
 	if publishHost == "" && fqdn == "" {
 		return nil
 	}
@@ -137,6 +137,13 @@ func dialReachable(ctx context.Context, hostPort string) error {
 		return err
 	}
 	return conn.Close()
+}
+
+func stripHostBrackets(host string) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return strings.TrimSpace(host[1 : len(host)-1])
+	}
+	return host
 }
 
 func randomDNSLabel() string {

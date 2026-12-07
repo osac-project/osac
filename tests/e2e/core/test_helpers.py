@@ -1198,7 +1198,15 @@ def _agent(*, name: str, state: str = "installing-in-progress", installed: bool 
 def test_wait_for_worker_agents_reports_each_registration(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    registrations = iter([[], [_agent(name="agent-0")], [_agent(name="agent-0"), _agent(name="agent-1")]])
+    unselected = _agent(name="unselected", installed=True)
+    unselected["metadata"]["labels"] = {"osac.openshift.io/cluster-order": "order-a"}
+    registrations = iter(
+        [
+            [unselected],
+            [unselected, _agent(name="agent-0")],
+            [unselected, _agent(name="agent-0"), _agent(name="agent-1")],
+        ]
+    )
     k8s = Mock()
     k8s.list_json.side_effect = lambda **_kwargs: {"items": next(registrations)}
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
@@ -1224,7 +1232,9 @@ def test_wait_for_worker_installation_reports_the_install_stage(
     rebooted = _agent(name="agent-0", currentStage="Rebooting", installationPercentage=55)
     rebooted["status"]["debugInfo"]["stateInfo"] = "Host rebooted"
     finished = _agent(name="agent-0", state="installed", installed=True)
-    observations = iter([[installing], [installing], [rebooted], [finished]])
+    unselected = _agent(name="unselected", installed=True)
+    unselected["metadata"]["labels"] = {"osac.openshift.io/cluster-order": "order-a"}
+    observations = iter([[unselected, installing], [installing], [rebooted], [finished]])
     k8s = Mock()
     k8s.list_json.side_effect = lambda **_kwargs: {"items": next(observations)}
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
@@ -1240,6 +1250,140 @@ def test_wait_for_worker_installation_reports_the_install_stage(
         "CaaS phase: install done",
         "CaaS: installation finished on 1 worker Agent(s)",
     ]
+
+
+def _worker_installation_failure() -> tuple[dict, dict]:
+    order = {
+        "status": {
+            "clusterReference": {"hostedClusterName": "guest", "namespace": "clusters"},
+            "workers": [
+                {
+                    "name": "worker-0",
+                    "kind": "BareMetalInstance",
+                    "bareMetalInstance": {"id": "bmi-0"},
+                    "phase": "Binding",
+                    "attemptStartedAt": "2026-01-02T00:00:00Z",
+                }
+            ],
+        }
+    }
+    agent = _agent(name="agent-0", state="error")
+    agent["metadata"]["labels"].update(
+        {"osac.openshift.io/cluster-order": "order-a", "osac.openshift.io/worker-name": "worker-0"}
+    )
+    agent["spec"] = {"clusterDeploymentName": {"name": "guest", "namespace": "clusters-guest"}}
+    agent["status"]["conditions"][0].update(
+        {
+            "reason": "InstallationFailed",
+            # A False -> False reason change need not advance the transition time.
+            "lastTransitionTime": "2026-01-01T00:00:00Z",
+            "message": f"Provider detail: {_FAKE_QUOTED_CREDENTIAL}",
+        }
+    )
+    return order, agent
+
+
+@pytest.mark.parametrize("read", [None, "list_json", "get_json"])
+@pytest.mark.parametrize("error", [runner.CommandFailed(1, ["kubectl"]), runner.CommandTimedOut(["kubectl"], 1)])
+def test_worker_installation_fails_promptly_after_retryable_reads(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read: str | None, error: Exception
+) -> None:
+    order, agent = _worker_installation_failure()
+    k8s = Mock()
+    k8s.get_json.return_value = order
+    k8s.list_json.return_value = {"items": [_agent(name="agent-1", installed=True), agent]}
+    if read:
+        method = getattr(k8s, read)
+        method.side_effect = [error, method.return_value]
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    with pytest.raises(AssertionError) as exc_info:
+        helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    assert str(exc_info.value) == "order-a worker worker-0 (Agent agent-0): InstallationFailed"
+    assert k8s.list_json.call_count == (2 if read else 1)
+    assert sleep.call_args_list == ([call(helpers._WORKER_INSTALL_DELAY)] if read else [])
+    assert "Provider detail" not in caplog.text
+    assert _FAKE_QUOTED_CREDENTIAL not in caplog.text
+    assert "install done" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("target", "key", "value"),
+    [
+        ("labels", "osac.openshift.io/worker-name", "retired-worker"),
+        ("labels", "osac.openshift.io/clusterorder", "another-order"),
+        ("worker", "bareMetalInstance", {}),
+        ("worker", "phase", "Failed"),
+        ("worker", "phase", "Unbinding"),
+        ("worker", "phase", "Deleting"),
+        ("spec", "clusterDeploymentName", None),
+        ("spec", "clusterDeploymentName", {"name": "guest", "namespace": "another-namespace"}),
+        ("metadata", "deletionTimestamp", "2026-01-03T00:00:00Z"),
+        ("condition", "reason", "InstallationInProgress"),
+        ("condition", "status", "Unknown"),
+        ("condition", "status", "True"),
+    ],
+)
+def test_worker_installation_ignores_unassociated_or_nonterminal_failures(
+    monkeypatch: pytest.MonkeyPatch, target: str, key: str, value: object
+) -> None:
+    order, agent = _worker_installation_failure()
+    obj = {
+        "metadata": agent["metadata"],
+        "labels": agent["metadata"]["labels"],
+        "worker": order["status"]["workers"][0],
+        "spec": agent["spec"],
+        "condition": agent["status"]["conditions"][0],
+    }[target]
+    obj[key] = value
+    k8s = Mock()
+    k8s.get_json.return_value = order
+    k8s.list_json.return_value = {"items": [agent, _agent(name="agent-1", installed=True)]}
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("duplicate", ["worker", "agent"])
+def test_wait_for_worker_installation_requires_unique_association(
+    monkeypatch: pytest.MonkeyPatch, duplicate: str
+) -> None:
+    order, agent = _worker_installation_failure()
+    installed = _agent(name="agent-1", installed=True)
+    if duplicate == "worker":
+        order["status"]["workers"].append(dict(order["status"]["workers"][0]))
+    else:
+        installed["metadata"]["labels"]["osac.openshift.io/worker-name"] = "worker-0"
+    k8s = Mock()
+    k8s.get_json.return_value = order
+    k8s.list_json.return_value = {"items": [agent, installed]}
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+
+    helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    k8s.list_json.assert_called_once()
+
+
+def test_wait_for_worker_installation_preserves_timeout_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    k8s = Mock()
+    k8s.list_json.side_effect = [{"items": [_agent(name="agent-0")]}, runner.CommandFailed(1, ["kubectl"])]
+    monkeypatch.setattr(helpers, "_WORKER_INSTALL_RETRIES", 2)
+    monkeypatch.setattr(runner.time, "sleep", Mock())
+
+    with pytest.raises(runner.StuckState):
+        helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    assert k8s.list_json.call_count == 2
+    assert "last observed Agents for osac/order-a: 1" in caplog.text
+    assert '"name": "agent-0"' in caplog.text
+    assert '"state": "installing-in-progress"' in caplog.text
 
 
 @pytest.mark.parametrize(("section", "field"), [("debugInfo", "stateInfo"), ("progress", "currentStage")])

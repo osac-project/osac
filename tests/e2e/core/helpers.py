@@ -878,6 +878,62 @@ def _agent_installed(agent: dict[str, Any]) -> bool:
     )
 
 
+def _assert_no_worker_installation_failure(
+    *, k8s: K8sClient, co_name: str, namespace: str, agents: list[dict[str, Any]]
+) -> None:
+    __tracebackhide__ = True
+    failures = [
+        agent
+        for agent in agents
+        for condition in agent.get("status", {}).get("conditions", [])
+        if condition.get("type") == "Installed"
+        and condition.get("status") == "False"
+        and condition.get("reason") == "InstallationFailed"
+    ]
+    if not failures:
+        return
+    order = k8s.get_json(resource="clusterorder", name=co_name, namespace=namespace)
+    if order.get("metadata", {}).get("deletionTimestamp"):
+        return
+    status = order.get("status", {})
+    reference = status.get("clusterReference") or {}
+    bindings = {(co_name, namespace)}
+    if reference.get("hostedClusterName") and reference.get("namespace"):
+        bindings.add((reference["hostedClusterName"], f"{reference['namespace']}-{reference['hostedClusterName']}"))
+    for agent in failures:
+        metadata = agent.get("metadata", {})
+        labels = metadata.get("labels", {})
+        worker_name = labels.get("osac.openshift.io/worker-name")
+        workers = [worker for worker in status.get("workers", []) if worker.get("name") == worker_name]
+        if not worker_name or len(workers) != 1 or metadata.get("deletionTimestamp"):
+            continue
+        worker = workers[0]
+        if (
+            worker.get("kind") != "BareMetalInstance"
+            or not worker.get("bareMetalInstance", {}).get("id")
+            or worker.get("phase") not in {"Provisioning", "WaitingForAgent", "Binding", "Ready"}
+        ):
+            continue
+        # Match the controller's unique established binding, including CAP-Agent's handoff.
+        owners = [labels.get(key) for key in ("osac.openshift.io/cluster-order", "osac.openshift.io/clusterorder")]
+        binding = agent.get("spec", {}).get("clusterDeploymentName") or {}
+        if (
+            co_name not in owners
+            or any(owner and owner != co_name for owner in owners)
+            or (binding.get("name"), binding.get("namespace")) not in bindings
+            or sum(
+                item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/worker-name") == worker_name
+                for item in agents
+            )
+            != 1
+        ):
+            continue
+        raise AssertionError(
+            f"{_one_line(co_name)} worker {_one_line(worker_name)} "
+            f"(Agent {_one_line(metadata.get('name', 'unknown'))}): InstallationFailed"
+        )
+
+
 def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int) -> None:
     """Report install progress until every worker Agent reports itself installed."""
     logger.info("CaaS phase: starting install")
@@ -888,6 +944,7 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
         nonlocal previous, last_agents
         agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=namespace)
         last_agents = agents
+        _assert_no_worker_installation_failure(k8s=k8s, co_name=co_name, namespace=namespace, agents=agents)
         installed = sum(1 for agent in agents if _agent_installed(agent))
         pending = sorted({_agent_install_progress(agent) for agent in agents if not _agent_installed(agent)})
         current = "; ".join(pending)

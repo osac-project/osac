@@ -392,7 +392,7 @@ def check_remote_routes() -> None:
         f"osac-metering-echo-adapter-x-osac-x-{INSTANCE_ID}",
         "http",
         "edge",
-        "Redirect",
+        "Allow",
     )
 
 
@@ -492,7 +492,7 @@ def check_share_release() -> None:
         f"osac-metering-echo-adapter-x-osac-x-{INSTANCE_ID}",
         "http",
         "edge",
-        "Redirect",
+        "Allow",
     )
 
     # The reconcile hook Job: a post-install/post-upgrade hook in the

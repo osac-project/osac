@@ -110,8 +110,15 @@ spec:
   port:
     targetPort: http
   tls:
+    # Allow, not Redirect: the metering tests fetch the adapter's events
+    # over plain http (the suite's own conftest fallback exposes it the
+    # same way). Redirect would bounce them to https, which an edge
+    # route without an explicit certificate serves with the router's
+    # self-signed default -- untrusted by the tests' urllib even with
+    # SSL_CERT_FILE pointing at the CI CA (live-verified: every metering
+    # test failed on exactly that).
     termination: edge
-    insecureEdgeTerminationPolicy: Redirect
+    insecureEdgeTerminationPolicy: Allow
   wildcardPolicy: None
 {{- end }}
 {{- end }}

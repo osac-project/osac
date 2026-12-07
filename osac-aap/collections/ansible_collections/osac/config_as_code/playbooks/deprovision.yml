@@ -8,41 +8,28 @@
     - vars/config.yml
 
   vars:
-    # Every object in the declarations defaults to absent: the same
-    # source of truth drives provisioning and deprovisioning, so an
-    # object type added tomorrow is removed here without a second
-    # declaration to drift from the first (the hand-written REST sweep
-    # this replaces missed the bare-run-id-named project on its first
-    # version -- live-verified).
+    # Runs sharing one AAP get an organization named after the run, and
+    # every object the declarations create is org-scoped: projects,
+    # job templates, workflows, inventories, credentials, instance
+    # groups, execution environments and schedules all live inside it.
+    # Deleting the organization is therefore the whole deprovision --
+    # AAP cascades the contents -- and the one object outside it
+    # (gateway_settings) is global to the shared AAP and must survive
+    # the run anyway.
+    #
+    # Dispatching the full declaration set with platform_state: absent
+    # (the approach this replaces) cannot work: the dispatcher's order
+    # is create-oriented, so with absent state every later role fails
+    # looking up an object an earlier role already deleted -- the
+    # organization before the projects, the inventories before the
+    # inventory-source update (both live-verified: the playbook exits
+    # non-zero and the chart's pre-delete hook fails the uninstall).
+    # The organization name comes from the same config.yml the
+    # bootstrap reads, so the delete cannot drift from the create.
     platform_state: absent
 
   tasks:
-    # The aap role loads the declarations (controller.yml) and drives
-    # the dispatch; platform_state: absent flips every object's default
-    # state to absent. Without loading the declarations the dispatch
-    # skips every role and the deprovision "succeeds" while every object
-    # stays (live-verified: four organizations survived four clean
-    # teardowns).
-    - name: Deprovision AAP
-      ansible.builtin.include_role:
-        name: osac.config_as_code.aap
-      vars:
-        # The dispatcher's order runs gateway_organizations before the
-        # contents roles (controller_projects and the rest), and an
-        # organization's deletion cascades every org-scoped object -- so
-        # every role after it fails its organization lookup ("returned
-        # 0 items, expected 1") and the deprovision exits non-zero,
-        # failing the chart's pre-delete hook (live-verified). Keep the
-        # organization out of the dispatch; the task below deletes it
-        # once the contents are gone.
-        aap_configuration_dispatcher_exclude_roles:
-          - gateway_organizations
-
-    - name: Deprovision the organization
-      # Last on purpose: the organization is the container, and its
-      # deletion cascades anything the dispatch above left behind (or
-      # that a declaration added tomorrow), so this stays correct
-      # without a second list to maintain.
+    - name: Deprovision the run's organization
       ansible.builtin.include_role:
         name: infra.aap_configuration.gateway_organizations
       vars:

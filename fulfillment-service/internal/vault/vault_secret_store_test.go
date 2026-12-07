@@ -29,6 +29,8 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/trust"
+
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -105,6 +107,55 @@ var _ = Describe("VaultSecretStore", func() {
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("parent namespace"))
+		})
+	})
+
+	Describe("TLS server name", func() {
+		newTLSTestStore := func(server *httptest.Server, serverName string) *VaultSecretStore {
+			caPool, err := trust.NewCertPool().
+				SetLogger(logger).
+				AddCertificate(server.Certificate()).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			builder := NewVaultSecretStore().
+				SetLogger(logger).
+				SetAddress(server.URL).
+				SetTokenSource(newMockTokenSource("test-token")).
+				SetParentNamespace("osac").
+				SetCaPool(caPool)
+			if serverName != "" {
+				builder.SetTLSServerName(serverName)
+			}
+			store, err := builder.Build()
+			Expect(err).ToNot(HaveOccurred())
+			return store
+		}
+
+		newTLSServer := func() *httptest.Server {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":{"created_time":"2026-01-01T00:00:00Z","version":1}}`))
+			}))
+			DeferCleanup(server.Close)
+			return server
+		}
+
+		It("uses the configured server name for certificate verification", func() {
+			server := newTLSServer()
+			store := newTLSTestStore(server, "wrong.invalid")
+
+			err := store.Store(ctx, "tenant-a", "system", "secret", map[string][]byte{"key": []byte("value")})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("wrong.invalid"))
+		})
+
+		It("uses the endpoint host when no server name is configured", func() {
+			server := newTLSServer()
+			store := newTLSTestStore(server, "")
+
+			err := store.Store(ctx, "tenant-a", "system", "secret", map[string][]byte{"key": []byte("value")})
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 

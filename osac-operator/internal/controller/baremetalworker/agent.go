@@ -35,6 +35,13 @@ const (
 	eventReasonAgentCorrelated          = "AgentCorrelated"
 	eventReasonAgentRegistrationTimeout = "AgentRegistrationTimeout"
 	eventReasonWorkerReady              = "WorkerReady"
+
+	// reasonAgentInstallationFailed is the worker diagnostic reason for an
+	// established Agent reporting agentInstallationFailedReason (OSAC-8724).
+	reasonAgentInstallationFailed = "AgentInstallationFailed"
+	// agentInstallationFailedReason is the Assisted Service Installed condition
+	// reason for a terminal installation failure.
+	agentInstallationFailedReason = "InstallationFailed"
 )
 
 var agentGVK = schema.GroupVersionKind{

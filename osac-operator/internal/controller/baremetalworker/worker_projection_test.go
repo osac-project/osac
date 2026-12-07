@@ -192,6 +192,62 @@ var _ = It("starts a new continuous healthy interval after a Ready demotion", fu
 	Expect(got[0].ReadySince.Time.After(stale.Time)).To(BeTrue(), "re-entry reused a disconnected interval: %+v", got[0].ReadySince)
 })
 
+// OSAC-8724: an established Agent's explicit Installed=False/InstallationFailed
+// is a status-only worker diagnostic. The worker stays Binding with its retry
+// history, nothing reaches WorkersFailed, the Agent's free-form message is not
+// copied, and the record is failure history: no later observation clears it.
+var _ = It("reports an established Agent installation failure without remediation", func() {
+	stamp := metav1.NewTime(time.Unix(100, 0))
+	failedAt := metav1.NewTime(time.Unix(200, 0).UTC())
+	w := newWorkerStatus("standard", "standard", "worker", "id", workerPhaseBinding)
+	w.AttemptCount = 2
+	w.NextRetryTime = &stamp
+	w.LastFailureReason = eventReasonAgentRegistrationTimeout
+	w.LastFailureMessage = "history"
+	w.LastFailureTime = &stamp
+	withInstalled := func(status, reason string) *unstructured.UnstructuredList {
+		a := agentPhaseFixture("worker", false)
+		_ = unstructured.SetNestedSlice(a.Object, []interface{}{map[string]interface{}{
+			"type": "Installed", "status": status, "reason": reason,
+			"message":            "The installation failed: see https://assisted.example/logs?X-Amz-Signature=fake",
+			"lastTransitionTime": failedAt.Format(time.RFC3339),
+		}}, "status", "conditions")
+		return &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*a}}
+	}
+	exists := func(string) bool { return true }
+
+	// Nonterminal Installed=False keeps the worker Binding and its history untouched.
+	pending, _ := observeWorkerFixture([]v1alpha1.WorkerStatus{w}, withInstalled("False", "InstallationInProgress"), exists)
+	Expect(pending).To(HaveLen(1))
+	Expect(pending[0].Phase).To(Equal(workerPhaseBinding))
+	Expect(pending[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout))
+	Expect(pending[0].LastFailureTime).To(Equal(&stamp))
+
+	got, _ := observeWorkerFixture([]v1alpha1.WorkerStatus{w}, withInstalled("False", agentInstallationFailedReason), exists)
+	Expect(got).To(HaveLen(1))
+	Expect(got[0].Phase).To(Equal(workerPhaseBinding), "installation failure changed the phase: %+v", got[0])
+	Expect(got[0].LastFailureReason).To(Equal(reasonAgentInstallationFailed))
+	Expect(got[0].LastFailureMessage).To(Equal("agent agent reported installation failed"))
+	Expect(got[0].LastFailureTime).To(Equal(&failedAt))
+	Expect(got[0].AttemptCount).To(Equal(int32(2)), "retry history changed: %+v", got[0])
+	Expect(got[0].NextRetryTime).To(Equal(&stamp), "retry history changed: %+v", got[0])
+	Expect(got[0].BareMetalInstance).To(Equal(w.BareMetalInstance), "identity changed: %+v", got[0])
+	Expect(FormatWorkersFailed(got)).To(BeEmpty(), "installation failure fed WorkersFailed")
+
+	// A repeated observation is stable, so it causes no further status write.
+	again, _ := observeWorkerFixture(got, withInstalled("False", agentInstallationFailedReason), exists)
+	Expect(again).To(Equal(got), "repeated observation rewrote status")
+
+	// A later nonterminal observation or Ready leaves the failure history in place.
+	later, _ := observeWorkerFixture(got, withInstalled("False", "InstallationInProgress"), exists)
+	Expect(later[0].Phase).To(Equal(workerPhaseBinding))
+	Expect(later[0].LastFailureReason).To(Equal(reasonAgentInstallationFailed))
+	Expect(later[0].LastFailureTime).To(Equal(&failedAt))
+	ready, _ := observeWorkerFixture(got, withInstalled("True", "InstallationCompleted"), exists)
+	Expect(ready[0].Phase).To(Equal(workerPhaseReady))
+	Expect(ready[0].LastFailureReason).To(Equal(reasonAgentInstallationFailed))
+})
+
 // Legacy attempt clocks are migrated once: a pre-existing
 // attempt inherits the backing BMI's creation time when usable, otherwise a single
 // observation-time origin. Neither is refreshed by later reconciles.

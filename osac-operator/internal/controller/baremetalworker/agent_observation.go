@@ -6,7 +6,9 @@ package baremetalworker
 import (
 	"context"
 	"fmt"
+	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -59,6 +61,8 @@ func (r *Reconciler) listAgents(ctx context.Context, co *v1alpha1.ClusterOrder) 
 // established binding; an absent, ambiguous or invalid association fails closed
 // (ambiguous stays WaitingForAgent; invalid is returned as an error). Protected
 // Failed/Unbinding/Deleting workers are never projected back into a normal phase.
+// An established Agent's explicit installation failure is reported only through
+// the worker's diagnostic LastFailure fields; see projectAgentInstallationFailure.
 func projectAgentWorkerPhases(
 	co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
 ) ([]v1alpha1.WorkerStatus, error) {
@@ -74,12 +78,73 @@ func projectAgentWorkerPhases(
 		}
 		if association.state == agentEstablished {
 			w.Phase = deriveWorkerPhase(association.agent, w.Name)
+			projectAgentInstallationFailure(w, association.agent)
 			continue
 		}
 		// No established association (absent or ambiguous): never advance readiness.
 		w.Phase = workerPhaseWaitingForAgent
 	}
 	return result, nil
+}
+
+// projectAgentInstallationFailure reports a Binding worker whose established
+// Agent explicitly reports Installed=False with reason InstallationFailed.
+// It is a status-only diagnostic (OSAC-8724): the worker phase stays Binding, so
+// counts, WorkersFailed, retry, cleanup and remediation are unchanged. Only a
+// stable reason and the Agent name are recorded, never the Agent's free-form
+// condition message or debug state. The failure time is the condition's own
+// transition time, so repeated observations do not rewrite status. Like every
+// other failure reason it is history: it is never cleared here, only replaced
+// by a later failure or reset with the attempt count by resetHealthyWorkers.
+func projectAgentInstallationFailure(w *v1alpha1.WorkerStatus, agent *unstructured.Unstructured) {
+	failed, since := agentInstallationFailure(agent)
+	if !failed || w.Phase != workerPhaseBinding {
+		return
+	}
+	w.LastFailureReason = reasonAgentInstallationFailed
+	w.LastFailureMessage = fmt.Sprintf("agent %s reported installation failed", agent.GetName())
+	w.LastFailureTime = since
+}
+
+// agentInstallationFailure reports whether the Agent's Installed condition is
+// explicitly False with reason InstallationFailed, and the condition's parsed
+// lastTransitionTime when present. Every other status or reason, including an
+// absent condition, is not a terminal installation failure.
+func agentInstallationFailure(agent *unstructured.Unstructured) (bool, *metav1.Time) {
+	condition := agentInstalledCondition(agent)
+	if condition == nil {
+		return false, nil
+	}
+	status, _, _ := unstructured.NestedString(condition, "status")
+	reason, _, _ := unstructured.NestedString(condition, "reason")
+	if status != "False" || reason != agentInstallationFailedReason {
+		return false, nil
+	}
+	raw, _, _ := unstructured.NestedString(condition, "lastTransitionTime")
+	parsed, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return true, nil
+	}
+	since := metav1.NewTime(parsed)
+	return true, &since
+}
+
+// agentInstalledCondition returns the Agent's Installed condition, if any.
+func agentInstalledCondition(agent *unstructured.Unstructured) map[string]interface{} {
+	if agent == nil {
+		return nil
+	}
+	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
+	for _, rawCondition := range conditions {
+		condition, ok := rawCondition.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if typeName, _, _ := unstructured.NestedString(condition, "type"); typeName == "Installed" {
+			return condition
+		}
+	}
+	return nil
 }
 
 func eligibleForAgentObservation(w v1alpha1.WorkerStatus) bool {
@@ -103,17 +168,7 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 	if agent == nil {
 		return false
 	}
-
-	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
-	for _, rawCondition := range conditions {
-		condition, ok := rawCondition.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		typeName, _, _ := unstructured.NestedString(condition, "type")
-		if typeName != "Installed" {
-			continue
-		}
+	if condition := agentInstalledCondition(agent); condition != nil {
 		status, _, _ := unstructured.NestedString(condition, "status")
 		return status == "True"
 	}

@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 
 from tests.e2e.caas.readiness_diagnostics import snapshot_cluster_readiness
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
@@ -70,6 +71,10 @@ _WORKER_AGENT_RETRIES = 61
 _WORKER_AGENT_DELAY = 10
 _WORKER_INSTALL_RETRIES = 121
 _WORKER_INSTALL_DELAY = 10
+_WORKER_NAME_LABEL = "osac.openshift.io/worker-name"
+_AGENT_INSTALLATION_FAILED = "InstallationFailed"
+# Worker phases whose Agent the operator is replacing or retiring, not installing.
+_INACTIVE_WORKER_PHASES = frozenset({"Failed", "Unbinding", "Deleting"})
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
 
@@ -878,17 +883,63 @@ def _agent_installed(agent: dict[str, Any]) -> bool:
     )
 
 
+def _active_worker_names(cluster_order: dict[str, Any]) -> set[str]:
+    """The ClusterOrder's worker slots that are still being installed, not replaced or retired."""
+    return {
+        str(worker["name"])
+        for worker in cluster_order.get("status", {}).get("workers") or []
+        if worker.get("name") and worker.get("phase") not in _INACTIVE_WORKER_PHASES
+    }
+
+
+def _worker_agent_installation_failure(agent: dict[str, Any], workers: set[str]) -> tuple[str, str] | None:
+    """The (worker, Agent) names when an active worker's Agent reports Installed=False/InstallationFailed.
+
+    Only that exact condition is terminal; every other status or reason is ordinary progress.
+    """
+    metadata = agent.get("metadata", {})
+    worker = metadata.get("labels", {}).get(_WORKER_NAME_LABEL)
+    if worker not in workers:
+        return None
+    for condition in agent.get("status", {}).get("conditions", []):
+        if condition.get("type") == "Installed":
+            if condition.get("status") == "False" and condition.get("reason") == _AGENT_INSTALLATION_FAILED:
+                return str(worker), str(metadata.get("name", ""))
+            return None
+    return None
+
+
 def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int) -> None:
-    """Report install progress until every worker Agent reports itself installed."""
+    """Report install progress until every worker Agent reports itself installed.
+
+    Only Agents bound to the ClusterOrder's active worker slots count, so
+    unbound, replaced or retiring Agents neither satisfy nor fail the wait. It
+    stops early when such an Agent reports Installed=False with reason
+    InstallationFailed: that attempt will not converge, so waiting out the budget
+    only delays the failure. The failure names the worker and Agent, never the
+    Agent's free-form status text.
+    """
     logger.info("CaaS phase: starting install")
     previous = ""
     last_agents: list[dict[str, Any]] | None = None
+    # Kept beside the installed count, which stays the polled value so a timeout
+    # still reports it as the last observation.
+    failed: list[tuple[str, str]] = []
 
     def _check() -> int:
-        nonlocal previous, last_agents
+        nonlocal previous, last_agents, failed
+        workers = _active_worker_names(k8s.get_json(resource="clusterorder", name=co_name))
         agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=namespace)
         last_agents = agents
-        installed = sum(1 for agent in agents if _agent_installed(agent))
+        installed = sum(
+            1
+            for agent in agents
+            if _agent_installed(agent)
+            and agent.get("metadata", {}).get("labels", {}).get(_WORKER_NAME_LABEL) in workers
+        )
+        failed = sorted(f for agent in agents if (f := _worker_agent_installation_failure(agent, workers)) is not None)
+        if failed:
+            return installed
         pending = sorted({_agent_install_progress(agent) for agent in agents if not _agent_installed(agent)})
         current = "; ".join(pending)
         if current != previous:
@@ -898,9 +949,9 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
         return installed
 
     try:
-        poll_until(
+        installed = poll_until(
             fn=_check,
-            until=lambda installed: installed >= expected_agents,
+            until=lambda installed: installed >= expected_agents or bool(failed),
             retries=_WORKER_INSTALL_RETRIES,
             delay=_WORKER_INSTALL_DELAY,
             description=f"{co_name} worker Agents installing",
@@ -939,6 +990,17 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
         except Exception:
             logger.warning("CaaS Agent diagnostics unavailable")
         raise
+    # An active worker's terminal failure wins even when other Agents are installed.
+    if failed:
+        details = ", ".join(f"worker {worker} (Agent {agent})" for worker, agent in failed)
+        raise E2EFailure(
+            Kind.ASSERTION,
+            sanitize_text(
+                f"{co_name} worker Agent installation failed: {details} reported "
+                f"Installed=False reason {_AGENT_INSTALLATION_FAILED}; {installed} of {expected_agents} installed"
+            ),
+            ids={"cluster_order": co_name, "worker": failed[0][0], "agent": failed[0][1]},
+        )
     logger.info("CaaS phase: install done")
     logger.info("CaaS: installation finished on %d worker Agent(s)", expected_agents)
 

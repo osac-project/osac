@@ -12,6 +12,7 @@ import pytest
 
 from tests.e2e.core import helpers, runner
 from tests.e2e.core import k8s_client as k8s_client_module
+from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas import networking_lifecycle_helpers
@@ -1185,7 +1186,10 @@ def _agent(*, name: str, state: str = "installing-in-progress", installed: bool 
         "metadata": {
             "name": name,
             "namespace": "osac",
-            "labels": {"infraenvs.agent-install.openshift.io": "order-a-infraenv"},
+            "labels": {
+                "infraenvs.agent-install.openshift.io": "order-a-infraenv",
+                "osac.openshift.io/worker-name": f"worker-{name}",
+            },
         },
         "status": {
             "debugInfo": {"state": state},
@@ -1227,6 +1231,7 @@ def test_wait_for_worker_installation_reports_the_install_stage(
     observations = iter([[installing], [installing], [rebooted], [finished]])
     k8s = Mock()
     k8s.list_json.side_effect = lambda **_kwargs: {"items": next(observations)}
+    k8s.get_json.return_value = _worker_order(**{"worker-agent-0": "Binding"})
     monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
     caplog.set_level("INFO", logger="tests.e2e.core.helpers")
 
@@ -1240,6 +1245,105 @@ def test_wait_for_worker_installation_reports_the_install_stage(
         "CaaS phase: install done",
         "CaaS: installation finished on 1 worker Agent(s)",
     ]
+
+
+def _worker_order(**phases: str) -> dict:
+    return {"status": {"workers": [{"name": name, "phase": phase} for name, phase in phases.items()]}}
+
+
+def _bound_agent(*, name: str, status: str, reason: str) -> dict:
+    agent = _agent(name=name, state="error")
+    agent["status"]["debugInfo"]["stateInfo"] = f"see https://assisted.example/logs {_FAKE_QUOTED_CREDENTIAL}"
+    agent["status"]["conditions"] = [
+        {"type": "Installed", "status": status, "reason": reason, "message": _FAKE_QUOTED_CREDENTIAL}
+    ]
+    return agent
+
+
+def test_wait_for_worker_installation_stops_on_a_failed_worker_agent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Only the exact Installed=False/InstallationFailed condition is terminal; the
+    # failure names the worker and Agent without their free-form status text.
+    observations = iter(
+        [
+            [_bound_agent(name="agent-0", status="False", reason="InstallationInProgress")],
+            [_bound_agent(name="agent-0", status="False", reason="InstallationFailed")],
+        ]
+    )
+    k8s = Mock()
+    k8s.list_json.side_effect = lambda **_kwargs: {"items": next(observations)}
+    k8s.get_json.return_value = _worker_order(**{"worker-agent-0": "Binding"})
+    monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
+    caplog.set_level("INFO")
+
+    with pytest.raises(E2EFailure) as raised:
+        helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    assert raised.value.kind is Kind.ASSERTION
+    assert raised.value.ids == {"cluster_order": "order-a", "worker": "worker-agent-0", "agent": "agent-0"}
+    assert str(raised.value) == (
+        "order-a worker Agent installation failed: worker worker-agent-0 (Agent agent-0) reported "
+        "Installed=False reason InstallationFailed; 0 of 1 installed"
+    )
+    assert k8s.list_json.call_count == 2
+    assert "assisted.example" not in str(raised.value)
+    assert _FAKE_QUOTED_CREDENTIAL not in caplog.text + str(raised.value)
+
+
+_FAILED = {"status": "False", "reason": "InstallationFailed"}
+_INSTALLED = {"status": "True", "reason": "InstallationCompleted"}
+
+
+@pytest.mark.parametrize(
+    ("agents", "phases", "expected", "fails"),
+    [
+        # Installed Agents of other active workers never mask an active worker's failure.
+        ([("a", _FAILED), ("b", _INSTALLED), ("c", _INSTALLED)], {"a": "Binding", "b": "Ready", "c": "Ready"}, 2, True),
+        # A replaced or retiring worker's failed Agent is not part of this installation.
+        ([("a", _FAILED), ("b", _INSTALLED)], {"a": "Unbinding", "b": "Ready"}, 1, False),
+        ([("a", _FAILED), ("b", _INSTALLED)], {"a": "Failed", "b": "Ready"}, 1, False),
+        # An Agent bound to no current worker slot is ignored.
+        ([("a", _FAILED), ("b", _INSTALLED)], {"b": "Ready"}, 1, False),
+    ],
+    ids=["masked-by-installed", "retiring-worker", "replaced-worker", "no-worker-slot"],
+)
+def test_wait_for_worker_installation_scopes_agents_to_active_workers(
+    monkeypatch: pytest.MonkeyPatch,
+    agents: list[tuple[str, dict[str, str]]],
+    phases: dict[str, str],
+    expected: int,
+    fails: bool,
+) -> None:
+    items = [_bound_agent(name=name, **condition) for name, condition in agents]
+    k8s = Mock()
+    k8s.list_json.return_value = {"items": items}
+    k8s.get_json.return_value = _worker_order(**{f"worker-{name}": phase for name, phase in phases.items()})
+    monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
+
+    if fails:
+        with pytest.raises(E2EFailure, match="worker worker-a \\(Agent a\\) reported Installed=False"):
+            helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=expected)
+    else:
+        helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=expected)
+    assert k8s.list_json.call_count == 1
+
+
+def test_wait_for_worker_installation_counts_only_active_workers_as_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A retiring worker's installed Agent does not stand in for a pending active worker.
+    retiring = _bound_agent(name="a", **_INSTALLED)
+    observations = iter([[retiring, _agent(name="b")], [retiring, _agent(name="b", state="installed", installed=True)]])
+    k8s = Mock()
+    k8s.list_json.side_effect = lambda **_kwargs: {"items": next(observations)}
+    order = _worker_order(**{"worker-a": "Deleting", "worker-b": "Binding"})
+    # A failed ClusterOrder read is retried like a failed Agent list.
+    k8s.get_json.side_effect = [subprocess.CalledProcessError(1, ["kubectl"]), order, order]
+    monkeypatch.setattr(runner.time, "sleep", lambda _delay: None)
+
+    helpers.wait_for_worker_installation(k8s=k8s, co_name="order-a", namespace="osac", expected_agents=1)
+
+    assert k8s.get_json.call_count == 3
+    assert k8s.list_json.call_count == 2
 
 
 @pytest.mark.parametrize(("section", "field"), [("debugInfo", "stateInfo"), ("progress", "currentStage")])

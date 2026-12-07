@@ -47,3 +47,37 @@
 - name: OSAC AAP
   ansible.builtin.include_role:
     name: infra.aap_configuration.dispatch
+  vars:
+    # The dispatcher's order is create-oriented: providers before
+    # consumers. That is exactly backwards for platform_state: absent --
+    # every consumer role would fail looking up a provider an earlier
+    # role already deleted (inventories before the inventory-source
+    # update, job templates before the workflows referencing them, the
+    # organization before everything -- live-verified). Deleting the
+    # organization alone is no alternative: AAP SET-NULLs the
+    # organization on job templates, projects, workflows and instance
+    # groups instead of removing them, leaving same-named orphans that
+    # break every later run sharing the prefix (live-verified: the next
+    # bootstrap failed on 'returned 2 items, expected 1' against a
+    # leftover from a previous run's organization delete). Deprovision
+    # therefore runs the same composed list in reverse: consumers
+    # first, the organization last. The composition and the exclude
+    # filter mirror the dispatch role's own default and must stay in
+    # sync with it; the sub-lists resolve lazily inside the dispatch
+    # role, where they are defined.
+    aap_configuration_dispatcher_roles: >-
+      {{ ((gateway_configuration_dispatcher_roles
+           + hub_configuration_dispatcher_roles
+           + (hub_configuration_dispatcher_roles_publish
+              if hub_configuration_dispatcher_roles_include_publish else [])
+           + controller_configuration_dispatcher_roles
+           + eda_configuration_dispatcher_roles)
+         if (platform_state | default('present') != 'absent') else
+         ((gateway_configuration_dispatcher_roles
+           + hub_configuration_dispatcher_roles
+           + (hub_configuration_dispatcher_roles_publish
+              if hub_configuration_dispatcher_roles_include_publish else [])
+           + controller_configuration_dispatcher_roles
+           + eda_configuration_dispatcher_roles)
+          | reverse))
+         | rejectattr('role', 'in', aap_configuration_dispatcher_exclude_roles) }}

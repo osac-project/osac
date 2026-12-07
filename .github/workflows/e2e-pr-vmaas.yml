@@ -35,14 +35,6 @@ on:
         required: false
         type: string
         default: ""
-      test-suite:
-        description: "vmaas for the normal suite, or mcp for the deployed MCP lifecycle"
-        required: false
-        type: choice
-        default: "vmaas"
-        options:
-          - "vmaas"
-          - "mcp"
       # The decision sends these two with every suite. They are not used: `verify` reads the author and association from
       # the pull request, so a dispatch cannot claim to be a member.
       fork-pr-author:
@@ -78,7 +70,6 @@ jobs:
     uses: ./.github/workflows/e2e-vmaas-full-install.yml
     with:
       tier: ${{ inputs.tier }}
-      test-suite: ${{ inputs.test-suite }}
       repo: ${{ inputs.repo }}
       sha: ${{ inputs.sha }}
       pr-number: ${{ inputs.pr-number }}

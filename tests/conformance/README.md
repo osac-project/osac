@@ -132,12 +132,20 @@ A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
 
 A target whose chart predates `osac-release-info` has no installed release to
-pass, so the checked commands above cannot be used against it. Build without
-`OSAC_RELEASE` and run with `--skip-release-check`, leaving out both the build
-argument and the `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` override:
+pass, so the checked commands above cannot be used against it. Build from the
+repository root without `OSAC_RELEASE`:
 
 ```sh
 podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+```
+
+Then, from the prepared run directory, use a fresh per-run results directory as
+above and run with `--skip-release-check`, leaving out the
+`OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` override:
+
+```sh
+mkdir -p results
+run_dir=$(mktemp -d results/run-XXXXXX)
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/$run_dir:/results:Z" \

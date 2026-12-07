@@ -44,12 +44,19 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 		fixtures []billingfake.AccountSpec
 	)
 
-	BeforeEach(func(ctx context.Context) {
+	// The stub, its TLS listener and the patched grpc-server are shared by the whole serial block, so the block
+	// rolls the deployment once instead of once per spec.
+	BeforeAll(func(ctx context.Context) {
 		listen := os.Getenv("OSAC_IT_BILLING_STUB_LISTEN")
 		origin := os.Getenv("OSAC_IT_BILLING_STUB_URL")
 		if listen == "" || origin == "" {
 			Skip("OSAC_IT_BILLING_STUB_LISTEN and OSAC_IT_BILLING_STUB_URL are not set")
 		}
+		stub = billingstub.New(billingfake.Scenario{})
+		configureBillingStub(ctx, stub, listen, origin)
+	})
+
+	BeforeEach(func() {
 		// Discovery retains provider accounts across runs. Never reuse a provider reference or display name.
 		suffix := uuid.New()
 		fixtures = []billingfake.AccountSpec{
@@ -58,8 +65,7 @@ var _ = Describe("Billing account naming", Label("billing", "billing-configured"
 			{ID: uuid.New(), Name: "naming-account-z-" + suffix, ExternalID: "naming-z-" + suffix,
 				RawStatus: "Active", ApprovalStatus: "Approved"},
 		}
-		stub = billingstub.New(billingfake.Scenario{Accounts: fixtures})
-		configureBillingStub(ctx, stub, listen, origin)
+		stub.SetScenario(billingfake.Scenario{Accounts: fixtures})
 	})
 
 	It("serves provider_external_id over deployed private REST and CLI", func(ctx context.Context) {

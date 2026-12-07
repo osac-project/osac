@@ -88,6 +88,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		stubURL        string
 		accounts       []billingfake.AccountSpec
 		correlationIDs []string
+		// requestsAtStart is where this spec's provider requests begin in the stub's shared log.
+		requestsAtStart int
 	)
 
 	// The scenario lists the substring-only candidate before the exact match, so a resolver that keeps the first
@@ -141,12 +143,21 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(checked).To(BeNumerically(">", 0))
 	}
 
-	BeforeEach(func(ctx context.Context) {
+	// The stub, its TLS listener and the patched grpc-server are shared by the whole serial block: restarting the
+	// deployment per spec cost two rollouts each. The scenario and the request log offset change per spec instead.
+	BeforeAll(func(ctx context.Context) {
 		listen := os.Getenv("OSAC_IT_BILLING_STUB_LISTEN")
 		stubURL = os.Getenv("OSAC_IT_BILLING_STUB_URL")
 		if listen == "" || stubURL == "" {
 			Skip("OSAC_IT_BILLING_STUB_LISTEN and OSAC_IT_BILLING_STUB_URL are not set")
 		}
+		// The readiness gate only probes capabilities, so the initial provider state does not matter; every spec
+		// replaces it before touching the provider.
+		stub = billingstub.New(billingfake.Scenario{})
+		configureBillingStub(ctx, stub, listen, stubURL)
+	})
+
+	BeforeEach(func() {
 		// Discovery retains OSAC account/history rows. Never reuse a provider reference, display name, or tenant
 		// between specs or reruns, including when the same database is reused.
 		suffix := uuid.New()
@@ -158,8 +169,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 			{ID: uuid.New(), Name: "billing-stub-second-" + suffix, ExternalID: "billing-correlation-" + suffix + "-other",
 				RawStatus: "Active", ApprovalStatus: "Approved"},
 		}
-		stub = billingstub.New(accountScenario())
-		configureBillingStub(ctx, stub, listen, stubURL)
+		stub.SetScenario(accountScenario())
+		requestsAtStart = len(stub.Requests())
 	})
 
 	// Each List reaches the deployed private service; no database fixture inserts or fake adapter are involved.
@@ -287,6 +298,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		}
 		// A single 1001-account provider walk is deliberately MALFORMED (20 x 50 maximum).
 		// This positive case accumulates retained rows across two separately bounded walks instead.
+		baseline := stub.Succeeded("ListAccounts")
 		stub.SetScenario(billingfake.Scenario{Accounts: inventory[:1000]})
 		client := privatev1.NewBillingAccountsClient(tool.InternalView().AdminConn())
 		filter := fmt.Sprintf("this.status.display_name.startsWith(%q)", prefix)
@@ -305,12 +317,12 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 			}, time.Minute, time.Second).Should(Succeed())
 		}
 		eventuallyStored(1000)
-		before := stub.Succeeded("ListAccounts")
-		Expect(before).To(Equal(50), "the first legal discovery uses 50 ordinary 20-account pages")
+		firstEpoch := stub.Succeeded("ListAccounts")
+		Expect(firstEpoch-baseline).To(Equal(50), "the first legal discovery uses 50 ordinary 20-account pages")
 		stub.SetScenario(billingfake.Scenario{Accounts: inventory[1000:]})
 		// Poll List through the normal 30-second freshness window; no sleep, restart or cache override.
 		eventuallyStored(1001)
-		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", before))
+		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", firstEpoch))
 		pagedNames := map[string]bool{}
 		for offset := int32(0); offset < 1001; offset += 37 {
 			page, err := client.List(ctx, privatev1.BillingAccountsListRequest_builder{
@@ -373,11 +385,20 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				RawStatus: "Active", ApprovalStatus: "Approved"}
 		}
 		stub.SetScenario(billingfake.Scenario{Accounts: inventory})
-		response, err := privatev1.NewBillingAccountsClient(tool.InternalView().AdminConn()).List(ctx,
-			privatev1.BillingAccountsListRequest_builder{}.Build())
-		Expect(response).To(BeNil())
-		expectBillingReason(err, "MALFORMED")
-		Expect(stub.Succeeded("ListAccounts")).To(Equal(50))
+		baseline := stub.Succeeded("ListAccounts")
+		client := privatev1.NewBillingAccountsClient(tool.InternalView().AdminConn())
+		// A previous spec can leave the shared grpc-server's discovery freshness window open, and a List inside
+		// it serves the stored page without a provider walk. Retry until the oversized walk is admitted.
+		var listErr error
+		Eventually(ctx, func(g Gomega) {
+			response, err := client.List(ctx, privatev1.BillingAccountsListRequest_builder{}.Build())
+			listErr = err
+			g.Expect(response).To(BeNil())
+			g.Expect(err).To(HaveOccurred())
+			g.Expect(err.Error()).To(ContainSubstring("MALFORMED"))
+		}, time.Minute, time.Second).Should(Succeed())
+		expectBillingReason(listErr, "MALFORMED")
+		Expect(stub.Succeeded("ListAccounts") - baseline).To(Equal(50))
 		home := newBillingCLI(ctx, newTenant(ctx), true)
 		for _, format := range []string{"table", "json", "yaml"} {
 			// The failed API call above opens the deployment's discovery-failure backoff. Poll until a fresh walk is
@@ -398,6 +419,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 	})
 
 	It("observes provider IDs during discovery and establishes attribution on Create and reassignment Update using exact-match reads only", func(ctx context.Context) {
+		getAccountCalls := stub.Succeeded("GetAccount")
 		first := findAccount(ctx, accounts[0].Name)
 		second := findAccount(ctx, accounts[1].Name)
 		Expect(first.GetId()).ToNot(BeEmpty())
@@ -409,7 +431,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(first.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[0].ExternalID))
 		Expect(second.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[1].ExternalID))
 		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", 0))
-		Expect(stub.Succeeded("GetAccount")).To(BeZero(), "discovery must not resolve attribution")
+		Expect(stub.Succeeded("GetAccount")).To(Equal(getAccountCalls), "discovery must not resolve attribution")
 		Expect(stub.Writes()).To(BeEmpty(), "discovery must not perform account writes")
 		tenant := newTenant(ctx)
 		home := newBillingCLI(ctx, tenant, true)
@@ -666,7 +688,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		}, time.Minute, time.Second).Should(Succeed())
 		Expect(stub.Succeeded("HealthCheck")).To(BeNumerically(">", 0))
 		// The pod sends the mounted credential to the configured API path.
-		Expect(stub.Requests()).To(ContainElement(SatisfyAll(HaveField("Op", "HealthCheck"),
+		Expect(stub.Requests()[requestsAtStart:]).To(ContainElement(SatisfyAll(HaveField("Op", "HealthCheck"),
 			HaveField("Path", HavePrefix("/api/v1/external/")), HaveField("Authorization", "Bearer "+billingStubToken))))
 		Expect(stub.Writes()).To(BeEmpty())
 		expectCleanLog(ctx)
@@ -719,7 +741,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(row.GetCatalogItemMatches()).To(ContainElement(item.GetMetadata().GetName()))
 
 		By("proving the pod made only the three expected provider GETs, never writes")
-		Expect(stub.Requests()).To(ConsistOf(
+		Expect(stub.Requests()[requestsAtStart:]).To(ConsistOf(
 			SatisfyAll(HaveField("Op", "FindServiceByName"),
 				HaveField("Path", "/api/v1/external/services")),
 			SatisfyAll(HaveField("Op", "ListPriceableAttributes"),
@@ -727,7 +749,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 			SatisfyAll(HaveField("Op", "GetServiceRateCard"),
 				HaveField("Path", "/api/v1/external/services/billing-it-compute/rate-cards/USD")),
 		))
-		Expect(stub.Requests()).To(HaveEach(SatisfyAll(HaveField("Method", http.MethodGet),
+		Expect(stub.Requests()[requestsAtStart:]).To(HaveEach(SatisfyAll(HaveField("Method", http.MethodGet),
 			HaveField("Failed", false), HaveField("Authorization", "Bearer "+billingStubToken))))
 		Expect(stub.Writes()).To(BeEmpty())
 		expectCleanLog(ctx)
@@ -743,7 +765,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 			g.Expect(object.GetMessage()).To(Equal("billing provider account API is unavailable"))
 		}, time.Minute, time.Second).Should(Succeed())
 		// A failed HealthCheck the stub served proves the probe reached it, not a config or TLS rejection.
-		Expect(stub.Requests()).To(ContainElement(SatisfyAll(HaveField("Op", "HealthCheck"),
+		Expect(stub.Requests()[requestsAtStart:]).To(ContainElement(SatisfyAll(HaveField("Op", "HealthCheck"),
 			HaveField("Failed", true))))
 		Expect(stub.Writes()).To(BeEmpty())
 		expectCleanLog(ctx)

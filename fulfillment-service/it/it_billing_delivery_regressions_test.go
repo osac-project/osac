@@ -47,11 +47,18 @@ var _ = Describe("Billing delivery regressions", Label("billing", "billing-confi
 	var assignments privatev1.TenantBillingAssignmentsClient
 	var tenants privatev1.TenantsClient
 
-	BeforeEach(func(ctx context.Context) {
+	// The stub, its TLS listener and the patched grpc-server are shared by the whole serial block, so the block
+	// rolls the deployment once instead of once per spec.
+	BeforeAll(func(ctx context.Context) {
 		stubURL, listen := os.Getenv("OSAC_IT_BILLING_STUB_URL"), os.Getenv("OSAC_IT_BILLING_STUB_LISTEN")
 		if stubURL == "" || listen == "" {
 			Skip("OSAC_IT_BILLING_STUB_LISTEN and OSAC_IT_BILLING_STUB_URL are not set")
 		}
+		stub = billingstub.New(billingfake.Scenario{})
+		configureBillingStub(ctx, stub, listen, stubURL)
+	})
+
+	BeforeEach(func() {
 		suffix := uuid.New()
 		accounts = []billingfake.AccountSpec{
 			{ID: uuid.New(), Name: "billing-delivery-first-" + suffix, ExternalID: "delivery-first-" + suffix,
@@ -59,8 +66,7 @@ var _ = Describe("Billing delivery regressions", Label("billing", "billing-confi
 			{ID: uuid.New(), Name: "billing-delivery-second-" + suffix, ExternalID: "delivery-second-" + suffix,
 				RawStatus: "Active", ApprovalStatus: "Approved"},
 		}
-		stub = billingstub.New(billingfake.Scenario{Accounts: accounts})
-		configureBillingStub(ctx, stub, listen, stubURL)
+		stub.SetScenario(billingfake.Scenario{Accounts: accounts})
 		assignments = privatev1.NewTenantBillingAssignmentsClient(tool.InternalView().AdminConn())
 		tenants = privatev1.NewTenantsClient(tool.InternalView().AdminConn())
 	})

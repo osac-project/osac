@@ -883,30 +883,33 @@ def _agent_installed(agent: dict[str, Any]) -> bool:
     )
 
 
+def _agent_installation_failed(agent: dict[str, Any]) -> bool:
+    """Whether the Agent's Installed condition is exactly False with reason InstallationFailed.
+
+    That is the terminal failure Assisted Service reports for an ended attempt;
+    no other condition counts as a failure.
+    """
+    for condition in agent.get("status", {}).get("conditions", []):
+        if condition.get("type") == "Installed":
+            return condition.get("status") == "False" and condition.get("reason") == _AGENT_INSTALLATION_FAILED
+    return False
+
+
+def _agent_worker_name(agent: dict[str, Any]) -> str | None:
+    """Return the worker the operator bound this Agent to, if any."""
+    return agent.get("metadata", {}).get("labels", {}).get(_WORKER_NAME_LABEL)
+
+
 def _active_worker_names(cluster_order: dict[str, Any]) -> set[str]:
-    """The ClusterOrder's worker slots that are still being installed, not replaced or retired."""
+    """Return the worker slots the install wait considers, ready ones included.
+
+    Workers being replaced or retired are excluded.
+    """
     return {
         str(worker["name"])
         for worker in cluster_order.get("status", {}).get("workers") or []
         if worker.get("name") and worker.get("phase") not in _INACTIVE_WORKER_PHASES
     }
-
-
-def _worker_agent_installation_failure(agent: dict[str, Any], workers: set[str]) -> tuple[str, str] | None:
-    """The (worker, Agent) names when an active worker's Agent reports Installed=False/InstallationFailed.
-
-    Only that exact condition is terminal; every other status or reason is ordinary progress.
-    """
-    metadata = agent.get("metadata", {})
-    worker = metadata.get("labels", {}).get(_WORKER_NAME_LABEL)
-    if worker not in workers:
-        return None
-    for condition in agent.get("status", {}).get("conditions", []):
-        if condition.get("type") == "Installed":
-            if condition.get("status") == "False" and condition.get("reason") == _AGENT_INSTALLATION_FAILED:
-                return str(worker), str(metadata.get("name", ""))
-            return None
-    return None
 
 
 def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int) -> None:
@@ -922,8 +925,8 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
     logger.info("CaaS phase: starting install")
     previous = ""
     last_agents: list[dict[str, Any]] | None = None
-    # Kept beside the installed count, which stays the polled value so a timeout
-    # still reports it as the last observation.
+    # (worker, Agent) names from the latest observation. _check still returns the
+    # installed count, so a timeout reports it as the last observation.
     failed: list[tuple[str, str]] = []
 
     def _check() -> int:
@@ -931,13 +934,13 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
         workers = _active_worker_names(k8s.get_json(resource="clusterorder", name=co_name))
         agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=namespace)
         last_agents = agents
-        installed = sum(
-            1
-            for agent in agents
-            if _agent_installed(agent)
-            and agent.get("metadata", {}).get("labels", {}).get(_WORKER_NAME_LABEL) in workers
+        active = [agent for agent in agents if _agent_worker_name(agent) in workers]
+        installed = sum(1 for agent in active if _agent_installed(agent))
+        failed = sorted(
+            (str(_agent_worker_name(agent)), str(agent.get("metadata", {}).get("name", "")))
+            for agent in active
+            if _agent_installation_failed(agent)
         )
-        failed = sorted(f for agent in agents if (f := _worker_agent_installation_failure(agent, workers)) is not None)
         if failed:
             return installed
         pending = sorted({_agent_install_progress(agent) for agent in agents if not _agent_installed(agent)})

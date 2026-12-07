@@ -192,7 +192,7 @@ var _ = It("starts a new continuous healthy interval after a Ready demotion", fu
 	Expect(got[0].ReadySince.Time.After(stale.Time)).To(BeTrue(), "re-entry reused a disconnected interval: %+v", got[0].ReadySince)
 })
 
-// OSAC-8724: an established Agent's explicit Installed=False/InstallationFailed
+// An established Agent's explicit Installed=False/InstallationFailed
 // is a status-only worker diagnostic. The worker stays Binding with its retry
 // history, nothing reaches WorkersFailed, the Agent's free-form message is not
 // copied, and the record is failure history: no later observation clears it.
@@ -223,7 +223,7 @@ var _ = It("reports an established Agent installation failure without remediatio
 	Expect(pending[0].LastFailureReason).To(Equal(eventReasonAgentRegistrationTimeout))
 	Expect(pending[0].LastFailureTime).To(Equal(&stamp))
 
-	got, _ := observeWorkerFixture([]v1alpha1.WorkerStatus{w}, withInstalled("False", agentInstallationFailedReason), exists)
+	got, _ := observeWorkerFixture([]v1alpha1.WorkerStatus{w}, withInstalled("False", agentReasonInstallationFailed), exists)
 	Expect(got).To(HaveLen(1))
 	Expect(got[0].Phase).To(Equal(workerPhaseBinding), "installation failure changed the phase: %+v", got[0])
 	Expect(got[0].LastFailureReason).To(Equal(reasonAgentInstallationFailed))
@@ -235,7 +235,7 @@ var _ = It("reports an established Agent installation failure without remediatio
 	Expect(FormatWorkersFailed(got)).To(BeEmpty(), "installation failure fed WorkersFailed")
 
 	// A repeated observation is stable, so it causes no further status write.
-	again, _ := observeWorkerFixture(got, withInstalled("False", agentInstallationFailedReason), exists)
+	again, _ := observeWorkerFixture(got, withInstalled("False", agentReasonInstallationFailed), exists)
 	Expect(again).To(Equal(got), "repeated observation rewrote status")
 
 	// A later nonterminal observation or Ready leaves the failure history in place.

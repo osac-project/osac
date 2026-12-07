@@ -61,8 +61,8 @@ func (r *Reconciler) listAgents(ctx context.Context, co *v1alpha1.ClusterOrder) 
 // established binding; an absent, ambiguous or invalid association fails closed
 // (ambiguous stays WaitingForAgent; invalid is returned as an error). Protected
 // Failed/Unbinding/Deleting workers are never projected back into a normal phase.
-// An established Agent's explicit installation failure is reported only through
-// the worker's diagnostic LastFailure fields; see projectAgentInstallationFailure.
+// An established Agent's installation failure only adds to the worker's failure
+// history; see projectAgentInstallationFailure.
 func projectAgentWorkerPhases(
 	co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
 ) ([]v1alpha1.WorkerStatus, error) {
@@ -87,29 +87,31 @@ func projectAgentWorkerPhases(
 	return result, nil
 }
 
-// projectAgentInstallationFailure reports a Binding worker whose established
-// Agent explicitly reports Installed=False with reason InstallationFailed.
-// It is a status-only diagnostic (OSAC-8724): the worker phase stays Binding, so
-// counts, WorkersFailed, retry, cleanup and remediation are unchanged. Only a
-// stable reason and the Agent name are recorded, never the Agent's free-form
-// condition message or debug state. The failure time is the condition's own
-// transition time, so repeated observations do not rewrite status. Like every
-// other failure reason it is history: it is never cleared here, only replaced
-// by a later failure or reset with the attempt count by resetHealthyWorkers.
+// projectAgentInstallationFailure records a Binding worker's Agent installation
+// failure in the worker's failure history. The phase stays Binding, so worker
+// counts, WorkersFailed, retry and cleanup do not react to it. The message names
+// only the Agent because its free-form condition message and debug state may
+// carry sensitive details such as signed log URLs. The condition's own
+// transition time keeps repeated observations from rewriting status. As with
+// other failure reasons, nothing here clears it: a later failure replaces it or
+// resetHealthyWorkers resets it together with the attempt count.
 func projectAgentInstallationFailure(w *v1alpha1.WorkerStatus, agent *unstructured.Unstructured) {
-	failed, since := agentInstallationFailure(agent)
-	if !failed || w.Phase != workerPhaseBinding {
+	if w.Phase != workerPhaseBinding {
+		return
+	}
+	failed, failedAt := agentInstallationFailure(agent)
+	if !failed {
 		return
 	}
 	w.LastFailureReason = reasonAgentInstallationFailed
 	w.LastFailureMessage = fmt.Sprintf("agent %s reported installation failed", agent.GetName())
-	w.LastFailureTime = since
+	w.LastFailureTime = failedAt
 }
 
 // agentInstallationFailure reports whether the Agent's Installed condition is
-// explicitly False with reason InstallationFailed, and the condition's parsed
-// lastTransitionTime when present. Every other status or reason, including an
-// absent condition, is not a terminal installation failure.
+// exactly False with reason InstallationFailed, the terminal failure Assisted
+// Service reports for an ended attempt, and returns the condition's
+// lastTransitionTime when it parses. No other condition is treated as failure.
 func agentInstallationFailure(agent *unstructured.Unstructured) (bool, *metav1.Time) {
 	condition := agentInstalledCondition(agent)
 	if condition == nil {
@@ -117,7 +119,7 @@ func agentInstallationFailure(agent *unstructured.Unstructured) (bool, *metav1.T
 	}
 	status, _, _ := unstructured.NestedString(condition, "status")
 	reason, _, _ := unstructured.NestedString(condition, "reason")
-	if status != "False" || reason != agentInstallationFailedReason {
+	if status != "False" || reason != agentReasonInstallationFailed {
 		return false, nil
 	}
 	raw, _, _ := unstructured.NestedString(condition, "lastTransitionTime")

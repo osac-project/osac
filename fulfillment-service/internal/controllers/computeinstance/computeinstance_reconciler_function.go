@@ -1060,13 +1060,8 @@ func (t *task) ensureUserDataSecret(ctx context.Context, owner *osacv1alpha1.Com
 		Name:       t.computeInstance.GetId() + userDataSecretSuffix,
 		LabelKey:   labels.ComputeInstanceUuid,
 		LabelValue: t.computeInstance.GetId(),
-		Owner: metav1.OwnerReference{
-			APIVersion: osacv1alpha1.GroupVersion.String(),
-			Kind:       "ComputeInstance",
-			Name:       owner.GetName(),
-			UID:        owner.GetUID(),
-		},
-		Source: source,
+		Owner:      owner,
+		Source:     source,
 	})
 }
 

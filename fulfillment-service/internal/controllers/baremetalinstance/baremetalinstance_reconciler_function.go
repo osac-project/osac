@@ -1256,18 +1256,13 @@ func equalNetworkAttachments(left, right []bmfov1alpha1.BareMetalNetworkAttachme
 // Kubernetes garbage collection handles cleanup automatically on deletion.
 func (t *task) ensureUserDataSecret(ctx context.Context, owner *bmfov1alpha1.BareMetalInstance) error {
 	return controllers.EnsureUserDataSecret(ctx, controllers.UserDataSecretRequest{
-		Client:     t.hubClient,
-		Logger:     t.r.logger,
-		Namespace:  t.hubNamespace,
-		Name:       t.userDataSecretName,
-		LabelKey:   labels.BareMetalInstanceUuid,
-		LabelValue: t.bareMetalInstance.GetId(),
-		Owner: metav1.OwnerReference{
-			APIVersion: bmfov1alpha1.GroupVersion.String(),
-			Kind:       "BareMetalInstance",
-			Name:       owner.GetName(),
-			UID:        owner.GetUID(),
-		},
+		Client:        t.hubClient,
+		Logger:        t.r.logger,
+		Namespace:     t.hubNamespace,
+		Name:          t.userDataSecretName,
+		LabelKey:      labels.BareMetalInstanceUuid,
+		LabelValue:    t.bareMetalInstance.GetId(),
+		Owner:         owner,
 		Source:        t.bareMetalInstance.GetSpec().GetUserDataSource(),
 		SecretsClient: t.r.secretsClient,
 	})

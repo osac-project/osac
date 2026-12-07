@@ -27,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -46,7 +47,7 @@ var _ = Describe("EnsureUserDataSecret", func() {
 	var (
 		ctx    context.Context
 		scheme *runtime.Scheme
-		owner  metav1.OwnerReference
+		owner  *corev1.ConfigMap
 		source *privatev1.UserDataSource
 	)
 
@@ -54,11 +55,12 @@ var _ = Describe("EnsureUserDataSecret", func() {
 		ctx = context.Background()
 		scheme = runtime.NewScheme()
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
-		owner = metav1.OwnerReference{
-			APIVersion: "osac.openshift.io/v1alpha1",
-			Kind:       "Workload",
-			Name:       "workload",
-			UID:        "workload-uid",
+		owner = &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: hubNamespace,
+				Name:      "workload",
+				UID:       "workload-uid",
+			},
 		}
 		source = privatev1.UserDataSource_builder{
 			Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build(),
@@ -121,7 +123,16 @@ var _ = Describe("EnsureUserDataSecret", func() {
 		}, secret)).To(Succeed())
 		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\n"))
 		Expect(secret.Labels[labelKey]).To(Equal(labelValue))
-		Expect(secret.OwnerReferences).To(ConsistOf(owner))
+		Expect(secret.OwnerReferences).To(HaveLen(1))
+		ownerRef := secret.OwnerReferences[0]
+		Expect(ownerRef.APIVersion).To(Equal("v1"))
+		Expect(ownerRef.Kind).To(Equal("ConfigMap"))
+		Expect(ownerRef.Name).To(Equal("workload"))
+		Expect(ownerRef.UID).To(Equal(types.UID("workload-uid")))
+		Expect(ownerRef.Controller).ToNot(BeNil())
+		Expect(*ownerRef.Controller).To(BeTrue())
+		Expect(ownerRef.BlockOwnerDeletion).ToNot(BeNil())
+		Expect(*ownerRef.BlockOwnerDeletion).To(BeTrue())
 	})
 
 	It("treats a concurrent creation as success", func() {

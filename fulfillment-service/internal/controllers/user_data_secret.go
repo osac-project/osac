@@ -15,12 +15,14 @@ package controllers
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -38,7 +40,7 @@ type UserDataSecretRequest struct {
 	Name          string
 	LabelKey      string
 	LabelValue    string
-	Owner         metav1.OwnerReference
+	Owner         clnt.Object
 	Source        *privatev1.UserDataSource
 	SecretsClient privatev1.SecretsClient
 }
@@ -73,14 +75,16 @@ func EnsureUserDataSecret(ctx context.Context, request UserDataSecretRequest) er
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace:       request.Namespace,
-			Name:            request.Name,
-			Labels:          map[string]string{request.LabelKey: request.LabelValue},
-			OwnerReferences: []metav1.OwnerReference{request.Owner},
+			Namespace: request.Namespace,
+			Name:      request.Name,
+			Labels:    map[string]string{request.LabelKey: request.LabelValue},
 		},
 		StringData: map[string]string{
 			UserDataSecretKey: userData,
 		},
+	}
+	if err := controllerutil.SetControllerReference(request.Owner, secret, request.Client.Scheme()); err != nil {
+		return fmt.Errorf("failed to set user data Secret owner reference: %w", err)
 	}
 
 	err = request.Client.Create(ctx, secret)

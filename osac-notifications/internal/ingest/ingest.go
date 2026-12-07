@@ -35,7 +35,8 @@ type Outcome int
 const (
 	// Accepted means the intent is durable and the Kafka offset may be committed.
 	Accepted Outcome = iota
-	// Rejected means validation failed with no intent. Commit after DLQ write.
+	// Rejected means no intent was stored (validation or permanent input error).
+	// The offset commits after a best-effort DLQ write, even if that write fails.
 	Rejected
 )
 

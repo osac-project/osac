@@ -5,12 +5,15 @@ a durable `notification_intent` row for dedupe, and creates inbox
 `Notification` objects through the fulfillment-service private API.
 
 Validation rejects and permanent fan-out failures are written to
-`osac.notifications.dlq.<tenant>`. Permanent fan-out failures also set intent
+`osac.notifications.dlq.<tenant>` on a best-effort basis: if DLQ publish fails,
+ingest logs the error and still advances the consumer offset, so the event may
+not appear in the DLQ. Permanent fan-out failures also set intent
 `status=failed`.
 
 Fulfillment auth prefers OAuth2 `client_credentials` (same as CSI/operator) so
 access tokens refresh for the process lifetime. A static
-`--fulfillment-token` / `FULFILLMENT_TOKEN` remains for local plaintext only.
+`--fulfillment-token` / `FULFILLMENT_TOKEN` works with TLS or plaintext; plaintext
+is intended for local use.
 
 Topic discovery matches metering adapters: refresh metadata, filter by the
 `osac.notifications.<tenant>` prefix, and bound consume sessions so new tenant
@@ -29,10 +32,11 @@ KAFKA_TLS_ENABLED=false go run ./cmd/osac-notifications \
   --fulfillment-token "$TOKEN"
 ```
 
-Cluster-style client_credentials:
+Cluster-style client_credentials (set brokers via flag or `KAFKA_BROKERS`):
 
 ```bash
 go run ./cmd/osac-notifications \
+  --kafka-brokers kafka.example.com:9093 \
   --db-url postgres://... \
   --fulfillment-grpc fulfillment.example.com:443 \
   --fulfillment-client-id osac-notifications \

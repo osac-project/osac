@@ -1162,7 +1162,7 @@ var _ = Describe("NetBox GetHostNICs", func() {
 		Expect(got).To(Equal([]HostNIC{{MAC: "aa:bb:cc:dd:ee:02"}}))
 	})
 
-	It("errors when the BMH has no NIC inventory, matching metal3", func() {
+	It("returns an empty list when the BMH has no NIC inventory", func() {
 		ctx := context.Background()
 		manager := baremetalhost.NewMockBMHLifecycleManager(gomock.NewController(GinkgoT()))
 		manager.EXPECT().Namespace().Return("baremetal").Times(2)
@@ -1171,8 +1171,8 @@ var _ = Describe("NetBox GetHostNICs", func() {
 		got, err := newNetBoxClient(&selectorQueryTestAPI{}, manager, testNetBoxHostClass, nil).
 			GetHostNICs(ctx, "baremetal/netbox-42")
 
-		Expect(err).To(MatchError(ContainSubstring("netbox-42 has no NIC inventory")))
-		Expect(got).To(BeNil())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeEmpty())
 	})
 
 	It("propagates BMH errors without querying NetBox", func() {

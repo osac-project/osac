@@ -1235,23 +1235,29 @@ func TestGetHostNICs(t *testing.T) {
 		}
 	})
 
-	t.Run("returns error when neither source has NICs", func(t *testing.T) {
+	t.Run("returns nil when neither source has NICs", func(t *testing.T) {
 		bmh := newBMHBuilder("host-no-hw").Build()
 
 		m := newMetal3ClientForTest(bmh)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
-		if err == nil {
-			t.Fatal("expected error when no NIC data in either source, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 
-	t.Run("returns error when HardwareData is present but empty and status is empty", func(t *testing.T) {
+	t.Run("returns nil when HardwareData is present but empty and status is empty", func(t *testing.T) {
 		objs := newBMHBuilder("host-empty-hw").WithHardwareDataNICs().BuildObjects()
 
 		m := newMetal3ClientForTest(objs...)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
-		if err == nil {
-			t.Fatal("expected error for empty HardwareData and empty status, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 

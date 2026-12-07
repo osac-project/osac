@@ -622,6 +622,9 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	if err != nil {
 		return err
 	}
+	if len(nics) == 0 {
+		return fmt.Errorf("host %s has no NIC inventory despite being allocated", bmi.Spec.ExternalHostID)
+	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {
 		hw.NICs = append(hw.NICs, v1alpha1.BareMetalNICStatus{MAC: n.MAC})

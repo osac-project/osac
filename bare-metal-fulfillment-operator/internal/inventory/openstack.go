@@ -365,9 +365,6 @@ func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID strin
 	if err != nil {
 		return nil, fmt.Errorf("getting node ports for node %s: %w", inventoryHostID, err)
 	}
-	if len(portList) == 0 {
-		return nil, fmt.Errorf("node %s has no NIC inventory despite being allocated", inventoryHostID)
-	}
 	nics := make([]HostNIC, 0, len(portList))
 	for _, p := range portList {
 		nics = append(nics, HostNIC{MAC: strings.ToLower(p.Address)})

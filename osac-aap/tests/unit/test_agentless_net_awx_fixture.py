@@ -60,6 +60,15 @@ def test_prepare_returns_job_paths_inventory_and_seeded_network_state(
     assert fixture.inventory["all"]["children"]["switches"]["hosts"]["leaf-1"][
         "ansible_network_os"
     ] == "cumulus"
+    assert list(fixture.inventory["all"]["children"]["net_nodes"]["hosts"]) == [
+        "localhost"
+    ]
+    assert (
+        fixture.inventory["all"]["children"]["net_nodes"]["hosts"]["localhost"][
+            "ansible_become"
+        ]
+        is False
+    )
     assert fixture.job_inventory == {
         "all": {
             "hosts": {"localhost": {}},
@@ -77,6 +86,45 @@ def test_prepare_returns_job_paths_inventory_and_seeded_network_state(
         "ports": {"swp1": [30], "swp2": [30], "swp3": [200]},
         "tombstones": [],
     }
+
+
+def test_contract_sitecustomize_patches_the_awx_module_call_site():
+    python_directory = (
+        Path(__file__).resolve().parents[1]
+        / "integration"
+        / "targets"
+        / "agentless_net_contract"
+        / "files"
+        / "python"
+    )
+    collections_directory = (
+        Path(__file__).resolve().parents[2]
+        / "collections"
+    )
+    environment = {
+        **os.environ,
+        "OSAC_AGENTLESS_NET_CONTRACT_TEST_MODE": "true",
+        "PYTHONPATH": os.pathsep.join(
+            (str(python_directory), str(collections_directory))
+        ),
+    }
+    check_call = """
+from ansible_collections.osac.templates.plugins.module_utils import agentless_net_subnet
+from ansible_collections.osac.templates.plugins.module_utils import agentless_net_state
+from ansible_collections.osac.templates.plugins.modules import agentless_net_state as module
+uid = "00000000-0000-4000-8000-000000000001"
+assert agentless_net_subnet.preflight_dhcp_supervisor(uid) == "systemd"
+assert agentless_net_state.preflight_dhcp_supervisor(uid) == "systemd"
+assert module.preflight_dhcp_supervisor(uid) == "systemd"
+"""
+
+    subprocess.run(
+        [sys.executable, "-c", check_call],
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_fake_ssh_mutates_only_the_selected_fixture_state(tmp_path):

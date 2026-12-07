@@ -29,6 +29,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Generic server", func() {
@@ -1020,6 +1021,272 @@ var _ = Describe("Generic server", func() {
 		err = server.List(ctx, privatev1.BareMetalInstanceTemplatesListRequest_builder{}.Build(), &listResponse)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(listResponse.GetTotal()).To(Equal(int32(0)))
+	})
+})
+
+var _ = Describe("Generic server protected Secret references", func() {
+	var (
+		server        *GenericServer[*privatev1.ClusterTemplate]
+		publicServer  *ClusterTemplatesServer
+		protectedRef  *privatev1.SecretReference
+		ordinaryRef   *privatev1.SecretReference
+		protectedID   = "protected-secret-reference-id"
+		ordinaryID    = "ordinary-secret-reference-id"
+		systemID      = "system-tenant-secret-reference-id"
+		protectedName = "protected-secret-reference-name"
+		systemName    = "system-tenant-secret-reference-name"
+	)
+
+	BeforeEach(func() {
+		var err error
+		server, err = NewGenericServer[*privatev1.ClusterTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.ClusterTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			SetFilterDesc((*publicv1.ClusterTemplate)(nil).ProtoReflect().Descriptor()).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		publicServer, err = NewClusterTemplatesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		projectsDAO, err := dao.NewGenericDAO[*privatev1.Project]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		_, err = projectsDAO.Create().SetObject(privatev1.Project_builder{
+			Id: "test-tenant-system-project",
+			Metadata: privatev1.Metadata_builder{
+				Name: "system", Tenant: testTenant,
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		secretsDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		for _, secret := range []*privatev1.Secret{
+			privatev1.Secret_builder{
+				Id: protectedID,
+				Metadata: privatev1.Metadata_builder{
+					Name: protectedName, Tenant: testTenant, Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build(),
+			privatev1.Secret_builder{
+				Id: ordinaryID,
+				Metadata: privatev1.Metadata_builder{
+					Name: "ordinary-secret-reference-name", Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build(),
+			privatev1.Secret_builder{
+				Id: systemID,
+				Metadata: privatev1.Metadata_builder{
+					Name: systemName, Tenant: auth.SystemTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build(),
+		} {
+			_, err = secretsDAO.Create().SetObject(secret).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		protectedRef = privatev1.SecretReference_builder{
+			Id: protectedID, Name: protectedName, Project: "system",
+		}.Build()
+		ordinaryRef = privatev1.SecretReference_builder{
+			Id: ordinaryID, Name: "ordinary-secret-reference-name",
+		}.Build()
+	})
+
+	It("returns zero items and total when filtering by a protected Secret ID", func() {
+		_, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "protected-secret-reference-filter",
+			Metadata: privatev1.Metadata_builder{
+				Name: "protected-secret-reference-filter", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: protectedRef}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "ordinary-secret-reference-filter",
+			Metadata: privatev1.Metadata_builder{
+				Name: "ordinary-secret-reference-filter", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: ordinaryRef}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		protectedFilter := "this.spec_defaults.ssh_key.id == '" + protectedID + "'"
+		protectedResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &protectedFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(protectedResponse.GetItems()).To(BeEmpty())
+		Expect(protectedResponse.GetSize()).To(Equal(int32(0)))
+		Expect(protectedResponse.GetTotal()).To(Equal(int32(0)))
+
+		// A stale reference must not reveal its presence through an exact-ID filter when metadata lookup fails.
+		missingID := "missing-secret-reference-filter"
+		_, err = server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "missing-secret-reference-filter",
+			Metadata: privatev1.Metadata_builder{
+				Name: "missing-secret-reference-filter", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+				SshKey: privatev1.SecretReference_builder{Id: missingID}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		missingFilter := "this.spec_defaults.ssh_key.id == '" + missingID + "'"
+		missingResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &missingFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(missingResponse.GetItems()).To(BeEmpty())
+		Expect(missingResponse.GetSize()).To(Equal(int32(0)))
+		Expect(missingResponse.GetTotal()).To(Equal(int32(0)))
+
+		_, err = server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "system-tenant-secret-reference-filter",
+			Metadata: privatev1.Metadata_builder{
+				Name: "system-tenant-secret-reference-filter", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+				SshKey: privatev1.SecretReference_builder{
+					Id: systemID, Name: systemName, Tenant: auth.SystemTenant,
+				}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		systemFilter := "this.spec_defaults.ssh_key.id == '" + systemID + "'"
+		systemResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &systemFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(systemResponse.GetItems()).To(BeEmpty())
+		Expect(systemResponse.GetSize()).To(Equal(int32(0)))
+		Expect(systemResponse.GetTotal()).To(Equal(int32(0)))
+
+		ordinaryFilter := "this.spec_defaults.ssh_key.id == '" + ordinaryID + "'"
+		ordinaryResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &ordinaryFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ordinaryResponse.GetTotal()).To(Equal(int32(1)))
+		Expect(ordinaryResponse.GetItems()).To(HaveLen(1))
+	})
+
+	It("hides protected Secret attachments by ID and name while allowing ordinary references", func() {
+		for _, testCase := range []struct {
+			name string
+			ref  *privatev1.SecretReference
+		}{
+			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build()},
+			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build()},
+		} {
+			By(testCase.name)
+			var reference *publicv1.SecretReference
+			switch testCase.name {
+			case "ID":
+				reference = publicv1.SecretReference_builder{Id: testCase.ref.GetId()}.Build()
+			case "name":
+				reference = publicv1.SecretReference_builder{Name: testCase.ref.GetName(), Project: testCase.ref.GetProject()}.Build()
+			}
+			response, err := publicServer.Create(ctx, publicv1.ClusterTemplatesCreateRequest_builder{
+				Object: publicv1.ClusterTemplate_builder{
+					Id: "protected-secret-attachment-" + testCase.name,
+					Metadata: publicv1.Metadata_builder{
+						Name: "protected-secret-attachment-" + testCase.name,
+					}.Build(),
+					SpecDefaults: publicv1.ClusterTemplateSpecDefaults_builder{SshKey: reference}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			Expect(response).To(BeNil())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
+			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
+		}
+
+		ordinaryResponse := &privatev1.ClusterTemplatesCreateResponse{}
+		err := server.Create(withPublicAPIView(ctx), privatev1.ClusterTemplatesCreateRequest_builder{
+			Object: privatev1.ClusterTemplate_builder{
+				Id:           "ordinary-secret-attachment",
+				Metadata:     privatev1.Metadata_builder{Name: "ordinary-secret-attachment"}.Build(),
+				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: ordinaryRef}.Build(),
+			}.Build(),
+		}.Build(), &ordinaryResponse)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ordinaryResponse.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(ordinaryID))
+	})
+
+	It("preserves a redacted protected reference and rejects changes to its target or project", func() {
+		created, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "protected-secret-reference-update",
+			Metadata: privatev1.Metadata_builder{
+				Name: "protected-secret-reference-update", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: protectedRef}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		preserved := &privatev1.ClusterTemplatesUpdateResponse{}
+		err = server.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+			Object: privatev1.ClusterTemplate_builder{
+				Id:       created.GetObject().GetId(),
+				Metadata: privatev1.Metadata_builder{Labels: map[string]string{"owner": "updated"}}.Build(),
+				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+					SshKey: privatev1.SecretReference_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels", "spec_defaults.ssh_key"}},
+		}.Build(), &preserved)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(preserved.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("owner", "updated"))
+		preservedRef := preserved.GetObject().GetSpecDefaults().GetSshKey()
+		Expect(preservedRef.GetId()).To(Equal(protectedID))
+		Expect(preservedRef.GetName()).To(Equal(protectedName))
+		Expect(preservedRef.GetProject()).To(Equal("system"))
+
+		for _, testCase := range []struct {
+			name string
+			ref  *privatev1.SecretReference
+		}{
+			{name: "reference", ref: ordinaryRef},
+			{name: "project", ref: privatev1.SecretReference_builder{
+				Id: protectedID, Name: protectedName, Project: "another-project",
+			}.Build()},
+		} {
+			By(testCase.name)
+			var response *privatev1.ClusterTemplatesUpdateResponse
+			err = server.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id:           created.GetObject().GetId(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: testCase.ref}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec_defaults.ssh_key"}},
+			}.Build(), &response)
+			Expect(err).To(HaveOccurred())
+			Expect(response).To(BeNil())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+
+			stored := &privatev1.ClusterTemplatesGetResponse{}
+			err = server.Get(ctx, privatev1.ClusterTemplatesGetRequest_builder{Id: created.GetObject().GetId()}.Build(), &stored)
+			Expect(err).ToNot(HaveOccurred())
+			storedRef := stored.GetObject().GetSpecDefaults().GetSshKey()
+			Expect(storedRef.GetId()).To(Equal(protectedID))
+			Expect(storedRef.GetName()).To(Equal(protectedName))
+			Expect(storedRef.GetProject()).To(Equal("system"))
+		}
 	})
 })
 

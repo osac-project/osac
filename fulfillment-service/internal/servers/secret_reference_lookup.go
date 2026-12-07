@@ -25,6 +25,12 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 )
 
+var (
+	errSecretReferenceMetadataNotFound  = errors.New("secret reference metadata was not found")
+	errSecretReferenceMetadataAmbiguous = errors.New("secret reference metadata is ambiguous")
+	errSecretReferenceOutsideVisibility = errors.New("secret reference is outside caller visibility")
+)
+
 func newSecretReferenceLookup(
 	_ *slog.Logger,
 	tenancy auth.TenancyLogic,
@@ -60,7 +66,7 @@ func newSecretReferenceLookup(
 
 		for rows.Next() {
 			if resolved != nil {
-				return nil, errors.New("secret reference metadata is ambiguous")
+				return nil, errSecretReferenceMetadataAmbiguous
 			}
 			resolved = &references.ResolvedRef{}
 			if err = rows.Scan(&resolved.ID, &resolved.Name, &resolved.Tenant, &resolved.Project); err != nil {
@@ -71,13 +77,13 @@ func newSecretReferenceLookup(
 			return nil, fmt.Errorf("read Secret reference metadata: %w", err)
 		}
 		if resolved == nil {
-			return nil, errors.New("secret reference metadata was not found")
+			return nil, errSecretReferenceMetadataNotFound
 		}
 
 		protected := resolved.Tenant == auth.SystemTenant ||
 			auth.IsInReservedSystemProjectScope(resolved.Tenant, resolved.Project)
 		if !protected && !visibility.IsProjectVisible(resolved.Tenant, resolved.Project) {
-			return nil, errors.New("secret reference is outside caller visibility")
+			return nil, errSecretReferenceOutsideVisibility
 		}
 		return resolved, nil
 	}, nil

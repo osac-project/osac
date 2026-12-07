@@ -139,6 +139,7 @@ func (b *ClusterTemplatesServerBuilder) Build() (result *ClusterTemplatesServer,
 
 func (s *ClusterTemplatesServer) List(ctx context.Context,
 	request *publicv1.ClusterTemplatesListRequest) (response *publicv1.ClusterTemplatesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ClusterTemplatesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -211,6 +212,7 @@ func (s *ClusterTemplatesServer) Get(ctx context.Context,
 
 func (s *ClusterTemplatesServer) Create(ctx context.Context,
 	request *publicv1.ClusterTemplatesCreateRequest) (response *publicv1.ClusterTemplatesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public cluster template to private format:
 	publicClusterTemplate := request.GetObject()
 	if publicClusterTemplate == nil {

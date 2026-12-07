@@ -147,6 +147,7 @@ func (b *InstanceTypesServerBuilder) Build() (result *InstanceTypesServer, err e
 
 func (s *InstanceTypesServer) List(ctx context.Context,
 	request *publicv1.InstanceTypesListRequest) (response *publicv1.InstanceTypesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.InstanceTypesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -224,6 +225,7 @@ func (s *InstanceTypesServer) Get(ctx context.Context,
 
 func (s *InstanceTypesServer) Create(ctx context.Context,
 	request *publicv1.InstanceTypesCreateRequest) (response *publicv1.InstanceTypesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public instance type to private format:
 	publicInstanceType := request.GetObject()
 	if publicInstanceType == nil {

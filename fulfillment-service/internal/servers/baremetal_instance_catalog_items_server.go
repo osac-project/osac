@@ -126,6 +126,7 @@ func (b *BareMetalInstanceCatalogItemsServerBuilder) Build() (result *BareMetalI
 
 func (s *BareMetalInstanceCatalogItemsServer) List(ctx context.Context,
 	request *publicv1.BareMetalInstanceCatalogItemsListRequest) (response *publicv1.BareMetalInstanceCatalogItemsListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateRequest := &privatev1.BareMetalInstanceCatalogItemsListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
 	if request.HasLimit() {
@@ -184,6 +185,7 @@ func (s *BareMetalInstanceCatalogItemsServer) Get(ctx context.Context,
 
 func (s *BareMetalInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.BareMetalInstanceCatalogItemsCreateRequest) (response *publicv1.BareMetalInstanceCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

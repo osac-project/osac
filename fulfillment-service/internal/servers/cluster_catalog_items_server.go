@@ -121,6 +121,7 @@ func (b *ClusterCatalogItemsServerBuilder) Build() (result *ClusterCatalogItemsS
 
 func (s *ClusterCatalogItemsServer) List(ctx context.Context,
 	request *publicv1.ClusterCatalogItemsListRequest) (response *publicv1.ClusterCatalogItemsListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateRequest := &privatev1.ClusterCatalogItemsListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
 	if request.HasLimit() {
@@ -177,6 +178,7 @@ func (s *ClusterCatalogItemsServer) Get(ctx context.Context,
 
 func (s *ClusterCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.ClusterCatalogItemsCreateRequest) (response *publicv1.ClusterCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

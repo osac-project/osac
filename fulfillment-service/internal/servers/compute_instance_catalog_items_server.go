@@ -121,6 +121,7 @@ func (b *ComputeInstanceCatalogItemsServerBuilder) Build() (result *ComputeInsta
 
 func (s *ComputeInstanceCatalogItemsServer) List(ctx context.Context,
 	request *publicv1.ComputeInstanceCatalogItemsListRequest) (response *publicv1.ComputeInstanceCatalogItemsListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateRequest := &privatev1.ComputeInstanceCatalogItemsListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
 	if request.HasLimit() {
@@ -177,6 +178,7 @@ func (s *ComputeInstanceCatalogItemsServer) Get(ctx context.Context,
 
 func (s *ComputeInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstanceCatalogItemsCreateRequest) (response *publicv1.ComputeInstanceCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

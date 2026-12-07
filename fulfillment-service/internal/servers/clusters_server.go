@@ -163,6 +163,7 @@ func (b *ClustersServerBuilder) Build() (result *ClustersServer, err error) {
 
 func (s *ClustersServer) List(ctx context.Context,
 	request *publicv1.ClustersListRequest) (response *publicv1.ClustersListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ClustersListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -235,6 +236,7 @@ func (s *ClustersServer) Get(ctx context.Context,
 
 func (s *ClustersServer) Create(ctx context.Context,
 	request *publicv1.ClustersCreateRequest) (response *publicv1.ClustersCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public cluster to private format:
 	publicCluster := request.GetObject()
 	if publicCluster == nil {

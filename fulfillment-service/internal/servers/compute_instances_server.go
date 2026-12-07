@@ -154,6 +154,7 @@ func (b *ComputeInstancesServerBuilder) Build() (result *ComputeInstancesServer,
 
 func (s *ComputeInstancesServer) List(ctx context.Context,
 	request *publicv1.ComputeInstancesListRequest) (response *publicv1.ComputeInstancesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.ComputeInstancesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())
@@ -226,6 +227,7 @@ func (s *ComputeInstancesServer) Get(ctx context.Context,
 
 func (s *ComputeInstancesServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstancesCreateRequest) (response *publicv1.ComputeInstancesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public compute instance to private format:
 	publicComputeInstance := request.GetObject()
 	if publicComputeInstance == nil {

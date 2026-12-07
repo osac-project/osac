@@ -138,6 +138,7 @@ func (b *BareMetalInstanceTypesServerBuilder) Build() (result *BareMetalInstance
 
 func (s *BareMetalInstanceTypesServer) List(ctx context.Context,
 	request *publicv1.BareMetalInstanceTypesListRequest) (response *publicv1.BareMetalInstanceTypesListResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Create private request with same parameters:
 	privateRequest := &privatev1.BareMetalInstanceTypesListRequest{}
 	privateRequest.SetOffset(request.GetOffset())

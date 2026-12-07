@@ -1,17 +1,5 @@
 {{- $apiCaBundleCM := required "api.fulfillment.certs.caBundle.configMap is required" .Values.api.fulfillment.certs.caBundle.configMap }}
 {{- $authCaBundleCM := required "auth.certs.caBundle.configMap is required" .Values.auth.certs.caBundle.configMap }}
-{{- $gridsCaBundleCM := .Values.grids.certs.caBundle.configMap }}
-{{- $gridsInline := .Values.grids.config.grids }}
-{{- $gridsExisting := .Values.grids.existingSecret }}
-{{- if and $gridsInline $gridsExisting }}
-{{- fail "grids.existingSecret and grids.config.grids are mutually exclusive; set only one" }}
-{{- end }}
-{{- $gridsSecret := "" }}
-{{- if $gridsInline }}
-{{- $gridsSecret = "osac-ui-grids" }}
-{{- else if $gridsExisting }}
-{{- $gridsSecret = $gridsExisting }}
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,16 +25,6 @@ spec:
       - name: auth-ca-bundle
         configMap:
           name: {{ $authCaBundleCM }}
-      {{- if $gridsSecret }}
-      - name: grids-config
-        secret:
-          secretName: {{ $gridsSecret }}
-      {{- end }}
-      {{- if $gridsCaBundleCM }}
-      - name: grids-ca-bundle
-        configMap:
-          name: {{ $gridsCaBundleCM }}
-      {{- end }}
       containers:
       - name: osac-ui
         image: {{ .Values.images.ui }}
@@ -62,16 +40,6 @@ spec:
           mountPath: /etc/osac-ui/tls/api
         - name: auth-ca-bundle
           mountPath: /etc/osac-ui/tls/auth
-        {{- if $gridsSecret }}
-        - name: grids-config
-          mountPath: /etc/osac-ui/grids
-          readOnly: true
-        {{- end }}
-        {{- if $gridsCaBundleCM }}
-        - name: grids-ca-bundle
-          mountPath: /etc/osac-ui/tls/grids
-          readOnly: true
-        {{- end }}
         envFrom:
         - configMapRef:
             name: osac-ui
@@ -86,14 +54,6 @@ spec:
             secretKeyRef:
               name: {{ .Values.auth.serviceAccount.credentialsSecret }}
               key: client-secret
-        {{- if $gridsSecret }}
-        - name: GRIDS_CONFIG_FILE
-          value: /etc/osac-ui/grids/grids.json
-        {{- end }}
-        {{- if $gridsCaBundleCM }}
-        - name: GRIDS_TLS_CA_FILE
-          value: /etc/osac-ui/tls/grids/bundle.pem
-        {{- end }}
         readinessProbe:
           httpGet:
             path: /health

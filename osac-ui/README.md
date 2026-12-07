@@ -77,63 +77,19 @@ certificates, set `OIDC_TLS_CA_FILE` and `FULFILLMENT_TLS_CA_FILE` to the
 appropriate CA bundle paths, or use the development-only
 `OIDC_TLS_INSECURE=1` and `FULFILLMENT_TLS_INSECURE=1` flags.
 
-### AI Grid single-login (per-grid hub tokens)
+### AI Grid hub silent login (not in this proxy)
 
-The proxy can exchange the browser's OSAC session for a per-hub OAuth token
-on AI Grid hubs whose OpenShift OAuth federates to the same Keycloak realm.
-It is disabled unless `GRIDS_CONFIG_FILE` points to a grids configuration
-file (JSON, mounted as a Secret when it contains a client secret):
+Hub OpenShift OAuth (PKCE, callback, hub token cache for Perses) belongs in
+the [AI Grid provider-console BFF](https://github.com/ai-grid-cloud/ai-grid-provider-console),
+not in the OSAC UI proxy. This proxy stays plugin-agnostic: it forwards the
+OSAC Keycloak access token to plugin backends per
+[OSAC-8220](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-8220-ui-module-federation/design.md).
 
-```json
-{
-  "grids": [
-    {
-      "id": "grid1",
-      "hubURL": "https://ai-grid-provider-console.apps.grid1.example.com",
-      "oauthURL": "https://oauth-openshift.apps.grid1.example.com",
-      "clientID": "ai-grid-proxy",
-      "clientSecret": "…",
-      "idp": "osac"
-    }
-  ]
-}
-```
-
-Routes exposed per grid:
-
-- `GET /api/grids/<id>/login` — starts the hub OAuth authorize-code + PKCE
-  flow. With the browser holding OSAC Keycloak SSO cookies (the normal case
-  after OSAC login), the flow completes silently.
-- `GET /api/grids/<id>/callback` — exchanges the code, caches the
-  `(session, grid)` hub token (TTL capped at 8 h; hub tokens cannot be
-  refreshed), and returns to the `redirect` target.
-- `/api/grids/<id>/*` — forwarded to the grid hub's console BFF with the
-  hub token as `Authorization: Bearer`. The path after the grid prefix is
-  forwarded verbatim (including the Perses `/perses/api/api/...` double-api
-  quirk).
-- `GET /api/grids` — the grid IDs the proxy is configured for (IDs only; hub
-  URLs, credentials, and IdP names stay server-side).
-
-`idp` is **required** on every grid entry: silent SSO needs the hub OAuth
-IdP that federates to the same Keycloak host and realm the browser logged
-into during OSAC login. The proxy cannot prove that federation from
-`grids.json` alone — hub deploy/verify tooling must assert IdP issuer ==
-this hub’s Keycloak realm URL (same host and realm). That ownership lives in
+Hub Keycloak federation and OAuthClient redirect setup live in
 [ai-grid-cluster-gitops](https://github.com/ai-grid-cloud/ai-grid-cluster-gitops)
-(`scripts/osac-single-login/`, `docs/osac-single-login/`): hub federation,
-`grids-config` / `grids-secret` → Secret `osac-ui-grids`, then set
-`ui.grids.existingSecret: osac-ui-grids` on the OSAC install. Do not put hub
-client secrets in `osac-installer` values.
-
-Contract for API callers (Control Panel / embedders): when no token is
-cached (or the hub rejected one), fetch/XHR requests receive `401` with an
-`X-Grid-Login-URL` header pointing at the silent login route — the
-**embedder** must navigate the browser there (this repo does not ship a
-grids SPA). Top-level browser navigations are redirected automatically.
-Upstream `403` responses pass through unchanged so inaccessible grids are
-reported by the consumer, not broken by the proxy. For hub endpoints with
-self-signed certificates, set `GRIDS_TLS_CA_FILE`, or use the
-development-only `GRIDS_TLS_INSECURE=1`.
+(`scripts/osac-single-login/`, `docs/osac-single-login/`). Configure the BFF
+with `HUB_OAUTH_*` / Helm `console.hubOAuth` so its public
+`/oauth/callback` is registered on the hub `OAuthClient`.
 
 ## Documentation
 

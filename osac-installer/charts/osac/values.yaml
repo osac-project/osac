@@ -389,15 +389,6 @@ ui:
     certs:
       caBundle:
         configMap: ca-bundle
-  # Per-grid hub single login (OSAC-8173). Grid inventory is owned by
-  # ai-grid-cluster-gitops (scripts/osac-single-login → Secret osac-ui-grids).
-  # Point the UI chart at that Secret; leave empty to keep grid routes disabled.
-  # Do not inline hub client secrets in installer values.
-  grids:
-    existingSecret: ""
-    certs:
-      caBundle:
-        configMap: ""
   log:
     level: info
   images:

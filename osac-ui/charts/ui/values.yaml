@@ -33,38 +33,6 @@ auth:
     caBundle:
       configMap:
 
-# Per-grid hub single login (OSAC-8173). When configured, the UI proxy
-# exchanges the browser's OSAC session for per-hub OAuth tokens on grids
-# whose OpenShift OAuth federates to the same Keycloak realm, and forwards
-# /api/grids/<id>/* to those hubs. Leave both sources empty to keep the
-# grid routes disabled.
-grids:
-  # Preferred: Secret created by ai-grid-cluster-gitops
-  # scripts/osac-single-login/grids-secret.sh (key grids.json). Production
-  # and lab installs should use this path — not installer-inlined hubs.
-  existingSecret: ""
-  # Dev-only alternative: inline entries rendered into a Secret by this chart.
-  # Mutually exclusive with existingSecret. Prefer existingSecret for any
-  # shared environment.
-  #   grids:
-  #     config:
-  #       grids:
-  #         - id: grid1
-  #           hubURL: https://ai-grid-provider-console.apps.grid1.example.com
-  #           oauthURL: https://oauth-openshift.apps.grid1.example.com
-  #           clientID: ai-grid-proxy
-  #           clientSecret: "…"
-  #           idp: osac
-  config:
-    grids: []
-  # Certificate configuration for grid hubs. This defines the trusted CA
-  # certificates bundle. It must be the name of a configmap in the release
-  # namespace that contains trusted CA certificates in PEM format. Optional:
-  # leave empty when hub certificates chain to a CA the image already trusts.
-  certs:
-    caBundle:
-      configMap:
-
 # Logging configuration:
 log:
 

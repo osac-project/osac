@@ -590,7 +590,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 			Object: publicv1.RoleBinding_builder{
 				Metadata: publicv1.Metadata_builder{Tenant: tenant, Name: "platform-binding"}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
-					Role: publicv1.RoleReference_builder{Id: platformRoleID}.Build(),
+					Role: publicv1.RoleReference_builder{Id: platformRoleID, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())

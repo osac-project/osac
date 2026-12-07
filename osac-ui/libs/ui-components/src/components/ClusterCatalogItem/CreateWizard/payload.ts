@@ -25,7 +25,7 @@ const toTrimmedString = (value: string) => value.trim();
 const toVersionReference = (value: ResourceSelectValue) => ({
   id: value.id,
   name: value.name,
-  tenant: 'shared',
+  ...(value.tenant ? { tenant: value.tenant } : {}),
 });
 
 const toNodeSetMap = (

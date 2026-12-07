@@ -822,7 +822,9 @@ var _ = Describe("Private clusters server", func() {
 				request := newCaaSNodeSetCreateRequest("compute-storage", map[string]*privatev1.ClusterNodeSet{
 					"workers": virtualMachineNodeSet(),
 				}, nil)
-				request.GetObject().GetSpec().SetTemplate(privatev1.ClusterTemplateReference_builder{Id: "osac.templates.ocp_small"}.Build())
+				request.GetObject().GetSpec().SetTemplate(privatev1.ClusterTemplateReference_builder{
+					Id: "osac.templates.ocp_small", Tenant: auth.SharedTenant,
+				}.Build())
 				response, err := server.Create(ctx, request)
 				Expect(err).ToNot(HaveOccurred())
 				object := response.GetObject()
@@ -1519,7 +1521,9 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{
+							Id: "acme.templates.caas-capable", Tenant: auth.SharedTenant,
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1577,7 +1581,9 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: "quota-eip-fits"}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{
+							Id: "acme.templates.caas-capable", Tenant: auth.SharedTenant,
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1590,7 +1596,9 @@ var _ = Describe("Private clusters server", func() {
 				Object: privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: "quota-eip-fits-2"}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{
+							Id: "acme.templates.caas-capable", Tenant: auth.SharedTenant,
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1636,7 +1644,9 @@ var _ = Describe("Private clusters server", func() {
 						Name: "quota-eip-project", Tenant: testTenant, Project: "team",
 					}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "acme.templates.caas-capable"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{
+							Id: "acme.templates.caas-capable", Tenant: auth.SharedTenant,
+						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

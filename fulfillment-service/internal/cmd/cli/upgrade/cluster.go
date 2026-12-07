@@ -136,7 +136,8 @@ func upgradeCluster(
 		Id: cluster.GetId(),
 		Spec: publicv1.ClusterSpec_builder{
 			Version: publicv1.ClusterVersionReference_builder{
-				Name: version.GetMetadata().GetName(),
+				Name:   version.GetMetadata().GetName(),
+				Tenant: version.GetMetadata().GetTenant(),
 			}.Build(),
 		}.Build(),
 	}.Build()

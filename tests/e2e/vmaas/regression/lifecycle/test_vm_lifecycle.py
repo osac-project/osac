@@ -240,8 +240,8 @@ def lifecycle_catalog(
             "storage_tier": {"editable": {"default_value": {"name": default_storage_tier}}},
             "size_gib": {"editable": {"default_value": 10}},
         },
-        "disk_image": {"editable": {"default_value": {"name": image_name, "shared": True}}},
-        "instance_type": {"editable": {"default_value": {"name": lifecycle_instance_type, "shared": True}}},
+        "disk_image": {"editable": {"default_value": {"name": image_name, "tenant": "shared"}}},
+        "instance_type": {"editable": {"default_value": {"name": lifecycle_instance_type, "tenant": "shared"}}},
         "network_attachments": {"editable": {}},
         "run_strategy": {"editable": {}},
     }

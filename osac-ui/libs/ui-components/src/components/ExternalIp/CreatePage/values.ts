@@ -22,6 +22,7 @@ export const getExternalIpValues = (externalIp?: ExternalIP): ExternalIpFormValu
       pool: {
         id: externalIp.spec?.pool?.id ?? '',
         name: externalIp.spec?.pool?.name ?? '',
+        ...(externalIp.spec?.pool?.tenant ? { tenant: externalIp.spec.pool.tenant } : {}),
       },
     };
   }

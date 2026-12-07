@@ -224,6 +224,34 @@ func resolveLockedFullResourceReference[O referenceResource](
 	return resolveFullResourceReferenceWithGet(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode, getLockedReferenceResource[O])
 }
 
+// resolveLockedCatalogItemReference resolves a Catalog Item dependency while holding an
+// exclusive lock. Tenant Catalog Items may depend on resources in their own tenant or the
+// shared tenant; shared Catalog Items may depend only on shared resources.
+func resolveLockedCatalogItemReference[O referenceResource](
+	ctx context.Context,
+	resourceDao *dao.GenericDAO[O],
+	ownerScope referenceScope,
+	reference fullResourceReference,
+	kind string,
+	source string,
+	notFoundCode grpccodes.Code,
+) (O, error) {
+	resolved, err := resolveLockedFullResourceReference(ctx, resourceDao, ownerScope, reference, kind, source, notFoundCode)
+	if err != nil {
+		return resolved, err
+	}
+	tenant := resolved.GetMetadata().GetTenant()
+	if tenant != ownerScope.tenant && tenant != auth.SharedTenant {
+		var zero O
+		return zero, grpcstatus.Errorf(
+			grpccodes.InvalidArgument,
+			"%s reference%s must belong to the Catalog Item's tenant or the shared tenant",
+			kind, source,
+		)
+	}
+	return resolved, nil
+}
+
 func resolveFullResourceReferenceWithGet[O referenceResource](
 	ctx context.Context,
 	resourceDao *dao.GenericDAO[O],
@@ -399,11 +427,9 @@ func selectedReferenceScope(scope referenceScope, tenant string, shared bool, pr
 	return result, nil
 }
 
-// inheritReferenceScope updates ref when a default was copied from the object described by
-// owner. Name-based defaults need the owner's tenant/project to disambiguate the target. ID-based
-// defaults keep their selectors unchanged so later validation can retain the compatibility rule
-// that an ID may refer to an owner-tenant or shared target. An explicitly scoped ref is left alone.
-// This function does not look up or validate the target.
+// inheritReferenceScope fills the tenant, and for name-based references the project, when a
+// default is copied from owner. An explicitly scoped ref is left alone. This function does not
+// look up or validate the target.
 func inheritReferenceScope(ref interface {
 	GetId() string
 	GetTenant() string
@@ -413,11 +439,13 @@ func inheritReferenceScope(ref interface {
 	GetProject() string
 	SetProject(string)
 }, owner *privatev1.Metadata) {
-	if ref.GetId() != "" || ref.GetTenant() != "" || ref.GetShared() {
+	if ref.GetTenant() != "" || ref.GetShared() {
 		return
 	}
 	ref.SetTenant(owner.GetTenant())
-	ref.SetShared(owner.GetTenant() == auth.SharedTenant)
+	if ref.GetId() != "" {
+		return
+	}
 	if ref.GetProject() == "" {
 		ref.SetProject(owner.GetProject())
 	}

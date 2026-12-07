@@ -54,8 +54,9 @@ const (
 	t.id = coalesce(nullif((r.data #>> '{spec,instance_type,id}'), ''), nullif((r.data #>>
 	'{spec,instance_type,name}'), ''))) and case when (r.data #>> '{spec,instance_type,tenant}')
 	is not null and (r.data #>> '{spec,instance_type,tenant}') <> '' then t.tenant = (r.data #>>
-	'{spec,instance_type,tenant}') and t.project::text = coalesce((r.data #>>
-	'{spec,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared' end
+	'{spec,instance_type,tenant}') and (((r.data #>> '{spec,instance_type,id}') is not null and
+	(r.data #>> '{spec,instance_type,id}') <> '') or t.project::text = coalesce((r.data #>>
+	'{spec,instance_type,project}'), '')) else t.tenant = r.tenant or t.tenant = 'shared' end
 	order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t2 on true cross join lateral
 	( select 'network.external_ips' as dimension, 1 as amount where (r.data #>>
 	'{spec,auto_external_ip_attachment}') = 'true' union all select 'quota.type.missing:' ||
@@ -89,8 +90,9 @@ const (
 	'{bare_metal,instance_type,id}'), ''), nullif((i2.val #>> '{bare_metal,instance_type,name}'),
 	''))) and case when (i2.val #>> '{bare_metal,instance_type,tenant}') is not null and (i2.val
 	#>> '{bare_metal,instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
-	'{bare_metal,instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
-	'{bare_metal,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
+	'{bare_metal,instance_type,tenant}') and (((i2.val #>> '{bare_metal,instance_type,id}') is not null and
+	(i2.val #>> '{bare_metal,instance_type,id}') <> '') or t.project::text = coalesce((i2.val #>>
+	'{bare_metal,instance_type,project}'), '')) else t.tenant = r.tenant or t.tenant = 'shared'
 	end order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t3 on true where
 	coalesce(nullif((i2.val #>> '{bare_metal,instance_type,id}'), ''), nullif((i2.val #>>
 	'{bare_metal,instance_type,name}'), '')) is not null and t3.name is null union all select
@@ -103,8 +105,9 @@ const (
 	nullif((i2.val #>> '{bare_metal,instance_type,name}'), ''))) and case when (i2.val #>>
 	'{bare_metal,instance_type,tenant}') is not null and (i2.val #>>
 	'{bare_metal,instance_type,tenant}') <> '' then t.tenant = (i2.val #>>
-	'{bare_metal,instance_type,tenant}') and t.project::text = coalesce((i2.val #>>
-	'{bare_metal,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared'
+	'{bare_metal,instance_type,tenant}') and (((i2.val #>> '{bare_metal,instance_type,id}') is not null and
+	(i2.val #>> '{bare_metal,instance_type,id}') <> '') or t.project::text = coalesce((i2.val #>>
+	'{bare_metal,instance_type,project}'), '')) else t.tenant = r.tenant or t.tenant = 'shared'
 	end order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t3 on true ) u where
 	r.tenant = $1 and u.dimension is not null and u.dimension <> '' group by r.id, r.tenant,
 	r.project, u.dimension ) p left join lateral ( select ex.dimension as dimension,
@@ -119,8 +122,9 @@ const (
 	t.id = coalesce(nullif((v4.data #>> '{spec,instance_type,id}'), ''), nullif((v4.data #>>
 	'{spec,instance_type,name}'), ''))) and case when (v4.data #>>
 	'{spec,instance_type,tenant}') is not null and (v4.data #>> '{spec,instance_type,tenant}')
-	<> '' then t.tenant = (v4.data #>> '{spec,instance_type,tenant}') and t.project::text =
-	coalesce((v4.data #>> '{spec,instance_type,project}'), '') else t.tenant = v4.tenant or
+	<> '' then t.tenant = (v4.data #>> '{spec,instance_type,tenant}') and (((v4.data #>>
+	'{spec,instance_type,id}') is not null and (v4.data #>> '{spec,instance_type,id}') <> '') or
+	t.project::text = coalesce((v4.data #>> '{spec,instance_type,project}'), '')) else t.tenant = v4.tenant or
 	t.tenant = 'shared' end order by (t.tenant = v4.tenant) desc, t.project::text limit 1 ) t5
 	on true cross join lateral ( select 'bare_metal.instances.' || t5.name as dimension, 1 as
 	amount ) d where v4.tenant = p.tenant and v4.creator = 'system' and v4.data #>>
@@ -136,8 +140,9 @@ const (
 	#>> '{spec,instance_type,id}'), ''), nullif((r.data #>> '{spec,instance_type,name}'), '')))
 	and case when (r.data #>> '{spec,instance_type,tenant}') is not null and (r.data #>>
 	'{spec,instance_type,tenant}') <> '' then t.tenant = (r.data #>>
-	'{spec,instance_type,tenant}') and t.project::text = coalesce((r.data #>>
-	'{spec,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared' end
+	'{spec,instance_type,tenant}') and (((r.data #>> '{spec,instance_type,id}') is not null and
+	(r.data #>> '{spec,instance_type,id}') <> '') or t.project::text = coalesce((r.data #>>
+	'{spec,instance_type,project}'), '')) else t.tenant = r.tenant or t.tenant = 'shared' end
 	order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t5 on true left join lateral
 	( select t.name as name, t.data as data from instance_types t where (t.name =
 	coalesce(nullif((r.data #>> '{status,instance_type,id}'), ''), nullif((r.data #>>
@@ -145,8 +150,9 @@ const (
 	'{status,instance_type,id}'), ''), nullif((r.data #>> '{status,instance_type,name}'), '')))
 	and case when (r.data #>> '{status,instance_type,tenant}') is not null and (r.data #>>
 	'{status,instance_type,tenant}') <> '' then t.tenant = (r.data #>>
-	'{status,instance_type,tenant}') and t.project::text = coalesce((r.data #>>
-	'{status,instance_type,project}'), '') else t.tenant = r.tenant or t.tenant = 'shared' end
+	'{status,instance_type,tenant}') and (((r.data #>> '{status,instance_type,id}') is not null and
+	(r.data #>> '{status,instance_type,id}') <> '') or t.project::text = coalesce((r.data #>>
+	'{status,instance_type,project}'), '')) else t.tenant = r.tenant or t.tenant = 'shared' end
 	order by (t.tenant = r.tenant) desc, t.project::text limit 1 ) t6 on true cross join lateral
 	( select 'storage.volumes' as dimension, 1 * 1 as amount from
 	jsonb_array_elements(coalesce(r.data #> '{spec,additional_disks,items}', '[]'::jsonb)) as
@@ -244,15 +250,17 @@ var _ = Describe("Counter statements", func() {
 				"greatest(p.amount - coalesce(e.amount, 0), 0)::bigint as amount"))
 		})
 
-		It("resolves a type by the reference's scope, falling back to the row's tenant", func() {
+		It("resolves a type by tenant, using project only for name references", func() {
 			computeInstance := oneline(statementOf(counter, "ComputeInstance"))
-			// A reference that carries its type's tenant selects that row exactly, by
-			// tenant and project, so a same-name type of another scope can't replace it:
+			// An ID selects within the tenant regardless of project; a name also selects
+			// the requested project so a same-name type of another scope can't replace it:
 			Expect(computeInstance).To(ContainSubstring(
 				"when (r.data #>> '{spec,instance_type,tenant}') is not null" +
 					" and (r.data #>> '{spec,instance_type,tenant}') <> ''" +
 					" then t.tenant = (r.data #>> '{spec,instance_type,tenant}')" +
-					" and t.project::text = coalesce((r.data #>> '{spec,instance_type,project}'), '')"))
+					" and (((r.data #>> '{spec,instance_type,id}') is not null" +
+					" and (r.data #>> '{spec,instance_type,id}') <> '')" +
+					" or t.project::text = coalesce((r.data #>> '{spec,instance_type,project}'), ''))"))
 			// A name-only reference falls back to the row's tenant, or the shared tenant,
 			// and the pick is deterministic when two projects hold the same name:
 			Expect(computeInstance).To(ContainSubstring(

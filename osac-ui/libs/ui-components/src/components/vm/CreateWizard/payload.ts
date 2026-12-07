@@ -33,6 +33,7 @@ export const buildComputeInstanceCreatePayload = (
   const spec: MessageInitShape<typeof ComputeInstanceSchema>['spec'] = {
     catalogItem: {
       id: values.catalogItemReference.id,
+      ...(values.catalogItemReference.tenant ? { tenant: values.catalogItemReference.tenant } : {}),
     },
   };
 
@@ -44,6 +45,9 @@ export const buildComputeInstanceCreatePayload = (
   if (!values.spec.instanceType.locked && instanceTypeId) {
     spec.instanceType = {
       id: instanceTypeId,
+      ...(values.spec.instanceType.value.tenant
+        ? { tenant: values.spec.instanceType.value.tenant }
+        : {}),
     };
   }
 
@@ -72,13 +76,19 @@ export const buildComputeInstanceCreatePayload = (
 
   const sshKeyName = values.spec.sshKey.value.trim();
   if (!values.spec.sshKey.locked && sshKeyName) {
-    spec.sshKey = { name: sshKeyName };
+    spec.sshKey = {
+      name: sshKeyName,
+      ...(values.spec.sshKeyTenant ? { tenant: values.spec.sshKeyTenant } : {}),
+    };
   }
 
   if (!values.spec.diskImage.locked) {
     const diskImageId = values.spec.diskImage.value.id.trim();
     if (diskImageId) {
       spec.diskImage = { id: diskImageId };
+      if (values.spec.diskImage.value.tenant) {
+        spec.diskImage.tenant = values.spec.diskImage.value.tenant;
+      }
     }
   }
 

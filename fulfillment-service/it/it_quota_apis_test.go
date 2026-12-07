@@ -153,9 +153,9 @@ var _ = Describe("Quota APIs", func() {
 
 			created, err := createComputeInstanceFixture(ctx, tenantAdmin.Conn,
 				publicv1.ComputeInstanceSpec_builder{
-					Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
-					InstanceType: publicv1.InstanceTypeReference_builder{Id: instanceType}.Build(),
-					DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+					Template:     publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
+					InstanceType: publicv1.InstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
+					DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 					RunStrategy:  publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
 					BootDisk: publicv1.ComputeInstanceDisk_builder{
 						SizeGib:     new(int32(11)),

@@ -213,8 +213,12 @@ func TestKindsRejectsUnlistedKind(t *testing.T) {
 // fakes hold one row per kind and name.
 type fakeTypes map[string]protoreflect.Message
 
-func (f fakeTypes) Type(kind, name, tenant, project string) protoreflect.Message {
-	return f[kind+"/"+name]
+func (f fakeTypes) Type(kind, id, name, tenant, project string) protoreflect.Message {
+	key := name
+	if id != "" {
+		key = id
+	}
+	return f[kind+"/"+key]
 }
 
 // instanceTypes builds a lookup of instance types by name.

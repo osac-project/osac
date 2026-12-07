@@ -556,7 +556,7 @@ class GRPCClient:
         obj: dict[str, Any] = {
             "metadata": {"name": name},
             "title": name,
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "published": published,
         }
         if fields is not None:
@@ -598,7 +598,7 @@ class GRPCClient:
         obj: dict[str, Any] = {
             "metadata": {"name": name},
             "title": name,
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "published": published,
         }
         if fields is not None:
@@ -848,7 +848,7 @@ class GRPCClient:
         api: str = PRIVATE_API,
     ) -> str:
         spec: dict[str, Any] = {
-            "catalog_item": {"name": catalog_item, "shared": True},
+            "catalog_item": {"name": catalog_item, "tenant": "shared"},
             "ssh_key": {"name": ssh_key},
             "run_strategy": "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",
             "network_attachments": [
@@ -863,11 +863,10 @@ class GRPCClient:
         if auto_external_ip_attachment:
             spec["auto_external_ip_attachment"] = True
         if disk_image:
-            spec["disk_image"] = {"name": disk_image, "shared": True}
+            spec["disk_image"] = {"name": disk_image, "tenant": "shared"}
         if instance_type:
-            # BareMetalInstanceType lives in shared; LocalReference has no shared
-            # field in proto, but the JSON mapping accepts it for name lookup.
-            spec["instance_type"] = {"name": instance_type, "shared": True}
+            # BareMetalInstanceType is platform-scoped to the shared tenant.
+            spec["instance_type"] = {"name": instance_type, "tenant": "shared"}
         if user_data:
             spec["user_data_source"] = {"inline": user_data}
         try:
@@ -962,14 +961,14 @@ class GRPCClient:
     ) -> str:
         """Create a published BareMetalInstanceCatalogItem.
 
-        ``template`` is sent as a typed shared reference ``{"name": ..., "shared": true}`` (OSAC-1330),
+        ``template`` is sent as a typed reference to the shared tenant ``{"name": ..., "tenant": "shared"}`` (OSAC-1330),
         matching Cluster/ComputeInstance catalog item creates.
         """
         obj: dict[str, Any] = {
             "metadata": {"name": name},
             "title": title,
             "description": description,
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "published": True,
         }
         if fields is not None:
@@ -1046,12 +1045,12 @@ class GRPCClient:
             for attachment in attachments:
                 attachment["security_groups"] = [{"id": sg_id} for sg_id in security_group_ids]
         spec: dict[str, Any] = {
-            "template": {"name": template, "shared": True},
+            "template": {"name": template, "tenant": "shared"},
             "disk_image": {"name": disk_image_name},
             "network_attachments": attachments,
         }
         if instance_type is not None:
-            spec["instance_type"] = {"name": instance_type, "shared": True}
+            spec["instance_type"] = {"name": instance_type, "tenant": "shared"}
         if boot_disk_storage_tier is not None:
             spec["boot_disk"] = {"storage_tier": {"name": boot_disk_storage_tier}}
         obj: dict[str, Any] = {"spec": spec}

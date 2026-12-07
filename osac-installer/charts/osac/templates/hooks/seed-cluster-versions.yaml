@@ -87,7 +87,7 @@ spec:
                   "guest_os_family" "GUEST_OS_FAMILY_LINUX"
                   "architecture" (.diskImage.architecture | default (list "ARCHITECTURE_AMD64"))
                 ) | toJson | replace "'" "'\"'\"'" | squote }}
-            {{- $_ := set $spec "disk_image" (dict "name" .diskImage.name "shared" true) }}
+            {{- $_ := set $spec "disk_image" (dict "name" .diskImage.name "tenant" "shared") }}
             {{- end }}
             create_resource cluster_versions \
               {{ .version | replace "'" "'\"'\"'" | squote }} \

@@ -31,7 +31,6 @@ const clusterCatalogItem: ClusterCatalogItem = {
     name: '',
     project: '',
     tenant: 'foo',
-    shared: true,
   },
   published: true,
   templateParameters: {},

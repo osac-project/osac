@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Alert, Button, Stack, StackItem } from '@patternfly/react-core';
-import { useField } from 'formik';
+import { useField, useFormikContext } from 'formik';
 
 import { ClusterVersions } from '@osac/types';
 
@@ -10,6 +10,7 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../../utils/error';
 import { SelectField } from '../../../Form/SelectField';
 import type { ProvisioningFieldControlProps } from '../../../ProvisioningWizard/fields/provisioningFieldValue';
+import type { ClusterWizardValues } from '../fields';
 import { findVersionByName, isDeprecatedVersion, versionDisplayName } from '../versionUtils';
 
 interface ClusterVersionFieldProps extends ProvisioningFieldControlProps {
@@ -26,6 +27,7 @@ const ClusterVersionField = ({
   autoSelectSingleOption = true,
 }: ClusterVersionFieldProps) => {
   const { t } = useTranslation();
+  const { setFieldValue } = useFormikContext<ClusterWizardValues>();
   const {
     data: versionReply,
     isLoading: versionsLoading,
@@ -79,6 +81,10 @@ const ClusterVersionField = ({
           isLoading={versionsLoading}
           placeholder={t('Select a version')}
           options={versionOptions}
+          onSelect={(name) => {
+            const selected = versions.find((version) => version.metadata?.name === name);
+            void setFieldValue('spec.versionTenant', selected?.metadata?.tenant ?? '');
+          }}
           labelInfo={labelInfo}
         />
         {isSelectedDeprecated ? (

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
@@ -627,6 +628,115 @@ var _ = Describe("Cluster upgrade", func() {
 		Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
 		Expect(finished.GetStatus().GetNodeSets()["gpu"].GetObservedVersion()).To(Equal(targetSemver))
 		Expect(finished.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(Equal(targetSemver))
+	})
+
+	It("rejects exact repeat and over-skew targets without mutating intent or projection", func() {
+		cluster := createCluster(twoNodeSets())
+		order := waitForClusterOrder(cluster)
+		openUpgradeAdmissibility(ctx, cluster)
+		before := mustGetPrivateCluster(ctx, cluster)
+
+		rejectTarget := func(name, message string) {
+			_, err := clustersClient.Update(ctx, publicv1.ClustersUpdateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Id: cluster.GetId(),
+					Spec: publicv1.ClusterSpec_builder{
+						Version: publicv1.ClusterVersionReference_builder{Name: name, Tenant: "shared"}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+			}.Build())
+			Expect(err).To(HaveOccurred())
+			status, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(status.Code()).To(Equal(codes.InvalidArgument))
+			Expect(status.Message()).To(ContainSubstring(message))
+		}
+
+		rejectTarget(defaultVersionName, "already selected")
+
+		parsedDefault, err := semver.StrictNewVersion(defaultVersionSemver)
+		Expect(err).NotTo(HaveOccurred())
+		skewSemver := fmt.Sprintf("%d.%d.%d",
+			parsedDefault.Major(), parsedDefault.Minor()+4, cvVersionCounter.Add(1))
+		skewVersionName := fmt.Sprintf("skew-cv-%s", uuid.New()[24:32])
+		skewImage := fmt.Sprintf("quay.io/openshift-release-dev/ocp-release:%s-multi", skewSemver)
+		skewDiskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+		skewVersion, err := clusterVersions.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
+			Object: privatev1.ClusterVersion_builder{
+				Metadata: privatev1.Metadata_builder{Name: skewVersionName}.Build(),
+				Spec: privatev1.ClusterVersionSpec_builder{
+					Version:   skewSemver,
+					Image:     skewImage,
+					DiskImage: privatev1.DiskImageReference_builder{Id: skewDiskImage.GetId(), Tenant: "shared"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			_, err := clusterVersions.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
+				Id: skewVersion.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		rejectTarget(skewVersionName, "more than 3 minor versions newer")
+
+		after := mustGetPrivateCluster(ctx, cluster)
+		Expect(proto.Equal(after.GetSpec(), before.GetSpec())).To(BeTrue())
+		Expect(after.GetStatus().GetUpgradeAttemptId()).To(Equal(before.GetStatus().GetUpgradeAttemptId()))
+		Expect(proto.Equal(after.GetStatus().GetActiveUpgradeAttempt(),
+			before.GetStatus().GetActiveUpgradeAttempt())).To(BeTrue())
+		Expect(after.GetStatus().GetUpgradeHistory()).To(HaveLen(len(before.GetStatus().GetUpgradeHistory())))
+		for i, entry := range before.GetStatus().GetUpgradeHistory() {
+			Expect(proto.Equal(after.GetStatus().GetUpgradeHistory()[i], entry)).To(BeTrue())
+		}
+
+		kubeClient := tool.KubeClient()
+		Consistently(func(g Gomega) {
+			pollCtx, cancel := context.WithTimeout(ctx, pollRequestTimeout)
+			defer cancel()
+			updated := &osacv1alpha1.ClusterOrder{}
+			g.Expect(kubeClient.Get(pollCtx, crclient.ObjectKeyFromObject(order), updated)).To(Succeed())
+			g.Expect(updated.Spec.ReleaseImage).To(Equal(defaultImage))
+			g.Expect(nodeRequestImage(updated, "compute")).To(Equal(defaultImage))
+			g.Expect(nodeRequestImage(updated, "gpu")).To(Equal(defaultImage))
+		}, 5*time.Second, time.Second).Should(Succeed())
+	})
+
+	It("keeps timeout feedback active and recoverable through the aggregate history", func() {
+		cluster := createCluster(twoNodeSets())
+		order := waitForClusterOrder(cluster)
+		openUpgradeAdmissibility(ctx, cluster)
+		updateTargetVersion(cluster)
+		waitForOrderReleaseImage(order, targetImage)
+
+		applyControlPlaneState(cluster,
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT)
+
+		timedOut := mustGetPrivateCluster(ctx, cluster)
+		Expect(timedOut.GetStatus().GetUpgradeHistory()[0].GetState()).
+			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_TIMED_OUT))
+		active := timedOut.GetStatus().GetActiveUpgradeAttempt()
+		Expect(active).NotTo(BeNil())
+		Expect(active.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+		Expect(active.GetControlPlane().GetTimeoutTime()).NotTo(BeNil())
+		Expect(active.GetNodeSetsScheduledTime()).To(BeNil())
+
+		applyControlPlaneState(cluster,
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED,
+			privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING)
+
+		waitForNodeSetImages(order, targetImage, "compute", "gpu")
+		recovered := mustGetPrivateCluster(ctx, cluster)
+		Expect(recovered.GetStatus().GetUpgradeHistory()).To(HaveLen(1))
+		Expect(recovered.GetStatus().GetUpgradeHistory()[0].GetState()).
+			To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING))
+		recoveredActive := recovered.GetStatus().GetActiveUpgradeAttempt()
+		Expect(recoveredActive.GetControlPlane().GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED))
+		Expect(recoveredActive.GetControlPlane().GetTimeoutTime()).To(BeNil())
+		Expect(recoveredActive.GetNodeSetsScheduledTime()).NotTo(BeNil())
 	})
 
 	It("allows a same-tenant user and rejects a cross-tenant user", func() {

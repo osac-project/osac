@@ -81,7 +81,7 @@ var _ = Describe("Private role bindings server", func() {
 			return privatev1.RoleBinding_builder{
 				Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role: privatev1.RoleReference_builder{Id: roleID}.Build(),
+					Role: privatev1.RoleReference_builder{Id: roleID, Tenant: auth.SharedTenant}.Build(),
 				}.Build(),
 			}.Build()
 		}

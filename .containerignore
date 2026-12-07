@@ -40,5 +40,5 @@ tests/integration/caas/go.work.sum
 tests/conformance/unit
 
 # Local bytecode caches must never reach the build context.
-__pycache__
-*.pyc
+**/__pycache__
+**/*.pyc

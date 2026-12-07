@@ -15,6 +15,7 @@ from tests.conformance.errors import ConfigError
 
 _REDACTION_MARKER_D = "redaction-marker-d"
 _REDACTION_MARKER_B = "redaction-marker-b"
+_REDACTION_MARKER_C = "redaction-marker-c"
 
 
 def _write(path: Path, data: dict[str, object]) -> Path:
@@ -52,6 +53,21 @@ def test_target_namespace_defaults_to_osac(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path / "conformance.yaml", data))
 
     assert cfg.target_namespace == "osac"
+
+
+def test_public_token_file_is_optional(tmp_path: Path) -> None:
+    cfg = load_config(_write(tmp_path / "conformance.yaml", _valid_data()))
+
+    assert cfg.target_public_token_file is None
+
+
+def test_public_token_file_is_loaded(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["target"]["publicTokenFile"] = "/config/public-token"  # type: ignore[index]
+
+    cfg = load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert cfg.target_public_token_file == Path("/config/public-token")
 
 
 def test_environment_entries_are_loaded(tmp_path: Path) -> None:
@@ -159,6 +175,9 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
             }
         )
     )
+    public_token = tmp_path / "public-token"
+    public_token.write_text(_REDACTION_MARKER_C)
+
     config = Config(
         osac_release="1.4.0",
         path=tmp_path / "conformance.yaml",
@@ -167,15 +186,18 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
         target_kubeconfig=hub,
         target_api_url="https://api.target.example.test",
         target_token_file=token,
+        target_public_token_file=public_token,
         environment={},
     )
 
     text = redactor_for_config(config).text(
-        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_B} api.hub.example.test api.target.example.test"
+        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_B} {_REDACTION_MARKER_C} "
+        "api.hub.example.test api.target.example.test"
     )
 
     assert _REDACTION_MARKER_D not in text
     assert _REDACTION_MARKER_B not in text
+    assert _REDACTION_MARKER_C not in text
     assert "api.hub.example.test" not in text
     assert "api.target.example.test" not in text
 
@@ -189,6 +211,7 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
         target_kubeconfig=tmp_path / "hub.kubeconfig",
         target_api_url="https://api.target.example.test",
         target_token_file=tmp_path / "token",
+        target_public_token_file=None,
         environment={"OSAC_JWT_PASSWORD": _REDACTION_MARKER_D, "OSAC_NAMESPACE": "osac"},
     )
 
@@ -201,13 +224,15 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
 def test_configured_paths_are_canonicalized(tmp_path: Path) -> None:
     data = _valid_data()
     data["target"]["tokenFile"] = "/config/./target-token"  # type: ignore[index]
+    data["target"]["publicTokenFile"] = "/config/./public-token"  # type: ignore[index]
 
     cfg = load_config(_write(tmp_path / "conformance.yaml", data))
 
     assert cfg.target_token_file == Path("/config/target-token")
+    assert cfg.target_public_token_file == Path("/config/public-token")
 
 
-@pytest.mark.parametrize("key", ["kubeconfig", "tokenFile"])
+@pytest.mark.parametrize("key", ["kubeconfig", "tokenFile", "publicTokenFile"])
 def test_parent_directory_traversal_is_a_config_error(tmp_path: Path, key: str) -> None:
     data = _valid_data()
     data["target"][key] = "/config/../outside/credential"  # type: ignore[index]

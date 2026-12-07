@@ -106,10 +106,11 @@ def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
     target = document.get("target")
     if not isinstance(target, Mapping):
         return redactor
-    token_file = target.get("tokenFile")
-    if isinstance(token_file, str):
-        with contextlib.suppress(OSError):
-            redactor.add_secret(Path(token_file).read_text().strip())
+    for key in ("tokenFile", "publicTokenFile"):
+        token_file = target.get(key)
+        if isinstance(token_file, str):
+            with contextlib.suppress(OSError):
+                redactor.add_secret(Path(token_file).read_text().strip())
     hub: object = None
     kubeconfig = target.get("kubeconfig")
     if isinstance(kubeconfig, str):
@@ -145,6 +146,8 @@ def redactor_for_config(config: Config) -> Redactor:
         "apiURL": config.target_api_url,
         "tokenFile": str(config.target_token_file),
     }
+    if config.target_public_token_file is not None:
+        target["publicTokenFile"] = str(config.target_public_token_file)
     return _redactor_from_document({"target": target, "environment": dict(config.environment)})
 
 

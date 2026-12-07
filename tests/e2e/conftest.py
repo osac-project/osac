@@ -135,8 +135,20 @@ def _conformance_token() -> str | None:
     return Path(path).read_text().strip() if path else None
 
 
+def _conformance_public_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE")
+    return path or None
+
+
+def _conformance_public_token() -> str | None:
+    path = _conformance_public_token_file()
+    return Path(path).read_text().strip() if path else None
+
+
 def _make_file_token_script(path: str) -> str:
-    return f"cat {shlex.quote(path)}"
+    # Resolve first so a leading dash is never parsed as a cat option, and pass
+    # the absolute path after -- so the script is independent of its cwd.
+    return f"cat -- {shlex.quote(str(Path(path).resolve()))}"
 
 
 def _cluster_domain() -> str:
@@ -388,7 +400,7 @@ def jwt_tenant(jwt_username: str) -> str:
 
 @pytest.fixture(scope="session")
 def grpc(fulfillment_address: str) -> GRPCClient:
-    token = _conformance_token()
+    token = _conformance_public_token()
     if token is not None:
         return GRPCClient(address=fulfillment_address, token=token)
     return GRPCClient(
@@ -586,7 +598,7 @@ def k8s_hub_client(namespace: str) -> K8sClient:
 
 @pytest.fixture(scope="session")
 def cli(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
-    token_file = _conformance_token_file()
+    token_file = _conformance_public_token_file()
     if token_file is not None:
         token_script = _make_file_token_script(token_file)
     else:
@@ -595,7 +607,7 @@ def cli(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
         )
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=token_script,
         namespace=namespace,
     )
@@ -624,7 +636,7 @@ def private_cli(namespace: str, fulfillment_private_address: str) -> Iterator[Os
         token_script = f"oc create token -n {namespace} {service_account} --as system:admin"
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_private_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_private_address}",
         token_script=token_script,
         namespace=namespace,
         private=True,
@@ -656,7 +668,7 @@ def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> s
 def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_user", jwt_password),
         namespace=namespace,
     )
@@ -668,7 +680,7 @@ def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jw
 def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_admin", jwt_password),
         namespace=namespace,
     )
@@ -682,7 +694,7 @@ def jwt_cli_tenant2_admin(
 ) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant2_admin", jwt_password),
         namespace=namespace,
     )

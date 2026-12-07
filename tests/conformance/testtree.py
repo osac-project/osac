@@ -59,8 +59,9 @@ def _target_environment(config: Config) -> dict[str, str]:
     except ValueError:
         port = None
     host = parsed.hostname or ""
+    host = f"[{host}]" if ":" in host else host
     address = f"{host}:{port or (443 if parsed.scheme == 'https' else 80)}" if host else ""
-    return {
+    environment = {
         "KUBECONFIG": str(config.target_kubeconfig),
         "OSAC_NAMESPACE": config.target_namespace,
         "OSAC_FULFILLMENT_ADDRESS": address,
@@ -68,6 +69,9 @@ def _target_environment(config: Config) -> dict[str, str]:
         "OSAC_CONFORMANCE_TARGET": "1",
         "OSAC_CONFORMANCE_TOKEN_FILE": str(config.target_token_file),
     }
+    if config.target_public_token_file is not None:
+        environment["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] = str(config.target_public_token_file)
+    return environment
 
 
 class PytestTestTree:

@@ -23,6 +23,7 @@ class Config:
     target_kubeconfig: Path
     target_api_url: str
     target_token_file: Path
+    target_public_token_file: Path | None
     environment: Mapping[str, str]
 
 
@@ -130,8 +131,11 @@ def load_config(path: Path) -> Config:
         kubeconfig = _path(target.get("kubeconfig"), "target.kubeconfig", checks)
         api_url = _url(target.get("apiURL"), "target.apiURL", checks)
         token_file = _path(target.get("tokenFile"), "target.tokenFile", checks)
+        public_token_file = None
+        if target.get("publicTokenFile") is not None:
+            public_token_file = _path(target.get("publicTokenFile"), "target.publicTokenFile", checks)
     else:
-        kubeconfig = api_url = token_file = None  # type: ignore[assignment]
+        kubeconfig = api_url = token_file = public_token_file = None  # type: ignore[assignment]
 
     environment = _environment(document.get("environment"), checks)
 
@@ -149,5 +153,6 @@ def load_config(path: Path) -> Config:
         target_kubeconfig=kubeconfig,
         target_api_url=api_url,
         target_token_file=token_file,
+        target_public_token_file=public_token_file,
         environment=environment,
     )

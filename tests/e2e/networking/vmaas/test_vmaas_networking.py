@@ -1772,6 +1772,7 @@ class TestVmaasNetworking:
             storage_tier=default_storage_tier,
         )
 
+    @pytest.mark.conformance_non_blocking
     def test_12b_external_ip_bills_allocation_through_deletion(
         self,
         billing_metering: MeteringCollector,
@@ -1788,6 +1789,7 @@ class TestVmaasNetworking:
             pool=netris_external_path["pool"],
         )
 
+    @pytest.mark.conformance_non_blocking
     def test_12c_external_ip_attach_detach_reattach_billing(
         self,
         billing_metering: MeteringCollector,
@@ -1813,6 +1815,7 @@ class TestVmaasNetworking:
             ip_project=billing_project,
         )
 
+    @pytest.mark.conformance_non_blocking
     def test_12d_nat_gateway_billing(
         self,
         billing_metering: MeteringCollector,

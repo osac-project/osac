@@ -659,6 +659,9 @@ func (s *GenericServer[O]) prepareForCreate(ctx context.Context, request any) (O
 	if err = s.checkAllowedTenant(assignedTenant); err != nil {
 		return nilObject, err
 	}
+	if err = s.validatePublicProject(ctx, requestObject, false, nilObject); err != nil {
+		return nilObject, err
+	}
 
 	return requestObject, nil
 }
@@ -1022,6 +1025,9 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 			return err
 		}
 	}
+	if err = s.validatePublicProject(ctx, tmpObject, true, currentObject); err != nil {
+		return err
+	}
 
 	if prepareCandidate != nil {
 		err = s.prepareUpdateCandidate(ctx, currentObject, tmpObject, prepareCandidate)
@@ -1186,6 +1192,17 @@ func (s *GenericServer[O]) deleteObject(ctx context.Context, request any) (objec
 		return
 	}
 
+	if isPublicAPIView(ctx) {
+		getResponse, getErr := s.dao.Get().SetId(requestId).SetLock(true).Do(ctx)
+		if getErr != nil {
+			return object, ConvertDAOErrorToGRPC(getErr, "delete", requestId)
+		}
+		var nilObject O
+		if err = s.validatePublicProject(ctx, getResponse.GetObject(), true, nilObject); err != nil {
+			return object, err
+		}
+	}
+
 	// Delete the object:
 	daoResponse, err := s.dao.Delete().
 		SetId(requestId).
@@ -1196,6 +1213,48 @@ func (s *GenericServer[O]) deleteObject(ctx context.Context, request any) (objec
 	}
 	object = daoResponse.GetObject()
 	return
+}
+
+// validatePublicProject protects named project mutations at the shared server
+// boundary. DAO visibility filters protect existing rows, but create and update
+// can otherwise accept a caller-supplied project that the caller cannot access.
+func (s *GenericServer[O]) validatePublicProject(
+	ctx context.Context,
+	object O,
+	validateProjectIdentity bool,
+	storedObject O,
+) error {
+	if !isPublicAPIView(ctx) {
+		return nil
+	}
+	metadata := s.getMetadata(object)
+	if metadata == nil {
+		return nil
+	}
+
+	project := metadata.GetProject()
+	if s.service == privatev1.Projects_ServiceDesc.ServiceName {
+		// Project rows are filtered by metadata.name; metadata.project is the
+		// parent placement and must be checked separately when it changes.
+		project = metadata.GetName()
+	}
+	if project != "" {
+		err := auth.ValidateProjectAssignment(ctx, s.tenancyLogic, metadata.GetTenant(), project)
+		if err != nil {
+			return convertProjectErrorToGRPC(ctx, err, s.logger, metadata.GetTenant(), project)
+		}
+	}
+	if s.service == privatev1.Projects_ServiceDesc.ServiceName && metadata.GetProject() != "" {
+		if !s.isNil(storedObject) {
+			storedMetadata := s.getMetadata(storedObject)
+			if storedMetadata != nil && metadata.GetProject() == storedMetadata.GetProject() {
+				return nil
+			}
+		}
+		err := auth.ValidateProjectAssignment(ctx, s.tenancyLogic, metadata.GetTenant(), metadata.GetProject())
+		return convertProjectErrorToGRPC(ctx, err, s.logger, metadata.GetTenant(), metadata.GetProject())
+	}
+	return nil
 }
 
 func (s *GenericServer[O]) Signal(ctx context.Context, request any, response any) error {

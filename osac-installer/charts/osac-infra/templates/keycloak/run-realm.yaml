@@ -129,6 +129,11 @@ spec:
       labels:
         {{- include "osac-infra.hookLabels" . | nindent 8 }}
     spec:
+      # The release's own ServiceAccount: the Role above grants exactly
+      # the secret create/delete the create half's <run>-realm-secrets
+      # write (and the delete half's cleanup of it) needs; the namespace
+      # default service account has neither.
+      serviceAccountName: {{ .Release.Name }}-realm
       restartPolicy: OnFailure
       containers:
       - name: run-realm
@@ -217,6 +222,9 @@ spec:
       labels:
         {{- include "osac-infra.hookLabels" . | nindent 8 }}
     spec:
+      # Same ServiceAccount as the create half: the delete also removes
+      # the <run>-realm-secrets Secret the create wrote.
+      serviceAccountName: {{ .Release.Name }}-realm
       restartPolicy: OnFailure
       containers:
       - name: delete-realm

@@ -5,6 +5,9 @@
 # variables, so a second sourcing in one shell would fail). All diagnostics
 # go to stderr so stdout stays clean.
 
+# Set here for every sourcing script (vcluster-run.sh, bootstrap-vcluster.sh
+# and the orchestrators resolve their installer-relative paths through it).
+# shellcheck disable=SC2034
 INSTALLER_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null && pwd)"
 
 # 1-12 lowercase letters and digits, no '-': generated names add prefixes
@@ -14,10 +17,11 @@ RUN_NAME_REGEX='^[a-z0-9]{1,12}$'
 # Realm names a run must never take: the shared install imports the
 # "osac" realm (charts/osac-infra/files/realm.json) into the shared
 # Keycloak, Keycloak always carries its "master" realm, and "default" is
-# reserved by Keycloak's realm naming. keycloak-realm.sh's create DELETEs
-# the run's realm before re-importing it, so a run named like one of
-# these would destroy shared state (RUN=osac wipes the shared realm's
-# clients and secrets; RUN=master aims a DELETE at the master realm).
+# reserved by Keycloak's realm naming. The run's <run>-infra release
+# DELETEs the run's realm before re-importing it, so a run named like
+# one of these would destroy shared state (RUN=osac wipes the shared
+# realm's clients and secrets; RUN=master aims a DELETE at the master
+# realm).
 RESERVED_RUN_NAMES='osac master default'
 
 log()  { echo -e "\033[0;32m[+]\033[0m $*" >&2; }
@@ -31,7 +35,7 @@ validate_run_name() {
     local reserved
     for reserved in ${RESERVED_RUN_NAMES}; do
         [[ "$1" != "${reserved}" ]] \
-            || die "Run name '$1' is reserved: it names a shared Keycloak realm (${RESERVED_RUN_NAMES}); keycloak-realm.sh would delete and re-import that realm. Pick another run name."
+            || die "Run name '$1' is reserved: it names a shared Keycloak realm (${RESERVED_RUN_NAMES}); the run's realm release would delete and re-import that realm. Pick another run name."
     done
 }
 
@@ -162,7 +166,6 @@ copy_secret_verbatim() {
     local destination_secret="${4:-${2}}"
     local keys key key_file
     local -a key_list=()
-    local -a create_args=()
     : "${WORK_DIR:?copy_secret_verbatim requires WORK_DIR}"
     # The go-template must reach kubectl unexpanded, hence the single quotes.
     # shellcheck disable=SC2016
@@ -177,13 +180,15 @@ copy_secret_verbatim() {
             || die "Cannot read key '${key}' of secret ${source_secret} in ${source_namespace}."
         [[ -s "${key_file}" ]] \
             || die "Key '${key}' of secret ${source_secret} in ${source_namespace} is empty."
-        create_args+=(--from-file="${key}=${key_file}")
     done
-    vc_drop_for_recreate secret "${destination_secret}" "${destination_namespace}"
-    vcluster_kubectl -n "${destination_namespace}" create secret generic "${destination_secret}" \
-        "${create_args[@]}" >/dev/null \
-        || die "Cannot create secret ${destination_secret} in vcluster namespace ${destination_namespace}."
-    log "Created secret ${destination_secret} in vcluster namespace ${destination_namespace}."
+    # The staging loop above proved every file non-empty; the create is
+    # vc_secret_from_files' (one drop-and-create helper, not a second
+    # copy of it).
+    local -a pairs=()
+    for key in "${key_list[@]}"; do
+        pairs+=("${key}=${WORK_DIR}/${source_secret}.${key}")
+    done
+    vc_secret_from_files "${destination_namespace}" "${destination_secret}" "${pairs[@]}"
 }
 
 # Resolve the shared AAP's controller URL from its OpenShift route unless
@@ -203,85 +208,6 @@ resolve_aap_controller_url() {
     [[ -n "${route_host}" ]] \
         || die "Route ${aap_instance}-controller in namespace ${AAP_NAMESPACE:-osac} has no host. Set AAP_CONTROLLER_URL."
     AAP_CONTROLLER_URL="https://${route_host}"
-}
-
-# Keep the whole YAML documents of one kind from a multi-document render,
-# joined by --- so the result stays one valid apply input; prints the kept
-# count. With a fourth argument, also writes each kept document's
-# metadata.name one per line: the first two-space-indented name: line is
-# metadata.name (deeper name: keys belong to spec entries).
-extract_docs() {
-    local kind="$1" render_file="$2" out_file="$3" names_file="${4:-}"
-    python3 - "${kind}" "${render_file}" "${out_file}" "${names_file}" <<'PYEOF'
-import sys
-
-kind, render_path, out_path, names_path = sys.argv[1:5]
-docs, current = [], []
-with open(render_path) as source:
-    for line in source.read().splitlines():
-        if line == "---":
-            docs.append(current)
-            current = []
-        else:
-            current.append(line)
-docs.append(current)
-
-kept, names = [], []
-for doc in docs:
-    if not any(line == "kind: " + kind for line in doc):
-        continue
-    kept.append(doc)
-    for line in doc:
-        if line.startswith("  name: "):
-            names.append(line[len("  name: "):].strip().strip('"'))
-            break
-
-with open(out_path, "w") as out:
-    for doc in kept:
-        out.write("---\n" + "\n".join(doc).strip() + "\n")
-if names_path:
-    with open(names_path, "w") as out:
-        out.writelines(name + "\n" for name in names)
-print(len(kept))
-PYEOF
-}
-
-# helm template of the osac chart with the values layering every
-# vcluster-run render shares, plus the caller's extra helm arguments; the
-# render goes to stdout. Requires RUN, SUITE, CLUSTER_DOMAIN,
-# VCLUSTER_OUT_DIR. The issuer URL is set here because the ui subchart
-# requires it and only the run knows the realm. The run's extra-values.yaml
-# (the image pins overlay.sh copied from VCLUSTER_EXTRA_VALUES) layers
-# after instance-values.yaml exactly as in the install command, so this
-# extraction render produces the same manifest install-osac applied.
-render_osac_suite() {
-    local -a extra_values_args=()
-    if [[ -f "${VCLUSTER_OUT_DIR}/extra-values.yaml" ]]; then
-        extra_values_args=(-f "${VCLUSTER_OUT_DIR}/extra-values.yaml")
-    fi
-    # The suite's run delta: vmaas has none (vmaas-ci is the base profile
-    # the run layer already sits on); bmaas and caas carry the run's
-    # tpl-strings on top of their suite profile.
-    local -a suite_delta_args=()
-    if [[ "${SUITE}" != "vmaas" ]]; then
-        suite_delta_args=(-f "values/vcluster-ci/${SUITE}.yaml")
-    fi
-    (
-        cd "${INSTALLER_DIR}"
-        helm template osac charts/osac \
-            -f "values/${SUITE}-ci/instance.yaml" \
-            -f values/vcluster-ci/instance.yaml \
-            ${suite_delta_args[@]+"${suite_delta_args[@]}"} \
-            -f "${VCLUSTER_OUT_DIR}/instance-values.yaml" \
-            ${extra_values_args[@]+"${extra_values_args[@]}"} \
-            --set-string "global.instanceId=${RUN}" \
-            --set-string "global.clusterDomain=${CLUSTER_DOMAIN}" \
-            --set "service.externalHostname=fulfillment-api-${RUN}.${CLUSTER_DOMAIN}" \
-            --set "service.internalHostname=fulfillment-internal-api-${RUN}.${CLUSTER_DOMAIN}" \
-            --set "ui.externalHostname=osac-ui-${RUN}.${CLUSTER_DOMAIN}" \
-            --set "ui.auth.oidcIssuerURL=https://keycloak-keycloak.${CLUSTER_DOMAIN}/realms/${RUN}" \
-            "$@"
-    ) || die "Rendering the osac chart for run ${RUN} failed; helm's diagnostics are above."
 }
 
 # The shared AAP's platform-gateway URL from its OpenShift route. AAP 2.6

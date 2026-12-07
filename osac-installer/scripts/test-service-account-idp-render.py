@@ -197,6 +197,13 @@ def check_run_realm_mode():
     assert "-w '%{http_code}'" in run_script, "HTTP status must be checked explicitly"
     assert '"${status}" == "201"' in run_script, "the import must require HTTP 201"
     assert "${REALM}-realm-secrets" in run_script, "the Job must write the mirrored secrets Secret"
+    # The delete half must remove that Secret too: it is not a release
+    # resource, so the uninstall does not touch it and a survivor would
+    # outlive the run (the runner's verification scan names it a leftover).
+    delete_function = run_script[run_script.index("delete_realm()"):]
+    assert 'oc delete secret "${REALM}-realm-secrets"' in delete_function, (
+        "the delete half must remove the mirrored secrets Secret"
+    )
     # ONE source for the post-import logic: the same set-passwords script the
     # shared devFixtures hook renders, taking REALM from the environment.
     assert scripts["set-passwords.sh"] == (
@@ -215,13 +222,20 @@ def check_run_realm_mode():
     assert delete["metadata"]["annotations"]["helm.sh/hook"] == "pre-delete"
     assert delete["metadata"]["annotations"]["helm.sh/hook-delete-policy"] == "before-hook-creation"
     for name, action in (("t1-infra-realm-create", "create"), ("t1-infra-realm-delete", "delete")):
+        pod_spec = jobs[name]["spec"]["template"]["spec"]
+        # The Jobs must run as the release's own ServiceAccount: the Role
+        # grants the secret create/delete the script needs, and the
+        # namespace default service account has neither.
+        assert pod_spec["serviceAccountName"] == "t1-infra-realm", (
+            f"{name} must use the release's realm ServiceAccount"
+        )
         env = {
             entry["name"]: entry.get("value", "")
-            for entry in jobs[name]["spec"]["template"]["spec"]["containers"][0]["env"]
+            for entry in pod_spec["containers"][0]["env"]
         }
         assert env["REALM"] == "t1", f"{name} must carry the run's realm"
         assert env["ACTION"] == action, f"{name} must run the {action} half"
-        volumes = {volume["name"]: volume for volume in jobs[name]["spec"]["template"]["spec"]["volumes"]}
+        volumes = {volume["name"]: volume for volume in pod_spec["volumes"]}
         assert volumes["keycloak-ca"]["secret"]["secretName"] == "keycloak-tls-cert", (
             f"{name} must verify TLS with the shared install's existing CA Secret"
         )

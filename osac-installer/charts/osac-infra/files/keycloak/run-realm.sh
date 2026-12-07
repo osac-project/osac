@@ -17,7 +17,8 @@ set -euo pipefail
 # <run>-osac-ui-backend-credentials and aap-fulfillment-secret-reader), and
 # run the shared set-passwords.sh against the run realm.
 #
-# ACTION=delete: DELETE /admin/realms/<run>, tolerating 404.
+# ACTION=delete: DELETE /admin/realms/<run>, tolerating 404, and remove
+# the <run>-realm-secrets Secret the create half wrote.
 #
 # Env: ACTION (create|delete), REALM, ADMIN_USERNAME, ADMIN_PASSWORD,
 # DEFAULT_USER_PASSWORD (create), KEYCLOAK_REALM_JSON (default
@@ -179,6 +180,11 @@ delete_realm() {
     204|404) echo "Keycloak realm ${REALM} is deleted (HTTP ${status})." ;;
     *) echo "ERROR: deleting realm ${REALM} returned HTTP ${status}." >&2; exit 1 ;;
   esac
+  # The create half's output Secret is not a release resource (the Job
+  # wrote it through the API), so the uninstall does not remove it: clean
+  # it up here, or it outlives the run (the runner's verification scan
+  # names it a leftover).
+  oc delete secret "${REALM}-realm-secrets" -n keycloak --ignore-not-found >/dev/null
 }
 
 case "${ACTION}" in

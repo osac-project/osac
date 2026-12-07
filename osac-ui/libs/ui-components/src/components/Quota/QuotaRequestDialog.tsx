@@ -21,7 +21,12 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaDimensionField from './QuotaDimensionField';
-import { describeQuotaDimension, quotaDimensionCatalog } from './quotaDimensions';
+import {
+  describeQuotaDimension,
+  isQuotaValue,
+  quotaDimensionCatalog,
+  quotaResourceName,
+} from './quotaDimensions';
 
 interface QuotaRequestDialogProps {
   isOpen: boolean;
@@ -30,13 +35,6 @@ interface QuotaRequestDialogProps {
   pendingDimensions: readonly string[];
   suggestedDimensions?: readonly string[];
 }
-
-const requestName = (dimension: string): string =>
-  `request-${dimension
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)}-${Date.now().toString(36)}`;
 
 const QuotaRequestDialog = ({
   isOpen,
@@ -83,7 +81,7 @@ const QuotaRequestDialog = ({
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const isValid =
-    dimensionId !== '' && !pendingDimensions.includes(dimensionId) && /^\d+$/.test(value);
+    dimensionId !== '' && !pendingDimensions.includes(dimensionId) && isQuotaValue(value);
 
   const save = async () => {
     if (!isValid) {
@@ -93,7 +91,7 @@ const QuotaRequestDialog = ({
     try {
       await createRequest.mutateAsync({
         object: {
-          metadata: { name: requestName(dimensionId), tenant },
+          metadata: { name: quotaResourceName(dimensionId, Date.now().toString(36)), tenant },
           spec: { dimension: dimensionId, requestedValue: BigInt(value) },
         },
       });

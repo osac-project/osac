@@ -1191,7 +1191,6 @@
   "This external IP is being deleted.": "This external IP is being deleted.",
   "This feature is coming soon.": "This feature is coming soon.",
   "This field is required": "This field is required",
-  "This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.": "This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.",
   "This instance type has no GPU attached.": "This instance type has no GPU attached.",
   "This might be because the console is already open in another session.": "This might be because the console is already open in another session.",
   "This permanently deletes the bare metal instance type. This action cannot be undone.": "This permanently deletes the bare metal instance type. This action cannot be undone.",

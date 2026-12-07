@@ -228,26 +228,4 @@ describe('SecurityGroupEditRulesPage', () => {
       section('Outbound rules').getByText('Outbound traffic is blocked until you add a rule.'),
     ).toBeInTheDocument();
   });
-
-  it('explains an ICMP rejection on the ICMP row', async () => {
-    const { user } = renderPage({
-      transportOverrides: {
-        onSecurityGroupUpdate: () => {
-          throw new ConnectError(
-            'Kubernetes Manager: protocol ICMP is not supported by this network manager',
-            Code.InvalidArgument,
-          );
-        },
-      },
-    });
-    await screen.findByRole('group', { name: 'Inbound rules' });
-
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-
-    expect(
-      await screen.findByText(
-        'This ICMP rule was rejected. Remove it or use All, which also allows TCP and UDP.',
-      ),
-    ).toBeInTheDocument();
-  });
 });

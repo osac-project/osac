@@ -241,7 +241,7 @@ var _ = Describe("buildSpec", func() {
 						Id:      "img-1",
 						Name:    "fedora",
 						Project: "project-1",
-						Shared:  true,
+						Tenant:  "shared",
 					}.Build(),
 					DiskKey: proto.String("boot"),
 				}.Build(),

@@ -2143,7 +2143,6 @@ var _ = Describe("Clusters server", func() {
 					Expect(ref.GetId()).To(Equal("bmit_standard"))
 					Expect(ref.GetName()).To(Equal("test-bmit-standard"))
 					Expect(ref.GetTenant()).To(Equal(expectedTenant))
-					Expect(ref.GetShared()).To(Equal(expectedTenant == auth.SharedTenant))
 					Expect(ref.GetProject()).To(Equal(instanceType.GetProject()))
 				},
 				Entry("accepts an explicitly shared name", publicv1.BareMetalInstanceTypeReference_builder{
@@ -2159,7 +2158,7 @@ var _ = Describe("Clusters server", func() {
 					Id: "bmit_standard",
 				}.Build(), ""),
 				Entry("resolves a legacy shared ID with a project selector", publicv1.BareMetalInstanceTypeReference_builder{
-					Id: "bmit_standard", Shared: true, Project: "other",
+					Id: "bmit_standard", Tenant: "shared", Project: "other",
 				}.Build(), auth.SharedTenant),
 			)
 

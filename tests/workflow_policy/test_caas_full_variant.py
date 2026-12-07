@@ -216,6 +216,14 @@ def test_service_commit_and_schedule_tiers(service: str, sanity_suite: str) -> N
     assert _selection(given["test-marker"], event="schedule") == SERVICES[service]
 
 
+def test_vmaas_commit_can_select_the_mcp_lifecycle() -> None:
+    """Keep the normal VMaaS commit selection while allowing the MCP lifecycle."""
+    given = _load(".github/workflows/e2e-vmaas-full-install.yml")["jobs"]["e2e-vmaas-full-install"]["with"]
+    assert _selection(given["test-suite"], sha=SHA) == "vmaas"
+    assert _selection(given["test-suite"], sha=SHA, suite="mcp") == "mcp"
+    assert _selection(given["test-marker"], sha=SHA, suite="mcp") == "mcp"
+
+
 @pytest.mark.parametrize("service", SERVICES)
 def test_manual_service_tiers_use_matching_markers(service: str) -> None:
     """Map manually selected service paths to their matching markers."""

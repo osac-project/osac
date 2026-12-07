@@ -107,7 +107,8 @@ jobs:
       # workflow_dispatch: honor the selected input, else sanity.
       test-suite: >-
         ${{
-          inputs.sha != '' && inputs.test-suite ||
+          inputs.sha != '' && inputs.test-suite == 'mcp' && 'mcp' ||
+          inputs.sha != '' && 'vmaas' ||
           github.event_name == 'schedule' && 'vmaas' ||
           inputs.test-suite != '' && inputs.test-suite ||
           'vmaas/sanity'

@@ -2811,13 +2811,13 @@ var _ = Describe("current management-cluster readiness", func() {
 		Expect(controlPlaneAvailable(hc, hcp)).To(BeTrue())
 	})
 
-	It("uses the HostedControlPlane generation for control-plane version status", func() {
+	It("uses each version status's owning freshness domain", func() {
 		hc, hcp := currentControlPlane()
 		hc.Generation = 4
 		for i := range hc.Status.Conditions {
 			hc.Status.Conditions[i].ObservedGeneration = 4
 		}
-		hc.Status.Version.ObservedGeneration = 4
+		hc.Status.Version.ObservedGeneration = 1
 		Expect(controlPlaneAvailable(hc, hcp)).To(BeTrue())
 	})
 
@@ -2861,9 +2861,6 @@ var _ = Describe("current management-cluster readiness", func() {
 		}),
 		Entry("control-plane version status is stale", func(hc *hypershiftv1beta1.HostedCluster) {
 			hc.Status.ControlPlaneVersion.ObservedGeneration = 2
-		}),
-		Entry("guest version status is stale", func(hc *hypershiftv1beta1.HostedCluster) {
-			hc.Status.Version.ObservedGeneration = 2
 		}),
 	)
 

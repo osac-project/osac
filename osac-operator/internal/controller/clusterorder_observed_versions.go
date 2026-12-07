@@ -73,14 +73,15 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 }
 
 // hostedClusterVersionBaseline reports the semver only when both newest version
-// histories are completed, agree, and were observed for the current generations
-// of their owning objects. ControlPlaneVersion belongs to the HostedControlPlane;
-// Version belongs to the HostedCluster.
+// histories are completed, agree, and are current for their freshness domains.
+// ControlPlaneVersion uses the HostedControlPlane generation. The guest Version
+// ObservedGeneration belongs to the guest ClusterVersion, so it is not compared
+// with the HostedCluster generation; callers require current HostedCluster
+// conditions in addition to this completed, matching history.
 func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster,
 	hcp *hypershiftv1beta1.HostedControlPlane) (string, bool) {
 	if hc == nil || hcp == nil || hc.Status.Version == nil ||
-		hc.Status.ControlPlaneVersion.ObservedGeneration < hcp.Generation ||
-		hc.Status.Version.ObservedGeneration < hc.Generation {
+		hc.Status.ControlPlaneVersion.ObservedGeneration < hcp.Generation {
 		return "", false
 	}
 	controlPlane := controlPlaneVersionAtState(

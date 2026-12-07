@@ -232,10 +232,10 @@ func setSecretAPIResponse(ctx SpecContext, admin wiremock.Admin, deviceID int, p
 
 	id := fmt.Sprintf("fixture-%d", deviceID)
 	label := fmt.Sprintf("osac.openshift.io/netbox-device-%d", deviceID)
-	metadata := map[string]any{
-		"tenant": "system",
-		"labels": map[string]string{label: "true"},
-	}
+	metadata := privatev1.Metadata_builder{
+		Tenant: "system",
+		Labels: map[string]string{label: "true"},
+	}.Build()
 	listResponse := gowiremock.OK().WithJSONBody(map[string]any{
 		"size": 1, "total": 1, "items": []any{map[string]any{"id": id, "metadata": metadata}},
 	})
@@ -258,7 +258,10 @@ func setSecretAPIResponse(ctx SpecContext, admin wiremock.Admin, deviceID int, p
 	for _, stub := range []*gowiremock.StubRule{
 		gowiremock.Post(gowiremock.URLPathEqualTo(privatev1.Secrets_List_FullMethodName)).
 			WithHeader("Authorization", gowiremock.EqualTo(secretAPIAuth)).
-			WithBodyPattern(gowiremock.MustEqualToJson(map[string]string{"filter": string(filter)}, gowiremock.IgnoreExtraElements)).
+			WithBodyPattern(gowiremock.MustEqualToJson(
+				map[string]string{"filter": string(filter)},
+				gowiremock.IgnoreExtraElements,
+			)).
 			WillReturnResponse(listResponse),
 		gowiremock.Post(gowiremock.URLPathEqualTo(privatev1.Secrets_Get_FullMethodName)).
 			WithHeader("Authorization", gowiremock.EqualTo(secretAPIAuth)).

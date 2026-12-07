@@ -48,8 +48,8 @@ const limit = (projectName: string, dimensionId: string, value: number, version 
 
 const projects: QuotaUsageProject[] = [
   project('ml-project', [
-    dimension('compute.vcpus', 64, 14),
-    dimension('compute.memory_gib', 256, 48),
+    dimension('compute.vcpus', 24, 14),
+    dimension('compute.memory_gib', 96, 48),
     dimension('compute.gpu.h100', 1, 0),
     dimension('images.count', 12, 5),
   ]),

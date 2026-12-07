@@ -501,7 +501,7 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
           dimension={info.id}
           label={info.label}
           usage={usageDimension?.usage ?? 0n}
-          max={usageDimension?.limit ?? ceiling ?? ownLimit?.spec?.value ?? 0n}
+          max={ceiling ?? usageDimension?.limit ?? ownLimit?.spec?.value ?? 0n}
           ownLimit={ownLimit}
           isDisabled={!canEdit}
         />
@@ -541,8 +541,8 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
     const models = [...ids].sort().map((id) => {
       const usage = dimensions.get(id)?.usage ?? 0n;
       const max =
-        dimensions.get(id)?.limit ??
         ceilings?.get(id) ??
+        dimensions.get(id)?.limit ??
         ownLimitsForProject?.get(id)?.spec?.value ??
         0n;
       return { id, usage, max };

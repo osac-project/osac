@@ -1,18 +1,16 @@
 import { useMemo, useState } from 'react';
-import { Alert, Pagination, Stack, StackItem } from '@patternfly/react-core';
+import { Alert, Button, Pagination, Popover, Stack, StackItem } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
-import { type Volume, VolumeState, Volumes } from '@osac/types';
+import { type ComputeInstanceVolume, StorageTiers, type Volume, Volumes } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { ResourceStatusLabel } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { VolumeStatusLabel } from '@osac/ui-components/components/Volume/VolumeStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { displayValue, formatSizeGib } from '@osac/ui-components/utils/detailFormatters';
 
 import './VmDetailsTable.css';
-import './VmStorageSection.css';
 
 const DEFAULT_PAGE_SIZE = 5;
 const PAGE_SIZE_OPTIONS = [
@@ -20,22 +18,8 @@ const PAGE_SIZE_OPTIONS = [
   { title: '10', value: 10 },
 ];
 
-/**
- * One row in the storage table: a disk declared in the ComputeInstance spec,
- * enriched with the Volume registered for it once status reports one.
- */
-export interface VmStorageEntry {
-  diskKey: string;
-  /** ID of the registered Volume; empty while registration is still pending. */
-  volumeId?: string;
-  /** Spec size in GiB, used until the Volume record is available. */
-  sizeGib?: number;
-  /** Spec storage tier name, used until the Volume record is available. */
-  storageTier?: string;
-}
-
 export interface VmStorageVolumesTableProps {
-  entries: VmStorageEntry[];
+  volumes: ComputeInstanceVolume[];
 }
 
 const volumeIdsFilter = (ids: string[]) => cel<Volume>((builder) => builder.field('id').isIn(ids));
@@ -48,39 +32,53 @@ const formatDiskName = (diskKey: string, t: TFunction): string => {
   return match ? t('Disk {{index}}', { index: match[1] }) : diskKey;
 };
 
-export const VmStorageVolumesTable = ({ entries }: VmStorageVolumesTableProps) => {
+export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(DEFAULT_PAGE_SIZE);
 
   const ids = useMemo(
-    () => entries.map((entry) => entry.volumeId ?? '').filter((id) => id.length > 0),
-    [entries],
+    () => [...new Set(volumes.map((volume) => volume.volumeId).filter((id) => id.length > 0))],
+    [volumes],
   );
   const filter = useMemo(() => (ids.length > 0 ? volumeIdsFilter(ids) : undefined), [ids]);
 
   const {
     data: volumeList,
     isLoading: isVolumesLoading,
+    isPlaceholderData,
     error: volumesError,
   } = useListResource(Volumes, { filter }, { enabled: ids.length > 0 });
+
+  const { data: storageTierList } = useListResource(
+    StorageTiers,
+    {},
+    { enabled: volumes.length > 0 },
+  );
 
   const volumesById = useMemo(
     () => new Map((volumeList?.items ?? []).map((volume) => [volume.id, volume])),
     [volumeList],
   );
 
-  const pageCount = Math.max(1, Math.ceil(entries.length / perPage));
-  const currentPage = Math.min(page, pageCount);
-  const visibleVolumes = entries.slice((currentPage - 1) * perPage, currentPage * perPage);
+  const storageTiersByName = useMemo(
+    () =>
+      new Map((storageTierList?.items ?? []).map((tier) => [tier.metadata?.name ?? tier.id, tier])),
+    [storageTierList],
+  );
 
-  const missingVolume = !isVolumesLoading && ids.some((id) => !volumesById.has(id));
+  const pageCount = Math.max(1, Math.ceil(volumes.length / perPage));
+  const currentPage = Math.min(page, pageCount);
+  const visibleVolumes = volumes.slice((currentPage - 1) * perPage, currentPage * perPage);
+
+  const volumeDetailsLoading = isVolumesLoading || isPlaceholderData;
+  const missingVolume = !volumeDetailsLoading && ids.some((id) => !volumesById.has(id));
   const showWarning = Boolean(volumesError) || missingVolume;
 
   const columnLabels = useMemo(
     () => ({
       name: t('Name'),
-      volumeName: t('Volume name'),
+      volumeId: t('Volume ID'),
       size: t('Size'),
       storageTier: t('Storage tier'),
       status: t('Status'),
@@ -108,7 +106,7 @@ export const VmStorageVolumesTable = ({ entries }: VmStorageVolumesTableProps) =
             <Thead>
               <Tr>
                 <Th width={10}>{columnLabels.name}</Th>
-                <Th width={30}>{columnLabels.volumeName}</Th>
+                <Th width={30}>{columnLabels.volumeId}</Th>
                 <Th>{columnLabels.size}</Th>
                 <Th>{columnLabels.storageTier}</Th>
                 <Th>{columnLabels.status}</Th>
@@ -116,44 +114,48 @@ export const VmStorageVolumesTable = ({ entries }: VmStorageVolumesTableProps) =
             </Thead>
             <Tbody>
               {visibleVolumes.map((entry) => {
-                const volume = entry.volumeId ? volumesById.get(entry.volumeId) : undefined;
-                const volumeName = volume?.metadata?.name || '';
-                const size =
-                  volume?.spec?.sizeGib ??
-                  (entry.sizeGib !== undefined ? BigInt(entry.sizeGib) : undefined);
+                const volume = volumeDetailsLoading ? undefined : volumesById.get(entry.volumeId);
+                const storageTierName = volume?.spec?.storageTier;
+                const storageTier = storageTierName
+                  ? storageTiersByName.get(storageTierName)
+                  : undefined;
+                const storageTierDescription = storageTier?.spec?.description?.trim();
                 return (
                   <Tr key={entry.diskKey}>
                     <Td dataLabel={columnLabels.name}>{formatDiskName(entry.diskKey, t)}</Td>
-                    <Td dataLabel={columnLabels.volumeName} modifier="breakWord">
-                      {displayValue(volumeName)}
+                    <Td dataLabel={columnLabels.volumeId} modifier="breakWord">
+                      <span>{displayValue(entry.volumeId)}</span>
                     </Td>
-                    <Td dataLabel={columnLabels.size}>{formatSizeGib(size)}</Td>
+                    <Td dataLabel={columnLabels.size}>{formatSizeGib(volume?.spec?.sizeGib)}</Td>
                     <Td dataLabel={columnLabels.storageTier}>
-                      {displayValue(volume?.spec?.storageTier ?? entry.storageTier)}
+                      {storageTierDescription && storageTierName ? (
+                        <Popover
+                          aria-label={storageTierName}
+                          bodyContent={storageTierDescription}
+                          headerContent={storageTierName}
+                          position="right"
+                        >
+                          <Button variant="link" isInline aria-label={storageTierName}>
+                            {storageTierName}
+                          </Button>
+                        </Popover>
+                      ) : (
+                        displayValue(storageTierName)
+                      )}
                     </Td>
                     <Td dataLabel={columnLabels.status}>
-                      {volume ? (
-                        volume.status?.state === VolumeState.AVAILABLE ? (
-                          <ResourceStatusLabel status="ready" text={t('Attached')} />
-                        ) : (
-                          <VolumeStatusLabel state={volume.status?.state} />
-                        )
-                      ) : entry.volumeId ? (
-                        displayValue()
-                      ) : (
-                        <ResourceStatusLabel status="progressing" text={t('Registering')} />
-                      )}
+                      {volume ? <VolumeStatusLabel state={volume.status?.state} /> : displayValue()}
                     </Td>
                   </Tr>
                 );
               })}
             </Tbody>
           </Table>
-          {entries.length > DEFAULT_PAGE_SIZE ? (
+          {volumes.length > DEFAULT_PAGE_SIZE ? (
             <Pagination
               className="osac-vm-detail-table-pagination"
               isCompact
-              itemCount={entries.length}
+              itemCount={volumes.length}
               perPage={perPage}
               perPageOptions={PAGE_SIZE_OPTIONS}
               page={currentPage}

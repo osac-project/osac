@@ -45,48 +45,26 @@ describe('VmStorageSection', () => {
     expect(screen.getByRole('heading', { name: 'Storage (1)' })).toBeInTheDocument();
     expect(screen.getByRole('grid', { name: 'Virtual machine volumes' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(await screen.findByRole('cell', { name: 'ci-vol-1' })).toBeInTheDocument();
-    expect(screen.getByText('40 GiB')).toBeInTheDocument();
-    expect(screen.queryByText('Boot disk size')).not.toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'vol-1' })).toBeInTheDocument();
+    expect(await screen.findByText('40 GiB')).toBeInTheDocument();
+    expect(screen.getByText('Available')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('grid', { name: 'Virtual machine conditions' })).toBeInTheDocument();
     expect(screen.getAllByRole('separator')).toHaveLength(1);
   });
 
-  it('shows spec disks with suggested names right after creation, before status reports volumes', () => {
-    const vm = {
-      id: '42',
-      spec: {
-        bootDisk: { sizeGib: 40, storageTier: { id: '1', name: 'fast' } },
-        additionalDisks: { items: [{ sizeGib: 100, storageTier: { id: '2', name: 'slow' } }] },
-      },
-      status: {
-        volumes: [],
-        conditions: [makeCondition('VolumeRegistrationPending')],
-      },
-    } as unknown as ComputeInstance;
-
-    renderWithProviders(<VmStorageSection vm={vm} />);
-
-    expect(screen.getByRole('heading', { name: 'Storage (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('grid', { name: 'Virtual machine volumes' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'Disk 1' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'ci-42-boot' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'ci-42-disk-1' })).toBeInTheDocument();
-    expect(screen.getByText('40 GiB')).toBeInTheDocument();
-    expect(screen.getByText('100 GiB')).toBeInTheDocument();
-    expect(screen.getAllByText('Registering')).toHaveLength(2);
-    expect(screen.queryByText('Registering volumes…')).not.toBeInTheDocument();
-  });
-
-  it('renders the storage table when no disks are declared', () => {
+  it.each([
+    ['VolumeRegistrationPending', 'Registering volumes…'],
+    ['VolumeRegistrationFailed', 'Volume registration failed'],
+    [undefined, 'No volumes registered.'],
+  ])('shows the correct empty state for %s', (reason, title) => {
     renderWithProviders(
       <VmStorageSection
         vm={
           {
             status: {
               volumes: [],
-              conditions: [makeCondition('VolumeRegistrationPending')],
+              conditions: reason ? [makeCondition(reason)] : [],
             },
           } as unknown as ComputeInstance
         }
@@ -94,9 +72,8 @@ describe('VmStorageSection', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Storage (0)' })).toBeInTheDocument();
-    expect(screen.getByRole('grid', { name: 'Virtual machine volumes' })).toBeInTheDocument();
-    expect(screen.queryByText('Registering volumes…')).not.toBeInTheDocument();
-    expect(screen.getByRole('grid', { name: 'Virtual machine conditions' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.queryByRole('grid', { name: 'Virtual machine volumes' })).not.toBeInTheDocument();
   });
 
   it('explains the disk lifecycle in the Storage help', async () => {

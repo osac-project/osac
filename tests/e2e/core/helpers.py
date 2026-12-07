@@ -311,49 +311,60 @@ def wait_for_deletion(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
-    """Wait for Get on the exact compute instance ID to return NotFound."""
+def _is_grpcurl_not_found(exc: subprocess.CalledProcessError) -> bool:
+    return exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE
 
-    def instance_is_absent() -> bool:
+
+def wait_for_grpc_absence(
+    *,
+    get_resource: Callable[[], object],
+    description: str,
+    resource_kind: WaitResourceKind,
+    resource_id: str,
+    retries: int,
+    delay: int,
+) -> None:
+    def resource_is_absent() -> bool:
         try:
-            grpc.get_compute_instance(ci_id=uuid)
+            get_resource()
         except subprocess.CalledProcessError as exc:
-            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+            if _is_grpcurl_not_found(exc):
                 return True
             raise
         return False
 
     poll_until(
-        fn=instance_is_absent,
+        fn=resource_is_absent,
         until=lambda gone: gone is True,
-        retries=30,
-        delay=2,
+        retries=retries,
+        delay=delay,
+        description=description,
+        resource_kind=resource_kind,
+        resource_id=resource_id,
+    )
+
+
+def wait_for_grpc_removal(*, grpc: GRPCClient, uuid: str) -> None:
+    """Wait for Get on the exact compute instance ID to return NotFound."""
+    wait_for_grpc_absence(
+        get_resource=lambda: grpc.get_compute_instance(ci_id=uuid),
         description=f"ComputeInstance {uuid} API deletion",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
+        retries=30,
+        delay=2,
     )
 
 
 def wait_for_subnet_grpc_removal(*, grpc: GRPCClient, subnet_id: str) -> None:
     """Wait for Get on the exact subnet ID to return NotFound."""
-
-    def subnet_is_absent() -> bool:
-        try:
-            grpc.get_subnet(subnet_id=subnet_id)
-        except subprocess.CalledProcessError as exc:
-            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
-                return True
-            raise
-        return False
-
-    poll_until(
-        fn=subnet_is_absent,
-        until=lambda gone: gone is True,
-        retries=120,
-        delay=5,
+    wait_for_grpc_absence(
+        get_resource=lambda: grpc.get_subnet(subnet_id=subnet_id),
         description=f"Subnet {subnet_id} API deletion",
         resource_kind=WaitResourceKind.SUBNET,
         resource_id=subnet_id,
+        retries=120,
+        delay=5,
     )
 
 

@@ -10,6 +10,7 @@ import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
+    allocate_worker_subnet,
     unique_name,
     wait_for_grpc_security_group_ready,
     wait_for_grpc_subnet_ready,
@@ -112,15 +113,22 @@ def mcp_networking(
     security_group_cr_name: str | None = None
 
     try:
+        virtual_network_cidr = allocate_worker_subnet()
+        blocked_subnet_cidr = allocate_worker_subnet()
         virtual_network_name = unique_name("mcp-vn")
         virtual_network_id, virtual_network_cr_name = create_and_wait_for_virtual_network(
-            grpc, k8s_hub_client, virtual_network_name, "172.21.0.0/16", project=project
+            grpc, k8s_hub_client, virtual_network_name, str(virtual_network_cidr), project=project
         )
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
 
         subnet_name = unique_name("mcp-subnet")
         subnet_id, subnet_cr_name = create_and_wait_for_subnet(
-            grpc, k8s_hub_client, virtual_network_id, "172.21.100.0/24", name_prefix=subnet_name, project=project
+            grpc,
+            k8s_hub_client,
+            virtual_network_id,
+            str(virtual_network_cidr),
+            name_prefix=subnet_name,
+            project=project,
         )
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
 
@@ -135,7 +143,12 @@ def mcp_networking(
         wait_for_security_group_ready(k8s=k8s_hub_client, name=security_group_cr_name)
         wait_for_grpc_security_group_ready(grpc=grpc, sg_id=security_group_id)
 
-        yield {"virtual_network_id": virtual_network_id, "subnet_id": subnet_id, "security_group_id": security_group_id}
+        yield {
+            "virtual_network_id": virtual_network_id,
+            "subnet_id": subnet_id,
+            "security_group_id": security_group_id,
+            "blocked_subnet_cidr": str(blocked_subnet_cidr),
+        }
     finally:
         cleanup_errors: list[str] = []
         security_group_removed = False

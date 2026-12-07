@@ -44,17 +44,14 @@ def _discover_id(client: MCPClient, resource_type: str, *, by_id: str | None = N
         raise ValueError("Discover exactly one resource by ID or name")
     field = "id" if by_id is not None else "name"
     value = by_id if by_id is not None else by_name
-    result = client.call_tool(
-        "list_resources", {"resource_type": resource_type, "filter": f"this.{field} == {json.dumps(value)}"}
-    )
-    items = result.get("items", [])
+    items = _resource_items(client, resource_type, field=field, value=value)
     assert len(items) == 1, f"Expected one {resource_type} for {value}, found {len(items)}"
     return items[0]["id"]
 
 
-def _resource_items(client: MCPClient, resource_type: str, name: str) -> list[dict[str, Any]]:
+def _resource_items(client: MCPClient, resource_type: str, *, field: str, value: str) -> list[dict[str, Any]]:
     result = client.call_tool(
-        "list_resources", {"resource_type": resource_type, "filter": f"this.name == {json.dumps(name)}"}
+        "list_resources", {"resource_type": resource_type, "filter": f"this.{field} == {json.dumps(value)}"}
     )
     return result.get("items", [])
 
@@ -230,7 +227,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
                     denied_vm_id = denied_result["id"]
                     denied_vm_cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=denied_vm_id)
                     raise AssertionError("Reader unexpectedly created a compute instance")
-                assert _resource_items(admin, "compute_instance", denied_name) == []
+                assert _resource_items(admin, "compute_instance", field="name", value=denied_name) == []
             finally:
                 if denied_vm_id is not None:
                     grpc.delete_compute_instance(ci_id=denied_vm_id)
@@ -250,7 +247,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
                             "resource_type": "subnet",
                             "name": blocked_subnet_name,
                             "virtual_network_id": mcp_networking["virtual_network_id"],
-                            "ipv4_cidr": "172.19.200.0/24",
+                            "ipv4_cidr": mcp_networking["blocked_subnet_cidr"],
                         },
                     )
                 except MCPToolError as blocked_prerequisite:
@@ -258,8 +255,8 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 else:
                     blocked_subnet_id = blocked_result["id"]
                     raise AssertionError("Reader unexpectedly created a subnet")
-                assert _resource_items(admin, "subnet", blocked_subnet_name) == []
-                assert _resource_items(admin, "compute_instance", dependent_vm_name) == []
+                assert _resource_items(admin, "subnet", field="name", value=blocked_subnet_name) == []
+                assert _resource_items(admin, "compute_instance", field="name", value=dependent_vm_name) == []
             finally:
                 if blocked_subnet_id is not None:
                     grpc.delete_subnet(subnet_id=blocked_subnet_id)

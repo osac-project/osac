@@ -326,7 +326,7 @@ var _ = Describe("Networking tenant isolation", func() {
 			}.Build(),
 		}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(err).To(MatchError(ContainSubstring("does not exist")))
 	})
 
 	It("accepts Subnet referencing same-tenant VirtualNetwork", func() {
@@ -366,7 +366,7 @@ var _ = Describe("Networking tenant isolation", func() {
 			}.Build(),
 		}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(err).To(MatchError(ContainSubstring("does not exist")))
 	})
 
 	It("accepts ExternalIP referencing a shared ExternalIPPool", func() {

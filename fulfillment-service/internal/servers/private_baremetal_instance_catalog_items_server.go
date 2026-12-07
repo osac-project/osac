@@ -278,7 +278,7 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) validateAndCanonicalizeTemp
 	if ref == nil || (ref.GetId() == "" && ref.GetName() == "") {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'template' must specify id or name")
 	}
-	resolved, err := resolveLockedFullResourceReference(ctx, s.templatesDao, catalogItemScope(candidate), ref,
+	resolved, err := resolveLockedCatalogItemReference(ctx, s.templatesDao, catalogItemScope(candidate), ref,
 		"bare metal instance template", " in template", grpccodes.InvalidArgument)
 	if err != nil {
 		return nil, err

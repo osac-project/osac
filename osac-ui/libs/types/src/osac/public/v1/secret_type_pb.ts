@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/secret_type.proto.
  */
 export const file_osac_public_v1_secret_type: GenFile = /*@__PURE__*/
-  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zZWNyZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEi4wEKBlNlY3JldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjwKBGRhdGEYAyADKAsyIC5vc2FjLnB1YmxpYy52MS5TZWNyZXQuRGF0YUVudHJ5Qgy6SAmaAQYiBHICEAESNgoEdHlwZRgGIAEoDjIaLm9zYWMucHVibGljLnYxLlNlY3JldFR5cGVCDOJBAQW6SAWCAQIQARorCglEYXRhRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgMOgI4ASJcCg9TZWNyZXRSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkiMAoUU2VjcmV0TG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrCAgoKU2VjcmV0VHlwZRIbChdTRUNSRVRfVFlQRV9VTlNQRUNJRklFRBAAEhsKF1NFQ1JFVF9UWVBFX1BVTExfU0VDUkVUEAESGgoWU0VDUkVUX1RZUEVfS1VCRUNPTkZJRxACEhkKFVNFQ1JFVF9UWVBFX1VTRVJfREFUQRADEhYKElNFQ1JFVF9UWVBFX09QQVFVRRAEEhUKEVNFQ1JFVF9UWVBFX1ZBTFVFEAUSHgoaU0VDUkVUX1RZUEVfU1NIX1BVQkxJQ19LRVkQBhIqCiZTRUNSRVRfVFlQRV9TRVJWSUNFX0FDQ09VTlRfQ1JFREVOVElBTBAHEiEKHVNFQ1JFVF9UWVBFX1dJTkRPV1NfVVNFUl9EQVRBEAgSJQohU0VDUkVUX1RZUEVfQlJFQUtHTEFTU19DUkVERU5USUFMEAliBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("CiBvc2FjL3B1YmxpYy92MS9zZWNyZXRfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEi4gEKBlNlY3JldBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjwKBGRhdGEYAyADKAsyIC5vc2FjLnB1YmxpYy52MS5TZWNyZXQuRGF0YUVudHJ5Qgy6SAmaAQYiBHICEAESNQoEdHlwZRgGIAEoDjIaLm9zYWMucHVibGljLnYxLlNlY3JldFR5cGVCC+BBBbpIBYIBAhABGisKCURhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAw6AjgBIkwKD1NlY3JldFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGdGVuYW50GAQgASgJIjAKFFNlY3JldExvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqwgIKClNlY3JldFR5cGUSGwoXU0VDUkVUX1RZUEVfVU5TUEVDSUZJRUQQABIbChdTRUNSRVRfVFlQRV9QVUxMX1NFQ1JFVBABEhoKFlNFQ1JFVF9UWVBFX0tVQkVDT05GSUcQAhIZChVTRUNSRVRfVFlQRV9VU0VSX0RBVEEQAxIWChJTRUNSRVRfVFlQRV9PUEFRVUUQBBIVChFTRUNSRVRfVFlQRV9WQUxVRRAFEh4KGlNFQ1JFVF9UWVBFX1NTSF9QVUJMSUNfS0VZEAYSKgomU0VDUkVUX1RZUEVfU0VSVklDRV9BQ0NPVU5UX0NSRURFTlRJQUwQBxIhCh1TRUNSRVRfVFlQRV9XSU5ET1dTX1VTRVJfREFUQRAIEiUKIVNFQ1JFVF9UWVBFX0JSRUFLR0xBU1NfQ1JFREVOVElBTBAJYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a secret containing typed or opaque key-value data.
@@ -103,15 +103,9 @@ export type SecretReference = Message<"osac.public.v1.SecretReference"> & {
   project: string;
 
   /**
-   * @generated from field: bool shared = 4;
-   */
-  shared: boolean;
-
-  /**
-   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
-   * the legacy shared selector can select the shared tenant.
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used.
    *
-   * @generated from field: string tenant = 5;
+   * @generated from field: string tenant = 4;
    */
   tenant: string;
 };

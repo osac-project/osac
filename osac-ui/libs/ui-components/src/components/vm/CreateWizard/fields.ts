@@ -1,9 +1,9 @@
 import { create } from '@bufbuild/protobuf';
 
 import {
-  StorageTierReferenceSchema,
   type ComputeInstanceCatalogItem,
   type GuestOSFamily,
+  StorageTierReferenceSchema,
 } from '@osac/types';
 
 import { type ResourceSelectValue, emptyResourceSelectValue } from '../../Form/resourceSelectValue';

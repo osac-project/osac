@@ -7,7 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import dns.rcode
+import pytest
 import yaml
+
+from .rfc2136_fake_server import FakeRFC2136Server
 
 AAP_ROOT = Path(__file__).resolve().parents[2]
 COLLECTIONS = AAP_ROOT / "collections/ansible_collections/osac"
@@ -41,6 +45,10 @@ def test_endpoint_playbook_has_a_fixed_task_allowlist_and_rejects_extra_vars() -
         "remove_public_dns_api",
         "publish_public_dns_ingress",
         "remove_public_dns_ingress",
+        "initialize_public_dns_api",
+        "initialize_public_dns_ingress",
+        "activate_replacement_public_dns_api",
+        "activate_replacement_public_dns_ingress",
     ]
     assert "osac_job_vars.task" in str(validation["ansible.builtin.assert"]["that"])
     extra_vars_guard = pre_tasks["Reject unapproved extra variables"]
@@ -53,10 +61,10 @@ def test_endpoint_playbook_has_a_fixed_task_allowlist_and_rejects_extra_vars() -
         "tasks_from": "main.yaml",
     }
     endpoint_tasks = load(TASKS / "main.yaml")
-    publication_preflight = endpoint_tasks[0]
-    assert publication_preflight["when"] == (
+    publication_preflight = named(endpoint_tasks)["Validate the DNS domain before publishing ClusterOrder records"]
+    assert (
         "osac_job_vars.task in ['publish_public_dns_api', 'publish_public_dns_ingress']"
-    )
+    ) in publication_preflight["when"]
     publication_assert = publication_preflight["block"][0]["ansible.builtin.assert"]
     assert "hosted_cluster_base_domain" in str(publication_assert["that"])
     assert "external_access_supported_base_domains" in str(
@@ -149,10 +157,9 @@ def test_dns_tasks_enforce_supported_domain_and_record_conventions() -> None:
                 dns_operation["when"]
             )
 
-    api_tasks = load(TASKS / "publish_public_dns_api.yaml")
-    api_wait = next(task for task in api_tasks if task["name"] == "Wait for API DNS records")
-    assert api_wait["loop_control"]["label"] == "api-dns-wait"
-    assert api_wait["no_log"] is True
+    wait = load(TASKS / "wait_public_dns.yaml")[-1]
+    assert wait["loop_control"]["label"] == "endpoint-dns-wait"
+    assert wait["no_log"] is True
 
 
 def test_dns_publication_waits_for_records_using_the_configured_authoritative_server() -> None:
@@ -169,23 +176,17 @@ def test_dns_publication_waits_for_records_using_the_configured_authoritative_se
     for task_name, expected_records in expectations.items():
         tasks = load(TASKS / f"{task_name}.yaml")
         wait = next(task for task in tasks if task["name"].startswith("Wait for "))
-        lookup = next(
-            task
-            for task in tasks
-            if task["name"].startswith("Resolve authoritative nameserver")
-        )
-
-        assert wait["ansible.builtin.include_role"]["name"] == "osac.service.wait_for"
-        assert wait["ansible.builtin.include_role"]["tasks_from"] == "wait_for_dns"
-        assert wait["vars"]["wait_for_dns_expected_value"] == "{{ external_ip.address }}"
-        assert "dns_server" in str(wait["vars"]["wait_for_dns_server"])
-        assert "_cluster_endpoint_zone_ns.stdout_lines" in str(
-            wait["vars"]["wait_for_dns_server"]
-        )
-        assert "external_access_dns_wait_use_authoritative" in str(lookup["when"])
-        assert "_cluster_endpoint_dns_zone" in str(lookup["ansible.builtin.command"])
-        assert "failed_when" in lookup
+        assert wait["ansible.builtin.include_tasks"] == "wait_public_dns.yaml"
+        assert wait["vars"]["_cluster_endpoint_wait_address"] == "{{ external_ip.address }}"
         assert all(record in str(tasks) for record in expected_records)
+    lookup, wait = load(TASKS / "wait_public_dns.yaml")
+    assert wait["ansible.builtin.include_role"]["name"] == "osac.service.wait_for"
+    assert wait["ansible.builtin.include_role"]["tasks_from"] == "wait_for_dns"
+    assert "dns_server" in wait["vars"]["wait_for_dns_server"]
+    assert "_cluster_endpoint_zone_ns.stdout_lines" in wait["vars"]["wait_for_dns_server"]
+    assert "external_access_dns_wait_use_authoritative" in str(lookup["when"])
+    assert "_cluster_endpoint_dns_zone" in str(lookup["ansible.builtin.command"])
+    assert lookup["failed_when"] is False
 
 
 def test_cluster_endpoints_job_uses_cluster_fulfillment_without_generic_dispatch() -> None:
@@ -214,7 +215,9 @@ def test_route53_dns_task_names_do_not_log_record_names() -> None:
         assert task["no_log"] is True
 
 
-def _run_endpoint_playbook(tmp_path: Path, task: str, inputs: dict, env: dict) -> subprocess.CompletedProcess:
+def _run_endpoint_playbook(
+    tmp_path: Path, task: str, inputs: dict, env: dict, *, flags: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess:
     extra_vars = tmp_path / "extra-vars.json"
     extra_vars.write_text(json.dumps({"osac_job_vars": {"task": task, **inputs}}))
     test_collection_path = TEST_FIXTURES / "collections"
@@ -245,6 +248,7 @@ def _run_endpoint_playbook(tmp_path: Path, task: str, inputs: dict, env: dict) -
             str(PLAYBOOK),
             "-e",
             f"@{extra_vars}",
+            *flags,
         ],
         cwd=AAP_ROOT,
         env=environ,
@@ -259,10 +263,13 @@ def _custom_stats(proc: subprocess.CompletedProcess) -> dict:
     output = proc.stdout.strip()
     if not output:
         return {}
+    if not output.startswith("{"):
+        output = output[output.index("\n{\n") + 1:]
     return json.loads(output).get("global_custom_stats") or {}
 
 
-def test_actual_playbook_binds_controller_ingress_inputs_without_cluster_access(tmp_path: Path) -> None:
+@pytest.mark.parametrize("dns_class", ["dns.route53.dns", "dns.rfc2136.dns"])
+def test_actual_playbook_binds_controller_ingress_inputs_without_cluster_access(tmp_path: Path, dns_class: str) -> None:
     address = "192.0.2.81"
     fixture_token = secrets.token_urlsafe(32)
     proc = _run_endpoint_playbook(
@@ -282,6 +289,7 @@ def test_actual_playbook_binds_controller_ingress_inputs_without_cluster_access(
             "ingress_allocated_address": address,
         },
         {
+            "DNS_CLASS": dns_class,
             "OSAC_TEST_HCP_NAMESPACE": "cluster-a-hcp",
             "OSAC_TEST_INGRESS_ADDRESS": address,
             "OSAC_TEST_KUBECONFIG_TOKEN": fixture_token,
@@ -349,6 +357,7 @@ def test_actual_playbook_binds_controller_api_dns_input_before_provider_access(t
             "hosted_cluster_name": "published-hosted-order-a",
             "external_ip": {"address": address},
             "hosted_cluster_base_domain": "example.test",
+            "dns_endpoint": None,
         },
         {
             "EXTERNAL_ACCESS_BASE_DOMAIN": "legacy.example.test",
@@ -407,3 +416,222 @@ def test_actual_playbook_rejects_unsupported_dns_publication_and_cleanup(
             assert "EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS" in proc.stdout + proc.stderr
             assert not capture.exists(), f"{task} reached the DNS provider role"
             assert _custom_stats(proc)["osac_error"]["retryable"] is True
+
+
+BIND_HOST = "contract-cluster"
+BIND_BASE = "hosted.example.test"
+BIND_ATTEMPT = "e53f37a8-1ed9-41d5-8487-72dd8ef260db"
+BIND_ADDRESS = "192.0.2.175"
+
+
+def _bind_request(
+    tmp_path, server, task, operation, *,
+    kind="api", generation=1, predecessor=None, flags=(), inputs=None, env=None,
+):
+    identity = {
+        "kind": kind,
+        "operation": operation,
+        "generation": generation,
+        "attempt_id": BIND_ATTEMPT,
+    }
+    if predecessor is not None:
+        identity["predecessor_generation"] = predecessor
+    proc = _run_endpoint_playbook(
+        tmp_path, task,
+        {
+            "hosted_cluster_name": BIND_HOST,
+            "hosted_cluster_base_domain": BIND_BASE,
+            "dns_endpoint": identity,
+            "external_ip": {"address": BIND_ADDRESS} if operation == "publish" else {},
+            **(inputs or {}),
+        },
+        {
+            "DNS_CLASS": "dns.rfc2136.dns",
+            "DNS_ZONE": "",
+            "DNS_RFC2136_SERVER": "127.0.0.1",
+            "DNS_RFC2136_PORT": str(server.ports["tcp"]),
+            "DNS_RFC2136_PROTOCOL": "tcp",
+            "DNS_RFC2136_KEY_NAME": server.state.key.name.to_text(),
+            "DNS_RFC2136_KEY_ALGORITHM": "hmac-sha256",
+            "DNS_RFC2136_KEY_SECRET": server.secret,
+            "EXTERNAL_ACCESS_BASE_DOMAIN": "legacy.example.test",
+            "EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS": BIND_BASE,
+            **(env or {}),
+        },
+        flags=flags,
+    )
+    for hidden in (server.secret, BIND_HOST, BIND_BASE, BIND_ADDRESS):
+        assert hidden not in proc.stdout + proc.stderr, "ClusterOrder DNS job exposed backend data"
+    return proc, identity
+
+
+@pytest.mark.parametrize("zone", ["", "example.test"])
+def test_bind_job_uses_persisted_domain_or_explicit_parent_zone(tmp_path, zone):
+    with FakeRFC2136Server(f"{zone or BIND_BASE}.", "contract-key.") as server:
+        proc, identity = _bind_request(
+            tmp_path, server, "initialize_public_dns_api", "initialize", env={"DNS_ZONE": zone},
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _custom_stats(proc) == {"osac_result": {"dns_endpoint": {**identity, "status": "active"}}}
+        assert len(server.state.applied_updates) == 1
+
+
+def test_bind_job_distinguishes_domain_rejection_from_other_failures(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        env = {"EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS": "legacy.example.test"}
+        proc, identity = _bind_request(tmp_path, server, "initialize_public_dns_api", "initialize", env=env)
+        assert proc.returncode != 0
+        stats = _custom_stats(proc)
+        assert stats["osac_dns_rejection"] == {**identity, "status": "pre_write_rejected"}
+        assert stats["osac_error"]["retryable"] is False
+        assert "osac_result" not in stats
+
+        for task, operation, options in (
+            ("initialize_public_dns_api", "initialize", {"inputs": {"hosted_cluster_base_domain": None}}),
+            ("initialize_public_dns_api", "initialize", {"inputs": {"dns_endpoint": None}}),
+            ("initialize_public_dns_api", "initialize", {"flags": ("--check",)}),
+            ("publish_public_dns_api", "publish", {}),
+            ("remove_public_dns_api", "revoke_and_remove", {}),
+        ):
+            proc, _ = _bind_request(tmp_path, server, task, operation, env=env, **options)
+            assert proc.returncode != 0
+            assert not {"osac_dns_rejection", "osac_result"} & _custom_stats(proc).keys()
+        assert not server.state.requests
+
+
+@pytest.mark.parametrize("task,operation,kind,generation", [
+    ("initialize_public_dns_api", "publish", "api", 1),
+    ("initialize_public_dns_api", "initialize", "ingress", 1),
+    ("initialize_public_dns_api", "initialize", "api", True),
+    ("initialize_public_dns_api", "initialize", "api", "1"),
+    ("activate_replacement_public_dns_api", "activate_replacement", "api", 2),
+])
+def test_bind_job_rejects_inconsistent_launch_inputs(tmp_path, task, operation, kind, generation):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        proc, _ = _bind_request(tmp_path, server, task, operation, kind=kind, generation=generation)
+        assert proc.returncode != 0
+        stats = _custom_stats(proc)
+        assert not {"osac_dns_rejection", "osac_result"} & stats.keys()
+        assert stats["osac_error"]["retryable"] is False
+        assert not server.state.requests
+
+
+@pytest.mark.parametrize("address", [None, "192.0.2.300", "not-an-address", "2001:db8::1"])
+def test_bind_job_rejects_a_publish_address_before_dns(tmp_path, address):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        proc, _ = _bind_request(
+            tmp_path, server, "publish_public_dns_api", "publish",
+            inputs={"external_ip": {} if address is None else {"address": address}},
+        )
+        assert proc.returncode != 0
+        stats = _custom_stats(proc)
+        assert stats["osac_error"]["retryable"] is False
+        assert "osac_result" not in stats
+        assert not server.state.requests
+
+
+def test_bind_job_exposes_verified_cleanup_only_after_acknowledgment(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        server.state.drop_ack = True
+        args = (tmp_path, server, "remove_public_dns_ingress", "revoke_and_remove")
+        proc, identity = _bind_request(*args, kind="ingress")
+        assert proc.returncode != 0
+        assert len(server.state.applied_updates) == 1
+        assert _custom_stats(proc)["osac_error"]["retryable"] is True
+        assert "osac_result" not in _custom_stats(proc)
+        proc, _ = _bind_request(*args, kind="ingress")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _custom_stats(proc) == {"osac_result": {"dns_endpoint": {**identity, "status": "cleanup_verified"}}}
+
+
+def test_bind_job_does_not_expose_cleanup_when_readback_is_refused(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        def refuse_readback(_request, response):
+            if server.state.applied_updates:
+                response.set_rcode(dns.rcode.REFUSED)
+
+        server.state.query_override = refuse_readback
+        proc, _ = _bind_request(tmp_path, server, "remove_public_dns_api", "revoke_and_remove")
+        assert proc.returncode != 0
+        assert len(server.state.applied_updates) == 1
+        assert "REFUSED" in proc.stdout
+        assert _custom_stats(proc)["osac_error"]["retryable"] is True
+        assert "osac_result" not in _custom_stats(proc)
+
+
+def test_bind_job_activates_only_against_supplied_predecessor(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        server.state.seed(f"_osac-publish-api.{BIND_HOST}.{BIND_BASE}.", "TXT", '"revoked:1"')
+        proc, identity = _bind_request(
+            tmp_path, server, "activate_replacement_public_dns_api", "activate_replacement",
+            generation=2, predecessor=1,
+        )
+        identity.pop("predecessor_generation")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _custom_stats(proc)["osac_result"]["dns_endpoint"] == {**identity, "status": "active"}
+
+
+@pytest.mark.parametrize(("kind", "names"), [
+    ("api", ["api", "api-int"]),
+    ("ingress", ["default-router.apps"]),
+])
+@pytest.mark.parametrize("ready", [True, False])
+def test_bind_publication_preserves_unsigned_readiness_and_redacts_output(tmp_path, kind, names, ready):
+    # Double the resolver CLI while retaining the signed traffic to the primary.
+    dig = tmp_path / "dig"
+    capture = tmp_path / "dig-args"
+    dig.write_text(
+        '#!/bin/sh\n'
+        'printf "%s\\n" "$*" >> "$OSAC_TEST_DIG_CAPTURE"\n'
+        'printf "%s 60 IN A %s\\n" "$4" "$OSAC_TEST_DIG_ADDRESS"\n'
+    )
+    dig.chmod(0o755)
+    inventory = tmp_path / "inventory.ini"
+    inventory.write_text("[all]\nlocalhost wait_for_dns_retries=1 wait_for_dns_delay=0\n")
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "DNS_SERVER": "192.0.2.53",
+        "EXTERNAL_ACCESS_DNS_WAIT_USE_AUTHORITATIVE": "true",
+        "OSAC_TEST_DIG_CAPTURE": str(capture),
+        "OSAC_TEST_DIG_ADDRESS": BIND_ADDRESS if ready else "192.0.2.199",
+    }
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        server.state.seed(f"_osac-publish-{kind}.{BIND_HOST}.{BIND_BASE}.", "TXT", '"active:1"')
+        proc, identity = _bind_request(
+            tmp_path, server, f"publish_public_dns_{kind}", "publish",
+            kind=kind, env=env, flags=("-vv", "-i", str(inventory)),
+        )
+        assert (proc.returncode == 0) is ready, proc.stdout + proc.stderr
+        stats = _custom_stats(proc)
+        if ready:
+            assert stats["osac_result"]["dns_endpoint"] == {**identity, "status": "published"}
+        else:
+            assert stats["osac_error"]["retryable"] is True
+            assert not {"osac_result", "osac_dns_rejection"} & stats.keys()
+            names = names[:1] * 2
+        assert len(server.state.applied_updates) == 1
+    assert capture.read_text().splitlines() == [
+        f"@192.0.2.53 +noall +answer {name}.{BIND_HOST}.{BIND_BASE}" for name in names
+    ]
+
+
+def test_marker_aware_payload_cannot_fall_back_to_legacy_publish(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        proc, _ = _bind_request(
+            tmp_path, server, "publish_public_dns_api", "publish",
+            env={"DNS_CLASS": "dns.noop.dns"},
+        )
+        assert proc.returncode != 0
+        assert "backend selection is not supported" in proc.stdout
+        assert "osac_result" not in _custom_stats(proc)
+        assert not server.state.requests
+
+
+def test_marker_aware_payload_cannot_dispatch_guest_ingress(tmp_path):
+    with FakeRFC2136Server(f"{BIND_BASE}.", "contract-key.") as server:
+        proc, _ = _bind_request(tmp_path, server, "configure_guest_ingress", "publish")
+        assert proc.returncode != 0
+        assert "backend selection is not supported" in proc.stdout
+        assert "Read the service-network admin kubeconfig" not in proc.stdout
+        assert "osac_result" not in _custom_stats(proc)
+        assert not server.state.requests

@@ -1,6 +1,31 @@
 ---
+- name: Validate endpoint task and backend selection
+  ansible.builtin.assert:
+    that:
+      - osac_job_vars is mapping
+      - >-
+        osac_job_vars.task | default('') in _cluster_endpoints_legacy_tasks
+        or osac_job_vars.task | default('') in _cluster_endpoints_dns_operations
+      - >-
+        (_cluster_endpoint_bind_selected
+         and osac_job_vars.task in _cluster_endpoints_dns_operations)
+        or (osac_job_vars.task in _cluster_endpoints_legacy_tasks
+            and osac_job_vars.dns_endpoint | default(none) is none)
+    fail_msg: ClusterOrder endpoint task or DNS backend selection is not supported.
+    quiet: true
+  vars:
+    _cluster_endpoint_bind_selected: "{{ dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns' }}"
+
+- name: Run the generation-aware ClusterOrder DNS task
+  ansible.builtin.include_tasks: bind_dns.yaml
+  when:
+    - dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+    - osac_job_vars.task in _cluster_endpoints_dns_operations
+
 - name: Validate the DNS domain before publishing ClusterOrder records
-  when: osac_job_vars.task in ['publish_public_dns_api', 'publish_public_dns_ingress']
+  when:
+    - dns_class | default('dns.route53.dns') != 'dns.rfc2136.dns'
+    - osac_job_vars.task in ['publish_public_dns_api', 'publish_public_dns_ingress']
   block:
     - name: Require a supported base domain before publishing ClusterOrder DNS
       ansible.builtin.assert:
@@ -33,6 +58,9 @@
           the HostedCluster DNS base domain is not supported.
 
 - name: Run the fixed ClusterOrder endpoint task
+  when: >-
+    osac_job_vars.task == 'configure_guest_ingress'
+    or dns_class | default('dns.route53.dns') != 'dns.rfc2136.dns'
   block:
     - name: Dispatch the endpoint operation
       ansible.builtin.include_tasks: "{{ osac_job_vars.task }}.yaml"

@@ -52,13 +52,21 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- include "osac-metering.kafkaSaslUsername" . -}}
 {{- end -}}
 
-{{/* The run's own heartbeat and dead-letter topics on a shared Kafka (global.instanceId). */}}
+{{/* The run's own heartbeat, dead-letter and inference topics on a shared
+     Kafka (global.instanceId). The inference pair is included because the
+     consumer group subscribes to the inference topic alongside the
+     per-tenant heartbeats: left shared, a run's adapter would block its
+     whole group on a topic another deployment owns (live-verified). */}}
 {{- define "osac-metering.topicPrefixEnv" -}}
 {{- with .Values.global.instanceId -}}
 - name: METERING_HEARTBEAT_TOPIC_PREFIX
   value: {{ . }}.metering.heartbeat.
 - name: METERING_DEADLETTER_TOPIC_PREFIX
   value: {{ . }}.metering.dlq.
+- name: METERING_INFERENCE_TOPIC
+  value: {{ . }}.metering.inference
+- name: METERING_INFERENCE_DEADLETTER_TOPIC
+  value: {{ . }}.metering.inference.dlq
 {{- end -}}
 {{- end -}}
 

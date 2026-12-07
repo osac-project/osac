@@ -31,19 +31,20 @@ var (
 	// DeadLetterPrefix is prepended to the tenant name to form the topic that carries the
 	// tenant's heartbeats rejected by the billing provider.
 	DeadLetterPrefix = cmp.Or(os.Getenv("METERING_DEADLETTER_TOPIC_PREFIX"), schema.DeadLetterPrefix)
-)
 
-const (
 	// TopicInference is the shared topic that carries MaaS inference usage. The design
 	// keeps MaaS metered separately from the per-tenant heartbeat pipeline, so this one
-	// topic is not owned by a tenant.
-	TopicInference = "osac.metering.inference"
+	// topic is not owned by a tenant. A deployment that shares its Kafka cluster with
+	// other deployments names its own, like the prefixes above: the consumer group
+	// subscribes to this topic, so a name shared with another deployment blocks the
+	// whole group on a topic the local user has no business reading.
+	TopicInference = cmp.Or(os.Getenv("METERING_INFERENCE_TOPIC"), "osac.metering.inference")
 
 	// InferenceDeadLetter is the dead-letter topic for records rejected from the shared
 	// inference topic. It is separate from the per-tenant DLQ prefix: the inference topic
 	// has no tenant, and a rejected record must never go back to the source topic, which
 	// the adapters can only read.
-	InferenceDeadLetter = "osac.metering.inference.dlq"
+	InferenceDeadLetter = cmp.Or(os.Getenv("METERING_INFERENCE_DEADLETTER_TOPIC"), "osac.metering.inference.dlq")
 )
 
 // HeartbeatTopics lists every tenant's heartbeat topic. Adapters discover tenants this way.

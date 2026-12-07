@@ -42,4 +42,31 @@ spec:
     cleanup.policy: delete
 ---
 {{- end }}
+{{- /* The run's inference topics: the adapters' consumer group subscribes
+       to the inference topic alongside the per-tenant heartbeats, so it
+       must exist before the group forms -- and be run-scoped, or the
+       group blocks on a topic shared with every other deployment on the
+       Kafka (live-verified: every metering test failed on it). Same
+       ownership and label as the event topics; the shape matches the
+       metering chart's own kafka-topics.yaml. */}}
+{{- $instanceId := .Values.global.instanceId | required "kafka.remoteTopics requires global.instanceId: the label scopes the run's teardown" }}
+{{- range $topic := list (printf "%s.metering.inference" $instanceId) (printf "%s.metering.inference.dlq" $instanceId) }}
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ $topic }}
+  namespace: {{ $.Values.kafka.clusterNamespace | default "osac-kafka" }}
+  labels:
+    strimzi.io/cluster: {{ $cluster }}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
+spec:
+  topicName: {{ $topic }}
+  partitions: 1
+  replicas: 3
+  config:
+    retention.ms: "-1"
+    retention.bytes: "-1"
+    cleanup.policy: delete
+---
+{{- end }}
 {{- end }}

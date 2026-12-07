@@ -235,6 +235,10 @@ hubAccess:
 
 # --- Metering ---
 metering:
+  # Bill a heartbeat round every 5s instead of the 60s default, so E2E
+  # assertions wait seconds for the next round, not minutes.
+  heartbeat:
+    interval: "5s"
   image:
     repository: ghcr.io/osac-project/metering-service
     tag: latest
@@ -263,9 +267,9 @@ metering:
       repository: ghcr.io/osac-project/metering-echo-adapter
       tag: latest
       pullPolicy: Always
-    # Four xdist workers each hold billable VMs for an hour-long session: the
-    # assertions read a resource's whole history, so the buffer must hold it.
-    maxEvents: 10000
+    # The assertions read a resource's whole history, so the buffer must cover
+    # a full run at a 5s heartbeat.
+    maxEvents: 30000
   # Billing can stop while the metering pod stays ready, so the metrics are
   # scraped and the alerts evaluated: OpenShift user-workload monitoring
   # selects both.

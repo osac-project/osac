@@ -180,6 +180,9 @@ class PublicStateError(StateError):
         "pool_exhausted": "ExternalIPPool has no available addresses",
         "pool_not_registered": "ExternalIPPool is not registered",
         "transit_pool_exhausted": "AgentlessNet transit pool has no available /31 block",
+        "subnet_vlan_exhausted": (
+            "No VLAN is available for this Subnet. Contact your cloud administrator."
+        ),
         "attachment_conflict": "physical address or switch port was reserved concurrently",
     }
 
@@ -2470,7 +2473,7 @@ class StateStore:
                     None,
                 )
                 if vlan_id is None:
-                    raise StateError("AgentlessNet Subnet VLAN range is exhausted")
+                    raise PublicStateError("subnet_vlan_exhausted")
                 entry = _subnet_payload(
                     uid,
                     virtual_network_uid,

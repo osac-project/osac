@@ -63,6 +63,17 @@ describe('SubnetDetailPage', () => {
     expect((await screen.findAllByRole('button', { name: 'vn-prod' })).length).toBeGreaterThan(0);
   });
 
+  it('shows the provisioning failure message when no Subnet VLAN is available', async () => {
+    const message = 'No VLAN is available for this Subnet. Contact your cloud administrator.';
+    renderPage({
+      subnets: [{ ...mockSubnet, status: { state: SubnetState.FAILED, message } } as Subnet],
+    });
+
+    const alertTitle = await screen.findByText('Provisioning failed');
+    const alert = alertTitle.closest('.pf-v6-c-alert') as HTMLElement;
+    expect(within(alert).getByText(message)).toBeInTheDocument();
+  });
+
   it('deletes the subnet and returns to the parent virtual network', async () => {
     let deleteRequest: SubnetsDeleteRequest | undefined;
     const { user } = renderPage(

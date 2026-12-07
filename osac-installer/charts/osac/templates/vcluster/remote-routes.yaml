@@ -7,15 +7,69 @@ The services this chart creates live inside the vcluster; its syncer copies
 them into the host namespace under the name
 <service>-x-<vcluster namespace>-x-<vcluster name>, with the in-vcluster
 release namespace osac and the run name as the vcluster name, so the backend
-below is <service>-x-osac-x-<instanceId>. The fulfillment Routes render from
-the fulfillment subchart (service.remoteRoutes scopes into it as
-remoteRoutes); the UI and metering charts cannot see the umbrella-level
-toggle, so their Routes render here with the same shape.
-The extraction render (scripts/vcluster/) applies exactly these Routes to
-the outer cluster before the install; namespace deletion removes them with
-everything else.
+below is <service>-x-osac-x-<instanceId>.
+
+The share release (<run>-share, shareRelease.enabled) renders all four
+Routes here and applies them before the in-vcluster install: the
+console-proxy fetches its JWKS through the run's external hostname and
+blocks helm --wait until the route answers, so a route-less fresh install
+deadlocks. The rendered backends are the syncer's predicted names -- the
+best available before the install -- and the share release's post-install
+route-reconcile hook re-points them at the discovered services and waits
+for admission once those exist.
+
+The fulfillment API Routes normally render from the fulfillment subchart
+(service.remoteRoutes scopes into it as remoteRoutes), but the share
+release switches that subchart off, so the share-gated block below carries
+them; the two copies can never render together (the subchart requires
+service.enabled, the share block requires the opposite) and the shapes are
+kept identical to fulfillment-service/charts/service/templates/route.yaml.
+The in-vcluster install keeps service.remoteRoutes.enabled=false (the
+share release owns the outer Routes) and renders no ingress at all.
 */}}
-{{- if .Values.ui.enabled }}
+{{- if .Values.shareRelease.enabled }}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: fulfillment-api
+  namespace: {{ $namespace }}
+  labels:
+    osac.openshift.io/instance: {{ $instanceId }}
+spec:
+  host: {{ .Values.service.externalHostname | required "service.externalHostname is required when service.remoteRoutes.enabled=true" }}
+  to:
+    kind: Service
+    name: {{ printf "fulfillment-api-x-osac-x-%s" $instanceId }}
+    weight: 100
+  port:
+    targetPort: external-api
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
+  wildcardPolicy: None
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: fulfillment-internal-api
+  namespace: {{ $namespace }}
+  labels:
+    osac.openshift.io/instance: {{ $instanceId }}
+spec:
+  host: {{ .Values.service.internalHostname | required "service.internalHostname is required when service.remoteRoutes.enabled=true" }}
+  to:
+    kind: Service
+    name: {{ printf "fulfillment-internal-api-x-osac-x-%s" $instanceId }}
+    weight: 100
+  port:
+    targetPort: internal-api
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
+  wildcardPolicy: None
+---
+{{- end }}
+{{- if or .Values.ui.enabled .Values.shareRelease.enabled }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
@@ -37,7 +91,9 @@ spec:
   wildcardPolicy: None
 ---
 {{- end }}
-{{- if .Values.metering.echoAdapter.enabled }}
+{{- /* The metering subchart is condition-disabled in share mode, so its
+     values block may be absent entirely; dig keeps the gate nil-safe. */}}
+{{- if or (dig "echoAdapter" "enabled" false (.Values.metering | default dict)) .Values.shareRelease.enabled }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:

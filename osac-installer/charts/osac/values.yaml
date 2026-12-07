@@ -134,6 +134,19 @@ global:
 # hooks fail with ERROR: NETRIS_CA_* instead of skipping the checks).
 cliImage: quay.io/openshift/origin-cli:4.20.0
 
+# vcluster runs only: render just the run's remote share -- the Strimzi
+# KafkaUsers and KafkaTopics for the shared outer Kafka and the remote Routes
+# for the run's host namespace -- as a release of its own (<run>-share,
+# installed in the outer cluster's osac-kafka namespace; see
+# values/vcluster-ci/share.yaml). Every component subchart and install-time
+# template (db-init, db-drop, the deployment identity, the database Secrets,
+# the preflight report) is switched off through this gate; the chart's value
+# validation fails the render unless every component is off and
+# global.instanceId is set. The default false keeps every other render
+# unchanged.
+shareRelease:
+  enabled: false
+
 # Shared PostgreSQL host for the db-init hook.
 dbInit:
   host: "postgres.osac-infra.svc.cluster.local"
@@ -372,6 +385,10 @@ service:
 
 # --- AAP ---
 aap:
+  # Render the aap subchart. Default true (every install that config-as-codes
+  # an AAP needs its bootstrap machinery and ServiceAccounts); false only for
+  # the vcluster share release, which renders no components.
+  enabled: true
   aap:
     instance:
       enabled: true
@@ -478,6 +495,10 @@ ui:
 # revenue. The database wiring points at the secrets this chart's
 # workload-db-secrets template creates for the configured DB host.
 metering:
+  # Render the metering subchart. Default true (metering is not optional for
+  # an OSAC install); false only for the vcluster share release, which renders
+  # no components.
+  enabled: true
   image:
     repository: ghcr.io/osac-project/metering-service
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
@@ -511,7 +532,11 @@ metering:
           param: sslrootcert
 
 # --- Bare Metal Fulfillment Operator CRDs ---
-bmfCrds: {}
+# install: render the BareMetalInstance CRD (mirrors operatorCrds.install).
+# Default true; the vcluster share release sets it false so its outer-cluster
+# release touches nothing but the run's share.
+bmfCrds:
+  install: true
 
 # --- Bare Metal Fulfillment Operator ---
 bmf:

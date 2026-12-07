@@ -1,9 +1,9 @@
-{{- if and .Values.kafka.remoteTopics.enabled .Values.service.enabled }}
+{{- if and .Values.kafka.remoteTopics.enabled (or .Values.service.enabled .Values.shareRelease.enabled) }}
 {{/*
 Strimzi KafkaTopics for the run's event topics, pre-created so the
 publisher's auto-creation never runs: a topic created this way carries a
-KafkaTopic CR labelled with the run id, and the run's teardown deletes
-it with one label-scoped kubectl call -- the operator deprovisions the
+KafkaTopic CR labelled with the run id, owned by the run's share release
+(<run>-share), whose uninstall deletes it -- the operator deprovisions the
 topic. The alternative (hand-written admin sweeps against the TLS+SCRAM
 listener) drifts: the broker's only listener is TLS (9093) with
 SCRAM-SHA-512, its certificates advertise the pod DNS names, and its

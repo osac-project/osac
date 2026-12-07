@@ -13,8 +13,9 @@ Deployments read secrets under (osac-metering.kafkaSaslUsername):
 metering subchart cannot see kafka.remoteUsers (an umbrella-level value), so
 the users render here; the ACL shapes are the run-prefixed forms the metering
 Deployment's METERING_*_TOPIC_PREFIX environment expects.
-The names are load-bearing: scripts/vcluster/ extracts exactly these
-KafkaUsers from this render and applies them to the outer cluster.
+The names are load-bearing: the run's share release (<run>-share) renders
+exactly these KafkaUsers for the outer cluster, and the run's secret
+mirroring reads them by these names.
 */}}
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
@@ -23,6 +24,9 @@ metadata:
   namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
   labels:
     strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- /* The run-identity label scopes the run's teardown, like the
+         KafkaTopics' label; $instanceId is required above. */}}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
     {{- include "osac.labels" . | nindent 4 }}
 spec:
   authentication:
@@ -69,6 +73,7 @@ metadata:
   namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
   labels:
     strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    osac.openshift.io/instance: {{ $instanceId | quote }}
     {{- include "osac.labels" . | nindent 4 }}
 spec:
   authentication:

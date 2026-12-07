@@ -17,6 +17,12 @@ metadata:
   namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
   labels:
     strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- if .Values.kafka.remoteUsers.enabled }}
+    {{- /* The run-identity label scopes the run's teardown (helm uninstall
+         of the <run>-share release removes exactly this run's users); the
+         remoteUsers validation guarantees global.instanceId is set. */}}
+    osac.openshift.io/instance: {{ .Values.global.instanceId | required "kafka.remoteUsers requires global.instanceId: the label scopes the run's teardown" | quote }}
+    {{- end }}
     {{- include "osac.labels" . | nindent 4 }}
 spec:
   authentication:

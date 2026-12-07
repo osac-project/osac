@@ -1,0 +1,201 @@
+{{- if .Values.shareRelease.enabled }}
+{{- $instanceId := required "shareRelease.enabled=true requires global.instanceId" .Values.global.instanceId }}
+{{- $namespace := required "service.remoteRoutes.namespace is required when service.remoteRoutes.enabled=true" .Values.service.remoteRoutes.namespace }}
+{{/*
+Backend reconciliation for the share release's Routes, as a post-install
+hook Job (publish-templates.yaml's idiom: inline bash on the cliImage).
+
+The share release is installed BEFORE install-osac, so at hook time the
+vcluster syncer has not copied the chart's services into the host namespace
+yet. The Job therefore handles both phases publish-routes.sh had:
+
+  - no synced service yet (pre-install): keep each Route's backend on the
+    syncer's predicted name <service>-x-osac-x-<run> -- exactly what the
+    templates render -- and skip the admission wait (a Route cannot admit
+    before its backend exists; waiting here would deadlock the share
+    install against install-osac, which can only run after it returns);
+  - synced service present (post-install, i.e. the `helm upgrade` re-run of
+    the share release after install-osac): prefer the discovered
+    <service>-x-* match -- failing loudly when it is ambiguous -- over the
+    bare chart service name, patch the backend when it differs, and wait
+    for the router to report Admitted=True.
+
+The Job is an outer-cluster pod: it runs in the release namespace
+(osac-kafka) with its in-cluster service account and needs no kubeconfig.
+The Role and RoleBinding below grant it exactly the route and service
+access in the run's host namespace; the ServiceAccount, Role and
+RoleBinding are regular release resources, removed with the release.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "osac.fullname" . }}-route-reconcile
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osac.fullname" . }}-route-reconcile
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osac.fullname" . }}-route-reconcile
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osac.fullname" . }}-route-reconcile
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osac.fullname" . }}-route-reconcile
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "osac.fullname" . }}-route-reconcile
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    "helm.sh/hook-output-log-policy": hook-failed
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "osac.labels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+      - name: reconcile-routes
+        image: {{ .Values.cliImage }}
+        command:
+          - /bin/bash
+          - -euo
+          - pipefail
+          - -c
+          - |
+            HOST_NAMESPACE="{{ $namespace }}"
+            INSTANCE_ID="{{ $instanceId }}"
+            LABEL="osac.openshift.io/instance=${INSTANCE_ID}"
+
+            routes="$(kubectl get route -n "${HOST_NAMESPACE}" -l "${LABEL}" -o name)"
+            [[ -n "${routes}" ]] || {
+              echo "ERROR: no Routes labelled ${LABEL} in ${HOST_NAMESPACE}; the share release renders and applies them"
+              exit 1
+            }
+
+            # Sets RESOLVED to the service backing one Route component, exit 1
+            # when none exists. Prefers the syncer's -x- suffixed name (failing
+            # loudly on an ambiguous match) over the bare chart service name.
+            resolve_service() {
+              local component="$1" names name match=""
+              names="$(kubectl get service -n "${HOST_NAMESPACE}" \
+                -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}')"
+              for name in ${names}; do
+                if [[ "${name}" == "${component}-x-"* ]]; then
+                  [[ -z "${match}" ]] || {
+                    echo "ERROR: services in ${HOST_NAMESPACE} match ${component} ambiguously (${match}, ${name})"
+                    exit 1
+                  }
+                  match="${name}"
+                fi
+              done
+              if [[ -n "${match}" ]]; then
+                RESOLVED="${match}"
+                return 0
+              fi
+              for name in ${names}; do
+                if [[ "${name}" == "${component}" ]]; then
+                  RESOLVED="${name}"
+                  return 0
+                fi
+              done
+              return 1
+            }
+
+            for route in ${routes}; do
+              component="${route##*/}"
+              if resolve_service "${component}"; then
+                backend="${RESOLVED}"
+                current="$(kubectl get route -n "${HOST_NAMESPACE}" "${component}" -o jsonpath='{.spec.to.name}')"
+                if [[ "${current}" != "${backend}" ]]; then
+                  kubectl patch route -n "${HOST_NAMESPACE}" "${component}" --type merge \
+                    -p "{\"spec\":{\"to\":{\"name\":\"${backend}\"}}}" >/dev/null
+                  echo "Route ${component} now targets service ${backend}."
+                fi
+                # An unadmitted Route answers nothing; the console-proxy's
+                # JWKS fetch depends on this gate.
+                admitted=""
+                for _ in $(seq 1 60); do
+                  admitted="$(kubectl get route -n "${HOST_NAMESPACE}" "${component}" \
+                    -o jsonpath='{.status.ingress[0].conditions[?(@.type=="Admitted")].status}')"
+                  [[ "${admitted}" == "True" ]] && break
+                  sleep 2
+                done
+                [[ "${admitted}" == "True" ]] || {
+                  echo "ERROR: Route ${component} did not report Admitted=True within 120s"
+                  exit 1
+                }
+                echo "Route ${component} is admitted."
+              else
+                # Pre-install shape: the syncer has not copied the services
+                # yet, so the predicted name -- what the templates rendered --
+                # stays the backend and no admission wait can run.
+                backend="${component}-x-osac-x-${INSTANCE_ID}"
+                current="$(kubectl get route -n "${HOST_NAMESPACE}" "${component}" -o jsonpath='{.spec.to.name}')"
+                if [[ "${current}" != "${backend}" ]]; then
+                  kubectl patch route -n "${HOST_NAMESPACE}" "${component}" --type merge \
+                    -p "{\"spec\":{\"to\":{\"name\":\"${backend}\"}}}" >/dev/null
+                  echo "Route ${component} now targets service ${backend}."
+                fi
+                echo "Route ${component} keeps its predicted backend ${backend} (no synced service yet; re-run the share release after install-osac to reconcile and wait for admission)."
+              fi
+            done
+        env:
+        - name: HOME
+          value: /tmp
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      serviceAccountName: {{ include "osac.fullname" . }}-route-reconcile
+      restartPolicy: Never
+{{- end }}

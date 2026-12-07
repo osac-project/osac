@@ -85,10 +85,12 @@ service. That is when the in-cluster Kafka named by kafka.clusterName is
 enabled, or when kafka.remoteUsers.enabled renders the users for a Kafka
 outside the cluster OSAC runs in (a vcluster run on a shared outer cluster).
 An external cluster without remoteUsers requires kafka.enabled=false and is
-configured through service.kafka.connection.
+configured through service.kafka.connection. The share release also renders
+the user: its service subchart is off (shareRelease.enabled), the run's
+in-vcluster install is the consumer.
 */}}
 {{- define "osac.provisionFulfillmentKafkaUser" -}}
-{{- if and (or .Values.kafka.enabled .Values.kafka.remoteUsers.enabled) .Values.service.enabled }}
+{{- if and (or .Values.kafka.enabled .Values.kafka.remoteUsers.enabled) (or .Values.service.enabled .Values.shareRelease.enabled) }}
 true
 {{- end }}
 {{- end }}
@@ -309,10 +311,14 @@ sys.stdout.write(token)
 
 {{/*
 Fail helm template when values break a cross-field rule that JSON Schema
-cannot express.
+cannot express. The share release deploys no networking (and no NetworkClass
+step runs for it), so the networking cross-field rules -- which require a
+fabricManager registration name -- do not apply to it.
 */}}
 {{- define "osac.validateValues" -}}
+{{- if not .Values.shareRelease.enabled -}}
 {{- include "osac.networking.validate" . -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

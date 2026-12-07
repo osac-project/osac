@@ -23,10 +23,12 @@ dependencies:
     version: ">=0.0.0-0"
     repository: "file://../../../osac-aap/charts/aap"
     alias: aap
+    condition: aap.enabled
   - name: bare-metal-fulfillment-operator-crds
     version: ">=0.0.0-0"
     repository: "file://../../../bare-metal-fulfillment-operator/charts/operator-crds"
     alias: bmfCrds
+    condition: bmfCrds.install
   - name: bare-metal-fulfillment-operator
     version: ">=0.0.0-0"
     repository: "file://../../../bare-metal-fulfillment-operator/charts/operator"
@@ -41,3 +43,4 @@ dependencies:
     version: ">=0.0.0-0"
     repository: "file://../../../osac-metering/charts/osac-metering"
     alias: metering
+    condition: metering.enabled

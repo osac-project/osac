@@ -9,6 +9,13 @@ remoteUsers render produces exactly the three run-prefixed Strimzi
 KafkaUsers with the lab-verified ACL shapes (and no in-cluster copy-secret
 Job), and the remoteRoutes render produces exactly the four Routes pointing
 at the vcluster syncer's service names in the run's host namespace.
+
+The share release (<run>-share, values/vcluster-ci/share.yaml) replaces the
+extraction delivery: one outer-cluster release rendering only the run's
+remote share. This test also pins that render: exactly the KafkaUsers
+(carrying the run-identity label the old post-apply loop added), the
+KafkaTopics, the four Routes and the post-install route-reconcile hook Job
+with its RBAC -- and nothing else.
 """
 
 from __future__ import annotations
@@ -28,6 +35,9 @@ CHART = INSTALLER / "charts/osac"
 INSTANCE_ID = "t1"
 CLUSTER_DOMAIN = "apps.example.com"
 HOST_NAMESPACE = f"vc-{INSTANCE_ID}"
+# The share release's namespace on the outer cluster: the shared Kafka's.
+KAFKA_NAMESPACE = "osac-kafka"
+SHARE_RELEASE = f"{INSTANCE_ID}-share"
 
 # Values the per-run overlay and the run setup supply at extraction time.
 # They are render-only here, like the hostnames: the pinned extraction
@@ -121,6 +131,37 @@ def render(suite: str, *extra: str) -> list[dict[str, Any]]:
     return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
 
 
+def render_share(*extra: str) -> list[dict[str, Any]]:
+    """Render the share release the way its install command does.
+
+    The share install (values/vcluster-ci/share.yaml) layers the run layer
+    (values/vcluster-ci/instance.yaml) and the share mode -- never the suite
+    profiles, which contribute nothing to the share objects -- against the
+    outer cluster's osac-kafka namespace, under the <run>-share release
+    name the reconcile hook's RBAC and fullname derive from.
+    """
+    command = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        SHARE_RELEASE,
+        str(CHART),
+        "--namespace",
+        KAFKA_NAMESPACE,
+        "--values",
+        str(INSTALLER / "values/vcluster-ci/instance.yaml"),
+        "--values",
+        str(INSTALLER / "values/vcluster-ci/share.yaml"),
+        *OVERLAY_SETS,
+        "--set-string",
+        f"service.remoteRoutes.namespace={HOST_NAMESPACE}",
+        *extra,
+    ]
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f"Helm render failed: {' '.join(command)}\n{result.stderr}")
+    return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
+
+
 def resource(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
     matches = [doc for doc in docs if doc.get("kind") == kind and doc.get("metadata", {}).get("name") == name]
     assert len(matches) == 1, f"expected one {kind}/{name}, found {len(matches)}"
@@ -198,6 +239,9 @@ def check_kafka_user(
     metadata = user["metadata"]
     assert metadata["namespace"] == "osac-kafka", f"{name} must land in the Kafka namespace"
     assert metadata["labels"]["strimzi.io/cluster"] == "osac-kafka", f"{name} must target the shared cluster"
+    assert metadata["labels"]["osac.openshift.io/instance"] == INSTANCE_ID, (
+        f"{name} must bake the run-identity label: the share release's uninstall scopes by it"
+    )
     spec = user["spec"]
     assert spec["authentication"] == {"type": "scram-sha-512"}, f"{name} must use SCRAM-SHA-512"
     assert spec["authorization"]["type"] == "simple", f"{name} must use simple authorization"
@@ -214,6 +258,10 @@ def check_base_profile() -> None:
     # false in the vcluster-ci profile.
     assert not [doc for doc in of_kind(docs, "Job") if "copy-fulfillment-kafka" in doc["metadata"]["name"]], (
         "the copy-fulfillment-kafka Job must not render with kafka.enabled=false"
+    )
+    # The share gate defaults off: no share-release artifact renders.
+    assert not [doc for doc in docs if "route-reconcile" in doc.get("metadata", {}).get("name", "")], (
+        "the share release's reconcile Job must not render outside share mode"
     )
     # The suite layer keeps VMaaS on and BMF off.
     assert not [doc for doc in docs if doc.get("metadata", {}).get("name") == "bmf-operator-controller-manager"], (
@@ -345,6 +393,159 @@ def check_remote_routes() -> None:
         "http",
         "edge",
         "Redirect",
+    )
+
+
+def check_share_release() -> None:
+    """(c+) The share release renders exactly the run's remote share.
+
+    values/vcluster-ci/share.yaml turns every component off; the render the
+    share install applies must contain exactly the run's KafkaUsers (with
+    the run-identity label baked in, replacing the post-apply labeling
+    loop), its KafkaTopics, its four Routes and the post-install
+    route-reconcile hook Job with its RBAC. Anything else would be deployed
+    into the outer cluster's osac-kafka namespace.
+    """
+    docs = render_share()
+
+    reconcile = f"{SHARE_RELEASE}-osac-route-reconcile"
+    expected = {
+        ("KafkaUser", f"{INSTANCE_ID}-fulfillment-service"),
+        ("KafkaUser", f"{INSTANCE_ID}-osac-metering"),
+        ("KafkaUser", f"{INSTANCE_ID}-osac-metering-echo-adapter"),
+        *[
+            ("KafkaTopic", f"{INSTANCE_ID}.events.{tenant}")
+            for tenant in ("osac", "shared", "system", "tenant1", "tenant2")
+        ],
+        ("Route", "fulfillment-api"),
+        ("Route", "fulfillment-internal-api"),
+        ("Route", "osac-ui"),
+        ("Route", "osac-metering-echo-adapter"),
+        ("Job", reconcile),
+        ("ServiceAccount", reconcile),
+        ("Role", reconcile),
+        ("RoleBinding", reconcile),
+    }
+    rendered = {(doc["kind"], doc["metadata"]["name"]) for doc in docs}
+    assert rendered == expected, (
+        f"the share render must contain exactly the run's share:\n"
+        f"extra: {sorted(rendered - expected)}\n"
+        f"missing: {sorted(expected - rendered)}"
+    )
+
+    # The Kafka CRs land in the shared Kafka namespace with the run-identity
+    # label (the old post-apply labeling loop) baked into the users too.
+    for doc in [*of_kind(docs, "KafkaUser"), *of_kind(docs, "KafkaTopic")]:
+        assert doc["metadata"]["namespace"] == KAFKA_NAMESPACE, (
+            f"{doc['metadata']['name']} must land in {KAFKA_NAMESPACE}"
+        )
+        assert doc["metadata"]["labels"]["osac.openshift.io/instance"] == INSTANCE_ID, (
+            f"{doc['metadata']['name']} must carry the run-identity label"
+        )
+
+    # The four Routes keep the pinned shapes of the render they replace:
+    # hosts, predicted syncer backends, TLS terminations.
+    check_route(
+        docs,
+        "fulfillment-api",
+        f"fulfillment-api-{INSTANCE_ID}.{CLUSTER_DOMAIN}",
+        f"fulfillment-api-x-osac-x-{INSTANCE_ID}",
+        "external-api",
+        "passthrough",
+        "None",
+    )
+    check_route(
+        docs,
+        "fulfillment-internal-api",
+        f"fulfillment-internal-api-{INSTANCE_ID}.{CLUSTER_DOMAIN}",
+        f"fulfillment-internal-api-x-osac-x-{INSTANCE_ID}",
+        "internal-api",
+        "passthrough",
+        "None",
+    )
+    check_route(
+        docs,
+        "osac-ui",
+        f"osac-ui-{INSTANCE_ID}.{CLUSTER_DOMAIN}",
+        f"osac-ui-x-osac-x-{INSTANCE_ID}",
+        "http",
+        "edge",
+        "Redirect",
+    )
+    check_route(
+        docs,
+        "osac-metering-echo-adapter",
+        f"osac-metering-echo-adapter-{INSTANCE_ID}.{CLUSTER_DOMAIN}",
+        f"osac-metering-echo-adapter-x-osac-x-{INSTANCE_ID}",
+        "http",
+        "edge",
+        "Redirect",
+    )
+
+    # The reconcile hook Job: a post-install/post-upgrade hook in the
+    # release namespace, running the cliImage with the release's own
+    # ServiceAccount.
+    job = resource(docs, "Job", reconcile)
+    assert job["metadata"]["namespace"] == KAFKA_NAMESPACE, (
+        "the reconcile Job must run in the release namespace on the outer cluster"
+    )
+    annotations = job["metadata"]["annotations"]
+    assert annotations["helm.sh/hook"] == "post-install,post-upgrade", (
+        "the reconcile Job must fire on install and on the post-install-osac re-run"
+    )
+    assert annotations["helm.sh/hook-weight"] == "10"
+    assert annotations["helm.sh/hook-delete-policy"] == "before-hook-creation,hook-succeeded"
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == reconcile
+    container = pod["containers"][0]
+    assert container["command"][:3] == ["/bin/bash", "-euo", "pipefail"], (
+        "the reconcile Job must run its script under strict bash"
+    )
+    script = container["command"][-1]
+
+    # The RBAC: the ServiceAccount lives in the release namespace, the Role
+    # and RoleBinding are scoped to the run's host namespace and grant
+    # exactly the route patching and service discovery the script does.
+    assert resource(docs, "ServiceAccount", reconcile)["metadata"]["namespace"] == KAFKA_NAMESPACE
+    role = resource(docs, "Role", reconcile)
+    assert role["metadata"]["namespace"] == HOST_NAMESPACE, (
+        "the reconcile Role must be scoped to the run's host namespace"
+    )
+    granted = {
+        (tuple(rule["apiGroups"]), tuple(rule["resources"]), tuple(sorted(rule["verbs"])))
+        for rule in role["rules"]
+    }
+    assert (("route.openshift.io",), ("routes",), ("get", "list", "patch")) in granted, (
+        "the reconcile Role must allow reading and patching the run's Routes"
+    )
+    assert ((("",), ("services",), ("get", "list"))) in granted, (
+        "the reconcile Role must allow listing services for backend discovery"
+    )
+    binding = resource(docs, "RoleBinding", reconcile)
+    assert binding["metadata"]["namespace"] == HOST_NAMESPACE
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": reconcile, "namespace": KAFKA_NAMESPACE}
+    ], "the RoleBinding must bind the release namespace's ServiceAccount"
+
+    # The script carries both phases of publish-routes.sh: label-scoped route
+    # discovery, the syncer's -x- name with the ambiguity check, the
+    # predicted-name fallback for the pre-install render, and the Admitted
+    # wait that gates the console-proxy's JWKS fetch.
+    assert f"osac.openshift.io/instance=${{INSTANCE_ID}}" in script, (
+        "the reconcile script must select the run's Routes by the instance label"
+    )
+    assert '"${component}-x-"*' in script, (
+        "the reconcile script must discover the syncer's -x- suffixed service"
+    )
+    assert "ambiguously" in script, "the reconcile script must fail on an ambiguous service match"
+    assert "-x-osac-x-${INSTANCE_ID}" in script, (
+        "the reconcile script must fall back to the syncer's predicted service name"
+    )
+    assert "conditions[?(@.type==\"Admitted\")].status" in script, (
+        "the reconcile script must wait for the router to admit the Routes"
+    )
+    assert "did not report Admitted=True within 120s" in script, (
+        "the reconcile script must fail loudly when a Route never admits"
     )
 
 
@@ -721,6 +922,7 @@ def main() -> None:
     check_base_profile()
     check_remote_users()
     check_remote_routes()
+    check_share_release()
     check_aap_identity()
     check_publish_hook_credential_guard()
     check_aap_deprovision_hook()

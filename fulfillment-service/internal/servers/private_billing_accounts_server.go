@@ -567,28 +567,7 @@ func (s *PrivateBillingAccountsServer) lockLinkedBillingTenants(ctx context.Cont
 			return nil, err
 		}
 	}
-	if len(tenantIDs) == 0 {
-		return nil, nil
-	}
-	rows, err = tx.Query(ctx, `select id from tenants where id = any($1::text[]) order by id for update`, tenantIDs)
-	if err != nil {
-		return nil, err
-	}
-	locked := make([]string, 0, len(tenantIDs))
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		locked = append(locked, id)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	return locked, nil
+	return tenantIDs, nil
 }
 
 func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Context, tenantIDs []string) error {

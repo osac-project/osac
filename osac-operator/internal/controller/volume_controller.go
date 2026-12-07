@@ -29,8 +29,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
 	controllerutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -192,8 +194,19 @@ func (r *VolumeReconciler) Reconcile(ctx context.Context, req mcreconcile.Reques
 
 	log.Info("start reconcile")
 
-	oldstatus := vol.Status.DeepCopy()
 	deleting := !vol.ObjectMeta.DeletionTimestamp.IsZero()
+	switch {
+	case vol.Spec.ComputeInstance != nil:
+		// Owned VM disks follow the DataVolume lifecycle: their phase and
+		// failure reasons are derived from the DataVolume on the VM target
+		// cluster, never from the vendor provisioner.
+		if deleting {
+			return r.markOwnedVolumeDeleting(ctx, vol)
+		}
+		return r.observeOwnedVolume(ctx, vol)
+	}
+
+	oldstatus := vol.Status.DeepCopy()
 
 	var res ctrl.Result
 	var err error
@@ -509,7 +522,68 @@ func (r *VolumeReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		)
 	}
 
+	// Watch DataVolumes on the VM target cluster so import progress and
+	// failures reach the Volume CR without waiting for a periodic re-sync.
+	// The cluster filter keeps the watch on the configured target only; the
+	// engagement defaults resolve the local-cluster case (no remote
+	// kubeconfig configured) versus the provider-cluster case. Like the
+	// optional TopoLVM watch above, the registration is skipped when the
+	// watched cluster does not serve the CDI API: vendor-only installs run
+	// the Volume controller without CDI, and a watch on an absent CRD would
+	// fail operator startup.
+	if r.targetClusterServesDataVolumes() {
+		dataVolumeMetadata := &metav1.PartialObjectMetadata{}
+		dataVolumeMetadata.SetGroupVersionKind(cdiv1.SchemeGroupVersion.WithKind("DataVolume"))
+		builder = builder.WatchesMetadata(
+			dataVolumeMetadata,
+			mchandler.EnqueueRequestsFromMapFunc(r.mapDataVolumeToVolume),
+			mcbuilder.WithPredicates(dataVolumeOwnerPredicate()),
+			mcbuilder.WithClusterFilter(func(name mc.ClusterName, _ cluster.Cluster) bool {
+				return name == r.targetCluster
+			}),
+		)
+	}
+
 	return builder.Complete(r)
+}
+
+// targetClusterServesDataVolumes reports whether the configured VM target
+// cluster exposes the CDI DataVolume API. A target without the API (a
+// vendor-only install) disables the watch, not the controller; a target
+// that cannot be queried at startup also skips the watch but says so —
+// observation keeps converging on the requeue interval until the operator
+// restarts with the target reachable.
+func (r *VolumeReconciler) targetClusterServesDataVolumes() bool {
+	log := ctrllog.Log.WithName("volume-controller")
+	cluster, err := r.mgr.GetCluster(context.Background(), r.targetCluster)
+	if err != nil {
+		log.Error(err, "cannot resolve the VM target cluster; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	}
+	dataVolumeKind := cdiv1.SchemeGroupVersion.WithKind("DataVolume").GroupKind()
+	_, err = cluster.GetRESTMapper().RESTMapping(dataVolumeKind, cdiv1.SchemeGroupVersion.Version)
+	switch {
+	case err == nil:
+		return true
+	case apimeta.IsNoMatchError(err):
+		log.Info("VM target cluster does not serve the CDI API; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	default:
+		log.Error(err, "cannot query the VM target cluster for the CDI API; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	}
+}
+
+// dataVolumeOwnerPredicate passes DataVolumes carrying the storage-volume-id
+// annotation — only disks the operator's create path manages can map back to
+// a Volume CR.
+func dataVolumeOwnerPredicate() predicate.Predicate {
+	return predicate.NewPredicateFuncs(func(obj client.Object) bool {
+		return obj.GetAnnotations()[dataVolumeStorageVolumeIDAnnotation] != ""
+	})
 }
 
 func (r *VolumeReconciler) hasLVMSProvisioner() bool {

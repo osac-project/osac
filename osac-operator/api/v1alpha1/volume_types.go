@@ -189,6 +189,12 @@ const (
 	// VolumeConditionVendorProvisioned indicates whether the volume has been
 	// provisioned on the vendor storage array.
 	VolumeConditionVendorProvisioned VolumeConditionType = "VendorProvisioned"
+	// VolumeConditionDataVolumeProvisioned indicates whether the DataVolume
+	// backing a ComputeInstance-owned volume exists and is adopted by this
+	// controller. It is informational: it never gates ordering, and import
+	// progress or failure is reported through the phase and the condition
+	// message, not through the condition status.
+	VolumeConditionDataVolumeProvisioned VolumeConditionType = "DataVolumeProvisioned"
 )
 
 // VolumeStatus defines the observed state of Volume.

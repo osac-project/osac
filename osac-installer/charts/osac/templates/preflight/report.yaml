@@ -13,7 +13,13 @@ The ConfigMap reflects the last render that passed. A failed attempt leaves it
 untouched; its result is the OSAC-PREFLIGHT-JSON line in the error message.
 Values errors (osac.validateValues and `required`) come first and keep Helm's
 own message.
+
+The share release (<run>-share) skips the gate and the report: it deploys no
+OSAC components, so the install checks (issuer, storage class, database
+endpoints) assert nothing about it, and its outer-cluster namespace must not
+carry the report ConfigMap.
 */ -}}
+{{- if not .Values.shareRelease.enabled }}
 {{- include "osac.validateValues" . -}}
 {{- $r := include "osac.preflight.run" . | fromJson -}}
 {{- if and (gt (int $r.summary.blocking) 0) (ne $r.mode "report") -}}
@@ -34,3 +40,4 @@ metadata:
 data:
   render.json: |-
     {{ $r | toJson }}
+{{- end }}

@@ -126,8 +126,8 @@ Release Secrets are read by name, newest first, instead of listing the namespace
 {{- $_ := set $features "metering" true -}}
 {{/*
 Secrets the release creates itself (directly or through its Certificates). The
-database ones are named off osac.pgPrefix, a fixed literal, and not off
-osac.fullname, which changes with the release and chart names; the db-init
+database ones are named off osac.pgPrefix ("osac", or global.instanceId), not
+off osac.fullname, which changes with the release and chart names; the db-init
 certificate follows the fullname.
 */}}
 {{- $pg := include "osac.pgPrefix" $root -}}
@@ -574,19 +574,21 @@ and database.
   {{- range $src := ((include "osac.preflight.at" (dict "root" $root "path" $path) | fromJson).v | default list) -}}
     {{- $s := $src.secret | default (dict) -}}
     {{- if $s.name -}}
+      {{- /* Connection names may be tpl-strings deriving off global.instanceId. */ -}}
+      {{- $sname := tpl $s.name $root -}}
       {{- $keys := list -}}
       {{- $urlKey := "" -}}
       {{- range $it := ($s.items | default list) -}}
         {{- $keys = append $keys $it.key -}}
         {{- if and $p.urlParam (eq ($it.param | default "") $p.urlParam) -}}{{- $urlKey = $it.key -}}{{- end -}}
       {{- end -}}
-      {{- $reqs = append $reqs (dict "name" $s.name "keys" $keys "labels" (dict) "urlKey" $urlKey) -}}
+      {{- $reqs = append $reqs (dict "name" $sname "keys" $keys "labels" (dict) "urlKey" $urlKey) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
 {{- range $e := ($p.secrets | default list) -}}
   {{- $name := $e.name | default "" -}}
-  {{- if $e.nameFrom -}}{{- $name = (include "osac.preflight.at" (dict "root" $root "path" $e.nameFrom) | fromJson).v | default "" -}}{{- end -}}
+  {{- if $e.nameFrom -}}{{- $name = tpl ((include "osac.preflight.at" (dict "root" $root "path" $e.nameFrom) | fromJson).v | default "") $root -}}{{- end -}}
   {{- $keys := $e.keys | default list -}}
   {{- range $kp := ($e.keysFrom | default list) -}}
     {{- $keys = append $keys ((include "osac.preflight.at" (dict "root" $root "path" $kp) | fromJson).v | default "") -}}

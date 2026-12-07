@@ -1,8 +1,16 @@
 ---
 # Remove CaaS DNS records. The NetworkClass owns networking resources.
+#
+# Record-oriented drivers are driven through their delete entry. The
+# generation-guarded RFC 2136 driver (dns.rfc2136.dns) rejects that entry by
+# design (OSAC-8244); each endpoint kind is revoked instead, which removes
+# its A RRsets and keeps a revoked marker so delayed jobs cannot recreate
+# the records (OSAC-8245). Revocation of a never-initialized endpoint
+# records the revoked first generation and removes nothing else.
 - name: Delete DNS records
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])
+    and dns_class != 'dns.rfc2136.dns'
   ansible.builtin.include_role:
     name: "{{ dns_class }}"
     tasks_from: delete
@@ -16,4 +24,19 @@
     - "*.apps.{{ external_access_name }}.{{ external_access_base_domain }}"
   loop_control:
     label: dns-record
+  no_log: true
+
+- name: Revoke the generation-guarded RFC 2136 endpoints
+  when: >-
+    external_access_base_domain in external_access_supported_base_domains | default([])
+    and dns_class == 'dns.rfc2136.dns'
+  ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
+  vars:
+    rfc2136_tasks_from: revoke_and_remove
+    rfc2136_endpoint_kind: "{{ item }}"
+  loop:
+    - api
+    - ingress
+  loop_control:
+    label: endpoint-kind
   no_log: true

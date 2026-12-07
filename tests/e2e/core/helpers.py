@@ -68,10 +68,19 @@ _HOSTED_CONTROL_PLANE_VERSION_CONDITIONS = {"ClusterVersionFailing": "False"}
 # binding progress and the install state is the only evidence a run is moving.
 _WORKER_AGENT_RETRIES = 61
 _WORKER_AGENT_DELAY = 10
-_WORKER_INSTALL_RETRIES = 121
+# The budgets from here down (plus the widened progressing and deletion
+# waits later in this module) are load-bearing for the loaded lab: up to
+# 9 concurrent vcluster runs (3-4 suites x 4 pytest workers) push
+# healthy-but-slow operations -- agent install, VM running and deletion,
+# order deletion -- past the single-run budgets these waits used to
+# carry. Do not trim them back to single-run values.
+_WORKER_INSTALL_RETRIES = 300
 _WORKER_INSTALL_DELAY = 10
 _WORKER_AGGREGATE_RETRIES = 120
 _WORKER_AGGREGATE_DELAY = 10
+_VM_PROVISIONED_RETRIES = 180
+_VM_RUNNING_RETRIES = 135
+_VM_DELETION_RETRIES = 180
 
 
 def unique_name(prefix: str) -> str:
@@ -236,7 +245,7 @@ def wait_for_provision(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_condition_status(name=name, condition_type="Provisioned", checked=False),
         until=lambda v: v == "True",
-        retries=120,
+        retries=_VM_PROVISIONED_RETRIES,
         delay=5,
         description=f"{name} Provisioned condition",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -248,7 +257,7 @@ def wait_for_running(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_compute_instance_phase(name=name, checked=False),
         until=lambda v: v == "Running",
-        retries=90,
+        retries=_VM_RUNNING_RETRIES,
         delay=10,
         description=f"{name} Running",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -303,7 +312,7 @@ def wait_for_deletion(*, k8s: K8sClient, name: str) -> None:
         until=lambda v: v is True,
         # Gone only on an exact NotFound; a failed read is retried, never taken as gone.
         retry_on_error=True,
-        retries=120,
+        retries=_VM_DELETION_RETRIES,
         delay=5,
         description=f"{name} deletion",
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
@@ -714,7 +723,7 @@ def wait_for_cluster_progressing(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=lambda: k8s.get_cluster_order_phase(name=name, checked=False),
         until=lambda v: v == "Progressing",
-        retries=60,
+        retries=120,
         delay=2,
         description=f"{name} ClusterOrder Progressing phase",
         retry_on_error=True,
@@ -994,7 +1003,7 @@ def wait_for_hosted_cluster_kubeconfig(
         if not secret_name or not secret_key:
             return b""
 
-        secret = k8s.get_json(resource="secret", name=secret_name, namespace=hcp_namespace)
+        secret = k8s.target_client().get_json(resource="secret", name=secret_name, namespace=hcp_namespace)
         encoded_kubeconfig = secret.get("data", {}).get(secret_key, "")
         if not encoded_kubeconfig:
             return b""
@@ -1230,7 +1239,9 @@ def wait_for_hosted_cluster_version_health(*, k8s: K8sClient, name: str, namespa
 
     def _check() -> bool:
         hosted_cluster = k8s.get_json(resource="hostedcluster", name=name, namespace=namespace)
-        hosted_control_plane = k8s.get_json(resource="hostedcontrolplane", name=name, namespace=control_plane_namespace)
+        hosted_control_plane = k8s.get_json(
+            resource="hostedcontrolplane", name=name, namespace=control_plane_namespace
+        )
         observed.clear()
         observed.update(hosted_cluster_version_conditions(hosted_cluster))
         observed.update(hosted_control_plane_version_conditions(hosted_control_plane))
@@ -1404,7 +1415,7 @@ def wait_for_cluster_deletion(*, k8s: K8sClient, name: str) -> None:
     poll_until(
         fn=_check_deleted,
         until=lambda v: v is True,
-        retries=120,
+        retries=240,
         delay=10,
         description=f"{name} ClusterOrder deletion",
         retry_on_error=True,
@@ -1418,7 +1429,7 @@ def _force_cleanup_agentcluster_finalizers(*, k8s: K8sClient, name: str) -> None
     hc_ns = f"{k8s.namespace}-{name}"
     cp_ns = f"{hc_ns}-{name}"
     finalizer = "agentclustercapi-provider.agent-install.openshift.io/deprovision"
-    base_args = [*k8s._base(), "--as", "system:admin"]
+    base_args = [*k8s.target_client()._base(), "--as", "system:admin"]
     output, rc = run_unchecked(
         *base_args,
         "get",
@@ -1460,7 +1471,7 @@ def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
     agent_ns = "hardware-inventory"
     clusterorder_label = "osac.openshift.io/clusterorder"
     clusterdeployment_ns_label = "agent-install.openshift.io/clusterdeployment-namespace"
-    base_args = [*k8s._base(), "--as", "system:admin"]
+    base_args = [*k8s.target_client()._base(), "--as", "system:admin"]
     output, rc = run_unchecked(
         *base_args,
         "get",
@@ -1489,7 +1500,7 @@ def _force_cleanup_agent_labels(*, k8s: K8sClient, name: str) -> None:
 def _force_cleanup_machine_preterminate_hooks(*, k8s: K8sClient, name: str) -> None:
     cp_ns = f"{k8s.namespace}-{name}-{name}"
     hook = "pre-terminate.delete.hook.machine.cluster.x-k8s.io/agentmachine"
-    base_args = [*k8s._base(), "--as", "system:admin"]
+    base_args = [*k8s.target_client()._base(), "--as", "system:admin"]
     output, rc = run_unchecked(
         *base_args, "get", "machines.cluster.x-k8s.io", "-n", cp_ns, "-o", "jsonpath={.items[*].metadata.name}"
     )

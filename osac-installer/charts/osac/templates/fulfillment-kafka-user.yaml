@@ -5,6 +5,10 @@ name as the user in the Kafka cluster namespace. ACLs grant produce and consume
 access to event topics under global.eventTopicPrefix (default osac.events.) and osac.system.* consumer groups used by the
 fulfillment service. The publisher creates the event topics and verifies the
 retention of the topics it finds, which Kafka guards with DescribeConfigs.
+With kafka.remoteUsers.enabled (a vcluster run on a shared outer cluster) the
+same user renders for the outer cluster's Kafka: global.instanceId prefixes
+its name and every ACL prefix, so concurrent runs stay apart. No copy-secret
+Job renders in that mode; the run setup copies the Strimzi secret instead.
 */}}
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
@@ -13,6 +17,12 @@ metadata:
   namespace: {{ .Values.kafka.clusterNamespace | default "osac-kafka" }}
   labels:
     strimzi.io/cluster: {{ .Values.kafka.clusterName | default "osac-kafka" }}
+    {{- if .Values.kafka.remoteUsers.enabled }}
+    {{- /* The run-identity label scopes the run's teardown (helm uninstall
+         of the <run>-share release removes exactly this run's users); the
+         remoteUsers validation guarantees global.instanceId is set. */}}
+    osac.openshift.io/instance: {{ .Values.global.instanceId | required "kafka.remoteUsers requires global.instanceId: the label scopes the run's teardown" | quote }}
+    {{- end }}
     {{- include "osac.labels" . | nindent 4 }}
 spec:
   authentication:
@@ -22,7 +32,7 @@ spec:
     acls:
       - resource:
           type: topic
-          name: {{ .Values.global.eventTopicPrefix | default "osac.events." | quote }}
+          name: {{ include "osac.eventTopicPrefix" . | quote }}
           patternType: prefix
         operations:
           - Create
@@ -33,7 +43,7 @@ spec:
         host: "*"
       - resource:
           type: group
-          name: osac.system.
+          name: {{ with .Values.global.instanceId }}{{ . }}{{ else }}osac{{ end }}.system.
           patternType: prefix
         operations:
           - Read

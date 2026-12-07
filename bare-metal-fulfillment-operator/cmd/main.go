@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -75,6 +76,9 @@ const (
 	// Manager level configuration
 	envBareMetalFulfillmentNamespace           = "OSAC_BARE_METAL_FULFILLMENT_NAMESPACE"
 	envBareMetalInstanceMaxConcurrentReconcile = "OSAC_BAREMETALINSTANCE_MAX_CONCURRENT_RECONCILES"
+
+	// Kubeconfig of the cluster holding the BareMetalHosts, when not this one
+	envRemoteClusterKubeconfig = "OSAC_REMOTE_CLUSTER_KUBECONFIG"
 
 	// Controller level configuration
 	envInventoryConfigPath  = "OSAC_INVENTORY_CONFIG_PATH"
@@ -378,6 +382,15 @@ func setupBareMetalInstanceController(
 		return fmt.Errorf("failed to parse management config: %w", err)
 	}
 
+	// BareMetalHosts and their BMC Secrets live on the remote cluster, when one is set.
+	if path := os.Getenv(envRemoteClusterKubeconfig); path != "" {
+		remote, err := clientcmd.BuildConfigFromFlags("", path)
+		if err != nil {
+			return fmt.Errorf("failed to load the remote cluster kubeconfig: %w", err)
+		}
+		inventoryConfig.RESTConfig, managementConfig.RESTConfig = remote, remote
+	}
+
 	inventoryClient, err := createInventoryClient(ctx, &inventoryConfig, &managementConfig, mgr)
 	if err != nil {
 		return err
@@ -617,15 +630,24 @@ func createMetal3Managers(
 		return nil, nil, fmt.Errorf("kubernetes manager is required to create Metal3 dependencies")
 	}
 
+	restConfig, mapper, hosts := mgr.GetConfig(), mgr.GetRESTMapper(), mgr.GetClient()
+	if managementCfg.RESTConfig != nil {
+		// The BareMetalHosts are on the remote cluster: read them there, uncached.
+		restConfig, mapper = managementCfg.RESTConfig, nil
+		if hosts, err = client.New(restConfig, client.Options{Scheme: mgr.GetScheme()}); err != nil {
+			return nil, nil, fmt.Errorf("failed to create remote Kubernetes client: %w", err)
+		}
+	}
+
 	// Keep BMC credential Secret access off the cluster-wide informer. The
 	// direct client avoids Secret list/watch permissions and limits access to
 	// the operations performed by the BMH manager and the credentials writer.
-	direct, err := directclient.New(mgr.GetConfig(), mgr.GetScheme(), mgr.GetRESTMapper())
+	direct, err := directclient.New(restConfig, mgr.GetScheme(), mapper)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create direct Kubernetes client: %w", err)
 	}
 
-	bmhManager, err := baremetalhost.NewManager(mgr.GetClient(), direct, ns)
+	bmhManager, err := baremetalhost.NewManager(hosts, direct, ns)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create BMH manager: %w", err)
 	}

@@ -59,9 +59,10 @@ HEARTBEAT_TIMEOUT: int = 180
 BILLING_END_TIMEOUT: int = 900
 
 # The recorded stamp and the heartbeat interval end come from different
-# pods, each truncating to whole seconds: comparisons between the two allow
-# one second, like the stop test's net-usage tolerance.
-CR_STAMP_TOLERANCE = timedelta(seconds=1)
+# pods, each truncating to whole seconds, and the CR deletionTimestamp
+# lags the fulfillment DELETING transition the meter bills to (measured
+# 3s under 15-parallel load; see tests/e2e/core/metering.py).
+CR_STAMP_TOLERANCE = timedelta(seconds=5)
 
 RESIZE_IT_VCPUS: int = 4
 RESIZE_IT_MEMORY_GIB: int = 8

@@ -225,7 +225,7 @@ def _assert_cluster_version_propagated(
     hosted_cluster_name, hosted_cluster_ns = wait_for_hosted_cluster_reference(k8s=k8s, co_name=co_name)
 
     hosted_cluster_image = run(
-        *k8s._base(),
+        *k8s.target_client()._base(),
         "get",
         "hostedcluster",
         hosted_cluster_name,
@@ -266,9 +266,7 @@ def _assert_guest_workers_ready(
     expected_workers: int,
 ) -> None:
     def _get_node_pool() -> dict[str, Any] | None:
-        node_pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=hosted_cluster_ns).get(
-            "items", []
-        )
+        node_pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=hosted_cluster_ns).get("items", [])
         return next(
             (
                 item
@@ -969,9 +967,7 @@ def _assert_isolated_node_pools(
     old_label = "osac.openshift.io/resource_class"
 
     def _get_node_pools() -> dict[str, dict[str, Any]]:
-        items = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=hosted_cluster_ns).get(
-            "items", []
-        )
+        items = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=hosted_cluster_ns).get("items", [])
         return {
             item.get("metadata", {}).get("labels", {}).get(node_set_label, ""): item
             for item in items

@@ -1,0 +1,12 @@
+# BMaaS run delta for a vcluster run. The install and every extraction
+# render layer values/bmaas-ci/instance.yaml (the suite profile) under
+# values/vcluster-ci/instance.yaml (the run layer); this file carries only
+# what a bmaas run adds on top of its suite profile: the tpl-strings
+# deriving the run's <run>-hosts namespace (the CI workflow owns it on the
+# outer cluster) and the run's AAP job-template prefix (the templates live
+# in the run's organization) from global.instanceId.
+bmf:
+  metal3:
+    namespace: '{{ with .Values.global.instanceId }}{{ . }}-hosts{{ end }}'
+  env:
+    aapTemplatePrefix: '{{ .Values.global.instanceId }}'

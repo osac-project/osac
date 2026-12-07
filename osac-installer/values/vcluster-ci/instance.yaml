@@ -1,0 +1,123 @@
+# vcluster-ci: vmaas-ci for a run inside its own vcluster on a shared outer
+# cluster. The Makefile layers this file on values/vmaas-ci/instance.yaml, and
+# the bmaas and caas runs layer their own values/<suite>-ci/instance.yaml
+# underneath a re-applied copy of this file (overlay.sh's install command).
+# install-osac requires REMOTE_KUBECONFIG (the outer cluster), where the VMs,
+# hosted clusters and BareMetalHosts live. The outer cluster also runs the
+# shared Keycloak, Kafka, PostgreSQL, OpenBao and AAP. osac-test-infra's
+# scripts/vcluster-run-setup.sh creates the run's share of them and writes the
+# per-run overlay (global.instanceId, the AAP URLs, the run's hostnames, the
+# suite bmf blocks). Every name that derives from the run id rides tpl-strings
+# here instead: with global.instanceId set they resolve to the run-prefixed
+# names, and without it they fall back to the unprefixed defaults, so this
+# profile renders exactly like the profile layered beneath it when no run id
+# is set.
+
+operator:
+  # null drops vmaas-ci's LVMS provisioner: it watches TopoLVM LogicalVolumes,
+  # a CRD the vcluster lacks, and the operator would not start.
+  vendorControllers: null
+  fulfillment:
+    credentials:
+      # tpl-string: the run's controller-credentials Secret, named after the
+      # run id (the run setup creates it in the release namespace).
+      secretName: '{{ include "osac.controllerCredentialsSecretName" . }}'
+
+service:
+  # No Routes: the run setup publishes them on the outer cluster.
+  variant: vcluster
+  auth:
+    # tpl-strings: every credential Secret the fulfillment service projects is
+    # named after the run id, so concurrent runs never share credentials.
+    controllerCredentials:
+    - secret:
+        name: '{{ include "osac.controllerCredentialsSecretName" . }}'
+        items:
+        - key: client-id
+          param: client-id
+        - key: client-secret
+          param: client-secret
+  idp:
+    credentials:
+    - secret:
+        name: '{{ include "osac.controllerCredentialsSecretName" . }}'
+        items:
+        - key: client-id
+          param: client-id
+        - key: client-secret
+          param: client-secret
+  database:
+    # The chart creates these Secrets itself at install time; the tpl-strings
+    # point the connection at the run-prefixed names (off osac.pgPrefix) so
+    # concurrent runs never share a database secret.
+    connection:
+    - secret:
+        name: '{{ include "osac.pgPrefix" . }}-db-config'
+        items:
+        - key: url
+          param: url
+    - secret:
+        name: '{{ include "osac.pgPrefix" . }}-db-client-cert'
+        items:
+        - key: tls.crt
+          param: sslcert
+        - key: tls.key
+          param: sslkey
+        - key: ca.crt
+          param: sslrootcert
+  vault:
+    # The run's OpenBao namespace (openbao-namespace.sh creates it); the
+    # tpl-string keeps vmaas-ci's literal "osac" from masking the run's
+    # namespace (the chart default derives the same value).
+    namespace: '{{ .Values.global.instanceId | default "osac" }}'
+    credentials:
+    - secret:
+        name: '{{ include "osac.controllerCredentialsSecretName" . }}'
+        items:
+        - key: client-secret
+          param: client-secret
+
+# The shared Kafka: the run setup creates the run's KafkaUsers.
+kafka:
+  enabled: false
+
+metering:
+  kafka:
+    strimziResources: false
+  database:
+    connection:
+    - secret:
+        name: '{{ include "osac.pgPrefix" . }}-db-metering-config'
+        items:
+        - key: url
+          param: url
+    - secret:
+        name: '{{ include "osac.pgPrefix" . }}-db-metering-client-cert'
+        items:
+        - key: tls.crt
+          param: sslcert
+        - key: tls.key
+          param: sslkey
+        - key: ca.crt
+          param: sslrootcert
+
+ui:
+  route:
+    enabled: false
+  auth:
+    serviceAccount:
+      # The run's UI backend credentials Secret, named after the run id.
+      credentialsSecret: '{{ with .Values.global.instanceId }}{{ . }}-{{ end }}osac-ui-backend-credentials'
+
+aap:
+  aap:
+    instance:
+      # The shared AAP, reached at aap.controllerUrl.
+      enabled: false
+  configAsCode:
+    schedulesEnabled: false
+
+preflight:
+  skip:
+    db-init-host-endpoints: "the shared PostgreSQL Service is on the outer cluster"
+    default-storageclass: "the vcluster has no StorageClass of its own; volumes live on the outer cluster"

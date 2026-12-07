@@ -19,6 +19,8 @@ package inventory
 
 import (
 	"context"
+
+	"k8s.io/client-go/rest"
 )
 
 // Config is a struct that holds info needed to create a new client implementation
@@ -27,6 +29,9 @@ type Config struct {
 	Type      string         `json:"type"`
 	Options   map[string]any `json:"options"`
 	HostClass string         `json:"hostClass"`
+
+	// RESTConfig is the cluster the metal3 backend reads, when not this one.
+	RESTConfig *rest.Config `json:"-"`
 }
 
 // Host is the common return type all clients must use

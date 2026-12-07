@@ -292,6 +292,8 @@ var _ = Describe("Tenant Controller", func() {
 
 		It("creates one tenant namespace remotely with the Fulfillment labels", func() {
 			const name = "test-remote-tenant-create"
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
 			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).Build()
 			r := NewTenantReconciler(newRemoteTestMcManager(remoteClient), "default", mc.ClusterName("remote"))
 			nn := types.NamespacedName{Name: name, Namespace: "default"}
@@ -318,6 +320,7 @@ var _ = Describe("Tenant Controller", func() {
 			Expect(remoteNamespace.Labels).NotTo(HaveKey(osacTenantKey))
 			Expect(remoteNamespace.Labels).NotTo(HaveKey(osacTenantIDLabel))
 			Expect(remoteNamespace.Labels).To(HaveKeyWithValue(tenantUIDLabel, string(tenant.UID)))
+			Expect(remoteNamespace.Labels).To(HaveKeyWithValue(osacInstanceIDLabel, "this-run"))
 			Expect(remoteNamespace.Annotations).NotTo(HaveKey(osacTenantKey))
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: name}, &corev1.Namespace{}))).To(BeTrue())
 
@@ -331,10 +334,10 @@ var _ = Describe("Tenant Controller", func() {
 			Expect(remoteClient.Get(ctx, types.NamespacedName{Name: name}, remoteNamespace)).To(Succeed())
 		})
 
-		It("checks ownership when the namespace appears during creation", func() {
+		It("refuses a foreign tenant's namespace when it appears during creation", func() {
 			const name = "test-remote-tenant-create-race"
 			DeferCleanup(cleanupTenantControllerTestResources, ctx, name)
-			labels := map[string]string{tenantUIDLabel: "other-owner-uid"}
+			labels := map[string]string{osacTenantRefLabel: "different-owner", tenantUIDLabel: "other-owner-uid"}
 			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
 				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					Expect(c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}})).To(Succeed())
@@ -354,17 +357,97 @@ var _ = Describe("Tenant Controller", func() {
 			Expect(remoteNamespace.Labels).To(Equal(labels))
 		})
 
+		It("refuses a namespace owned by another run sharing the cluster", func() {
+			const name = "test-remote-tenant-foreign-instance"
+			DeferCleanup(cleanupTenantControllerTestResources, ctx, name)
+			// Parallel runs share one outer cluster with same-named tenants:
+			// the foreign namespace carries the other run's instance label.
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
+			labels := map[string]string{
+				osacTenantRefLabel:  name,
+				osacProjectRefLabel: "default",
+				tenantUIDLabel:      "other-run-tenant-uid",
+				osacInstanceIDLabel: "other-run",
+			}
+			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(&corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+			}).Build()
+			r := NewTenantReconciler(newRemoteTestMcManager(remoteClient), "default", mc.ClusterName("remote"))
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}
+			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+			nn := client.ObjectKeyFromObject(tenant)
+			Eventually(func() error { return r.Client.Get(ctx, nn, &v1alpha1.Tenant{}) }).Should(Succeed())
+
+			_, err := r.Reconcile(ctx, mcReconcileRequest(nn))
+			Expect(err).To(MatchError(ContainSubstring("instance label")))
+			remoteNamespace := &corev1.Namespace{}
+			Expect(remoteClient.Get(ctx, client.ObjectKey{Name: name}, remoteNamespace)).To(Succeed())
+			// No adoption: the other run's labels, including its UID label,
+			// are left untouched.
+			Expect(remoteNamespace.Labels).To(Equal(labels))
+			storedTenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, storedTenant)).To(Succeed())
+			Expect(storedTenant.Status.Phase).To(Equal(v1alpha1.TenantPhaseProgressing))
+		})
+
+		It("keeps the finalizer and refuses to delete a namespace owned by another run", func() {
+			const name = "test-remote-tenant-delete-foreign-instance"
+			DeferCleanup(cleanupTenantControllerTestResources, ctx, name)
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
+			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(&corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: name,
+					Labels: map[string]string{
+						osacTenantRefLabel:  name,
+						osacProjectRefLabel: "default",
+						tenantUIDLabel:      "other-run-tenant-uid",
+						osacInstanceIDLabel: "other-run",
+					},
+				},
+			}).Build()
+			r := NewTenantReconciler(newRemoteTestMcManager(remoteClient), "default", mc.ClusterName("remote"))
+			nn := types.NamespacedName{Name: name, Namespace: "default"}
+			Expect(k8sClient.Create(ctx, &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "default",
+				Finalizers: []string{tenantFinalizer},
+			}})).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}})).To(Succeed())
+			Eventually(func(g Gomega) {
+				tenant := &v1alpha1.Tenant{}
+				g.Expect(r.Client.Get(ctx, nn, tenant)).To(Succeed())
+				g.Expect(tenant.DeletionTimestamp.IsZero()).To(BeFalse())
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			_, err := r.Reconcile(ctx, mcReconcileRequest(nn))
+			Expect(err).To(MatchError(ContainSubstring("instance label")))
+			remoteNamespace := &corev1.Namespace{}
+			Expect(remoteClient.Get(ctx, types.NamespacedName{Name: name}, remoteNamespace)).To(Succeed())
+			Expect(remoteNamespace.DeletionTimestamp.IsZero()).To(BeTrue())
+			storedTenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, storedTenant)).To(Succeed())
+			Expect(storedTenant.Finalizers).To(ContainElement(tenantFinalizer))
+		})
+
 		It("repairs only the Fulfillment labels on an owned namespace", func() {
 			const name = "test-remote-tenant-adopt"
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
 			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}
 			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
 			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(&corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: name,
 					Labels: map[string]string{
-						osacTenantRefLabel:                "another-tenant",
+						// Same tenant from a previous incarnation of this run
+						// (the instance label matches; the UID label is
+						// stale), with a stale project association to repair.
+						osacTenantRefLabel:                name,
 						osacProjectRefLabel:               "another-project",
-						tenantUIDLabel:                    string(tenant.UID),
+						tenantUIDLabel:                    "previous-incarnation-uid",
+						osacInstanceIDLabel:               "this-run",
 						"test.osac.openshift.io/preserve": "yes",
 					},
 					Annotations: map[string]string{osacTenantKey: "legacy-value"},
@@ -389,13 +472,16 @@ var _ = Describe("Tenant Controller", func() {
 			Expect(remoteNamespace.Annotations).To(Equal(map[string]string{osacTenantKey: "legacy-value"}))
 		})
 
-		It("rejects an unmarked namespace even when the association labels match", func() {
+		It("adopts a namespace of a previous incarnation when the association labels match", func() {
 			const name = "test-remote-tenant-missing-id"
 			const tenantID = "tenant-id-remote-missing"
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
 			labels := map[string]string{
 				osacTenantKey:       name,
 				osacTenantRefLabel:  name,
 				osacProjectRefLabel: "default",
+				osacInstanceIDLabel: "this-run",
 			}
 			remoteClient := fake.NewClientBuilder().WithScheme(clientscheme.Scheme).WithObjects(&corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
@@ -413,10 +499,12 @@ var _ = Describe("Tenant Controller", func() {
 			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
 
 			_, err := r.Reconcile(ctx, mcReconcileRequest(nn))
-			Expect(err).To(MatchError(ContainSubstring("ownership")))
+			Expect(err).NotTo(HaveOccurred())
 			remoteNamespace := &corev1.Namespace{}
 			Expect(remoteClient.Get(ctx, types.NamespacedName{Name: name}, remoteNamespace)).To(Succeed())
-			Expect(remoteNamespace.Labels).To(Equal(labels))
+			created := &v1alpha1.Tenant{}
+			Expect(r.Client.Get(ctx, nn, created)).To(Succeed())
+			Expect(remoteNamespace.Labels).To(HaveKeyWithValue(tenantUIDLabel, string(created.UID)))
 		})
 
 		It("leaves association labels untouched on a namespace owned by a previous Tenant", func() {
@@ -597,6 +685,8 @@ var _ = Describe("Tenant Controller", func() {
 
 		It("retries label repair when namespace labels change during patch", func() {
 			const name = "test-remote-tenant-adopt-race"
+			SetStorageInstanceID("this-run")
+			DeferCleanup(SetStorageInstanceID, "")
 			DeferCleanup(func() { cleanupTenantControllerTestResources(ctx, name) })
 			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}}
 			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
@@ -604,9 +694,14 @@ var _ = Describe("Tenant Controller", func() {
 			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 				Name: name,
 				Labels: map[string]string{
-					osacTenantRefLabel:  "another-tenant",
+					// A previous incarnation of this tenant (instance label
+					// matches, ref matches, UID stale) with a stale project
+					// association: the reconciler adopts and repairs, and the
+					// repair patch races.
+					osacTenantRefLabel:  name,
 					osacProjectRefLabel: "another-project",
-					tenantUIDLabel:      string(tenant.UID),
+					tenantUIDLabel:      "previous-incarnation-uid",
+					osacInstanceIDLabel: "this-run",
 				},
 			}}
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
@@ -617,7 +712,7 @@ var _ = Describe("Tenant Controller", func() {
 					if err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, latest); err != nil {
 						return err
 					}
-					latest.Labels[osacTenantRefLabel] = "raced-tenant"
+					latest.Labels[osacProjectRefLabel] = "raced-project"
 					return k8sClient.Update(ctx, latest)
 				},
 			}
@@ -629,7 +724,7 @@ var _ = Describe("Tenant Controller", func() {
 			Expect(apierrors.IsConflict(err)).To(BeTrue())
 			storedNamespace := &corev1.Namespace{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, storedNamespace)).To(Succeed())
-			Expect(storedNamespace.Labels).To(HaveKeyWithValue(osacTenantRefLabel, "raced-tenant"))
+			Expect(storedNamespace.Labels).To(HaveKeyWithValue(osacProjectRefLabel, "raced-project"))
 			Eventually(func(g Gomega) {
 				cached := &v1alpha1.Tenant{}
 				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
@@ -673,6 +768,11 @@ var _ = Describe("Tenant Controller", func() {
 					if err := remoteBaseClient.Get(ctx, types.NamespacedName{Name: name}, latest); err != nil {
 						return err
 					}
+					// A foreign tenant: the association label names someone
+					// else (the incarnation UID alone is no longer the
+					// ownership signal — a previous incarnation of the same
+					// tenant is adopted).
+					latest.Labels[osacTenantRefLabel] = "different-owner"
 					latest.Labels[tenantUIDLabel] = "different-owner-uid"
 					return remoteBaseClient.Update(ctx, latest)
 				},

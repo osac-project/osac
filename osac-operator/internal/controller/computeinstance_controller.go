@@ -428,6 +428,43 @@ func vmNetwork(namespace, id string, enabled bool) map[string]any {
 	}
 }
 
+// ensureTargetNamespace creates the VM namespace on the target cluster when missing.
+// It never deletes it: every VM of the tenant shares it. A namespace that
+// already exists is adopted only when it carries this operator's instance
+// label (or no instance label at all): parallel runs share one target cluster
+// with same-named tenants, and a namespace stamped with another run's
+// instance label is foreign and must fail loudly instead of being adopted.
+func ensureTargetNamespace(ctx context.Context, targetClient client.Client, namespace, tenantName string) error {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	err := targetClient.Get(ctx, client.ObjectKeyFromObject(ns), ns)
+	if err == nil {
+		return requireTargetNamespaceOwner(ns)
+	}
+	if !apierrors.IsNotFound(err) {
+		return fmt.Errorf("get VM namespace %q on target cluster: %w", namespace, err)
+	}
+	ns.Labels = map[string]string{osacTenantRefLabel: tenantName}
+	if storageInstanceID != "" {
+		ns.Labels[osacInstanceIDLabel] = storageInstanceID
+	}
+	if err := targetClient.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create VM namespace %q on target cluster: %w", namespace, err)
+	}
+	return nil
+}
+
+// requireTargetNamespaceOwner applies the tenant controller's instance-scoped
+// ownership rule to a pre-existing VM namespace: a namespace stamped with
+// another run's instance label belongs to that run and must not be adopted.
+func requireTargetNamespaceOwner(namespace *corev1.Namespace) error {
+	if instance, ok := namespace.Labels[osacInstanceIDLabel]; ok && instance != storageInstanceID {
+		return fmt.Errorf(
+			"VM namespace %q on target cluster belongs to instance %q, not this operator's instance %q",
+			namespace.Name, instance, storageInstanceID)
+	}
+	return nil
+}
+
 func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcile.Request, instance *v1alpha1.ComputeInstance) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
@@ -495,6 +532,13 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 			networktask.MessageNetworkingDisabled, v1alpha1.ReasonProvisioningDisabled)
 	}
 
+	// Tenant onboarding creates the namespace on the hub only; a remote target needs it too.
+	if vmNamespace != "" {
+		if err := ensureTargetNamespace(ctx, targetClient, vmNamespace, tenant.GetName()); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	// The VM recorded in status. A job launched below cannot have created it
 	// yet: the VM watch reconciles again when it appears.
 	var kv *kubevirtv1.VirtualMachine
@@ -536,27 +580,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		result = ctrl.Result{RequeueAfter: provision.RequeueAfter}
 	}
 
-	if kv != nil {
-		r.handleKubeVirtVM(ctx, instance, kv)
-		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, kv, instance.Status.Phase))
-	} else {
-		// No KubeVirt VM exists yet: infrastructure is being provisioned.
-		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
-		if !provision.Failed() {
-			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
-		}
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
-	}
-	if provision.Failed() {
-		// A failed provision job is final until the spec changes: a new spec runs the job again
-		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
-		// Create step 5).
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
-			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
-		if kv == nil {
-			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
-		}
-	}
+	r.reconcileVMStatus(ctx, instance, kv, provision)
 
 	requeue, err := r.reconcileNetworkStatus(ctx, instance, na, kv)
 	if err != nil {
@@ -586,6 +610,34 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	}
 	updateComputeInstanceProvisioningStatus(instance, provision)
 	return result, nil
+}
+
+// reconcileVMStatus records the ComputeInstance phase and the Provisioned and
+// RestartRequired conditions from the KubeVirt VM, when it exists, and from
+// the outcome of this pass's provisioning job.
+func (r *ComputeInstanceReconciler) reconcileVMStatus(ctx context.Context, instance *v1alpha1.ComputeInstance,
+	kv *kubevirtv1.VirtualMachine, provision networktask.Outcome) {
+	if kv != nil {
+		r.handleKubeVirtVM(ctx, instance, kv)
+		setComputeInstancePhase(&instance.Status, determinePhaseFromPrintableStatus(ctx, kv, instance.Status.Phase))
+	} else {
+		// No KubeVirt VM exists yet: infrastructure is being provisioned.
+		setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseStarting)
+		if !provision.Failed() {
+			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, "VirtualMachine not yet created, waiting for provisioning", v1alpha1.ReasonWaitingForVM)
+		}
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionRestartRequired, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
+	}
+	if provision.Failed() {
+		// A failed provision job is final until the spec changes: a new spec runs the job again
+		// as the next attempt (see handleProvisioning); the same spec stays failed (VMaaS design,
+		// Create step 5).
+		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+			"Provisioning failed; no retry is scheduled.", v1alpha1.ReasonProvisioningFailed)
+		if kv == nil {
+			setComputeInstancePhase(&instance.Status, v1alpha1.ComputeInstancePhaseFailed)
+		}
+	}
 }
 
 func formatTenantNotReadyMessage(tenant *v1alpha1.Tenant) string {

@@ -237,8 +237,11 @@ func (r *TenantReconciler) ensureRemoteTenantNamespace(ctx context.Context, inst
 	}
 
 	labels := tenantNamespaceLabels(instance)
+	labels[osacTenantUIDLabel] = string(instance.UID)
 	if namespace.Labels[osacTenantRefLabel] != labels[osacTenantRefLabel] ||
-		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] {
+		namespace.Labels[osacProjectRefLabel] != labels[osacProjectRefLabel] ||
+		namespace.Labels[osacTenantUIDLabel] != labels[osacTenantUIDLabel] ||
+		namespace.Labels[osacInstanceIDLabel] != labels[osacInstanceIDLabel] {
 		base := namespace.DeepCopy()
 		for key, value := range labels {
 			namespace.Labels[key] = value
@@ -251,21 +254,56 @@ func (r *TenantReconciler) ensureRemoteTenantNamespace(ctx context.Context, inst
 	return nil
 }
 
-// requireRemoteTenantNamespaceOwner checks the UID of the Tenant object, since
-// a new Tenant object can have the same name and Fulfillment ID.
+// requireRemoteTenantNamespaceOwner checks that the remote namespace belongs
+// to this operator's instance and this Tenant. Parallel runs share one outer
+// cluster with same-named tenants, so the tenant name alone cannot identify
+// the owner: a namespace stamped with another run's instance label is foreign
+// and must fail loudly, never be adopted. A namespace without the instance
+// label predates instance scoping, so only this incarnation's UID adopts it.
+// Within one instance, a namespace whose UID label names a previous
+// incarnation of the SAME tenant (the tenant-ref label matches) is adopted:
+// the label is refreshed to the current UID.
 func requireRemoteTenantNamespaceOwner(namespace *corev1.Namespace, tenant *v1alpha1.Tenant) error {
-	if tenant.UID == "" || namespace.Labels[osacTenantUIDLabel] != string(tenant.UID) {
-		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must match the Tenant UID", namespace.Name, osacTenantUIDLabel)
+	if tenant.UID == "" {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: tenant has no UID", namespace.Name)
 	}
-	return nil
+	if ref, ok := namespace.Labels[osacTenantRefLabel]; ok && ref != tenant.Name {
+		return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: associated with tenant %q", namespace.Name, ref)
+	}
+	if instance, ok := namespace.Labels[osacInstanceIDLabel]; ok && instance != storageInstanceID {
+		return fmt.Errorf(
+			"cannot verify ownership of remote tenant namespace %q: instance label %q does not match this operator's instance %q",
+			namespace.Name, instance, storageInstanceID)
+	}
+	if _, scoped := namespace.Labels[osacInstanceIDLabel]; !scoped &&
+		namespace.Labels[osacTenantUIDLabel] != string(tenant.UID) {
+		return fmt.Errorf(
+			"cannot verify ownership of remote tenant namespace %q: no instance label and the UID label does not match this tenant incarnation",
+			namespace.Name)
+	}
+	// Prior ownership by this incarnation (the UID it projected), or adoption
+	// of a previous incarnation of the same tenant within this instance (the
+	// association label it maintains). A namespace carrying neither signal is
+	// not ours to touch.
+	if namespace.Labels[osacTenantUIDLabel] == string(tenant.UID) ||
+		namespace.Labels[osacTenantRefLabel] == tenant.Name {
+		return nil
+	}
+	return fmt.Errorf("cannot verify ownership of remote tenant namespace %q: %s must name this tenant", namespace.Name, osacTenantRefLabel)
 }
 
 // tenantNamespaceLabels returns the association labels used by Fulfillment.
+// The instance label (OSAC_INSTANCE_ID) scopes the namespace to this
+// operator's run when one cluster is shared by parallel runs.
 func tenantNamespaceLabels(instance *v1alpha1.Tenant) map[string]string {
-	return map[string]string{
+	labels := map[string]string{
 		osacTenantRefLabel:  instance.GetName(),
 		osacProjectRefLabel: instance.GetNamespace(),
 	}
+	if storageInstanceID != "" {
+		labels[osacInstanceIDLabel] = storageInstanceID
+	}
+	return labels
 }
 
 func (r *TenantReconciler) mapObjectToTenant(ctx context.Context, obj client.Object) []reconcile.Request {

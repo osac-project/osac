@@ -27,6 +27,23 @@
           AAP bootstrap requires the dedicated Fulfillment reader credential, an HTTPS issuer URL,
           and an HTTPS private API listener root with no credentials, query, or fragment.
 
+- name: Validate the vcluster job credential configuration
+  when: aap_vcluster_credential_enabled | bool
+  block:
+    - name: Check that the vcluster bearer token is configured
+      ansible.builtin.set_fact:
+        aap_vcluster_token_configured: "{{ lookup('env', 'AAP_VCLUSTER_BEARER_TOKEN') | length > 0 }}"
+      no_log: true
+
+    - name: Require the vcluster bearer token
+      ansible.builtin.assert:
+        that:
+          - aap_vcluster_token_configured
+        fail_msg: >-
+          AAP_VCLUSTER_CREDENTIAL_SECRET names Secret {{ aap_vcluster_credential_secret_name }},
+          but the AAP_VCLUSTER_BEARER_TOKEN environment variable is empty: create that Secret
+          with a non-empty token key in the namespace the config-as-code job pods launch in.
+
 - name: OSAC AAP
   ansible.builtin.include_role:
     name: infra.aap_configuration.dispatch

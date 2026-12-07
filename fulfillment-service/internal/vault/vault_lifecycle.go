@@ -363,6 +363,16 @@ func (c *VaultLifecycleClient) enableJWTAuth(ctx context.Context, client *vaulta
 	if err != nil && !isAlreadyExistsError(err) {
 		return fmt.Errorf("failed to enable JWT auth for tenant %q: %w", tenantName, err)
 	}
+	if err != nil {
+		// The path is taken: reuse it only when it already holds the JWT method.
+		auths, err := client.Sys().ListAuthWithContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to list auth methods for tenant %q: %w", tenantName, err)
+		}
+		if auth := auths[TenantAuthMountPath+"/"]; auth == nil || auth.Type != "jwt" {
+			return fmt.Errorf("auth path %q of tenant %q does not hold the jwt method", TenantAuthMountPath, tenantName)
+		}
+	}
 	return nil
 }
 
@@ -446,6 +456,10 @@ func (c *VaultLifecycleClient) tenantClient(ctx context.Context, tenantName stri
 
 func isAlreadyExistsError(err error) bool {
 	var respErr *vaultapi.ResponseError
+	// OpenBao answers an occupied path with 409; Vault uses 400 and a message.
+	if errors.As(err, &respErr) && respErr.StatusCode == http.StatusConflict {
+		return true
+	}
 	if errors.As(err, &respErr) && respErr.StatusCode == http.StatusBadRequest {
 		body := strings.Join(respErr.Errors, " ")
 		return strings.Contains(body, "already exists") ||

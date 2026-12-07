@@ -1,4 +1,6 @@
 global:
+  # Run id on a cluster shared with other deployments (the umbrella's global.instanceId).
+  instanceId: ""
   networking:
     # Set at installation; when false the operator runs no networking job.
     provisioningEnabled: true
@@ -26,8 +28,11 @@ aap:
   token: ""
   insecureSkipVerify: "true"
   statusPollInterval: "30s"
-  templatePrefix: "osac"
-  organization: "osac"
+  # Both empty keep "osac" (the manager binary's own default), or
+  # global.instanceId when one is set: runs sharing one AAP get their own
+  # job-template prefix and organization.
+  templatePrefix: ""
+  organization: ""
 
 stall:
   preparingInfrastructureThreshold: "15m"

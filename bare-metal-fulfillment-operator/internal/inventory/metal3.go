@@ -85,9 +85,11 @@ func NewMetal3Client(ctx context.Context, cfg *Config) (Client, error) {
 		return nil, fmt.Errorf("failed to add metal3 types to scheme: %w", err)
 	}
 
-	restConfig, err := ctrl.GetConfig()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
+	restConfig := cfg.RESTConfig
+	if restConfig == nil {
+		if restConfig, err = ctrl.GetConfig(); err != nil {
+			return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
+		}
 	}
 
 	if err := validateBareMetalHostCRD(restConfig); err != nil {

@@ -1,0 +1,281 @@
+{{- if .Values.runRealm }}
+{{- /* Per-run realm mode (vcluster E2E runs, OSAC-8709): this release does
+       not install shared infrastructure; it renders only the Jobs that
+       create and delete one run's realm on the ALREADY RUNNING shared
+       Keycloak (installed by the shared osac-infra release). Everything
+       the Jobs consume -- the realm render, the scripts, the admin
+       credentials, the CA -- comes from this chart or from the shared
+       install's existing Secrets, so no new secret plumbing exists. */}}
+{{- $realm := tpl .Values.runRealm . | trim }}
+{{- if not (regexMatch "^[a-z0-9]{1,12}$" $realm) }}
+{{- fail (printf "runRealm %q must be 1-12 lowercase letters and digits (the run-name rules; a realm name a Keycloak DELETE would target)" $realm) }}
+{{- end }}
+{{- if has $realm (list "osac" "master" "default") }}
+{{- fail (printf "runRealm %q is reserved: it names a shared Keycloak realm (osac, master, default) and the run's import deletes its realm first" $realm) }}
+{{- end }}
+{{- $domain := required "runRealmClusterDomain must be set when runRealm is set: the outer cluster's ingress domain, so the run realm's osac-ui client gets its browser-facing redirect URL" .Values.runRealmClusterDomain }}
+{{- $uiUrl := printf "https://osac-ui-%s.%s" $realm $domain }}
+{{- /* Minted per render, exactly like the runner script minted them per
+       create: every install/upgrade of this release imports a fresh realm
+       (delete-then-import), so freshly minted client secrets are applied,
+       not stale ones. The admin and csi-driver secrets live only in the
+       realm; the three the vcluster consumes are mirrored by the create
+       Job into the <run>-realm-secrets Secret. */}}
+{{- $controllerSecret := randAlphaNum 24 }}
+{{- $adminSecret := randAlphaNum 24 }}
+{{- $csiSecret := randAlphaNum 24 }}
+{{- $uiBackendSecret := randAlphaNum 24 }}
+{{- $aapSecret := randAlphaNum 24 }}
+{{- /* The SAME realm.json the shared install imports (ONE source). Helm
+       resolves the per-run placeholders the runner substituted at render
+       time; the two admin-credential placeholders stay for the Job, which
+       reads them from the mounted keycloak-admin-credentials Secret, and
+       the ids stay for the Job's strip step (they belong to the shared
+       realm's import). */}}
+{{- $realmJson := .Files.Get "files/realm.json" }}
+{{- $realmJson := $realmJson | replace "\"realm\": \"osac\"" (printf "\"realm\": \"%s\"" $realm) }}
+{{- $realmJson := $realmJson | replace "__OSAC_UI_URL__" $uiUrl }}
+{{- $realmJson := $realmJson | replace "__OSAC_CONTROLLER_CLIENT_SECRET__" $controllerSecret }}
+{{- $realmJson := $realmJson | replace "__OSAC_ADMIN_CLIENT_SECRET__" $adminSecret }}
+{{- $realmJson := $realmJson | replace "__OSAC_CSI_DRIVER_CLIENT_SECRET__" $csiSecret }}
+{{- $realmJson := $realmJson | replace "__OSAC_UI_BACKEND_CLIENT_SECRET__" $uiBackendSecret }}
+{{- $realmJson := $realmJson | replace "__OSAC_AAP_SECRET_READER_CLIENT_SECRET__" $aapSecret }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-realm
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+data:
+  realm.json: |
+{{ $realmJson | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-realm-scripts
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+data:
+  run-realm.sh: |
+{{ .Files.Get "files/keycloak/run-realm.sh" | indent 4 }}
+  set-passwords.sh: |
+{{ .Files.Get "files/keycloak/set-passwords.sh" | indent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-realm
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-realm
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-realm
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-realm
+subjects:
+- kind: ServiceAccount
+  name: {{ .Release.Name }}-realm
+  namespace: keycloak
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-realm-create
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.hookLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: 5
+  # Generous: the realm import, the fixture passwords, the controller
+  # role grants and the client-registration policies each talk to the
+  # admin API over retries, and the script itself waits up to 600s for
+  # the shared Keycloak plus 300s for the imported realm.
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "osac-infra.hookLabels" . | nindent 8 }}
+    spec:
+      # The release's own ServiceAccount: the Role above grants exactly
+      # the secret create/delete the create half's <run>-realm-secrets
+      # write (and the delete half's cleanup of it) needs; the namespace
+      # default service account has neither.
+      serviceAccountName: {{ .Release.Name }}-realm
+      restartPolicy: OnFailure
+      containers:
+      - name: run-realm
+        image: {{ .Values.cliImage }}
+        command:
+        - /bin/bash
+        - /scripts/run-realm.sh
+        env:
+        - name: ACTION
+          value: create
+        - name: REALM
+          value: {{ $realm | quote }}
+        - name: HOME
+          value: /tmp
+        - name: ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: admin-username
+        - name: ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: admin-password
+        - name: DEFAULT_USER_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: default-user-password
+        resources:
+          {{- toYaml .Values.hookResources | nindent 12 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - "ALL"
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+        - name: realm
+          mountPath: /realm
+          readOnly: true
+        - name: keycloak-ca
+          mountPath: /etc/keycloak/ca
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: scripts
+        configMap:
+          name: {{ .Release.Name }}-realm-scripts
+          defaultMode: 0755
+      - name: realm
+        configMap:
+          name: {{ .Release.Name }}-realm
+      - name: keycloak-ca
+        secret:
+          secretName: keycloak-tls-cert
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-realm-delete
+  namespace: keycloak
+  labels:
+    {{- include "osac-infra.hookLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: 5
+  # A realm DELETE is one admin-API round trip; the budget covers a slow
+  # shared Keycloak and the token mint, not a retry loop.
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "osac-infra.hookLabels" . | nindent 8 }}
+    spec:
+      # Same ServiceAccount as the create half: the delete also removes
+      # the <run>-realm-secrets Secret the create wrote.
+      serviceAccountName: {{ .Release.Name }}-realm
+      restartPolicy: OnFailure
+      containers:
+      - name: delete-realm
+        image: {{ .Values.cliImage }}
+        command:
+        - /bin/bash
+        - /scripts/run-realm.sh
+        env:
+        - name: ACTION
+          value: delete
+        - name: REALM
+          value: {{ $realm | quote }}
+        - name: HOME
+          value: /tmp
+        - name: ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: admin-username
+        - name: ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: admin-password
+        resources:
+          {{- toYaml .Values.hookResources | nindent 12 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - "ALL"
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+        - name: keycloak-ca
+          mountPath: /etc/keycloak/ca
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: scripts
+        configMap:
+          name: {{ .Release.Name }}-realm-scripts
+          defaultMode: 0755
+      - name: keycloak-ca
+        secret:
+          secretName: keycloak-tls-cert
+          items:
+          - key: ca.crt
+            path: ca.crt
+      - name: tmp
+        emptyDir: {}
+{{- end }}

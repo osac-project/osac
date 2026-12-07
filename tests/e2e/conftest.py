@@ -29,6 +29,7 @@ from tests.e2e.core.keycloak_admin import (
     ensure_organization_group,
     get_admin_token,
     get_user_id,
+    osac_realm,
     wait_for_organization,
 )
 from tests.e2e.core.metering import MeteringCollector
@@ -212,8 +213,7 @@ def _private_grpc_for_hooks() -> GRPCClient:
     """A private-API client for the session hooks, which run outside the fixture graph."""
     namespace = env("OSAC_NAMESPACE", "osac-devel")
     service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-    cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{_cluster_domain()}:443")
     token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
     return GRPCClient(address=address, token=token)
 
@@ -305,9 +305,17 @@ def cluster_tenants(quota_defaults: None, namespace: str, k8s_hub_client: K8sCli
         wait_for_tenant_condition(k8s=k8s_hub_client, name=namespace, condition_type="ClusterStorageReady")
 
 
+def _cluster_domain() -> str:
+    # A vcluster has no ingresses.config.openshift.io: a run against one sets
+    # OSAC_CLUSTER_DOMAIN to the outer cluster's domain.
+    return env("OSAC_CLUSTER_DOMAIN", "") or run(
+        "kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}"
+    )
+
+
 @pytest.fixture(scope="session")
 def cluster_domain() -> str:
-    return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
+    return _cluster_domain()
 
 
 @pytest.fixture(scope="session")
@@ -327,7 +335,7 @@ def service_account() -> str:
 
 @pytest.fixture(scope="session")
 def keycloak_realm() -> str:
-    return env("OSAC_KEYCLOAK_REALM", "osac")
+    return osac_realm()
 
 
 @pytest.fixture(scope="session")
@@ -599,7 +607,7 @@ def jwt_password() -> str:
 
 def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> str:
     return (
-        f"curl -sk -X POST {keycloak_url}/realms/osac/protocol/openid-connect/token"
+        f"curl -sk -X POST {keycloak_url}/realms/{osac_realm()}/protocol/openid-connect/token"
         f" -d grant_type=password -d client_id=osac-cli"
         f" -d username={username} -d password={password} -d 'scope=openid organization'"
         " | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
@@ -650,7 +658,7 @@ def jwt_grpc_tenant2_admin(fulfillment_address: str, keycloak_url: str, jwt_pass
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant2_admin",
             password=jwt_password,
@@ -664,7 +672,7 @@ def jwt_grpc_tenant1_admin(fulfillment_address: str, keycloak_url: str, jwt_pass
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant1_admin",
             password=jwt_password,
@@ -678,7 +686,7 @@ def jwt_grpc_tenant1(fulfillment_address: str, keycloak_url: str, jwt_password: 
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant1_user",
             password=jwt_password,
@@ -692,7 +700,7 @@ def jwt_grpc_tenant2(fulfillment_address: str, keycloak_url: str, jwt_password: 
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
             keycloak_url=keycloak_url,
-            realm="osac",
+            realm=osac_realm(),
             client_id="osac-cli",
             username="tenant2_user",
             password=jwt_password,

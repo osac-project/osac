@@ -1,0 +1,127 @@
+# vcluster Helm chart values for one OSAC run on a shared OpenShift "outer"
+# cluster. TEMPLATE, not a values file: vcluster-runtime.sh substitutes the
+# placeholders below from the outer cluster before helm install:
+#   __VCLUSTER_UID__             a UID inside the run namespace's uid-range
+#   __VCLUSTER_API_SAN__         <run>.vc-<run>.svc.cluster.local
+#   __VCLUSTER_API_ROUTE_HOST__  vcluster-api-<run>.<domain>
+#   __VCLUSTER_HOST_ZONE__       vc-<run>.svc.cluster.local
+#   __OUTER_DNS_IP__             ClusterIP of dns-default.openshift-dns
+# Every non-obvious setting below was POC-verified 2026-11-01, vcluster
+# 0.36.1 on an OpenShift SNO with the shared install-infra.
+
+controlPlane:
+  statefulSet:
+    security:
+      podSecurityContext:
+        # POC fact 1: restricted-v2 SCC rejects runAsUser 0 and any UID
+        # outside the namespace's uid-range; its first UID goes here.
+        fsGroup: __VCLUSTER_UID__
+      containerSecurityContext:
+        runAsNonRoot: true
+        runAsUser: __VCLUSTER_UID__
+
+  distro:
+    k8s:
+      apiServer:
+        extraArgs:
+          # POC fact 6: the OSAC services validate every bearer token
+          # against their own pod token's issuer; the apiserver default
+          # issuer resolves from an outer pod to the OUTER apiserver, which
+          # does not know the vcluster's keys. Pinning issuer and JWKS URI
+          # to the API service name keeps them resolvable from both sides.
+          - --service-account-issuer=https://__VCLUSTER_API_SAN__
+          - --service-account-jwks-uri=https://__VCLUSTER_API_SAN__/openid/v1/jwks
+          # POC fact 7: pinning the issuer narrows the accepted audiences
+          # to the new issuer alone, but `vcluster connect` still mints
+          # its admin token with the legacy audiences; listing both keeps
+          # the CLI kubeconfig and `kubectl create token` working.
+          - --api-audiences=https://__VCLUSTER_API_SAN__,https://kubernetes.default.svc.cluster.local,https://kubernetes.default.svc,https://kubernetes.default
+
+  proxy:
+    extraSANs:
+      # POC fact 5: without this SAN, TLS verification fails for clients
+      # reaching the API by its service DNS name (verified with the AAP
+      # controller launching a job pod through a bearer token).
+      - __VCLUSTER_API_SAN__
+      # The API route's SAN: the minted kubeconfig verifies against the
+      # vcluster CA from any network resolving the outer domain.
+      - __VCLUSTER_API_ROUTE_HOST__
+
+  coredns:
+    # POC fact 2: overwriteConfig (Corefile only), NEVER
+    # overwriteManifests: a hand-written manifest replacement leaves out
+    # the kube-dns Service and the syncer hangs forever waiting for it.
+    overwriteConfig: |
+      # Base is the chart's default Corefile (vcluster 0.36.1
+      # pkg/coredns/template.go), plus the forwarded zones.
+      # POC fact 3: every server block MUST bind 1053, not 53: the coredns
+      # pod syncs to the host namespace as non-root and cannot bind a
+      # privileged port (kube-dns maps 53->1053).
+      .:1053 {
+          errors
+          health
+          ready
+          rewrite name regex .*\.nodes\.vcluster\.com kubernetes.default.svc.cluster.local
+          kubernetes cluster.local in-addr.arpa ip6.arpa {
+              pods insecure
+              fallthrough in-addr.arpa ip6.arpa
+          }
+          hosts /etc/coredns/NodeHosts {
+              ttl 60
+              reload 15s
+              fallthrough
+          }
+          prometheus :9153
+          forward . /etc/resolv.conf
+          cache 30
+          loop
+          reload
+          loadbalance
+      }
+
+      # Forward the outer service zones to the outer DNS service, so pods
+      # inside the vcluster resolve postgres.osac-infra and the Kafka
+      # bootstrap unchanged (POC-verified); the kubernetes plugin cannot
+      # see the outer namespaces.
+      osac-infra.svc.cluster.local:1053 {
+          errors
+          cache 30
+          forward . __OUTER_DNS_IP__
+      }
+
+      osac-kafka.svc.cluster.local:1053 {
+          errors
+          cache 30
+          forward . __OUTER_DNS_IP__
+      }
+
+      # POC fact 8: the host namespace must forward too: the pinned
+      # service-account-issuer is a service in this zone; without this
+      # block it is NXDOMAIN inside the vcluster and every SA token is
+      # rejected as invalid.
+      __VCLUSTER_HOST_ZONE__:1053 {
+          errors
+          cache 30
+          forward . __OUTER_DNS_IP__
+      }
+
+      import /etc/coredns/custom/*.server
+
+rbac:
+  role:
+    extraRules:
+      # POC fact 4: OpenShift's endpoints admission denies endpoints
+      # into the cluster/service CIDRs without this permission; the
+      # syncer needs it for Endpoints objects.
+      - apiGroups: [""]
+        resources: ["endpoints/restricted"]
+        verbs: ["create"]
+
+policies:
+  # The chart's default quotas cap a namespace at 20 pods and 100 secrets;
+  # an OSAC run holds about 25 pods and more secrets. Pin both off so a
+  # chart default change cannot break a run.
+  resourceQuota:
+    enabled: false
+  limitRange:
+    enabled: false

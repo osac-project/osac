@@ -63,6 +63,7 @@ AAP controller hostname
 Shared wait-for-aap readiness script (bootstrap-job.yaml, create-api-token.yaml).
 Wall-clock-bounded (1500s epoch deadline, not iteration count) since each
 iteration can take up to ~65s worst case -- keep activeDeadlineSeconds above this.
+The AAP addresses come from osac-aap.urlEnv.
 */}}
 {{- define "osac-aap.waitForAapScript" -}}
 echo "Checking AAP controller and gateway readiness..."
@@ -84,7 +85,9 @@ echo "Waiting for AAP to be ready (${AAP_READINESS_CONSECUTIVE_SUCCESSES} consec
 # netrc avoids leaking the password via curl -u's process args; cleaned up via
 # trap since /tmp is a shared emptyDir mounted by later containers too.
 trap 'rm -f /tmp/.netrc' EXIT
-( umask 077; printf 'machine %s\nlogin admin\npassword %s\n' "${AAP_GATEWAY_HOSTNAME}" "${AAP_PASSWORD}" > /tmp/.netrc )
+# curl matches netrc entries by host name only.
+AAP_NETRC_HOST="${AAP_GATEWAY_URL#*://}"
+( umask 077; printf 'machine %s\nlogin admin\npassword %s\n' "${AAP_NETRC_HOST%%[:/]*}" "${AAP_PASSWORD}" > /tmp/.netrc )
 
 POLL_INTERVAL=5
 AUTH_FAILURE_LIMIT=5
@@ -95,7 +98,7 @@ i=0
 while [ "$(date +%s)" -lt "${READINESS_DEADLINE}" ]; do
   i=$((i + 1))
   curl -sf --connect-timeout 5 --max-time 15 \
-    "http://${AAP_CONTROLLER_GATEWAY_HOSTNAME}/api/v2/ping/" \
+    "${AAP_CONTROLLER_PING_URL}" \
     | grep -q 'version'
   controller_ping="${?}"
 
@@ -108,7 +111,7 @@ while [ "$(date +%s)" -lt "${READINESS_DEADLINE}" ]; do
   fi
 
   curl -sf --connect-timeout 5 --max-time 15 \
-    "http://${AAP_GATEWAY_HOSTNAME}/api/gateway/v1/ping/" \
+    "${AAP_GATEWAY_URL}/api/gateway/v1/ping/" \
     | grep -q 'good'
   gateway_ping="${?}"
 
@@ -122,7 +125,7 @@ while [ "$(date +%s)" -lt "${READINESS_DEADLINE}" ]; do
 
   response=$(curl -s --connect-timeout 5 --max-time 15 -w '\n%{http_code}' -X POST \
     --netrc-file /tmp/.netrc \
-    "http://${AAP_GATEWAY_HOSTNAME}/api/gateway/v1/tokens/" \
+    "${AAP_GATEWAY_URL}/api/gateway/v1/tokens/" \
     -H "Content-Type: application/json" -d '{"description": "readiness-check", "scope": "read"}')
   auth_code=$(echo "${response}" | tail -1)
 
@@ -139,7 +142,7 @@ while [ "$(date +%s)" -lt "${READINESS_DEADLINE}" ]; do
     else
       delete_code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
         -X DELETE --netrc-file /tmp/.netrc \
-        "http://${AAP_GATEWAY_HOSTNAME}/api/gateway/v1/tokens/${token_id}/")
+        "${AAP_GATEWAY_URL}/api/gateway/v1/tokens/${token_id}/")
       case "${delete_code}" in
         2??)
           consecutive_successes=$((consecutive_successes + 1))
@@ -197,15 +200,37 @@ echo "ERROR: Timed out waiting for admin password Secret to be created."
 exit 1
 {{- end }}
 
+{{/*
+AAP addresses for the wait and token scripts: the in-cluster services, or an
+external AAP at controllerUrl (aap.instance.enabled=false), verified against
+the ca-bundle ConfigMap.
+*/}}
+{{- define "osac-aap.urlEnv" -}}
+{{- if .Values.aap.instance.enabled -}}
+- name: AAP_GATEWAY_URL
+  value: "http://{{ include "osac-aap.gatewayHostname" . }}"
+- name: AAP_CONTROLLER_PING_URL
+  value: "http://{{ include "osac-aap.controllerHostname" . }}/api/v2/ping/"
+{{- else -}}
+{{- /* AAP 2.6 splits the platform gateway from the controller API: the
+gateway serves /api/gateway/v1 and the controller /api/controller/v2, on
+separate routes. An external-AAP install needs both URLs; gatewayUrl
+defaults to controllerUrl for deployments that serve both on one host. */}}
+- name: AAP_GATEWAY_URL
+  value: {{ required "controllerUrl is required when aap.instance.enabled is false" (coalesce .Values.gatewayUrl .Values.controllerUrl) | quote }}
+- name: AAP_CONTROLLER_PING_URL
+  value: "{{ .Values.controllerUrl }}/api/controller/v2/ping/"
+- name: CURL_CA_BUNDLE
+  value: /etc/ca-bundle/bundle.pem
+{{- end -}}
+{{- end }}
+
 {{/* Shared wait-for-aap init container env/volumeMounts/resources/securityContext. */}}
 {{- define "osac-aap.waitForAapContainerSpec" -}}
 env:
 - name: HOME
   value: /tmp
-- name: AAP_GATEWAY_HOSTNAME
-  value: {{ include "osac-aap.gatewayHostname" . | quote }}
-- name: AAP_CONTROLLER_GATEWAY_HOSTNAME
-  value: {{ include "osac-aap.controllerHostname" . | quote }}
+{{- include "osac-aap.urlEnv" . | nindent 0 }}
 - name: AAP_PASSWORD
   valueFrom:
     secretKeyRef:
@@ -216,6 +241,9 @@ env:
 volumeMounts:
 - name: tmp
   mountPath: /tmp
+- name: ca-bundle
+  mountPath: /etc/ca-bundle
+  readOnly: true
 resources:
   requests:
     cpu: 50m

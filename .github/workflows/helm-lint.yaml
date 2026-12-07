@@ -206,6 +206,10 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. make mce-render-test
 
+    - name: Test vcluster rendering
+      working-directory: osac-installer
+      run: uv run --project .. make vcluster-render-test
+
     - name: Test infra readiness waits
       working-directory: osac-installer
       run: make infra-ready-wait-test
@@ -249,6 +253,7 @@ jobs:
         base_profile() {
           case "$1" in
             bmaas-netbox-ci) echo bmaas-ci ;;
+            vcluster-ci) echo vmaas-ci ;;
             *) echo "" ;;
           esac
         }
@@ -275,6 +280,8 @@ jobs:
             # other runtime-injected values set below.
             case "${profile}" in
               bmaas-netbox-ci) instance_args+=(--set "bmf.netbox.tokenValue=ci-render-placeholder") ;;
+              # The shared AAP's URL comes from the run setup.
+              vcluster-ci) instance_args+=(--set "aap.controllerUrl=https://osac-aap.example.com") ;;
             esac
             # Metering is always deployed, and its billing identity is a
             # required value no profile defaults: supply a render-only one,
@@ -285,5 +292,34 @@ jobs:
               --set global.clusterDomain=example.com \
               --set-string global.osacDeploymentId=ci/osac \
               --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac
+            # The vcluster-ci suite layers (values/<suite>-ci/instance.yaml
+            # under a re-applied run layer, then the suite's run delta in
+            # values/vcluster-ci/<suite>.yaml) select the run's suite on top
+            # of the shared base; render every combination the install
+            # command uses. vmaas has no delta (vmaas-ci is already the
+            # base the run layer sits on), so its combination is the shared
+            # render above. bmf.metal3.namespace names the run's host
+            # namespace and comes from the per-run overlay, so supply a
+            # render-only placeholder like the ones above.
+            if [ "${profile}" = "vcluster-ci" ]; then
+              for suite in vmaas bmaas caas; do
+                layer="values/vcluster-ci/${suite}.yaml"
+                [ -f "${layer}" ] || continue
+                echo "--- profile: ${profile} (suite: ${suite}) ---"
+                suite_args=("${instance_args[@]}"
+                  --values "values/${suite}-ci/instance.yaml"
+                  --values values/vcluster-ci/instance.yaml
+                  --values "${layer}")
+                case "${suite}" in
+                  bmaas|caas) suite_args+=(--set-string "bmf.metal3.namespace=ci-render-hosts") ;;
+                esac
+                helm template osac charts/osac/ "${suite_args[@]}" \
+                  --set service.externalHostname=fulfillment-api.example.com \
+                  --set service.internalHostname=fulfillment-internal-api.example.com \
+                  --set global.clusterDomain=example.com \
+                  --set-string global.osacDeploymentId=ci/osac \
+                  --set ui.auth.oidcIssuerURL=https://keycloak-keycloak.example.com/realms/osac
+              done
+            fi
           fi
         done

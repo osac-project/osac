@@ -37,11 +37,15 @@ env:
   aapTokenSecretName: "osac-aap-api-token"
   aapTokenSecretKey: "token"
   aapInsecureSkipVerify: ""
+  # Prefix of the AAP job templates the operator launches; empty keeps "osac".
+  aapTemplatePrefix: ""
 
 secretAPI:
   url: "https://fulfillment-internal-api:8001"
   # Must match the OIDC issuer configured for the Fulfillment Service.
   issuerUrl: ""
+  # Keycloak client credentials (client-id, client-secret) for the Fulfillment Service.
+  credentialsSecret: "fulfillment-controller-credentials"
   caBundle:
     # Fresh installs using system-trusted certificates can leave this empty.
     # Standalone upgrades that relied on the former "ca-bundle" default must
@@ -78,3 +82,8 @@ metal3:
   enabled: false
   namespace: ""
   hostClass: "metal3"
+
+# Set path and Secret together to manage BareMetalHosts on a remote cluster.
+remoteClusterKubeconfig: ""
+remoteClusterKubeconfigSecretName: ""
+remoteClusterKubeconfigSecretKey: kubeconfig

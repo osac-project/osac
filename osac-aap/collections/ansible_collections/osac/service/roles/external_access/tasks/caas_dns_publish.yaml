@@ -7,9 +7,19 @@
 # concrete host, because a literal "*" label is not resolvable by all resolvers.
 #
 # Each wait requires the exact A-record value supplied by its caller.
+#
+# Record-oriented drivers (dns.route53.dns, dns.noop.dns, third-party roles)
+# are driven through their create entry. The generation-guarded RFC 2136
+# driver (dns.rfc2136.dns) rejects that entry by design (OSAC-8244); it is
+# driven through its endpoint lifecycle instead: initialize the marker, then
+# publish both owners of external_access_dns_endpoint_kind in one signed
+# transaction. Callers must set external_access_dns_endpoint_kind (api or
+# ingress); the publication generation comes from
+# external_access_dns_generation.
 - name: Create DNS records
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])
+    and dns_class != 'dns.rfc2136.dns'
   ansible.builtin.include_role:
     name: "{{ dns_class }}"
     tasks_from: create
@@ -24,6 +34,39 @@
   loop_control:
     label: dns-record
   no_log: true
+
+- name: Publish the generation-guarded RFC 2136 endpoint
+  when:
+    - external_access_base_domain in external_access_supported_base_domains | default([])
+    - dns_class == 'dns.rfc2136.dns'
+  block:
+    - name: Require the RFC 2136 endpoint inputs
+      ansible.builtin.assert:
+        that:
+          - external_access_dns_endpoint_kind is defined
+          - external_access_dns_endpoint_kind in ['api', 'ingress']
+          - external_access_dns_records | map(attribute='addr') | unique | list | length == 1
+        fail_msg: >-
+          The RFC 2136 driver publishes one address per endpoint kind:
+          external_access_dns_endpoint_kind must be api or ingress and every
+          external_access_dns_records entry must share one addr.
+        quiet: true
+
+    - name: Initialize the RFC 2136 endpoint marker
+      ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
+      vars:
+        rfc2136_tasks_from: initialize
+        rfc2136_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
+      no_log: true
+
+    - name: Publish the RFC 2136 endpoint records
+      ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
+      vars:
+        rfc2136_tasks_from: publish
+        rfc2136_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
+        dns_address: "{{ external_access_dns_records | map(attribute='addr') | first }}"
+        dns_ttl: "{{ external_access_dns_ttl }}"
+      no_log: true
 
 - name: Resolve authoritative nameserver for DNS zone
   ansible.builtin.command: >-

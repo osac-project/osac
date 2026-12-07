@@ -116,6 +116,10 @@ The following environment variables can be used to configure controller behavior
 - **`OSAC_INVENTORY_CONFIG_PATH`** — Path to the inventory configuration file. Default: `/etc/osac/inventory/inventory.yaml`
 - **`OSAC_MANAGEMENT_CONFIG_PATH`** — Path to the management configuration file. Default: `/etc/osac/management/management.yaml`
 
+#### Remote Cluster
+
+- **`OSAC_REMOTE_CLUSTER_KUBECONFIG`** — Path to a kubeconfig for the cluster that holds the BareMetalHosts and their BMC credential Secrets. Optional; when unset they are on the local cluster. `BareMetalPool` and `BareMetalInstance` resources always stay local.
+
 #### AAP Provisioning Provider
 
 - **`OSAC_AAP_URL`** — AAP server URL. Optional at deploy time; injected post-install by `prepare-aap.sh`.

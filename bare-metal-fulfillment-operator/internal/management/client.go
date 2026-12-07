@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"k8s.io/client-go/rest"
 )
 
 var ErrTransitioning = errors.New("power state transition already in progress")
@@ -25,6 +27,9 @@ type Config struct {
 	Name    string         `json:"name"`
 	Type    string         `json:"type"`
 	Options map[string]any `json:"options"`
+
+	// RESTConfig is the cluster the metal3 backend manages, when not this one.
+	RESTConfig *rest.Config `json:"-"`
 }
 
 type Client interface {

@@ -20,5 +20,5 @@ stringData:
     hostClass: {{ .Values.metal3.hostClass | quote }}
     options:
       metal3:
-        namespace: {{ .Values.metal3.namespace | quote }}
+        namespace: {{ tpl .Values.metal3.namespace $ | quote }}
 {{- end }}

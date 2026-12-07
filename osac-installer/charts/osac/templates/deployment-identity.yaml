@@ -1,3 +1,7 @@
+{{- /* The share release (<run>-share) owns none of the install identity:
+     its objects are the run's outer share only, and the in-vcluster osac
+     release holds the deployment identity. */}}
+{{- if not .Values.shareRelease.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,3 +13,4 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   osacDeploymentId: {{ include "osac.osacDeploymentId" . | quote }}
+{{- end }}

@@ -110,6 +110,9 @@ def assert_acm_registration(
     *, k8s: K8sClient, hosted_cluster_name: str, hosted_cluster_ns: str, cluster_template: str
 ) -> None:
     """Check regular-cluster absence or opted-in AI MaaS Joined/Available state."""
+    # The ACM objects (AddOnDeploymentConfig, the addon-agent Deployments,
+    # the ManagedCluster) and the HostedCluster all live on the cluster MCE
+    # runs on; K8sClient routes every one of these resources there.
     assert_auto_import_disabled(k8s=k8s)
     expect_registered = cluster_template == "ocp-4-20-ai-maas"
     hosted_cluster = k8s.get_json(

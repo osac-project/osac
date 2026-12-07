@@ -4,6 +4,16 @@
   "description": "Configuration values for OSAC shared infrastructure (Phase 2)",
   "type": "object",
   "properties": {
+    "runRealm": {
+      "type": "string",
+      "description": "Per-run realm mode (vcluster E2E runs only): when set, the release renders only the Jobs that create and delete one run's realm on the shared Keycloak, and every shared component must be turned off (values/vcluster-ci/inframode.yaml layers this with runRealm derived from the release name <run>-infra). Must be 1-12 lowercase letters or digits and must not be osac, master or default; empty keeps the shared-install rendering.",
+      "default": ""
+    },
+    "runRealmClusterDomain": {
+      "type": "string",
+      "description": "The outer cluster's ingress domain, required when runRealm is set: the run realm's osac-ui client gets its browser-facing redirect URL (https://osac-ui-<run>.<domain>) from it.",
+      "default": ""
+    },
     "hookResources": {
       "type": "object",
       "description": "Resource requests and limits applied to every cliImage hook Job. These hooks invoke `oc`, whose peak memory scales with the cluster's CRD count because of API discovery caching, so the limit is shared rather than set per hook. Raise the memory limit on clusters with unusually large CRD counts.",

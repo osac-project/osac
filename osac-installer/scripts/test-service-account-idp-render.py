@@ -8,9 +8,13 @@ import subprocess
 import tempfile
 import textwrap
 
+import yaml
+
 INSTALLER = Path(__file__).resolve().parents[1]
 SERVICE = INSTALLER.parent / "fulfillment-service/charts/service"
 STATIC_REALM = INSTALLER / "prerequisites/keycloak/service/files/realm.json"
+INFRA = INSTALLER / "charts/osac-infra"
+INFRAMODE = INSTALLER / "values/vcluster-ci/inframode.yaml"
 
 
 def render(chart, *args):
@@ -107,6 +111,148 @@ def check_reader_reconciliation(infra, reader):
         ]
 
 
+def render_docs(chart, release, *args):
+    """Render a chart and return parsed documents (run-mode checks need structure)."""
+    result = subprocess.run(
+        ["helm", "template", release, str(chart), *args],
+        check=True, capture_output=True, text=True, timeout=120,
+    )
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def render_fails(chart, release, *args):
+    """Render expecting helm to fail; return stderr for the message check."""
+    result = subprocess.run(
+        ["helm", "template", release, str(chart), *args],
+        check=False, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode, f"render must fail: {args}"
+    return result.stderr
+
+
+def check_run_realm_mode():
+    """The per-run infra mode renders only the run's realm machinery (OSAC-8709).
+
+    Layering values/vcluster-ci/inframode.yaml onto charts/osac-infra turns
+    every shared component off and derives the realm from the release name
+    (<run>-infra), so a per-run release owns exactly its realm create and
+    realm delete hook Jobs plus the ConfigMaps and RBAC they mount -- nothing
+    of the shared install. The create Job preserves the runner script's
+    semantics: delete-then-import of the SAME realm.json (helm substitutes
+    the per-run placeholders; the Job strips the ids and resolves the
+    admin-credential placeholders from the mounted Secret), then the shared
+    set-passwords script parametrized by REALM. Both Jobs must refuse the
+    reserved realm names even though the render already does.
+    """
+    docs = render_docs(
+        INFRA, "t1-infra", "--namespace", "keycloak",
+        "-f", str(INFRAMODE),
+        "--set-string", "runRealmClusterDomain=apps.example.com",
+    )
+    assert sorted((doc["kind"], doc["metadata"]["name"]) for doc in docs) == [
+        ("ConfigMap", "t1-infra-realm"),
+        ("ConfigMap", "t1-infra-realm-scripts"),
+        ("Job", "t1-infra-realm-create"),
+        ("Job", "t1-infra-realm-delete"),
+        ("Role", "t1-infra-realm"),
+        ("RoleBinding", "t1-infra-realm"),
+        ("ServiceAccount", "t1-infra-realm"),
+    ], "run mode must render only the realm Jobs and their mounts/RBAC"
+    for doc in docs:
+        assert doc["metadata"]["namespace"] == "keycloak", doc["metadata"]["name"]
+
+    realm_json = next(
+        doc for doc in docs if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "t1-infra-realm"
+    )["data"]["realm.json"]
+    realm = json.loads(realm_json)
+    assert realm["realm"] == "t1", "the realm name must derive from the release name"
+    clients = {client["clientId"]: client for client in realm["clients"]}
+    for client_id in (
+        "osac-controller", "osac-admin", "osac-csi-driver",
+        "osac-ui-backend", "osac-aap-secret-reader",
+    ):
+        secret = clients[client_id].get("secret", "")
+        assert secret and not secret.startswith("__OSAC_"), (
+            f"the {client_id} client secret must be minted at render time"
+        )
+    assert clients["osac-ui"]["rootUrl"] == "https://osac-ui-t1.apps.example.com", (
+        "the osac-ui client must carry the run's browser-facing URL"
+    )
+    # The admin credentials come from the mounted Secret, not helm: their
+    # placeholders survive the render for the Job to resolve, and so do the
+    # ids (owned by the shared realm's import; the Job strips them).
+    assert realm["users"][0]["username"] == "__OSAC_REALM_ADMIN_USERNAME__"
+    assert realm["users"][0]["credentials"][0]["value"] == "__OSAC_REALM_ADMIN_PASSWORD__"
+    assert "id" in realm
+
+    scripts = next(
+        doc for doc in docs if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "t1-infra-realm-scripts"
+    )["data"]
+    run_script = scripts["run-realm.sh"]
+    # Belt and suspenders behind the runner's RESERVED_RUN_NAMES guard.
+    assert 'case "${REALM}" in' in run_script and "osac|master|default)" in run_script, (
+        "the realm Jobs must refuse the reserved realm names"
+    )
+    assert "admin/realms/${REALM}\"" in run_script, "the driver must target the run's realm"
+    assert "-w '%{http_code}'" in run_script, "HTTP status must be checked explicitly"
+    assert '"${status}" == "201"' in run_script, "the import must require HTTP 201"
+    assert "${REALM}-realm-secrets" in run_script, "the Job must write the mirrored secrets Secret"
+    # ONE source for the post-import logic: the same set-passwords script the
+    # shared devFixtures hook renders, taking REALM from the environment.
+    assert scripts["set-passwords.sh"] == (
+        next(
+            doc for doc in render_docs(
+                INFRA, "test", "--set", "keycloak.devFixtures.enabled=true"
+            ) if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "keycloak-password-setup"
+        )["data"]["set-passwords.sh"]
+    ), "the run-mode realm Job must run the shared set-passwords script verbatim"
+
+    jobs = {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == "Job"}
+    create = jobs["t1-infra-realm-create"]
+    assert create["metadata"]["annotations"]["helm.sh/hook"] == "post-install,post-upgrade"
+    assert create["metadata"]["annotations"]["helm.sh/hook-delete-policy"] == "before-hook-creation"
+    delete = jobs["t1-infra-realm-delete"]
+    assert delete["metadata"]["annotations"]["helm.sh/hook"] == "pre-delete"
+    assert delete["metadata"]["annotations"]["helm.sh/hook-delete-policy"] == "before-hook-creation"
+    for name, action in (("t1-infra-realm-create", "create"), ("t1-infra-realm-delete", "delete")):
+        env = {
+            entry["name"]: entry.get("value", "")
+            for entry in jobs[name]["spec"]["template"]["spec"]["containers"][0]["env"]
+        }
+        assert env["REALM"] == "t1", f"{name} must carry the run's realm"
+        assert env["ACTION"] == action, f"{name} must run the {action} half"
+        volumes = {volume["name"]: volume for volume in jobs[name]["spec"]["template"]["spec"]["volumes"]}
+        assert volumes["keycloak-ca"]["secret"]["secretName"] == "keycloak-tls-cert", (
+            f"{name} must verify TLS with the shared install's existing CA Secret"
+        )
+
+    # The render-time guards fail loudly before anything reaches a cluster.
+    stderr = render_fails(
+        INFRA, "t1-infra", "--namespace", "keycloak", "-f", str(INFRAMODE),
+        "--set-string", "runRealmClusterDomain=apps.example.com",
+        "--set-string", "runRealm=osac",
+    )
+    assert "runRealm \"osac\" is reserved" in stderr
+    stderr = render_fails(
+        INFRA, "t1-infra", "--namespace", "keycloak", "-f", str(INFRAMODE),
+        "--set-string", "runRealmClusterDomain=apps.example.com",
+        "--set-string", "runRealm=Bad-Name",
+    )
+    assert "must be 1-12 lowercase letters and digits" in stderr
+    stderr = render_fails(
+        INFRA, "t1-infra", "--namespace", "keycloak", "-f", str(INFRAMODE),
+    )
+    assert "runRealmClusterDomain must be set when runRealm is set" in stderr
+
+    # Without runRealm the chart keeps rendering exactly the shared install:
+    # no run-mode resource may appear.
+    shared = render_docs(INFRA, "osac-infra", "--namespace", "osac-infra")
+    assert not any("-realm-create" in doc["metadata"]["name"] or "-realm-delete" in doc["metadata"]["name"]
+                   for doc in shared if doc.get("kind") == "Job"), (
+        "the default render must not contain the run-mode realm Jobs"
+    )
+
+
 def check():
     documents = render(SERVICE, "-f", str(SERVICE / "ci-values.yaml"))
     consumers = set()
@@ -178,7 +324,7 @@ def check():
     assert 'roles/view-clients' in setup_script
     assert 'roles/manage-clients' in setup_script
     assert "ensure_service_account_registration_policies" in setup_script
-    assert 'admin/realms/osac/components/${component_id}' in setup_script
+    assert 'admin/realms/${REALM}/components/${component_id}' in setup_script
     assert "ensure_service_account_registration_token_policy" in setup_script
     assert "client-policies/profiles" in setup_script
     assert "registration-access-token-rotation-disabled" in setup_script
@@ -187,6 +333,9 @@ def check():
     assert '"update-client-source": ["ByRegistrationAccessToken"]' in setup_script
     assert 'curl --cacert "${KEYCLOAK_CA_FILE}" "$@"' in setup_script
     assert "curl -k" not in setup_script
+    # ONE source: the shared script takes its realm from the environment and
+    # defaults to the shared osac realm, so the run-mode Job reuses it.
+    assert 'REALM="${REALM:-osac}"' in setup_script
     subprocess.run(["bash", "-n"], input=setup_script, check=True, text=True)
     setup_jobs = [d for d in documents if "kind: Job\n" in d and "  name: keycloak-set-passwords\n" in d]
     assert len(setup_jobs) == 1
@@ -248,6 +397,7 @@ def check():
     assert any("--enable-vmaas=false" in d and "  name: fulfillment-grpc-server\n" in d for d in without_vmaas)
     assert any("OSAC_AAP_SECRET_READER_ISSUER_URL" in d for d in without_vmaas)
     assert any("kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d for d in without_vmaas)
+    check_run_realm_mode()
     print("Service-account IDP rendering passed.")
 
 

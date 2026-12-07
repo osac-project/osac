@@ -271,6 +271,129 @@ var _ = Describe("VolumeFeedbackController", func() {
 		})
 	})
 
+	Context("DataVolume status mapping", func() {
+		It("should sync an empty phase to state=PENDING", func() {
+			remote := newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_PENDING)
+			mockServer.addVolume(remote)
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, "", nil)
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			// The remote record already holds PENDING: the bridge must not
+			// churn a Save for a state it did not change.
+			Expect(mockServer.updates).To(BeEmpty())
+		})
+
+		It("should record PENDING when the CR has no phase yet", func() {
+			mockServer.addVolume(newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_CREATING))
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, "", nil)
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockServer.updates).To(HaveLen(1))
+			Expect(mockServer.updates[0].GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_PENDING))
+		})
+
+		It("should sync Phase=Ready to AVAILABLE for a ComputeInstance-owned volume without a vendor volume ID", func() {
+			mockServer.addVolume(newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_CREATING))
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, v1alpha1.VolumePhaseReady, nil)
+			cr.Spec.ComputeInstance = &v1alpha1.ComputeInstanceLocalReference{ID: "ci-1"}
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockServer.updates).To(HaveLen(1))
+			Expect(mockServer.updates[0].GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_AVAILABLE))
+		})
+
+		It("should carry the DataVolumeProvisioned message while CREATING", func() {
+			mockServer.addVolume(newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_PENDING))
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, v1alpha1.VolumePhaseProgressing, nil)
+			cr.Spec.ComputeInstance = &v1alpha1.ComputeInstanceLocalReference{ID: "ci-1"}
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(v1alpha1.VolumeConditionDataVolumeProvisioned),
+				Status:  metav1.ConditionTrue,
+				Reason:  "Created",
+				Message: "ImportScheduled: no PersistentVolume matches the StorageClass",
+			}}
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockServer.updates).To(HaveLen(1))
+			updated := mockServer.updates[0]
+			Expect(updated.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_CREATING))
+			Expect(updated.GetStatus().GetMessage()).To(Equal("ImportScheduled: no PersistentVolume matches the StorageClass"))
+		})
+
+		It("should carry the DataVolumeProvisioned message on FAILED", func() {
+			mockServer.addVolume(newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_CREATING))
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, v1alpha1.VolumePhaseFailed, nil)
+			cr.Spec.ComputeInstance = &v1alpha1.ComputeInstanceLocalReference{ID: "ci-1"}
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(v1alpha1.VolumeConditionDataVolumeProvisioned),
+				Status:  metav1.ConditionTrue,
+				Reason:  "Created",
+				Message: "Unauthorized: registry denied",
+			}}
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockServer.updates).To(HaveLen(1))
+			updated := mockServer.updates[0]
+			Expect(updated.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_FAILED))
+			Expect(updated.GetStatus().GetMessage()).To(ContainSubstring("Unauthorized"))
+			Expect(updated.GetStatus().GetMessage()).To(ContainSubstring("registry denied"))
+		})
+
+		It("should clear the DataVolumeProvisioned message once Ready", func() {
+			remote := newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_CREATING)
+			remote.GetStatus().SetMessage("ImportScheduled: stalled")
+			mockServer.addVolume(remote)
+
+			cr := newVolumeFeedbackCR(volName, volNamespace, volID, v1alpha1.VolumePhaseReady, nil)
+			cr.Spec.ComputeInstance = &v1alpha1.ComputeInstanceLocalReference{ID: "ci-1"}
+			cr.Status.Conditions = []metav1.Condition{{
+				Type:    string(v1alpha1.VolumeConditionDataVolumeProvisioned),
+				Status:  metav1.ConditionTrue,
+				Reason:  "Created",
+				Message: "ImportScheduled: stalled",
+			}}
+			Expect(fakeK8s.Create(ctx, cr)).To(Succeed())
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: volName, Namespace: volNamespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(mockServer.updates).To(HaveLen(1))
+			Expect(mockServer.updates[0].GetStatus().GetMessage()).To(BeEmpty())
+		})
+	})
+
 	Context("vendor field syncing", func() {
 		It("should sync vendorVolumeID, provider, and protocol to remote", func() {
 			mockServer.addVolume(newRemoteVolume(volID, privatev1.VolumeState_VOLUME_STATE_CREATING))

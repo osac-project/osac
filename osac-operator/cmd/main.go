@@ -50,6 +50,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
@@ -247,7 +248,8 @@ func (f *controllerFlags) validateRemoteCluster(remoteClusterKubeconfig string) 
 // Must be called before creating the manager.
 func addSchemesForLocalControllers(
 	localScheme *runtime.Scheme,
-	enableCluster, enableComputeInstance, enableTenant, enableStorage, enableNetworking, enableBareMetalInstance bool,
+	enableCluster, enableComputeInstance, enableTenant, enableStorage,
+	enableNetworking, enableBareMetalInstance, enableVolume bool,
 ) {
 	utilruntime.Must(clientgoscheme.AddToScheme(localScheme))
 	utilruntime.Must(v1alpha1.AddToScheme(localScheme))
@@ -256,6 +258,9 @@ func addSchemesForLocalControllers(
 	}
 	if enableComputeInstance {
 		utilruntime.Must(kubevirtv1.AddToScheme(localScheme))
+	}
+	if enableVolume {
+		utilruntime.Must(cdiv1.AddToScheme(localScheme))
 	}
 	// The ClusterOrder controller reads the worker BareMetalInstance CRs.
 	if enableBareMetalInstance || enableNetworking || enableCluster {
@@ -269,7 +274,7 @@ func addSchemesForLocalControllers(
 func addSchemesForRemoteControllers(
 	localScheme *runtime.Scheme,
 	remoteScheme *runtime.Scheme,
-	enableComputeInstance, enableTenant, enableStorage, enableNetworking bool,
+	enableComputeInstance, enableTenant, enableStorage, enableNetworking, enableVolume bool,
 ) {
 	utilruntime.Must(clientgoscheme.AddToScheme(localScheme))
 	utilruntime.Must(v1alpha1.AddToScheme(localScheme))
@@ -281,6 +286,9 @@ func addSchemesForRemoteControllers(
 	}
 
 	utilruntime.Must(clientgoscheme.AddToScheme(remoteScheme))
+	if enableVolume {
+		utilruntime.Must(cdiv1.AddToScheme(remoteScheme))
+	}
 	if enableComputeInstance {
 		utilruntime.Must(kubevirtv1.AddToScheme(remoteScheme))
 	}
@@ -895,6 +903,7 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	if err := controller.NewVolumeReconciler(
 		mgr,
 		volumeNamespace,
+		targetClusterFromManager(mgr),
 		provisioners,
 	).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("volume controller: %w", err)
@@ -1242,6 +1251,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 			ctrlFlags.Storage,
 			ctrlFlags.Networking,
 			ctrlFlags.BareMetalInstance,
+			ctrlFlags.Volume,
 		)
 	} else {
 		remoteKubeconfigDigest, err = readRemoteKubeconfigDigest(remoteClusterKubeconfig)
@@ -1255,6 +1265,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 			ctrlFlags.Tenant,
 			ctrlFlags.Storage,
 			ctrlFlags.Networking,
+			ctrlFlags.Volume,
 		)
 		remoteCluster, err = newClusterFromKubeconfig(remoteClusterKubeconfig, remoteScheme)
 		if err != nil {

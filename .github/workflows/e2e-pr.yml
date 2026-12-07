@@ -43,7 +43,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E BMaaS NetBox PR suite"
       - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"
-      - "E2E BMaaS Agentless PR suite"
+      - "E2E BMaaS Agentless PR suite"  # Track /test bmaas-agentless runs and publish their results.
       - "E2E VMaaS Netris PR suite"
     types: [requested, completed]
     # The CI run of a merge queue entry is on a branch GitHub names gh-readonly-queue/...: it is no pull request, the

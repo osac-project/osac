@@ -89,29 +89,44 @@ $ go build ./cmd/osac
 
 ## CSP-managed storage backends
 
-Cloud Provider Admins can register a backend with `spec.cspManaged: true` when they manage its
-storage resources. This applies to any provider. Endpoint and credentials can be omitted:
+Cloud Provider Admins register externally managed storage on the private API with the required
+string `spec.provider` set to `csp-managed`. Omit `endpoint` and `credentials`, including
+Secret references. The provider is immutable after creation.
+
+For grpcurl, pass this protobuf JSON to `osac.private.v1.StorageBackends/Create`.
+The request wraps the StorageBackend in `object`.
+
+```json
+{
+  "object": {
+    "metadata": {"name": "netapp-prod"},
+    "spec": {"provider": "csp-managed"}
+  }
+}
+```
+
+For the private REST gateway, send the StorageBackend directly in the JSON body of
+`POST /api/private/v1/storage_backends`.
 
 ```json
 {
   "metadata": {"name": "netapp-prod"},
-  "spec": {"provider": "netapp", "cspManaged": true}
+  "spec": {"provider": "csp-managed"}
 }
 ```
 
-After logging in to the private API, the equivalent CLI command is:
+After logging in to the private API, run the equivalent CLI command from any directory.
 
 ```bash
-osac create storagebackend --name netapp-prod --provider netapp --csp-managed
+osac create storagebackend --name netapp-prod --provider csp-managed
 ```
 
-Omitting `cspManaged` defaults to `false` and preserves the requirement for an endpoint, username,
-and exactly one password source (inline password or an OSAC Secret reference). Supplied
-credentials are validated in either mode. Ownership is immutable after creation; partial updates
-to other fields preserve it. No VMaaS cluster or TridentBackendConfig reference is required.
-
-This API change records ownership only. Operator provisioning and readiness behavior for
-CSP-managed backends will be implemented separately.
+Use `csp-managed` to register NetApp storage. The API rejects the `netapp` provider key.
+The supported CSP-managed profile is shared NetApp block storage on VMaaS. See
+[the profile guide](../docs/storage/guides/csp-managed-netapp-shared.md) for StorageClass setup
+and readiness, and [StorageBackend](../docs/storage/concepts/storagebackend.md) for OSAC-managed
+provider requirements and upgrade guidance. The [private service definition](../proto/private/osac/private/v1/storage_backends_service.proto)
+defines the gRPC and REST request mappings.
 
 ## Running unit tests
 

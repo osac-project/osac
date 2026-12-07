@@ -59,7 +59,7 @@ var _ = Describe("Storage backend ownership API", func() {
 			}
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 			Expect(status.Convert(err).Message()).To(ContainSubstring(
-				"OSAC-managed NetApp storage is not supported; set cspManaged to true"))
+				"OSAC-managed NetApp storage is not supported; use provider 'csp-managed'"))
 			Expect(response).To(BeNil())
 			listed, err := client.List(ctx, privatev1.StorageBackendsListRequest_builder{
 				Filter: new(`this.metadata.name == "` + name + `"`),
@@ -102,8 +102,8 @@ var _ = Describe("Storage backend ownership API", func() {
 	}
 
 	It("creates a credential-free CSP-managed backend through the private CLI", func(ctx context.Context) {
-		backend := registerWithCLI(ctx, "it-csp-cli-"+uuid.New(), "--provider", "netapp", "--csp-managed")
-		Expect(backend.GetSpec().GetCspManaged()).To(BeTrue())
+		backend := registerWithCLI(ctx, "it-csp-cli-"+uuid.New(), "--provider", "csp-managed")
+		Expect(backend.GetSpec().GetProvider()).To(Equal("csp-managed"))
 		Expect(backend.GetSpec().GetEndpoint()).To(BeEmpty())
 		Expect(backend.GetSpec().GetCredentials()).To(BeNil())
 	})
@@ -116,7 +116,7 @@ var _ = Describe("Storage backend ownership API", func() {
 		Expect(got.GetObject().GetStatus().GetState()).To(Equal(privatev1.StorageBackendState_STORAGE_BACKEND_STATE_READY))
 		Expect(got.GetObject().GetSpec().GetEndpoint()).To(Equal(endpoint))
 		Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
-		Expect(got.GetObject().GetSpec().GetCspManaged()).To(BeFalse())
+		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal("vast"))
 
 		tiers := privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		createTier := func(name string, protocol privatev1.StorageProtocol) (*privatev1.StorageTiersCreateResponse, error) {
@@ -151,7 +151,7 @@ var _ = Describe("Storage backend ownership API", func() {
 		created, err := client.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 			Object: privatev1.StorageBackend_builder{
 				Metadata: privatev1.Metadata_builder{Name: "it-csp-backend-" + uuid.New()}.Build(),
-				Spec:     privatev1.StorageBackendSpec_builder{Provider: "netapp", CspManaged: true}.Build(),
+				Spec:     privatev1.StorageBackendSpec_builder{Provider: "csp-managed"}.Build(),
 			}.Build(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -169,26 +169,27 @@ var _ = Describe("Storage backend ownership API", func() {
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.description"}},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(updated.GetObject().GetSpec().GetCspManaged()).To(BeTrue())
+		Expect(updated.GetObject().GetSpec().GetProvider()).To(Equal("csp-managed"))
 
 		_, err = client.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
 			Object: privatev1.StorageBackend_builder{
 				Id: id,
 				Spec: privatev1.StorageBackendSpec_builder{
+					Provider: "vast",
 					Endpoint: "https://storage.example.com",
 					Credentials: privatev1.StorageBackendCredentials_builder{
 						Username: "admin", Password: testBackendPassword,
 					}.Build(),
 				}.Build(),
 			}.Build(),
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.csp_managed", "spec.endpoint", "spec.credentials"}},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.provider", "spec.endpoint", "spec.credentials"}},
 		}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-		Expect(err.Error()).To(ContainSubstring("spec.csp_managed"))
+		Expect(err.Error()).To(ContainSubstring("spec.provider"))
 
 		got, err := client.Get(ctx, privatev1.StorageBackendsGetRequest_builder{Id: id}.Build())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.GetObject().GetSpec().GetCspManaged()).To(BeTrue())
+		Expect(got.GetObject().GetSpec().GetProvider()).To(Equal("csp-managed"))
 		Expect(got.GetObject().GetSpec().GetEndpoint()).To(BeEmpty())
 		Expect(got.GetObject().GetSpec().GetCredentials()).To(BeNil())
 		Expect(got.GetObject().GetSpec().GetDescription()).To(Equal("CSP owns storage provisioning"))
@@ -210,7 +211,7 @@ var _ = Describe("Storage backend ownership API", func() {
 		_, err := userClient.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 			Object: privatev1.StorageBackend_builder{
 				Metadata: privatev1.Metadata_builder{Name: "it-forbidden-backend-" + uuid.New()}.Build(),
-				Spec:     privatev1.StorageBackendSpec_builder{Provider: "netapp", CspManaged: true}.Build(),
+				Spec:     privatev1.StorageBackendSpec_builder{Provider: "csp-managed"}.Build(),
 			}.Build(),
 		}.Build())
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))

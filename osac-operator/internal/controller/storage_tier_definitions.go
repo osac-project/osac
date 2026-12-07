@@ -35,12 +35,24 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	"github.com/osac-project/osac/proto/storagebackend"
 )
 
 // tierListLimit is a generous upper bound on the number of storage tiers fetched in a
 // single List call. Tier catalogs are expected to be small (fast/standard/archive-scale),
 // so a single unpaginated call is used instead of looping on offset/total.
 const tierListLimit = 1000
+
+const vastStorageProvider = "vast"
+
+func isOSACManagedStorageProvider(provider string) bool {
+	switch provider {
+	case vastStorageProvider, "pure", lvmsProvider:
+		return true
+	default:
+		return false
+	}
+}
 
 // resolveTierDefinitions lists tier definitions from the Tier API and resolves each
 // tier's serving provider from its first backend association (multi-backend tiers
@@ -90,9 +102,8 @@ func resolveTierDefinitionsWithStatus(
 	}
 
 	type backendResolution struct {
-		provider   string
-		cspManaged bool
-		found      bool
+		provider string
+		found    bool
 	}
 	backendCache := make(map[string]backendResolution)
 	connections := make(map[string]provisioning.BackendConnection)
@@ -128,7 +139,16 @@ func resolveTierDefinitionsWithStatus(
 				return nil, nil, nil, false, fmt.Errorf("get storage backend %q: %w", backendID, err)
 			}
 			spec := getResp.GetObject().GetSpec()
-			if !spec.GetCspManaged() {
+			provider := spec.GetProvider()
+			if storagebackend.HasRetiredOwnershipField(spec) ||
+				(provider != storagebackend.ProviderCSPManaged && !isOSACManagedStorageProvider(provider)) {
+				log.Info("unsupported storage backend provider, skipping tiers that reference it",
+					"backendID", backendID, "tier", tierName, "provider", provider)
+				backendCache[backendID] = backendResolution{}
+				skippedTiers = true
+				continue
+			}
+			if provider != storagebackend.ProviderCSPManaged {
 				password, perr := resolveBackendPassword(ctx, secretsClient, spec.GetCredentials())
 				if perr != nil {
 					// A backend whose password cannot be resolved is skipped with a
@@ -147,9 +167,8 @@ func resolveTierDefinitionsWithStatus(
 				}
 			}
 			resolution = backendResolution{
-				provider:   spec.GetProvider(),
-				cspManaged: spec.GetCspManaged(),
-				found:      true,
+				provider: provider,
+				found:    true,
 			}
 			backendCache[backendID] = resolution
 		}
@@ -159,7 +178,7 @@ func resolveTierDefinitionsWithStatus(
 		}
 
 		protocol := storageProtocolToString(tier.GetSpec().GetProtocol())
-		if !resolution.cspManaged && protocol == "" {
+		if resolution.provider != storagebackend.ProviderCSPManaged && protocol == "" {
 			log.Info("storage tier has unspecified or unrecognized protocol, emitting empty protocol",
 				"tier", tierName, "protocol", tier.GetSpec().GetProtocol())
 		}
@@ -174,7 +193,7 @@ func resolveTierDefinitionsWithStatus(
 				MaxWriteBandwidthMBs: assoc.GetMaxWriteBandwidthMbs(),
 			},
 		}
-		if resolution.cspManaged {
+		if resolution.provider == storagebackend.ProviderCSPManaged {
 			cspDefinitions = append(cspDefinitions, def)
 		} else {
 			osacDefinitions = append(osacDefinitions, def)

@@ -121,7 +121,6 @@ type cspFixtureBackend struct {
 	ID                     string `json:"id"`
 	Name                   string `json:"name"`
 	Provider               string `json:"provider"`
-	CspManaged             bool   `json:"cspManaged"`
 	Endpoint               string `json:"endpoint"`
 	Username               string `json:"username"`
 	InlineCredentialMarker string `json:"inlineCredentialMarker"`
@@ -542,8 +541,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 					{
 						ID:               "backend-csp-netapp",
 						Name:             "backend-csp-netapp",
-						Provider:         "netapp",
-						CspManaged:       true,
+						Provider:         "csp-managed",
 						PasswordSecretID: "csp-secret-never-fetched",
 					},
 				},
@@ -874,10 +872,10 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 	)
 
 	It(
-		"fails closed for unsupported CSP-managed providers and CaaS ClusterOrders "+
+		"fails closed for CSP-managed storage without labeled StorageClasses and for CaaS ClusterOrders "+
 			"without resolving credentials or dispatching AAP jobs",
 		func() {
-			By("configuring csp-storage-fixture with an unsupported CSP-managed provider")
+			By("configuring csp-storage-fixture with a CSP-managed backend")
 			setCSPFixtureState(cspFixtureState{
 				Tiers: []cspFixtureTier{
 					{
@@ -891,8 +889,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 					{
 						ID:                     "backend-csp-unsupported",
 						Name:                   "backend-csp-unsupported",
-						Provider:               "unsupported-csp-provider",
-						CspManaged:             true,
+						Provider:               "csp-managed",
 						Endpoint:               "https://unsupported.csi.example.com",
 						Username:               "unused-csp-user",
 						InlineCredentialMarker: "inline-unused-marker",
@@ -955,7 +952,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 			}, 6*time.Second, time.Second).Should(Succeed())
 
 			By(
-				"creating a matching remote csp-managed StorageClass for unsupported-csp-provider " +
+				"creating a matching remote csp-managed StorageClass for the CSP-managed tier " +
 					"and verifying provider-neutral resolution without credential or AAP calls",
 			)
 			DeferCleanup(func() {
@@ -1090,8 +1087,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 					{
 						ID:               "backend-csp-netapp",
 						Name:             "backend-csp-netapp",
-						Provider:         "netapp",
-						CspManaged:       true,
+						Provider:         "csp-managed",
 						PasswordSecretID: "csp-secret-never-fetched",
 					},
 				},
@@ -1211,8 +1207,7 @@ var _ = Describe("Remote cluster reconciliation across two Kind clusters", Order
 					{
 						ID:               "backend-csp-netapp",
 						Name:             "backend-csp-netapp",
-						Provider:         "netapp",
-						CspManaged:       true,
+						Provider:         "csp-managed",
 						PasswordSecretID: "csp-secret-never-fetched",
 					},
 				},

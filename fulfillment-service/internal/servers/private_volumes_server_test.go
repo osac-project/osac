@@ -112,18 +112,22 @@ var _ = Describe("Private volumes server", func() {
 	Describe("Behaviour", func() {
 		var server *PrivateVolumesServer
 
+		resolveProvider := func(provider string) TierResolverFunc {
+			return func(_ context.Context, _ string) (*TierResolution, error) {
+				return &TierResolution{
+					Provider: provider,
+					Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+				}, nil
+			}
+		}
+
 		BeforeEach(func() {
 			var err error
 			server, err = NewPrivateVolumesServer().
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
-				SetTierResolver(func(_ context.Context, _ string) (*TierResolution, error) {
-					return &TierResolution{
-						Provider: "test-provider",
-						Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
-					}, nil
-				}).
+				SetTierResolver(resolveProvider("test-provider")).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -173,23 +177,6 @@ var _ = Describe("Private volumes server", func() {
 					Spec: privatev1.VolumeSpec_builder{
 						StorageTier: "gold",
 						SizeGib:     100,
-						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			return response.GetObject()
-		}
-
-		createStandaloneVolume := func() *privatev1.Volume {
-			response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
-				Object: privatev1.Volume_builder{
-					Metadata: privatev1.Metadata_builder{
-						Name: "standalone-volume",
-					}.Build(),
-					Spec: privatev1.VolumeSpec_builder{
-						StorageTier: "gold",
-						SizeGib:     50,
 						AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
 					}.Build(),
 				}.Build(),
@@ -554,8 +541,9 @@ var _ = Describe("Private volumes server", func() {
 			Expect(obj.GetSpec().GetStorageTier()).To(Equal("gold"))
 		})
 
-		DescribeTable("signals a pre-write parent lookup failure and subsequently persists one inventory record",
+		DescribeTable("signals a pre-write parent lookup failure and then records inventory on a CSP-managed tier",
 			func(diskKey string, lookupErr error, expectedCode codes.Code) {
+				server.tierResolver = resolveProvider("csp-managed")
 				disk := privatev1.ComputeInstanceDisk_builder{
 					SizeGib: proto.Int32(100), StorageTier: privatev1.StorageTierReference_builder{Name: "gold"}.Build(),
 				}.Build()
@@ -609,6 +597,7 @@ var _ = Describe("Private volumes server", func() {
 				Expect(listed.GetItems()).To(BeEmpty())
 				created, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{Object: volume}.Build())
 				Expect(err).NotTo(HaveOccurred())
+				Expect(created.GetObject().GetStatus().GetProvider()).To(Equal("csp-managed"))
 				Expect(created.GetObject().GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_AVAILABLE))
 				Expect(suiteTx.End(ctx)).To(Succeed())
 				suiteTx, err = tm.Begin(context.Background())
@@ -817,15 +806,40 @@ var _ = Describe("Private volumes server", func() {
 			Expect(response.GetObject().GetStatus().GetProvider()).To(Equal("test-provider"))
 		})
 
-		It("Creates a standalone volume", func() {
-			created := createStandaloneVolume()
-
-			Expect(created.GetId()).ToNot(BeEmpty())
-			Expect(created.GetSpec().GetStorageTier()).To(Equal("gold"))
-			Expect(created.GetSpec().GetSizeGib()).To(Equal(int64(50)))
-			Expect(created.GetStatus().GetState()).To(Equal(
-				privatev1.VolumeState_VOLUME_STATE_PENDING))
-		})
+		DescribeTable("handles standalone Volume Create according to the tier provider",
+			func(provider string, expectedCode codes.Code) {
+				server.tierResolver = resolveProvider(provider)
+				response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{
+					Object: privatev1.Volume_builder{
+						Metadata: privatev1.Metadata_builder{Name: "standalone-volume"}.Build(),
+						Spec: privatev1.VolumeSpec_builder{
+							StorageTier: "gold",
+							SizeGib:     50,
+							AccessMode:  privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(expectedCode))
+				listed, listErr := server.List(ctx, &privatev1.VolumesListRequest{})
+				Expect(listErr).NotTo(HaveOccurred())
+				if expectedCode != codes.OK {
+					Expect(response).To(BeNil())
+					Expect(status.Convert(err).Message()).To(And(ContainSubstring(`"gold"`), ContainSubstring("choose an OSAC-managed tier")))
+					Expect(listed.GetItems()).To(BeEmpty())
+					return
+				}
+				created := response.GetObject()
+				Expect(created.GetId()).NotTo(BeEmpty())
+				Expect(created.GetSpec().GetStorageTier()).To(Equal("gold"))
+				Expect(created.GetSpec().GetSizeGib()).To(Equal(int64(50)))
+				Expect(created.GetStatus().GetProvider()).To(Equal(provider))
+				Expect(created.GetStatus().GetState()).To(Equal(privatev1.VolumeState_VOLUME_STATE_PENDING))
+				Expect(listed.GetItems()).To(HaveLen(1))
+				Expect(listed.GetItems()[0].GetId()).To(Equal(created.GetId()))
+			},
+			Entry("rejects CSP-managed storage without recording a volume", "csp-managed", codes.FailedPrecondition),
+			Entry("creates a volume on OSAC-managed storage", "vast", codes.OK),
+		)
 
 		It("preserves requested topology segments", func() {
 			response, err := server.Create(ctx, privatev1.VolumesCreateRequest_builder{

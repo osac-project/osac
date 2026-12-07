@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -335,13 +336,12 @@ func newTestStorageBackendGetResponse(provider string) *privatev1.StorageBackend
 }
 
 // newTestCSPManagedBackendGetResponse builds a StorageBackendsGetResponse fixture
-// for a CSP-managed backend (CspManaged: true, no Endpoint or Credentials).
-func newTestCSPManagedBackendGetResponse(provider string) *privatev1.StorageBackendsGetResponse {
+// for a CSP-managed backend (no Endpoint or Credentials).
+func newTestCSPManagedBackendGetResponse() *privatev1.StorageBackendsGetResponse {
 	return privatev1.StorageBackendsGetResponse_builder{
 		Object: privatev1.StorageBackend_builder{
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider:   provider,
-				CspManaged: true,
+				Provider: "csp-managed",
 			}.Build(),
 		}.Build(),
 	}.Build()
@@ -351,13 +351,12 @@ func newTestCSPManagedBackendGetResponse(provider string) *privatev1.StorageBack
 // StorageBackendsGetResponse fixture for a CSP-managed backend that also carries
 // an endpoint, inline credentials, and a password_secret reference. None of it
 // may be resolved or forwarded for a CSP-managed backend.
-func newTestCSPManagedBackendWithCredentialsGetResponse(provider, secretID string) *privatev1.StorageBackendsGetResponse {
+func newTestCSPManagedBackendWithCredentialsGetResponse(secretID string) *privatev1.StorageBackendsGetResponse {
 	return privatev1.StorageBackendsGetResponse_builder{
 		Object: privatev1.StorageBackend_builder{
 			Spec: privatev1.StorageBackendSpec_builder{
-				Provider:   provider,
-				CspManaged: true,
-				Endpoint:   "https://" + provider + ".example.com",
+				Provider: "csp-managed",
+				Endpoint: "https://csp-storage.example.com",
 				Credentials: privatev1.StorageBackendCredentials_builder{
 					Username:       testBackendUsername,
 					Password:       testBackendPassword,
@@ -1463,7 +1462,7 @@ var _ = Describe("Storage Controller", func() {
 			backendsClient := &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					Expect(in.GetId()).To(Equal("backend-csp"))
-					return newTestCSPManagedBackendGetResponse("ceph"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 			secretsClient := &mockSecretsClient{
@@ -1481,11 +1480,50 @@ var _ = Describe("Storage Controller", func() {
 			Expect(osacDefs).To(BeEmpty())
 			Expect(cspDefs).To(HaveLen(2))
 			Expect(cspDefs[0].Name).To(Equal("gold"))
-			Expect(cspDefs[0].Provider).To(Equal("ceph"))
+			Expect(cspDefs[0].Provider).To(Equal("csp-managed"))
 			Expect(cspDefs[0].BackendID).To(Equal("backend-csp"))
 			Expect(cspDefs[1].Name).To(Equal("silver"))
 			Expect(conns).To(BeEmpty())
 		})
+
+		DescribeTable("skips an unsupported backend before resolving credentials or routing a tier", func(provider string, legacy bool) {
+			tiersClient := &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					return privatev1.StorageTiersListResponse_builder{
+						Items: []*privatev1.StorageTier{newTestStorageTier("unsupported-tier", "unsupported-backend")},
+					}.Build(), nil
+				},
+			}
+			backendsClient := &mockStorageBackendsClient{
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					response := newTestCSPManagedBackendWithCredentialsGetResponse("unused-secret")
+					spec := response.GetObject().GetSpec()
+					spec.SetProvider(provider)
+					if legacy {
+						wire := protowire.AppendTag(nil, 5, protowire.VarintType)
+						spec.ProtoReflect().SetUnknown(protowire.AppendVarint(wire, 1))
+					}
+					return response, nil
+				},
+			}
+			secretsClient := &mockSecretsClient{
+				getFunc: func(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+					Fail("SecretsClient.Get must not be called for an unsupported backend")
+					return nil, nil
+				},
+			}
+			osacDefs, cspDefs, connections, skipped, err := resolveTierDefinitionsWithStatus(ctx, tiersClient, backendsClient, secretsClient)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(skipped).To(BeTrue())
+			Expect(osacDefs).To(BeEmpty())
+			Expect(cspDefs).To(BeEmpty())
+			Expect(connections).To(BeEmpty())
+		},
+			Entry("OSAC-managed NetApp", "netapp", false),
+			Entry("unknown provider", "unknown", false),
+			Entry("missing provider", "", false),
+			Entry("legacy CSP-managed VAST backend", "vast", true),
+		)
 
 		It("should resolve STORAGE_PROTOCOL_UNSPECIFIED to an empty protocol for both cspManaged and OSAC-managed tiers", func() {
 			cspTier := newTestStorageTier("csp-unspecified", "backend-csp")
@@ -1504,7 +1542,7 @@ var _ = Describe("Storage Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "backend-csp":
-						return newTestCSPManagedBackendGetResponse("ceph"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "backend-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -1539,7 +1577,7 @@ var _ = Describe("Storage Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "backend-csp":
-						return newTestCSPManagedBackendGetResponse("ceph"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "backend-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -1576,7 +1614,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(ctxConns).NotTo(HaveKey("backend-csp"))
 		})
 
-		It("should skip secret resolution and exclude cspManaged=true VAST backends configured with inline password or password_secret, while preserving OSAC-managed caller behavior", func() {
+		It("should skip secret resolution and exclude CSP-managed backends configured with inline password or password_secret, while preserving OSAC-managed caller behavior", func() {
 			tiersClient := &mockStorageTiersLister{
 				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
 					return privatev1.StorageTiersListResponse_builder{
@@ -1595,9 +1633,8 @@ var _ = Describe("Storage Controller", func() {
 						return privatev1.StorageBackendsGetResponse_builder{
 							Object: privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "vast",
-									CspManaged: true,
-									Endpoint:   "https://csp-vast-inline.example.com",
+									Provider: "csp-managed",
+									Endpoint: "https://csp-vast-inline.example.com",
 									Credentials: privatev1.StorageBackendCredentials_builder{
 										Username: testBackendUsername,
 										Password: testBackendPassword,
@@ -1609,9 +1646,8 @@ var _ = Describe("Storage Controller", func() {
 						return privatev1.StorageBackendsGetResponse_builder{
 							Object: privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "vast",
-									CspManaged: true,
-									Endpoint:   "https://csp-vast-secret.example.com",
+									Provider: "csp-managed",
+									Endpoint: "https://csp-vast-secret.example.com",
 									Credentials: privatev1.StorageBackendCredentials_builder{
 										Username:       testBackendUsername,
 										PasswordSecret: privatev1.SecretLocalReference_builder{Id: "csp-vast-secret-id"}.Build(),
@@ -1628,7 +1664,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			secretsClient := &mockSecretsClient{
 				getFunc: func(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-					Fail("SecretsClient.Get must not be called for cspManaged VAST backends even when password_secret is set")
+					Fail("SecretsClient.Get must not be called for CSP-managed backends even when password_secret is set")
 					return nil, nil
 				},
 			}
@@ -1648,7 +1684,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(conns).NotTo(HaveKey("be-csp-vast-secret"))
 
 			// Verify shared OSAC-managed callers (resolveTierDefinitions and resolveAndPartitionTierContext)
-			// return and inject only the cspManaged=false tier and connection.
+			// return and inject only the OSAC-managed tier and connection.
 			callerDefs, callerConns, err := resolveTierDefinitions(ctx, tiersClient, backendsClient, secretsClient)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(callerDefs).To(Equal(osacDefs))
@@ -3834,8 +3870,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "aws-ebs",
-									CspManaged: true,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},
@@ -3843,7 +3878,7 @@ var _ = Describe("Storage Controller", func() {
 				},
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					if in.GetId() == "backend-csp" {
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					}
 					return nil, status.Error(codes.NotFound, "not found")
 				},
@@ -3942,7 +3977,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -4053,7 +4088,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -4111,7 +4146,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -4168,7 +4203,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -4284,7 +4319,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -4365,7 +4400,7 @@ var _ = Describe("Storage Controller", func() {
 			// exercising the !r.canProvisionOSACStorage(ctx) guard rather than the !hubSecretReady fallback.
 			createHubSecret(ctx, nameOSACBackendRemains, secretsNamespace)
 
-			// Simulate 0 tiers remaining, but an OSAC-managed backend (cspManaged: false) is still registered.
+			// Simulate 0 tiers remaining, but an OSAC-managed backend is still registered.
 			r.BackendsClient = &mockStorageBackendsClient{
 				listFunc: func(context.Context, *privatev1.StorageBackendsListRequest, ...grpc.CallOption) (*privatev1.StorageBackendsListResponse, error) {
 					return privatev1.StorageBackendsListResponse_builder{
@@ -4373,8 +4408,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "vast",
-									CspManaged: false,
+									Provider: "vast",
 								}.Build(),
 							}.Build(),
 						},
@@ -4522,7 +4556,7 @@ var _ = Describe("Storage Controller", func() {
 			nnSkipped := types.NamespacedName{Name: nameSkippedTier, Namespace: testNamespace}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 			_, err = r.Reconcile(ctx, storageReconcileRequest(nnSkipped))
@@ -4607,7 +4641,7 @@ var _ = Describe("Storage Controller", func() {
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, req *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					if req.GetId() == "backend-csp" {
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					}
 					return nil, status.Error(codes.NotFound, "backend not found")
 				},
@@ -4810,7 +4844,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -5001,7 +5035,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -5046,8 +5080,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "aws-ebs",
-									CspManaged: true,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},
@@ -5100,7 +5133,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -5135,7 +5168,7 @@ var _ = Describe("Storage Controller", func() {
 			Expect(backendCond.Reason).To(Equal("TierResolutionFailed"))
 		})
 
-		It("should trigger 0 BackendProvider and 0 ClusterStorageProvider AAP jobs and skip SecretsClient.Get when reconciling a Tenant against a cspManaged=true VAST backend with supplied credentials", func() {
+		It("should trigger 0 BackendProvider and 0 ClusterStorageProvider AAP jobs and skip SecretsClient.Get when reconciling a Tenant against a CSP-managed backend with supplied credentials", func() {
 			name := "csp-pure-vast-with-creds"
 			createReadyTenantForStorage(ctx, name, testNamespace)
 			createLabeledStorageClass(ctx, "csp-vast-gold-sc", cspManagedTenantValue, "csp-vast-gold")
@@ -5160,7 +5193,7 @@ var _ = Describe("Storage Controller", func() {
 
 			secretsClient := &mockSecretsClient{
 				getFunc: func(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-					Fail("SecretsClient.Get must not be called for a cspManaged=true VAST backend")
+					Fail("SecretsClient.Get must not be called for a CSP-managed backend")
 					return nil, nil
 				},
 			}
@@ -5186,9 +5219,8 @@ var _ = Describe("Storage Controller", func() {
 					return privatev1.StorageBackendsGetResponse_builder{
 						Object: privatev1.StorageBackend_builder{
 							Spec: privatev1.StorageBackendSpec_builder{
-								Provider:   "vast",
-								CspManaged: true,
-								Endpoint:   "https://vast-csp.example.com",
+								Provider: "csp-managed",
+								Endpoint: "https://vast-csp.example.com",
 								Credentials: privatev1.StorageBackendCredentials_builder{
 									Username:       testBackendUsername,
 									Password:       testBackendPassword,
@@ -5240,14 +5272,12 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "aws-ebs",
-									CspManaged: true,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "vast",
-									CspManaged: false,
+									Provider: "vast",
 								}.Build(),
 							}.Build(),
 						},
@@ -5256,7 +5286,7 @@ var _ = Describe("Storage Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "backend-csp":
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "backend-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -5770,8 +5800,7 @@ var _ = Describe("Storage Controller", func() {
 						Items: []*privatev1.StorageBackend{
 							privatev1.StorageBackend_builder{
 								Spec: privatev1.StorageBackendSpec_builder{
-									Provider:   "aws-ebs",
-									CspManaged: true,
+									Provider: "csp-managed",
 								}.Build(),
 							}.Build(),
 						},
@@ -5779,7 +5808,7 @@ var _ = Describe("Storage Controller", func() {
 				},
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					if in.GetId() == "backend-csp" {
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					}
 					return nil, status.Error(codes.NotFound, "not found")
 				},
@@ -5911,7 +5940,7 @@ var _ = Describe("Storage Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "backend-csp":
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "backend-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:
@@ -6001,7 +6030,7 @@ var _ = Describe("Storage Controller", func() {
 			}
 			r.BackendsClient = &mockStorageBackendsClient{
 				getFunc: func(_ context.Context, _ *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-					return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+					return newTestCSPManagedBackendGetResponse(), nil
 				},
 			}
 
@@ -6135,7 +6164,7 @@ var _ = Describe("Storage Controller", func() {
 				getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
 					switch in.GetId() {
 					case "backend-csp":
-						return newTestCSPManagedBackendGetResponse("aws-ebs"), nil
+						return newTestCSPManagedBackendGetResponse(), nil
 					case "backend-vast":
 						return newTestStorageBackendGetResponse("vast"), nil
 					default:

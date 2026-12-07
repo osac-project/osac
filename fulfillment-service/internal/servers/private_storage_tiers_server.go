@@ -223,7 +223,7 @@ func (s *PrivateStorageTiersServer) validateBackends(ctx context.Context, spec *
 	if err != nil {
 		return err
 	}
-	if b.GetProvider() == "vast" && !b.GetCspManaged() && !b.HasCredentials() &&
+	if b.GetProvider() == "vast" && !b.HasCredentials() &&
 		spec.GetProtocol() != privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS {
 		return grpcstatus.Error(grpccodes.InvalidArgument,
 			"an OSAC-managed VAST backend without backend credentials supports only NFS tiers")

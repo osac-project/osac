@@ -65,7 +65,8 @@ func canonicalizeResourceReference(reference resourceReference, object reference
 	if fullReference, ok := reference.(fullResourceReference); ok {
 		fullReference.SetProject(object.GetMetadata().GetProject())
 		fullReference.SetTenant(object.GetMetadata().GetTenant())
-		fullReference.SetShared(object.GetMetadata().GetTenant() == auth.SharedTenant)
+		// Tenant is the canonical scope selector; clear the legacy shared flag.
+		fullReference.SetShared(false)
 	}
 }
 

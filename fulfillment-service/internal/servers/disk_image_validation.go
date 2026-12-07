@@ -129,7 +129,10 @@ func resolveLockedDiskImageReference(ctx context.Context, resourceDao *dao.Gener
 	var err error
 	var resolved *privatev1.DiskImage
 	if ref.GetId() == "" && ref.GetName() != "" && ref.GetTenant() == "" && !ref.GetShared() && ref.GetProject() == "" {
-		resolved, err = resolveDiskImage(ctx, resourceDao, ref.GetName(), scope.tenant, source)
+		// Catalog Item dependencies without an explicit scope may resolve only
+		// within the item's tenant, then shared. Other visible tenants must not
+		// widen the name lookup.
+		resolved, err = resolvePreferredDiskImage(ctx, resourceDao, ref.GetName(), scope.tenant, source)
 		if err != nil {
 			return nil, err
 		}
@@ -177,8 +180,8 @@ func validateResolvedDiskImage(diskImage *privatev1.DiskImage, key, source strin
 }
 
 // resolvePreferredDiskImage chooses between visible images with the same name: first the
-// preferred tenant, then shared. If neither owns one, the name remains ambiguous. For example,
-// an admin who can see "fedora" in two unrelated tenants must use an ID rather than that name alone.
+// preferred tenant, then shared. An image in another visible tenant does not satisfy an
+// unqualified reference.
 func resolvePreferredDiskImage(
 	ctx context.Context,
 	diskImagesDao *dao.GenericDAO[*privatev1.DiskImage],
@@ -212,6 +215,6 @@ func resolvePreferredDiskImage(
 		}
 	}
 
-	return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
-		"there are multiple disk images with identifier or name '%s'%s", name, source)
+	return nil, grpcstatus.Errorf(grpccodes.NotFound,
+		"disk image '%s'%s not found", name, source)
 }

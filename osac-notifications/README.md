@@ -8,7 +8,9 @@ Validation rejects and permanent fan-out failures are written to
 `osac.notifications.dlq.<tenant>`. Permanent fan-out failures also set intent
 `status=failed`.
 
-`--fulfillment-token` / `FULFILLMENT_TOKEN` is required.
+Fulfillment auth prefers OAuth2 `client_credentials` (same as CSI/operator) so
+access tokens refresh for the process lifetime. A static
+`--fulfillment-token` / `FULFILLMENT_TOKEN` remains for local plaintext only.
 
 Topic discovery matches metering adapters: refresh metadata, filter by the
 `osac.notifications.<tenant>` prefix, and bound consume sessions so new tenant
@@ -16,7 +18,7 @@ topics are rediscovered.
 
 ## Run
 
-Local plaintext Kafka (TLS off):
+Local plaintext Kafka (TLS off), static token:
 
 ```bash
 KAFKA_TLS_ENABLED=false go run ./cmd/osac-notifications \
@@ -25,6 +27,17 @@ KAFKA_TLS_ENABLED=false go run ./cmd/osac-notifications \
   --fulfillment-grpc localhost:8000 \
   --fulfillment-grpc-plaintext \
   --fulfillment-token "$TOKEN"
+```
+
+Cluster-style client_credentials:
+
+```bash
+go run ./cmd/osac-notifications \
+  --db-url postgres://... \
+  --fulfillment-grpc fulfillment.example.com:443 \
+  --fulfillment-client-id osac-notifications \
+  --fulfillment-client-secret-file /run/secrets/client-secret \
+  --fulfillment-issuer-url https://keycloak.example.com/realms/osac
 ```
 
 ## Kafka TLS / SASL

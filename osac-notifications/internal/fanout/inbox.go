@@ -135,7 +135,7 @@ func inboxName(source, eventID, recipientID string) string {
 func permanentGRPC(err error) bool {
 	switch grpcstatus.Code(err) {
 	case grpccodes.InvalidArgument, grpccodes.NotFound, grpccodes.PermissionDenied,
-		grpccodes.Unauthenticated, grpccodes.FailedPrecondition, grpccodes.Unimplemented:
+		grpccodes.FailedPrecondition, grpccodes.Unimplemented:
 		return true
 	default:
 		return false

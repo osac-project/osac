@@ -112,6 +112,26 @@ var _ = Describe("Inbox fan-out", func() {
 		Expect(client.calls).To(HaveLen(1))
 	})
 
+	It("treats Unauthenticated as retryable, not permanent", func() {
+		client := &fakeClient{err: grpcstatus.Error(grpccodes.Unauthenticated, "expired")}
+		inbox := fanout.NewInbox(slog.Default(), client)
+		accepted := &cevent.Accepted{
+			Tenant:   "acme",
+			Source:   "osac-fulfillment",
+			ID:       "evt-1",
+			Kind:     "event",
+			Type:     "osac.notification.event.resource_created",
+			Severity: "info",
+			Data: cevent.Data{
+				Title:      "Ready",
+				Recipients: []cevent.Recipient{{Type: "user", ID: "u1"}},
+			},
+		}
+		err := inbox.FanOut(context.Background(), accepted)
+		Expect(err).To(HaveOccurred())
+		Expect(fanout.Permanent(err)).To(BeFalse())
+	})
+
 	It("creates a valid DNS metadata.name for UUID event and recipient IDs", func() {
 		client := &fakeClient{}
 		inbox := fanout.NewInbox(slog.Default(), client)

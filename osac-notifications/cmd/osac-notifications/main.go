@@ -16,8 +16,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -28,6 +32,7 @@ import (
 	"github.com/IBM/sarama"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -44,6 +49,8 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+const tokenHTTPTimeout = 30 * time.Second
+
 func main() {
 	var (
 		kafkaBrokers = flag.String("kafka-brokers", envOr("KAFKA_BROKERS", "localhost:9092"), "Comma-separated Kafka brokers")
@@ -56,10 +63,17 @@ func main() {
 			"SASL/SCRAM-SHA-512 username")
 		kafkaSASLPassFile = flag.String("kafka-sasl-password-file", envOr("KAFKA_SASL_PASSWORD_FILE", ""),
 			"Path to file containing the SASL password")
-		dbURL           = flag.String("db-url", os.Getenv("DATABASE_URL"), "Postgres URL for notification_intent")
-		grpcAddr        = flag.String("fulfillment-grpc", envOr("FULFILLMENT_GRPC", "localhost:8000"), "Private fulfillment gRPC address")
-		grpcPlaintext   = flag.Bool("fulfillment-grpc-plaintext", envOr("FULFILLMENT_GRPC_PLAINTEXT", "false") == "true", "Use insecure gRPC")
-		grpcToken       = flag.String("fulfillment-token", os.Getenv("FULFILLMENT_TOKEN"), "Bearer token for private API (required)")
+		dbURL         = flag.String("db-url", os.Getenv("DATABASE_URL"), "Postgres URL for notification_intent")
+		grpcAddr      = flag.String("fulfillment-grpc", envOr("FULFILLMENT_GRPC", "localhost:8000"), "Private fulfillment gRPC address")
+		grpcPlaintext = flag.Bool("fulfillment-grpc-plaintext", envOr("FULFILLMENT_GRPC_PLAINTEXT", "false") == "true", "Use insecure gRPC")
+		grpcClientID  = flag.String("fulfillment-client-id", envOr("FULFILLMENT_CLIENT_ID", ""),
+			"OAuth2 client ID for fulfillment-service authentication")
+		grpcClientSecretFile = flag.String("fulfillment-client-secret-file", envOr("FULFILLMENT_CLIENT_SECRET_FILE", ""),
+			"Path to OAuth2 client secret file for fulfillment-service authentication")
+		grpcIssuerURL = flag.String("fulfillment-issuer-url", envOr("FULFILLMENT_ISSUER_URL", ""),
+			"Keycloak issuer URL for client_credentials token exchange")
+		grpcToken = flag.String("fulfillment-token", os.Getenv("FULFILLMENT_TOKEN"),
+			"Static bearer token for local use only (prefer client_credentials flags)")
 		sessionInterval = flag.Duration("session-interval", consumer.DefaultSessionInterval,
 			"Bound one Kafka consume session so newly created tenant topics are rediscovered")
 		drainInterval = flag.Duration("intent-drain-interval", 5*time.Second, "How often to drain pending notification_intent rows")
@@ -71,8 +85,10 @@ func main() {
 		logger.Error("db-url / DATABASE_URL is required")
 		os.Exit(1)
 	}
-	if *grpcToken == "" {
-		logger.Error("FULFILLMENT_TOKEN is required")
+
+	tokenSource, err := fulfillmentTokenSource(context.Background(), *grpcClientID, *grpcClientSecretFile, *grpcIssuerURL, *grpcToken)
+	if err != nil {
+		logger.Error("fulfillment auth", slog.Any("error", err))
 		os.Exit(1)
 	}
 
@@ -86,7 +102,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	conn, err := dialFulfillment(ctx, *grpcAddr, *grpcPlaintext, *grpcToken)
+	conn, err := dialFulfillment(ctx, *grpcAddr, *grpcPlaintext, tokenSource)
 	if err != nil {
 		logger.Error("dial fulfillment", slog.Any("error", err))
 		os.Exit(1)
@@ -179,10 +195,29 @@ func main() {
 	workers.Wait()
 }
 
-func dialFulfillment(ctx context.Context, addr string, plaintext bool, token string) (*grpc.ClientConn, error) {
-	tokenCreds := oauth.TokenSource{
-		TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}),
+func fulfillmentTokenSource(
+	ctx context.Context, clientID, clientSecretFile, issuerURL, staticToken string,
+) (oauth2.TokenSource, error) {
+	credCount := 0
+	for _, v := range []string{clientID, clientSecretFile, issuerURL} {
+		if v != "" {
+			credCount++
+		}
 	}
+	switch {
+	case credCount == 3:
+		return newClientCredentialsTokenSource(ctx, clientID, clientSecretFile, issuerURL, nil)
+	case credCount > 0:
+		return nil, errors.New("fulfillment-client-id, fulfillment-client-secret-file, and fulfillment-issuer-url are all required together")
+	case staticToken != "":
+		return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: staticToken}), nil
+	default:
+		return nil, errors.New("set fulfillment client_credentials flags (preferred) or fulfillment-token for local use")
+	}
+}
+
+func dialFulfillment(ctx context.Context, addr string, plaintext bool, tokenSource oauth2.TokenSource) (*grpc.ClientConn, error) {
+	tokenCreds := oauth.TokenSource{TokenSource: tokenSource}
 	opts := []grpc.DialOption{}
 	if plaintext {
 		// Allow bearer auth on plaintext for local use only.
@@ -222,4 +257,72 @@ func splitCSV(v string) []string {
 		}
 	}
 	return out
+}
+
+// newClientCredentialsTokenSource reads the client secret from a file and
+// returns an oauth2.TokenSource that uses the OAuth2 client_credentials grant
+// to obtain and refresh access tokens from the issuer's token endpoint.
+func newClientCredentialsTokenSource(
+	ctx context.Context,
+	clientID, clientSecretFile, issuerURL string,
+	tlsConfig *tls.Config,
+) (oauth2.TokenSource, error) {
+	data, err := os.ReadFile(clientSecretFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading client secret file %s: %w", clientSecretFile, err)
+	}
+	secret := strings.TrimSpace(string(data))
+	if secret == "" {
+		return nil, fmt.Errorf("client secret file %s is empty", clientSecretFile)
+	}
+
+	tokenURL, err := buildTokenURL(issuerURL)
+	if err != nil {
+		return nil, fmt.Errorf("building token URL: %w", err)
+	}
+
+	httpClient := newTokenHTTPClient(tlsConfig)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
+
+	cfg := &clientcredentials.Config{
+		ClientID:     clientID,
+		ClientSecret: secret,
+		TokenURL:     tokenURL,
+	}
+	return cfg.TokenSource(ctx), nil
+}
+
+func newTokenHTTPClient(tlsConfig *tls.Config) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	transport.TLSClientConfig = tlsConfig.Clone()
+	return &http.Client{
+		Transport: transport,
+		Timeout:   tokenHTTPTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("refusing token redirect")
+		},
+	}
+}
+
+// buildTokenURL constructs the Keycloak token endpoint URL from the issuer URL.
+func buildTokenURL(issuerURL string) (string, error) {
+	parsed, err := url.Parse(issuerURL)
+	if err != nil {
+		return "", fmt.Errorf("invalid issuer URL: %w", err)
+	}
+	if parsed.Scheme != "https" || parsed.Host == "" {
+		return "", fmt.Errorf("issuer URL must be an absolute HTTPS URL")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("issuer URL must not contain a query or fragment")
+	}
+
+	tokenURL, err := url.JoinPath(parsed.String(), "protocol/openid-connect/token")
+	if err != nil {
+		return "", fmt.Errorf("building token URL path: %w", err)
+	}
+	return tokenURL, nil
 }

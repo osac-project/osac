@@ -57,4 +57,30 @@ describe('apiQueryKey normalization', () => {
       apiQueryKey('v1/clusters', undefined, undefined),
     );
   });
+
+  it('keeps catalog pricing input filters in a private route key', () => {
+    expect(
+      apiQueryKey('v1/private/billing/catalog_pricing_inputs', undefined, {
+        filter: 'this.service == "compute_instance"',
+      }),
+    ).toEqual([
+      'v1/private/billing/catalog_pricing_inputs',
+      undefined,
+      { filter: 'this.service == "compute_instance"' },
+    ]);
+  });
+
+  it('keeps all rate-card lookup filters in a private route key without normalization', () => {
+    expect(
+      apiQueryKey('v1/private/billing/provider_rate_card_items', undefined, {
+        service: 'compute_instance',
+        currencyCode: ' usd ',
+        tenantId: 'tenant-1',
+      }),
+    ).toEqual([
+      'v1/private/billing/provider_rate_card_items',
+      undefined,
+      { service: 'compute_instance', currencyCode: ' usd ', tenantId: 'tenant-1' },
+    ]);
+  });
 });

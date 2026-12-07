@@ -269,15 +269,7 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   must supply them explicitly. These specs
   serially restart and restore the grpc-server. Secret mounts are patched by
   the fixture, not rendered by the installer, so this does not verify chart
-  wiring. After each rollout, setup passes a readiness gate: ten consecutive
-  successful `Capabilities.Get` probes through both the public and private
-  ingress paths within 60 seconds. One success is not enough because the
-  ingress keeps routing to the terminating pod for about one to five seconds
-  after the rollout, so a probe can fail again immediately after a success.
-  The gate runs at setup only: cleanup restores the Deployment and waits for
-  its rollout but does not probe the public API, and the Windows user-data
-  Secret spec likewise gates only its setup. Real-provider and
-  cross-component E2E are outside this boundary.
+  wiring. Real-provider and cross-component E2E are outside this boundary.
 - Catalog pricing inventory, rate resolution, and provider rate cards
   ([OSAC-6873](https://redhat.atlassian.net/browse/OSAC-6873),
   [OSAC-6889](https://redhat.atlassian.net/browse/OSAC-6889),

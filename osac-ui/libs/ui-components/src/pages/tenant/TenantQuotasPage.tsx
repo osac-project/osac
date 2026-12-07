@@ -19,6 +19,7 @@ import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import type { QuotaDimensionCeiling } from '@osac/ui-components/components/Quota/quotaDimensions';
 import QuotaLimitsEditor from '@osac/ui-components/components/Quota/QuotaLimitsEditor';
+import QuotaProjectOverview from '@osac/ui-components/components/Quota/QuotaProjectOverview';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
 import QuotaThresholdsEditor from '@osac/ui-components/components/Quota/QuotaThresholdsEditor';
 import QuotaUsageGrid from '@osac/ui-components/components/Quota/QuotaUsageGrid';
@@ -151,6 +152,13 @@ const TenantQuotasPage = () => {
                 </EmptyState>
               ) : (
                 <Stack hasGutter>
+                  <StackItem>
+                    <Card>
+                      <CardBody>
+                        <QuotaProjectOverview projects={projects} />
+                      </CardBody>
+                    </Card>
+                  </StackItem>
                   {projects.map((project) => {
                     const maxDimensions = maxDimensionsFor(project.project);
                     return (

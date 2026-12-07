@@ -180,3 +180,19 @@ export const quotaStatusLabel = (t: TFunction, usage: bigint, limit: bigint): st
   }
   return t('OK');
 };
+
+/** PatternFly progress colour for a quota tone. Shared by every quota meter. */
+export const quotaProgressVariant = {
+  danger: 'danger',
+  warning: 'warning',
+  success: 'success',
+  info: undefined,
+} as const;
+
+/** PatternFly label colour for a quota tone. Shared by every quota meter. */
+export const quotaToneColor = {
+  danger: 'red',
+  warning: 'orange',
+  success: 'green',
+  info: 'grey',
+} as const;

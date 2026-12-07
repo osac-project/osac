@@ -56,6 +56,7 @@ type computeStorageCapture struct {
 		ExtraVars struct {
 			JobVars struct {
 				Resource        osacv1alpha1.ComputeInstance        `json:"resource"`
+				DiskVolumeNames map[string]string                   `json:"vm_disk_volume_names"`
 				Classes         []osacv1alpha1.ResolvedStorageClass `json:"tenant_storage_classes"`
 				Connections     map[string]json.RawMessage          `json:"storage_backend_connections"`
 				TierDefinitions []json.RawMessage                   `json:"storage_tier_definitions"`

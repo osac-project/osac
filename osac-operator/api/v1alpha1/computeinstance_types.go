@@ -128,6 +128,10 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="image is immutable"
 	Image ImageSpec `json:"image"`
 
+	// DiskImage is the catalog reference for the boot disk's Volume.
+	// +kubebuilder:validation:Optional
+	DiskImage *ComputeInstanceDiskImageReference `json:"diskImage,omitempty"`
+
 	// GuestOSFamily specifies the guest operating system family for the VM.
 	// To support future OS families, this field is a freeform string.
 	// Currently, any value other than "windows" will be treated as "linux".
@@ -208,6 +212,18 @@ type ComputeInstanceSpec struct {
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:Format=date-time
 	RestartRequestedAt *metav1.Time `json:"restartRequestedAt,omitempty"`
+}
+
+// ComputeInstanceDiskImageReference carries the canonical catalog reference
+// that ComputeInstance provisioning forwards to Volumes.Create.
+type ComputeInstanceDiskImageReference struct {
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Tenant  string `json:"tenant,omitempty"`
+	Project string `json:"project,omitempty"`
+	Shared  bool   `json:"shared,omitempty"`
 }
 
 // ComputeInstancePhaseType is a valid value for .status.phase

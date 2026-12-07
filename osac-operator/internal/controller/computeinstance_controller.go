@@ -53,6 +53,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const (
@@ -123,6 +124,9 @@ type ComputeInstanceReconciler struct {
 	// when the backend supplies password_secret instead of an inline password. When
 	// nil, backends that rely on password_secret are skipped. See resolveAndPartitionTierContext.
 	SecretsClient SecretsClient
+
+	VolumesClient          privatev1.VolumesClient
+	ComputeInstancesClient privatev1.ComputeInstancesClient
 
 	now func() time.Time
 
@@ -485,12 +489,9 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 		if err != nil || wait {
 			return ctrl.Result{RequeueAfter: r.StatusPollInterval}, err
 		}
-		vmNamespace = na.Status.VMAttachment.Namespace
+		vmNamespace = vmAttachmentNamespace(na)
 	} else {
-		vmNamespace = tenant.Status.Namespace
-		if vmNamespace == "" {
-			vmNamespace = tenant.GetName()
-		}
+		vmNamespace = tenantVMNamespace(tenant)
 		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionNetworkReady, metav1.ConditionTrue,
 			networktask.MessageNetworkingDisabled, v1alpha1.ReasonProvisioningDisabled)
 	}
@@ -531,7 +532,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	if gateMessage == "" {
 		provision, err = r.handleProvisioning(ctx, instance, vmNamespace, launch)
 		if err != nil {
-			return ctrl.Result{}, err
+			return ctrl.Result{}, handleDiskVolumeProvisioningError(instance, gateCondition, kv == nil, err)
 		}
 		result = ctrl.Result{RequeueAfter: provision.RequeueAfter}
 	}
@@ -744,10 +745,9 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		return nil, true, nil
 	}
 
-	name := v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")
-	na := &v1alpha1.NetworkAttachment{}
-	err := r.Get(ctx, client.ObjectKey{Namespace: r.NetworkingNamespace, Name: name}, na)
+	na, err := getComputeInstanceNetworkAttachment(ctx, r.Client, r.NetworkingNamespace, id)
 	if apierrors.IsNotFound(err) {
+		name := v1alpha1.NetworkAttachmentName(v1alpha1.NetworkAttachmentTargetComputeInstance, id, "")
 		attachment := instance.Spec.NetworkAttachments[0]
 		na = &v1alpha1.NetworkAttachment{
 			ObjectMeta: metav1.ObjectMeta{
@@ -773,7 +773,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		return nil, true, nil
 	}
 	if err != nil {
-		return nil, true, fmt.Errorf("get NetworkAttachment %s: %w", name, err)
+		return nil, true, fmt.Errorf("get NetworkAttachment for ComputeInstance %s: %w", id, err)
 	}
 
 	if networkAttachmentFailed(na) {
@@ -782,7 +782,7 @@ func (r *ComputeInstanceReconciler) reconcileNetworkAttachment(ctx context.Conte
 		// apply failure the VM stays and its status is still reported.
 		return na, na.Status.VMAttachment == nil, nil
 	}
-	if na.Status.VMAttachment == nil || na.Status.VMAttachment.Namespace == "" {
+	if vmAttachmentNamespace(na) == "" {
 		message := networkAttachmentReadyMessage(na)
 		if message == "" {
 			message = "waiting for the network attachment"
@@ -824,6 +824,15 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, nil
 	}
 
+	var diskVolumeNames map[string]string
+	if launch {
+		var err error
+		diskVolumeNames, err = r.prepareDiskVolumes(ctx, instance)
+		if err != nil {
+			return networktask.Outcome{}, err
+		}
+	}
+
 	entry := networktask.FindJob(instance.Status.Jobs, computeInstanceProvisionTask, v1alpha1.NetworkJobManagerNone)
 
 	if provisionRerunDue(instance, entry) {
@@ -839,6 +848,9 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 		return networktask.Outcome{}, fmt.Errorf("build the provision job input: %w", err)
 	}
 	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
+	if len(diskVolumeNames) > 0 {
+		vars["vm_disk_volume_names"] = diskVolumeNames
+	}
 	desired := instance.Status.DesiredConfigVersion
 	return r.Engine.Run(ctx, instance, networktask.Request{
 		Task:     computeInstanceProvisionTask,

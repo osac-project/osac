@@ -198,7 +198,7 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 	if err != nil {
 		return
 	}
-	if resolved.Provider == lvmsProvider {
+	if resolved.Provider == lvmsProvider && !vol.GetSpec().HasComputeInstance() {
 		topology := vol.GetSpec().GetTopology()
 		if topology == nil || topology.GetSegments()[nodeTopologySegment] == "" {
 			err = grpcstatus.Errorf(grpccodes.FailedPrecondition,

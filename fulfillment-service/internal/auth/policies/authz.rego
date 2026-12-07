@@ -556,6 +556,7 @@ managed_service_account_grant if {
 managed_service_account_grant if {
   managed_service_account_has_role("osac-csi-driver")
   grpc_method in managed_csi_methods
+  not input.context.context_extensions.compute_instance_owned_volume
 }
 
 legacy_allow if {
@@ -701,6 +702,7 @@ legacy_allow if {
 # the internal Storage Control Plane API is handled separately (OSAC-3278).
 legacy_allow if {
   is_csi
+  not input.context.context_extensions.compute_instance_owned_volume
   grpc_method in {
     "/osac.private.v1.Volumes/Create",
     "/osac.private.v1.Volumes/Get",

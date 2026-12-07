@@ -477,6 +477,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 
 		var volumeID string
 		Eventually(func(g Gomega) {
+			g.Expect(computeinstance.ReconcileDiskRegistrations(ctx, computeInstances, volumes, instance.GetId())).To(Succeed())
 			parent, err := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(parent.GetStatus().GetVolumes()).To(HaveLen(1))
@@ -653,9 +654,11 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 		}.Build()
 		registrationStarted := time.Now().Truncate(time.Second)
 		instance := createDiskRegistrationAPIContractInstance(ctx, spec)
+		waitForDiskRegistrationFinalizer(ctx, computeInstances, instance.GetId())
 		var parent *privatev1.ComputeInstance
 		var ids map[string]string
 		Eventually(func(g Gomega) {
+			g.Expect(computeinstance.ReconcileDiskRegistrations(ctx, computeInstances, volumes, instance.GetId())).To(Succeed())
 			current, getErr := getDiskRegistrationComputeInstance(ctx, computeInstances, instance.GetId())
 			g.Expect(getErr).NotTo(HaveOccurred())
 			g.Expect(current.GetSpec().GetBootDisk().GetStorageTier().GetName()).To(Equal(tierName))
@@ -716,7 +719,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 				map[string]string{"osac.io/node": diskRegistrationPlaceholderNode}))
 		}
 
-		By("checking the managed CR receives both durable IDs")
+		By("checking the managed CR receives both disk storage tiers")
 		_, err = computeInstances.Signal(ctx,
 			privatev1.ComputeInstancesSignalRequest_builder{Id: instance.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
@@ -726,7 +729,9 @@ var _ = Describe("ComputeInstance Volume registration API contract", func() {
 				crclient.MatchingLabels{labels.ComputeInstanceUuid: instance.GetId()},
 			)).To(Succeed())
 			g.Expect(objects.Items).To(HaveLen(1))
-			g.Expect(objects.Items[0].Spec.DiskVolumeIDs).To(Equal(ids))
+			g.Expect(objects.Items[0].Spec.BootDisk.StorageTier).To(Equal(tierName))
+			g.Expect(objects.Items[0].Spec.AdditionalDisks).To(HaveLen(1))
+			g.Expect(objects.Items[0].Spec.AdditionalDisks[0].StorageTier).To(Equal(tierName))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("keeping both records registered without provisioning hub Volumes")

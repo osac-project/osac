@@ -116,6 +116,8 @@ uid = "00000000-0000-4000-8000-000000000001"
 assert agentless_net_subnet.preflight_dhcp_supervisor(uid) == "systemd"
 assert agentless_net_state.preflight_dhcp_supervisor(uid) == "systemd"
 assert module.preflight_dhcp_supervisor(uid) == "systemd"
+assert agentless_net_state.agentless_net_nat_gateway.reconcile_nat_gateway({}, {}) is False
+assert agentless_net_state.agentless_net_nat_gateway.delete_nat_gateway({}, {}) is False
 """
 
     subprocess.run(

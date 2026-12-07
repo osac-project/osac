@@ -105,6 +105,7 @@
       - _agentless_net_inventory_host.value.get('ansible_host', '') | trim | length > 0
       - _agentless_net_inventory_host.value.get('ansible_user', '') is string
       - _agentless_net_inventory_host.value.get('ansible_user', '') | trim | length > 0
+      - _agentless_net_inventory_host.value.get('ansible_become', true) is boolean
       - >-
         (_agentless_net_inventory_host.value.get('ansible_port', 22) | string
         | regex_search('^[0-9]{1,5}$')) is not none
@@ -117,8 +118,8 @@
         _agentless_net_inventory_vars.get('ansible_ssh_common_args', '')) is string
     fail_msg: >-
       AgentlessNet network-node inventory requires ansible_host, ansible_user,
-      a valid optional ansible_port, and text SSH arguments; it must not contain
-      passwords. Configure
+      a valid optional ansible_port and ansible_become boolean, plus text SSH
+      arguments; it must not contain passwords. Configure
       authentication through an AAP machine credential or a Secret. A private
       key file path must refer to a key mounted in the worker. No credential
       may be stored in this ConfigMap.
@@ -130,6 +131,7 @@
     groups: agentless_net_vn_network_node
     ansible_host: "{{ _agentless_net_inventory_host.value.ansible_host }}"
     ansible_user: "{{ _agentless_net_inventory_host.value.ansible_user }}"
+    ansible_become: "{{ _agentless_net_inventory_host.value.get('ansible_become', true) }}"
     ansible_port: "{{ _agentless_net_inventory_host.value.get('ansible_port', 22) }}"
     ansible_ssh_private_key_file: >-
       {{ _agentless_net_inventory_host.value.get('ansible_ssh_private_key_file',

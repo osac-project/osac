@@ -94,10 +94,27 @@ prepare_agentless_fixture_env() {
 	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
 	# The AWX execution image runs as UID 1000, while rootless Kind exposes the
 	# mounted hostPath as root-owned. Grant this isolated fixture workspace the
-	# access the worker needs to update its SQLite and switch state.
+	# access the worker needs to update switch state.
 	chmod 0711 "$host_root"
 	find "$agentless_workspace" -type d -exec chmod 0777 {} +
 	find "$agentless_workspace" -type f -exec chmod 0666 {} +
+	# StateStore requires the database and any pre-seeded lock files to be owned
+	# by the worker and private. Map their owners through Podman's rootless UID
+	# map, matching the UID mapping used by the Kind node and its AWX worker.
+	if [[ "${CONTAINER_TOOL:-podman}" != podman ]]; then
+		fail "AgentlessNet profile fixture ownership requires the Podman runtime"
+	fi
+	local state_file state_metadata
+	while IFS= read -r -d '' state_file; do
+		podman unshare chown 1000:1000 "$state_file"
+		podman unshare chmod 0600 "$state_file"
+		if ! state_metadata="$(podman unshare stat -c '%u:%g:%a' -- "$state_file")"; then
+			fail "could not verify AgentlessNet SQLite fixture ownership"
+		fi
+		if [[ "$state_metadata" != 1000:1000:600 ]]; then
+			fail "AgentlessNet SQLite fixture has unexpected worker ownership or mode: $state_metadata"
+		fi
+	done < <(find "$agentless_workspace" -maxdepth 1 -type f -name 'network.sqlite3*' -print0)
 
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.
 	local key value file_path

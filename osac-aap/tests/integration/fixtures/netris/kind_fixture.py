@@ -19,6 +19,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -64,6 +65,8 @@ def _generate_tls_material(name: str, namespace: str) -> tuple[str, str]:
                     str(certificate_path),
                     "-subj",
                     f"/CN={name}.{namespace}.svc.cluster.local",
+                    "-addext",
+                    f"subjectAltName=DNS:{name}.{namespace}.svc.cluster.local,IP:127.0.0.1",
                 ],
                 capture_output=True,
                 check=True,
@@ -250,7 +253,10 @@ class NetrisKindFixture:
         self._created_resources: list[str] | None = None
         self._port_forward: subprocess.Popen[str] | None = None
         self._port_forward_log: IO[str] | None = None
+        self._admin_keepalive_stop = threading.Event()
+        self._admin_keepalive_thread: threading.Thread | None = None
         self.admin_url: str | None = None
+        self.tls_certificate: str | None = None
 
     @property
     def service_url(self) -> str:
@@ -322,6 +328,7 @@ class NetrisKindFixture:
         self._created_resources = []
         try:
             tls_certificate, tls_private_key = _generate_tls_material(self.name, self.namespace)
+            self.tls_certificate = tls_certificate
             for resource in build_resources(
                 self.name,
                 self.namespace,
@@ -384,6 +391,13 @@ class NetrisKindFixture:
                 text=True,
             )
             self._wait_for_admin()
+            self._admin_keepalive_thread = threading.Thread(
+                target=self._keep_admin_forward_alive,
+                args=(self._admin_keepalive_stop,),
+                daemon=True,
+                name=f"{self.name}-admin-keepalive",
+            )
+            self._admin_keepalive_thread.start()
         except Exception:
             self.stop_port_forward()
             raise
@@ -391,10 +405,12 @@ class NetrisKindFixture:
 
     def _wait_for_admin(self) -> None:
         assert self.admin_url
+        if not self.tls_certificate:
+            raise RuntimeError("the fake Netris admin certificate is unavailable")
         deadline = time.monotonic() + self.readiness_timeout
         opener = build_opener(
             ProxyHandler({}),
-            HTTPSHandler(context=ssl._create_unverified_context()),
+            HTTPSHandler(context=ssl.create_default_context(cadata=self.tls_certificate)),
         )
         while time.monotonic() < deadline:
             if self._port_forward and self._port_forward.poll() is not None:
@@ -411,6 +427,25 @@ class NetrisKindFixture:
             f"{self._port_forward_output()}"
         )
 
+    def _keep_admin_forward_alive(self, stop_event: threading.Event, interval: float = 30) -> None:
+        """Keep the loopback tunnel active while a profile runs for several minutes."""
+        assert self.admin_url
+        if not self.tls_certificate:
+            return
+        opener = build_opener(
+            ProxyHandler({}),
+            HTTPSHandler(context=ssl.create_default_context(cadata=self.tls_certificate)),
+        )
+        while not stop_event.wait(interval):
+            if not self._port_forward or self._port_forward.poll() is not None:
+                return
+            try:
+                with opener.open(Request(f"{self.admin_url}/__admin/state"), timeout=5) as response:
+                    if response.status != 200:
+                        continue
+            except (OSError, URLError):
+                continue
+
     def _port_forward_output(self) -> str:
         if not self._port_forward_log:
             return ""
@@ -419,6 +454,10 @@ class NetrisKindFixture:
         return self._port_forward_log.read().strip()
 
     def stop_port_forward(self) -> None:
+        self._admin_keepalive_stop.set()
+        if self._admin_keepalive_thread:
+            self._admin_keepalive_thread.join(timeout=5)
+            self._admin_keepalive_thread = None
         if self._port_forward:
             if self._port_forward.poll() is None:
                 self._port_forward.terminate()
@@ -446,6 +485,8 @@ class NetrisKindFixture:
     def consumer_environment(self) -> dict[str, str]:
         if not self.admin_url:
             raise RuntimeError("the fake Netris admin port-forward is not ready")
+        if not self.tls_certificate:
+            raise RuntimeError("the fake Netris admin CA certificate is unavailable")
         environment = os.environ.copy()
         environment.update(
             {
@@ -453,6 +494,7 @@ class NetrisKindFixture:
                 "NETRIS_USERNAME": "osac",
                 "NETRIS_PASSWORD": secrets.token_urlsafe(32),
                 "NETRIS_FAKE_ADMIN_URL": self.admin_url,
+                "NETRIS_FAKE_ADMIN_CA": self.tls_certificate,
                 "NETRIS_FAKE_NAME": self.name,
                 "NETRIS_FAKE_NAMESPACE": self.namespace,
             }

@@ -36,6 +36,7 @@ admin controls. It runs the supplied command with these environment variables:
 | `NETRIS_USERNAME` | Per-run test username (`osac`) |
 | `NETRIS_PASSWORD` | Random per-run test password |
 | `NETRIS_FAKE_ADMIN_URL` | Loopback URL for fixture state and fault controls |
+| `NETRIS_FAKE_ADMIN_CA` | Per-run certificate used to verify the fixture admin endpoint |
 | `NETRIS_FAKE_NAME` | Kubernetes resource name for this run |
 | `NETRIS_FAKE_NAMESPACE` | Namespace containing the fake |
 
@@ -44,8 +45,9 @@ existing Netris networking instance-group settings. Store the password through
 the profile's Secret path; do not print it or enable shell tracing around it.
 See the [AAP Netris settings](../../../../collections/ansible_collections/osac/config_as_code/README.md).
 
-The CaaS networking profile disables certificate verification for this
-self-signed test endpoint. The helper deletes the Deployment, Service,
+The profile runner trusts only this fixture's certificate for loopback admin
+calls. Netris controller traffic uses the instance-group validation setting.
+The helper deletes the Deployment, Service,
 ConfigMap, and TLS Secret after the supplied command exits, including a
 non-zero exit. The fake's state lives in an `emptyDir`, so deleting the Pod
 removes the state. If running the helper's separate `start` command for manual
@@ -64,7 +66,7 @@ For example, a smoke command can read the recorded requests after an AWX job
 finishes:
 
 ```bash
-curl --insecure --fail --silent "$NETRIS_FAKE_ADMIN_URL/__admin/calls"
+curl --cacert <(printf '%s' "$NETRIS_FAKE_ADMIN_CA") --fail --silent "$NETRIS_FAKE_ADMIN_URL/__admin/calls"
 ```
 
 The profile owns AWX instance-group configuration and must run

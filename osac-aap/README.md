@@ -187,8 +187,9 @@ Each AgentlessNet VirtualNetwork and Subnet job reads serialized YAML or JSON fr
 `AGENTLESS_NET_VN_INVENTORY` in the existing `network-fulfillment-ig` ConfigMap,
 which the networking worker imports through `envFrom`. It must describe
 exactly one authoritative host under `all.children.net_nodes.hosts`, with
-`ansible_host` and `ansible_user`, plus an optional port (default `22`). Do not
-put password fields anywhere in the ConfigMap. For example:
+`ansible_host` and `ansible_user`, plus an optional port (default `22`) and
+`ansible_become` boolean (default `true`). Do not put password fields anywhere
+in the ConfigMap. For example:
 
 ```yaml
 apiVersion: v1
@@ -206,6 +207,7 @@ data:
               ansible_host: <ssh-host>
               ansible_user: <ssh-user>
               ansible_port: 22
+              ansible_become: true
         switches:
           hosts:
             leaf-1:

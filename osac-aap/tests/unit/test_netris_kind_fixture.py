@@ -5,7 +5,11 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import ssl
 import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -233,6 +237,7 @@ def test_start_cleanup_preserves_prior_run_resources_with_the_same_name(monkeypa
 
 def test_admin_port_forward_listens_on_loopback(monkeypatch):
     calls = []
+    certificate = GENERATE_TLS_MATERIAL("netris-fake-test", "osac-tests")[0]
 
     def run(command, *, input=None, text, capture_output, check, timeout=None):
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
@@ -256,12 +261,71 @@ def test_admin_port_forward_listens_on_loopback(monkeypatch):
     monkeypatch.setattr(fixture, "_wait_for_admin", Mock())
 
     fixture.start()
+    fixture.tls_certificate = certificate
     admin_url = fixture.start_admin_forward()
+    assert fixture._admin_keepalive_thread is not None
     fixture.stop_port_forward()
 
     assert admin_url.startswith("https://127.0.0.1:")
     assert "service/netris-fake-test" in calls[0]
     assert "--address=127.0.0.1" in calls[0]
+    assert fixture._admin_keepalive_thread is None
+
+
+def test_admin_keepalive_reuses_fixture_certificate_for_periodic_requests(tmp_path):
+    """Refresh the HTTPS admin tunnel so long profile runs can inspect fixture state."""
+    certificate, private_key = GENERATE_TLS_MATERIAL("netris-fake-test", "osac-tests")
+    certificate_path = tmp_path / "tls.crt"
+    private_key_path = tmp_path / "tls.key"
+    certificate_path.write_text(certificate, encoding="utf-8")
+    private_key_path.write_text(private_key, encoding="utf-8")
+
+    class AdminHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.request_count += 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, _format, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), AdminHandler)
+    server.request_count = 0
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate_path, private_key_path)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+
+    fixture = kind_fixture.NetrisKindFixture(
+        name="netris-fake-test",
+        namespace="osac-tests",
+        image="registry.example/osac-aap:test",
+    )
+    fixture.admin_url = f"https://127.0.0.1:{server.server_port}"
+    fixture.tls_certificate = certificate
+    fixture._port_forward = Mock()
+    fixture._port_forward.poll.return_value = None
+    stop_event = threading.Event()
+    keepalive_thread = threading.Thread(
+        target=fixture._keep_admin_forward_alive,
+        args=(stop_event, 0.01),
+        daemon=True,
+    )
+    keepalive_thread.start()
+    try:
+        deadline = time.monotonic() + 2
+        while server.request_count < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        stop_event.set()
+        keepalive_thread.join(timeout=1)
+        server.shutdown()
+        server.server_close()
+        server_thread.join(timeout=1)
+
+    assert server.request_count >= 2
 
 
 def test_profile_command_gets_network_settings_and_always_cleans_up(monkeypatch):
@@ -279,6 +343,7 @@ def test_profile_command_gets_network_settings_and_always_cleans_up(monkeypatch)
 
     def start_admin_forward():
         fixture.admin_url = "https://127.0.0.1:18080"
+        fixture.tls_certificate = "fixture certificate"
         return fixture.admin_url
 
     monkeypatch.setattr(fixture, "start_admin_forward", Mock(side_effect=start_admin_forward))
@@ -310,6 +375,7 @@ def test_profile_command_cleans_up_when_the_command_cannot_start(monkeypatch):
 
     def start_admin_forward():
         fixture.admin_url = "https://127.0.0.1:18080"
+        fixture.tls_certificate = "fixture certificate"
         return fixture.admin_url
 
     monkeypatch.setattr(fixture, "start_admin_forward", Mock(side_effect=start_admin_forward))

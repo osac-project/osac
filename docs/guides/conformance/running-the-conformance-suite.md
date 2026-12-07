@@ -177,10 +177,13 @@ diagnostic, not support evidence: it has no published digest.
 
 Before any test runs, the suite compares two releases: the version in the
 `osac-release-info` ConfigMap in `target.namespace` and the suite image release
-you resolved above. There is no declarative release in the configuration, so
-the report always records the release the target actually runs. If the two
-disagree, `list` and `run` print both values and exit `2`; `list` writes no
-plan and `run` writes no report.
+you resolved above. If the two disagree, `list` and `run` print both values and
+exit `2`; `list` writes no plan and `run` writes no report.
+
+There is no declarative release in the configuration. A checked run records
+the installed release it verified. A run with `--skip-release-check` records
+the installed release when the ConfigMap can be read, otherwise the suite image
+release, which may be empty.
 
 The umbrella chart publishes `osac-release-info` with the chart name and
 version. An installation made before the chart shipped that ConfigMap has no
@@ -411,7 +414,7 @@ report has exactly these top-level keys:
 
 | Key | What it tells you |
 |---|---|
-| `osacRelease` | The verified installed release the report covers, read from the target namespace. |
+| `osacRelease` | The OSAC release the run covers. A checked run records the verified installed release read from the target namespace. A skipped run records the installed release when it can be read, otherwise the suite image release, which may be empty; see `releaseCheckSkipped`. |
 | `suiteImageDigest` | The digest of the suite image that ran. |
 | `releaseCheckSkipped` | `true` when the run used `--skip-release-check`, so its result is `unverified`. |
 | `selectors` | The expanded selectors, in order, starting with `generic`. Each entry has `id`, `type`, and `markers`. |

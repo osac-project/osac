@@ -103,10 +103,13 @@ plan is the deduplicated union of the selected profiles' selectors.
 A local build is a diagnostic for a local change. It is not support evidence:
 it has no published digest and does not stand in for the release's suite image.
 
-Build from the repository root:
+Build from the repository root, passing the release installed on the target as
+`OSAC_RELEASE`. `<release>` below is the `version` in the target's
+`osac-release-info` ConfigMap:
 
 ```sh
-podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+podman build --build-arg OSAC_RELEASE=<release> \
+  -f tests/conformance/Containerfile -t osac-conformance:dev .
 ```
 
 Then run from the prepared run directory, which holds `config/`. Use a fresh
@@ -116,6 +119,7 @@ per-run results directory each time, not the parent `results/` directory:
 mkdir -p results
 run_dir=$(mktemp -d results/run-XXXXXX)
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=<release> \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/$run_dir:/results:Z" \
   osac-conformance:dev run
@@ -126,6 +130,10 @@ directory, makes the suite see a non-empty results directory and exit `2`
 without a report.
 A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
+
+If you built from `main` and are not testing a matching release, run with
+`--skip-release-check` instead. The report is then `unverified` and the command
+exits `1` even when every test passes.
 
 ## Harness tests
 

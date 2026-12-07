@@ -387,16 +387,19 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		stub.SetScenario(billingfake.Scenario{Accounts: inventory})
 		baseline := stub.Succeeded("ListAccounts")
 		client := privatev1.NewBillingAccountsClient(tool.InternalView().AdminConn())
-		// A previous spec can leave the shared grpc-server's discovery freshness window open, and a List inside
-		// it serves the stored page without a provider walk. Retry until the oversized walk is admitted.
+		// A recent failed discovery returns UNAVAILABLE during its 10-second backoff; retry only that response.
 		var listErr error
-		Eventually(ctx, func(g Gomega) {
+		Eventually(ctx, func(g Gomega) bool {
 			response, err := client.List(ctx, privatev1.BillingAccountsListRequest_builder{}.Build())
 			listErr = err
 			g.Expect(response).To(BeNil())
 			g.Expect(err).To(HaveOccurred())
-			g.Expect(err.Error()).To(ContainSubstring("MALFORMED"))
-		}, time.Minute, time.Second).Should(Succeed())
+			st, ok := status.FromError(err)
+			if ok && st.Code() == codes.Unavailable && st.Message() == "billing provider account API is unavailable" {
+				return false
+			}
+			return true
+		}, time.Minute, time.Second).Should(BeTrue())
 		expectBillingReason(listErr, "MALFORMED")
 		Expect(stub.Succeeded("ListAccounts") - baseline).To(Equal(50))
 		home := newBillingCLI(ctx, newTenant(ctx), true)
@@ -419,6 +422,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 	})
 
 	It("observes provider IDs during discovery and establishes attribution on Create and reassignment Update using exact-match reads only", func(ctx context.Context) {
+		listCalls := stub.Succeeded("ListAccounts")
 		getAccountCalls := stub.Succeeded("GetAccount")
 		first := findAccount(ctx, accounts[0].Name)
 		second := findAccount(ctx, accounts[1].Name)
@@ -430,7 +434,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(second.GetStatus().GetProviderExternalId()).To(Equal(accounts[1].ExternalID))
 		Expect(first.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[0].ExternalID))
 		Expect(second.GetStatus().GetExternalBillingAccountId()).To(Equal(accounts[1].ExternalID))
-		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", 0))
+		Expect(stub.Succeeded("ListAccounts")).To(BeNumerically(">", listCalls))
 		Expect(stub.Succeeded("GetAccount")).To(Equal(getAccountCalls), "discovery must not resolve attribution")
 		Expect(stub.Writes()).To(BeEmpty(), "discovery must not perform account writes")
 		tenant := newTenant(ctx)

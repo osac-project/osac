@@ -74,7 +74,7 @@ func (d *Drain) DrainBatch(ctx context.Context) error {
 	return d.intents.ClaimPending(ctx, d.batch, d.processClaimed)
 }
 
-// processClaimed runs while ClaimPending holds the batch lock.
+// processClaimed fans out each claimed record; store updates are per-row.
 func (d *Drain) processClaimed(ctx context.Context, store intent.Intents, pending []intent.Record) error {
 	for _, rec := range pending {
 		if err := ctx.Err(); err != nil {

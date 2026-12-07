@@ -31,6 +31,10 @@ const (
 	extSeverity = "severity"
 
 	TopicPrefix = "osac.notifications."
+
+	// Bound id/source so intent inserts stay within the Postgres index limit.
+	MaxIDLen     = 1024
+	MaxSourceLen = 1024
 )
 
 var (
@@ -133,8 +137,14 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 	if event.ID() == "" {
 		return nil, fmt.Errorf("id is required")
 	}
+	if len(event.ID()) > MaxIDLen {
+		return nil, fmt.Errorf("id exceeds %d bytes", MaxIDLen)
+	}
 	if event.Source() == "" {
 		return nil, fmt.Errorf("source is required")
+	}
+	if len(event.Source()) > MaxSourceLen {
+		return nil, fmt.Errorf("source exceeds %d bytes", MaxSourceLen)
 	}
 	if event.Type() == "" {
 		return nil, fmt.Errorf("type is required")

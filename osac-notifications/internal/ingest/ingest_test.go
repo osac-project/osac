@@ -204,18 +204,41 @@ var _ = Describe("Ingest", func() {
 		Expect(dead.len()).To(Equal(1))
 	})
 
-	It("fails to DLQ after three transient fan-out attempts", func() {
+	It("fails to DLQ after exhausting transient fan-out attempts", func() {
 		store := intent.NewTestStore()
 		client := &fakeClient{err: errors.New("unavailable")}
 		dead := &recordingDLQ{}
 		pipeline := newPipeline(store, client, dead)
-		for i := 0; i < 3; i++ {
+		for i := 0; i < fanout.MaxFanOutAttempts; i++ {
 			outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(outcome).To(Equal(ingest.Accepted))
 		}
 		Expect(store.StatusOf("acme", "osac-fulfillment", "evt-1")).To(Equal(intent.StatusFailed))
 		Expect(dead.len()).To(Equal(1))
+	})
+
+	It("rejects even when validation DLQ publish fails", func() {
+		store := intent.NewTestStore()
+		client := &fakeClient{}
+		dead := &recordingDLQ{err: errors.New("dlq topic missing")}
+		pipeline := newPipeline(store, client, dead)
+		bad, err := json.Marshal(map[string]any{
+			"specversion": "1.0",
+			"id":          "evt-1",
+			"source":      "osac-fulfillment",
+			"type":        "osac.notification.announcement.x",
+			"time":        "2026-11-07T18:05:00Z",
+			"osactenant":  "acme",
+			"kind":        "announcement",
+			"severity":    "info",
+			"data":        map[string]any{"title": "x"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", bad)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(outcome).To(Equal(ingest.Rejected))
+		Expect(client.n).To(BeZero())
 	})
 
 	It("DLQs permanent Postgres data exceptions from AcceptIntent", func() {
@@ -228,6 +251,18 @@ var _ = Describe("Ingest", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(outcome).To(Equal(ingest.Rejected))
 		Expect(client.n).To(BeZero())
+		Expect(dead.len()).To(Equal(1))
+	})
+
+	It("DLQs oversized-index Postgres errors from AcceptIntent", func() {
+		pgErr := &pgconn.PgError{Code: "54000", Message: "index row requires 3000 bytes, maximum size is 2712"}
+		store := &acceptErrStore{TestStore: intent.NewTestStore(), err: fmt.Errorf("insert notification_intent: %w", pgErr)}
+		client := &fakeClient{}
+		dead := &recordingDLQ{}
+		pipeline := newPipeline(store, client, dead)
+		outcome, err := pipeline.Handle(context.Background(), "osac.notifications.acme", body())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(outcome).To(Equal(ingest.Rejected))
 		Expect(dead.len()).To(Equal(1))
 	})
 })

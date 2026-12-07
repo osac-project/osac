@@ -15,6 +15,7 @@ package cevent_test
 
 import (
 	"encoding/json"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -67,6 +68,18 @@ var _ = Describe("CloudEvent validation", func() {
 			"type": "osac.notification.announcement.maintenance",
 		}), grant.DefaultMap)
 		Expect(err).To(MatchError(ContainSubstring("announcement")))
+	})
+
+	It("rejects oversized id and source", func() {
+		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+			"id": strings.Repeat("a", cevent.MaxIDLen+1),
+		}), grant.DefaultMap)
+		Expect(err).To(MatchError(ContainSubstring("id exceeds")))
+
+		_, err = cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+			"source": strings.Repeat("s", cevent.MaxSourceLen+1),
+		}), grant.DefaultMap)
+		Expect(err).To(MatchError(ContainSubstring("source exceeds")))
 	})
 
 	It("rejects osactenant / topic mismatch", func() {

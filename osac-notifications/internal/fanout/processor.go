@@ -23,7 +23,9 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
 )
 
-const maxFanOutAttempts = 3
+// MaxFanOutAttempts is how many transient fan-out failures we tolerate before
+// DLQ (~3 minutes at the default 5s drain interval).
+const MaxFanOutAttempts = 36
 
 // Processor fans out accepted intents and handles permanent vs transient failures.
 type Processor struct {
@@ -66,7 +68,7 @@ func (p *Processor) Intent(ctx context.Context, store intent.Intents, accepted *
 			)
 			return nil
 		}
-		if attempts >= maxFanOutAttempts {
+		if attempts >= MaxFanOutAttempts {
 			reason := fmt.Sprintf("fan-out failed after %d attempts: %v", attempts, err)
 			p.logger.ErrorContext(ctx, "Inbox fan-out exhausted attempts; writing DLQ and marking failed",
 				slog.String("tenant", accepted.Tenant),

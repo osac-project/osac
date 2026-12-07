@@ -225,7 +225,8 @@ func (s *Store) ListPending(ctx context.Context, limit int) ([]Record, error) {
 	return s.listPending(ctx, limit, false)
 }
 
-// ClaimPending locks pending rows for the duration of fn when backed by a pool.
+// ClaimPending locks a pending batch briefly, then runs fn after commit so
+// fan-out does not hold row locks.
 func (s *Store) ClaimPending(ctx context.Context, limit int, fn func(context.Context, Intents, []Record) error) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("intent store is not configured")
@@ -245,20 +246,23 @@ func (s *Store) ClaimPending(ctx context.Context, limit int, fn func(context.Con
 	if err != nil {
 		return fmt.Errorf("begin notification_intent claim: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
 
 	txStore := &Store{db: tx}
 	recs, err := txStore.listPending(ctx, limit, true)
 	if err != nil {
 		return err
 	}
-	if err := fn(ctx, txStore, recs); err != nil {
-		return err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit notification_intent claim: %w", err)
 	}
-	return nil
+	committed = true
+	return fn(ctx, s, recs)
 }
 
 func (s *Store) listPending(ctx context.Context, limit int, forUpdate bool) ([]Record, error) {

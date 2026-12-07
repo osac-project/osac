@@ -77,9 +77,13 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 		if tenant == "" {
 			tenant = "unknown"
 		}
-		// Step 1b: If validation fails, send to DLQ and reject request.
+		// Best-effort DLQ; always reject so a DLQ outage cannot stall the partition.
 		if dlqErr := i.dlq.Publish(ctx, tenant, body, err.Error()); dlqErr != nil {
-			return 0, fmt.Errorf("dlq validation reject: %w", dlqErr)
+			i.logger.ErrorContext(ctx, "Failed to DLQ rejected notification",
+				slog.String("topic", topic),
+				slog.String("tenant", tenant),
+				slog.Any("error", dlqErr),
+			)
 		}
 		return Rejected, nil
 	}
@@ -95,7 +99,12 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 				slog.Any("error", err),
 			)
 			if dlqErr := i.dlq.Publish(ctx, accepted.Tenant, body, err.Error()); dlqErr != nil {
-				return 0, fmt.Errorf("dlq permanent input reject: %w", dlqErr)
+				i.logger.ErrorContext(ctx, "Failed to DLQ permanent input reject",
+					slog.String("tenant", accepted.Tenant),
+					slog.String("source", accepted.Source),
+					slog.String("id", accepted.ID),
+					slog.Any("error", dlqErr),
+				)
 			}
 			return Rejected, nil
 		}
@@ -132,14 +141,21 @@ func permanentInputError(err error) bool {
 	if err == nil {
 		return false
 	}
-	// Prefer SQLSTATE class 22 (data exception), e.g. 22003 numeric overflow on JSONB.
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && len(pgErr.Code) >= 2 && pgErr.Code[:2] == "22" {
-		return true
+	if errors.As(err, &pgErr) {
+		// Class 22: data exception (e.g. 22003 numeric overflow on JSONB).
+		if len(pgErr.Code) >= 2 && pgErr.Code[:2] == "22" {
+			return true
+		}
+		// 54000: program_limit_exceeded (e.g. btree index tuple too large).
+		if pgErr.Code == "54000" {
+			return true
+		}
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unsupported unicode") ||
 		strings.Contains(msg, "invalid input") ||
 		strings.Contains(msg, "cannot convert") ||
-		strings.Contains(msg, "numeric value out of range")
+		strings.Contains(msg, "numeric value out of range") ||
+		strings.Contains(msg, "index row requires")
 }

@@ -15,6 +15,7 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,6 +25,10 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
@@ -657,6 +662,271 @@ var _ = Describe("Generic mapper", func() {
 		Expect(nodeSetRef.GetId()).To(BeEmpty())
 		Expect(nodeSetRef.GetTenant()).To(BeEmpty())
 		Expect(proto.Equal(privateObject, original)).To(BeTrue())
+	})
+
+	It("redacts Secret references into protected scopes and preserves shared references", func() {
+		cases := []struct {
+			name         string
+			ownerTenant  string
+			reference    *privatev1.SecretReference
+			shouldRedact bool
+		}{
+			{
+				name:        "built-in system tenant",
+				ownerTenant: "acme",
+				reference: privatev1.SecretReference_builder{
+					Id: "global-secret-id", Name: "global-secret", Project: "internal", Tenant: "system",
+				}.Build(),
+				shouldRedact: true,
+			},
+			{
+				name:        "tenant reserved project",
+				ownerTenant: "acme",
+				reference: privatev1.SecretReference_builder{
+					Id: "reserved-secret-id", Name: "reserved-secret", Project: "system",
+				}.Build(),
+				shouldRedact: true,
+			},
+			{
+				name:        "shared project with the same name",
+				ownerTenant: "acme",
+				reference: privatev1.SecretReference_builder{
+					Id: "shared-secret-id", Name: "shared-secret", Project: "system", Tenant: "shared", Shared: true,
+				}.Build(),
+			},
+			{
+				name:        "ordinary tenant project",
+				ownerTenant: "acme",
+				reference: privatev1.SecretReference_builder{
+					Id: "ordinary-secret-id", Name: "ordinary-secret", Project: "apps",
+				}.Build(),
+			},
+			{
+				name:        "empty reference",
+				ownerTenant: "acme",
+				reference:   privatev1.SecretReference_builder{}.Build(),
+			},
+		}
+
+		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+			SetLogger(logger).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		for _, testCase := range cases {
+			By(testCase.name)
+			privateObject := privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: testCase.ownerTenant}.Build(),
+				Spec:     privatev1.ClusterSpec_builder{SshKey: testCase.reference}.Build(),
+			}.Build()
+			original := proto.Clone(privateObject)
+			publicObject := &publicv1.Cluster{}
+
+			Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
+			publicReference := publicObject.GetSpec().GetSshKey()
+			Expect(publicReference).ToNot(BeNil())
+			if testCase.shouldRedact {
+				Expect(publicReference.GetId()).To(BeEmpty())
+				Expect(publicReference.GetName()).To(BeEmpty())
+				Expect(publicReference.GetProject()).To(BeEmpty())
+				Expect(publicReference.GetTenant()).To(BeEmpty())
+				Expect(publicReference.GetShared()).To(BeFalse())
+			} else if testCase.reference.GetId() != "" {
+				Expect(publicReference.GetId()).To(Equal(testCase.reference.GetId()))
+				Expect(publicReference.GetProject()).To(Equal(testCase.reference.GetProject()))
+				Expect(publicReference.GetTenant()).To(Equal(testCase.reference.GetTenant()))
+			} else {
+				Expect(publicReference.GetId()).To(BeEmpty())
+				Expect(publicReference.GetName()).To(BeEmpty())
+			}
+			Expect(proto.Equal(privateObject, original)).To(BeTrue())
+		}
+	})
+
+	It("redacts nested Secret references in catalog policies", func() {
+		privateObject := privatev1.ClusterCatalogItem_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
+			Fields: privatev1.ClusterCatalogItemFields_builder{
+				SshKey: privatev1.FullSecretReferenceFieldPolicy_builder{
+					Locked: privatev1.SecretReference_builder{
+						Id: "system-secret-id", Tenant: "system", Project: "internal",
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		original := proto.Clone(privateObject)
+		mapper, err := NewGenericMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem]().
+			SetLogger(logger).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		publicObject := &publicv1.ClusterCatalogItem{}
+		Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
+		Expect(publicObject.GetFields().GetSshKey().GetLocked()).ToNot(BeNil())
+		Expect(publicObject.GetFields().GetSshKey().GetLocked().GetId()).To(BeEmpty())
+		Expect(publicObject.GetFields().GetSshKey().GetLocked().GetTenant()).To(BeEmpty())
+		Expect(proto.Equal(privateObject, original)).To(BeTrue())
+	})
+
+	It("redacts local Secret references owned by the reserved system project", func() {
+		privateObject := privatev1.Cluster_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: "acme", Project: "system"}.Build(),
+			Spec: privatev1.ClusterSpec_builder{
+				PullSecretSecret: privatev1.SecretLocalReference_builder{
+					Id: "local-secret-id", Name: "local-secret",
+				}.Build(),
+			}.Build(),
+		}.Build()
+		original := proto.Clone(privateObject)
+		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+			SetLogger(logger).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		publicObject := &publicv1.Cluster{}
+		Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
+		Expect(publicObject.GetSpec().GetPullSecretSecret()).ToNot(BeNil())
+		Expect(publicObject.GetSpec().GetPullSecretSecret().GetId()).To(BeEmpty())
+		Expect(publicObject.GetSpec().GetPullSecretSecret().GetName()).To(BeEmpty())
+		Expect(proto.Equal(privateObject, original)).To(BeTrue())
+	})
+
+	It("redacts Secret references in repeated and map fields", func() {
+		stringType := descriptorpb.FieldDescriptorProto_TYPE_STRING
+		messageType := descriptorpb.FieldDescriptorProto_TYPE_MESSAGE
+		optional := descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+		repeated := descriptorpb.FieldDescriptorProto_LABEL_REPEATED
+		field := func(name string, number int32, label descriptorpb.FieldDescriptorProto_Label,
+			typeName descriptorpb.FieldDescriptorProto_Type, messageName string,
+		) *descriptorpb.FieldDescriptorProto {
+			result := &descriptorpb.FieldDescriptorProto{
+				Name:   proto.String(name),
+				Number: proto.Int32(number),
+				Label:  label.Enum(),
+				Type:   typeName.Enum(),
+			}
+			if messageName != "" {
+				result.TypeName = proto.String(messageName)
+			}
+			return result
+		}
+		file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+			Name:    proto.String("secret_reference_test.proto"),
+			Package: proto.String("osac.tests.v1"),
+			Syntax:  proto.String("proto3"),
+			MessageType: []*descriptorpb.DescriptorProto{
+				{
+					Name: proto.String("SecretReference"),
+					Field: []*descriptorpb.FieldDescriptorProto{
+						field("id", 1, optional, stringType, ""),
+						field("name", 2, optional, stringType, ""),
+						field("project", 3, optional, stringType, ""),
+						field("tenant", 4, optional, stringType, ""),
+					},
+				},
+				{
+					Name: proto.String("ReferenceCollection"),
+					Field: []*descriptorpb.FieldDescriptorProto{
+						field("singular", 1, optional, messageType, ".osac.tests.v1.SecretReference"),
+						field("items", 2, repeated, messageType, ".osac.tests.v1.SecretReference"),
+						field("by_name", 3, repeated, messageType, ".osac.tests.v1.ReferenceCollection.ByNameEntry"),
+					},
+					NestedType: []*descriptorpb.DescriptorProto{
+						{
+							Name:    proto.String("ByNameEntry"),
+							Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)},
+							Field: []*descriptorpb.FieldDescriptorProto{
+								field("key", 1, optional, stringType, ""),
+								field("value", 2, optional, messageType, ".osac.tests.v1.SecretReference"),
+							},
+						},
+					},
+				},
+			},
+		}, nil)
+		Expect(err).ToNot(HaveOccurred())
+
+		referenceDescriptor := file.Messages().ByName("SecretReference")
+		collectionDescriptor := file.Messages().ByName("ReferenceCollection")
+		collection := dynamicpb.NewMessage(collectionDescriptor)
+		makeReference := func(id string) protoreflect.Value {
+			reference := dynamicpb.NewMessage(referenceDescriptor)
+			reference.Set(referenceDescriptor.Fields().ByName("id"), protoreflect.ValueOfString(id))
+			reference.Set(referenceDescriptor.Fields().ByName("project"), protoreflect.ValueOfString("system"))
+			return protoreflect.ValueOfMessage(reference)
+		}
+		collection.Set(collectionDescriptor.Fields().ByName("singular"), makeReference("singular-secret"))
+		collection.Mutable(collectionDescriptor.Fields().ByName("items")).List().Append(makeReference("list-secret"))
+		collection.Mutable(collectionDescriptor.Fields().ByName("by_name")).Map().Set(
+			protoreflect.ValueOfString("key").MapKey(), makeReference("map-secret"),
+		)
+
+		Expect(filterSystemTenantReferences(ctx, collection.ProtoReflect(), "acme", "apps", nil, nil)).To(Succeed())
+		Expect(collection.Get(collectionDescriptor.Fields().ByName("singular")).Message().Get(
+			referenceDescriptor.Fields().ByName("id")).String()).To(BeEmpty())
+		Expect(collection.Get(collectionDescriptor.Fields().ByName("items")).List().Get(0).Message().Get(
+			referenceDescriptor.Fields().ByName("id")).String()).To(BeEmpty())
+		Expect(collection.Get(collectionDescriptor.Fields().ByName("by_name")).Map().Get(
+			protoreflect.ValueOfString("key").MapKey()).Message().Get(
+			referenceDescriptor.Fields().ByName("id")).String()).To(BeEmpty())
+	})
+
+	It("resolves ID-only Secret references using metadata before public redaction", func() {
+		privateObject := privatev1.Cluster_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
+			Spec: privatev1.ClusterSpec_builder{
+				SshKey: privatev1.SecretReference_builder{Id: "secret-id"}.Build(),
+			}.Build(),
+		}.Build()
+		original := proto.Clone(privateObject)
+		lookup := func(
+			_ context.Context, tenant, project, id, name string,
+		) (*references.ResolvedRef, error) {
+			Expect(tenant).To(Equal("acme"))
+			Expect(project).To(BeEmpty())
+			Expect(id).To(Equal("secret-id"))
+			Expect(name).To(BeEmpty())
+			return &references.ResolvedRef{ID: id, Tenant: tenant, Project: "system"}, nil
+		}
+		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+			SetLogger(logger).
+			SetSecretReferenceLookup(lookup).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		publicObject := &publicv1.Cluster{}
+		Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
+		Expect(publicObject.GetSpec().GetSshKey()).ToNot(BeNil())
+		Expect(publicObject.GetSpec().GetSshKey().GetId()).To(BeEmpty())
+		Expect(proto.Equal(privateObject, original)).To(BeTrue())
+	})
+
+	It("withholds a Secret reference when metadata lookup fails", func() {
+		privateObject := privatev1.Cluster_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
+			Spec: privatev1.ClusterSpec_builder{
+				SshKey: privatev1.SecretReference_builder{Id: "secret-id"}.Build(),
+			}.Build(),
+		}.Build()
+		lookupErr := errors.New("lookup failed for secret-id")
+		lookup := func(
+			_ context.Context, _, _, _, _ string,
+		) (*references.ResolvedRef, error) {
+			return nil, lookupErr
+		}
+		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+			SetLogger(logger).
+			SetSecretReferenceLookup(lookup).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		publicObject := &publicv1.Cluster{}
+		err = mapper.Copy(ctx, privateObject, publicObject)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).NotTo(ContainSubstring("secret-id"))
+		Expect(errors.Is(err, lookupErr)).To(BeTrue())
+		Expect(publicObject.GetSpec().GetSshKey()).ToNot(BeNil())
+		Expect(publicObject.GetSpec().GetSshKey().GetId()).To(BeEmpty())
 	})
 
 	It("resolves ID-only user references before public redaction", func() {

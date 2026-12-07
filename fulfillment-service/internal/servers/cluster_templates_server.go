@@ -101,9 +101,14 @@ func (b *ClusterTemplatesServerBuilder) Build() (result *ClusterTemplatesServer,
 	if err != nil {
 		return
 	}
+	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
+	if err != nil {
+		return
+	}
 	outMapper, err := NewGenericMapper[*privatev1.ClusterTemplate, *publicv1.ClusterTemplate]().
 		SetLogger(b.logger).
 		SetStrict(false).
+		SetSecretReferenceLookup(secretReferenceLookup).
 		Build()
 	if err != nil {
 		return

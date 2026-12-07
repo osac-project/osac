@@ -433,6 +433,19 @@ def check_share_release() -> None:
         f"missing: {sorted(expected - rendered)}"
     )
 
+    # The reconcile Job runs on the outer OpenShift cluster: a pinned
+    # runAsUser/fsGroup outside the namespace's pre-allocated UID range
+    # makes the SCC refuse the pod outright (live-verified: the Job sat
+    # 15 minutes in FailedCreate until its deadline killed it).
+    reconcile_doc = resource(docs, "Job", reconcile)
+    pod_sc = reconcile_doc["spec"]["template"]["spec"].get("securityContext", {})
+    assert "runAsUser" not in pod_sc and "fsGroup" not in pod_sc, (
+        "the reconcile Job must let the SCC assign UIDs, not pin them"
+    )
+    assert pod_sc.get("seccompProfile", {}).get("type") == "RuntimeDefault", (
+        "the reconcile Job's pod must satisfy PodSecurity restricted"
+    )
+
     # The Kafka CRs land in the shared Kafka namespace with the run-identity
     # label (the old post-apply labeling loop) baked into the users too.
     for doc in [*of_kind(docs, "KafkaUser"), *of_kind(docs, "KafkaTopic")]:

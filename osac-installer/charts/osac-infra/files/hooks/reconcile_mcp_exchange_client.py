@@ -39,7 +39,6 @@ DEFAULT_CLIENT_SCOPES = ["groups", "basic", "username", "organization", "roles",
 # Keep these clients aligned with the osac-api default scopes in realm.json. When
 # the scope is deleted and recreated, Keycloak drops its existing client links.
 API_SCOPE_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
-OPTIONAL_API_CLIENT_IDS = frozenset({"osac-csi-driver", "osac-mcp-client"})
 
 
 class KeycloakError(RuntimeError):
@@ -303,7 +302,7 @@ def _ensure_api_client_scope_assignments(keycloak_url: str, token: str, scope: d
             scope,
             client_id,
             f"API client '{client_id}'",
-            missing_ok=client_id in OPTIONAL_API_CLIENT_IDS,
+            missing_ok=True,
         )
 
 

@@ -31,6 +31,11 @@ PREPARATION = importlib.util.module_from_spec(PREPARATION_SPEC)
 PREPARATION_SPEC.loader.exec_module(PREPARATION)
 
 API_CLIENT_IDS = ("osac-cli", "osac-ui", "osac-admin", "osac-ui-backend", "osac-csi-driver", "osac-mcp-client")
+KEYCLOAK_SECRET_GET_COMMAND = (
+    "get secret keycloak-client-secrets -n keycloak "
+    "-o jsonpath=resourceVersion={.metadata.resourceVersion} "
+    "osac-mcp-exchange={.data.osac-mcp-exchange}"
+)
 
 
 class FakeKeycloak(ThreadingHTTPServer):
@@ -273,6 +278,26 @@ class KeycloakReconciliationTest(unittest.TestCase):
             client = next(item for item in server.clients if item["clientId"] == client_id)
             self.assertEqual(client["defaultClientScopeIds"], ["scope-osac-api"], client_id)
 
+    def test_missing_first_party_clients_do_not_block_scope_only_upgrade(self) -> None:
+        server, keycloak_url = self.start_keycloak()
+        server.clients = [client for client in server.clients if client["clientId"] == "https://mcp.example.test/"]
+
+        RECONCILER.reconcile(keycloak_url, "admin", "password", None, None)
+
+        self.assertEqual(len(server.scopes), 1)
+        self.assertEqual(len(server.scopes[0]["protocolMappers"]), 1)
+        self.assertEqual(server.client_creates, 0)
+        self.assertEqual([client["clientId"] for client in server.clients], ["https://mcp.example.test/"])
+
+    def test_configured_exchange_client_assignment_remains_required(self) -> None:
+        server, keycloak_url = self.start_keycloak()
+        server.clients = [client for client in server.clients if client["clientId"] in API_CLIENT_IDS]
+
+        with self.assertRaisesRegex(
+            RECONCILER.KeycloakError, "Keycloak did not expose MCP exchange client 'https://mcp.example.test/'"
+        ):
+            RECONCILER.reconcile(keycloak_url, "admin", "password", "https://mcp.example.test/", None)
+
     def test_existing_exchange_client_authenticator_is_repaired(self) -> None:
         server, keycloak_url = self.start_keycloak()
         exchange_client = next(item for item in server.clients if item["clientId"] == "https://mcp.example.test/")
@@ -503,9 +528,7 @@ fi
         self.assertEqual(command_log.count("get secret keycloak-client-secrets"), 2)
         self.assertIn("create secret generic osac-mcp-exchange-credentials", command_log)
 
-    def run_keycloak_wait_hook(
-        self, existing_key: str, *, simulate_conflict: bool = False
-    ) -> tuple[str, str | None]:
+    def run_keycloak_wait_hook(self, existing_key: str, *, simulate_conflict: bool = False) -> tuple[str, str | None]:
         with tempfile.TemporaryDirectory() as temporary_directory:
             temporary_path = pathlib.Path(temporary_directory)
             command_log = temporary_path / "oc.log"
@@ -587,7 +610,7 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             command_log.splitlines(),
             [
                 "wait --for=condition=Available deploy/keycloak-service -n keycloak --timeout=600s",
-                "get secret keycloak-client-secrets -n keycloak -o jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}",
+                KEYCLOAK_SECRET_GET_COMMAND,
                 "patch secret keycloak-client-secrets",
             ],
         )
@@ -605,7 +628,7 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             command_log.splitlines(),
             [
                 "wait --for=condition=Available deploy/keycloak-service -n keycloak --timeout=600s",
-                "get secret keycloak-client-secrets -n keycloak -o jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}",
+                KEYCLOAK_SECRET_GET_COMMAND,
             ],
         )
         self.assertIsNone(patch_payload)
@@ -617,17 +640,15 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             command_log.splitlines(),
             [
                 "wait --for=condition=Available deploy/keycloak-service -n keycloak --timeout=600s",
-                "get secret keycloak-client-secrets -n keycloak -o jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}",
+                KEYCLOAK_SECRET_GET_COMMAND,
                 "patch secret keycloak-client-secrets",
-                "get secret keycloak-client-secrets -n keycloak -o jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}",
+                KEYCLOAK_SECRET_GET_COMMAND,
             ],
         )
         assert patch_payload is not None
         patch = json.loads(patch_payload)
         self.assertEqual(patch["metadata"]["resourceVersion"], "1")
-        resolver = (
-            INSTALLER / "charts/osac-infra/files/hooks/resolve-realm-secrets.sh"
-        ).read_text(encoding="utf-8")
+        resolver = (INSTALLER / "charts/osac-infra/files/hooks/resolve-realm-secrets.sh").read_text(encoding="utf-8")
         self.assertIn("ensure-mcp-exchange-secret.sh", resolver)
         self.assertIn("ensure_mcp_exchange_secret", resolver)
 
@@ -710,6 +731,13 @@ printf '%s\\n' "$*" >> "$OC_LOG"
             any(
                 doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
                 for doc in no_fixture_documents
+            )
+        )
+        fixture_only_documents = render_documents(["--set", "keycloak.mcpResourceURL="])
+        self.assertTrue(
+            any(
+                doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
+                for doc in fixture_only_documents
             )
         )
         no_fixture_jobs = {
@@ -805,6 +833,12 @@ printf '%s\\n' "$*" >> "$OC_LOG"
         self.assertEqual(unconfigured_resource_url, "")
         unconfigured_environment = {item["name"] for item in unconfigured_container["env"]}
         self.assertNotIn("MCP_EXCHANGE_SECRET", unconfigured_environment)
+        self.assertFalse(
+            any(
+                doc.get("kind") == "Secret" and doc.get("metadata", {}).get("name") == "osac-mcp-exchange-credentials"
+                for doc in unconfigured_documents
+            )
+        )
         unconfigured_credential_job = next(
             doc
             for doc in unconfigured_documents

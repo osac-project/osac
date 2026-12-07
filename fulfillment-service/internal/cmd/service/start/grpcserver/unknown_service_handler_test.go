@@ -130,21 +130,6 @@ var _ = Describe("DisabledServiceTapHandler", func() {
 		}
 	})
 
-	It("returns Unavailable for disabled MaaS WorkloadClusters endpoints", func() {
-		handler, _ := newTestHandler(buildDisabledServiceMap(&services.Flags{
-			CaaS: true, VMaaS: true, BMaaS: true, MaaS: false,
-		}))
-		conn, cleanup := startTestServerWithTap(handler)
-		DeferCleanup(cleanup)
-
-		err := invokeMethod(conn, "/osac.private.v1.WorkloadClusters/List")
-		Expect(err).To(HaveOccurred())
-		st, ok := status.FromError(err)
-		Expect(ok).To(BeTrue())
-		Expect(st.Code()).To(Equal(codes.Unavailable))
-		Expect(st.Message()).To(Equal("the MaaS service is not enabled on this server"))
-	})
-
 	It("translates disabled AddOnOperator endpoints to HTTP 503", func() {
 		handler, _ := newTestHandler(buildDisabledServiceMap(&services.Flags{
 			CaaS:  false,
@@ -241,6 +226,11 @@ var _ = Describe("buildDisabledServiceMap", func() {
 				Expect(m).ToNot(HaveKey(prefix))
 			}
 		}
+	})
+
+	It("keeps generic WorkloadClusters enabled when MaaS is disabled", func() {
+		m := buildDisabledServiceMap(&services.Flags{CaaS: false, VMaaS: true, BMaaS: false, MaaS: false})
+		Expect(m).ToNot(HaveKey("/osac.private.v1.WorkloadClusters/"))
 	})
 
 	It("disables DiskImages only when both VMaaS and BMaaS are disabled", func() {

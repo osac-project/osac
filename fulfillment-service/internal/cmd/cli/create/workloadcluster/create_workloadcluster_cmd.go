@@ -36,25 +36,15 @@ func Cmd() *cobra.Command {
 	flags.StringVar(&runner.name, "name", "", "Registration name")
 	flags.StringVar(&runner.sourceHub, "source-hub", "", "OSAC Hub name where the registration is projected")
 	flags.StringVar(&runner.types, "types", "", "Comma-separated types: maas-hub, maas-spoke, vmaas, claas")
-	flags.StringVar(&runner.secret, "secret", "", "Kubeconfig Secret name for a maas-hub")
-	flags.StringVar(&runner.namespace, "namespace", "", "MaaS namespace on the registered hub")
-	flags.StringVar(&runner.maasHub, "maas-hub", "", "MaaS Hub WorkloadCluster name for a spoke")
-	flags.StringVar(&runner.role, "role", "", "AI Grid spoke role: ingress, inference, combined")
-	flags.StringVar(&runner.managedClusterName, "managed-cluster-name", "", "ACM ManagedCluster name (defaults to registration name)")
-	flags.StringArrayVar(&runner.managedClusterLabels, "managed-cluster-label", nil, "Desired ManagedCluster label (repeatable, key=value; supports ai-grid/* and location)")
+	runner.maas.addFlags(flags)
 	return cmd
 }
 
 type runnerContext struct {
-	name                 string
-	sourceHub            string
-	types                string
-	secret               string
-	namespace            string
-	maasHub              string
-	role                 string
-	managedClusterName   string
-	managedClusterLabels []string
+	name      string
+	sourceHub string
+	types     string
+	maas      maasCLIOptions
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
@@ -72,12 +62,11 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	managedClusterLabels, err := parseManagedClusterLabels(c.managedClusterLabels)
-	if err != nil {
-		return err
-	}
-	hubConfig, spokeConfig, err := c.buildTypeConfigs(types, managedClusterLabels)
-	if err != nil {
+	spec := privatev1.WorkloadClusterSpec_builder{
+		SourceHub:    privatev1.HubLocalReference_builder{Name: c.sourceHub}.Build(),
+		ClusterTypes: types,
+	}.Build()
+	if err := c.maas.applyToSpec(types, spec); err != nil {
 		return err
 	}
 	conn, err := cfg.Connect(ctx, cmd.Flags())
@@ -88,16 +77,8 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 
 	object := privatev1.WorkloadCluster_builder{
 		Metadata: privatev1.Metadata_builder{Name: c.name, Tenant: "shared"}.Build(),
-		Spec: privatev1.WorkloadClusterSpec_builder{
-			SourceHub:       privatev1.HubLocalReference_builder{Name: c.sourceHub}.Build(),
-			ClusterTypes:    types,
-			MaasHubConfig:   hubConfig,
-			MaasSpokeConfig: spokeConfig,
-		}.Build(),
+		Spec:     spec,
 	}.Build()
-	if c.secret != "" {
-		object.GetSpec().SetSecret(privatev1.SecretLocalReference_builder{Name: c.secret}.Build())
-	}
 	response, err := privatev1.NewWorkloadClustersClient(conn).Create(ctx,
 		privatev1.WorkloadClustersCreateRequest_builder{Object: object}.Build())
 	if err != nil {
@@ -105,75 +86,6 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	}
 	console.Infof(ctx, "Created WorkloadCluster `%s`.\n", response.GetObject().GetId())
 	return nil
-}
-
-func (c *runnerContext) buildTypeConfigs(types []privatev1.ClusterType, managedLabels map[string]string) (
-	*privatev1.MaasHubConfig, *privatev1.MaasSpokeConfig, error,
-) {
-	var hasMaaSHub, hasMaaSSpoke bool
-	for _, clusterType := range types {
-		switch clusterType {
-		case privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB:
-			hasMaaSHub = true
-		case privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE:
-			hasMaaSSpoke = true
-		}
-	}
-	if hasMaaSHub && hasMaaSSpoke {
-		return nil, nil, fmt.Errorf("types must include only one of maas-hub or maas-spoke")
-	}
-	if hasMaaSSpoke && c.maasHub == "" {
-		return nil, nil, fmt.Errorf("maas-hub is required for maas-spoke")
-	}
-	if !hasMaaSHub && c.secret != "" {
-		return nil, nil, fmt.Errorf("secret is only supported for maas-hub")
-	}
-	if !hasMaaSHub && c.namespace != "" {
-		return nil, nil, fmt.Errorf("namespace is only supported for maas-hub")
-	}
-	if !hasMaaSSpoke && (c.maasHub != "" || c.role != "" || c.managedClusterName != "" || len(managedLabels) > 0) {
-		return nil, nil, fmt.Errorf("maas-hub, role, managed-cluster-name, and managed-cluster-label are only supported for maas-spoke")
-	}
-	var hubConfig *privatev1.MaasHubConfig
-	var spokeConfig *privatev1.MaasSpokeConfig
-	for _, clusterType := range types {
-		switch clusterType {
-		case privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB:
-			if c.secret == "" || c.namespace == "" {
-				return nil, nil, fmt.Errorf("secret and namespace are required for maas-hub")
-			}
-			hubConfig = privatev1.MaasHubConfig_builder{Namespace: c.namespace}.Build()
-		case privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE:
-			role, err := parseRole(c.role)
-			if err != nil {
-				return nil, nil, err
-			}
-			spokeConfig = privatev1.MaasSpokeConfig_builder{Role: role, ManagedClusterLabels: managedLabels}.Build()
-			spokeConfig.SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{Name: c.maasHub}.Build())
-			if c.managedClusterName != "" {
-				spokeConfig.SetManagedClusterName(c.managedClusterName)
-			}
-		}
-	}
-	return hubConfig, spokeConfig, nil
-}
-
-func parseManagedClusterLabels(values []string) (map[string]string, error) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-	labels := make(map[string]string, len(values))
-	for _, value := range values {
-		key, labelValue, ok := strings.Cut(value, "=")
-		if !ok || key == "" {
-			return nil, fmt.Errorf("managed-cluster-label must use key=value format")
-		}
-		if _, exists := labels[key]; exists {
-			return nil, fmt.Errorf("managed-cluster-label %q was specified more than once", key)
-		}
-		labels[key] = labelValue
-	}
-	return labels, nil
 }
 
 func parseTypes(value string) ([]privatev1.ClusterType, error) {
@@ -203,17 +115,4 @@ func parseTypes(value string) ([]privatev1.ClusterType, error) {
 		result = append(result, clusterType)
 	}
 	return result, nil
-}
-
-func parseRole(value string) (privatev1.AIGridRole, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "inference":
-		return privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE, nil
-	case "ingress":
-		return privatev1.AIGridRole_AI_GRID_ROLE_INGRESS, nil
-	case "combined":
-		return privatev1.AIGridRole_AI_GRID_ROLE_COMBINED, nil
-	default:
-		return privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED, fmt.Errorf("role must be ingress, inference, or combined")
-	}
 }

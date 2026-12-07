@@ -211,12 +211,6 @@ func expectedHubAccessVerbs() []verbExpectation {
 			verbs:     []string{"create", "delete", "get", "patch"},
 		},
 		{
-			name:      "WorkloadCluster projection status",
-			apiGroup:  "osac.openshift.io",
-			resources: []string{"workloadclusters/status"},
-			verbs:     []string{"patch"},
-		},
-		{
 			name:     "console.osac.openshift.io console/vnc subresources",
 			apiGroup: "console.osac.openshift.io",
 			resources: []string{
@@ -333,10 +327,6 @@ func TestHubAccessStatusSubresourceVerbs(t *testing.T) {
 			if !strings.HasSuffix(res, "/status") {
 				continue
 			}
-			if res == "workloadclusters/status" {
-				continue
-			}
-
 			verbSet := toSet(rule.Verbs)
 			for _, required := range requiredStatusVerbs {
 				if !verbSet[required] {
@@ -358,7 +348,6 @@ func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
 		want     []string
 	}{
 		{resource: "workloadclusters", want: []string{"create", "delete", "get", "patch"}},
-		{resource: "workloadclusters/status", want: []string{"patch"}},
 	} {
 		got, ok := clusterRoleRuleVerbs(cr, "osac.openshift.io", []string{test.resource})
 		if !ok {
@@ -374,6 +363,9 @@ func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
 				t.Errorf("%s verbs = %v, missing required %q", test.resource, got, verb)
 			}
 		}
+	}
+	if _, found := clusterRoleRuleVerbs(cr, "osac.openshift.io", []string{"workloadclusters/status"}); found {
+		t.Error("Fulfillment hub-access must not patch WorkloadCluster status; the MaaS operator owns that status")
 	}
 }
 
@@ -424,8 +416,7 @@ func TestHubAccessExpectedResources(t *testing.T) {
 }
 
 // TestHubAccessStatusResourcesParity verifies that every main OSAC resource
-// also has a corresponding /status subresource entry, ensuring status
-// updates work for all resource types.
+// Fulfillment may update also has a corresponding /status subresource entry.
 func TestHubAccessStatusResourcesParity(t *testing.T) {
 	roles := loadHubAccessClusterRoles(t)
 	cr := findMainHubAccessRole(t, roles)
@@ -449,6 +440,11 @@ func TestHubAccessStatusResourcesParity(t *testing.T) {
 	}
 
 	for res := range mainResources {
+		// WorkloadCluster status is written by the OSAC operator, not by the
+		// Fulfillment hub-access service account.
+		if res == "workloadclusters" {
+			continue
+		}
 		if !statusResources[res] {
 			t.Errorf("main resource %q has no corresponding /status subresource entry", res)
 		}

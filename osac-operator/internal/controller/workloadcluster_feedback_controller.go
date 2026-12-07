@@ -121,20 +121,24 @@ func syncWorkloadClusterStatus(
 		return nil
 	}
 	status := remote.GetStatus()
-	conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
-	for _, condition := range object.Status.Conditions {
-		converted := privatev1.WorkloadClusterCondition_builder{
-			Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
-		}.Build()
-		if !condition.LastTransitionTime.IsZero() {
-			converted.SetLastTransitionTime(timestamppb.New(condition.LastTransitionTime.Time))
+	if len(object.Status.Conditions) > 0 {
+		conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
+		for _, condition := range object.Status.Conditions {
+			converted := privatev1.WorkloadClusterCondition_builder{
+				Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
+			}.Build()
+			if !condition.LastTransitionTime.IsZero() {
+				converted.SetLastTransitionTime(timestamppb.New(condition.LastTransitionTime.Time))
+			}
+			if !condition.LastObservedTime.IsZero() {
+				converted.SetLastObservedTime(timestamppb.New(condition.LastObservedTime.Time))
+			}
+			conditions = append(conditions, converted)
 		}
-		if !condition.LastObservedTime.IsZero() {
-			converted.SetLastObservedTime(timestamppb.New(condition.LastObservedTime.Time))
-		}
-		conditions = append(conditions, converted)
+		status.SetConditions(conditions)
 	}
-	status.SetConditions(conditions)
-	status.SetManagedClusterIdentity(object.Status.ManagedClusterIdentity)
+	if object.Status.ManagedClusterIdentity != "" {
+		status.SetManagedClusterIdentity(object.Status.ManagedClusterIdentity)
+	}
 	return nil
 }

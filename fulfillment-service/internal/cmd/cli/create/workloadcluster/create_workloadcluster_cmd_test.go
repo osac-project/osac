@@ -67,6 +67,76 @@ func TestParseTypes(t *testing.T) {
 	}
 }
 
+func TestMaaSOptionsApplyOnlyToMatchingWorkloadClusterTypes(t *testing.T) {
+	maasHub := privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB
+	maasSpoke := privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE
+	vmaas := privatev1.ClusterType_CLUSTER_TYPE_VMAAS
+	tests := []struct {
+		name      string
+		options   maasCLIOptions
+		types     []privatev1.ClusterType
+		wantHub   bool
+		wantSpoke bool
+		wantErr   string
+	}{
+		{
+			name:    "unrelated type without MaaS flags",
+			options: maasCLIOptions{},
+			types:   []privatev1.ClusterType{vmaas},
+		},
+		{
+			name:    "hub-specific options with MaaS Hub and VMaaS types",
+			options: maasCLIOptions{secret: "credentials", namespace: "ai-grid"},
+			types:   []privatev1.ClusterType{maasHub, vmaas},
+			wantHub: true,
+		},
+		{
+			name:      "spoke-specific options with MaaS spoke type",
+			options:   maasCLIOptions{maasHub: "hub", role: "inference", managedClusterLabels: []string{"ai-grid/enabled=true"}},
+			types:     []privatev1.ClusterType{maasSpoke},
+			wantSpoke: true,
+		},
+		{
+			name:    "MaaS flags without a MaaS type",
+			options: maasCLIOptions{role: "inference"},
+			types:   []privatev1.ClusterType{vmaas},
+			wantErr: "MaaS-specific flags require a maas-hub or maas-spoke type",
+		},
+		{
+			name:    "hub rejects spoke-specific flags",
+			options: maasCLIOptions{secret: "credentials", namespace: "ai-grid", role: "inference"},
+			types:   []privatev1.ClusterType{maasHub},
+			wantErr: "maas-hub, role, managed-cluster-name, and managed-cluster-label are only supported for maas-spoke",
+		},
+		{
+			name:    "spoke rejects hub-specific flags",
+			options: maasCLIOptions{secret: "credentials", maasHub: "hub", role: "inference"},
+			types:   []privatev1.ClusterType{maasSpoke},
+			wantErr: "secret and namespace are only supported for maas-hub",
+		},
+		{
+			name:    "MaaS hub and spoke are mutually exclusive",
+			options: maasCLIOptions{},
+			types:   []privatev1.ClusterType{maasHub, maasSpoke},
+			wantErr: "types must include only one of maas-hub or maas-spoke",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			spec := privatev1.WorkloadClusterSpec_builder{}.Build()
+			err := test.options.applyToSpec(test.types, spec)
+			if test.wantErr != "" {
+				require.EqualError(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.wantHub, spec.GetMaasHubConfig() != nil)
+			assert.Equal(t, test.wantSpoke, spec.GetMaasSpokeConfig() != nil)
+		})
+	}
+}
+
 func TestParseRole(t *testing.T) {
 	for input, want := range map[string]privatev1.AIGridRole{
 		"inference": privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,

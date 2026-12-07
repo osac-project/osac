@@ -74,20 +74,20 @@ resource_exists() {
 }
 
 wait_for_registration() {
-  local name="$1" expected_status="$2" managed_cluster="${3:-}" expected_role="${4:-}"
-  show_command "osac get workloadclusters --output json  # waiting for $name availability=$expected_status"
+  local name="$1" expected_status="$2" managed_cluster="${3:-}" expected_role="${4:-}" expected_reason="${5:-}"
+  show_command "osac get workloadclusters --output json  # waiting for $name availability=$expected_status reason=$expected_reason"
   for _ in $(seq 1 60); do
     if osac get workloadclusters --output json 2>/dev/null |
       jq -e --arg name "$name" --arg status "$expected_status" \
-        --arg managed_cluster "$managed_cluster" --arg role "$expected_role" '
+        --arg managed_cluster "$managed_cluster" --arg role "$expected_role" --arg reason "$expected_reason" '
         def resources: if type == "array" then . elif has("items") then (.items // []) else [.] end;
         any(resources[]?;
           (.metadata.name == $name or .spec.maas_spoke_config.managed_cluster_name == $name) and
           ($managed_cluster == "" or
             .spec.maas_spoke_config.managed_cluster_name == $managed_cluster or
             (.spec.maas_spoke_config.managed_cluster_name == null and .metadata.name == $managed_cluster)) and
-          ($role == "" or .metadata.labels["ai-grid/role"] == $role) and
-          any(.status.conditions[]?; .type == "Available" and .status == $status))
+          ($role == "" or .spec.maas_spoke_config.role == ({inference:"AI_GRID_ROLE_INFERENCE", ingress:"AI_GRID_ROLE_INGRESS", combined:"AI_GRID_ROLE_COMBINED"}[$role] // $role)) and
+          any(.status.conditions[]?; .type == "Available" and .status == $status and ($reason == "" or .reason == $reason)))
       ' >/dev/null; then
       return 0
     fi
@@ -261,7 +261,20 @@ update_managedcluster() {
   show_run kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" patch managedcluster "$SECOND_MANAGED_CLUSTER" \
     --subresource=status --type=merge \
     --patch "{\"status\":{\"clusterClaims\":[{\"name\":\"id.k8s.io\",\"value\":\"demo-${SECOND_MANAGED_CLUSTER}\"}],\"conditions\":[{\"type\":\"HubAcceptedManagedCluster\",\"status\":\"True\",\"reason\":\"HubClusterAdminAccepted\",\"message\":\"Accepted by hub cluster admin.\"},{\"type\":\"ManagedClusterConditionAvailable\",\"status\":\"False\",\"reason\":\"DemoUnavailable\",\"message\":\"Set unavailable for the demo.\"}]}}"
-  wait_for_registration "$SECOND_MANAGED_CLUSTER" False "$SECOND_MANAGED_CLUSTER" ingress
+  wait_for_registration "$SECOND_MANAGED_CLUSTER" False "$SECOND_MANAGED_CLUSTER" inference DemoUnavailable
+  show_command "kubectl --kubeconfig \$MAAS_HOST_KUBECONFIG get managedcluster $SECOND_MANAGED_CLUSTER -o json  # confirm OSAC restored the desired role"
+  for _ in $(seq 1 60); do
+    if kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedcluster "$SECOND_MANAGED_CLUSTER" -o json 2>/dev/null |
+      jq -e '.metadata.labels["ai-grid/role"] == "inference"' >/dev/null; then
+      break
+    fi
+    sleep 3
+  done
+  kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedcluster "$SECOND_MANAGED_CLUSTER" -o json |
+    jq -e '.metadata.labels["ai-grid/role"] == "inference"' >/dev/null || {
+      echo "Timed out waiting for OSAC to restore ai-grid/role=inference" >&2
+      return 1
+    }
   show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER"
 }
 

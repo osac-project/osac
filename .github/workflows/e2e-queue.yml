@@ -106,6 +106,16 @@ jobs:
       OSAC_CI_APP_ID: ${{ secrets.OSAC_CI_APP_ID }}
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
 
+  maas:
+    needs: [plan, entry]
+    if: ${{ always() && needs.plan.result == 'success' && contains(needs.plan.outputs.suites, '"maas"') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-maas-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ github.event.merge_group.head_sha }}
+
   # The Netris suites, only for an entry with a networking change (the `connectivity` filter of .github/e2e-policy.yml).
   # Each runs as `<suite>-run`, and the job named after the suite only reports how that ended. The result job of osac-ci
   # follows a suite by its deepest jobs, but a Netris suite is several jobs in a row (provision, push-secrets, e2e,

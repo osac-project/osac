@@ -115,7 +115,32 @@ func TestWorkloadClusterFeedbackPreservesStoredStatusWhenProjectedCRHasNoObserva
 		Namespace: "osac", Name: "registration-id",
 	}})
 	require.NoError(t, err)
-	require.NotNil(t, fulfillmentClient.update)
-	require.Equal(t, "identity-pinned", fulfillmentClient.update.GetObject().GetStatus().GetManagedClusterIdentity())
-	require.Equal(t, "ManagedClusterNotFound", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
+	require.Nil(t, fulfillmentClient.update)
+	require.Zero(t, fulfillmentClient.signalCall)
+}
+
+func TestWorkloadClusterFeedbackMergesPartialStatusFields(t *testing.T) {
+	stored := privatev1.WorkloadClusterStatus_builder{
+		ManagedClusterIdentity: "identity-pinned",
+		Conditions: []*privatev1.WorkloadClusterCondition{{
+			Type: "Available", Status: "False", Reason: "ManagedClusterNotFound",
+		}},
+	}.Build()
+
+	identityOnly := &v1alpha1.WorkloadCluster{Status: v1alpha1.WorkloadClusterStatus{
+		ManagedClusterIdentity: "identity-observed",
+	}}
+	remote := privatev1.WorkloadCluster_builder{Status: proto.Clone(stored).(*privatev1.WorkloadClusterStatus)}.Build()
+	require.NoError(t, syncWorkloadClusterStatus(context.Background(), identityOnly, remote))
+	require.Equal(t, "identity-observed", remote.GetStatus().GetManagedClusterIdentity())
+	require.Equal(t, "ManagedClusterNotFound", remote.GetStatus().GetConditions()[0].GetReason())
+
+	conditionsOnly := &v1alpha1.WorkloadCluster{Status: v1alpha1.WorkloadClusterStatus{
+		Conditions: []v1alpha1.WorkloadClusterCondition{{
+			Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable",
+		}},
+	}}
+	require.NoError(t, syncWorkloadClusterStatus(context.Background(), conditionsOnly, remote))
+	require.Equal(t, "identity-observed", remote.GetStatus().GetManagedClusterIdentity())
+	require.Equal(t, "ManagedClusterAvailable", remote.GetStatus().GetConditions()[0].GetReason())
 }

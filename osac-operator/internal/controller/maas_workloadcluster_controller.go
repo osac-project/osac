@@ -42,12 +42,8 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller"
-	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	mcmanager "sigs.k8s.io/multicluster-runtime/pkg/manager"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -119,10 +115,7 @@ func NewMaaSWorkloadClusterReconciler(
 	}
 }
 
-func (r *MaaSWorkloadClusterReconciler) SetupWithManager(mgr mcmanager.Manager) error {
-	if r.namespace == "" {
-		return errors.New("MaaS WorkloadCluster controller namespace is required")
-	}
+func (r *MaaSWorkloadClusterReconciler) setupWatcherLifecycle(mgr mcmanager.Manager) error {
 	local := mgr.GetLocalManager()
 	if local == nil {
 		return errors.New("local manager is nil")
@@ -136,30 +129,7 @@ func (r *MaaSWorkloadClusterReconciler) SetupWithManager(mgr mcmanager.Manager) 
 		r.stopWatchers()
 		return fmt.Errorf("register MaaS Hub watcher lifecycle: %w", err)
 	}
-	changed := predicate.Funcs{
-		CreateFunc:  func(event.CreateEvent) bool { return true },
-		DeleteFunc:  func(event.DeleteEvent) bool { return true },
-		GenericFunc: func(event.GenericEvent) bool { return false },
-		UpdateFunc: func(e event.UpdateEvent) bool {
-			oldObject, oldOK := e.ObjectOld.(*v1alpha1.WorkloadCluster)
-			newObject, newOK := e.ObjectNew.(*v1alpha1.WorkloadCluster)
-			if !oldOK || !newOK {
-				return true
-			}
-			return oldObject.Generation != newObject.Generation ||
-				!slices.Equal(oldObject.Finalizers, newObject.Finalizers) ||
-				oldObject.Annotations[osacManagementStateAnnotation] != newObject.Annotations[osacManagementStateAnnotation] ||
-				(oldObject.DeletionTimestamp == nil) != (newObject.DeletionTimestamp == nil)
-		},
-	}
-	projectedNamespace := predicate.NewPredicateFuncs(func(object clnt.Object) bool {
-		return object.GetNamespace() == r.namespace
-	})
-	return ctrl.NewControllerManagedBy(local).
-		Named("maas-workloadcluster").
-		For(&v1alpha1.WorkloadCluster{}, builder.WithPredicates(changed, projectedNamespace)).
-		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
-		Complete(r)
+	return nil
 }
 
 func (r *MaaSWorkloadClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
@@ -170,6 +140,12 @@ func (r *MaaSWorkloadClusterReconciler) Reconcile(ctx context.Context, request c
 	if err := r.Client.Get(ctx, request.NamespacedName, registration); err != nil {
 		return ctrl.Result{}, clnt.IgnoreNotFound(err)
 	}
+	return r.reconcileRegistration(ctx, registration)
+}
+
+func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
+	ctx context.Context, registration *v1alpha1.WorkloadCluster,
+) (ctrl.Result, error) {
 	if registration.Namespace != r.namespace {
 		return ctrl.Result{}, nil
 	}
@@ -262,7 +238,7 @@ func (r *MaaSWorkloadClusterReconciler) enqueueRegisteredSpoke(
 
 func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
-	managedClusters []unstructured.Unstructured,
+	managedClusters []unstructured.Unstructured, queue workqueue.TypedRateLimitingInterface[string],
 ) error {
 	registrations, err := r.listRegistrations(ctx, hub.Name, "")
 	if err != nil {
@@ -270,9 +246,12 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 	}
 	present := make(map[string]struct{}, len(managedClusters))
 	for index := range managedClusters {
-		present[managedClusters[index].GetName()] = struct{}{}
-		if err := r.reconcileManagedCluster(ctx, hub.Namespace, hub, remote, &managedClusters[index], true); err != nil {
-			return fmt.Errorf("reconcile present ManagedCluster %q after watch recovery: %w", managedClusters[index].GetName(), err)
+		name := managedClusters[index].GetName()
+		present[name] = struct{}{}
+		if queue != nil && name != "" {
+			// Let each ManagedCluster fail and retry independently. One bad
+			// registration must not keep the Hub watch in recovery.
+			queue.Add(name)
 		}
 	}
 	var failures []error
@@ -292,12 +271,20 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 			continue
 		}
 		if !apierrors.IsNotFound(err) {
-			failures = append(failures, fmt.Errorf("confirm ManagedCluster %q absence: %w", managedClusterName, err))
+			if queue != nil {
+				queue.AddRateLimited(managedClusterName)
+			} else {
+				failures = append(failures, fmt.Errorf("confirm ManagedCluster %q absence: %w", managedClusterName, err))
+			}
 			continue
 		}
 		if err := r.updateSpokeFailure(ctx, registration.GetId(), "ManagedClusterNotFound",
 			"ACM ManagedCluster was not found", false); err != nil {
-			failures = append(failures, fmt.Errorf("mark missing ManagedCluster %q: %w", managedClusterName, err))
+			if queue != nil {
+				queue.AddRateLimited(managedClusterName)
+			} else {
+				failures = append(failures, fmt.Errorf("mark missing ManagedCluster %q: %w", managedClusterName, err))
+			}
 		}
 	}
 	return errors.Join(failures...)
@@ -523,7 +510,7 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 			var snapshot *unstructured.UnstructuredList
 			snapshot, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
 			if err == nil {
-				err = r.reconcileSpokeSnapshot(ctx, hub, remote, snapshot.Items)
+				err = r.reconcileSpokeSnapshot(ctx, hub, remote, snapshot.Items, queue)
 			}
 			if err == nil {
 				err = r.reportHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")

@@ -63,9 +63,6 @@ var disabledServicePrefixes = map[string][]string{
 		"/osac.private.v1.BareMetalInstances/",
 		"/osac.private.v1.BareMetalInstanceTypes/",
 	},
-	"MaaS": {
-		"/osac.private.v1.WorkloadClusters/",
-	},
 }
 
 // diskImageServicePrefixes contains the services shared by VMaaS and BMaaS. They are disabled only when neither

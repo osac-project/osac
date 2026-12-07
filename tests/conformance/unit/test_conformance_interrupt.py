@@ -47,6 +47,18 @@ def test_second_signal_forces_an_immediate_exit() -> None:
     assert gate.second is True
 
 
+def test_absorb_first_keeps_the_first_signal_and_escalates_on_the_second() -> None:
+    gate = InterruptGate()
+
+    with gate.absorb_first():
+        gate.trigger()
+        assert gate.first is True
+        assert gate.second is False
+        with pytest.raises(KeyboardInterrupt):
+            gate.trigger()
+        assert gate.second is True
+
+
 def test_first_signal_is_forwarded_instead_of_terminating_the_child() -> None:
     gate = InterruptGate()
     child = _Child()

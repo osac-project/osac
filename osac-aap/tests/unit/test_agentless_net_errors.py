@@ -312,7 +312,7 @@ def test_existing_database_pool_errors_preserve_identity(tmp_path, pool_case, ch
     assert store.path.read_bytes() == before
 
 
-@pytest.mark.parametrize("invalid_field", ["ansible_host", "ansible_port", None])
+@pytest.mark.parametrize("invalid_field", ["ansible_host", "ansible_port", "ansible_become", None])
 @pytest.mark.parametrize("check_mode", [False, True])
 @pytest.mark.parametrize("provider_retryable", [False, True])
 def test_real_inventory_connection_validation_is_retryable(tmp_path, invalid_field, check_mode, provider_retryable):
@@ -322,6 +322,8 @@ def test_real_inventory_connection_validation_is_retryable(tmp_path, invalid_fie
         del connection["ansible_host"]
     elif invalid_field == "ansible_port":
         connection["ansible_port"] = TEST_REDACTION_SENTINEL
+    elif invalid_field == "ansible_become":
+        connection["ansible_become"] = TEST_REDACTION_SENTINEL
     inventory = {"all": {"children": {"net_nodes": {"hosts": {"test-node": connection}}}}}
     tasks = [
         {"name": "Set retryable provider phase", "ansible.builtin.set_fact": {
@@ -342,7 +344,8 @@ def test_real_inventory_connection_validation_is_retryable(tmp_path, invalid_fie
     else:
         expected = {
             "message": "AgentlessNet network-node inventory requires ansible_host, ansible_user, "
-                       "a valid optional ansible_port, and text SSH arguments.",
+                       "a valid optional ansible_port and ansible_become boolean, and text SSH "
+                       "arguments.",
             "retryable": True,
         }
     run_play(tmp_path, tasks, expected, inventory=inventory, check_mode=check_mode)

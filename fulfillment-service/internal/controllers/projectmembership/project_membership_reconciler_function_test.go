@@ -2166,11 +2166,13 @@ var _ = Describe("User List Change Handling", func() {
 
 		mockProjectsClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).
-			Return(&privatev1.ProjectsGetResponse{Object: project}, nil)
+			Return(&privatev1.ProjectsGetResponse{Object: project}, nil).
+			Times(2)
 
 		mockIdpClient.EXPECT().
 			GetGroupIDByPath(gomock.Any(), "acme", "/my-project/system:viewers").
-			Return("group-id", nil)
+			Return("group-id", nil).
+			Times(2)
 
 		mockUsersClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).

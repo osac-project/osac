@@ -1,8 +1,8 @@
 ---
-# Reusable OSAC-side wrapper for the BMaaS AgentlessNet lab deployment.
-# The deploy workflow lives in osac-test-infra; its first split provisions the
-# SNO management cluster, installs OSAC with BMaaS values, deploys the fabric,
-# and confirms readiness without creating a BareMetalInstance.
+# Reusable OSAC-side wrapper for the first, short BMaaS AgentlessNet trigger.
+# The #927 backend verifies the PR, provisions a temporary runner, stages its
+# secrets, runs a smoke check, and tears the runner down. The full lab deploy
+# (SNO, BMaaS OSAC, and fabric) is the next phase in #915.
 name: E2E BMaaS Agentless Full Install
 
 permissions:
@@ -44,14 +44,14 @@ jobs:
       id-token: write
       checks: write
       pull-requests: read
-    # Pin the workflow and its script checkout to the same reviewed PR #915 commit.
-    # This keeps both the deploy logic and the scripts it calls at fixed revisions.
-    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@98dc60c83d0e5b8258c8d73051e250ec7f307346
+    # Pin the short trigger workflow and its script checkout to the reviewed #927 commit.
+    # Both references stay fixed to the same version while the trigger is validated.
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@a8908f44887e83e1ccc3b0ab0ece342d96be3147
     with:
-      osac-repository: ${{ inputs.repo }}
-      osac-ref: ${{ inputs.sha }}
+      deploy-suite: bmaas
       test-infra-repository: osac-project/osac-test-infra
-      test-infra-ref: 98dc60c83d0e5b8258c8d73051e250ec7f307346
+      test-infra-ref: a8908f44887e83e1ccc3b0ab0ece342d96be3147
+      test-infra-sha: a8908f44887e83e1ccc3b0ab0ece342d96be3147
       # The backend checks the PR head before provisioning and authorizes forks.
       pr-repository: ${{ inputs.pr-number != '' && inputs.repo || '' }}
       pr-sha: ${{ inputs.pr-number != '' && inputs.sha || '' }}

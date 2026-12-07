@@ -135,7 +135,6 @@ type preparedChange struct {
 	change *eventPublisherChange
 	event  *privatev1.Event
 	err    error
-	skip   bool
 }
 
 // eventPublisherObjectJson is the JSON shape of the 'data' column of the changes table.
@@ -796,7 +795,7 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 	seenTenants := make(map[string]struct{}, len(prepared))
 	tenants := make([]string, 0, len(prepared))
 	for _, item := range prepared {
-		if item.err != nil || item.skip {
+		if item.err != nil || item.event == nil {
 			continue
 		}
 		tenant, _, idErr := p.payloadIdentity(item.event)
@@ -825,7 +824,7 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 			err = fmt.Errorf("publish aborted: %w", err)
 			return
 		}
-		err = p.processChange(ctx, tx, item.change, item.event, item.err, item.skip, billingIDs, billingStates)
+		err = p.processChange(ctx, tx, item.change, item.event, item.err, billingIDs, billingStates)
 		if err != nil {
 			return
 		}
@@ -852,11 +851,10 @@ func (p *EventPublisher) processChange(
 	change *eventPublisherChange,
 	event *privatev1.Event,
 	convErr error,
-	skip bool,
 	billingIDs map[string]string,
 	billingStates map[string]privatev1.TenantBillingState,
 ) error {
-	if skip {
+	if event == nil && convErr == nil {
 		return p.deleteChange(ctx, tx, change.id)
 	}
 
@@ -1197,7 +1195,13 @@ func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *e
 		from tenants where name = $1
 	`, row.Tenant).Scan(&tenantData)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return preparedChange{change: change, skip: true}
+		p.logger.WarnContext(
+			ctx,
+			"Tenant for billing assignment change no longer exists",
+			slog.String("tenant", row.Tenant),
+			slog.String("assignment_id", row.ID),
+		)
+		return preparedChange{change: change}
 	}
 	if err != nil {
 		return preparedChange{change: change, err: fmt.Errorf("failed to read tenant for assignment change: %w", err)}
@@ -1433,7 +1437,7 @@ func (p *EventPublisher) billingIDsByTenant(
 // addDeletedTenantBillingIDs keeps the tenant's attribution token for delete events after its row is removed.
 func addDeletedTenantBillingIDs(changes []preparedChange, ids map[string]string) {
 	for _, change := range changes {
-		if change.err != nil || change.change.op != eventPublisherOpDelete {
+		if change.err != nil || change.event == nil || change.change.op != eventPublisherOpDelete {
 			continue
 		}
 		tenant := change.event.GetTenant()

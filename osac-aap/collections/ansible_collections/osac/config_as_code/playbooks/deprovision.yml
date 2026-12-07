@@ -17,6 +17,12 @@
     platform_state: absent
 
   tasks:
+    # The aap role loads the declarations (controller.yml) and drives
+    # the dispatch; platform_state: absent flips every object's default
+    # state to absent. Without loading the declarations the dispatch
+    # skips every role and the deprovision "succeeds" while every object
+    # stays (live-verified: four organizations survived four clean
+    # teardowns).
     - name: Deprovision AAP
       ansible.builtin.include_role:
-        name: infra.aap_configuration.dispatch
+        name: osac.config_as_code.aap

@@ -816,6 +816,32 @@ var _ = Describe("Event publisher", Ordered, func() {
 			}).WithTimeout(5 * time.Second).Should(BeZero())
 		})
 
+		It("Deletes an assignment change when its tenant no longer exists", func() {
+			tenant := "missing-assignment-tenant-" + uuid.New()
+			assignmentID := "assignment-" + uuid.New()
+			_, err := pool.Exec(encodeCtx, "truncate changes")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(encodeCtx, `
+				insert into changes ("table", op, data)
+				values ('tenant_billing_assignments', 'INSERT', jsonb_build_object(
+					'id', $2::text, 'name', $2::text, 'tenant', $1::text, 'data', '{}'::jsonb))
+			`, tenant, assignmentID)
+			Expect(err).NotTo(HaveOccurred())
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+
+			Consistently(func() bool {
+				return kafkaHasTopic(client, DefaultEventTopicPrefix+tenant)
+			}).WithTimeout(300 * time.Millisecond).WithPolling(50 * time.Millisecond).Should(BeFalse())
+			Eventually(func() int {
+				var count int
+				Expect(pool.QueryRow(encodeCtx, "select count(*) from changes").Scan(&count)).To(Succeed())
+				return count
+			}).WithTimeout(5 * time.Second).Should(BeZero())
+			Expect(metricValue(registry, "event_publish_errors_total")).To(BeZero())
+		})
+
 		It("Maps each Event payload type to a unique table name", func() {
 			tenant := "map-" + uuid.New()
 			topic := DefaultEventTopicPrefix + tenant

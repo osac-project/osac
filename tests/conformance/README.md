@@ -131,9 +131,22 @@ without a report.
 A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
 
-If you built from `main` and are not testing a matching release, run with
-`--skip-release-check` instead. The report is then `unverified` and the command
-exits `1` even when every test passes.
+A target whose chart predates `osac-release-info` has no installed release to
+pass, so the checked commands above cannot be used against it. Build without
+`OSAC_RELEASE` and run with `--skip-release-check`, leaving out both the build
+argument and the `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` override:
+
+```sh
+podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -v "$PWD/config:/config:ro,Z" \
+  -v "$PWD/$run_dir:/results:Z" \
+  osac-conformance:dev run --skip-release-check
+```
+
+The skipped check accepts an empty suite image release, so the image needs no
+`org.osac.conformance.release` label. A run with `--skip-release-check` reports
+`unverified` and exits `1` even when every test passes.
 
 ## Harness tests
 

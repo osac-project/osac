@@ -34,7 +34,6 @@ import (
 	kafkapkg "github.com/osac-project/osac-metering/internal/kafka"
 
 	"github.com/osac-project/osac-metering/internal/database"
-	fulfillmentclient "github.com/osac-project/osac-metering/internal/fulfillment"
 	"github.com/osac-project/osac-metering/internal/rules"
 	"github.com/osac-project/osac-metering/internal/service"
 	"github.com/osac-project/osac-metering/schema"
@@ -56,7 +55,6 @@ type config struct {
 	// per-tenant loops use it to find osac.events.<tenant>, or whatever prefix
 	// this deployment publishes under.
 	eventTopicPrefix string
-	fulfillment      fulfillmentclient.Config
 }
 
 func main() {
@@ -97,13 +95,6 @@ func configFromEnv() *config {
 		deploymentID:     os.Getenv("METERING_DEPLOYMENT_ID"),
 		topicRetentionMS: envOrDefault("METERING_TOPIC_RETENTION_MS", "-1"),
 		eventTopicPrefix: envOrDefault("KAFKA_EVENT_TOPIC_PREFIX", schema.EventsPrefix),
-		fulfillment: fulfillmentclient.Config{
-			Address:          os.Getenv("FULFILLMENT_ADDRESS"),
-			TokenURL:         os.Getenv("FULFILLMENT_TOKEN_URL"),
-			ClientID:         envOrDefault("FULFILLMENT_CLIENT_ID", "osac-metering"),
-			ClientSecretFile: os.Getenv("FULFILLMENT_CLIENT_SECRET_FILE"),
-			CACertFile:       os.Getenv("FULFILLMENT_CA_CERT_FILE"),
-		},
 	}
 }
 
@@ -201,25 +192,15 @@ func run(ctx context.Context, logger logr.Logger, cfg *config) error {
 	if err != nil {
 		return err
 	}
-	assignmentReader, assignmentReaderErr := fulfillmentclient.NewClient(cfg.fulfillment)
-	if assignmentReaderErr != nil {
-		logger.Error(nil, "Fulfillment assignment reader disabled", "reason", "FULFILLMENT_READ_CONFIG_INVALID")
-	} else if assignmentReader == nil {
-		logger.Info("Fulfillment assignment reader is not configured", "reason", "FULFILLMENT_READ_NOT_CONFIGURED")
-	}
-	if assignmentReader != nil {
-		defer func() { _ = assignmentReader.Close() }()
-	}
 	metering, err := service.New(ctx, service.Config{
-		Kafka:                   cfg.kafka,
-		Store:                   database.NewStore(dbPool),
-		Rules:                   rulesSource,
-		BillingAssignmentReader: assignmentReader,
-		HeartbeatTick:           cfg.heartbeatTick,
-		DeploymentID:            cfg.deploymentID,
-		Logger:                  logger,
-		TopicRetentionMS:        cfg.topicRetentionMS,
-		EventTopicPrefix:        cfg.eventTopicPrefix,
+		Kafka:            cfg.kafka,
+		Store:            database.NewStore(dbPool),
+		Rules:            rulesSource,
+		HeartbeatTick:    cfg.heartbeatTick,
+		DeploymentID:     cfg.deploymentID,
+		Logger:           logger,
+		TopicRetentionMS: cfg.topicRetentionMS,
+		EventTopicPrefix: cfg.eventTopicPrefix,
 	})
 	if err != nil {
 		return err

@@ -59,20 +59,3 @@ func TestEventTopicPrefixFromEnv(t *testing.T) {
 		t.Fatalf("configured prefix must be kept, got %q", got)
 	}
 }
-
-func TestFulfillmentAssignmentReaderConfigFromEnv(t *testing.T) {
-	t.Setenv("FULFILLMENT_ADDRESS", "fulfillment-grpc-server:8000")
-	t.Setenv("FULFILLMENT_TOKEN_URL", "https://keycloak.example/realms/osac/token")
-	t.Setenv("FULFILLMENT_CLIENT_ID", "osac-metering")
-	t.Setenv("FULFILLMENT_CLIENT_SECRET_FILE", "/etc/fulfillment/client-secret")
-	t.Setenv("FULFILLMENT_CA_CERT_FILE", "/etc/ca-bundle/bundle.pem")
-
-	got := configFromEnv().fulfillment
-	if got.Address != "fulfillment-grpc-server:8000" ||
-		got.TokenURL != "https://keycloak.example/realms/osac/token" ||
-		got.ClientID != "osac-metering" ||
-		got.ClientSecretFile != "/etc/fulfillment/client-secret" ||
-		got.CACertFile != "/etc/ca-bundle/bundle.pem" {
-		t.Fatalf("Fulfillment reader config = %+v", got)
-	}
-}

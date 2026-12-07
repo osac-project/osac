@@ -20,11 +20,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// BillingResourceType and BillingField name the history row that records a tenant's
-// external billing identifier. The resource id is the tenant name.
+// BillingResourceType, BillingField and BillingStateField name the history rows that record a
+// tenant's external billing identifier and billing state. The resource id is the tenant name.
 const (
 	BillingResourceType = "Tenant"
 	BillingField        = "external_billing_id"
+	BillingStateField   = "billing_state"
 )
 
 // Querier is the part of a connection pool or transaction that queries run against. Loops that

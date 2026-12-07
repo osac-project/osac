@@ -150,6 +150,40 @@ func (p *nonCancellingAddOnOperatorProvider) GetDeprovisionStatus(ctx context.Co
 
 func (p *nonCancellingAddOnOperatorProvider) Name() string { return p.provider.Name() }
 
+var _ = Describe("AddOnOperatorReconciler job payload", func() {
+	It("sends kind ClusterOrder for a ClusterOrder read through the API reader", func() {
+		// The reconciler reads the ClusterOrder through an uncached reader,
+		// which returns it with an empty TypeMeta.
+		order := &osacv1alpha1.ClusterOrder{
+			ObjectMeta: metav1.ObjectMeta{Name: "addon-payload-kind", Namespace: "default"},
+			Spec: osacv1alpha1.ClusterOrderSpec{
+				TemplateID:     "test.template",
+				AddOnOperators: []string{"cert-manager"},
+			},
+		}
+		Expect(k8sClient.Create(ctx, order)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, order) })
+		order.Status.Phase = osacv1alpha1.ClusterOrderPhaseReady
+		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+
+		aapClient := &capturingAAPClient{}
+		provider := provisioning.NewAAPProvider(aapClient, "install-add-on-operator", "remove-add-on-operator")
+		reconciler := NewAddOnOperatorReconciler(k8sClient, k8sClient, "default", provider, time.Minute)
+		reconciler.Recorder = events.NewFakeRecorder(10)
+		reconciler.getAdminKubeconfig = func(context.Context, *osacv1alpha1.ClusterOrder) ([]byte, error) {
+			return []byte("test-kubeconfig"), nil
+		}
+
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(order)})
+		Expect(err).NotTo(HaveOccurred())
+
+		resource := aapClient.launchFor(order.Name)
+		Expect(resource).NotTo(BeNil(), "no add-on job launched for the ClusterOrder")
+		Expect(resource).To(HaveKeyWithValue("kind", "ClusterOrder"))
+		Expect(resource).To(HaveKeyWithValue("apiVersion", osacv1alpha1.GroupVersion.String()))
+	})
+})
+
 var _ = Describe("AddOnOperatorReconciler", func() {
 	const namespace = "default"
 	ctx := context.Background()

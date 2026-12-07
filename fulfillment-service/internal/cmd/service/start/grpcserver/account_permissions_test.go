@@ -15,7 +15,9 @@ package grpcserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -319,7 +321,10 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 			defer cancel()
 			stream, err := reflectionv1.NewServerReflectionClient(client).ServerReflectionInfo(requestCtx)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(stream.Send(&reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}})).To(Succeed())
+			err = stream.Send(&reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}})
+			if !errors.Is(err, io.EOF) {
+				Expect(err).To(Succeed())
+			}
 			response, err := stream.Recv()
 			if err == nil {
 				Expect(response.GetListServicesResponse().GetService()).NotTo(BeEmpty())
@@ -593,15 +598,24 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	})
 
 	It("preserves independent project-group grants and requires membership for non-admins", func() {
-		_, err := observer.Exec(ctx, `insert into projects (id, name, tenant, project, data) values ('team-id', 'team', $1, '', '{}')`, tenant)
+		_, err := observer.Exec(ctx, `insert into projects (id, name, tenant, project, data) values
+      ('team-id', 'team', $1, '', '{}'),
+      ('foreign-team-id', 'team', $2, '', '{}')`, tenant, foreign)
 		Expect(err).ToNot(HaveOccurred())
 
 		projects := publicv1.NewProjectsClient(client)
 		request := publicv1.ProjectsGetRequest_builder{Id: "team-id"}.Build()
+		foreignRequest := publicv1.ProjectsGetRequest_builder{Id: "foreign-team-id"}.Build()
 		_, err = projects.Get(caller(""), request)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		_, err = projects.Get(caller("tenant-admin"), request)
+		admin := caller("tenant-admin")
+		_, err = projects.Get(admin, request)
 		Expect(err).ToNot(HaveOccurred())
+		_, err = projects.Get(admin, foreignRequest)
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		Expect(review(admin, publicv1.Projects_Get_FullMethodName, tenant, "team")).To(BeTrue())
+		Expect(review(admin, publicv1.Projects_Get_FullMethodName, foreign, "team")).To(BeFalse())
+
 		_, err = observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}',
 			'[{"service":"osac.public.selfsubjectaccessreviews","methods":["create"]}]')
 			where id = $1`, tenantUserRoleID)
@@ -627,9 +641,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		})
 		Expect(review(manager, publicv1.ProjectMemberships_Create_FullMethodName, tenant, "team")).To(BeTrue())
 		Expect(review(manager, publicv1.ProjectMemberships_Create_FullMethodName, foreign, "team")).To(BeFalse())
-		_, err = observer.Exec(ctx, `insert into projects (id, name, tenant, project, data) values ('foreign-team-id', 'team', $1, '', '{}')`, foreign)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = projects.Get(manager, publicv1.ProjectsGetRequest_builder{Id: "foreign-team-id"}.Build())
+		_, err = projects.Get(manager, foreignRequest)
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		_, err = projects.Delete(manager, publicv1.ProjectsDeleteRequest_builder{Id: "foreign-team-id"}.Build())
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))

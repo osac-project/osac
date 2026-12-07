@@ -441,9 +441,6 @@ func retainVisibleUserReference(
 		if ownerTenant != "" {
 			scopes = append(scopes, ownerTenant)
 		}
-		if ownerTenant != auth.SharedTenant {
-			scopes = append(scopes, auth.SharedTenant)
-		}
 	}
 
 	for _, scopeTenant := range scopes {

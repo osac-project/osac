@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import {
   Alert,
+  Badge,
   Button,
   Card,
   CardBody,
+  Content,
   EmptyState,
   EmptyStateBody,
   Stack,
@@ -11,19 +13,21 @@ import {
   Tab,
   TabTitleText,
   Tabs,
-  Title,
 } from '@patternfly/react-core';
 
-import { QuotaScope } from '@osac/types';
-import { useQuotaDimensionSources, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
+import { QuotaLimitRequestState } from '@osac/types';
+import {
+  useQuotaDimensionSources,
+  useQuotaLimitRequests,
+  useQuotaUsage,
+} from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import type { QuotaDimensionCeiling } from '@osac/ui-components/components/Quota/quotaDimensions';
-import QuotaLimitsEditor from '@osac/ui-components/components/Quota/QuotaLimitsEditor';
-import QuotaProjectOverview from '@osac/ui-components/components/Quota/QuotaProjectOverview';
+import QuotaAttention from '@osac/ui-components/components/Quota/QuotaAttention';
+import QuotaMeasuresTable from '@osac/ui-components/components/Quota/QuotaMeasuresTable';
+import QuotaProjectsTable from '@osac/ui-components/components/Quota/QuotaProjectsTable';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
-import QuotaThresholdsEditor from '@osac/ui-components/components/Quota/QuotaThresholdsEditor';
-import QuotaUsageGrid from '@osac/ui-components/components/Quota/QuotaUsageGrid';
+import QuotaThresholdsMatrix from '@osac/ui-components/components/Quota/QuotaThresholdsMatrix';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -36,44 +40,15 @@ const TenantQuotasPage = () => {
   const [activeTab, setActiveTab] = useState<QuotasTabId>('ceiling');
   const { data: usage, isLoading, error } = useQuotaUsage(tenantId);
   const { dimensions: sourceDimensions, error: sourceError } = useQuotaDimensionSources();
+  const { data: requests } = useQuotaLimitRequests(tenantId);
+  const pendingRequests =
+    requests?.items.filter((request) => request.status?.state === QuotaLimitRequestState.PENDING)
+      .length ?? 0;
 
   const projects = useMemo(
     () => (usage?.projects ?? []).filter((project) => project.project !== ''),
     [usage?.projects],
   );
-  const projectNames = projects.map((project) => project.project);
-
-  const tenantCeilings = useMemo(
-    () =>
-      new Map((usage?.dimensions ?? []).map((dimension) => [dimension.dimension, dimension.limit])),
-    [usage?.dimensions],
-  );
-
-  /**
-   * The effective ceiling of a project is the tenant limit tightened by every
-   * ancestor project limit. The usage report only lists a dimension in a
-   * project when that project has its own limit or usage, so walk the
-   * ancestors and start from the tenant report instead of trusting the
-   * parent's own dimension list.
-   */
-  const maxDimensionsFor = (projectName: string): QuotaDimensionCeiling[] => {
-    const ceilings = new Map(tenantCeilings);
-    const segments = projectName.split('.');
-    for (let index = 1; index < segments.length; index += 1) {
-      const ancestorName = segments.slice(0, index).join('.');
-      const ancestor = projects.find((candidate) => candidate.project === ancestorName);
-      for (const dimension of ancestor?.dimensions ?? []) {
-        const current = ceilings.get(dimension.dimension);
-        if (current === undefined) {
-          continue;
-        }
-        if (dimension.limit < current) {
-          ceilings.set(dimension.dimension, dimension.limit);
-        }
-      }
-    }
-    return [...ceilings.entries()].map(([dimension, limit]) => ({ dimension, limit }));
-  };
 
   const dimensionSuggestions = useMemo(
     () => [
@@ -87,9 +62,7 @@ const TenantQuotasPage = () => {
   return (
     <ListPage
       title={t('Quotas')}
-      description={t(
-        'Your tenant ceiling, how it is divided between projects, warning thresholds, and increase requests.',
-      )}
+      description={t('Tenant ceiling, project distribution, and increase requests.')}
       actions={
         <Button variant="secondary" onClick={() => setActiveTab('requests')}>
           {t('Request quota increase')}
@@ -110,42 +83,18 @@ const TenantQuotasPage = () => {
             aria-label={t('Tenant quota management')}
           >
             <Tab eventKey="ceiling" title={<TabTitleText>{t('Ceiling')}</TabTitleText>}>
-              <Stack hasGutter>
-                <StackItem>
-                  <Card>
-                    <CardBody>
-                      <Stack hasGutter>
-                        <StackItem>
-                          <Title headingLevel="h3" size="lg">
-                            {t('Tenant ceiling')}
-                          </Title>
-                        </StackItem>
-                        <StackItem>
-                          <QuotaUsageGrid dimensions={usage?.dimensions ?? []} />
-                        </StackItem>
-                      </Stack>
-                    </CardBody>
-                  </Card>
-                </StackItem>
-                <StackItem>
-                  <Card>
-                    <CardBody>
-                      <QuotaLimitsEditor
-                        dimensions={sourceDimensions}
-                        tenant={tenantId}
-                        project=""
-                        scope={QuotaScope.TENANT}
-                        canEdit={false}
-                        title={t('Tenant overrides set by the provider')}
-                        description={t(
-                          'The Cloud Provider Admin sets these overrides. Ask for an increase when a dimension is too small.',
-                        )}
-                        usageDimensions={usage?.dimensions ?? []}
-                      />
-                    </CardBody>
-                  </Card>
-                </StackItem>
-              </Stack>
+              <Card>
+                <CardBody>
+                  <Stack hasGutter>
+                    <StackItem>
+                      <QuotaAttention dimensions={usage?.dimensions ?? []} />
+                    </StackItem>
+                    <StackItem>
+                      <QuotaMeasuresTable dimensions={usage?.dimensions ?? []} />
+                    </StackItem>
+                  </Stack>
+                </CardBody>
+              </Card>
             </Tab>
             <Tab eventKey="projects" title={<TabTitleText>{t('Projects')}</TabTitleText>}>
               {projects.length === 0 ? (
@@ -157,62 +106,40 @@ const TenantQuotasPage = () => {
                   </EmptyStateBody>
                 </EmptyState>
               ) : (
-                <Stack hasGutter>
-                  <StackItem>
-                    <Card>
-                      <CardBody>
-                        <QuotaProjectOverview projects={projects} />
-                      </CardBody>
-                    </Card>
-                  </StackItem>
-                  {projects.map((project) => {
-                    const maxDimensions = maxDimensionsFor(project.project);
-                    return (
-                      <StackItem key={project.project}>
-                        <Card>
-                          <CardBody>
-                            <Stack hasGutter>
-                              <StackItem>
-                                <QuotaUsageGrid dimensions={project.dimensions} />
-                              </StackItem>
-                              <StackItem>
-                                <QuotaLimitsEditor
-                                  dimensions={sourceDimensions}
-                                  tenant={tenantId}
-                                  project={project.project}
-                                  scope={QuotaScope.PROJECT}
-                                  canEdit
-                                  title={t('Project limits: {{project}}', {
-                                    project: project.project,
-                                  })}
-                                  description={t(
-                                    'A project limit caps this project and its subtree. It cannot exceed the tenant ceiling or an ancestor project limit.',
-                                  )}
-                                  usageDimensions={project.dimensions}
-                                  maxDimensions={maxDimensions}
-                                />
-                              </StackItem>
-                            </Stack>
-                          </CardBody>
-                        </Card>
+                <Card>
+                  <CardBody>
+                    <Stack hasGutter>
+                      <StackItem>
+                        <Content component="p">
+                          {t(
+                            'Nested ceilings cannot exceed a parent or the tenant. Lowering below usage keeps existing resources; new provisioning is blocked until usage drops.',
+                          )}
+                        </Content>
                       </StackItem>
-                    );
-                  })}
-                </Stack>
+                      <StackItem>
+                        <QuotaProjectsTable projects={projects} tenant={tenantId} />
+                      </StackItem>
+                    </Stack>
+                  </CardBody>
+                </Card>
               )}
             </Tab>
             <Tab eventKey="thresholds" title={<TabTitleText>{t('Thresholds')}</TabTitleText>}>
               <Card>
                 <CardBody>
-                  <QuotaThresholdsEditor
-                    dimensions={sourceDimensions}
-                    tenant={tenantId}
-                    projects={projectNames}
-                  />
+                  <QuotaThresholdsMatrix dimensions={sourceDimensions} tenant={tenantId} />
                 </CardBody>
               </Card>
             </Tab>
-            <Tab eventKey="requests" title={<TabTitleText>{t('Requests')}</TabTitleText>}>
+            <Tab
+              eventKey="requests"
+              title={
+                <>
+                  <TabTitleText>{t('Requests')}</TabTitleText>
+                  {pendingRequests > 0 ? <Badge isRead>{pendingRequests}</Badge> : null}
+                </>
+              }
+            >
               <Card>
                 <CardBody>
                   <QuotaRequestsTable

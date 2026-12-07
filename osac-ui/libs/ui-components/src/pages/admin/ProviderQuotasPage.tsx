@@ -20,7 +20,7 @@ import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { useQuotaDimensionSources, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import QuotaDefaultsEditor from '@osac/ui-components/components/Quota/QuotaDefaultsEditor';
+import QuotaDefaultsMatrix from '@osac/ui-components/components/Quota/QuotaDefaultsMatrix';
 import QuotaLimitsEditor from '@osac/ui-components/components/Quota/QuotaLimitsEditor';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
 import QuotaUsageGrid from '@osac/ui-components/components/Quota/QuotaUsageGrid';
@@ -81,7 +81,7 @@ const ProviderQuotasPage = () => {
             <Tab eventKey="defaults" title={<TabTitleText>{t('Defaults')}</TabTitleText>}>
               <Card>
                 <CardBody>
-                  <QuotaDefaultsEditor dimensions={sourceDimensions} />
+                  <QuotaDefaultsMatrix dimensions={sourceDimensions} />
                 </CardBody>
               </Card>
             </Tab>

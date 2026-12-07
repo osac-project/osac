@@ -19,7 +19,6 @@ import {
   useQuotaLimitRequests,
   useUpdateQuotaLimitRequest,
 } from '@osac/ui-components/api/v1/quota';
-import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -171,11 +170,10 @@ const QuotaRequestsTable = ({
             <Thead>
               <Tr>
                 {tenant ? null : <Th>{t('Tenant')}</Th>}
-                <Th>{t('Dimension')}</Th>
-                <Th>{t('Requested limit')}</Th>
+                <Th>{t('Project')}</Th>
+                <Th>{t('Request')}</Th>
                 <Th>{t('Requested by')}</Th>
-                <Th>{t('Created')}</Th>
-                <Th>{t('State')}</Th>
+                <Th>{t('Status')}</Th>
                 <Th aria-label={t('Actions')} />
               </Tr>
             </Thead>
@@ -186,17 +184,20 @@ const QuotaRequestsTable = ({
                 return (
                   <Tr key={request.id}>
                     {tenant ? null : <Td dataLabel={t('Tenant')}>{request.metadata?.tenant}</Td>}
-                    <Td dataLabel={t('Dimension')}>{info.label}</Td>
-                    <Td dataLabel={t('Requested limit')}>
+                    <Td dataLabel={t('Project')}>
+                      {request.metadata?.project || t('All projects')}
+                    </Td>
+                    <Td dataLabel={t('Request')}>
                       {request.spec?.requestedValue !== undefined
-                        ? `${request.spec.requestedValue.toString()} ${info.unit}`
+                        ? t('+{{value}} {{unit}} {{label}}', {
+                            value: request.spec.requestedValue.toString(),
+                            unit: info.unit,
+                            label: info.label,
+                          })
                         : '—'}
                     </Td>
                     <Td dataLabel={t('Requested by')}>{request.metadata?.creator || '—'}</Td>
-                    <Td dataLabel={t('Created')}>
-                      <Timestamp value={request.metadata?.creationTimestamp} />
-                    </Td>
-                    <Td dataLabel={t('State')}>
+                    <Td dataLabel={t('Status')}>
                       <Label
                         color={stateColor[state ?? QuotaLimitRequestState.UNSPECIFIED]}
                         isCompact

@@ -68,7 +68,7 @@ describe('CatalogPricingInputsTable', () => {
     );
 
     expect(screen.getByText('Any value')).toBeInTheDocument();
-    expect(screen.getByText('Accepts any value')).toBeInTheDocument();
+    expect(screen.queryByText('Accepts any value')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'VM one' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'VM two' })).toBeInTheDocument();
     expect(

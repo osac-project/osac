@@ -1,4 +1,4 @@
-// eslint-disable-next-line no-restricted-imports
+// eslint-disable-next-line no-restricted-imports -- this RPC hook pages all results through one query
 import { useQuery } from '@tanstack/react-query';
 
 import { CatalogPricingInputs } from '@osac/types/private';
@@ -10,27 +10,21 @@ import { apiQueryKey } from '../types';
 const LIST_PAGE_SIZE = 100;
 
 export interface UseCatalogPricingInputsOptions {
-  filter?: string;
   enabled?: boolean;
 }
 
 export const useCatalogPricingInputs = (options: UseCatalogPricingInputsOptions = {}) => {
   const client = useApiFetch(CatalogPricingInputs);
-  const { filter, enabled = true } = options;
+  const { enabled = true } = options;
 
   return useQuery({
-    queryKey: apiQueryKey(
-      'v1/private/billing/catalog_pricing_inputs',
-      undefined,
-      filter === undefined ? undefined : { filter },
-    ),
+    queryKey: apiQueryKey('v1/private/billing/catalog_pricing_inputs'),
     queryFn: async ({ signal }) => {
       const response = await fetchAllListPages((offset) =>
         client.list(
           {
             limit: LIST_PAGE_SIZE,
             offset,
-            ...(filter === undefined ? {} : { filter }),
           },
           { signal },
         ),

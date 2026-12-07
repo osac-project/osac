@@ -4,21 +4,12 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { CatalogPricingInput } from '@osac/types/private';
 
+import { catalogItemPath } from './catalogPricingInputLookup';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface CatalogPricingInputsTableProps {
   inputs: readonly CatalogPricingInput[];
 }
-
-const catalogItemPath = (service: string, id: string): string | undefined => {
-  if (service === 'compute_instance') {
-    return `/catalog/vms/${id}`;
-  }
-  if (service === 'cluster') {
-    return `/catalog/clusters/${id}`;
-  }
-  return undefined;
-};
 
 const CatalogPricingInputsTable = ({ inputs }: CatalogPricingInputsTableProps) => {
   const { t } = useTranslation();
@@ -57,7 +48,6 @@ const CatalogPricingInputsTable = ({ inputs }: CatalogPricingInputsTableProps) =
             <Td dataLabel={columns.dimension}>{input.dimension}</Td>
             <Td dataLabel={columns.value}>
               {input.value || (input.acceptsAnyValue ? t('Any value') : '—')}
-              {input.acceptsAnyValue && <div>{t('Accepts any value')}</div>}
             </Td>
             <Td dataLabel={columns.catalogItems}>
               {input.catalogItems.length === 0 ? (

@@ -17,10 +17,9 @@ const input = (value: string) =>
   });
 
 describe('useCatalogPricingInputs', () => {
-  it('loads all result pages and applies the optional filter unchanged', async () => {
-    const requests: { offset?: number; limit?: number; filter?: string }[] = [];
-    const filter = 'this.service == "compute_instance"';
-    const { result } = renderHook(() => useCatalogPricingInputs({ filter }), {
+  it('loads all result pages', async () => {
+    const requests: { offset?: number; limit?: number }[] = [];
+    const { result } = renderHook(() => useCatalogPricingInputs(), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <TestProviders
           transportOverrides={{
@@ -41,14 +40,13 @@ describe('useCatalogPricingInputs', () => {
 
     expect(result.current.data?.map((item) => item.value)).toEqual(['small', 'large']);
     expect(
-      requests.map(({ offset, limit, filter: requestFilter }) => ({
+      requests.map(({ offset, limit }) => ({
         offset,
         limit,
-        filter: requestFilter,
       })),
     ).toEqual([
-      { limit: 100, offset: 0, filter },
-      { limit: 100, offset: 1, filter },
+      { limit: 100, offset: 0 },
+      { limit: 100, offset: 1 },
     ]);
   });
 

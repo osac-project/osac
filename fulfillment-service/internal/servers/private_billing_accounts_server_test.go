@@ -38,6 +38,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
+	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -282,9 +283,10 @@ var _ = Describe("Private billing accounts server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		return id
 	}
-	// seedAssignmentInterval records one assignment row. A nil to leaves the interval open; a non-nil
+	// seedAssignmentIntervalWithState records an assignment row. A nil to leaves the interval open; a non-nil
 	// to records closed history that no longer holds the active-account index.
-	seedAssignmentInterval := func(id, accountID string, from time.Time, to *time.Time) {
+	seedAssignmentIntervalWithState := func(id, accountID string,
+		connectionState privatev1.TenantBillingAssignmentConnectionState, from time.Time, to *time.Time) {
 		const tenant = "drift-tenant"
 		_, err := testPool.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ($1, $1, $1, 'system', '{}') on conflict do nothing`, tenant)
@@ -292,7 +294,7 @@ var _ = Describe("Private billing accounts server", func() {
 		name, err := billingAccountName(accountID)
 		Expect(err).ToNot(HaveOccurred())
 		status := privatev1.TenantBillingAssignmentStatus_builder{
-			ConnectionState:        privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+			ConnectionState:        connectionState,
 			EffectiveFromTimestamp: timestamppb.New(from),
 		}.Build()
 		if to != nil {
@@ -318,6 +320,28 @@ var _ = Describe("Private billing accounts server", func() {
 			return struct{}{}, err
 		})
 		Expect(err).ToNot(HaveOccurred())
+	}
+	seedAssignmentInterval := func(id, accountID string, from time.Time, to *time.Time) {
+		seedAssignmentIntervalWithState(id, accountID,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+			from, to)
+	}
+	setTenantExternalBillingID := func(server *PrivateBillingAccountsServer, tenantID, externalBillingAccountID string) {
+		_, err := database.WithNewTx(ctx, func(c context.Context) (struct{}, error) {
+			stored, err := server.tenants.Get().SetId(tenantID).Do(c)
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, persistTenantExternalBillingID(c, server.tenants, stored.GetObject(), externalBillingAccountID)
+		})
+		Expect(err).ToNot(HaveOccurred())
+	}
+	readTenantExternalBillingIDAndVersion := func(tenantID string) (*string, int32) {
+		var externalBillingID *string
+		var version int32
+		Expect(testPool.QueryRow(ctx, `select data->'spec'->>'external_billing_id', version from tenants where id = $1`, tenantID).
+			Scan(&externalBillingID, &version)).To(Succeed())
+		return externalBillingID, version
 	}
 	seedAssignment := func(id, accountID string, at time.Time) {
 		seedAssignmentInterval(id, accountID, at, nil)
@@ -436,6 +460,39 @@ var _ = Describe("Private billing accounts server", func() {
 		Expect(response.GetItems()[0].GetStatus().GetExternalBillingAccountId()).To(Equal("local-1"))
 		Expect(response.GetItems()[0].GetStatus().GetProviderExternalId()).To(BeEmpty())
 	})
+
+	DescribeTable("refreshes external_billing_account_id from current assignment and account state",
+		func(connectionState privatev1.TenantBillingAssignmentConnectionState, accountState billing.AccountState,
+			want string) {
+			server := build(billingfake.New(billingfake.Scenario{}).Provider())
+			start := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+			accountID := seedAssignedAccount(server, uuid.New(), "linked-native", "recorded-token", start)
+			seedAssignmentIntervalWithState(uuid.New(), accountID, connectionState, start, nil)
+			setTenantExternalBillingID(server, "drift-tenant", "manual-token")
+
+			observation := billing.Account{Ref: billing.NewAccountRef("linked-native"), State: accountState}
+			Expect(billingStore(ctx, server, []billing.Account{observation}, start.Add(time.Minute))).To(Succeed())
+			stored, version := readTenantExternalBillingIDAndVersion("drift-tenant")
+			if want == "" {
+				Expect(stored).To(BeNil())
+			} else {
+				Expect(stored).NotTo(BeNil())
+				Expect(*stored).To(Equal(want))
+			}
+
+			Expect(billingStore(ctx, server, []billing.Account{observation}, start.Add(time.Minute+time.Second))).To(Succeed())
+			_, nextVersion := readTenantExternalBillingIDAndVersion("drift-tenant")
+			Expect(nextVersion).To(Equal(version), "an unchanged external_billing_account_id must not write the tenant")
+		},
+		Entry("CONNECTED and ACTIVE", privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+			billing.AccountActive, "recorded-token"),
+		Entry("PENDING and ACTIVE", privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING,
+			billing.AccountActive, ""),
+		Entry("FAILED and ACTIVE", privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED,
+			billing.AccountActive, ""),
+		Entry("CONNECTED and INACTIVE", privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+			billing.AccountInactive, ""),
+	)
 
 	It("does not generate an attribution token when the provider external ID is absent", func() {
 		fake := billingfake.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{
@@ -1519,13 +1576,15 @@ var _ = Describe("Private billing accounts server", func() {
 			AddReportEntry("retained reconciliation", fmt.Sprintf("rows=%d statements=%d updates=%d", retained, counted.statements, counted.updates))
 			return counted.statements, counted.updates
 		}
+		// The attribution guard and linked-tenant discovery add two fixed statements here. This fixture has no
+		// linked assignments, so there are no per-tenant reads/writes; retained account rows remain batch-processed.
 		// Exact (not microsecond-rounded) ordering also keeps a stale observation off the retained row locks.
 		statements, updates := reconcile(live, start, "retained-1")
-		Expect(statements).To(Equal(3))
+		Expect(statements).To(Equal(5))
 		Expect(updates).To(BeZero())
 		newer := start.Add(100 * time.Nanosecond)
 		statements, updates = reconcile(nil, newer, "")
-		Expect(statements).To(Equal(3))
+		Expect(statements).To(Equal(5))
 		Expect(updates).To(Equal(int64(retained + 1)))
 		var versions, latest int
 		Expect(testPool.QueryRow(ctx, `select count(*) filter (where version <> 0),
@@ -1534,7 +1593,7 @@ var _ = Describe("Private billing accounts server", func() {
 		Expect(versions).To(Equal(1), "only the transition from ACTIVE to UNKNOWN changes the resource version")
 		Expect(latest).To(Equal(retained + 1))
 		statements, updates = reconcile(live, start.Add(50*time.Nanosecond), "retained-1")
-		Expect(statements).To(Equal(3))
+		Expect(statements).To(Equal(5))
 		Expect(updates).To(BeZero(), "the older ACTIVE observation cannot undo the newer absence")
 	})
 

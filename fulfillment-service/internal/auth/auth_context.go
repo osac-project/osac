@@ -36,7 +36,6 @@ const (
 const (
 	aapSecretReaderClientID = "osac-aap-secret-reader"
 	controllerClientID      = "osac-controller"
-	meteringClientID        = "osac-metering"
 )
 
 // ContextWithSubject creates a new context containing the given subject.

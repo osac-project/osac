@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"syscall"
 	"time"
 
@@ -91,6 +92,7 @@ type runnerContext struct {
 // run runs the `start event-publisher` command.
 func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 	ctx, cancel := context.WithCancel(cmd.Context())
+	billingConfigured := os.Getenv("OSAC_BILLING_PROVIDER") != ""
 	c.logger = logging.LoggerFromContext(ctx)
 	c.flags = cmd.Flags()
 
@@ -156,6 +158,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 		SetKafkaBrokers(kafkaBrokers...).
 		SetKafkaTopicPrefix(c.args.topicPrefix).
 		SetKafkaTopicRetention(c.args.kafkaTopicRetention).
+		SetBillingConfigured(billingConfigured).
 		SetMetricsRegisterer(metricsRegisterer).
 		Build()
 	if err != nil {

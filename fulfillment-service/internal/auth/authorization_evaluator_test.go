@@ -269,6 +269,22 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 
 		Context("With Kubernetes service account", func() {
+			DescribeTable("denies malformed service account usernames", func(ctx context.Context, username string) {
+				identity := &AuthContext{Username: username, AuthMethod: "serviceaccount"}
+				decision, err := evaluator.Evaluate(ctx, identity, "/osac.public.v1.Clusters/List")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeFalse())
+				Expect(decision.SubjectUser).To(BeEmpty())
+				Expect(decision.SubjectTenant).To(BeEmpty())
+				Expect(decision.SubjectTenants).To(BeEmpty())
+			},
+				Entry("incorrect prefix", "system:serviceaccounts:team-a:client"),
+				Entry("missing account name", "system:serviceaccount:team-a"),
+				Entry("empty account name", "system:serviceaccount:team-a:"),
+				Entry("empty namespace", "system:serviceaccount::client"),
+				Entry("extra segment", "system:serviceaccount:team-a:client:extra"),
+			)
+
 			It("Allows admin service account with all tenants", func(ctx context.Context) {
 				authContext := &AuthContext{
 					Username:   fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace),

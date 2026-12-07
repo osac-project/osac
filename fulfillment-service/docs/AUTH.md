@@ -632,7 +632,6 @@ from PostgreSQL, and expands each Role's permission rules against the permission
 | Kubernetes service account | An account listed by `--emergency-service-accounts` in the server namespace selects the system `kubernetes-emergency` Role. Other Kubernetes service accounts have standard permissions scoped to their namespace. |
 | AAP Secret reader | The dedicated Keycloak client selects the system `aap-secret-reader` Role for private `Secrets/Get`. Fulfillment verifies the issuer, audience, client claims, and service-account username. The Secret server enforces its type and ownership restrictions. |
 | Platform CSI driver | The `osac-csi-driver` realm role selects the system `osac-csi-driver` Role with private Volume permissions across tenants. |
-| Project viewer or manager | The caller's organization group for the target project selects the system `project-viewer` or `project-manager` Role for project-scoped operations. |
 | Managed service account | The live account, credential Secret, and RoleBindings determine the Role assignment and tenant. |
 
 Managed service-account candidates and the dedicated AAP client use their dedicated
@@ -671,15 +670,20 @@ The authorization system enforces several additional constraints beyond role-bas
 
 The JIT provisioning interceptor (`grpc_jit_provisioning_interceptor.go`) runs after authentication and authorization, creating user records in the database for users who have been granted access.
 
-#### Project-Level Authorization
+### Project access
 
-- **Group Hierarchy:** Projects create Keycloak groups `/<project-name>/system:viewers` and `/<project-name>/system:managers`
-- **Group Management:** Tenant admins can create projects, which triggers group creation in Keycloak via the `ProjectGroupManager`
-- **Group Membership:** Users added to project groups get viewer or manager permissions
-- **Method grants:** Viewers can get their project. Managers can also update or delete it
-  and manage its memberships. Fulfillment resolves the tenant and project from the stored
-  object for ID-based operations.
-- **Application-Layer Filtering:** Project List filters results based on actual group memberships
+Fulfillment syncs project memberships to Keycloak organization groups. For the target project,
+the group membership in the caller's JWT selects a system Role independently of RoleBindings.
+The Role's current rules in PostgreSQL determine which operations are allowed.
+
+- **Project viewer** group `/<project-path>/system:viewers` selects `project-viewer`, which grants
+  `Projects/Get` by default.
+- **Project manager** group `/<project-path>/system:managers` selects `project-manager`, which grants
+  `Projects/Get`, `Projects/Update`, and `Projects/Delete` by default, along with creating, reading,
+  updating, and deleting memberships for that project.
+
+For operations that take a project or membership ID, Fulfillment resolves the tenant and project
+from the stored object. Tenancy and project membership govern visibility in `Projects/List`.
 
 ### Updating permission rules
 

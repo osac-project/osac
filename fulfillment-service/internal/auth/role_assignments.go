@@ -89,39 +89,64 @@ func (s *authorizationSubject) usePlatformScope() {
 
 // assignRoles maps verified identity claims to canonical Role IDs and resource scopes.
 func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, method string) (authorizationSubject, error) {
-	var subject authorizationSubject
-	if identity.AuthMethod == "jwt" &&
-		(identity.AuthorizedParty == aapSecretReaderClientID || identity.ClientID == aapSecretReaderClientID) {
-		if method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity) {
-			subject.decision.SubjectUser = identity.Username
-			subject.usePlatformScope()
-			subject.addRole(aapSecretReaderRoleID, SystemTenant)
-		}
-		return subject, nil
-	}
-	if identity.ManagedServiceAccountCandidate {
+	switch {
+	case identity.AuthMethod == "jwt" &&
+		(identity.AuthorizedParty == aapSecretReaderClientID || identity.ClientID == aapSecretReaderClientID):
+		return e.assignAAPReaderRole(identity, method), nil
+	case identity.ManagedServiceAccountCandidate:
 		return e.assignManagedRoles(ctx, identity, method)
+	case identity.AuthMethod == "serviceaccount":
+		return e.assignKubernetesServiceAccountRoles(identity.Username, method), nil
+	case identity.AuthMethod == "jwt" && identity.Username != "":
+		return assignKeycloakRoles(identity, method), nil
+	default:
+		return authorizationSubject{}, nil
 	}
-	if identity.AuthMethod == "serviceaccount" {
-		parts := strings.Split(identity.Username, ":")
-		if len(parts) != 4 || parts[0] != "system" || parts[1] != "serviceaccount" || parts[2] == "" || parts[3] == "" {
-			return subject, nil
-		}
-		subject.decision.SubjectUser = parts[3]
-		subject.decision.SubjectTenant = parts[2]
-		subject.decision.SubjectTenants = []string{parts[2]}
-		if slices.Contains(e.emergencyServiceAccounts, identity.Username) {
-			subject.usePlatformScope()
-			subject.addRole(emergencyRoleID, SystemTenant)
-		} else if !projectMembershipMethods.Contains(method) {
-			subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
-		}
-		return subject, nil
-	}
-	if identity.AuthMethod != "jwt" || identity.Username == "" {
-		return subject, nil
-	}
+}
 
+func (e *RoleEvaluator) assignAAPReaderRole(identity *AuthContext, method string) authorizationSubject {
+	var subject authorizationSubject
+	if method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity) {
+		subject.decision.SubjectUser = identity.Username
+		subject.usePlatformScope()
+		subject.addRole(aapSecretReaderRoleID, SystemTenant)
+	}
+	return subject
+}
+
+func (e *RoleEvaluator) assignKubernetesServiceAccountRoles(username, method string) authorizationSubject {
+	var subject authorizationSubject
+	namespace, name, ok := parseKubernetesServiceAccountUsername(username)
+	if !ok {
+		return subject
+	}
+	subject.decision.SubjectUser = name
+	subject.decision.SubjectTenant = namespace
+	subject.decision.SubjectTenants = []string{namespace}
+
+	if slices.Contains(e.emergencyServiceAccounts, username) {
+		subject.usePlatformScope()
+		subject.addRole(emergencyRoleID, SystemTenant)
+	} else if !projectMembershipMethods.Contains(method) {
+		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
+	}
+	return subject
+}
+
+func parseKubernetesServiceAccountUsername(username string) (namespace, name string, ok bool) {
+	account, ok := strings.CutPrefix(username, "system:serviceaccount:")
+	if !ok {
+		return "", "", false
+	}
+	namespace, name, ok = strings.Cut(account, ":")
+	if !ok || namespace == "" || name == "" || strings.Contains(name, ":") {
+		return "", "", false
+	}
+	return namespace, name, true
+}
+
+func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubject {
+	var subject authorizationSubject
 	subject.decision.SubjectUser = identity.Username
 	tenants, _ := OrganizationNames(identity.Organization)
 	tenants = slices.DeleteFunc(tenants, func(tenant string) bool { return tenant == "" || tenant == "*" })
@@ -134,12 +159,12 @@ func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, 
 	if matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) {
 		subject.usePlatformScope()
 		subject.addRole(platformClientRoleID, SystemTenant)
-		return subject, nil
+		return subject
 	}
 	if matchesClient(identity, "osac-ui-backend") {
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
-		return subject, nil
+		return subject
 	}
 
 	realmRoles, _ := identity.RealmAccess["roles"].([]any)
@@ -155,7 +180,7 @@ func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, 
 	default:
 		subject.assignHumanRoles(identity, realmRoles, method)
 	}
-	return subject, nil
+	return subject
 }
 
 // isAAPReader validates all claims required by the dedicated issuer-bound grant.

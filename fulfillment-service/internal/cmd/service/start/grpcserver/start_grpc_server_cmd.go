@@ -1072,10 +1072,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	return shutdown.Wait()
 }
 
-// anonymousMethodsRegex is regular expression for the methods that are considered public, including the capabilities,
-// JWKS, and health methods. These will skip authentication and authorization. gRPC reflection requires a valid JWT
-// and a Role grant.
-const anonymousMethodsRegex = `^/(osac\.public\.v1\.(Capabilities/|JsonWebKeySet/)|grpc\.health\.).*$`
+var anonymousMethodsRegex = catalog.AnonymousMethodRegex()
 
 const shortHelp = `Starts the gRPC server`
 
@@ -1085,7 +1082,7 @@ Starts the gRPC server.
 
 const grpcAuthnTypeFlagHelp = `
 _TYPE_ - **Deprecated and ignored.** The service now always uses
-the built-in JWKS authentication and PostgreSQL authorization. This flag
+the built-in JWKS authentication and Role authorization. This flag
 is accepted for backward compatibility but has no effect.
  auth service.`
 

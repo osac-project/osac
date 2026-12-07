@@ -15,21 +15,22 @@ package catalog
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	// These imports ensure that the descriptors of both API layers are registered in the global
-	// registry used by the tests of this suite.
-	_ "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	_ "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // stubFile creates a self-contained file descriptor for the given package, containing one service
@@ -94,7 +95,8 @@ var _ = Describe("Permission catalog", func() {
 				serviceDescs := fileDesc.Services()
 				for i := range serviceDescs.Len() {
 					serviceDesc := serviceDescs.Get(i)
-					if packageDesc == publicPackage && (serviceDesc.Name() == "Capabilities" || serviceDesc.Name() == "JsonWebKeySet") {
+					switch string(serviceDesc.FullName()) {
+					case publicv1.Capabilities_ServiceDesc.ServiceName, publicv1.JsonWebKeySet_ServiceDesc.ServiceName:
 						continue
 					}
 					expectedServices[serviceRuleName(packageDesc, serviceDesc.Name())] = true
@@ -245,6 +247,37 @@ var _ = Describe("Permission catalog", func() {
 			Expect(permissionCatalog.Services()).To(ConsistOf("osac.public.stubwidgets"))
 		})
 
+		It("Classifies discovery services and reflection by fully qualified name", func() {
+			registry := newStubRegistry(
+				stubFile("public.proto", "osac.public.v1", map[string][]string{
+					"Capabilities":   {"Get"},
+					"JsonWebKeySet":  {"Get"},
+					"CapabilitiesV2": {"Get"},
+				}),
+				stubFile("private.proto", "osac.private.v1", map[string][]string{
+					"Capabilities": {"Get"},
+				}),
+				stubFile("reflection.proto", "grpc.reflection.v1", map[string][]string{
+					"ServerReflection": {"ServerReflectionInfo"},
+					"OtherReflection":  {"Get"},
+				}),
+				stubFile("reflection_alpha.proto", "grpc.reflection.v1alpha", map[string][]string{
+					"ServerReflection": {"ServerReflectionInfo"},
+				}),
+			)
+
+			permissionCatalog, err := Build(registry)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(permissionCatalog.Services()).To(ConsistOf(
+				"osac.public.capabilitiesv2", "osac.private.capabilities", "osac.private.reflection",
+			))
+			granted, err := permissionCatalog.Expand(PrivateLayerWildcard, []string{AllMethodsWildcard})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(granted).To(ConsistOf(
+				"osac.private.v1.Capabilities/Get", "grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+			))
+		})
+
 		It("Rejects services that merge under lowercasing", func() {
 			registry := newStubRegistry(stubFile("clash.proto", "osac.public.v1", map[string][]string{
 				"StubWidgets": {"Get"},
@@ -274,3 +307,21 @@ var _ = Describe("Permission catalog", func() {
 		})
 	})
 })
+
+var _ = DescribeTable("Anonymous gRPC methods",
+	func(method string, anonymous bool) {
+		pattern, err := regexp.Compile(AnonymousMethodRegex())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pattern.MatchString(method)).To(Equal(anonymous))
+	},
+	Entry("Public Capabilities", publicv1.Capabilities_Get_FullMethodName, true),
+	Entry("Public JWKS", publicv1.JsonWebKeySet_Get_FullMethodName, true),
+	Entry("Health Check", healthv1.Health_Check_FullMethodName, true),
+	Entry("Health List", healthv1.Health_List_FullMethodName, true),
+	Entry("Health Watch", healthv1.Health_Watch_FullMethodName, true),
+	Entry("Private Capabilities", privatev1.Capabilities_Get_FullMethodName, false),
+	Entry("Reflection", reflectionv1.ServerReflection_ServerReflectionInfo_FullMethodName, false),
+	Entry("A service in the health package", "/grpc.health.v1.HealthAdmin/Check", false),
+	Entry("A service with a similar name", "/osac.public.v1.CapabilitiesAdmin/Get", false),
+	Entry("A package with a similar name", "/osacXpublic.v1.Capabilities/Get", false),
+)

@@ -27,8 +27,9 @@ The only automated coverage of the ServiceMonitor this chart ships is the
 installer's input-validation gate
 (`osac-installer/scripts/test-input-validation.sh`, run by the Helm lint
 workflow). It renders the monitor through the umbrella chart with the
-ServiceMonitor CRD present and asserts the scrape interval's value and
-quoting, and that the schema rejects fractional and Go-only-unit intervals.
+ServiceMonitor CRD present and asserts the scrape interval's value, quoting
+and omission, and that the schema rejects fractional, empty and Go-only-unit
+intervals.
 Nothing asserts the monitor's structure.
 
 One ServiceMonitor selects every scraped Service by the

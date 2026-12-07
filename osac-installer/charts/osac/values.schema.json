@@ -2608,7 +2608,7 @@
     },
     "prometheusDuration": {
       "type": "string",
-      "description": "Prometheus duration (e.g. 30s, 1m, 1h30m, 1d). Integers only: fractional values such as 1.5m are rejected by the ServiceMonitor API. The units are y, w, d, h, m, s and ms; Go's ns and us are not accepted. An empty value is not allowed here, so a scrape falls back to the Prometheus global interval only when serviceMonitor.interval is omitted.",
+      "description": "Prometheus duration (e.g. 30s, 1m, 1h30m, 1d). Integers only: fractional values such as 1.5m are rejected by the ServiceMonitor API. The units are y, w, d, h, m, s and ms; Go's ns and us are not accepted. An empty value is not allowed here; to fall back to the Prometheus global interval set serviceMonitor.interval to null, which omits the field, or to \"0\", which says the same thing explicitly.",
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$"

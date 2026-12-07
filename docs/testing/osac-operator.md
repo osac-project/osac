@@ -28,8 +28,8 @@ The chart ships a ServiceMonitor for the controller-runtime secure metrics
 endpoint. The only automated coverage is the installer's input-validation
 gate (`osac-installer/scripts/test-input-validation.sh`, run by the Helm lint
 workflow), which renders it through the umbrella chart with the ServiceMonitor
-CRD present and asserts the scrape interval's value and quoting. Its HTTPS
-scheme, ServiceAccount token, TLS config, selector-to-Service agreement and
+CRD present and asserts the scrape interval's value, quoting and omission. Its
+HTTPS scheme, scraper ServiceAccount token, TLS config, selector agreement and
 the `.Capabilities.APIVersions.Has` guard that keeps a cluster without the
 Prometheus operator CRDs installable are all unasserted. Verify by hand when
 changing the metrics Service's labels or ports, the ServiceMonitor, or

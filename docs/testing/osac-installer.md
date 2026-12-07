@@ -131,7 +131,10 @@ renders each monitor through the umbrella with the ServiceMonitor CRD present
 and asserts the scrape interval's value and quoting, because the CRD types
 `interval` as a string: a bare `0` is rejected at apply time while
 `helm template` accepts it, so an exit-status check cannot see the fault. The
-schema side rejects fractional and Go-only-unit intervals. 18 cases, six per
+same reason covers the null case, where the field has to be omitted rather
+than rendered as a YAML null, and where the schema cannot help — Helm drops a
+nulled key while coalescing and `interval` is not required. The schema side
+rejects fractional, empty and Go-only-unit intervals. 21 cases, seven per
 chart.
 
 Nothing asserts those monitors' structure — selectors, endpoint TLS or the

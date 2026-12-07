@@ -343,8 +343,10 @@ kafka:
 serviceMonitor:
   enabled: true
 
-  # Scrape interval. The endpoints are cheap but wide: the gRPC server returns
-  # about 3000 series, mostly db_operation_duration buckets.
+  # Scrape interval, a Prometheus duration. The endpoints are cheap but wide:
+  # the gRPC server returns about 3000 series, mostly db_operation_duration
+  # buckets. Set to null to omit it and inherit the Prometheus global interval;
+  # "0" does the same thing explicitly.
   interval: 60s
 
   # Extra labels for Prometheus installations that select monitors by label

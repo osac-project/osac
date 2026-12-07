@@ -1462,6 +1462,38 @@ rendered_interval() {
   fi
 }
 
+# Render with the ServiceMonitor CRD present and require that the named chart's
+# monitor carries no interval at all. A null interval has to omit the field:
+# emitting `interval:` would be a YAML null, which the API server rejects for a
+# string field, and neither the schema (Helm drops a nulled key, and interval is
+# not required) nor rendered_interval's unquoted-form guard (which needs a
+# character after the space) would notice.
+rendered_no_interval() {
+  local name=$1 monitor=$2
+  shift 2
+  local out="${TMP_DIR}/${name}.yaml"
+  echo "checking ${name} (${monitor} renders no interval)"
+  "${HELM_BIN}" "${COMMON_ARGS[@]}" \
+    --api-versions monitoring.coreos.com/v1/ServiceMonitor "$@" >"${out}"
+  # Slice out this monitor's document so the other two charts' intervals,
+  # which keep their defaults, cannot mask or trip the check.
+  local doc="${TMP_DIR}/${name}.doc.yaml"
+  awk -v src="${monitor}" '
+    /^---$/ { keep = 0 }
+    $0 ~ "^# Source: " src "$" { keep = 1 }
+    keep { print }
+  ' "${out}" >"${doc}"
+  if ! grep -q "kind: ServiceMonitor" "${doc}"; then
+    echo "ERROR: ${name}: ${monitor} rendered no ServiceMonitor to inspect" >&2
+    exit 1
+  fi
+  if grep -Eq "^ *interval:" "${doc}"; then
+    echo "ERROR: ${name}: ${monitor} rendered an interval; null must omit it" >&2
+    grep -nE "^ *interval:" "${doc}" >&2
+    exit 1
+  fi
+}
+
 # A valid configuration still renders end to end (AC: supported valid
 # configurations are unaffected by the gate).
 render_success valid-defaults
@@ -1551,8 +1583,8 @@ for sm_chart in service operator bmf; do
     "scrape-interval-go-only-unit-${sm_chart}" \
     "(${sm_chart}\.serviceMonitor\.interval|/${sm_chart}/serviceMonitor/interval)" \
     --set-string "${sm_chart}.serviceMonitor.interval=100us"
-  # Empty renders `interval:` as YAML null, which the CRD rejects for a
-  # string field; omit the key instead to fall back to the global interval.
+  # An empty string is a typo, not an opt-out: minLength rejects it, so it
+  # never reaches the template. Null is the opt-out, asserted below.
   render_failure_matching \
     "scrape-interval-empty-${sm_chart}" \
     "(${sm_chart}\.serviceMonitor\.interval|/${sm_chart}/serviceMonitor/interval)" \
@@ -1576,6 +1608,16 @@ for sm_chart in service operator bmf; do
     "scrape-interval-days-rendered-${sm_chart}" \
     '"1d"' \
     --set-string "${sm_chart}.serviceMonitor.interval=1d"
+  # The other documented way to inherit the global interval: nulling the key
+  # has to omit the field, not emit a YAML null. The schema cannot catch a
+  # null here -- Helm drops the key while coalescing and interval is not
+  # required -- so the template guard is the only thing standing between this
+  # value and a manifest the API server rejects. --set, not --set-string,
+  # which would pass the literal string "null".
+  rendered_no_interval \
+    "scrape-interval-null-${sm_chart}" \
+    "osac/charts/${sm_chart}/templates/servicemonitor.yaml" \
+    --set "${sm_chart}.serviceMonitor.interval=null"
 done
 
 # bmaas-netbox-ci is a valid profile the gate must not block: it relies on

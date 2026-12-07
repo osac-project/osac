@@ -34,10 +34,15 @@ spec:
   - port: https
     scheme: https
     path: /metrics
-    {{- /* Quoted: the CRD types interval as a string, and an unquoted 0 --
-    a valid Prometheus duration meaning "use the global interval" -- is a YAML
-    integer, which the API server rejects. */}}
-    interval: {{ .Values.serviceMonitor.interval | quote }}
+    {{- /* Guarded so a null interval omits the field and the scrape inherits
+    the Prometheus global interval; rendering it unconditionally would emit a
+    YAML null, which the API server rejects for a string field. Quoted for the
+    same reason: the CRD types interval as a string, and an unquoted 0 -- a
+    valid Prometheus duration also meaning "use the global interval" -- is a
+    YAML integer. */}}
+    {{- with .Values.serviceMonitor.interval }}
+    interval: {{ . | quote }}
+    {{- end }}
     authorization:
       type: Bearer
       credentials:

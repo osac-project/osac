@@ -825,6 +825,12 @@ def cluster_order_agents(*, k8s: K8sClient, co_name: str, namespace: str) -> lis
     ]
 
 
+def _check_worker_installation_failure(cluster: dict[str, Any]) -> None:
+    condition = _condition(cluster.get("object", {}), "CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED")
+    if condition.get("status") == "CONDITION_STATUS_TRUE" and condition.get("reason") == "InstallationFailed":
+        raise AssertionError("Worker installation failed: InstallationFailed")
+
+
 def wait_for_worker_agents(
     *, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int
 ) -> list[dict[str, Any]]:
@@ -878,7 +884,9 @@ def _agent_installed(agent: dict[str, Any]) -> bool:
     )
 
 
-def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int) -> None:
+def wait_for_worker_installation(
+    *, grpc: GRPCClient, uuid: str, k8s: K8sClient, co_name: str, namespace: str, expected_agents: int
+) -> None:
     """Report install progress until every worker Agent reports itself installed."""
     logger.info("CaaS phase: starting install")
     previous = ""
@@ -886,6 +894,7 @@ def wait_for_worker_installation(*, k8s: K8sClient, co_name: str, namespace: str
 
     def _check() -> int:
         nonlocal previous, last_agents
+        _check_worker_installation_failure(grpc.get_cluster(cluster_id=uuid))
         agents = cluster_order_agents(k8s=k8s, co_name=co_name, namespace=namespace)
         last_agents = agents
         installed = sum(1 for agent in agents if _agent_installed(agent))

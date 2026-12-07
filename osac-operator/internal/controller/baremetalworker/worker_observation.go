@@ -28,10 +28,11 @@ type bmiGetResult struct {
 // mutation: a create/delete/bind ends the invocation and a fresh observation
 // supplies the next one.
 type workerObservation struct {
-	byID   map[string]*privatev1.BareMetalInstance
-	byName map[string][]*privatev1.BareMetalInstance
-	gets   map[string]bmiGetResult
-	agents *unstructured.UnstructuredList
+	byID         map[string]*privatev1.BareMetalInstance
+	byName       map[string][]*privatev1.BareMetalInstance
+	gets         map[string]bmiGetResult
+	agents       *unstructured.UnstructuredList
+	installation map[string]metav1.ConditionStatus
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
@@ -149,7 +150,7 @@ func (r *Reconciler) observeExistingWorkers(ctx context.Context, co *v1alpha1.Cl
 	// supplies the snapshot and never re-derives phases elsewhere.
 	if o.agents != nil {
 		var err error
-		workers, err = projectAgentWorkerPhases(co, workers, o.agents)
+		workers, o.installation, err = projectAgentWorkerPhases(co, workers, o.agents)
 		if err != nil {
 			return nil, err
 		}

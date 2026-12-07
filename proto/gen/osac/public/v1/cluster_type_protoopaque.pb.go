@@ -245,8 +245,11 @@ const (
 	// Indicates that the cluster is degraded.
 	ClusterConditionType_CLUSTER_CONDITION_TYPE_DEGRADED ClusterConditionType = 4
 	// Indicates that provisioning of one or more worker nodes has failed. Automatic retries may still be in progress;
-	// this does not imply that the cluster as a whole is unusable. The message contains the number of failed workers
-	// and, when available, retry attempt counts and next retry times, without infrastructure identifiers or backend errors.
+	// this does not imply that the cluster as a whole is unusable. For ordinary failures, the message contains the
+	// failed-worker count and available retry details, without infrastructure identifiers or backend errors.
+	// The optional reason `InstallationFailed` reports an observed terminal installation failure of a currently bound
+	// active worker. This is diagnostic only and does not start retries or change cluster readiness. It is cleared
+	// when that observation no longer applies, even if ordinary worker failures keep this condition true.
 	ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_FAILED ClusterConditionType = 5
 	// Indicates that worker provisioning cannot proceed because an infrastructure prerequisite is not ready, such as
 	// the provisioning environment or the required RHCOS image. Cloud Infrastructure Admin intervention is required.

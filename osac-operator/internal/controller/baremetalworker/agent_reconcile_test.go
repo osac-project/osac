@@ -50,7 +50,7 @@ func reconcileAgentStage(
 ) ([]v1alpha1.WorkerStatus, ctrl.Result, error) {
 	o := indexWorkerBMIs(nil)
 	o.agents = agents
-	projected, err := projectAgentWorkerPhases(co, workers, agents)
+	projected, _, err := projectAgentWorkerPhases(co, workers, agents)
 	if err != nil {
 		return nil, ctrl.Result{}, err
 	}
@@ -522,7 +522,7 @@ var _ = It("observes Agents before selecting slots and classifying stale ignitio
 	for i := range agents.Items {
 		agents.Items[i].SetNamespace(co.Namespace)
 	}
-	projected, err := projectAgentWorkerPhases(co, co.Status.Workers, agents)
+	projected, _, err := projectAgentWorkerPhases(co, co.Status.Workers, agents)
 	Expect(err).NotTo(HaveOccurred())
 	co.Status.Workers = projected
 	plan := planWorkerSlots(co)

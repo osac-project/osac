@@ -22,6 +22,7 @@ import (
 
 const (
 	agentInstallAPIVersion = assistedservice.AgentInstallAPIVersion
+	agentKnownUnboundState = "known-unbound"
 
 	agentBareMetalRoleLabel = "agentBareMetal"
 	workerNameLabel         = "osac.openshift.io/worker-name"

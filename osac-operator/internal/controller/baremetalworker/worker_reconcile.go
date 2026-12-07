@@ -32,8 +32,18 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !workerSlicesEqual(co.Status.Workers, workers) {
-		if err := r.updateWorkerStatus(ctx, co, workers); err != nil {
+	next := co.DeepCopy()
+	next.Status.Workers = workers
+	observationChanged := setWorkerInstallationCondition(next, observed.installation)
+	workersChanged := !workerSlicesEqual(co.Status.Workers, workers)
+	if workersChanged {
+		if err := setWorkerSummary(next); err != nil {
+			return ctrl.Result{}, err
+		}
+		setWorkersFailedCondition(next)
+	}
+	if workersChanged || observationChanged {
+		if err := r.patchStatusFromBase(ctx, co, next); err != nil {
 			return ctrl.Result{}, err
 		}
 		return workerBoundaryRequeue(), nil

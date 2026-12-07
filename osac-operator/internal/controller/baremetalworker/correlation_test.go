@@ -243,7 +243,7 @@ var _ = Describe("Agent Installed phase projection", func() {
 				makeAgent("w-0", conditionStatus, debugInstalled),
 			}}
 
-			workers, err := projectAgentWorkerPhases(&v1alpha1.ClusterOrder{}, workers, agents)
+			workers, _, err := projectAgentWorkerPhases(&v1alpha1.ClusterOrder{}, workers, agents)
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(workers[0].Phase).To(Equal(wantPhase))
@@ -424,7 +424,7 @@ var _ = It("rejects ambiguous Agents with duplicate worker labels", func() {
 	agents := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*first, *second}}
 
 	co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "osac"}}
-	got, err := projectAgentWorkerPhases(co, workers, agents)
+	got, _, err := projectAgentWorkerPhases(co, workers, agents)
 	Expect(err).ToNot(HaveOccurred(), "duplicate worker labels returned an error instead of failing closed: %v", err)
 	// A shared worker-name label is not authorization: readiness needs exactly one
 	// distinct compatible UID, so two claimants must fail closed.

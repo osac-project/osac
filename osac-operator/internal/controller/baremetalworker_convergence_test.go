@@ -1453,14 +1453,43 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(fc.CreateCalls()).To(HaveLen(createsBefore))
 		Expect(getAgent(agent.GetName()).GetResourceVersion()).To(Equal(version), "status repair must not rebind the Agent")
 
+		// Reason-only failures persist without changing phase, history or retries.
+		failed := getAgent(agent.GetName())
+		Expect(unstructured.SetNestedMap(failed.Object, map[string]interface{}{
+			"name": co.Name, "namespace": co.Namespace,
+		}, "spec", "clusterDeploymentName")).To(Succeed())
+		Expect(unstructured.SetNestedSlice(failed.Object, []interface{}{map[string]interface{}{
+			"type": "Installed", "status": "False", "reason": "Installing",
+		}}, "status", "conditions")).To(Succeed())
+		Expect(k8sClient.Update(ctx, failed)).To(Succeed())
+		step()
+		failed = getAgent(agent.GetName())
+		Expect(unstructured.SetNestedSlice(failed.Object, []interface{}{map[string]interface{}{
+			"type": "Installed", "status": "False", "reason": "InstallationFailed", "message": "private detail",
+		}}, "status", "conditions")).To(Succeed())
+		Expect(k8sClient.Update(ctx, failed)).To(Succeed())
+		before := getOrder().Status.Workers
+		step()
+		condition := apimeta.FindStatusCondition(getOrder().Status.Conditions, api.ConditionWorkerInstallationFailed)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		Expect(condition.Reason).To(Equal("InstallationFailed"))
+		Expect(condition.Message).To(Equal("1 worker nodes failed installation"))
+		Expect(getOrder().Status.Workers).To(Equal(before))
+		version = getOrder().ResourceVersion
+		step()
+		Expect(getOrder().ResourceVersion).To(Equal(version), "unchanged observations must not write status")
+
 		// Installed progression is observed by another fresh invocation, still without a rebind.
 		installed := getAgent(agent.GetName())
+		unstructured.RemoveNestedField(installed.Object, "status", "conditions")
 		Expect(unstructured.SetNestedField(installed.Object, "installed", "status", "debugInfo", "state")).To(Succeed())
 		Expect(k8sClient.Update(ctx, installed)).To(Succeed())
 		version = getAgent(agent.GetName()).GetResourceVersion()
 		_, err = run()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(getOrder().Status.Workers[0].Phase).To(Equal("Ready"))
+		Expect(apimeta.FindStatusCondition(getOrder().Status.Conditions, api.ConditionWorkerInstallationFailed)).To(BeNil())
 		Expect(getOrder().Status.Workers[0].ReadySince).NotTo(BeNil())
 		Expect(fc.CreateCalls()).To(HaveLen(createsBefore))
 		Expect(getAgent(agent.GetName()).GetResourceVersion()).To(Equal(version))

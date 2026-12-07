@@ -990,6 +990,32 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			Expect(cond.GetMessage()).NotTo(ContainSubstring("bm-w-4"))
 			Expect(cond.GetMessage()).NotTo(ContainSubstring("AgentRegistrationTimeout"))
 			Expect(cond.GetMessage()).NotTo(ContainSubstring("gRPC"))
+
+			// An installation observation augments retries; clearing only its reason
+			// must still write feedback while the aggregate condition remains true.
+			retryMessage := cond.GetMessage()
+			Expect(k8sClient.Get(testCtx, typeNamespacedName, co)).To(Succeed())
+			co.SetStatusCondition(osacv1alpha1.ConditionWorkerInstallationFailed, metav1.ConditionTrue,
+				"mutable internal observation", "InstallationFailed")
+			Expect(k8sClient.Status().Update(testCtx, co)).To(Succeed())
+			_, err = reconciler.Reconcile(testCtx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cond.GetReason()).To(Equal("InstallationFailed"))
+			Expect(cond.GetMessage()).To(Equal(retryMessage + "; Worker installation failed"))
+			transition := proto.Clone(cond.GetLastTransitionTime())
+			co.RemoveStatusCondition(osacv1alpha1.ConditionWorkerInstallationFailed)
+			Expect(k8sClient.Status().Update(testCtx, co)).To(Succeed())
+			updates := mockClient.updateCount
+			_, err = reconciler.Reconcile(testCtx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockClient.updateCount).To(Equal(updates + 1))
+			Expect(cond.HasReason()).To(BeFalse())
+			Expect(cond.GetMessage()).To(Equal(retryMessage))
+			Expect(proto.Equal(cond.GetLastTransitionTime(), transition)).To(BeTrue())
+			_, err = reconciler.Reconcile(testCtx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mockClient.updateCount).To(Equal(updates + 1))
+
 		})
 
 		type retryDetailsCase struct {

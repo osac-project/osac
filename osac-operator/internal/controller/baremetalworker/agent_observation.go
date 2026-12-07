@@ -7,6 +7,9 @@ import (
 	"context"
 	"fmt"
 
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -61,8 +64,9 @@ func (r *Reconciler) listAgents(ctx context.Context, co *v1alpha1.ClusterOrder) 
 // Failed/Unbinding/Deleting workers are never projected back into a normal phase.
 func projectAgentWorkerPhases(
 	co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, agents *unstructured.UnstructuredList,
-) ([]v1alpha1.WorkerStatus, error) {
+) ([]v1alpha1.WorkerStatus, map[string]metav1.ConditionStatus, error) {
 	result := append([]v1alpha1.WorkerStatus(nil), workers...)
+	installation := make(map[string]metav1.ConditionStatus)
 	for i := range result {
 		w := &result[i]
 		if !eligibleForAgentObservation(*w) {
@@ -70,16 +74,18 @@ func projectAgentWorkerPhases(
 		}
 		association := associateEstablishedAgent(agents.Items, co, w.Name)
 		if err := association.err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if association.state == agentEstablished {
 			w.Phase = deriveWorkerPhase(association.agent, w.Name)
+			installation[w.Name] = workerInstallationStatus(association.agent, co)
 			continue
 		}
 		// No established association (absent or ambiguous): never advance readiness.
 		w.Phase = workerPhaseWaitingForAgent
+		installation[w.Name] = metav1.ConditionUnknown
 	}
-	return result, nil
+	return result, installation, nil
 }
 
 func eligibleForAgentObservation(w v1alpha1.WorkerStatus) bool {
@@ -120,4 +126,60 @@ func agentInstalled(agent *unstructured.Unstructured) bool {
 
 	state, _, _ := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")
 	return state == "installed"
+}
+
+// workerInstallationStatus uses the same verified association as phase projection.
+// An explicitly detached or deleting Agent cannot report a current installation.
+func workerInstallationStatus(agent *unstructured.Unstructured, co *v1alpha1.ClusterOrder) metav1.ConditionStatus {
+	if tenant := agent.GetAnnotations()[tenantAnnotationKey]; tenant != "" && tenant != tenantOf(co) {
+		return metav1.ConditionFalse
+	}
+	name, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "name")
+	namespace, _, _ := unstructured.NestedString(agent.Object, "spec", "clusterDeploymentName", "namespace")
+	state, _, _ := unstructured.NestedString(agent.Object, "status", "debugInfo", "state")
+	if agent.GetUID() == "" || !agent.GetDeletionTimestamp().IsZero() || name == "" || namespace == "" ||
+		state == agentUnbindingState || state == agentKnownUnboundState {
+		return metav1.ConditionFalse
+	}
+	conditions, _, _ := unstructured.NestedSlice(agent.Object, "status", "conditions")
+	for _, raw := range conditions {
+		condition, ok := raw.(map[string]interface{})
+		if !ok || condition["type"] != "Installed" {
+			continue
+		}
+		if condition["status"] == "False" && condition["reason"] == "InstallationFailed" {
+			return metav1.ConditionTrue
+		}
+		if condition["status"] == "True" || condition["status"] == "False" {
+			return metav1.ConditionFalse
+		}
+		return metav1.ConditionUnknown
+	}
+	if agentInstalled(agent) {
+		return metav1.ConditionFalse
+	}
+	return metav1.ConditionUnknown
+}
+
+// Keep the last complete observation through unrelated journal writes and read
+// errors. The next observation runs before lifecycle work or binding a new attempt.
+func setWorkerInstallationCondition(co *v1alpha1.ClusterOrder, installation map[string]metav1.ConditionStatus) bool {
+	failed, unknown := 0, false
+	for _, w := range planWorkerSlotsFor(co, co.Status.Workers).selected {
+		switch installation[w.Name] {
+		case metav1.ConditionTrue:
+			failed++
+		case metav1.ConditionUnknown:
+			unknown = true
+		}
+	}
+	if failed > 0 {
+		return co.SetStatusCondition(v1alpha1.ConditionWorkerInstallationFailed, metav1.ConditionTrue,
+			fmt.Sprintf("%d worker nodes failed installation", failed), "InstallationFailed")
+	}
+	if unknown && apimeta.FindStatusCondition(co.Status.Conditions, v1alpha1.ConditionWorkerInstallationFailed) != nil {
+		return co.SetStatusCondition(v1alpha1.ConditionWorkerInstallationFailed, metav1.ConditionUnknown,
+			"Worker installation observation unavailable", "ObservationUnavailable")
+	}
+	return co.RemoveStatusCondition(v1alpha1.ConditionWorkerInstallationFailed)
 }

@@ -411,7 +411,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
 		for _, c := range computed.Conditions {
-			if c.Type == v1alpha1.ConditionWorkersFailed ||
+			if c.Type == v1alpha1.ConditionWorkersFailed || c.Type == v1alpha1.ConditionWorkersStalled ||
 				(terminalPhase && c.Type == v1alpha1.ConditionProgressing) ||
 				(deleting && c.Type == v1alpha1.ConditionDeleting) ||
 				c.Type == string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady) {
@@ -1315,7 +1315,6 @@ func (r *ClusterOrderReconciler) findNamespace(ctx context.Context, instance *v1
 func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.Request, instance *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting clusterorder")
-
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
@@ -1351,7 +1350,6 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	if err != nil || !done {
 		return cleanupResult, err
 	}
-
 	// Handle deprovisioning via provider
 	// Waits for provision job termination and polls deprovision job if needed
 	deprovisionResult, err := r.handleDeprovisioning(ctx, instance)

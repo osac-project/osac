@@ -3029,10 +3029,11 @@ var _ = Describe("syncStatus", func() {
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				NetworkAttachmentStatuses: []bmfov1alpha1.BareMetalNetworkAttachmentStatus{
 					{
-						Interface: "data-0",
-						SubnetRef: "subnet-abc",
-						IPAddress: "10.0.1.5",
-						Primary:   true,
+						Interface:  "data-0",
+						SubnetRef:  "subnet-abc",
+						IPAddress:  "10.0.1.5",
+						MACAddress: "AA:BB:CC:DD:EE:FF",
+						Primary:    true,
 					},
 				},
 			},
@@ -3043,7 +3044,91 @@ var _ = Describe("syncStatus", func() {
 		Expect(statuses[0].GetInterface()).To(Equal("data-0"))
 		Expect(statuses[0].GetSubnetRef()).To(Equal("subnet-abc"))
 		Expect(statuses[0].GetIpAddress()).To(Equal("10.0.1.5"))
+		Expect(statuses[0].GetMacAddress()).To(Equal("aa:bb:cc:dd:ee:ff"))
 		Expect(statuses[0].GetPrimary()).To(BeTrue())
+	})
+
+	It("should project networking stage completion times from K8s CR conditions", func() {
+		t := newTask(0)
+		handoff := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
+		discovered := metav1.NewTime(handoff.Add(2 * time.Minute))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{
+					{
+						Type:               string(bmfov1alpha1.HostConditionNetworkHandoffComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: handoff,
+					},
+					{
+						Type:               string(bmfov1alpha1.HostConditionIPDiscoveryComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: discovered,
+					},
+				},
+			},
+		}
+		t.syncStatus(object)
+		status := t.bareMetalInstance.GetStatus()
+		Expect(status.GetNetworkHandoffCompleteAt()).NotTo(BeNil())
+		Expect(status.GetNetworkHandoffCompleteAt().AsTime()).To(Equal(handoff.Time))
+		Expect(status.GetIpDiscoveryCompleteAt()).NotTo(BeNil())
+		Expect(status.GetIpDiscoveryCompleteAt().AsTime()).To(Equal(discovered.Time))
+	})
+
+	It("should keep the reported transition time on a mirrored condition", func() {
+		t := newTask(0)
+		transition := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: transition,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(transition.Time))
+	})
+
+	It("should take a newer source transition time while the mirrored status is unchanged", func() {
+		stale := timestamppb.New(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+		reprovisioned := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		t := &task{
+			r: &function{logger: logger},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-sync-test",
+				Status: privatev1.BareMetalInstanceStatus_builder{
+					Conditions: []*privatev1.BareMetalInstanceCondition{
+						privatev1.BareMetalInstanceCondition_builder{
+							Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+							Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+							LastTransitionTime: stale,
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: reprovisioned,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(reprovisioned.Time))
 	})
 
 	It("should sync multiple network attachment statuses preserving order", func() {
@@ -3643,4 +3728,13 @@ type fakeBareMetalInstanceTypesClient struct {
 
 func (c *fakeBareMetalInstanceTypesClient) Get(ctx context.Context, req *privatev1.BareMetalInstanceTypesGetRequest, opts ...grpc.CallOption) (*privatev1.BareMetalInstanceTypesGetResponse, error) {
 	return c.getResponse, c.getError
+}
+
+func conditionOf(t *task, conditionType privatev1.BareMetalInstanceConditionType) *privatev1.BareMetalInstanceCondition {
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() == conditionType {
+			return condition
+		}
+	}
+	return nil
 }

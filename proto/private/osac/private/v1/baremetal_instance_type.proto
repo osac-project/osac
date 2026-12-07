@@ -230,6 +230,19 @@ message BareMetalInstanceStatus {
   // protect host references held by FabricDomains. BMF assigns a host once and
   // does not reassign after failure, so a non-empty projected value is current.
   string external_host_name = 10 [(cleanapi.field).private = true];
+
+  // Records when the network handoff to the fabric port completed, as reported
+  // by the provisioning backend. CaaS worker binding uses this as the origin of
+  // its agent registration deadline.
+  //
+  // This will be empty until the handoff has completed.
+  optional google.protobuf.Timestamp network_handoff_complete_at = 11 [(cleanapi.field).private = true];
+
+  // Records when DHCP lease discovery completed, as reported by the
+  // provisioning backend.
+  //
+  // This will be empty until discovery has completed.
+  optional google.protobuf.Timestamp ip_discovery_complete_at = 12 [(cleanapi.field).private = true];
 }
 
 // Runtime networking state for a single bare metal network attachment.
@@ -245,6 +258,10 @@ message BareMetalNetworkAttachmentStatus {
 
   // Whether this attachment is the primary (default gateway) attachment.
   bool primary = 4;
+
+  // MAC address the fabric bound to the discovered lease, lowercased
+  // (e.g. "aa:bb:cc:dd:ee:ff"). Empty until the lease is discovered.
+  string mac_address = 5 [(cleanapi.field).private = true];
 }
 
 // Physical NIC MAC address discovered from the inventory backend.

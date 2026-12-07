@@ -575,6 +575,8 @@ else ifeq ($(PROFILE),dev-full)
 	@$(KIND_RUNTIME_CMD) check
 	@$(KIND_RUNTIME_CMD) create-cluster "$(KIND_CLUSTER_NAME)" "$(KIND_CONFIG)" "$$KIND_KUBECONFIG"
 else
+	@command -v python3 >/dev/null || { \
+		echo 'ERROR: python3 is required to install Kind infrastructure. Add Python 3 to PATH and retry.' >&2; exit 1; }
 	@source scripts/lib.sh; \
 	if kind get nodes --name "$(KIND_CLUSTER_NAME)" | grep -q .; then \
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' already exists"; \

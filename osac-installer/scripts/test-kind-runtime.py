@@ -609,8 +609,8 @@ create_cluster osac-dev config.yaml {shlex.quote(str(kubeconfig))}
             "helm-infra-deps must keep the vendored osac-infra archives")
         self.assertIn("dependency build", self.log.read_text())
 
-    def run_direct_infra(self, cluster_name=None, skip_deps=True):
-        """Run install-infra with mocked helm, skipping the dependency targets."""
+    def run_direct_infra(self, cluster_name=None, skip_deps=True, *, make_args=("install-infra",)):
+        """Run an installer goal with mocked Helm and kubectl."""
         self.write_command("helm", r'''
 if [[ "$1" == version ]]; then echo v3.0.0; exit 0; fi
 printf 'helm %s\n' "$*" >> "$MOCK_LOG"
@@ -634,11 +634,25 @@ fi
             args += ["-o", "helm-osac-deps", "-o", "helm-infra-deps"]
         return subprocess.run(
             args + [
-                "install-infra", "PLATFORM=kind", "PROFILE=dev", "NS=osac",
+                *make_args, "PLATFORM=kind", "PROFILE=dev", "NS=osac",
                 f"KIND_CLUSTER_NAME={cluster_name or self.cluster_name}",
                 f"KIND_KUBECONFIG={self.directory / 'cluster.kubeconfig'}"],
             env=self.env, text=True, capture_output=True, timeout=15,
         )
+
+    def test_kind_install_requires_python_before_cluster_changes(self):
+        for command in ("bash", "env", "awk", "sed", "basename", "dirname",
+                        "grep", "mktemp", "rm", "date", "cat"):
+            (self.bin / command).symlink_to(shutil.which(command))
+        self.env.update(PATH=str(self.bin), KIND_EXPERIMENTAL_PROVIDER="docker", MOCK_KIND_NODES="")
+        for make_args in (("install-infra",), ("install",), ("-j4", "install")):
+            with self.subTest(make_args=make_args):
+                self.log.unlink(missing_ok=True)
+                result = self.run_direct_infra(make_args=make_args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("python3 is required to install Kind infrastructure", result.stderr)
+                install_commands = ("kind ", "kubectl ", "helm upgrade ", "helm pull ")
+                self.assertFalse(any(cmd.startswith(install_commands) for cmd in self.commands()), self.commands())
 
     def test_trust_manager_pull_retries_before_install(self):
         for pull_failures, install_status, expected_pulls in ((1, 0, 2), (3, 0, 3), (0, 1, 1)):

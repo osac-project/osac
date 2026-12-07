@@ -37,6 +37,9 @@ const (
 	clusterUpgradeReasonClusterBlocked    = "ClusterStateBlocked"
 	clusterUpgradeReasonAdmissible        = "Admissible"
 	clusterUpgradeReasonAwaitingReadiness = "AwaitingReadiness"
+
+	clusterUpgradeMessageAwaitingReadiness      = "Observed control-plane and node-pool versions are not yet established."
+	clusterUpgradeMessageWaitingForControlPlane = "Waiting for control plane upgrade"
 )
 
 // clusterUpgradeAdmissible reports whether the server-owned gate explicitly admits a
@@ -53,9 +56,6 @@ func clusterUpgradeHasActiveAttempt(status *privatev1.ClusterStatus) bool {
 
 func clusterUpgradeReady(cluster *privatev1.Cluster) bool {
 	status := cluster.GetStatus()
-	if !clusterStateAllowsSpecUpdate(status.GetState()) {
-		return false
-	}
 	controlPlaneAvailable := findClusterCondition(status.GetConditions(),
 		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE)
 	workersReady := findClusterCondition(status.GetConditions(),
@@ -100,7 +100,7 @@ func reconcileClusterUpgradeAdmissibility(current, candidate *privatev1.Cluster)
 			fmt.Sprintf("Cluster state %s cannot accept an upgrade.", status.GetState()))
 	case !clusterUpgradeReady(candidate):
 		setClusterUpgradeAdmissible(status, currentGate, false, clusterUpgradeReasonAwaitingReadiness,
-			"Observed control-plane and node-pool versions are not yet established.")
+			clusterUpgradeMessageAwaitingReadiness)
 	default:
 		setClusterUpgradeAdmissible(status, currentGate, true, clusterUpgradeReasonAdmissible,
 			"A new cluster upgrade request may be admitted.")
@@ -299,7 +299,7 @@ func createClusterUpgradeAttempt(current, candidate *privatev1.Cluster,
 		AcceptedTime:        now,
 		StateTransitionTime: now,
 		State:               privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING,
-		Message:             "Waiting for control plane upgrade",
+		Message:             clusterUpgradeMessageWaitingForControlPlane,
 	}.Build()
 
 	appendClusterUpgradeHistory(candidate, []*privatev1.ClusterUpgradeHistoryEntry{entry})
@@ -342,8 +342,7 @@ func applyClusterNodeSetUpgradeTargets(candidate *privatev1.Cluster, names []str
 // feedback for the current attempt.
 func mergeClusterUpgradeHistory(current, candidate *privatev1.Cluster,
 	mask *fieldmaskpb.FieldMask, requestAttemptID string,
-	requestActive *privatev1.ClusterUpgradeAttemptState,
-	resolvedTarget *privatev1.ClusterVersion) {
+	requestActive *privatev1.ClusterUpgradeAttemptState) {
 	attemptID := current.GetStatus().GetUpgradeAttemptId()
 	stored := current.GetStatus().GetUpgradeHistory()
 	result := slices.Clone(stored)
@@ -351,25 +350,10 @@ func mergeClusterUpgradeHistory(current, candidate *privatev1.Cluster,
 		candidate.SetStatus(&privatev1.ClusterStatus{})
 	}
 	candidate.GetStatus().SetUpgradeAttemptId(attemptID)
-	// Admission rejects a new target while an attempt is active. A
-	// same-version replacement is only accepted once no attempt is active.
-	if selectsDifferentClusterUpgradeTarget(current, candidate, mask, resolvedTarget) {
-		candidate.GetStatus().SetActiveUpgradeAttempt(current.GetStatus().GetActiveUpgradeAttempt())
-		candidate.GetStatus().SetUpgradeHistory(stored)
-		return
-	}
 	mergedActive := mergeCurrentClusterUpgradeAttempt(current, candidate, mask, requestAttemptID, requestActive)
 	updateCurrentClusterUpgradeHistory(result, attemptID, mergedActive)
 	candidate.GetStatus().SetActiveUpgradeAttempt(mergedActive)
 	candidate.GetStatus().SetUpgradeHistory(result)
-}
-
-func selectsDifferentClusterUpgradeTarget(current, candidate *privatev1.Cluster,
-	mask *fieldmaskpb.FieldMask, resolvedTarget *privatev1.ClusterVersion) bool {
-	return updateIncludesField(mask, "spec.version") &&
-		current.GetSpec().GetVersion().GetId() != candidate.GetSpec().GetVersion().GetId() &&
-		clusterUpgradeHistoryEntryByID(current.GetStatus().GetUpgradeHistory(),
-			current.GetStatus().GetUpgradeAttemptId()).GetTargetVersion() != resolvedTarget.GetSpec().GetVersion()
 }
 
 func mergeCurrentClusterUpgradeAttempt(current, candidate *privatev1.Cluster,
@@ -475,9 +459,10 @@ func publishClusterNodePoolObservedVersion(candidate *privatev1.Cluster, nodeSet
 	ensureClusterNodeSetStatus(candidate, nodeSetID).SetObservedVersion(targetVersion)
 }
 
-// removeDeletedClusterUpgradeParticipants drops participants removed from spec.
-// Upgrade admission stays closed until observed status also drops the removed
-// node sets.
+// removeDeletedClusterUpgradeParticipants drops node sets from the active
+// attempt when they are absent from the candidate spec, without waiting for
+// status.node_sets to reflect the removal. The upgrade gate remains closed
+// until the observed node-set baseline matches the requested spec.
 func removeDeletedClusterUpgradeParticipants(active *privatev1.ClusterUpgradeAttemptState,
 	candidate *privatev1.Cluster) *privatev1.ClusterUpgradeAttemptState {
 	if active == nil {
@@ -525,7 +510,7 @@ func clusterUpgradeOutcome(active *privatev1.ClusterUpgradeAttemptState) (
 		nodePoolState == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING:
 		return privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PROGRESSING, "Control plane upgrade in progress"
 	default:
-		return privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING, "Waiting for control plane upgrade"
+		return privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING, clusterUpgradeMessageWaitingForControlPlane
 	}
 }
 
@@ -736,15 +721,15 @@ func (s *PrivateClustersServer) validateVersionReferenceUpdate(ctx context.Conte
 
 // advanceClusterUpgradeAfterControlPlaneSuccess schedules the frozen NodePool
 // batch after control-plane success and retires successful attempts.
-func advanceClusterUpgradeAfterControlPlaneSuccess(candidate *privatev1.Cluster) bool {
+func advanceClusterUpgradeAfterControlPlaneSuccess(candidate *privatev1.Cluster) {
 	attemptID := candidate.GetStatus().GetUpgradeAttemptId()
 	active := candidate.GetStatus().GetActiveUpgradeAttempt()
 	if attemptID == "" || active == nil || active.GetControlPlane() == nil {
-		return false
+		return
 	}
 	entry := currentClusterUpgradeHistoryEntry(candidate, attemptID)
 	if entry == nil {
-		return false
+		return
 	}
 	if !isTerminalClusterUpgradeState(entry.GetState()) &&
 		active.GetControlPlane().GetState() == privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED &&
@@ -761,9 +746,7 @@ func advanceClusterUpgradeAfterControlPlaneSuccess(candidate *privatev1.Cluster)
 	if isTerminalClusterUpgradeState(entry.GetState()) &&
 		clusterUpgradeAttemptTerminal(active) {
 		candidate.GetStatus().ClearActiveUpgradeAttempt()
-		return true
 	}
-	return false
 }
 
 // clusterUpgradeAttemptTerminal reports whether every frozen participant

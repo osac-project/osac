@@ -207,25 +207,24 @@ func newClusterOrderFeedbackBridge(hubClient clnt.Client, clustersClient private
 	}
 }
 
-// newClusterOrderSyncUpdate returns a SyncUpdate function that captures hubClient
-// for HostedCluster URL lookups on the Ready phase.
+// newClusterOrderSyncUpdate returns a SyncUpdate function that observes hub
+// resources once per feedback update.
 func newClusterOrderSyncUpdate(hubClient clnt.Client,
 	config FeedbackReconcilerConfig) func(context.Context, *ckv1alpha1.ClusterOrder, *privatev1.Cluster) error {
 	timeouts := config.UpgradeTimeouts.withDefaults()
 	return func(ctx context.Context, clusterOrder *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) error {
-		if err := syncCurrentClusterReadiness(ctx, hubClient, clusterOrder, remote); err != nil {
+		observation, err := syncCurrentClusterReadiness(ctx, hubClient, clusterOrder, remote)
+		if err != nil {
 			return err
 		}
 		syncClusterOrderConditions(ctx, clusterOrder, remote)
 		syncClusterOrderWorkerConditions(clusterOrder, remote)
 		syncClusterOrderPhase(ctx, clusterOrder, remote)
-		if err := syncClusterOrderURLs(ctx, hubClient, clusterOrder, remote); err != nil {
-			return err
-		}
+		syncClusterOrderURLs(clusterOrder, remote, observation.hostedCluster)
 		syncClusterOrderNodeRequests(ctx, clusterOrder, remote)
 		syncClusterOrderObservedVersions(clusterOrder, remote)
 		syncClusterOrderUpgradeObservationsAt(clusterOrder, remote, time.Now(), timeouts)
-		if err := pruneRemovedNodeSetStatuses(ctx, hubClient, clusterOrder, remote); err != nil {
+		if err := pruneRemovedNodeSetStatuses(ctx, hubClient, clusterOrder, remote, observation.nodePools); err != nil {
 			return err
 		}
 		syncClusterOrderAddOnOperators(clusterOrder, remote)
@@ -485,18 +484,21 @@ func currentClusterUpgradeEntry(remote *privatev1.Cluster, attemptID string) *pr
 // pruneRemovedNodeSetStatuses cleans up continuous live status after a removed
 // NodePool disappears. Upgrade participation is handled independently.
 func pruneRemovedNodeSetStatuses(ctx context.Context, hubClient clnt.Client,
-	order *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) error {
+	order *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster,
+	poolList *hypershiftv1beta1.NodePoolList) error {
 	removed := removedNodeSetStatuses(remote)
 	if len(removed) == 0 || order.GetClusterReferenceNamespace() == "" {
 		return nil
 	}
-	pools := &hypershiftv1beta1.NodePoolList{}
-	if err := hubClient.List(ctx, pools, clnt.InNamespace(order.GetClusterReferenceNamespace()),
-		labelSelectorFromInstance(order)); err != nil {
-		return err
+	if poolList == nil {
+		poolList = &hypershiftv1beta1.NodePoolList{}
+		if err := hubClient.List(ctx, poolList, clnt.InNamespace(order.GetClusterReferenceNamespace()),
+			labelSelectorFromInstance(order)); err != nil {
+			return err
+		}
 	}
-	for i := range pools.Items {
-		if name, ok := nodePoolNodeSet(&pools.Items[i]); ok {
+	for i := range poolList.Items {
+		if name, ok := nodePoolNodeSet(&poolList.Items[i]); ok {
 			delete(removed, name)
 		}
 	}
@@ -725,33 +727,42 @@ func fetchHostedControlPlane(ctx context.Context, hubClient clnt.Client,
 	return hcp, nil
 }
 
+type clusterReadinessObservation struct {
+	hostedCluster *hypershiftv1beta1.HostedCluster
+	// Keep the unfiltered list for pruning; nil means readiness did not list it.
+	nodePools *hypershiftv1beta1.NodePoolList
+}
+
 // syncCurrentClusterReadiness publishes the two upgrade-readiness axes from
 // the current HostedCluster and owned NodePools. ClusterOrder installation
 // conditions are intentionally not used here: ControlPlaneAvailable is sticky.
 func syncCurrentClusterReadiness(ctx context.Context, hubClient clnt.Client,
-	order *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) error {
+	order *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) (clusterReadinessObservation, error) {
+	observation := clusterReadinessObservation{}
 	if order.GetClusterReferenceNamespace() == "" || order.GetClusterReferenceHostedClusterName() == "" {
-		return nil
+		return observation, nil
 	}
 	hostedCluster, err := fetchHostedCluster(ctx, hubClient, order)
 	if err != nil {
-		return err
+		return observation, err
 	}
+	observation.hostedCluster = hostedCluster
 	if hostedCluster == nil {
 		setControlPlaneAvailable(remote, nil, nil)
 		setWorkersReady(remote, order.Spec.NodeRequests, nil)
-		return nil
+		return observation, nil
 	}
 	hostedControlPlane, err := fetchHostedControlPlane(ctx, hubClient, hostedCluster)
 	if err != nil {
-		return err
+		return observation, err
 	}
 
 	pools := &hypershiftv1beta1.NodePoolList{}
 	if err := hubClient.List(ctx, pools, clnt.InNamespace(hostedCluster.Namespace),
 		labelSelectorFromInstance(order)); err != nil {
-		return err
+		return observation, err
 	}
+	observation.nodePools = pools
 	owned := make([]hypershiftv1beta1.NodePool, 0, len(pools.Items))
 	for i := range pools.Items {
 		if pools.Items[i].Spec.ClusterName == hostedCluster.Name {
@@ -761,25 +772,20 @@ func syncCurrentClusterReadiness(ctx context.Context, hubClient clnt.Client,
 
 	setControlPlaneAvailable(remote, hostedCluster, hostedControlPlane)
 	setWorkersReady(remote, order.Spec.NodeRequests, owned)
-	return nil
+	return observation, nil
 }
 
-// setControlPlaneAvailable computes CONTROL_PLANE_AVAILABLE from the current
-// HostedCluster and HostedControlPlane state. The predicate is intentionally
-// owned by this condition.
+// setControlPlaneAvailable combines current HostedCluster health with the
+// HostedControlPlane version baseline for CONTROL_PLANE_AVAILABLE.
 func setControlPlaneAvailable(remote *privatev1.Cluster, hc *hypershiftv1beta1.HostedCluster,
 	hcp *hypershiftv1beta1.HostedControlPlane) {
-	ready := hc != nil &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterAvailable), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterDegraded), metav1.ConditionFalse) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionSucceeding), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionProgressing), metav1.ConditionFalse)
+	ready := hostedClusterControlPlaneHealthy(hc)
 	if ready {
 		_, ready = hostedClusterVersionBaseline(hc, hcp)
 	}
 	setClusterReadinessCondition(remote,
 		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE,
-		ready, "ControlPlaneUnavailable", "Control plane is available.", "Control plane is not available.")
+		ready, ckv1alpha1.ReasonControlPlaneUnavailable, "Control plane is available.", "Control plane is not available.")
 }
 
 // setWorkersReady computes WORKERS_READY from the current owned NodePools.
@@ -788,7 +794,7 @@ func setWorkersReady(remote *privatev1.Cluster,
 	ready := nodePoolsMatchRequests(requests, pools)
 	setClusterReadinessCondition(remote,
 		privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY,
-		ready, "WorkersJoining", "All requested workers are ready.", "Workers are not ready.")
+		ready, ckv1alpha1.ReasonWorkersJoining, "All requested workers are ready.", "Workers are not ready.")
 }
 
 // setClusterReadinessCondition always records the current observation,
@@ -800,7 +806,7 @@ func setClusterReadinessCondition(remote *privatev1.Cluster,
 	message := falseMessage
 	if ready {
 		status = privatev1.ConditionStatus_CONDITION_STATUS_TRUE
-		reason = "AsExpected"
+		reason = ckv1alpha1.ReasonAsExpected
 		message = trueMessage
 	}
 	condition := findClusterCondition(remote, condType)
@@ -839,6 +845,11 @@ func syncClusterOrderConditions(ctx context.Context, clusterOrder *ckv1alpha1.Cl
 			continue
 		}
 		if _, ok := clusterOrderUnsurfacedConditions[condition.Type]; ok {
+			continue
+		}
+		if condition.Type == ckv1alpha1.ConditionControlPlaneAvailable ||
+			condition.Type == ckv1alpha1.ConditionWorkersReady {
+			// Current readiness is derived from HostedCluster and NodePool state.
 			continue
 		}
 		// A condition we do not recognise: log it so a newly added ClusterOrder condition
@@ -1119,19 +1130,12 @@ func clearClusterReadyCondition(remote *privatev1.Cluster) {
 	}
 }
 
-// syncClusterOrderURLs fetches the HostedCluster and populates API/console URLs
-// on the Ready phase. Only called on the update path.
-func syncClusterOrderURLs(ctx context.Context, hubClient clnt.Client, clusterOrder *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) error {
-	if clusterOrder.Status.Phase != ckv1alpha1.ClusterOrderPhaseReady {
-		return nil
-	}
-
-	hostedCluster, err := fetchHostedCluster(ctx, hubClient, clusterOrder)
-	if err != nil {
-		return err
-	}
-	if hostedCluster == nil {
-		return nil
+// syncClusterOrderURLs populates API/console URLs from the HostedCluster
+// observed for readiness on the Ready phase. Only called on the update path.
+func syncClusterOrderURLs(clusterOrder *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster,
+	hostedCluster *hypershiftv1beta1.HostedCluster) {
+	if clusterOrder.Status.Phase != ckv1alpha1.ClusterOrderPhaseReady || hostedCluster == nil {
+		return
 	}
 
 	clusterStatus := remote.GetStatus()
@@ -1149,7 +1153,6 @@ func syncClusterOrderURLs(ctx context.Context, hubClient clnt.Client, clusterOrd
 	if consoleURL != "" {
 		clusterStatus.SetConsoleUrl(consoleURL)
 	}
-	return nil
 }
 
 func syncClusterOrderNodeRequests(ctx context.Context, clusterOrder *ckv1alpha1.ClusterOrder, remote *privatev1.Cluster) {

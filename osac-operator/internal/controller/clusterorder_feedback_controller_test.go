@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -34,7 +35,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -1695,6 +1700,25 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			}
 		})
 
+		It("logs only unknown conditions, not current readiness", func() {
+			clusterOrder := &osacv1alpha1.ClusterOrder{Status: osacv1alpha1.ClusterOrderStatus{
+				Conditions: []metav1.Condition{
+					{Type: osacv1alpha1.ConditionControlPlaneAvailable},
+					{Type: osacv1alpha1.ConditionWorkersReady},
+					{Type: "FutureCondition"},
+				},
+			}}
+			remote := &privatev1.Cluster{Status: &privatev1.ClusterStatus{}}
+			var logs bytes.Buffer
+			ctx := ctrllog.IntoContext(testCtx, zap.New(zap.WriteTo(&logs)))
+
+			syncClusterOrderConditions(ctx, clusterOrder, remote)
+
+			Expect(logs.String()).To(ContainSubstring("FutureCondition"))
+			Expect(logs.String()).NotTo(ContainSubstring(osacv1alpha1.ConditionControlPlaneAvailable))
+			Expect(logs.String()).NotTo(ContainSubstring(osacv1alpha1.ConditionWorkersReady))
+		})
+
 		It("keeps fulfillment trust readiness unsurfaced", func() {
 			condition := string(osacv1alpha1.ClusterOrderConditionFulfillmentTrustReady)
 			_, unsurfaced := clusterOrderUnsurfacedConditions[condition]
@@ -1952,7 +1976,8 @@ var _ = Describe("current Fulfillment readiness", func() {
 		remote := privatev1.Cluster_builder{Status: privatev1.ClusterStatus_builder{}.Build()}.Build()
 		hubClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
 
-		Expect(syncCurrentClusterReadiness(context.Background(), hubClient, order, remote)).To(Succeed())
+		_, err := syncCurrentClusterReadiness(context.Background(), hubClient, order, remote)
+		Expect(err).NotTo(HaveOccurred())
 
 		controlPlane := findProtoCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE)
 		Expect(controlPlane).NotTo(BeNil())
@@ -1960,6 +1985,103 @@ var _ = Describe("current Fulfillment readiness", func() {
 		workers := findProtoCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY)
 		Expect(workers).NotTo(BeNil())
 		Expect(workers.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+	})
+
+	It("reuses the HostedCluster and unfiltered NodePool observation for URLs and pruning", func() {
+		order := &osacv1alpha1.ClusterOrder{
+			ObjectMeta: metav1.ObjectMeta{Name: "order"},
+			Status: osacv1alpha1.ClusterOrderStatus{
+				Phase: osacv1alpha1.ClusterOrderPhaseReady,
+				ClusterReference: &osacv1alpha1.ClusterOrderClusterReferenceType{
+					Namespace: "management", HostedClusterName: "hosted",
+				},
+			},
+		}
+		hostedCluster := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name: "hosted", Namespace: "management",
+		}}
+		hostedCluster.Status.ControlPlaneEndpoint.Host = "api.example.test"
+		hostedCluster.Status.ControlPlaneEndpoint.Port = 6443
+		pool := &hypershiftv1beta1.NodePool{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "other-pool", Namespace: "management",
+				Labels: map[string]string{
+					osacClusterOrderNameLabel: "order", agentNodeSetLabel: "retired",
+				},
+			},
+			Spec: hypershiftv1beta1.NodePoolSpec{ClusterName: "other-hosted-cluster"},
+		}
+		remote := &privatev1.Cluster{
+			Spec: &privatev1.ClusterSpec{},
+			Status: &privatev1.ClusterStatus{NodeSets: map[string]*privatev1.ClusterNodeSetStatus{
+				"retired": {}, "gone": {},
+			}},
+		}
+		var hostedClusterGets, hostedControlPlaneGets, nodePoolLists int
+		hubClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).
+			WithObjects(hostedCluster, pool).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
+					opts ...client.GetOption) error {
+					switch obj.(type) {
+					case *hypershiftv1beta1.HostedCluster:
+						hostedClusterGets++
+					case *hypershiftv1beta1.HostedControlPlane:
+						hostedControlPlaneGets++
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList,
+					opts ...client.ListOption) error {
+					if _, ok := list.(*hypershiftv1beta1.NodePoolList); ok {
+						nodePoolLists++
+					}
+					return c.List(ctx, list, opts...)
+				},
+			}).Build()
+
+		err := newClusterOrderSyncUpdate(hubClient, FeedbackReconcilerConfig{})(context.Background(), order, remote)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hostedClusterGets).To(Equal(1))
+		Expect(hostedControlPlaneGets).To(Equal(1))
+		Expect(nodePoolLists).To(Equal(1))
+		Expect(remote.GetStatus().GetApiUrl()).To(Equal("https://api.example.test:6443"))
+		Expect(remote.GetStatus().GetNodeSets()).To(HaveKey("retired"))
+		Expect(remote.GetStatus().GetNodeSets()).NotTo(HaveKey("gone"))
+	})
+
+	It("lists NodePools for pruning when the referenced HostedCluster is missing", func() {
+		order := &osacv1alpha1.ClusterOrder{
+			ObjectMeta: metav1.ObjectMeta{Name: "order"},
+			Status: osacv1alpha1.ClusterOrderStatus{
+				Phase: osacv1alpha1.ClusterOrderPhaseReady,
+				ClusterReference: &osacv1alpha1.ClusterOrderClusterReferenceType{
+					Namespace: "management", HostedClusterName: "missing",
+				},
+			},
+		}
+		remote := &privatev1.Cluster{
+			Spec: &privatev1.ClusterSpec{},
+			Status: &privatev1.ClusterStatus{NodeSets: map[string]*privatev1.ClusterNodeSetStatus{
+				"retired": {},
+			}},
+		}
+		var nodePoolLists int
+		hubClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList,
+					opts ...client.ListOption) error {
+					if _, ok := list.(*hypershiftv1beta1.NodePoolList); ok {
+						nodePoolLists++
+					}
+					return c.List(ctx, list, opts...)
+				},
+			}).Build()
+
+		err := newClusterOrderSyncUpdate(hubClient, FeedbackReconcilerConfig{})(context.Background(), order, remote)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(nodePoolLists).To(Equal(1))
+		Expect(remote.GetStatus().GetNodeSets()).NotTo(HaveKey("retired"))
 	})
 })
 

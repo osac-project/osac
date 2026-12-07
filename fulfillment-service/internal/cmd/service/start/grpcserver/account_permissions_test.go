@@ -16,6 +16,7 @@ package grpcserver
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -28,6 +29,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/reflection"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -36,24 +39,31 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	itesting "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("PostgreSQL human RPC permissions", func() {
+var _ = Describe("PostgreSQL RPC permissions", func() {
 	const tenant = "authz-tenant"
 	const foreign = "authz-other"
 	const tenantUserRoleID = "019dd9f6-36cf-77bc-8041-c6a6a415c185"
+	const tenantAdminRoleID = "019dd9f6-36cd-78bf-9fa2-1be4464108b0"
+	const tenantIDPManagerRoleID = "019dd9f6-d573-beaa-41c5-96965e594cc6"
+	const automationRoleID = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
+	const reflectionRoleID = "2122939f-a586-499b-bf3d-90f9f10eeb57"
 	const platformRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 
 	var (
-		client    *grpc.ClientConn
-		observer  *pgx.Conn
-		newCaller func(jwt.MapClaims) context.Context
+		client      *grpc.ClientConn
+		observer    *pgx.Conn
+		newCaller   func(jwt.MapClaims) context.Context
+		secretStore *vault.MockSecretStore
 	)
 
 	BeforeEach(func() {
@@ -82,12 +92,14 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 			AddEmergencyServiceAccounts([]string{"emergency"}).
 			SetAAPSecretReaderIssuer("https://issuer.example.test").
 			SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
-			SetHumanRolePermissions(dao.GrantStore{}.LoadHumanRolePermissions, permissionCatalog).Build()
+			SetRolePermissions(database.LoadRolePermissions, permissionCatalog).Build()
 		Expect(err).ToNot(HaveOccurred())
 		projects, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("projects").Build()
 		Expect(err).ToNot(HaveOccurred())
+		memberships, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("project_memberships").Build()
+		Expect(err).ToNot(HaveOccurred())
 		authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
-			SetMetadataFetcher(projects).SetStreamTxManager(manager).Build()
+			SetMetadataFetcher(projects).SetProjectMembershipMetadataFetcher(memberships).SetStreamTxManager(manager).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		// Supply Keycloak-shaped claims through the real authentication interceptor.
@@ -105,7 +117,7 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 			tokens[token.Raw] = token
 			return metadata.NewOutgoingContext(ctx, metadata.Pairs(auth.Authorization, "Bearer "+token.Raw))
 		}
-		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).Build()
+		authn, err := auth.NewGrpcAuthnInterceptor().SetLogger(logger).SetJwtValidator(validator).AddAnonymousMethodRegex(anonymousMethodsRegex).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		server := itesting.NewServer(
@@ -117,10 +129,11 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 		users, err := servers.NewPrivateUsersServer().SetLogger(logger).SetTenancyLogic(tenancy).
 			SetAttributionLogic(attribution).SetMetricsRegisterer(registry).Build()
 		Expect(err).ToNot(HaveOccurred())
+		secretStore = vault.NewMockSecretStore(ctrl)
 		_, err = RegisterResourceServers(ctx, server.Registrar(), ResourceServerDeps{
 			Logger: logger, TenancyLogic: tenancy, MetricsRegisterer: registry, HubScheme: hubScheme,
 			PrivateAttributionLogic: attribution, PublicAttributionLogic: attribution,
-			TierResolver: tierResolver, SecretStore: vault.NewMockSecretStore(ctrl),
+			TierResolver: tierResolver, SecretStore: secretStore,
 			PrivateUsersServer: users, PermissionCatalog: permissionCatalog,
 			Services:           &services.Flags{CaaS: true, VMaaS: true, BMaaS: true, MaaS: true},
 			NetworkingSettings: servers.DefaultNetworkingSettings(),
@@ -133,6 +146,18 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 		publicv1.RegisterEventsServer(server.Registrar(), watchTransactionProbe{acquired: func() int32 {
 			return pool.Stat().AcquiredConns()
 		}})
+		grpcServer := server.Registrar().(*grpc.Server)
+		reflectionv1.RegisterServerReflectionServer(grpcServer, reflectionTransactionProbe{
+			ServerReflectionServer: reflection.NewServerV1(reflection.ServerOptions{Services: grpcServer}),
+			acquired:               func() int32 { return pool.Stat().AcquiredConns() },
+		})
+		capabilities, err := servers.NewPrivateCapabilitiesServer().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		privatev1.RegisterCapabilitiesServer(grpcServer, capabilities)
+		publicCapabilities, err := servers.NewCapabilitiesServer().SetLogger(logger).Build()
+		Expect(err).NotTo(HaveOccurred())
+		publicv1.RegisterCapabilitiesServer(grpcServer, publicCapabilities)
+
 		server.Start()
 		client, err = grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		Expect(err).ToNot(HaveOccurred())
@@ -223,6 +248,177 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_, err = roles.List(user, &publicv1.RolesListRequest{})
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+
+	It("revokes a deleted Role in live RPCs and reviews even after a same-named replacement", func() {
+		reader := newCaller(jwt.MapClaims{
+			"preferred_username": "reader-and-idp-manager", "organization": []any{tenant},
+			"realm_access": map[string]any{"roles": []any{"tenant-reader", "tenant-idp-manager"}},
+		})
+		check := func(want bool) {
+			GinkgoHelper()
+			_, err := publicv1.NewUsersClient(client).List(reader, &publicv1.UsersListRequest{})
+			if want {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			}
+			Expect(review(reader, publicv1.Users_List_FullMethodName, tenant, "")).To(Equal(want))
+		}
+		check(true)
+		_, err := observer.Exec(ctx, `delete from roles where id = $1`, tenantIDPManagerRoleID)
+		Expect(err).NotTo(HaveOccurred())
+		check(false)
+		_, err = observer.Exec(ctx, `insert into roles (id, name, tenant, data)
+    values ('replacement-idp-manager', 'tenant-idp-manager', 'shared',
+      '{"spec":{"permissions":[{"service":"*","methods":["*"]}]}}')`)
+		Expect(err).NotTo(HaveOccurred())
+		check(false)
+	})
+
+	It("requires the matching Keycloak client for private Capabilities and keeps public discovery anonymous", func() {
+		public := publicv1.NewCapabilitiesClient(client)
+		_, err := public.Get(ctx, &publicv1.CapabilitiesGetRequest{})
+		Expect(err).NotTo(HaveOccurred())
+
+		private := privatev1.NewCapabilitiesClient(client)
+		_, err = private.Get(ctx, &privatev1.CapabilitiesGetRequest{})
+		Expect(status.Code(err)).To(Equal(codes.Unauthenticated))
+		for _, name := range []string{"osac-admin", "osac-controller"} {
+			claims := jwt.MapClaims{"preferred_username": "service-account-" + name, "azp": "osac-cli"}
+			_, err = private.Get(newCaller(claims), &privatev1.CapabilitiesGetRequest{})
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			claims["azp"] = name
+			_, err = private.Get(newCaller(claims), &privatev1.CapabilitiesGetRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			claims["client_id"] = "unrelated-client"
+			_, err = private.Get(newCaller(claims), &privatev1.CapabilitiesGetRequest{})
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		}
+
+		_, err = private.Get(caller("cloud-provider-admin"), &privatev1.CapabilitiesGetRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = private.Get(caller("tenant-admin"), &privatev1.CapabilitiesGetRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		username := "system:serviceaccount:osac:emergency"
+		if contents, err := os.ReadFile(k8sfiles.ServiceAccountNamespace); err == nil && strings.TrimSpace(string(contents)) != "" {
+			username = "system:serviceaccount:" + strings.TrimSpace(string(contents)) + ":emergency"
+		}
+		_, err = private.Get(newCaller(jwt.MapClaims{"sub": username, "kubernetes.io": map[string]any{}}), &privatev1.CapabilitiesGetRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = private.Get(newCaller(jwt.MapClaims{"preferred_username": username}), &privatev1.CapabilitiesGetRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+
+	It("releases the reflection authorization transaction and reads the UI backend Role on each stream", func() {
+		ui := newCaller(jwt.MapClaims{"preferred_username": "service-account-osac-ui-backend", "azp": "osac-ui-backend"})
+		listServices := func(caller context.Context) error {
+			GinkgoHelper()
+			requestCtx, cancel := context.WithCancel(caller)
+			defer cancel()
+			stream, err := reflectionv1.NewServerReflectionClient(client).ServerReflectionInfo(requestCtx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stream.Send(&reflectionv1.ServerReflectionRequest{MessageRequest: &reflectionv1.ServerReflectionRequest_ListServices{}})).To(Succeed())
+			response, err := stream.Recv()
+			if err == nil {
+				Expect(response.GetListServicesResponse().GetService()).NotTo(BeEmpty())
+			}
+			return err
+		}
+		Expect(listServices(ui)).To(Succeed())
+		Expect(status.Code(listServices(caller("tenant-reader")))).To(Equal(codes.PermissionDenied))
+		_, err := observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}', '[]') where id = $1`, reflectionRoleID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(status.Code(listServices(ui))).To(Equal(codes.PermissionDenied))
+	})
+
+	It("preserves the isolated AAP and CSI grants with a live database", func() {
+		aap := newCaller(jwt.MapClaims{
+			"preferred_username": "service-account-osac-aap-secret-reader", "azp": "osac-aap-secret-reader",
+			"client_id": "osac-aap-secret-reader", "iss": "https://issuer.example.test", "aud": auth.Audience,
+			"groups": []any{"admins"}, "realm_access": map[string]any{"roles": []any{"cloud-provider-admin"}},
+		})
+		_, err := observer.Exec(ctx, `insert into secrets (id, name, tenant, data) values
+    ('ordinary-secret', 'ordinary', $1, '{"type":"SECRET_TYPE_OPAQUE","backend":"SECRET_BACKEND_VAULT"}'),
+    ('protected-secret', 'protected', $1, '{"type":"SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL","backend":"SECRET_BACKEND_VAULT"}')`, tenant)
+		Expect(err).NotTo(HaveOccurred())
+		secretStore.EXPECT().Fetch(gomock.Any(), tenant, "", "ordinary").Return(map[string][]byte{"value": []byte("fixture")}, nil)
+		secrets := privatev1.NewSecretsClient(client)
+		ordinary, err := secrets.Get(aap, privatev1.SecretsGetRequest_builder{Id: "ordinary-secret"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ordinary.GetObject().GetData()).To(HaveKey("value"))
+		_, err = secrets.Get(aap, privatev1.SecretsGetRequest_builder{Id: "protected-secret"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		_, err = secrets.List(aap, &privatev1.SecretsListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		csi := caller("osac-csi-driver")
+		_, err = privatev1.NewVolumesClient(client).List(csi, &privatev1.VolumesListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = privatev1.NewRolesClient(client).List(csi, &privatev1.RolesListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+
+	It("applies managed account Role edits, permission limits, and revocation with the same token", func() {
+		const accountID = "835dc0e0-ad4a-4f50-9cff-7335f7331e3c"
+		_, err := observer.Exec(ctx, `insert into secrets (id, name, tenant, annotations, data)
+    values ('account-credential', 'account-credential', $1,
+      jsonb_build_object('osac.openshift.io/tenant', $1::text, 'osac.openshift.io/owner-reference', $2::text), '{}')`, tenant, accountID)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = observer.Exec(ctx, `insert into service_accounts (id, name, tenant, annotations, data)
+    values ($2, 'automation', $1, jsonb_build_object('osac.openshift.io/tenant', $1::text),
+      '{"status":{"state":"SERVICE_ACCOUNT_STATE_READY","keycloak_client_uuid":"00000000-0000-4000-8000-000000000001","client_secret":{"id":"account-credential"}}}')`, tenant, accountID)
+		Expect(err).NotTo(HaveOccurred())
+		clientID := serviceaccounts.ClientID(tenant, accountID)
+		machine := newCaller(jwt.MapClaims{
+			"azp": clientID, "client_id": clientID, "osac_tenant": tenant,
+			"groups": []any{"admins"}, "realm_access": map[string]any{"roles": []any{"cloud-provider-admin"}},
+			"organization": []any{foreign},
+		})
+		roles := publicv1.NewRolesClient(client)
+		check := func(want bool) {
+			GinkgoHelper()
+			_, err := roles.List(machine, &publicv1.RolesListRequest{})
+			if want {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(review(machine, publicv1.Roles_List_FullMethodName, tenant, "")).To(BeTrue())
+				Expect(review(machine, publicv1.Roles_List_FullMethodName, foreign, "")).To(BeFalse())
+			} else {
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			}
+		}
+		check(false)
+		for _, roleID := range []string{automationRoleID, tenantAdminRoleID, tenantIDPManagerRoleID} {
+			_, err := observer.Exec(ctx, `insert into role_bindings (id, name, tenant, data)
+     values ('managed-binding', 'managed-binding', $1, jsonb_build_object('spec', jsonb_build_object(
+       'role', jsonb_build_object('id', $2::text),
+       'service_accounts', jsonb_build_array(jsonb_build_object('id', $3::text)))))`, tenant, roleID, accountID)
+			Expect(err).NotTo(HaveOccurred())
+			check(true)
+			Expect(review(machine, publicv1.QuotaUsage_Get_FullMethodName, tenant, "")).To(BeTrue())
+			Expect(review(machine, publicv1.Notifications_Update_FullMethodName, tenant, "")).To(BeTrue())
+			Expect(review(machine, publicv1.Roles_Create_FullMethodName, tenant, "")).To(BeFalse())
+			Expect(review(machine, publicv1.RoleBindings_Create_FullMethodName, tenant, "")).To(Equal(roleID == tenantAdminRoleID))
+			_, err = privatev1.NewCapabilitiesClient(client).Get(machine, &privatev1.CapabilitiesGetRequest{})
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+			// Keep the review method itself granted while revoking the target permission.
+			var original []byte
+			Expect(observer.QueryRow(ctx, `select data from roles where id = $1`, roleID).Scan(&original)).To(Succeed())
+			_, err = observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}', (
+      select jsonb_agg(rule) from jsonb_array_elements(data #> '{spec,permissions}') rule
+      where rule ->> 'service' <> 'osac.public.roles')) where id = $1`, roleID)
+			Expect(err).NotTo(HaveOccurred())
+			check(false)
+			Expect(review(machine, publicv1.Roles_List_FullMethodName, tenant, "")).To(BeFalse())
+			_, err = observer.Exec(ctx, `update roles set data = $2 where id = $1`, roleID, original)
+			Expect(err).NotTo(HaveOccurred())
+			check(true)
+
+			_, err = observer.Exec(ctx, `delete from role_bindings where id = 'managed-binding'`)
+			Expect(err).NotTo(HaveOccurred())
+			check(false)
+		}
 	})
 
 	It("ends authorization before entering the Events Watch handler", func() {
@@ -367,6 +563,25 @@ var _ = Describe("PostgreSQL human RPC permissions", func() {
 		})
 		Expect(review(manager, publicv1.ProjectMemberships_Create_FullMethodName, tenant, "team")).To(BeTrue())
 		Expect(review(manager, publicv1.ProjectMemberships_Create_FullMethodName, foreign, "team")).To(BeFalse())
+		_, err = observer.Exec(ctx, `insert into projects (id, name, tenant, project, data) values ('foreign-team-id', 'team', $1, '', '{}')`, foreign)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = projects.Get(manager, publicv1.ProjectsGetRequest_builder{Id: "foreign-team-id"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		_, err = projects.Delete(manager, publicv1.ProjectsDeleteRequest_builder{Id: "foreign-team-id"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		_, err = observer.Exec(ctx, `insert into project_memberships (id, name, tenant, project, data) values
+      ('team-membership', 'membership', $1, 'team', '{}'),
+      ('foreign-membership', 'membership', $2, 'team', '{}')`, tenant, foreign)
+		Expect(err).NotTo(HaveOccurred())
+		projectMemberships := publicv1.NewProjectMembershipsClient(client)
+		_, err = projectMemberships.Get(manager, publicv1.ProjectMembershipsGetRequest_builder{Id: "team-membership"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = projectMemberships.Get(manager, publicv1.ProjectMembershipsGetRequest_builder{Id: "foreign-membership"}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		_, err = projectMemberships.Delete(manager, publicv1.ProjectMembershipsDeleteRequest_builder{Id: "team-membership"}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = projects.Delete(manager, publicv1.ProjectsDeleteRequest_builder{Id: "team-id"}.Build())
+		Expect(err).NotTo(HaveOccurred())
 	})
 })
 
@@ -380,4 +595,17 @@ func (s watchTransactionProbe) Watch(_ *publicv1.EventsWatchRequest, stream grpc
 		return status.Error(codes.Internal, "authorization still holds a PostgreSQL transaction")
 	}
 	return stream.Send(&publicv1.EventsWatchResponse{})
+}
+
+// reflectionTransactionProbe checks the PostgreSQL connection before the v1 reflection handler.
+type reflectionTransactionProbe struct {
+	reflectionv1.ServerReflectionServer
+	acquired func() int32
+}
+
+func (s reflectionTransactionProbe) ServerReflectionInfo(stream grpc.BidiStreamingServer[reflectionv1.ServerReflectionRequest, reflectionv1.ServerReflectionResponse]) error {
+	if _, err := database.TxFromContext(stream.Context()); err == nil || s.acquired() != 0 {
+		return status.Error(codes.Internal, "authorization still holds a PostgreSQL transaction")
+	}
+	return s.ServerReflectionServer.ServerReflectionInfo(stream)
 }

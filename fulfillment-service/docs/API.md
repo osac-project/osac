@@ -958,8 +958,7 @@ selectors are set, `shared: true` is valid only with `tenant: "shared"`.
 ### No ad-hoc authentication or authorization
 
 The API must not introduce ad-hoc authentication or authorization mechanisms. Authentication is
-handled by the gRPC interceptor chain (JWT validation), and authorization is handled by OPA
-policies.
+handled by the gRPC interceptor chain, which validates JWTs and evaluates live PostgreSQL Roles.
 
 ### No structured strings
 

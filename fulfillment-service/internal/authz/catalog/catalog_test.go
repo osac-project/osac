@@ -94,7 +94,7 @@ var _ = Describe("Permission catalog", func() {
 				serviceDescs := fileDesc.Services()
 				for i := range serviceDescs.Len() {
 					serviceDesc := serviceDescs.Get(i)
-					if _, ok := excludedServices[serviceDesc.Name()]; ok {
+					if packageDesc == publicPackage && (serviceDesc.Name() == "Capabilities" || serviceDesc.Name() == "JsonWebKeySet") {
 						continue
 					}
 					expectedServices[serviceRuleName(packageDesc, serviceDesc.Name())] = true
@@ -106,6 +106,8 @@ var _ = Describe("Permission catalog", func() {
 				return true
 			})
 			Expect(expectedServices).ToNot(BeEmpty())
+			expectedServices["osac.private.reflection"] = true
+			expectedMethods["grpc.reflection.v1.ServerReflection/ServerReflectionInfo"] = true
 
 			Expect(permissionCatalog.Services()).To(ConsistOf(slices.Collect(maps.Keys(expectedServices))))
 
@@ -162,9 +164,15 @@ var _ = Describe("Permission catalog", func() {
 			Expect(ok).To(BeTrue(), "SelfSubjectAccessReviews.Create should be grantable")
 		})
 
-		It("Excludes the capabilities services", func() {
+		It("Catalogs private discovery and excludes anonymous public discovery", func() {
 			Expect(permissionCatalog.LookupService("osac.public.capabilities")).To(BeNil())
-			Expect(permissionCatalog.LookupService("osac.private.capabilities")).To(BeNil())
+			Expect(permissionCatalog.LookupService("osac.private.capabilities")).NotTo(BeNil())
+			Expect(permissionCatalog.LookupService("osac.public.jsonwebkeyset")).To(BeNil())
+			reflection := permissionCatalog.LookupService("osac.private.reflection")
+			Expect(reflection).NotTo(BeNil())
+			fullMethod, ok := reflection.Method("serverreflectioninfo")
+			Expect(ok).To(BeTrue())
+			Expect(fullMethod).To(Equal("grpc.reflection.v1.ServerReflection/ServerReflectionInfo"))
 		})
 
 		It("Sorts the services and the methods", func() {

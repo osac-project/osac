@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	_ "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -48,13 +49,7 @@ const (
 	AllMethodsWildcard = "*"
 )
 
-// excludedServices lists services of the scanned packages that are never grantable through
-// permission rules.
-var excludedServices = map[protoreflect.Name]struct{}{
-	// Capabilities must be usable before login, for issuer discovery, and is anonymous today, so
-	// it stays outside of role composition.
-	"Capabilities": {},
-}
+const reflectionPackage = protoreflect.FullName("grpc.reflection.v1")
 
 // Service describes one gRPC service of the catalog
 type Service struct {
@@ -145,12 +140,10 @@ func Build(files *protoregistry.Files) (result *Catalog, err error) {
 	return result, nil
 }
 
-// scanFile scans one file of the registry, adding all its services to the catalog. Files that
-// don't belong to one of the API packages are ignored. This excludes the gRPC infrastructure
-// methods, like metadata, reflection and health, which live in different packages.
+// scanFile catalogs OSAC API services and the registered v1 reflection service.
 func (c *Catalog) scanFile(fileDesc protoreflect.FileDescriptor) error {
 	packageDesc := fileDesc.Package()
-	if packageDesc != publicPackage && packageDesc != privatePackage {
+	if packageDesc != publicPackage && packageDesc != privatePackage && packageDesc != reflectionPackage {
 		return nil
 	}
 	serviceDescs := fileDesc.Services()
@@ -168,10 +161,16 @@ func (c *Catalog) scanFile(fileDesc protoreflect.FileDescriptor) error {
 // grantable methods.
 func (c *Catalog) scanService(packageDesc protoreflect.FullName, serviceDesc protoreflect.ServiceDescriptor) error {
 	serviceName := serviceDesc.Name()
-	if _, ok := excludedServices[serviceName]; ok {
+	if packageDesc == publicPackage && (serviceName == "Capabilities" || serviceName == "JsonWebKeySet") {
 		return nil
 	}
 	ruleName := serviceRuleName(packageDesc, serviceName)
+	if packageDesc == reflectionPackage {
+		if serviceName != "ServerReflection" {
+			return nil
+		}
+		ruleName = "osac.private.reflection"
+	}
 	existing, ok := c.services[ruleName]
 	if ok {
 		first, second := existing.fullName, string(serviceDesc.FullName())
@@ -217,7 +216,7 @@ func (c *Catalog) sort() {
 	for _, service := range c.all {
 		if strings.HasPrefix(service.name, publicLayerPrefix) {
 			c.public = append(c.public, service)
-		} else {
+		} else if strings.HasPrefix(service.name, privateLayerPrefix) {
 			c.private = append(c.private, service)
 		}
 	}

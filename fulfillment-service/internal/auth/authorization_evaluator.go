@@ -4,38 +4,37 @@ package auth
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
-	"github.com/open-policy-agent/opa/v1/rego"
-	"github.com/open-policy-agent/opa/v1/storage/inmem"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	k8sfiles "github.com/osac-project/osac/fulfillment-service/internal/kubernetes/files"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// k8sTokenFile is the value of the 'namespace' external data item passed to the Rego policy when we aren't running
-// inside a Kubernetes pod.
 const grpcAuthzDefaultNamespace = "osac"
 
-//go:embed policies/authz.rego
-var authzPolicy string
-
-// EvaluatorBuilder contains the data and logic needed to build an evaluator that checks authorization
-// using an embedded Rego policy evaluated with the OPA library. Don't create instances of this type directly, use the
+// EvaluatorBuilder configures authorization against live PostgreSQL Roles.
 type EvaluatorBuilder struct {
 	emergencyServiceAccounts []string
 	serviceAccountResolver   ManagedServiceAccountResolver
-	humanRoleLoader          HumanRoleLoader
+	roleLoader               RoleLoader
 	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
 }
+
+// RoleLoader reads the live Roles with the specified IDs and owning tenants.
+type RoleLoader func(context.Context, []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error)
 
 // ManagedServiceAccountResolver loads current Fulfillment authorization state
 // for a candidate managed service-account token.
@@ -49,19 +48,15 @@ type ManagedServiceAccountResolver func(
 type AuthzDecision struct {
 	Allowed               bool
 	Reason                string
-	SubjectUser           string   // The user extracted from OPA policy output (subject_user)
-	SubjectTenant         string   // The home tenant extracted from OPA policy output (subject_tenant)
-	SubjectTenants        []string // The tenants extracted from OPA policy output (subject_tenant_result)
+	SubjectUser           string
+	SubjectTenant         string
+	SubjectTenants        []string
 	ManagedServiceAccount bool
-	// TenantGrants is the named-role evaluator's snapshot of grants by binding tenant.
-	// Named-role evaluations use a non-nil map and set SubjectTenants to the tenants
-	// authorized for this RPC. The legacy Rego evaluator leaves TenantGrants nil.
+	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants map[string]*authz.Grants
 }
 
-// AuthContext holds the complete identity claims extracted from a JWT token.
-// This structure preserves all claims needed for OPA policy evaluation, ensuring
-// identical authorization decisions for both actual operations and permission checks.
+// AuthContext holds verified token claims and authoritative request metadata.
 type AuthContext struct {
 	Issuer          string
 	AuthorizedParty string
@@ -80,13 +75,10 @@ type AuthContext struct {
 	// Organization contains the organization claim, which can be an array or object
 	Organization any
 
-	// Organizations contains the organizations claim array
-	Organizations []any
-
 	// RealmAccess is the realm access of the user's authentication
 	RealmAccess map[string]any
 
-	// The following fields are for context extensions passed to OPA as input.context.context_extensions.
+	// The following fields describe the target resource.
 	// Project name, currently only used for project membership authorization.
 	Project string
 	// ID is the identifier of the incoming request
@@ -102,27 +94,6 @@ type AuthContext struct {
 	ManagedServiceAccountClaimsValid bool
 	ManagedServiceAccountClientID    string
 	ManagedServiceAccountTenantClaim string
-	ManagedServiceAccountValid       bool
-	ManagedServiceAccountTenant      string
-	ManagedServiceAccountRoles       []string
-}
-
-// ContextExtensionToMap converts the context extensions to the untyped map OPA expects, omitting empty fields.
-func ContextExtensionToMap(authContext *AuthContext) map[string]any {
-	m := map[string]any{}
-	if authContext.ID != "" {
-		m["id"] = authContext.ID
-	}
-	if authContext.Tenant != "" {
-		m["tenant"] = authContext.Tenant
-	}
-	if authContext.Name != "" {
-		m["name"] = authContext.Name
-	}
-	if authContext.Project != "" {
-		m["project"] = authContext.Project
-	}
-	return m
 }
 
 // NormalizeProjectNameForAuthorization converts the dot-separated project
@@ -131,39 +102,18 @@ func NormalizeProjectNameForAuthorization(name string) string {
 	return strings.ReplaceAll(name, ".", "/")
 }
 
-// AuthorizationEvaluator defines the interface for evaluating authorization decisions.
-// Implementations must evaluate whether a given authentication context is authorized
-// to perform a method with the specified context extensions.
-//
-// This interface enables:
-// - Dependency injection for testing (mock evaluators)
-// - Alternative authorization backends (future: other policy engines)
-// - Consistent authorization evaluation across permission checks and actual operations
+// AuthorizationEvaluator evaluates both RPCs and self-subject access reviews.
 type AuthorizationEvaluator interface {
-	// Evaluate determines whether the authenticated subject is authorized to perform
-	// the specified method with the given context extensions.
-	//
-	// authContext contains the complete JWT claims (username, groups, roles, organization,
-	// tenants, auth method) extracted by the authentication interceptor.
-	// method is the gRPC method path (e.g., "/osac.public.v1.Clusters/Create").
-	//
-	// Returns an AuthzDecision indicating whether the operation is allowed and an
-	// optional reason string. Returns an error if the evaluation itself fails
-	// (e.g., policy engine unreachable, timeout, compilation error).
-	Evaluate(
-		ctx context.Context,
-		authContext *AuthContext,
-		method string,
-	) (*AuthzDecision, error)
+	Evaluate(ctx context.Context, authContext *AuthContext, method string) (*AuthzDecision, error)
 }
 
-// OPAAuthorizationEvaluator resolves identities and Rego grants, and can load
-// the current permission rules of built-in Roles.
-type OPAAuthorizationEvaluator struct {
-	query                  rego.PreparedEvalQuery
-	serviceAccountResolver ManagedServiceAccountResolver
-	humanRoleLoader        HumanRoleLoader
-	permissionCatalog      *catalog.Catalog
+// RoleEvaluator expands the current permission rules of assigned Roles.
+type RoleEvaluator struct {
+	emergencyServiceAccounts []string
+	serviceAccountResolver   ManagedServiceAccountResolver
+	roleLoader               RoleLoader
+	permissionCatalog        *catalog.Catalog
+	aapSecretReaderIssuer    string
 }
 
 // NewEvaluator creates a new Evaluator that can be used to evaluate authorization decisions.
@@ -183,11 +133,9 @@ func (b *EvaluatorBuilder) SetManagedServiceAccountResolver(
 	return b
 }
 
-// SetHumanRolePermissions enables PostgreSQL permissions for human API requests.
-func (b *EvaluatorBuilder) SetHumanRolePermissions(
-	loader HumanRoleLoader, permissionCatalog *catalog.Catalog,
-) *EvaluatorBuilder {
-	b.humanRoleLoader = loader
+// SetRolePermissions configures the loader and the catalog used to expand permission rules.
+func (b *EvaluatorBuilder) SetRolePermissions(loader RoleLoader, permissionCatalog *catalog.Catalog) *EvaluatorBuilder {
+	b.roleLoader = loader
 	b.permissionCatalog = permissionCatalog
 	return b
 }
@@ -227,45 +175,33 @@ func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer stri
 	return issuer, nil
 }
 
-// Build creates an OPAAuthorizationEvaluator with the embedded authz.rego policy.
-func (b *EvaluatorBuilder) Build() (*OPAAuthorizationEvaluator, error) {
-	if (b.humanRoleLoader == nil) != (b.permissionCatalog == nil) {
-		return nil, errors.New("human Role loader and permission catalog must be configured together")
-	}
-	emergencyServiceAccounts, err := buildEmergencyServiceAccounts(b.emergencyServiceAccounts)
+// Build creates the evaluator using the configured role loader and catalog.
+func (b *EvaluatorBuilder) Build() (*RoleEvaluator, error) {
+	emergency, err := buildEmergencyServiceAccounts(b.emergencyServiceAccounts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build emergency service accounts: %w", err)
 	}
-
-	policyData := inmem.NewFromObject(map[string]any{
-		"emergency_service_accounts":  emergencyServiceAccounts,
-		"aap_secret_reader_audience":  Audience,
-		"aap_secret_reader_client_id": aapSecretReaderClientID,
-		"aap_secret_reader_issuer":    b.aapSecretReaderIssuer,
-	})
-
-	query, err := rego.New(
-		rego.Query("data.authz"),
-		rego.Module("authz.rego", authzPolicy),
-		rego.Store(policyData),
-	).PrepareForEval(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile authorization policy: %w", err)
+	loader := b.roleLoader
+	if loader == nil {
+		loader = database.LoadRolePermissions
 	}
-
-	// Create the evaluator:
-	result := &OPAAuthorizationEvaluator{
-		query:                  query,
-		serviceAccountResolver: b.serviceAccountResolver,
-		humanRoleLoader:        b.humanRoleLoader,
-		permissionCatalog:      b.permissionCatalog,
+	permissions := b.permissionCatalog
+	if permissions == nil {
+		permissions, err = catalog.Build(protoregistry.GlobalFiles)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return result, nil
+	return &RoleEvaluator{
+		emergencyServiceAccounts: emergency,
+		serviceAccountResolver:   b.serviceAccountResolver,
+		roleLoader:               loader,
+		permissionCatalog:        permissions,
+		aapSecretReaderIssuer:    b.aapSecretReaderIssuer,
+	}, nil
 }
 
-func buildEmergencyServiceAccounts(emergencyServiceAccounts []string) ([]any, error) {
-	// If we are running in a Kubernetes pod we want to add a 'nsName' to the external data, so that it can be
-	// used by the policy to construct the full names of Kubernetes service accounts.
+func buildEmergencyServiceAccounts(emergencyServiceAccounts []string) ([]string, error) {
 	var nsName string
 	nsBytes, err := os.ReadFile(k8sfiles.ServiceAccountNamespace)
 	if err != nil {
@@ -285,7 +221,7 @@ func buildEmergencyServiceAccounts(emergencyServiceAccounts []string) ([]any, er
 	}
 
 	// Validate and build the full Kubernetes service account names for the emergency accounts:
-	emergencyServiceAccountsAny := make([]any, 0, len(emergencyServiceAccounts))
+	accounts := make([]string, 0, len(emergencyServiceAccounts))
 	for _, emergencyServiceAccount := range emergencyServiceAccounts {
 		emergencyServiceAccount = strings.TrimSpace(emergencyServiceAccount)
 		errs := validation.IsDNS1123Subdomain(emergencyServiceAccount)
@@ -300,176 +236,88 @@ func buildEmergencyServiceAccounts(emergencyServiceAccounts []string) ([]any, er
 			"system:serviceaccount:%s:%s",
 			nsName, emergencyServiceAccount,
 		)
-		emergencyServiceAccountsAny = append(emergencyServiceAccountsAny, emergencyServiceAccountName)
+		accounts = append(accounts, emergencyServiceAccountName)
 	}
-	return emergencyServiceAccountsAny, nil
+	return accounts, nil
 }
 
-// Evaluate checks authorization for the authenticated identity, method, and request context.
-// This method is called by both GrpcAuthzInterceptor (for actual operations) and
-// SelfSubjectAccessReviews.Create (for hypothetical permission checks).
-//
-// authContext contains the complete JWT claims extracted by the authentication interceptor.
-// This ensures OPA receives identical input for both permission checks and actual operations.
-func (e *OPAAuthorizationEvaluator) Evaluate(
-	ctx context.Context,
-	authContext *AuthContext,
-	method string,
-) (*AuthzDecision, error) {
-	if authContext == nil {
-		return nil, errors.New("authContext is mandatory")
-	}
-	if method == "" {
-		return nil, errors.New("method is mandatory")
-	}
-	if authContext.ManagedServiceAccountCandidate &&
-		(method == "/osac.public.v1.Events/Watch" || method == "/osac.public.v1.ConsoleSessions/Create") {
-		return &AuthzDecision{Allowed: false}, nil
-	}
+type roleAssignment struct {
+	key   authz.RoleKey
+	limit authz.RoleKey
+}
 
-	effectiveAuthContext := *authContext
-	effectiveAuthContext.ManagedServiceAccountValid = false
-	effectiveAuthContext.ManagedServiceAccountTenant = ""
-	effectiveAuthContext.ManagedServiceAccountRoles = []string{}
-	if effectiveAuthContext.ManagedServiceAccountCandidate &&
-		effectiveAuthContext.AuthMethod == "jwt" &&
-		effectiveAuthContext.ManagedServiceAccountClaimsValid &&
-		e.serviceAccountResolver != nil {
-		identity, resolveErr := e.serviceAccountResolver(
-			ctx,
-			effectiveAuthContext.ManagedServiceAccountClientID,
-			effectiveAuthContext.ManagedServiceAccountTenantClaim,
-		)
-		if resolveErr != nil {
-			return nil, fmt.Errorf("failed to resolve managed service-account authorization: %w", resolveErr)
-		}
-		if identity != nil && identity.ClientID == effectiveAuthContext.ManagedServiceAccountClientID &&
-			identity.Tenant == effectiveAuthContext.ManagedServiceAccountTenantClaim {
-			effectiveAuthContext.ManagedServiceAccountValid = true
-			effectiveAuthContext.ManagedServiceAccountTenant = identity.Tenant
-			effectiveAuthContext.ManagedServiceAccountRoles = append(
-				[]string{}, identity.Roles...,
-			)
-		}
-	}
-	input := constructOPAInput(&effectiveAuthContext, method)
+type authorizationSubject struct {
+	decision AuthzDecision
+	roles    []roleAssignment
+	delegate bool
+}
 
-	// Query the OPA policy. Following GrpcAuthzInterceptor pattern:
-	// query is "data.authz", result is results[0].Expressions[0].Value as map[string]any
-	results, err := e.query.Eval(ctx, rego.EvalInput(input))
+// Evaluate reads and expands all applicable Roles in the caller's transaction.
+func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, method string) (*AuthzDecision, error) {
+	if identity == nil || method == "" {
+		return nil, errors.New("authorization identity and method are mandatory")
+	}
+	subject, err := e.assignRoles(ctx, identity, method)
 	if err != nil {
-		return nil, fmt.Errorf("OPA evaluation failed: %w", err)
+		return nil, err
 	}
-	if len(results) == 0 {
-		return &AuthzDecision{Allowed: false, Reason: "no policy result"}, nil
+	decision := &subject.decision
+	if len(subject.roles) == 0 {
+		return decision, nil
+	}
+	if identity.Tenant != "" && identity.Tenant != SharedTenant &&
+		!slices.Contains(decision.SubjectTenants, "*") && !slices.Contains(decision.SubjectTenants, identity.Tenant) &&
+		identity.ID == "" {
+		return decision, nil
 	}
 
-	// Extract the authz data map
-	authzData, ok := results[0].Expressions[0].Value.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("OPA returned unexpected result type")
-	}
-
-	// Extract allow boolean
-	allow, _ := authzData["allow"].(bool)
-	managedServiceAccount, _ := authzData["subject_managed_service_account"].(bool)
-
-	// Extract subject data from OPA output
-	subjectUser, _ := authzData["subject_user"].(string)
-	subjectTenant, _ := authzData["subject_tenant"].(string)
-
-	var subjectTenants []string
-	if tenantValues, ok := authzData["subject_tenant_result"].([]any); ok {
-		for _, v := range tenantValues {
-			if s, ok := v.(string); ok {
-				subjectTenants = append(subjectTenants, s)
-			}
+	keys := make(map[authz.RoleKey]struct{})
+	for _, assignment := range subject.roles {
+		keys[assignment.key] = struct{}{}
+		if assignment.limit.ID != "" {
+			keys[assignment.limit] = struct{}{}
 		}
 	}
-
-	decision := &AuthzDecision{
-		Allowed:               allow,
-		SubjectUser:           subjectUser,
-		SubjectTenant:         subjectTenant,
-		SubjectTenants:        subjectTenants,
-		ManagedServiceAccount: managedServiceAccount,
+	roles, err := e.roleLoader(ctx, slices.Collect(maps.Keys(keys)))
+	if err != nil {
+		return nil, fmt.Errorf("load Role permissions: %w", err)
+	}
+	expanded := make(map[authz.RoleKey][]string, len(roles))
+	for key, rules := range roles {
+		methods, err := authz.ExpandPermissionRules(e.permissionCatalog, rules)
+		if err != nil {
+			return nil, fmt.Errorf("expand Role %q: %w", key.ID, err)
+		}
+		expanded[key] = methods
 	}
 
-	human, _ := authzData["uses_human_role_permissions"].(bool)
-	if human && e.humanRoleLoader != nil && isRoleAuthorizedMethod(method) {
-		if err := e.evaluateHumanRoles(ctx, authContext, method, authzData, decision); err != nil {
-			return nil, err
+	scopedMutation := subject.delegate && roleMutationMethods.Contains(method)
+	target := strings.TrimPrefix(method, "/")
+	delegatedMethods := make(map[string]struct{})
+	var delegationRules []authz.BindingGrant
+	for _, assignment := range subject.roles {
+		methods := expanded[assignment.key]
+		if slices.Contains(methods, target) &&
+			(assignment.limit.ID == "" || slices.Contains(expanded[assignment.limit], target)) {
+			decision.Allowed = true
+		}
+		if scopedMutation && len(methods) > 0 {
+			for _, granted := range methods {
+				delegatedMethods[granted] = struct{}{}
+			}
+			delegationRules = append(delegationRules, authz.BindingGrant{RoleID: assignment.key.ID, Rules: roles[assignment.key]})
+		}
+	}
+	if decision.Allowed && scopedMutation {
+		if identity.Tenant == SharedTenant || identity.Tenant == SystemTenant {
+			decision.Allowed = false
+			return decision, nil
+		}
+		methods := slices.Sorted(maps.Keys(delegatedMethods))
+		decision.TenantGrants = make(map[string]*authz.Grants, len(decision.SubjectTenants))
+		for _, tenant := range decision.SubjectTenants {
+			decision.TenantGrants[tenant] = &authz.Grants{Tenant: tenant, Methods: methods, Bindings: delegationRules}
 		}
 	}
 	return decision, nil
-}
-
-// constructOPAInput builds the input structure for OPA policy evaluation.
-// This preserves the complete identity structure from GrpcAuthzInterceptor.buildInput,
-// ensuring identical OPA input for both actual operations and permission checks.
-// authContext contains all JWT claims needed for complete authorization evaluation.
-func constructOPAInput(authContext *AuthContext, method string) map[string]any {
-	// Build the identity document, matching the structure from GrpcAuthzInterceptor.buildInput
-	identity := map[string]any{
-		"authnMethod": authContext.AuthMethod,
-	}
-
-	if authContext.AuthMethod == "serviceaccount" {
-		// For Kubernetes service accounts, nest username and groups under "user"
-		// to match the OPA policy expectation: input.auth.identity.user.username
-		user := map[string]any{}
-		if authContext.Username != "" {
-			user["username"] = authContext.Username
-		}
-		if len(authContext.Groups) > 0 {
-			user["groups"] = authContext.Groups
-		}
-		identity["user"] = user
-	} else {
-		// For JWT tokens, include username at top level and conditionally include claims
-		identity["iss"] = authContext.Issuer
-		identity["azp"] = authContext.AuthorizedParty
-		identity["client_id"] = authContext.ClientID
-		if len(authContext.Audiences) > 0 {
-			identity["aud"] = authContext.Audiences
-		}
-		if authContext.Username != "" {
-			identity["username"] = authContext.Username
-		}
-		if len(authContext.Groups) > 0 {
-			identity["groups"] = authContext.Groups
-		}
-		if authContext.Organization != nil {
-			identity["organization"] = authContext.Organization
-		}
-		if len(authContext.Organizations) > 0 {
-			identity["organizations"] = authContext.Organizations
-		}
-		if len(authContext.RealmAccess) > 0 {
-			identity["realm_access"] = authContext.RealmAccess
-		}
-	}
-	if authContext.ManagedServiceAccountCandidate {
-		identity["managed_service_account_candidate"] = true
-		identity["managed_service_account_claims_valid"] = authContext.ManagedServiceAccountClaimsValid
-		identity["managed_service_account_client_id"] = authContext.ManagedServiceAccountClientID
-		identity["managed_service_account_tenant_claim"] = authContext.ManagedServiceAccountTenantClaim
-		identity["managed_service_account_valid"] = authContext.ManagedServiceAccountValid
-		identity["managed_service_account_tenant"] = authContext.ManagedServiceAccountTenant
-		identity["managed_service_account_roles"] = authContext.ManagedServiceAccountRoles
-	}
-
-	return map[string]any{
-		"context": map[string]any{
-			"request": map[string]any{
-				"http": map[string]any{
-					"path": method,
-				},
-			},
-			"context_extensions": ContextExtensionToMap(authContext),
-		},
-		"auth": map[string]any{
-			"identity": identity,
-		},
-	}
 }

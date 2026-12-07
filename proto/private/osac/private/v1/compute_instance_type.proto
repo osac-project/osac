@@ -208,7 +208,9 @@ message ComputeInstanceSpec {
   SecretReference ssh_key = 21 [(google.api.field_behavior) = IMMUTABLE];
 
   // Inline user data or a Secret containing a non-empty `userdata` entry.
-  // Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+  // The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+  // or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+  // Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
   UserDataSource user_data_source = 22;
 }
 
@@ -544,6 +546,17 @@ enum ComputeInstanceConditionType {
   // Reasons: NetworkAttachmentProgressing, NetworkAttachmentFailed, VMNotRunning, WaitingForIPAddress,
   // WaitingForFabricBinding, IPDiscovered, ProvisioningDisabled.
   COMPUTE_INSTANCE_CONDITION_TYPE_NETWORK_READY = 9;
+}
+
+// Reference to a ComputeInstance resource.
+message ComputeInstanceReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a ComputeInstance resource.

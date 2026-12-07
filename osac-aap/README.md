@@ -104,7 +104,7 @@ provider cleanup succeeds. `nat_gateways` retains the NATGateway, ExternalIP,
 VirtualNetwork, provider interfaces, route next hop, and cleanup identity until
 provider cleanup succeeds. The
 `virtual_networks` table stores each VirtualNetwork's immutable CR CIDR and one
-API-ID-keyed `/31` transit link carved from that CIDR. The `subnets` table
+API-ID-keyed `/31` transit link allocated from the provider transit pool. The `subnets` table
 stores each Subnet API ID, its parent VirtualNetwork API ID and tenant, the
 global VLAN ID, and saved gateway/DHCP state.
 
@@ -157,9 +157,11 @@ Subnet data, so the AAP job does not need Kubernetes credentials to look up the
 parent.
 Both addresses are endpoints: the host uses the base address and acts as the
 namespace default gateway; the namespace uses the next address. The `/31` link
-reserves no network or broadcast address and is not an OSAC Subnet. This
-implementation retains the merged VirtualNetwork `/31` and SQLite store. This
-differs from the [accepted AgentlessNet design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3664-agentless-vlan-fabric-manager/design.md),
+reserves no network or broadcast address and is not an OSAC Subnet, and it is
+allocated from the provider-owned `AGENTLESS_NET_TRANSIT_POOL` instead of the
+VirtualNetwork CIDR, so tenant Subnets cannot collide with it. This
+implementation retains the SQLite store; it differs from the
+[accepted AgentlessNet design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3664-agentless-vlan-fabric-manager/design.md),
 which specifies a separate `/30` transit pool and JSON state. The transit route
 is intended to take precedence over the host's default route; existing
 more-specific host routes that overlap the transit block are rejected.
@@ -262,6 +264,14 @@ allocator. The legacy CaaS pool and transit-address settings remain in their
 existing workflows and do not set unified Subnet VLAN bounds. The SQLite state
 path remains available as an advanced `AGENTLESS_NET_STATE_FILE` override.
 
+`AGENTLESS_NET_TRANSIT_POOL` is the provider-owned IPv4 pool each VirtualNetwork
+`/31` transit link is allocated from. The installer sets it from
+`global.networking.agentlessNet.transitPoolCidr`; it must be `/19` or shorter
+and must not overlap the tenant address plan or the provider infrastructure
+ranges. It cannot change while VirtualNetworks exist. The pool is shared by
+every tenant and a VirtualNetwork holds its `/31` from creation even without a
+Subnet, so exhaustion is a provider-wide condition.
+
 `AGENTLESS_NET_IPAM_STATE_FILE` remains the separate legacy CaaS IPAM state
 override. `AGENTLESS_NET_EXTERNAL_INTERFACE` selects the uplink for AgentlessNet
 ExternalIPAttachment and embedded CaaS step workflows; it does not configure
@@ -278,7 +288,7 @@ Plus MetalLB-based ExternalIPPool / ExternalIP management (`metallb_l2`).
 
 - **`bm_host_agent_provisioning` / `bm_host_agent_deprovisioning`** — Agent-based
   bare-metal host lifecycle.
-- **`bm_private_network` / `bm_host_private_network`** — Private network
+- **`bm_host_private_network`** — Private network
   attachment for bare-metal hosts.
 - Host lease management and bare-metal provisioning integrations.
 

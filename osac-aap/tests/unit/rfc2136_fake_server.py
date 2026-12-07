@@ -5,8 +5,10 @@ import secrets
 import socketserver
 import struct
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import dns.exception
 import dns.flags
 import dns.message
 import dns.name
@@ -35,16 +37,25 @@ class ServerState:
     refuse_updates: bool = False
     max_zone_ttl: int | None = None
     answer: list | None = None
+    before_update: Callable | None = None
+    query_override: Callable | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def handle(self, wire, transport):
         with self.lock:
+            try:
+                try:
+                    request = dns.message.from_wire(wire, keyring={self.key.name: self.key})
+                    bad_key = False
+                except (dns.message.UnknownTSIGKey, dns.tsig.BadSignature, dns.tsig.BadAlgorithm, dns.tsig.BadKey):
+                    request = dns.message.from_wire(wire, keyring=False)
+                    bad_key = True
+            except dns.exception.FormError:
+                # Unrelated loopback traffic is not a DNS request.
+                return None
             self.requests += 1
             self.transports.append(transport)
-            try:
-                request = dns.message.from_wire(wire, keyring={self.key.name: self.key})
-            except (dns.message.UnknownTSIGKey, dns.tsig.BadSignature, dns.tsig.BadAlgorithm, dns.tsig.BadKey):
-                request = dns.message.from_wire(wire, keyring=False)
+            if bad_key:
                 request.tsig = None
                 response = dns.message.make_response(request)
                 response.set_rcode(dns.rcode.NOTAUTH)
@@ -56,6 +67,8 @@ class ServerState:
             response = dns.message.make_response(request)
             if request.opcode() == dns.opcode.UPDATE:
                 self.updates.append(request)
+                if self.before_update is not None:
+                    self.before_update(request)
                 rcode = self.update(request)
                 response.set_rcode(rcode)
                 if self.drop_ack and rcode == dns.rcode.NOERROR and request.update:
@@ -66,6 +79,8 @@ class ServerState:
                 self.queries.append(request)
                 self.query(request, response)
                 unsigned = self.unsigned_query
+                if self.query_override is not None:
+                    unsigned |= bool(self.query_override(request, response))
             if unsigned:
                 response.tsig = None
             return response.to_wire()
@@ -82,6 +97,14 @@ class ServerState:
             ttl, values = entry
             response.answer.append(
                 dns.rrset.from_text_list(question.name, ttl, "IN", question.rdtype, sorted(values))
+            )
+        else:
+            if not any(owner.is_subdomain(question.name) for owner, _ in self.records):
+                response.set_rcode(dns.rcode.NXDOMAIN)
+            response.authority.append(
+                dns.rrset.from_text(
+                    self.zone, 60, "IN", "SOA", f"ns.{self.zone} hostmaster.{self.zone} 1 60 60 60 60"
+                )
             )
 
     def update(self, request):
@@ -138,7 +161,10 @@ class TCPHandler(socketserver.StreamRequestHandler):
         if len(header) != 2:
             return
         (length,) = struct.unpack("!H", header)
-        reply = self.server.state.handle(self.rfile.read(length), "tcp")
+        wire = self.rfile.read(length)
+        if len(wire) != length:
+            return
+        reply = self.server.state.handle(wire, "tcp")
         if reply is not None:
             self.wfile.write(struct.pack("!H", len(reply)) + reply)
 

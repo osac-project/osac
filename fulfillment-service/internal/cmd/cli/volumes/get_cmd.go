@@ -129,6 +129,7 @@ func renderVolume(w io.Writer, v *publicv1.Volume) error {
 		{"Storage Tier", storageTier},
 		{"Size (GiB)", v.GetSpec().GetSizeGib()},
 		{"Access Mode", accessMode},
+		{"Owner", volumeOwnerLabel(v)},
 		{"State", state},
 		{"Message", message},
 	}
@@ -140,6 +141,19 @@ func renderVolume(w io.Writer, v *publicv1.Volume) error {
 	}
 
 	return writer.Flush()
+}
+
+// volumeOwnerLabel renders the volume's owner as a displayable
+// "TYPE/reference" label, or "-" when no workload owns the volume.
+func volumeOwnerLabel(v *publicv1.Volume) string {
+	spec := v.GetSpec()
+	if ref := spec.GetComputeInstance(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("COMPUTE_INSTANCE/%s", ref.GetId())
+	}
+	if ref := spec.GetCluster(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("CLUSTER/%s", ref.GetId())
+	}
+	return "-"
 }
 
 const getShortHelp = `Get volume details`

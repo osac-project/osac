@@ -2157,18 +2157,6 @@
           },
           "additionalProperties": false
         },
-        "configMaps": {
-          "type": "object",
-          "description": "Names of ConfigMaps mounted into the operator pod",
-          "properties": {
-            "profiles": {
-              "type": "string",
-              "description": "ConfigMap name for OSAC profiles",
-              "default": "osac-profiles"
-            }
-          },
-          "additionalProperties": false
-        },
         "env": {
           "type": "object",
           "description": "Environment variable overrides for the BMF operator pod",
@@ -2611,6 +2599,26 @@
             "cudn_evpn"
           ],
           "default": ""
+        },
+        "agentlessNet": {
+          "type": "object",
+          "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
+          "properties": {
+            "transitPoolCidr": {
+              "type": "string",
+              "description": "Provider-owned IPv4 pool that every VirtualNetwork transit /31 is allocated from. Required when fabricManager is agentless_net and provisioningEnabled is true. /19 or shorter: it must hold two addresses for each of the 4094 provider VLANs. It may not overlap the tenant address plan or any excluded IPv4 range, and it cannot change while VirtualNetworks exist.",
+              "default": "",
+              "anyOf": [
+                {
+                  "enum": [""]
+                },
+                {
+                  "$ref": "#/$defs/ipv4Cidr"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "networkClass": {
           "type": "object",

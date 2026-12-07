@@ -299,6 +299,39 @@ legacy_allow if {
   startswith(grpc_method, "/grpc.health.")
 }
 
+# Human assignments still come from Keycloak. The evaluator reads the permissions
+# of these roles from PostgreSQL for API methods.
+uses_human_role_permissions if {
+  is_legacy_principal
+  is_authenticated
+  not subject_name in admin_service_accounts
+  not subject_name in emergency_service_accounts
+  not is_csi
+  not is_ui_backend
+}
+
+is_ui_backend if {
+  input.auth.identity.azp == "osac-ui-backend"
+  subject_name == "service-account-osac-ui-backend"
+}
+
+human_role_names contains "cloud-provider-admin" if {
+  uses_human_role_permissions
+  is_admin
+}
+
+human_role_names contains role if {
+  uses_human_role_permissions
+  not is_admin
+  some role in subject_realm_roles
+  role in {"tenant-admin", "tenant-idp-manager", "tenant-reader", "cloud-provider-reader"}
+}
+
+human_role_names contains "tenant-user" if {
+  uses_human_role_permissions
+  is_client
+}
+
 # Allow specific methods to clients (and tenant admins/IdP managers who inherit client permissions):
 client_permission_methods := {
     "/osac.public.v1.AddOnOperators/Get",
@@ -378,6 +411,10 @@ client_permission_methods := {
     "/osac.public.v1.NATGateways/Delete",
     "/osac.public.v1.NATGateways/Get",
     "/osac.public.v1.NATGateways/List",
+    "/osac.public.v1.Notifications/Delete",
+    "/osac.public.v1.Notifications/Get",
+    "/osac.public.v1.Notifications/List",
+    "/osac.public.v1.Notifications/Update",
     "/osac.public.v1.Roles/Get",
     "/osac.public.v1.Roles/List",
     "/osac.public.v1.RoleBindings/Get",
@@ -622,6 +659,16 @@ legacy_allow if {
   }
 }
 
+# Tenant admins create and delete tenant-scoped announcements. Scope enforcement
+# (tenant vs platform) is applied in the Notifications server.
+legacy_allow if {
+  is_tenant_admin
+  grpc_method in {
+    "/osac.public.v1.Notifications/Create",
+    "/osac.public.v1.Notifications/Delete",
+  }
+}
+
 # Tenant IdP managers can manage identity providers and assign users to roles
 legacy_allow if {
   is_tenant_idp_manager
@@ -670,8 +717,22 @@ legacy_allow if {
   grpc_method == "/osac.public.v1.Projects/List"
 }
 
+project_membership_methods := {
+  "/osac.public.v1.Projects/Get",
+  "/osac.public.v1.Projects/Update",
+  "/osac.public.v1.Projects/Delete",
+  "/osac.public.v1.ProjectMemberships/Create",
+  "/osac.public.v1.ProjectMemberships/Get",
+  "/osac.public.v1.ProjectMemberships/Update",
+  "/osac.public.v1.ProjectMemberships/Delete",
+}
+
+requires_project_membership if grpc_method in project_membership_methods
+
+legacy_allow if project_group_grant
+
 # Project Get authorization - allow viewers or managers
-legacy_allow if {
+project_group_grant if {
   grpc_method == "/osac.public.v1.Projects/Get"
   tenant := input.context.context_extensions.tenant
   name := input.context.context_extensions.name
@@ -684,7 +745,7 @@ legacy_allow if {
 }
 
 # Project Update/Delete authorization via organization groups
-legacy_allow if {
+project_group_grant if {
   grpc_method in {
     "/osac.public.v1.Projects/Update",
     "/osac.public.v1.Projects/Delete",
@@ -704,20 +765,31 @@ legacy_allow if {
 }
 
 # Project managers can create memberships for their project.
-# For Create, only the project name is available from the request body (no DB lookup),
-# so we iterate over the user's tenants to find a matching manager group.
-legacy_allow if {
+# Create uses the requested tenant, or the only organization when it is omitted.
+project_group_grant if {
   grpc_method == "/osac.public.v1.ProjectMemberships/Create"
   input.auth.identity.authnMethod == "jwt"
   project := input.context.context_extensions.project
-  some tenant in subject_tenants
+  tenant := project_membership_create_tenant
   some group in subject_org_groups[tenant].groups
   group == sprintf("/%s/system:managers", [project])
 }
 
+project_membership_create_tenant := tenant if {
+  tenant := input.context.context_extensions.tenant
+  tenant in subject_tenants
+}
+
+project_membership_create_tenant := tenant if {
+  not input.context.context_extensions.tenant
+  tenants := {org | some org in subject_tenants}
+  count(tenants) == 1
+  some tenant in tenants
+}
+
 # Project managers can get, update, and delete memberships for their project.
 # Uses DB-authoritative tenant and project name from context extensions.
-legacy_allow if {
+project_group_grant if {
   grpc_method in {
     "/osac.public.v1.ProjectMemberships/Get",
     "/osac.public.v1.ProjectMemberships/Update",

@@ -89,6 +89,14 @@ global:
     fabricManager: ""
     # OSAC Kubernetes Manager; required with VMaaS. "" or cudn_evpn.
     k8sManager: ""
+    # [AgentlessNet only] Provider-owned IPv4 pool that every VirtualNetwork
+    # transit /31 is allocated from. Required when fabricManager is
+    # agentless_net and provisioningEnabled is true. /19 or shorter: it must
+    # hold two addresses for each of the 4094 provider VLANs. It may not
+    # overlap the tenant address plan or any excluded IPv4 range, and it
+    # cannot change while VirtualNetworks exist.
+    agentlessNet:
+      transitPoolCidr: ""
     # Groups allowed to create, update, or delete the customer-managed Netris
     # CA ConfigMap named by
     # aap.instanceGroups.networkFulfillment.config.NETRIS_CA_CONFIGMAP.
@@ -485,8 +493,6 @@ bmf:
       secretNames:
         inventoryConfig: "osac-inventory-config-metal3-test"
         managementConfig: "osac-management-config-metal3-test"
-  configMaps:
-    profiles: "osac-profiles"
   env:
     aapInsecureSkipVerify: "true"
   bcm:

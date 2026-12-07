@@ -120,8 +120,13 @@ Renders the command line arguments shared by the gRPC server and the controllers
 {{- if hasKey $networking "provisioningEnabled" -}}
 {{- $enabled = $networking.provisioningEnabled -}}
 {{- end }}
+{{- $excluded := $networking.excludedIpv4Cidrs | default list -}}
+{{- $agentless := $networking.agentlessNet | default dict -}}
+{{- if and (eq ($networking.fabricManager | default "") "agentless_net") $agentless.transitPoolCidr -}}
+{{- $excluded = append $excluded $agentless.transitPoolCidr -}}
+{{- end }}
 - --networking-provisioning-enabled={{ $enabled }}
-{{- with $networking.excludedIpv4Cidrs }}
+{{- with ($excluded | uniq) }}
 - --networking-excluded-ipv4-cidrs={{ join "," . }}
 {{- end }}
 {{- end }}

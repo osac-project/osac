@@ -30,15 +30,19 @@ import (
 // CloudProviderAdminRole is the Keycloak assignment that confers platform administrator scope.
 const CloudProviderAdminRole = "cloud-provider-admin"
 
+// CloudProviderIDPManagerRole grants provider-wide identity management.
+const CloudProviderIDPManagerRole = "cloud-provider-idp-manager"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the permissions associated with a Keycloak assignment.
 var humanRoleIDs = map[string]string{
-	CloudProviderAdminRole:  "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5",
-	"cloud-provider-reader": "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
-	"tenant-admin":          "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
-	"tenant-reader":         "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
-	"tenant-user":           "019dd9f6-36cf-77bc-8041-c6a6a415c185",
-	"tenant-idp-manager":    "019dd9f6-d573-beaa-41c5-96965e594cc6",
+	CloudProviderAdminRole:      "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5",
+	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
+	"cloud-provider-reader":     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
+	"tenant-admin":              "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
+	"tenant-reader":             "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
+	"tenant-user":               "019dd9f6-36cf-77bc-8041-c6a6a415c185",
+	"tenant-idp-manager":        "019dd9f6-d573-beaa-41c5-96965e594cc6",
 }
 
 // IsBuiltInHumanRoleName reports whether a name is reserved for a built-in human Role.
@@ -203,6 +207,7 @@ func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRole
 	reader := slices.Contains(realmRoles, any("tenant-reader")) || slices.Contains(realmRoles, any("cloud-provider-reader"))
 	tenantAdmin := slices.Contains(realmRoles, any("tenant-admin"))
 	idpManager := slices.Contains(realmRoles, any("tenant-idp-manager"))
+	providerIDPManager := slices.Contains(realmRoles, any(CloudProviderIDPManagerRole))
 	if !reader || tenantAdmin || idpManager {
 		s.addReflectionRole(method)
 	}
@@ -210,12 +215,16 @@ func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRole
 		s.addRole(humanRoleIDs["tenant-admin"], SharedTenant)
 	}
 	if !scoped {
+		if providerIDPManager {
+			s.globalTenantRole = authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
+			s.roles = append(s.roles, roleAssignment{key: s.globalTenantRole})
+		}
 		for _, name := range []string{"tenant-idp-manager", "tenant-reader", "cloud-provider-reader"} {
 			if slices.Contains(realmRoles, any(name)) {
 				s.addRole(humanRoleIDs[name], SharedTenant)
 			}
 		}
-		if !reader && !tenantAdmin && !idpManager {
+		if !reader && !tenantAdmin && !idpManager && !providerIDPManager {
 			s.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		}
 		return

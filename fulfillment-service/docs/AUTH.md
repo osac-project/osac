@@ -165,6 +165,7 @@ The realm includes the following roles used by the authorization policy:
 
 | Role | Description |
 |------|-------------|
+| `cloud-provider-idp-manager` | Provider-wide identity provider management and user lookup |
 | `tenant-admin` | Tenant administrator with full user and IdP management permissions |
 | `tenant-idp-manager` | Tenant IdP manager with IdP configuration permissions only (no user management) |
 
@@ -626,6 +627,7 @@ from PostgreSQL, and expands each Role's permission rules against the permission
 | Principal | Assignment and scope |
 |------------|----------------------|
 | Platform administrator | The `admins` group or `cloud-provider-admin` realm role selects the shared `cloud-provider-admin` Role with universal tenant scope. |
+| Cloud provider IdP manager | The `cloud-provider-idp-manager` realm role selects the shared Role of the same name. Its grants give the caller global scope for IdP management, including the `system` tenant, and for reading Roles, RoleBindings, and users. Role and RoleBinding mutations follow the caller's tenant and delegation checks. Platform administrators assign this role. |
 | Tenant administrator, IdP manager, or reader | Signed realm roles select the matching shared Roles. The JWT organization claim determines the tenants visible to the caller. |
 | Standard client | The shared `tenant-user` Role supplies standard public API permissions. The UI backend uses this Role for its service-client requests. |
 | Platform service client | The Keycloak `osac-admin` and `osac-controller` clients select the system `platform-service` Role. The authorized client and service-account username must match. |

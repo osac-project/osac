@@ -55,6 +55,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	const tenantUserRoleID = "019dd9f6-36cf-77bc-8041-c6a6a415c185"
 	const tenantAdminRoleID = "019dd9f6-36cd-78bf-9fa2-1be4464108b0"
 	const tenantIDPManagerRoleID = "019dd9f6-d573-beaa-41c5-96965e594cc6"
+	const providerIDPManagerRoleID = "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03"
 	const automationRoleID = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
 	const reflectionRoleID = "2122939f-a586-499b-bf3d-90f9f10eeb57"
 	const platformRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
@@ -459,6 +460,69 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 			}.Build())
 			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		}
+	})
+
+	It("grants the provider IdP manager access to system identity providers", func() {
+		manager := newCaller(jwt.MapClaims{
+			"username":     "provider-idp-manager",
+			"realm_access": map[string]any{"roles": []any{auth.CloudProviderIDPManagerRole}},
+		})
+		providers := publicv1.NewIdentityProvidersClient(client)
+		response, err := providers.Create(manager, publicv1.IdentityProvidersCreateRequest_builder{
+			Object: publicv1.IdentityProvider_builder{
+				Metadata: publicv1.Metadata_builder{Tenant: auth.SystemTenant, Name: "system-idp"}.Build(),
+				Spec: publicv1.IdentityProviderSpec_builder{
+					Title: "System identity provider",
+					Oidc: publicv1.OidcConfig_builder{
+						AuthorizationUrl: "https://example.com/auth",
+						TokenUrl:         "https://example.com/token",
+						ClientId:         "system-idp-client",
+						Issuer:           "https://example.com",
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).To(Succeed())
+		Expect(response.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SystemTenant))
+
+		_, err = publicv1.NewComputeInstancesClient(client).List(manager, &publicv1.ComputeInstancesListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		// Revoking the live Role grant also revokes cross-tenant access for this JWT.
+		_, err = observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}', '[]') where id = $1`,
+			providerIDPManagerRoleID)
+		Expect(err).To(Succeed())
+		_, err = providers.Get(manager, publicv1.IdentityProvidersGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+	})
+
+	It("keeps combined provider IdP manager and tenant admin grants scoped by RPC", func() {
+		manager := newCaller(jwt.MapClaims{
+			"username":     "provider-and-tenant-admin",
+			"organization": []any{tenant},
+			"realm_access": map[string]any{"roles": []any{auth.CloudProviderIDPManagerRole, "tenant-admin"}},
+		})
+		Expect(review(manager, publicv1.IdentityProviders_Create_FullMethodName, auth.SystemTenant, "")).To(BeTrue())
+		Expect(review(manager, publicv1.QuotaLimits_Create_FullMethodName, tenant, "")).To(BeTrue())
+		Expect(review(manager, publicv1.QuotaLimits_Create_FullMethodName, foreign, "")).To(BeFalse())
+
+		bindings := publicv1.NewRoleBindingsClient(client)
+		bind := func(target, name string) error {
+			_, err := bindings.Create(manager, publicv1.RoleBindingsCreateRequest_builder{
+				Object: publicv1.RoleBinding_builder{
+					Metadata: publicv1.Metadata_builder{Tenant: target, Name: "test-binding"}.Build(),
+					Spec: publicv1.RoleBindingSpec_builder{
+						Role: publicv1.RoleReference_builder{Name: name}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			return err
+		}
+		Expect(status.Code(bind(auth.SystemTenant, "cloud-provider-reader"))).To(Equal(codes.PermissionDenied))
+		Expect(status.Code(bind(foreign, "tenant-reader"))).To(Equal(codes.PermissionDenied))
+		err := bind(tenant, auth.CloudProviderIDPManagerRole)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("only platform administrators may delegate"))
 	})
 
 	It("scopes tenant-admin Role CRUD and delegation", func() {

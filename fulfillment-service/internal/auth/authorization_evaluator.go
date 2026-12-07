@@ -247,9 +247,17 @@ type roleAssignment struct {
 }
 
 type authorizationSubject struct {
-	decision AuthzDecision
-	roles    []roleAssignment
-	delegate bool
+	decision         AuthzDecision
+	roles            []roleAssignment
+	delegate         bool
+	globalTenantRole authz.RoleKey
+}
+
+// allowsTargetTenant lets the handler check visibility for ID-based requests
+// against the stored object. Requests without an ID use the supplied tenant.
+func (s *authorizationSubject) allowsTargetTenant(identity *AuthContext) bool {
+	return identity.ID != "" || identity.Tenant == "" || identity.Tenant == SharedTenant ||
+		slices.Contains(s.decision.SubjectTenants, "*") || slices.Contains(s.decision.SubjectTenants, identity.Tenant)
 }
 
 // Evaluate reads and expands all applicable Roles in the caller's transaction.
@@ -265,9 +273,10 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
-	if identity.Tenant != "" && identity.Tenant != SharedTenant &&
-		!slices.Contains(decision.SubjectTenants, "*") && !slices.Contains(decision.SubjectTenants, identity.Tenant) &&
-		identity.ID == "" {
+	scopedMutation := subject.delegate && roleMutationMethods.Contains(method)
+	canExpandTenantScope := !scopedMutation && subject.globalTenantRole.ID != ""
+	outsideTenant := !subject.allowsTargetTenant(identity)
+	if outsideTenant && !canExpandTenantScope {
 		return decision, nil
 	}
 
@@ -291,8 +300,15 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 		expanded[key] = methods
 	}
 
-	scopedMutation := subject.delegate && roleMutationMethods.Contains(method)
 	target := strings.TrimPrefix(method, "/")
+	// Only the provider-wide Role can expand visibility for this RPC. Role and
+	// RoleBinding mutations still use the caller's tenant delegation grants.
+	if canExpandTenantScope && slices.Contains(expanded[subject.globalTenantRole], target) {
+		subject.usePlatformScope()
+	} else if outsideTenant {
+		return decision, nil
+	}
+
 	delegatedMethods := make(map[string]struct{})
 	var delegationRules []authz.BindingGrant
 	for _, assignment := range subject.roles {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ class Config:
     target_kubeconfig: Path
     target_api_url: str
     target_token_file: Path
+    environment: Mapping[str, str]
 
 
 def _mapping(value: object, name: str, checks: list[str]) -> Mapping[str, Any] | None:
@@ -77,6 +79,31 @@ def _profiles(value: object, checks: list[str]) -> tuple[str, ...]:
     return tuple(ordered)
 
 
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _environment(value: object, checks: list[str]) -> dict[str, str]:
+    """Read extra child-process environment entries, rejecting runner internals."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        checks.append("environment must be a mapping")
+        return {}
+    environment: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not _ENVIRONMENT_NAME.fullmatch(key):
+            checks.append("environment keys must be valid environment variable names")
+            continue
+        if key.startswith("OSAC_CONFORMANCE_"):
+            checks.append(f"environment must not set the internal variable {key}")
+            continue
+        if not isinstance(item, str):
+            checks.append(f"environment.{key} must be a string")
+            continue
+        environment[key] = item
+    return environment
+
+
 def load_config(path: Path) -> Config:
     checks: list[str] = []
     try:
@@ -106,6 +133,8 @@ def load_config(path: Path) -> Config:
     else:
         kubeconfig = api_url = token_file = None  # type: ignore[assignment]
 
+    environment = _environment(document.get("environment"), checks)
+
     if checks:
         raise ConfigError(checks)
 
@@ -120,4 +149,5 @@ def load_config(path: Path) -> Config:
         target_kubeconfig=kubeconfig,
         target_api_url=api_url,
         target_token_file=token_file,
+        environment=environment,
     )

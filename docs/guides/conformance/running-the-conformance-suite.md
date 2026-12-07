@@ -89,6 +89,9 @@ target:
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
   tokenFile: /config/suite-token       # service-account token for the API
+environment:                            # optional E2E-only settings
+  OSAC_VM_KUBECONFIG: /config/vm.kubeconfig
+  OSAC_BMH_SSH_HOSTS: "host1,host2"
 ```
 
 Paths in `conformance.yaml` are paths inside the container, not on the runner.
@@ -104,6 +107,7 @@ file.
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
+| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API address and token file are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. |
 
 Unknown keys are ignored. This release defines no per-domain configuration
 section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the

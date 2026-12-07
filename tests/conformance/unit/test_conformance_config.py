@@ -54,6 +54,41 @@ def test_target_namespace_defaults_to_osac(tmp_path: Path) -> None:
     assert cfg.target_namespace == "osac"
 
 
+def test_environment_entries_are_loaded(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["environment"] = {"OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig", "OSAC_JWT_PASSWORD": "secret"}
+
+    cfg = load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert cfg.environment == {"OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig", "OSAC_JWT_PASSWORD": "secret"}
+
+
+def test_environment_defaults_to_empty(tmp_path: Path) -> None:
+    cfg = load_config(_write(tmp_path / "conformance.yaml", _valid_data()))
+
+    assert cfg.environment == {}
+
+
+@pytest.mark.parametrize(
+    ("environment", "message"),
+    [
+        ({"OSAC_CONFORMANCE_CONFIG": "/tmp/other"}, "internal variable"),
+        ({"1BAD": "x"}, "valid environment variable names"),
+        ({"OSAC_FLAG": 1}, "must be a string"),
+        (["OSAC_FLAG"], "must be a mapping"),
+    ],
+    ids=["internal", "invalid-name", "non-string", "not-mapping"],
+)
+def test_environment_validation(tmp_path: Path, environment: object, message: str) -> None:
+    data = _valid_data()
+    data["environment"] = environment
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert message in "\n".join(exc.value.checks)
+
+
 def test_profiles_are_deduplicated(tmp_path: Path) -> None:
     data = _valid_data()
     data["profiles"] = ["generic", "vm", "generic"]
@@ -132,6 +167,7 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
         target_kubeconfig=hub,
         target_api_url="https://api.target.example.test",
         target_token_file=token,
+        environment={},
     )
 
     text = redactor_for_config(config).text(
@@ -142,6 +178,24 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
     assert _REDACTION_MARKER_B not in text
     assert "api.hub.example.test" not in text
     assert "api.target.example.test" not in text
+
+
+def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
+    config = Config(
+        osac_release="1.4.0",
+        path=tmp_path / "conformance.yaml",
+        profiles=("generic",),
+        target_namespace="osac",
+        target_kubeconfig=tmp_path / "hub.kubeconfig",
+        target_api_url="https://api.target.example.test",
+        target_token_file=tmp_path / "token",
+        environment={"OSAC_JWT_PASSWORD": _REDACTION_MARKER_D, "OSAC_NAMESPACE": "osac"},
+    )
+
+    text = redactor_for_config(config).text(f"{_REDACTION_MARKER_D} osac")
+
+    assert _REDACTION_MARKER_D not in text
+    assert "osac" in text
 
 
 def test_configured_paths_are_canonicalized(tmp_path: Path) -> None:

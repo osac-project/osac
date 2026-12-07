@@ -192,12 +192,13 @@ Two paths connect them:
 
 Metering reads `status.external_billing_account_id` from the tenant's current
 billing assignment when it produces each usage heartbeat. It copies the value
-to the heartbeat's `external_billing_account_id` only when the assignment is
-`CONNECTED` and its billing account is `ACTIVE`. The field is omitted when the
-tenant has no current assignment, the assignment is `PENDING`, the account is
-inactive, or the account has no token. The value is the assignment's
-provider-agnostic attribution token, not the tenant id or a provider-native
-account id.
+to the heartbeat's `external_billing_account_id` only when the tenant has a
+`CONNECTED` assignment to an `ACTIVE` billing account. The field is omitted
+otherwise: when billing is off, when the tenant has no current assignment or
+its assignment is `PENDING` or `FAILED`, when the account is inactive or has no
+token, and even if the tenant's `spec.external_billing_id` is set. The value is
+the assignment's provider-agnostic attribution token, not the tenant id or a
+provider-native account id.
 
 Any reader granted the heartbeat topics can read the copied value. Treat it as
 a routing label the billing system uses to route the charge. Reassignment

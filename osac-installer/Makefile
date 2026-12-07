@@ -594,8 +594,33 @@ endif
 	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager --create-namespace \
 		--set crds.enabled=true $(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
-		--version v0.22.0 --namespace cert-manager \
+# Keep Helm's pull output private because registry errors can contain signed URLs.
+	@version=v0.22.0; \
+	chart_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/osac-trust-manager.XXXXXX"); \
+	trap 'rm -rf "$$chart_dir"' EXIT; \
+	for attempt in 1 2 3; do \
+		rm -f "$$chart_dir"/trust-manager-*.tgz; \
+		SECONDS=0; \
+		if python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], timeout=60).returncode)' \
+			helm pull oci://quay.io/jetstack/charts/trust-manager --version "$$version" \
+			--destination "$$chart_dir" >"$$chart_dir/pull.log" 2>&1; then \
+			archives=("$$chart_dir"/trust-manager-*.tgz); \
+			if [[ $${#archives[@]} == 1 && -s "$${archives[0]}" ]]; then break; fi; \
+			status=1; reason='expected a single chart archive'; \
+		else \
+			status=$$?; reason="Helm pull exited with status $$status"; \
+			if grep -q 'subprocess.TimeoutExpired:' "$$chart_dir/pull.log"; then reason='60s deadline exceeded'; \
+			elif grep -q 'tls:' "$$chart_dir/pull.log"; then reason='TLS error'; fi; \
+		fi; \
+		printf 'trust-manager %s pull from quay.io failed (attempt %s/3, %ss): %s\n' \
+			"$$version" "$$attempt" "$$SECONDS" "$$reason" >&2; \
+		if [[ $$attempt == 3 ]]; then \
+			printf 'ERROR: could not retrieve the trust-manager %s chart after 3 attempts\n' "$$version" >&2; \
+			exit "$$status"; \
+		fi; \
+		sleep 2; \
+	done; \
+	helm upgrade --install trust-manager "$${archives[0]}" --namespace cert-manager \
 		--set defaultPackage.enabled=false $(INSTALL_HELM_TARGET) --wait --timeout 5m
 	helm upgrade --install envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
 		--version v1.6.5 --namespace envoy-gateway --create-namespace \

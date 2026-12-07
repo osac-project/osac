@@ -39,6 +39,7 @@ from tests.e2e.vmaas.conftest import (
     vm_template,
 )
 from tests.e2e.vmaas.networking_lifecycle_helpers import (
+    SubnetCreationError,
     create_and_wait_for_subnet,
     create_and_wait_for_virtual_network,
     delete_and_wait_for_security_group,
@@ -131,14 +132,18 @@ def mcp_networking(
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
 
         subnet_name = unique_name("mcp-subnet")
-        subnet_id, subnet_cr_name = create_and_wait_for_subnet(
-            grpc,
-            k8s_hub_client,
-            virtual_network_id,
-            str(virtual_network_cidr),
-            name_prefix=subnet_name,
-            project=project,
-        )
+        try:
+            subnet_id, subnet_cr_name = create_and_wait_for_subnet(
+                grpc,
+                k8s_hub_client,
+                virtual_network_id,
+                str(virtual_network_cidr),
+                name_prefix=subnet_name,
+                project=project,
+            )
+        except SubnetCreationError as exc:
+            subnet_cleanup = ChildCleanupState.REMOVED if exc.rollback_confirmed else ChildCleanupState.UNRESOLVED
+            raise
         subnet_cleanup = ChildCleanupState.UNRESOLVED
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
 

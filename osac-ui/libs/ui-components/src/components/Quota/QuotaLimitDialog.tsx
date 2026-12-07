@@ -100,6 +100,11 @@ const QuotaLimitDialog = ({
     /^\d+$/.test(value) &&
     (maxValue === undefined || BigInt(value) <= maxValue);
   const isSaving = createLimit.isPending || updateLimit.isPending;
+  const closeIfIdle = () => {
+    if (!isSaving) {
+      onClose();
+    }
+  };
 
   const save = async () => {
     if (!isValid) {
@@ -124,11 +129,7 @@ const QuotaLimitDialog = ({
       } else {
         await createLimit.mutateAsync({
           object: {
-            metadata: {
-              name: limitName(dimensionId),
-              tenant,
-              project,
-            },
+            metadata: { tenant, project },
             spec: { dimension: dimensionId, value: BigInt(value), scope },
           },
         });
@@ -147,7 +148,7 @@ const QuotaLimitDialog = ({
     <Modal
       variant={ModalVariant.small}
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={closeIfIdle}
       aria-labelledby="quota-limit-dialog-title"
     >
       <ModalHeader
@@ -225,7 +226,7 @@ const QuotaLimitDialog = ({
         >
           {existing ? t('Save') : t('Create')}
         </Button>
-        <Button variant="link" onClick={onClose}>
+        <Button variant="link" onClick={closeIfIdle} isDisabled={isSaving}>
           {t('Cancel')}
         </Button>
       </ModalFooter>

@@ -35,13 +35,6 @@ interface QuotaDefaultLimitDialogProps {
   initialDimension?: string;
 }
 
-const defaultName = (dimension: string): string =>
-  dimension
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63) || 'quota-default';
-
 const QuotaDefaultLimitDialog = ({
   isOpen,
   onClose,
@@ -84,6 +77,11 @@ const QuotaDefaultLimitDialog = ({
     !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
   const isValid = dimensionId !== '' && !duplicate && /^\d+$/.test(value);
   const isSaving = createDefault.isPending || updateDefault.isPending;
+  const closeIfIdle = () => {
+    if (!isSaving) {
+      onClose();
+    }
+  };
 
   const save = async () => {
     if (!isValid) {
@@ -103,7 +101,7 @@ const QuotaDefaultLimitDialog = ({
       } else {
         await createDefault.mutateAsync({
           object: {
-            metadata: { name: defaultName(dimensionId) },
+            metadata: {},
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
         });
@@ -122,7 +120,7 @@ const QuotaDefaultLimitDialog = ({
     <Modal
       variant={ModalVariant.small}
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={closeIfIdle}
       aria-labelledby="quota-default-dialog-title"
     >
       <ModalHeader
@@ -190,7 +188,7 @@ const QuotaDefaultLimitDialog = ({
         >
           {existing ? t('Save') : t('Create')}
         </Button>
-        <Button variant="link" onClick={onClose}>
+        <Button variant="link" onClick={closeIfIdle} isDisabled={isSaving}>
           {t('Cancel')}
         </Button>
       </ModalFooter>

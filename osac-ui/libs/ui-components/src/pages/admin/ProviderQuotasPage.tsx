@@ -128,6 +128,7 @@ const ProviderQuotasPage = () => {
                   <Card>
                     <CardBody>
                       <QuotaLimitsEditor
+                        key={selectedTenant}
                         tenant={selectedTenant}
                         project=""
                         scope={QuotaScope.TENANT}

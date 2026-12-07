@@ -93,6 +93,11 @@ const QuotaThresholdDialog = ({
     percentNumber <= 100 &&
     (scope === QuotaScope.TENANT || project !== '');
   const isSaving = createThreshold.isPending || updateThreshold.isPending;
+  const closeIfIdle = () => {
+    if (!isSaving) {
+      onClose();
+    }
+  };
 
   const save = async () => {
     if (!isValid) {
@@ -118,7 +123,7 @@ const QuotaThresholdDialog = ({
       } else {
         await createThreshold.mutateAsync({
           object: {
-            metadata: { name: thresholdName(dimensionId), tenant, project: projectPath },
+            metadata: { tenant, project: projectPath },
             spec: { dimension: dimensionId, percent: percentNumber, scope },
           },
         });
@@ -137,7 +142,7 @@ const QuotaThresholdDialog = ({
     <Modal
       variant={ModalVariant.small}
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={closeIfIdle}
       aria-labelledby="quota-threshold-dialog-title"
     >
       <ModalHeader
@@ -226,7 +231,7 @@ const QuotaThresholdDialog = ({
         >
           {existing ? t('Save') : t('Create')}
         </Button>
-        <Button variant="link" onClick={onClose}>
+        <Button variant="link" onClick={closeIfIdle} isDisabled={isSaving}>
           {t('Cancel')}
         </Button>
       </ModalFooter>

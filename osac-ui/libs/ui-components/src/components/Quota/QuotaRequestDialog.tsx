@@ -74,6 +74,12 @@ const QuotaRequestDialog = ({
       .sort((left, right) => left.label.localeCompare(right.label));
   }, [pendingDimensions, suggestedDimensions]);
 
+  const isSaving = createRequest.isPending;
+  const closeIfIdle = () => {
+    if (!isSaving) {
+      onClose();
+    }
+  };
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const isValid =
@@ -102,7 +108,7 @@ const QuotaRequestDialog = ({
     <Modal
       variant={ModalVariant.small}
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={closeIfIdle}
       aria-labelledby="quota-request-dialog-title"
     >
       <ModalHeader title={t('Request quota increase')} labelId="quota-request-dialog-title" />
@@ -159,7 +165,7 @@ const QuotaRequestDialog = ({
         >
           {t('Submit request')}
         </Button>
-        <Button variant="link" onClick={onClose}>
+        <Button variant="link" onClick={closeIfIdle} isDisabled={isSaving}>
           {t('Cancel')}
         </Button>
       </ModalFooter>

@@ -95,6 +95,7 @@ const QuotaRequestsTable = ({
           status: { state },
         },
         updateMask: { paths: ['status.state'] },
+        lock: true,
       });
       addToast({
         title:

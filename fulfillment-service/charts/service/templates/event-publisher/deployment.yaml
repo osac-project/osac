@@ -13,6 +13,9 @@ language governing permissions and limitations under the License.
 
 {{- if .Values.eventPublisher.enabled }}
 {{- $caBundleConfigMap := required "certs.caBundle.configMap is required" .Values.certs.caBundle.configMap }}
+{{- $globalValues := index .Values "global" | default dict }}
+{{- $billing := index $globalValues "billing" | default dict }}
+{{- $billingProvider := index $billing "provider" }}
 
 apiVersion: apps/v1
 kind: Deployment
@@ -144,6 +147,11 @@ spec:
         - --kafka-topic-retention={{ .Values.eventPublisher.topicRetention | default "-1s" }}
         - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
         - --ca-file=/etc/ca-bundle/bundle.pem
+        {{- if $billingProvider }}
+        env:
+        - name: OSAC_BILLING_PROVIDER
+          value: {{ $billingProvider.key | quote }}
+        {{- end }}
         ports:
         - name: grpc
           containerPort: 8000

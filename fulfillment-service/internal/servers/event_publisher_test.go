@@ -48,14 +48,21 @@ var _ = Describe("Event publisher", Ordered, func() {
 		event   *privatev1.Event
 	}
 
-	newTestEventPublisher := func(pool *pgxpool.Pool, registry *prometheus.Registry) (*EventPublisher, error) {
+	newTestEventPublisherWithBilling := func(
+		pool *pgxpool.Pool, registry *prometheus.Registry, billingConfigured bool,
+	) (*EventPublisher, error) {
 		return NewEventPublisher().
 			SetLogger(logger).
 			SetDatabasePool(pool).
 			SetKafkaConfig(kafkaConfig).
 			SetKafkaBrokers(kafkaBroker.Brokers()).
+			SetBillingConfigured(billingConfigured).
 			SetMetricsRegisterer(registry).
 			Build()
+	}
+
+	newTestEventPublisher := func(pool *pgxpool.Pool, registry *prometheus.Registry) (*EventPublisher, error) {
+		return newTestEventPublisherWithBilling(pool, registry, false)
 	}
 
 	metricValue := func(registry *prometheus.Registry, name string) float64 {
@@ -369,6 +376,35 @@ var _ = Describe("Event publisher", Ordered, func() {
 		})
 	})
 
+	DescribeTable(
+		"maps billing state",
+		func(billingConfigured, hasAssignment bool, connectionState, accountState string,
+			want privatev1.TenantBillingState) {
+			Expect(billingStateForAssignment(billingConfigured, hasAssignment, connectionState, accountState)).
+				To(Equal(want))
+		},
+		Entry("pending", false, true,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING.String(), "",
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING),
+		Entry("connected and active", false, true,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String(),
+			privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String(),
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED),
+		Entry("connected and inactive", false, true,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String(),
+			privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_INACTIVE.String(),
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE),
+		Entry("failed", false, true,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED.String(), "",
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_FAILED),
+		Entry("unset connection state", true, true, "", "",
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_UNSPECIFIED),
+		Entry("no assignment with billing configured", true, false, "", "",
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED),
+		Entry("no assignment without billing configured", false, false, "", "",
+			privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED),
+	)
+
 	Describe("Encode change event", func() {
 		var (
 			encodeCtx context.Context
@@ -629,7 +665,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(events[0].event.GetUser().GetSpec().GetCredentials()).To(BeNil())
 		})
 
-		It("Does not copy a tenant spec billing id onto events", func() {
+		It("Copies the tenant spec billing id onto events", func() {
 			withID := "billing-" + uuid.New()
 			withoutRow := "plain-" + uuid.New()
 			withoutID := "empty-" + uuid.New()
@@ -650,11 +686,11 @@ var _ = Describe("Event publisher", Ordered, func() {
 
 			// The tenant insert fires create_default_project and is itself a tracked
 			// change, so the topic carries the default project create, the tenant
-			// create, p-1 and p-2. None may copy the tenant spec value.
+			// create, p-1 and p-2. All use the tenant's current billing id.
 			stamped := collectKafkaEvents(client, DefaultEventTopicPrefix+withID, 4)
 			Expect(stamped).To(HaveLen(4))
 			for _, got := range stamped {
-				Expect(got.event.HasExternalBillingId()).To(BeFalse())
+				Expect(got.event.GetExternalBillingId()).To(Equal("acct-1"))
 			}
 			// A tenant insert also creates its default project, so the topic carries
 			// that project create plus the tenant create and p-4.
@@ -665,7 +701,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			}
 		})
 
-		It("Does not copy a deleted tenant's spec billing id onto events", func() {
+		It("Copies a deleted tenant's spec billing id onto events", func() {
 			tenant := "deleted-" + uuid.New()
 			_, err := pool.Exec(encodeCtx, `
 				insert into tenants (id, name, tenant, creator, data)
@@ -679,8 +715,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			// Delete the projects and then the tenant, the order the tenants server uses.
-			// The tenant row is gone when the publisher runs; the spec value must not
-			// be copied from the delete change either.
+			// The tenant row is gone when the publisher runs, so its delete change is
+			// the fallback source for the billing id.
 			_, err = pool.Exec(encodeCtx, `delete from projects where tenant = $1`, tenant)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = pool.Exec(encodeCtx, `delete from tenants where name = $1`, tenant)
@@ -694,7 +730,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, 6)
 			Expect(events).To(HaveLen(6))
 			for _, got := range events {
-				Expect(got.event.HasExternalBillingId()).To(BeFalse())
+				Expect(got.event.GetExternalBillingId()).To(Equal("acct-gone"))
 			}
 
 			// The tenant delete event is the one whose id has no other source, because
@@ -707,7 +743,77 @@ var _ = Describe("Event publisher", Ordered, func() {
 				}
 			}
 			Expect(tenantDelete).NotTo(BeNil())
-			Expect(tenantDelete.HasExternalBillingId()).To(BeFalse())
+			Expect(tenantDelete.GetExternalBillingId()).To(Equal("acct-gone"))
+		})
+
+		It("Publishes an assignment change as an updated tenant event", func() {
+			tenant := "assignment-event-" + uuid.New()
+			accountID := "account-" + uuid.New()
+			assignmentID := "assignment-" + uuid.New()
+			_, err := pool.Exec(encodeCtx, `
+				insert into tenants (id, name, tenant, creator, data)
+				values ($1, $1, $1, 'system', '{"spec":{"external_billing_id":"acct-live"}}')
+			`, tenant)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(encodeCtx, `
+				insert into billing_accounts (id, name, tenant, creator, data)
+				values ($1, 'ba-' || left(encode(sha256(convert_to($1, 'UTF8')), 'hex'), 60),
+					'system', 'system', jsonb_build_object(
+						'spec', '{}'::jsonb,
+						'status', jsonb_build_object(
+							'provider_key', 'm360', 'provider_account_reference', $1,
+							'state', 'BILLING_ACCOUNT_STATE_INACTIVE',
+							'state_observation_timestamp', '2026-03-01T00:00:00Z')))
+			`, accountID)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(encodeCtx, `
+				insert into tenant_billing_assignments (id, name, tenant, creator, annotations, data)
+				values ($1, $1, $2, 'system', jsonb_build_object('osac.openshift.io/tenant', $2::text),
+					jsonb_build_object(
+						'spec', jsonb_build_object('billing_account', jsonb_build_object(
+							'id', $3::text, 'name', 'ba-' || left(encode(sha256(convert_to($3::text, 'UTF8')), 'hex'), 60))),
+						'status', jsonb_build_object(
+							'connection_state', 'TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED',
+							'effective_from_timestamp', '2026-03-01T00:00:00Z')))
+			`, assignmentID, tenant, accountID)
+			Expect(err).NotTo(HaveOccurred())
+
+			// Publish only the assignment outbox rows inserted below.
+			_, err = pool.Exec(encodeCtx, "truncate changes")
+			Expect(err).NotTo(HaveOccurred())
+			var changeID string
+			err = pool.QueryRow(encodeCtx, `
+				insert into changes ("table", op, data)
+				values ('tenant_billing_assignments', 'INSERT', jsonb_build_object(
+					'id', $2::text, 'name', $2::text, 'tenant', $1::text, 'data', '{}'::jsonb))
+				returning id
+			`, tenant, assignmentID).Scan(&changeID)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = pool.Exec(encodeCtx, `
+				insert into changes ("table", op, data)
+				values ('tenant_billing_assignments', 'UPDATE',
+					jsonb_build_object('id', 'missing', 'tenant', $1::text, 'data', '{}'::jsonb))
+			`, "missing-tenant-"+uuid.New())
+			Expect(err).NotTo(HaveOccurred())
+
+			cancel, done := startPublisher(pub)
+			defer stopPublisher(cancel, done)
+
+			events := collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, 1)
+			event := events[0].event
+			Expect(event.GetId()).To(Equal(changeID))
+			Expect(event.GetType()).To(Equal(privatev1.EventType_EVENT_TYPE_OBJECT_UPDATED))
+			Expect(event.GetTenant()).NotTo(BeNil())
+			Expect(event.GetTenant().GetMetadata().GetTenant()).To(Equal(tenant))
+			Expect(event.GetTenant().GetSpec().GetExternalBillingId()).To(Equal("acct-live"))
+			Expect(event.GetExternalBillingId()).To(Equal("acct-live"))
+			Expect(event.GetBillingState()).To(Equal(
+				privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE))
+			Eventually(func() int {
+				var count int
+				Expect(pool.QueryRow(encodeCtx, "select count(*) from changes").Scan(&count)).To(Succeed())
+				return count
+			}).WithTimeout(5 * time.Second).Should(BeZero())
 		})
 
 		It("Maps each Event payload type to a unique table name", func() {

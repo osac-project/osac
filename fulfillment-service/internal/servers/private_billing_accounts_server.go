@@ -85,6 +85,7 @@ type PrivateBillingAccountsServer struct {
 	logger   *slog.Logger
 	provider *billing.Provider
 	dao      *dao.GenericDAO[*privatev1.BillingAccount]
+	tenants  *dao.GenericDAO[*privatev1.Tenant]
 	filter   *dao.FilterTranslator
 	// discoverMu guards the discovery timestamps and in-flight flag, and serializes the decision to start a walk,
 	// so at most one walk runs at a time.
@@ -144,9 +145,17 @@ func (b *PrivateBillingAccountsServerBuilder) Build() (result *PrivateBillingAcc
 	if err != nil {
 		return nil, fmt.Errorf("failed to create billing account filter translator: %w", err)
 	}
+	tenantsDAO, err := dao.NewGenericDAO[*privatev1.Tenant]().
+		SetLogger(b.logger).
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateBillingAccountsServer{
 		logger: b.logger, provider: b.provider, discoverDeadline: defaultDiscoverDeadline,
 		dao:                    accountsDAO,
+		tenants:                tenantsDAO,
 		filter:                 filter,
 		discoverFailureBackoff: defaultDiscoverFailureBackoff,
 	}
@@ -412,6 +421,9 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	if err != nil {
 		return err
 	}
+	if err := lockBillingTenantAttribution(ctx); err != nil {
+		return err
+	}
 	var deleting bool
 	if err := tx.QueryRow(ctx, `select deletion_timestamp <> 'epoch' from tenants where name = 'system' for share`).
 		Scan(&deleting); err != nil {
@@ -419,6 +431,10 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	}
 	if deleting {
 		return errors.New("system tenant is being deleted")
+	}
+	tenantIDs, err := s.lockLinkedBillingTenants(ctx, providerKey)
+	if err != nil {
+		return err
 	}
 	at := observedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
 	// Discovery records provider evidence separately from the immutable assignment token. A confirmed
@@ -482,27 +498,29 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 			return err
 		}
 	}
-	if len(input) == 0 {
-		return nil
+	if len(input) != 0 {
+		_, err = tx.Exec(ctx, billingDiscoveryInput+`
+			insert into billing_accounts (id, name, data)
+			select i.id, i.name, jsonb_build_object('spec', '{}'::jsonb, 'status', i.status ||
+				jsonb_strip_nulls(jsonb_build_object('external_billing_account_id', case
+					when btrim(coalesce(i.status->>'provider_external_id',''), `+billingDiscoveryTrimSet+`) <> ''
+					then i.status->>'provider_external_id'
+				end)))
+			from incoming i where not exists (select 1 from billing_accounts b
+				where b.data->'status'->>'provider_key' = $1
+					and b.data->'status'->>'provider_account_reference' = i.ref)
+			order by i.ref collate "C"`, providerKey, payload)
+		var conflict *pgconn.PgError
+		if errors.As(err, &conflict) && conflict.Code == pgerrcode.UniqueViolation &&
+			conflict.ConstraintName == "billing_accounts_unique_provider_account" {
+			// Never acquire a late winner lock: an unguarded writer is a protocol violation.
+			return status.Error(codes.Aborted, "billing account inventory changed; retry the request")
+		}
+		if err != nil {
+			return err
+		}
 	}
-	_, err = tx.Exec(ctx, billingDiscoveryInput+`
-		insert into billing_accounts (id, name, data)
-		select i.id, i.name, jsonb_build_object('spec', '{}'::jsonb, 'status', i.status ||
-			jsonb_strip_nulls(jsonb_build_object('external_billing_account_id', case
-				when btrim(coalesce(i.status->>'provider_external_id',''), `+billingDiscoveryTrimSet+`) <> ''
-				then i.status->>'provider_external_id'
-			end)))
-		from incoming i where not exists (select 1 from billing_accounts b
-			where b.data->'status'->>'provider_key' = $1
-				and b.data->'status'->>'provider_account_reference' = i.ref)
-		order by i.ref collate "C"`, providerKey, payload)
-	var conflict *pgconn.PgError
-	if errors.As(err, &conflict) && conflict.Code == pgerrcode.UniqueViolation &&
-		conflict.ConstraintName == "billing_accounts_unique_provider_account" {
-		// Never acquire a late winner lock: an unguarded writer is a protocol violation.
-		return status.Error(codes.Aborted, "billing account inventory changed; retry the request")
-	}
-	if err != nil {
+	if err = s.syncLinkedBillingTenants(ctx, tenantIDs); err != nil {
 		return err
 	}
 	if len(drifted) != 0 {
@@ -512,6 +530,117 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 					slog.String("billing_account_id", accountID))
 			}
 		})
+	}
+	return nil
+}
+
+func (s *PrivateBillingAccountsServer) lockLinkedBillingTenants(ctx context.Context, providerKey string) ([]string, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `select t.id from tenants t where exists (
+		select 1 from tenant_billing_assignments a
+		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
+		where a.tenant = t.id and a.data->'status'->>'effective_to_timestamp' is null
+			and b.data->'status'->>'provider_key' = $1
+	) order by t.id`, providerKey)
+	if err != nil {
+		return nil, err
+	}
+	var tenantIDs []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		tenantIDs = append(tenantIDs, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, id := range tenantIDs {
+		if err = database.LockTenantIdentity(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	if len(tenantIDs) == 0 {
+		return nil, nil
+	}
+	rows, err = tx.Query(ctx, `select id from tenants where id = any($1::text[]) order by id for update`, tenantIDs)
+	if err != nil {
+		return nil, err
+	}
+	locked := make([]string, 0, len(tenantIDs))
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		locked = append(locked, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return locked, nil
+}
+
+func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Context, tenantIDs []string) error {
+	if len(tenantIDs) == 0 {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	type linkedTenant struct {
+		id                     string
+		connectionState        string
+		accountState           string
+		externalBillingAccount string
+	}
+	rows, err := tx.Query(ctx, `select a.tenant, a.data->'status'->>'connection_state',
+		b.data->'status'->>'state', coalesce(b.data->'status'->>'external_billing_account_id', '')
+		from tenant_billing_assignments a
+		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
+		where a.tenant = any($1::text[]) and a.data->'status'->>'effective_to_timestamp' is null
+		order by a.tenant`, tenantIDs)
+	if err != nil {
+		return err
+	}
+	var linked []linkedTenant
+	for rows.Next() {
+		var item linkedTenant
+		if err = rows.Scan(&item.id, &item.connectionState, &item.accountState, &item.externalBillingAccount); err != nil {
+			rows.Close()
+			return err
+		}
+		linked = append(linked, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range linked {
+		var externalBillingAccountID string
+		if item.connectionState == privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String() &&
+			item.accountState == privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String() {
+			externalBillingAccountID = item.externalBillingAccount
+		}
+		stored, err := s.tenants.Get().SetId(item.id).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if err = persistTenantExternalBillingID(ctx, s.tenants, stored.GetObject(), externalBillingAccountID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

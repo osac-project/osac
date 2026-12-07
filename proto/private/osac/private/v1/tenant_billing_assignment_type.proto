@@ -44,6 +44,31 @@ enum TenantBillingAssignmentConnectionState {
   TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED = 3;
 }
 
+enum TenantBillingState {
+  // Unset. Never reported by the server.
+  TENANT_BILLING_STATE_UNSPECIFIED = 0;
+
+  // Billing is configured, but the tenant has no current assignment.
+  TENANT_BILLING_STATE_NOT_ASSIGNED = 1;
+
+  // Billing is not configured, and the tenant has no current assignment.
+  TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED = 2;
+
+  // Assignment-time provider account-match validation is incomplete and requires manual provider-side remediation.
+  TENANT_BILLING_STATE_PENDING = 3;
+
+  // The required assignment-time provider match was validated: the selected account is the unique provider-side
+  // carrier of external_billing_account_id.
+  TENANT_BILLING_STATE_CONNECTED = 4;
+
+  // Assignment-time validation could not be completed.
+  TENANT_BILLING_STATE_FAILED = 5;
+
+  // The tenant's current assignment is CONNECTED, but the linked billing account is not ACTIVE. The attribution
+  // token is empty in this state.
+  TENANT_BILLING_STATE_ACCOUNT_INACTIVE = 6;
+}
+
 // Desired tenant and billing-account association for one assignment interval.
 message TenantBillingAssignmentSpec {
   // Discovered account assigned to the tenant for this interval, resolved to its immutable OSAC id and stable name.

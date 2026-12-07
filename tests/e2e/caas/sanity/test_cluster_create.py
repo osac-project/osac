@@ -748,7 +748,7 @@ def test_cluster_create(
                 "ssh_key": {"editable": {}},
                 "pull_secret_secret": {"editable": {}},
                 "add_on_operators": {
-                    "locked": {"items": [{"id": operator_id, "shared": True} for operator_id in operator_ids]}
+                    "locked": {"items": [{"id": operator_id, "tenant": "shared"} for operator_id in operator_ids]}
                 },
                 "node_sets": {
                     "locked": {

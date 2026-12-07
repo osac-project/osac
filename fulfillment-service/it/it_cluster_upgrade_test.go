@@ -415,7 +415,7 @@ var _ = Describe("Cluster upgrade", func() {
 				Object: publicv1.Cluster_builder{
 					Id: cluster.GetId(),
 					Spec: publicv1.ClusterSpec_builder{
-						Version: publicv1.ClusterVersionReference_builder{Name: name}.Build(),
+						Version: publicv1.ClusterVersionReference_builder{Name: name, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
@@ -442,7 +442,7 @@ var _ = Describe("Cluster upgrade", func() {
 				Spec: privatev1.ClusterVersionSpec_builder{
 					Version:   skewSemver,
 					Image:     skewImage,
-					DiskImage: privatev1.DiskImageReference_builder{Id: skewDiskImage.GetId()}.Build(),
+					DiskImage: privatev1.DiskImageReference_builder{Id: skewDiskImage.GetId(), Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())

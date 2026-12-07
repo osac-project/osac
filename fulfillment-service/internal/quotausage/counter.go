@@ -521,19 +521,19 @@ func (g *statementGenerator) generate() (string, error) {
 // larger amount per dimension when the annotation names a second, running reference.
 func (g *statementGenerator) addThrough(field quota.Field) error {
 	typeKind := g.counter.kinds[field.Through]
-	key, tenant, project := referenceExprs("r", field.Path)
+	key, id, tenant, project := referenceExprs("r", field.Path)
 	asked := g.nextAlias("t")
-	g.rowJoins = append(g.rowJoins, g.typeJoin(field.Through, key, tenant, project, "r", asked))
+	g.rowJoins = append(g.rowJoins, g.typeJoin(field.Through, key, id, tenant, project, "r", asked))
 	askedPrice := rowPrice(typeKind, asked)
 	// A stored row whose asked type resolves to nothing is priced at zero by the join, so a
 	// sentinel row makes the count fail loudly instead of undercounting the tenant:
 	g.asks = append(g.asks, missingTypeAsk(key, asked, ""))
 	runningPrice := []pricePair{}
 	if field.LargerOf != "" {
-		runningKey, runningTenant, runningProject := referenceExprs("r", field.LargerOf)
+		runningKey, runningID, runningTenant, runningProject := referenceExprs("r", field.LargerOf)
 		running := g.nextAlias("t")
 		g.rowJoins = append(g.rowJoins, g.typeJoin(
-			field.Through, runningKey, runningTenant, runningProject, "r", running,
+			field.Through, runningKey, runningID, runningTenant, runningProject, "r", running,
 		))
 		// A running reference that names a type resolving to nothing means the resource
 		// runs a type the counter cannot price, so the sentinel fails the count instead
@@ -553,14 +553,13 @@ func (g *statementGenerator) addThrough(field quota.Field) error {
 	return nil
 }
 
-// typeJoin joins the one row of the type's table that the reference selects. The reference
-// matches by id or by name: references are id-or-name with id winning, the way the enforcement
-// check reads them, and rows backfilled by migration 90 carry only an id. A reference that
-// carries its type's tenant selects that row exactly, by tenant and project, so a same-name type
-// of another scope can't replace it. A name-only reference falls back to a type of the resource's
-// own tenant, or the shared tenant. The join picks at most one row, so a name that exists in both
-// scopes can't double the price.
-func (g *statementGenerator) typeJoin(typeKind, keyExpr, tenantExpr, projectExpr, row, alias string) string {
+// typeJoin joins the one row of the type's table that the reference selects. IDs are unique
+// within a tenant, so project scopes only name lookups. A name-only reference without a tenant
+// falls back to a type of the resource's own tenant, or the shared tenant. The join picks at most
+// one row, so a name that exists in both scopes can't double the price.
+func (g *statementGenerator) typeJoin(
+	typeKind, keyExpr, idExpr, tenantExpr, projectExpr, row, alias string,
+) string {
 	table := dao.TableNameFor(string(g.counter.kinds[typeKind].Message.Name()))
 	return fmt.Sprintf(`
 		left join lateral (
@@ -568,14 +567,14 @@ func (g *statementGenerator) typeJoin(typeKind, keyExpr, tenantExpr, projectExpr
 			from %s t
 			where (t.name = %s or t.id = %s)
 				and case
-					when %s is not null and %s <> '' then t.tenant = %s and t.project::text = coalesce(%s, '')
+					when %s is not null and %s <> '' then t.tenant = %s and ((%s is not null and %s <> '') or t.project::text = coalesce(%s, ''))
 					else t.tenant = %s.tenant or t.tenant = 'shared'
 				end
 			order by (t.tenant = %s.tenant) desc, t.project::text
 			limit 1
 		) %s on true
 		`,
-		table, keyExpr, keyExpr, tenantExpr, tenantExpr, tenantExpr, projectExpr, row, row, alias,
+		table, keyExpr, keyExpr, tenantExpr, tenantExpr, tenantExpr, idExpr, idExpr, projectExpr, row, row, alias,
 	)
 }
 
@@ -586,14 +585,16 @@ func referenceKeyExpr(id, name string) string {
 }
 
 // referenceExprs reads a stored reference's key, tenant and project from a table row.
-func referenceExprs(row, path string) (key, tenant, project string) {
-	return referenceKeyExpr(rowPath(row, path+".id"), rowPath(row, path+".name")),
+func referenceExprs(row, path string) (key, id, tenant, project string) {
+	id = rowPath(row, path+".id")
+	return referenceKeyExpr(id, rowPath(row, path+".name")), id,
 		rowPath(row, path+".tenant"), rowPath(row, path+".project")
 }
 
 // itemReferenceExprs reads a stored reference's key, tenant and project from a jsonb item.
-func itemReferenceExprs(item, path string) (key, tenant, project string) {
-	return referenceKeyExpr(itemPath(item, path+".id"), itemPath(item, path+".name")),
+func itemReferenceExprs(item, path string) (key, id, tenant, project string) {
+	id = itemPath(item, path+".id")
+	return referenceKeyExpr(id, itemPath(item, path+".name")), id,
 		itemPath(item, path+".tenant"), itemPath(item, path+".project")
 }
 
@@ -670,9 +671,9 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 					g.kind.Name, creates.Kind, createdField.Path, createdField.Path,
 				)
 			}
-			key, tenant, project := itemReferenceExprs(g.item, source)
+			key, id, tenant, project := itemReferenceExprs(g.item, source)
 			alias := g.nextAlias("t")
-			from += g.typeJoin(createdField.Through, key, tenant, project, "r", alias)
+			from += g.typeJoin(createdField.Through, key, id, tenant, project, "r", alias)
 			// A planned child whose type resolves to nothing would ask for zero of its
 			// dimensions, so the sentinel makes the count fail loudly instead:
 			g.asks = append(g.asks, missingTypeAsk(key, alias, from))
@@ -706,9 +707,9 @@ func (g *statementGenerator) addCreates(field quota.Field) error {
 		if createdField.Through == "" {
 			continue
 		}
-		key, tenant, project := referenceExprs(row, createdField.Path)
+		key, id, tenant, project := referenceExprs(row, createdField.Path)
 		alias := g.nextAlias("t")
-		from += g.typeJoin(createdField.Through, key, tenant, project, row, alias)
+		from += g.typeJoin(createdField.Through, key, id, tenant, project, row, alias)
 		for _, price := range rowPrice(g.counter.kinds[createdField.Through], alias) {
 			prices = append(prices, selectPrice(price.dimension, price.amount))
 		}

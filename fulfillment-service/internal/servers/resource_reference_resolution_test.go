@@ -149,19 +149,14 @@ var _ = Describe("inheritReferenceScope", func() {
 		Expect(reference.GetShared()).To(BeFalse())
 	})
 
-	It("keeps an ID-based default tenantless so a shared target remains valid", func() {
+	It("inherits the owner tenant for an ID-based default without inheriting its project", func() {
 		reference := privatev1.DiskImageReference_builder{Id: "shared-image-id"}.Build()
 
 		inheritReferenceScope(reference, owner)
 
-		Expect(reference.GetTenant()).To(BeEmpty())
+		Expect(reference.GetTenant()).To(Equal("acme"))
 		Expect(reference.GetShared()).To(BeFalse())
 		Expect(reference.GetProject()).To(BeEmpty())
-		Expect(validateDependencyOwnerScope(
-			referenceScope{tenant: owner.GetTenant(), project: owner.GetProject()},
-			privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
-			reference.GetTenant(), "disk image", "",
-		)).To(Succeed())
 	})
 
 	It("preserves an explicit reference scope", func() {

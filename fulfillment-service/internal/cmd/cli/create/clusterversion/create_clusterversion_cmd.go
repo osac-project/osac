@@ -20,9 +20,11 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // Cmd creates the command to create a cluster version.
@@ -117,6 +119,27 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	defer conn.Close()
 
 	client := privatev1.NewClusterVersionsClient(conn)
+	var diskImageReference *privatev1.DiskImageReference
+	if c.diskImage != "" {
+		diskImagesClient := publicv1.NewDiskImagesClient(conn)
+		diskImage, err := lookup.Find(c.diskImage, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
+			response, err := diskImagesClient.List(ctx, publicv1.DiskImagesListRequest_builder{
+				Filter: proto.String(filter),
+				Limit:  proto.Int32(limit),
+			}.Build())
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve disk image %q: %w", c.diskImage, err)
+			}
+			return response.GetItems(), nil
+		})
+		if err != nil {
+			return err
+		}
+		diskImageReference = privatev1.DiskImageReference_builder{
+			Id:     diskImage.GetId(),
+			Tenant: diskImage.GetMetadata().GetTenant(),
+		}.Build()
+	}
 
 	spec := privatev1.ClusterVersionSpec_builder{
 		Version: c.version,
@@ -129,8 +152,8 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("default") {
 		spec.IsDefault = proto.Bool(c.isDefault)
 	}
-	if c.diskImage != "" {
-		spec.DiskImage = privatev1.DiskImageReference_builder{Id: c.diskImage}.Build()
+	if diskImageReference != nil {
+		spec.DiskImage = diskImageReference
 	}
 
 	cv := privatev1.ClusterVersion_builder{

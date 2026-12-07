@@ -948,8 +948,23 @@ func (c *workerImageClient) GetClusterVersion(context.Context, string) (*private
 }
 
 func (c *workerImageClient) GetDiskImage(context.Context, string) (*privatev1.DiskImage, error) {
-	return privatev1.DiskImage_builder{Id: "image"}.Build(), nil
+	return privatev1.DiskImage_builder{
+		Id:       "image",
+		Metadata: privatev1.Metadata_builder{Name: "image", Tenant: "shared"}.Build(),
+	}.Build(), nil
 }
+
+var _ = It("preserves the tenant when resolving a ClusterVersion disk image", func() {
+	r, fc, co := workerReadHarness()
+	r.fulfillment = &workerImageClient{workerReadClient: fc}
+
+	image, res, err := r.resolveDiskImage(context.Background(), co)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.IsZero()).To(BeTrue())
+	Expect(image.GetId()).To(Equal("image"))
+	Expect(image.GetName()).To(Equal("image"))
+	Expect(image.GetTenant()).To(Equal("shared"))
+})
 
 var _ = Describe("Worker discovery ignition prerequisites", func() {
 	It("does not hot-loop an overdue retry while its ignition is invalid", func() {

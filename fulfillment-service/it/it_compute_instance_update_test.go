@@ -100,7 +100,7 @@ var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
 		conn := createCatalogItemMemberFixture(ctx, tenant)
 		network := createCatalogItemNetworkFixture(ctx, tenant, "")
 		instance, err := createComputeInstanceFixture(ctx, conn, publicv1.ComputeInstanceSpec_builder{
-			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+			Template:           publicv1.ComputeInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()},
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())

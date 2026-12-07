@@ -73,8 +73,9 @@ func (r *Reconciler) resolveDiskImage(
 		return nil, ctrl.Result{}, fmt.Errorf("getting disk image %s: %w", diskImageKey, err)
 	}
 	image := privatev1.DiskImageReference_builder{
-		Id:   di.GetId(),
-		Name: di.GetMetadata().GetName(),
+		Id:     di.GetId(),
+		Name:   di.GetMetadata().GetName(),
+		Tenant: di.GetMetadata().GetTenant(),
 	}.Build()
 
 	if apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionRHCOSImageNotFound) {

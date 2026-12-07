@@ -9,13 +9,14 @@ import {
   createClient,
 } from '@connectrpc/connect';
 
-import { UnauthorizedError } from '../utils/unauthorizedError';
+import { UnauthorizedError, unauthenticatedEvent } from '../utils/unauthorizedError';
 
 export const connectErrorInterceptor: Interceptor = (next) => async (req) => {
   try {
     return await next(req);
   } catch (err) {
     if (err instanceof ConnectError && err.code === Code.Unauthenticated) {
+      window.dispatchEvent(new Event(unauthenticatedEvent));
       throw new UnauthorizedError();
     }
     throw err;

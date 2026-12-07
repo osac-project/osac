@@ -2345,11 +2345,6 @@
               "description": "Optional PEM CA certificate for the NetBox endpoint, stored in a separate Kubernetes Secret.",
               "default": ""
             },
-            "clientAllowInsecureHTTP": {
-              "type": "boolean",
-              "description": "Allow NetBox endpoint URLs using HTTP.",
-              "default": false
-            },
             "enableBMCCertificateVerification": {
               "type": "boolean",
               "description": "Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory backend creates. The NetBox device custom field osac_bmc_certificate_verification overrides it per device.",
@@ -2674,6 +2669,26 @@
             "cudn_evpn"
           ],
           "default": ""
+        },
+        "agentlessNet": {
+          "type": "object",
+          "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
+          "properties": {
+            "transitPoolCidr": {
+              "type": "string",
+              "description": "Provider-owned IPv4 pool that every VirtualNetwork transit /31 is allocated from. Required when fabricManager is agentless_net and provisioningEnabled is true. /19 or shorter: it must hold two addresses for each of the 4094 provider VLANs. It may not overlap the tenant address plan or any excluded IPv4 range, and it cannot change while VirtualNetworks exist.",
+              "default": "",
+              "anyOf": [
+                {
+                  "enum": [""]
+                },
+                {
+                  "$ref": "#/$defs/ipv4Cidr"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
         },
         "networkClass": {
           "type": "object",

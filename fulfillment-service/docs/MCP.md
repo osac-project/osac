@@ -39,6 +39,53 @@ Secret references are list-only: MCP returns the reference's ID, name, and
 type, and never Secret bytes, credentials, tokens, provider data, or the
 underlying Secret object.
 
+`get_resource_outcome` accepts every resource type advertised by
+`list_resources`, including list-only Secret references. It returns a stable
+normalized envelope with:
+
+- `resource` (`type`, `id`, `version`)
+- `lifecycle_state`
+- `conditions`
+- `timing` (`observed_at`, plus public transition times where available)
+- `facts`
+- `unknowns`
+- `next_actions`
+
+The tool performs the allowlisted public Get as the signed-in caller for every
+resource type with a safe Get projection. A list-only type returns an explicit
+unknown outcome and never invents readiness. Missing, private-only,
+provider-pending, or stale evidence is named in `unknowns`; API acceptance is
+never mapped to infrastructure readiness. The projection includes only public
+API fields and omits sensitive hardware details, tokens, Secret bytes, raw
+provider payloads, and private conditions.
+
+Get-backed networking outcomes include only safe public observations and
+relationships: CIDRs, parent references, ExternalIP address and attachment
+state, ExternalIPAttachment target and address, and NATGateway references.
+For SecurityGroups, requested and enforced rule counts are separate. A READY
+group carrying the fixed `Updating` status marker is reported as `updating`
+with both enforced counts unknown. A READY group without that marker can
+represent a stored-only rule update, so current readiness and both enforced
+counts remain unknown. Unknown, pending, updating, and failed outcomes provide
+a safe investigative `next_actions` entry and never expose provider messages
+or direct the caller to repeat a write.
+
+A fresh transport session or replacement MCP pod reconstructs the same outcome
+from current public Fulfillment state. The tool does not use a pod-local plan,
+task, grant, operation, or write-record cache. `timing.observed_at` is the MCP
+call time and can change between otherwise identical outcomes; compare it
+separately or ignore it when checking outcome stability.
+
+ComputeInstance status does not yet expose a value identifying the spec version
+it observed. Until that freshness contract exists, `get_resource_outcome` does
+not present ComputeInstance lifecycle state or readiness conditions as current;
+it names `readiness_freshness` in `unknowns`.
+
+`timing.state_transition_time` and `timing.last_restarted_at` are still
+reported because the public API documents those timestamps as the authoritative
+times of the observed state transition and restart. They describe the recorded
+event, not whether the recorded state matches the current spec.
+
 When Fulfillment returns the missing-Secret validation error recognized by the
 MCP mapper, typed write tools return the shared `not_found` safe-error
 envelope. The result names the missing Secret reference and directs the caller

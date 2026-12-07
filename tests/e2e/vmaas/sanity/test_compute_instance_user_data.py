@@ -72,33 +72,13 @@ def _wait_for_first_boot_banner(
     )
 
 
-# Pin linux/amd64 manifests: an upstream tag update must not silently change first-boot behavior.
+# Follow upstream updates within each guest's release series or stream.
 IMAGES = [
-    pytest.param(
-        "quay.io/containerdisks/ubuntu@sha256:2b5ff51129962719239c359bf721bfe99757cb49884447f1b49b2e585d9e6ddf",
-        cloud_config,
-        id="ubuntu-24.04-cloud-init",
-    ),
-    pytest.param(
-        "quay.io/containerdisks/debian@sha256:bce71a5b1cc75b62fafccbcf901dc0a56fb07ae0cfaad69abf5051d24124b163",
-        cloud_config,
-        id="debian-12-cloud-init",
-    ),
-    pytest.param(
-        "quay.io/containerdisks/almalinux@sha256:aed917ae2e03541ce7bcdfc214fc7992f5cc1549e8cd81e41d034da385f7e50d",
-        cloud_config,
-        id="almalinux-9-cloud-init",
-    ),
-    pytest.param(
-        "quay.io/containerdisks/opensuse-leap@sha256:245bcd7fb1cd50f722cb6c07bb6d91c59093e57fa536c635142c9161290ae76c",
-        cloud_config,
-        id="opensuse-leap-16-cloud-init",
-    ),
-    pytest.param(
-        "quay.io/fedora/fedora-coreos-kubevirt@sha256:2caef8c34c4630fdae654f7c93d778207169426c05f3b13a72a714acf8cc2cd8",
-        ignition_config,
-        id="fedora-coreos-ignition",
-    ),
+    pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, id="ubuntu-24.04-cloud-init"),
+    pytest.param("quay.io/containerdisks/debian:12", cloud_config, id="debian-12-cloud-init"),
+    pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, id="almalinux-9-cloud-init"),
+    pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, id="opensuse-leap-16-cloud-init"),
+    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, id="fedora-coreos-ignition"),
 ]
 if rhcos := os.environ.get("OSAC_E2E_RHCOS_IMAGE"):
     IMAGES.append(pytest.param(rhcos, ignition_config, id="rhcos-ignition"))

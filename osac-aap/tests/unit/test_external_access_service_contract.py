@@ -148,6 +148,7 @@ def test_caas_dns_helpers_drive_the_generation_guarded_rfc2136_lifecycle() -> No
     """The RFC 2136 driver must not be driven through its rejected entries."""
     publish = load_tasks(EXTERNAL_ACCESS / "tasks" / "caas_dns_publish.yaml")
     delete_tasks = load_tasks(EXTERNAL_ACCESS / "tasks" / "caas_dns_delete.yaml")
+    endpoint = load_tasks(EXTERNAL_ACCESS / "tasks" / "caas_dns_rfc2136_endpoint.yaml")
 
     legacy_create = next(task for task in publish if task.get("name") == "Create DNS records")
     assert "dns_class != 'dns.rfc2136.dns'" in legacy_create["when"]
@@ -168,24 +169,35 @@ def test_caas_dns_helpers_drive_the_generation_guarded_rfc2136_lifecycle() -> No
         "Publish the RFC 2136 endpoint records",
     ]
     initialize, records = guarded["block"][1], guarded["block"][2]
-    assert initialize["ansible.builtin.include_role"] == {
+    assert initialize["ansible.builtin.include_tasks"] == "caas_dns_rfc2136_endpoint.yaml"
+    assert initialize["vars"]["rfc2136_tasks_from"] == "initialize"
+    assert initialize["vars"]["rfc2136_endpoint_kind"] == "{{ external_access_dns_endpoint_kind }}"
+    assert records["ansible.builtin.include_tasks"] == "caas_dns_rfc2136_endpoint.yaml"
+    assert records["vars"]["rfc2136_tasks_from"] == "publish"
+    assert records["vars"]["dns_address"] == (
+        "{{ external_access_dns_records | map(attribute='addr') | first }}"
+    )
+    assert records["vars"]["dns_ttl"] == "{{ external_access_dns_ttl }}"
+
+    # The shared endpoint dispatch: the only path to the driver's
+    # lifecycle entrypoints, with the endpoint contract pinned once.
+    assert len(endpoint) == 1
+    assert endpoint[0]["ansible.builtin.include_role"] == {
         "name": "dns.rfc2136.dns",
-        "tasks_from": "initialize",
+        "tasks_from": "{{ rfc2136_tasks_from }}",
     }
-    assert records["ansible.builtin.include_role"] == {
-        "name": "dns.rfc2136.dns",
-        "tasks_from": "publish",
-    }
+    assert endpoint[0]["no_log"] is True
     shared = {
         "dns_cluster_name": "{{ external_access_name }}",
         "dns_base_domain": "{{ external_access_base_domain }}",
-        "dns_endpoint_kind": "{{ external_access_dns_endpoint_kind }}",
+        "dns_endpoint_kind": "{{ rfc2136_endpoint_kind }}",
+        "dns_zone": (
+            "{{ lookup('env', 'DNS_ZONE') | default(external_access_base_domain, true) }}"
+        ),
         "dns_generation": "{{ external_access_dns_generation }}",
     }
-    for task in (initialize, records):
-        for key, value in shared.items():
-            assert task["vars"][key] == value
-    assert records["vars"]["dns_ttl"] == "{{ external_access_dns_ttl }}"
+    for key, value in shared.items():
+        assert endpoint[0]["vars"][key] == value
 
     legacy_delete = next(
         task for task in delete_tasks if task.get("name") == "Delete DNS records"
@@ -199,12 +211,9 @@ def test_caas_dns_helpers_drive_the_generation_guarded_rfc2136_lifecycle() -> No
         if task.get("name") == "Revoke the generation-guarded RFC 2136 endpoints"
     )
     assert "dns_class == 'dns.rfc2136.dns'" in revoke["when"]
-    assert revoke["ansible.builtin.include_role"] == {
-        "name": "dns.rfc2136.dns",
-        "tasks_from": "revoke_and_remove",
-    }
-    assert revoke["vars"]["dns_endpoint_kind"] == "{{ item }}"
-    assert revoke["vars"]["dns_generation"] == "{{ external_access_dns_generation }}"
+    assert revoke["ansible.builtin.include_tasks"] == "caas_dns_rfc2136_endpoint.yaml"
+    assert revoke["vars"]["rfc2136_tasks_from"] == "revoke_and_remove"
+    assert revoke["vars"]["rfc2136_endpoint_kind"] == "{{ item }}"
     assert revoke["loop"] == ["api", "ingress"]
 
 

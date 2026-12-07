@@ -117,11 +117,6 @@ spec:
     spec:
       serviceAccountName: {{ include "osac-aap.fullname" . }}-patch-controller-route
       restartPolicy: OnFailure
-      volumes:
-        - name: scripts
-          configMap:
-            name: {{ include "osac-aap.fullname" . }}-hook-scripts
-            defaultMode: 0755
       containers:
         - name: patch-controller-route
           image: {{ .Values.bootstrap.cliImage }}

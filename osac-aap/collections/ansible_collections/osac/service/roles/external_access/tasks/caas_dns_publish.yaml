@@ -53,27 +53,17 @@
         quiet: true
 
     - name: Initialize the RFC 2136 endpoint marker
-      ansible.builtin.include_role:
-        name: dns.rfc2136.dns
-        tasks_from: initialize
+      ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
       vars:
-        dns_cluster_name: "{{ external_access_name }}"
-        dns_base_domain: "{{ external_access_base_domain }}"
-        dns_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
-        dns_zone: "{{ lookup('env', 'DNS_ZONE') | default(external_access_base_domain, true) }}"
-        dns_generation: "{{ external_access_dns_generation }}"
+        rfc2136_tasks_from: initialize
+        rfc2136_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
       no_log: true
 
     - name: Publish the RFC 2136 endpoint records
-      ansible.builtin.include_role:
-        name: dns.rfc2136.dns
-        tasks_from: publish
+      ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
       vars:
-        dns_cluster_name: "{{ external_access_name }}"
-        dns_base_domain: "{{ external_access_base_domain }}"
-        dns_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
-        dns_zone: "{{ lookup('env', 'DNS_ZONE') | default(external_access_base_domain, true) }}"
-        dns_generation: "{{ external_access_dns_generation }}"
+        rfc2136_tasks_from: publish
+        rfc2136_endpoint_kind: "{{ external_access_dns_endpoint_kind }}"
         dns_address: "{{ external_access_dns_records | map(attribute='addr') | first }}"
         dns_ttl: "{{ external_access_dns_ttl }}"
       no_log: true

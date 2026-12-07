@@ -30,15 +30,10 @@
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])
     and dns_class == 'dns.rfc2136.dns'
-  ansible.builtin.include_role:
-    name: dns.rfc2136.dns
-    tasks_from: revoke_and_remove
+  ansible.builtin.include_tasks: caas_dns_rfc2136_endpoint.yaml
   vars:
-    dns_cluster_name: "{{ external_access_name }}"
-    dns_base_domain: "{{ external_access_base_domain }}"
-    dns_endpoint_kind: "{{ item }}"
-    dns_zone: "{{ lookup('env', 'DNS_ZONE') | default(external_access_base_domain, true) }}"
-    dns_generation: "{{ external_access_dns_generation }}"
+    rfc2136_tasks_from: revoke_and_remove
+    rfc2136_endpoint_kind: "{{ item }}"
   loop:
     - api
     - ingress

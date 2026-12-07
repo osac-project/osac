@@ -320,6 +320,9 @@ func validateCatalogItemDiskImagePolicy(
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := validateCatalogItemDependencyTenant(scope, resolved.GetMetadata(), "disk image", " in fields.disk_image"); err != nil {
+		return nil, nil, err
+	}
 	warnings, err := validateResolvedDiskImage(resolved, refKey(ref), " in fields.disk_image")
 	if err != nil {
 		return nil, nil, err

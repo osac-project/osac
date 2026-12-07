@@ -22,6 +22,12 @@ import { file_cleanapi_cleanapi } from "../../../cleanapi/cleanapi_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Timestamp } from "../../../google/protobuf/timestamp_pb";
 import { file_google_protobuf_timestamp } from "../../../google/protobuf/timestamp_pb";
+import type { ClusterLocalReference } from "./cluster_type_pb";
+import { file_osac_private_v1_cluster_type } from "./cluster_type_pb";
+import type { ComputeInstanceLocalReference } from "./compute_instance_type_pb";
+import { file_osac_private_v1_compute_instance_type } from "./compute_instance_type_pb";
+import type { DiskImageReference } from "./disk_image_type_pb";
+import { file_osac_private_v1_disk_image_type } from "./disk_image_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import { file_osac_private_v1_metering_type } from "./metering_type_pb";
@@ -34,7 +40,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/volume_type.proto.
  */
 export const file_osac_private_v1_volume_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvdm9sdW1lX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLZAQoGVm9sdW1lEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuVm9sdW1lU3BlYxIzCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuVm9sdW1lU3RhdHVzQgTiQQEDOjaatRgyCg9zdG9yYWdlLnZvbHVtZXMSHwoPQ29tcHV0ZUluc3RhbmNlEgxjaS17cGFyZW50fS0iggEKDlZvbHVtZVRvcG9sb2d5Ej8KCHNlZ21lbnRzGAEgAygLMi0ub3NhYy5wcml2YXRlLnYxLlZvbHVtZVRvcG9sb2d5LlNlZ21lbnRzRW50cnkaLwoNU2VnbWVudHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIuYBCgpWb2x1bWVTcGVjEiMKDHN0b3JhZ2VfdGllchgBIAEoCUINukgEcgIQAZK1GAIIAhI+CghzaXplX2dpYhgCIAEoA0IsukgEIgIgAJq1GCEKH3N0b3JhZ2Uue3NwZWMuc3RvcmFnZV90aWVyfS5naWISQAoLYWNjZXNzX21vZGUYAyABKA4yIS5vc2FjLnByaXZhdGUudjEuVm9sdW1lQWNjZXNzTW9kZUIIukgFggECEAESMQoIdG9wb2xvZ3kYBCABKAsyHy5vc2FjLnByaXZhdGUudjEuVm9sdW1lVG9wb2xvZ3kikwQKDFZvbHVtZVN0YXR1cxJRCgVzdGF0ZRgBIAEoDjIcLm9zYWMucHJpdmF0ZS52MS5Wb2x1bWVTdGF0ZUIkkrUYIAgBEhxzdGF0dXMuc3RhdGVfdHJhbnNpdGlvbl90aW1lEhQKB21lc3NhZ2UYAiABKAlIAIgBARImChB2ZW5kb3Jfdm9sdW1lX2lkGAMgASgJQgyKtRgCCAGStRgCCAMSQAoIcHJvdG9jb2wYBSABKA4yIC5vc2FjLnByaXZhdGUudjEuU3RvcmFnZVByb3RvY29sQgyKtRgCCAGStRgCCAISEwoDaHViGAYgASgJQgaKtRgCCAESUAoOdmVuZG9yX2NvbnRleHQYByADKAsyMC5vc2FjLnByaXZhdGUudjEuVm9sdW1lU3RhdHVzLlZlbmRvckNvbnRleHRFbnRyeUIGirUYAggBEhgKCHByb3ZpZGVyGAQgASgJQgaKtRgCCAESQQoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIGirUYAggBEioKFHByb3Zpc2lvbmVkX3NpemVfZ2liGAogASgDQgyKtRgCCAGStRgCCAMaNAoSVmVuZG9yQ29udGV4dEVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFCCgoIX21lc3NhZ2Uq2QEKEFZvbHVtZUFjY2Vzc01vZGUSIgoeVk9MVU1FX0FDQ0VTU19NT0RFX1VOU1BFQ0lGSUVEEAASJgoiVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfV1JJVEVfT05DRRABEiUKIVZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX09OTFlfTUFOWRACEiYKIlZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX1dSSVRFX01BTlkQAxIqCiZWT0xVTUVfQUNDRVNTX01PREVfUkVBRF9XUklURV9PTkNFX1BPRBAEKrABCgtWb2x1bWVTdGF0ZRIcChhWT0xVTUVfU1RBVEVfVU5TUEVDSUZJRUQQABIZChVWT0xVTUVfU1RBVEVfQ1JFQVRJTkcQARIaChZWT0xVTUVfU1RBVEVfQVZBSUxBQkxFEAISFwoTVk9MVU1FX1NUQVRFX0ZBSUxFRBADEhkKFVZPTFVNRV9TVEFURV9ERUxFVElORxAEEhgKFFZPTFVNRV9TVEFURV9ERUxFVEVEEAVCFoq1GBIIARIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_metadata_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type, file_osac_private_v1_storage_common_type]);
+  fileDesc("CiFvc2FjL3ByaXZhdGUvdjEvdm9sdW1lX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLYAQoGVm9sdW1lEgoKAmlkGAEgASgJEisKCG1ldGFkYXRhGAIgASgLMhkub3NhYy5wcml2YXRlLnYxLk1ldGFkYXRhEikKBHNwZWMYAyABKAsyGy5vc2FjLnByaXZhdGUudjEuVm9sdW1lU3BlYxIyCgZzdGF0dXMYBCABKAsyHS5vc2FjLnByaXZhdGUudjEuVm9sdW1lU3RhdHVzQgPgQQM6Npq1GDIKD3N0b3JhZ2Uudm9sdW1lcxIfCg9Db21wdXRlSW5zdGFuY2USDGNpLXtwYXJlbnR9LSKKAQoOVm9sdW1lVG9wb2xvZ3kSPwoIc2VnbWVudHMYASADKAsyLS5vc2FjLnByaXZhdGUudjEuVm9sdW1lVG9wb2xvZ3kuU2VnbWVudHNFbnRyeRovCg1TZWdtZW50c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAE6Boq1GAIIASK8BgoKVm9sdW1lU3BlYxIjCgxzdG9yYWdlX3RpZXIYASABKAlCDbpIBHICEAGStRgCCAISPgoIc2l6ZV9naWIYAiABKANCLLpIBCICIACatRghCh9zdG9yYWdlLntzcGVjLnN0b3JhZ2VfdGllcn0uZ2liEkAKC2FjY2Vzc19tb2RlGAMgASgOMiEub3NhYy5wcml2YXRlLnYxLlZvbHVtZUFjY2Vzc01vZGVCCLpIBYIBAhABEjkKCHRvcG9sb2d5GAQgASgLMh8ub3NhYy5wcml2YXRlLnYxLlZvbHVtZVRvcG9sb2d5QgaKtRgCCAESrgEKEGNvbXB1dGVfaW5zdGFuY2UYBSABKAsyLi5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlTG9jYWxSZWZlcmVuY2VCYrpIX7oBXAogdm9sdW1lX293bmVyX2NvbXB1dGVfaW5zdGFuY2VfaWQSKWNvbXB1dGVfaW5zdGFuY2UgbXVzdCBoYXZlIGEgbm9uLWVtcHR5IGlkGg10aGlzLmlkICE9ICcnSAASiwEKB2NsdXN0ZXIYBiABKAsyJi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlckxvY2FsUmVmZXJlbmNlQlC6SE26AUoKF3ZvbHVtZV9vd25lcl9jbHVzdGVyX2lkEiBjbHVzdGVyIG11c3QgaGF2ZSBhIG5vbi1lbXB0eSBpZBoNdGhpcy5pZCAhPSAnJ0gAErIBCgpkaXNrX2ltYWdlGAggASgLMiMub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVJlZmVyZW5jZUJ5irUYAggBukhwugFtChp2b2x1bWVfZGlza19pbWFnZV9zZWxlY3RvchItZGlza19pbWFnZSBtdXN0IGhhdmUgYW4gaWQgb3IgYSBuYW1lIHdoZW4gc2V0GiB0aGlzLmlkICE9ICcnIHx8IHRoaXMubmFtZSAhPSAnJxIkCghkaXNrX2tleRgJIAEoCUINukgEcgIQAYq1GAIIAUgBiAEBEhwKDHN1cHBsaWVkX2h1YhgKIAEoCUIGirUYAggBQgcKBW93bmVyQgsKCV9kaXNrX2tleSKTBAoMVm9sdW1lU3RhdHVzElEKBXN0YXRlGAEgASgOMhwub3NhYy5wcml2YXRlLnYxLlZvbHVtZVN0YXRlQiSStRggCAESHHN0YXR1cy5zdGF0ZV90cmFuc2l0aW9uX3RpbWUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEiYKEHZlbmRvcl92b2x1bWVfaWQYAyABKAlCDIq1GAIIAZK1GAIIAxJACghwcm90b2NvbBgFIAEoDjIgLm9zYWMucHJpdmF0ZS52MS5TdG9yYWdlUHJvdG9jb2xCDIq1GAIIAZK1GAIIAhITCgNodWIYBiABKAlCBoq1GAIIARJQCg52ZW5kb3JfY29udGV4dBgHIAMoCzIwLm9zYWMucHJpdmF0ZS52MS5Wb2x1bWVTdGF0dXMuVmVuZG9yQ29udGV4dEVudHJ5QgaKtRgCCAESGAoIcHJvdmlkZXIYBCABKAlCBoq1GAIIARJBChVzdGF0ZV90cmFuc2l0aW9uX3RpbWUYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgaKtRgCCAESKgoUcHJvdmlzaW9uZWRfc2l6ZV9naWIYCiABKANCDIq1GAIIAZK1GAIIAxo0ChJWZW5kb3JDb250ZXh0RW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUIKCghfbWVzc2FnZSrZAQoQVm9sdW1lQWNjZXNzTW9kZRIiCh5WT0xVTUVfQUNDRVNTX01PREVfVU5TUEVDSUZJRUQQABImCiJWT0xVTUVfQUNDRVNTX01PREVfUkVBRF9XUklURV9PTkNFEAESJQohVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfT05MWV9NQU5ZEAISJgoiVk9MVU1FX0FDQ0VTU19NT0RFX1JFQURfV1JJVEVfTUFOWRADEioKJlZPTFVNRV9BQ0NFU1NfTU9ERV9SRUFEX1dSSVRFX09OQ0VfUE9EEAQqygEKC1ZvbHVtZVN0YXRlEhwKGFZPTFVNRV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVZPTFVNRV9TVEFURV9DUkVBVElORxABEhoKFlZPTFVNRV9TVEFURV9BVkFJTEFCTEUQAhIXChNWT0xVTUVfU1RBVEVfRkFJTEVEEAMSGQoVVk9MVU1FX1NUQVRFX0RFTEVUSU5HEAQSGAoUVk9MVU1FX1NUQVRFX0RFTEVURUQQBRIYChRWT0xVTUVfU1RBVEVfUEVORElORxAGQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_cluster_type, file_osac_private_v1_compute_instance_type, file_osac_private_v1_disk_image_type, file_osac_private_v1_metadata_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type, file_osac_private_v1_storage_common_type]);
 
 /**
  * Represents a block storage volume managed by the OSAC storage control plane.
@@ -91,6 +97,7 @@ export const VolumeSchema: GenMessage<Volume> = /*@__PURE__*/
 /**
  * CSI-style topology segments that constrain where a volume may be
  * provisioned. Providers interpret only the segments they support.
+ * Visible only through the private API.
  *
  * @generated from message osac.private.v1.VolumeTopology
  */
@@ -137,10 +144,81 @@ export type VolumeSpec = Message<"osac.private.v1.VolumeSpec"> & {
 
   /**
    * Optional CSI-style topology segments supplied by the volume requester.
+   * Visible only through the private API.
    *
    * @generated from field: osac.private.v1.VolumeTopology topology = 4;
    */
   topology?: VolumeTopology | undefined;
+
+  /**
+   * Owner of the volume: the workload that owns this volume's lifecycle.
+   * At most one owner field may be set; unset means no workload owns the
+   * volume. The owner is assigned by the system at creation and is
+   * immutable afterward: no owner-to-owner moves and no clearing.
+   * Ownership confers GC parenthood, quota and metering attribution, and
+   * attach rights. A Volume is never a valid owner of another volume.
+   * Additional owner kinds are added as oneof arms by their own stories.
+   *
+   * @generated from oneof osac.private.v1.VolumeSpec.owner
+   */
+  owner: {
+    /**
+     * ComputeInstance that owns this volume.
+     *
+     * Must reference an existing ComputeInstance in the same tenant and
+     * project as this Volume. The volume may be created before the
+     * ComputeInstance is provisioned; ownership does not require the
+     * instance to be running.
+     *
+     * @generated from field: osac.private.v1.ComputeInstanceLocalReference compute_instance = 5;
+     */
+    value: ComputeInstanceLocalReference;
+    case: "computeInstance";
+  } | {
+    /**
+     * Cluster that owns this volume.
+     *
+     * Must reference an existing Cluster in the same tenant and project
+     * as this Volume.
+     *
+     * @generated from field: osac.private.v1.ClusterLocalReference cluster = 6;
+     */
+    value: ClusterLocalReference;
+    case: "cluster";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * Disk image the volume is provisioned from, for image-backed boot disks.
+   * Absent for blank disks. Visible only through the private API. The
+   * reference is resolved to its canonical form at creation, through the
+   * same shared resolution the ComputeInstance flow uses: a name-only
+   * reference selects the image by name within the volume's tenant, an
+   * identifier selects it directly.
+   *
+   * @generated from field: osac.private.v1.DiskImageReference disk_image = 8;
+   */
+  diskImage?: DiskImageReference | undefined;
+
+  /**
+   * Disk key on the owning workload ("boot", "disk-1", ...). Identifies which
+   * of the owner's disks this volume is; the owner's provisioning flow sets it
+   * when creating the volume. Carries no placement data: the operator resolves
+   * where the storage is created at the point of use. Absent for volumes
+   * without a ComputeInstance owner. Visible only through the private API.
+   *
+   * @generated from field: optional string disk_key = 9;
+   */
+  diskKey?: string | undefined;
+
+  /**
+   * Hub supplied by the writer for owner kinds whose hub cannot be calculated
+   * from the owner's record. Ignored when the owner kind is calculable (a
+   * ComputeInstance owner resolves its hub from the owner's status); trusted
+   * otherwise. Visible only through the private API.
+   *
+   * @generated from field: string supplied_hub = 10;
+   */
+  suppliedHub: string;
 };
 
 /**
@@ -335,6 +413,15 @@ export enum VolumeState {
    * @generated from enum value: VOLUME_STATE_DELETED = 5;
    */
   DELETED = 5,
+
+  /**
+   * The volume record exists but the storage control plane has not started
+   * provisioning yet. This is the initial state of every volume; it moves to
+   * CREATING once the operator picks the volume up.
+   *
+   * @generated from enum value: VOLUME_STATE_PENDING = 6;
+   */
+  PENDING = 6,
 }
 
 /**

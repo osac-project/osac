@@ -32,6 +32,7 @@ const testVolume: Volume = {
     storageTier: 'balanced',
     sizeGib: 50n,
     accessMode: VolumeAccessMode.READ_WRITE_ONCE,
+    owner: { case: undefined },
   },
   status: {
     $typeName: 'osac.public.v1.VolumeStatus',

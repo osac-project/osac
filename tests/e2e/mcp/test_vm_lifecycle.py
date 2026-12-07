@@ -24,7 +24,7 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, MCPToolError
 from tests.e2e.networking.vmaas import stack
 
-pytestmark = [pytest.mark.regression, pytest.mark.requires_vmaas]
+pytestmark = [pytest.mark.mcp, pytest.mark.regression, pytest.mark.requires_vmaas]
 
 _REQUIRED_TOOLS = {
     "list_resources",

@@ -402,28 +402,7 @@ func ExpectTenantNetworkJobs(
 		g.Expect(resources).To(HaveLen(expectedResources), "tenant %s must have all default networking resources", tenantID)
 
 		if executions.NetworkingEnabled {
-			for _, resource := range resources {
-				managers := resource.GetNetworkManagers()
-				g.Expect(managers).NotTo(BeNil(), "%s must record its selected managers", resource.GetName())
-				g.Expect(managers.Fabric).NotTo(BeNil())
-				g.Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
-
-				if class.Spec.K8sManager == "" {
-					g.Expect(managers.Kubernetes).To(BeNil())
-					continue
-				}
-
-				if class.Spec.K8sManager == "cudn_evpn" {
-					switch resource.(type) {
-					case *osacv1.ExternalIP, *osacv1.NATGateway:
-						g.Expect(managers.Kubernetes).To(BeNil(), "%T has no cudn_evpn task", resource)
-						continue
-					}
-				}
-
-				g.Expect(managers.Kubernetes).NotTo(BeNil())
-				g.Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
-			}
+			expectTenantNetworkResourceManagers(g, resources, class)
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "tenant default networking resources must be created")
@@ -446,6 +425,43 @@ func ExpectTenantNetworkJobs(
 
 	if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
 		ExpectAgentlessFixtureState()
+	}
+}
+
+// expectTenantNetworkResourceManagers checks each default resource's manager selection.
+func expectTenantNetworkResourceManagers(
+	g Gomega,
+	resources []osacv1.NetworkResourceObject,
+	class *osacv1.NetworkClass,
+) {
+	for _, resource := range resources {
+		managers := resource.GetNetworkManagers()
+		g.Expect(managers).NotTo(BeNil(), "%s must record its selected managers", resource.GetName())
+		g.Expect(managers.Fabric).NotTo(BeNil())
+		g.Expect(managers.Fabric.Name).To(Equal(class.Spec.FabricManager))
+
+		if class.Spec.K8sManager == "" {
+			g.Expect(managers.Kubernetes).To(BeNil())
+			continue
+		}
+
+		if class.Spec.K8sManager == "cudn_evpn" && cudnEvpnHasNoTask(resource) {
+			g.Expect(managers.Kubernetes).To(BeNil(), "%T has no cudn_evpn task", resource)
+			continue
+		}
+
+		g.Expect(managers.Kubernetes).NotTo(BeNil())
+		g.Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
+	}
+}
+
+// cudnEvpnHasNoTask identifies default resources without a cudn_evpn task.
+func cudnEvpnHasNoTask(resource osacv1.NetworkResourceObject) bool {
+	switch resource.(type) {
+	case *osacv1.ExternalIP, *osacv1.NATGateway:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -568,7 +584,7 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 		return nil, err
 	}
 
-	// #nosec G704 -- localNetrisAdminURL restricts the request to loopback.
+	// #nosec G704 -- target is reconstructed as a loopback URL by localNetrisAdminURL.
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
@@ -576,23 +592,27 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 
 	caPEM := os.Getenv("NETRIS_FAKE_ADMIN_CA")
 	if caPEM == "" {
-		return nil, fmt.Errorf("Netris fixture admin CA certificate is not configured")
+		return nil, fmt.Errorf("netris fixture admin CA certificate is not configured")
 	}
+
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
 		return nil, fmt.Errorf("parse Netris fixture admin CA certificate")
 	}
 
-	// #nosec G704 -- localNetrisAdminURL restricts this request to the local port forward.
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    roots,
 		}},
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	defer client.CloseIdleConnections()
 
+	// #nosec G704 -- target is fixed to loopback and redirects are disabled.
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err

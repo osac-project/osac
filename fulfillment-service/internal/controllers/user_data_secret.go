@@ -83,7 +83,12 @@ func EnsureUserDataSecret(ctx context.Context, request UserDataSecretRequest) er
 			UserDataSecretKey: userData,
 		},
 	}
-	if err := controllerutil.SetControllerReference(request.Owner, secret, request.Client.Scheme()); err != nil {
+	if err := controllerutil.SetControllerReference(
+		request.Owner,
+		secret,
+		request.Client.Scheme(),
+		controllerutil.WithBlockOwnerDeletion(false),
+	); err != nil {
 		return fmt.Errorf("failed to set user data Secret owner reference: %w", err)
 	}
 

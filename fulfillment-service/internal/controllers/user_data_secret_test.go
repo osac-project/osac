@@ -132,7 +132,7 @@ var _ = Describe("EnsureUserDataSecret", func() {
 		Expect(ownerRef.Controller).ToNot(BeNil())
 		Expect(*ownerRef.Controller).To(BeTrue())
 		Expect(ownerRef.BlockOwnerDeletion).ToNot(BeNil())
-		Expect(*ownerRef.BlockOwnerDeletion).To(BeTrue())
+		Expect(*ownerRef.BlockOwnerDeletion).To(BeFalse())
 	})
 
 	It("treats a concurrent creation as success", func() {

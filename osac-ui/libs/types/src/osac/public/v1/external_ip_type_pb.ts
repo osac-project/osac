@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/external_ip_type.proto.
  */
 export const file_osac_public_v1_external_ip_type: GenFile = /*@__PURE__*/
-  fileDesc("CiVvc2FjL3B1YmxpYy92MS9leHRlcm5hbF9pcF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKqAQoKRXh0ZXJuYWxJUBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3BlYxI2CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdHVzQgTiQQEDIk4KDkV4dGVybmFsSVBTcGVjEjwKBHBvb2wYASABKAsyJy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQUG9vbFJlZmVyZW5jZUIF4kECAgUilQEKEEV4dGVybmFsSVBTdGF0dXMSLgoFc3RhdGUYASABKA4yHy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEg8KB2FkZHJlc3MYAyABKAkSDAoEcG9vbBgEIAEoCRIQCghhdHRhY2hlZBgFIAEoCEIKCghfbWVzc2FnZSI0ChhFeHRlcm5hbElQTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqyAQoPRXh0ZXJuYWxJUFN0YXRlEiEKHUVYVEVSTkFMX0lQX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZRVhURVJOQUxfSVBfU1RBVEVfUEVORElORxABEh8KG0VYVEVSTkFMX0lQX1NUQVRFX0FMTE9DQVRFRBACEhwKGEVYVEVSTkFMX0lQX1NUQVRFX0ZBSUxFRBADEh4KGkVYVEVSTkFMX0lQX1NUQVRFX0RFTEVUSU5HEARiBnByb3RvMw", [file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_external_ip_pool_type]);
+  fileDesc("CiVvc2FjL3B1YmxpYy92MS9leHRlcm5hbF9pcF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKpAQoKRXh0ZXJuYWxJUBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3BlYxI1CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdHVzQgPgQQMiTwoORXh0ZXJuYWxJUFNwZWMSPQoEcG9vbBgBIAEoCzInLm9zYWMucHVibGljLnYxLkV4dGVybmFsSVBQb29sUmVmZXJlbmNlQgbgQQLgQQUilQEKEEV4dGVybmFsSVBTdGF0dXMSLgoFc3RhdGUYASABKA4yHy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEg8KB2FkZHJlc3MYAyABKAkSDAoEcG9vbBgEIAEoCRIQCghhdHRhY2hlZBgFIAEoCEIKCghfbWVzc2FnZSJgChNFeHRlcm5hbElQUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjQKGEV4dGVybmFsSVBMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKrIBCg9FeHRlcm5hbElQU3RhdGUSIQodRVhURVJOQUxfSVBfU1RBVEVfVU5TUEVDSUZJRUQQABIdChlFWFRFUk5BTF9JUF9TVEFURV9QRU5ESU5HEAESHwobRVhURVJOQUxfSVBfU1RBVEVfQUxMT0NBVEVEEAISHAoYRVhURVJOQUxfSVBfU1RBVEVfRkFJTEVEEAMSHgoaRVhURVJOQUxfSVBfU1RBVEVfREVMRVRJTkcQBGIGcHJvdG8z", [file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_external_ip_pool_type]);
 
 /**
  * Represents an external IP address allocated from an ExternalIPPool.
@@ -176,6 +176,48 @@ export const ExternalIPStatusSchema: GenMessage<ExternalIPStatus> = /*@__PURE__*
   messageDesc(file_osac_public_v1_external_ip_type, 2);
 
 /**
+ * Reference to an ExternalIP resource.
+ *
+ * @generated from message osac.public.v1.ExternalIPReference
+ */
+export type ExternalIPReference = Message<"osac.public.v1.ExternalIPReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ExternalIPReference.
+ * Use `create(ExternalIPReferenceSchema)` to create a new message.
+ */
+export const ExternalIPReferenceSchema: GenMessage<ExternalIPReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_external_ip_type, 3);
+
+/**
  * Local reference to an ExternalIP resource.
  *
  * @generated from message osac.public.v1.ExternalIPLocalReference
@@ -197,7 +239,7 @@ export type ExternalIPLocalReference = Message<"osac.public.v1.ExternalIPLocalRe
  * Use `create(ExternalIPLocalReferenceSchema)` to create a new message.
  */
 export const ExternalIPLocalReferenceSchema: GenMessage<ExternalIPLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_external_ip_type, 3);
+  messageDesc(file_osac_public_v1_external_ip_type, 4);
 
 /**
  * Lifecycle states for ExternalIP resources.

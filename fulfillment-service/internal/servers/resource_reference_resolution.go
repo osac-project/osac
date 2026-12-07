@@ -240,16 +240,23 @@ func resolveLockedCatalogItemReference[O referenceResource](
 	if err != nil {
 		return resolved, err
 	}
-	tenant := resolved.GetMetadata().GetTenant()
-	if tenant != ownerScope.tenant && tenant != auth.SharedTenant {
+	if err := validateCatalogItemDependencyTenant(ownerScope, resolved.GetMetadata(), kind, source); err != nil {
 		var zero O
-		return zero, grpcstatus.Errorf(
-			grpccodes.InvalidArgument,
-			"%s reference%s must belong to the Catalog Item's tenant or the shared tenant",
-			kind, source,
-		)
+		return zero, err
 	}
 	return resolved, nil
+}
+
+func validateCatalogItemDependencyTenant(ownerScope referenceScope, target *privatev1.Metadata, kind, source string) error {
+	tenant := target.GetTenant()
+	if tenant == ownerScope.tenant || tenant == auth.SharedTenant {
+		return nil
+	}
+	return grpcstatus.Errorf(
+		grpccodes.InvalidArgument,
+		"%s reference%s must belong to the Catalog Item's tenant or the shared tenant",
+		kind, source,
+	)
 }
 
 func resolveFullResourceReferenceWithGet[O referenceResource](

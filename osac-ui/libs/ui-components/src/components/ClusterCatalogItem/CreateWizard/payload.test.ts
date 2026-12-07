@@ -46,7 +46,10 @@ describe('buildClusterCatalogItemCreatePayload', () => {
 
   it('encodes a locked version and an editable network default', () => {
     const values = emptyClusterCatalogItemValues();
-    values.version = { value: { id: 'version-1', name: '4-17-0' }, locked: true };
+    values.version = {
+      value: { id: 'version-1', name: '4-17-0', tenant: 'shared' },
+      locked: true,
+    };
     values.podCidr = { value: '10.128.0.0/14', locked: false };
 
     const payload = buildClusterCatalogItemCreatePayload(values);
@@ -64,7 +67,10 @@ describe('buildClusterCatalogItemCreatePayload', () => {
 
   it('marks an editable cluster version default as shared', () => {
     const values = emptyClusterCatalogItemValues();
-    values.version = { value: { id: 'version-2', name: '4-20-0' }, locked: false };
+    values.version = {
+      value: { id: 'version-2', name: '4-20-0', tenant: 'shared' },
+      locked: false,
+    };
 
     const payload = buildClusterCatalogItemCreatePayload(values);
 

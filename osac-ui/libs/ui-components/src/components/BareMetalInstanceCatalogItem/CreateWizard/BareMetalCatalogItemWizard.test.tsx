@@ -88,10 +88,16 @@ const renderWizard = (
   item?: BareMetalInstanceCatalogItem,
   transportOverrides: Record<string, unknown> = {},
 ) =>
-  renderWithProviders(<BareMetalCatalogItemWizard item={item} />, {
-    apiFixtures,
-    transportOverrides: transportOverrides as never,
-  });
+  renderWithProviders(
+    <BareMetalCatalogItemWizard
+      item={item}
+      editResources={item ? { instanceType: INSTANCE_TYPE, diskImage: DISK_IMAGE } : undefined}
+    />,
+    {
+      apiFixtures,
+      transportOverrides: transportOverrides as never,
+    },
+  );
 
 const fillGeneralStep = async (user: ReturnType<typeof renderWizard>['user'], name: string) => {
   await user.type(screen.getByRole('textbox', { name: 'Name' }), name);

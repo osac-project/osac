@@ -11,8 +11,10 @@ import VMCatalogItemWizard from '../VMCatalogItem/CreateWizard/VMCatalogItemWiza
 
 const CatalogItemEditWizard = ({
   item,
+  bareMetalEditResources,
 }: {
   item: NonNullable<ReturnType<typeof useCatalogItemByKind>['data']>;
+  bareMetalEditResources: ReturnType<typeof useCatalogItemByKind>['bareMetalEditResources'];
 }) => {
   switch (item.$typeName) {
     case 'osac.public.v1.ComputeInstanceCatalogItem':
@@ -20,7 +22,7 @@ const CatalogItemEditWizard = ({
     case 'osac.public.v1.ClusterCatalogItem':
       return <ClusterCatalogItemWizard item={item} />;
     case 'osac.public.v1.BareMetalInstanceCatalogItem':
-      return <BareMetalCatalogItemWizard item={item} />;
+      return <BareMetalCatalogItemWizard item={item} editResources={bareMetalEditResources} />;
     default:
       return null;
   }
@@ -30,7 +32,14 @@ export const CatalogItemEditPage = () => {
   const { t } = useTranslation();
   const { kind: kindParam, id = '' } = useParams() as { kind?: string; id?: string };
   const kind = isCatalogItemKind(kindParam) ? kindParam : undefined;
-  const { data: item, isLoading, isError, error, refetch } = useCatalogItemByKind(kind, id);
+  const {
+    data: item,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    bareMetalEditResources,
+  } = useCatalogItemByKind(kind, id);
 
   if (!kind || !id) {
     return (
@@ -54,7 +63,9 @@ export const CatalogItemEditPage = () => {
       resourceLabel={t('catalog item')}
       cardCount={1}
     >
-      {item ? <CatalogItemEditWizard item={item} /> : null}
+      {item ? (
+        <CatalogItemEditWizard item={item} bareMetalEditResources={bareMetalEditResources} />
+      ) : null}
     </ResourceDetailsPage>
   );
 };

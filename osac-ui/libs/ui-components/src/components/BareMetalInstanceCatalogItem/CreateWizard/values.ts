@@ -1,10 +1,17 @@
 import {
   type Architecture,
   type BareMetalInstanceCatalogItem,
+  type BareMetalInstanceType,
   type BareMetalInstanceTypeReference,
+  type DiskImage,
   type DiskImageReference,
   type GuestOSFamily,
 } from '@osac/types';
+
+export interface BareMetalCatalogItemEditResources {
+  instanceType?: BareMetalInstanceType;
+  diskImage?: DiskImage;
+}
 
 import {
   type CatalogGeneralValues,
@@ -48,6 +55,7 @@ export const emptyBareMetalCatalogItemValues = (): BareMetalCatalogItemValues =>
 
 export const getBareMetalCatalogItemInitialValues = (
   item?: BareMetalInstanceCatalogItem,
+  editResources?: BareMetalCatalogItemEditResources,
 ): BareMetalCatalogItemValues => {
   if (!item) {
     return emptyBareMetalCatalogItemValues();
@@ -75,7 +83,7 @@ export const getBareMetalCatalogItemInitialValues = (
       diskImage.locked,
     ),
     ...catalogUserDataValuesFromPolicy(fields?.userDataSource),
-    instanceTypeArchitecture: '',
-    diskImageArchitectures: [],
+    instanceTypeArchitecture: editResources?.instanceType?.spec?.hardware?.cpu?.architecture ?? '',
+    diskImageArchitectures: editResources?.diskImage?.spec?.architecture ?? [],
   };
 };

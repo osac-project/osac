@@ -16,7 +16,11 @@ import {
   bareMetalCatalogStepHasErrors,
   buildBareMetalCatalogStepSchema,
 } from './validation';
-import { type BareMetalCatalogItemValues, getBareMetalCatalogItemInitialValues } from './values';
+import {
+  type BareMetalCatalogItemEditResources,
+  type BareMetalCatalogItemValues,
+  getBareMetalCatalogItemInitialValues,
+} from './values';
 import { useCreateResource, useUpdateResource } from '../../../api/use-resource';
 import { useSession } from '../../../hooks/use-session';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -26,9 +30,10 @@ import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
 
 interface BareMetalCatalogItemWizardProps {
   item?: BareMetalInstanceCatalogItem;
+  editResources?: BareMetalCatalogItemEditResources;
 }
 
-const BareMetalCatalogItemWizard = ({ item }: BareMetalCatalogItemWizardProps) => {
+const BareMetalCatalogItemWizard = ({ item, editResources }: BareMetalCatalogItemWizardProps) => {
   const { t } = useTranslation();
   const { role } = useSession();
   const navigate = useNavigate();
@@ -50,7 +55,10 @@ const BareMetalCatalogItemWizard = ({ item }: BareMetalCatalogItemWizardProps) =
     resetUpdate();
   }, [resetCreate, resetUpdate]);
 
-  const initialValues = useMemo(() => getBareMetalCatalogItemInitialValues(item), [item]);
+  const initialValues = useMemo(
+    () => getBareMetalCatalogItemInitialValues(item, editResources),
+    [editResources, item],
+  );
 
   const validationSchema = useMemo(
     () => buildBareMetalCatalogStepSchema(currentStep, t, role),

@@ -26,6 +26,7 @@ import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   type QuotaDimensionCeiling,
   describeQuotaDimension,
+  isQuotaValue,
   quotaDimensionCatalog,
   quotaResourceName,
 } from './quotaDimensions';
@@ -97,7 +98,7 @@ const QuotaLimitDialog = ({
     dimensionId !== '' &&
     !duplicate &&
     !missingCeiling &&
-    /^\d+$/.test(value) &&
+    isQuotaValue(value) &&
     (maxValue === undefined || BigInt(value) <= maxValue);
   const isSaving = createLimit.isPending || updateLimit.isPending;
   const closeIfIdle = () => {
@@ -117,7 +118,7 @@ const QuotaLimitDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name ?? quotaResourceName('quota-limit', dimensionId),
+              name: existing.metadata?.name ?? quotaResourceName(dimensionId),
               tenant,
               project,
               version: existing.metadata?.version,
@@ -125,11 +126,12 @@ const QuotaLimitDialog = ({
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
           updateMask: { paths: ['spec.value'] },
+          lock: true,
         });
       } else {
         await createLimit.mutateAsync({
           object: {
-            metadata: { name: quotaResourceName('quota-limit', dimensionId), tenant, project },
+            metadata: { name: quotaResourceName(dimensionId), tenant, project },
             spec: { dimension: dimensionId, value: BigInt(value), scope },
           },
         });

@@ -37,9 +37,7 @@ const QuotaDimensionField = ({
           isDisabled={isDisabled}
           onChange={(_event, value) => {
             onDimensionChange(value);
-            if (value) {
-              onCustomDimensionChange('');
-            }
+            onCustomDimensionChange('');
           }}
           aria-label={t('Quota dimension')}
         >
@@ -58,7 +56,12 @@ const QuotaDimensionField = ({
           id="quota-custom-dimension"
           value={customDimension}
           isDisabled={isDisabled}
-          onChange={(_event, value) => onCustomDimensionChange(value)}
+          onChange={(_event, value) => {
+            onCustomDimensionChange(value);
+            if (value) {
+              onDimensionChange('');
+            }
+          }}
           aria-label={t('Custom dimension ID')}
           placeholder="compute.gpu.nvidia.com/gpu"
         />

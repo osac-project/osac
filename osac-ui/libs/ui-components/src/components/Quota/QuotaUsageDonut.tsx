@@ -3,7 +3,7 @@ import { Content } from '@patternfly/react-core';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { quotaPercent, quotaTone } from './quotaDimensions';
+import { quotaPercent, quotaStatusLabel, quotaTone } from './quotaDimensions';
 
 interface QuotaUsageDonutProps {
   usage: bigint;
@@ -27,11 +27,7 @@ const QuotaUsageDonut = ({ usage, limit, label, size = 96 }: QuotaUsageDonutProp
   const { t } = useTranslation();
   const percent = quotaPercent(usage, limit);
   if (percent === undefined) {
-    return (
-      <Content component="p">
-        {t('{{used}} {{unit}} used, no limit', { used: usage.toString(), unit: '' })}
-      </Content>
-    );
+    return <Content component="p">{quotaStatusLabel(t, usage, limit)}</Content>;
   }
   return (
     <ChartDonut

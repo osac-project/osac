@@ -13,7 +13,11 @@ import {
   QuotaUsage,
   StorageTiers,
 } from '@osac/types';
-import { dynamicQuotaDimensions } from '@osac/ui-components/components/Quota/quotaDimensions';
+import {
+  describeQuotaDimensions,
+  dynamicQuotaDimensions,
+  quotaDimensionCatalog,
+} from '@osac/ui-components/components/Quota/quotaDimensions';
 
 import { cel } from '../cel';
 import {
@@ -55,15 +59,17 @@ export const useQuotaDimensionSources = () => {
   const storageTiers = useStorageTiers();
   const bareMetalInstanceTypes = useBareMetalInstanceTypes();
   const instanceTypes = useInstanceTypes();
-  const dimensions = useMemo(
-    () =>
-      dynamicQuotaDimensions({
-        storageTiers: storageTiers.data?.items,
-        bareMetalInstanceTypes: bareMetalInstanceTypes.data?.items,
-        instanceTypes: instanceTypes.data?.items,
-      }),
-    [bareMetalInstanceTypes.data, instanceTypes.data, storageTiers.data],
-  );
+  const dimensions = useMemo(() => {
+    const dynamic = dynamicQuotaDimensions({
+      storageTiers: storageTiers.data?.items,
+      bareMetalInstanceTypes: bareMetalInstanceTypes.data?.items,
+      instanceTypes: instanceTypes.data?.items,
+    });
+    return describeQuotaDimensions([
+      ...quotaDimensionCatalog().map((dimension) => dimension.id),
+      ...dynamic.map((dimension) => dimension.id),
+    ]);
+  }, [bareMetalInstanceTypes.data, instanceTypes.data, storageTiers.data]);
   return {
     dimensions,
     isLoading:

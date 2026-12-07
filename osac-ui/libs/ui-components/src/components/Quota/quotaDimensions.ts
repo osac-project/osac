@@ -192,9 +192,6 @@ export const quotaTone = (usage: bigint, limit: bigint): QuotaTone => {
   if (percent === undefined) {
     return 'info';
   }
-  if (percent >= 100) {
-    return 'danger';
-  }
   if (percent >= 90) {
     return 'danger';
   }
@@ -244,16 +241,21 @@ const dimensionHash = (value: string): string => {
 };
 
 /**
- * A Kubernetes-safe resource name for a quota object. The server keeps the
- * supplied name and enforces uniqueness per scope, so the full dimension id
- * is folded into a short hash to keep custom dimensions distinct.
+ * A Kubernetes-safe resource name for a quota object. Mirrors the server's
+ * quotaNameFromDimension budget: at most 54 characters of sanitized dimension
+ * plus a dash and the 32-bit hash, so the result is never longer than 63.
  */
-export const quotaResourceName = (prefix: string, dimension: string): string => {
+export const quotaResourceName = (dimension: string): string => {
   const base =
     dimension
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 44) || 'dimension';
-  return `${prefix}-${base}-${dimensionHash(dimension)}`;
+      .slice(0, 54)
+      .replace(/-+$/g, '') || 'quota';
+  return `${base}-${dimensionHash(dimension)}`;
 };
+
+/** Largest value an int64 quota field accepts. */
+export const isQuotaValue = (value: string): boolean =>
+  /^\d+$/.test(value) && BigInt(value) <= 9223372036854775807n;

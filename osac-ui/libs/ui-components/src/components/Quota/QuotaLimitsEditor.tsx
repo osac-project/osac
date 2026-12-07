@@ -25,6 +25,7 @@ import {
   describeQuotaDimension,
   quotaStatusLabel,
   quotaTone,
+  quotaToneColor,
 } from './quotaDimensions';
 import QuotaLimitDialog from './QuotaLimitDialog';
 
@@ -44,13 +45,6 @@ interface QuotaLimitsEditorProps {
 const scopeOf = (limit: QuotaLimit): QuotaScope =>
   limit.spec?.scope ??
   ((limit.metadata?.project ?? '') === '' ? QuotaScope.TENANT : QuotaScope.PROJECT);
-
-const toneColor = {
-  danger: 'red',
-  warning: 'orange',
-  success: 'green',
-  info: 'grey',
-} as const;
 
 const QuotaLimitsEditor = ({
   tenant,
@@ -196,7 +190,7 @@ const QuotaLimitsEditor = ({
                     </Td>
                     <Td dataLabel={t('Usage')}>{`${usage.toString()} ${info.unit}`}</Td>
                     <Td dataLabel={t('Status')}>
-                      <Label color={toneColor[tone]} isCompact>
+                      <Label color={quotaToneColor[tone]} isCompact>
                         {quotaStatusLabel(t, usage, effective)}
                       </Label>
                     </Td>

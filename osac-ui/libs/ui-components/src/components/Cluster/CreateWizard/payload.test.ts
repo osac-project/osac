@@ -57,7 +57,7 @@ describe('buildClusterCreatePayload', () => {
       metadata: { name: 'my-cluster', project: '' },
       spec: {
         catalogItem: { id: clusterCatalogItem.id },
-        sshKey: { name: 'tenant-ssh-key' },
+        sshKey: { name: 'tenant-ssh-key', project: '' },
         pullSecretSecret: { name: 'pull-secret' },
         version: { name: '4-17-0' },
         nodeSets: {

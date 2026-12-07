@@ -49,7 +49,7 @@ describe('QuotaUsageGrid', () => {
       </TestProviders>,
     );
 
-    expect(screen.getByText('Blocked')).toBeInTheDocument();
+    expect(screen.getAllByText('Blocked').length).toBeGreaterThan(0);
     expect(screen.getByText('0 cores used — limit 0, new usage is refused')).toBeInTheDocument();
   });
 });

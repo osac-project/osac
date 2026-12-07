@@ -6,7 +6,6 @@ import {
   EmptyStateBody,
   Flex,
   FlexItem,
-  Label,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
@@ -41,7 +40,7 @@ const scopeLabel = (
 
 const QuotaThresholdsEditor = ({ tenant, projects, dimensions }: QuotaThresholdsEditorProps) => {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useQuotaThresholds(tenant);
+  const { data, isLoading, isPlaceholderData, error } = useQuotaThresholds(tenant);
   const deleteThreshold = useDeleteQuotaThreshold();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaThreshold>();
@@ -57,7 +56,7 @@ const QuotaThresholdsEditor = ({ tenant, projects, dimensions }: QuotaThresholds
     [data?.items],
   );
 
-  if (isLoading) {
+  if (isLoading || isPlaceholderData) {
     return <Content component="p">{t('Loading warning thresholds…')}</Content>;
   }
 
@@ -108,7 +107,6 @@ const QuotaThresholdsEditor = ({ tenant, projects, dimensions }: QuotaThresholds
                 <Th>{t('Scope')}</Th>
                 <Th>{t('Dimension')}</Th>
                 <Th>{t('Warning at')}</Th>
-                <Th>{t('Status')}</Th>
                 <Th aria-label={t('Actions')} />
               </Tr>
             </Thead>
@@ -123,11 +121,6 @@ const QuotaThresholdsEditor = ({ tenant, projects, dimensions }: QuotaThresholds
                     <Td dataLabel={t('Dimension')}>{info.label}</Td>
                     <Td dataLabel={t('Warning at')}>
                       {t('{{percent}}% of limit', { percent: threshold.spec?.percent ?? 0 })}
-                    </Td>
-                    <Td dataLabel={t('Status')}>
-                      <Label color="green" isCompact>
-                        {t('Active')}
-                      </Label>
                     </Td>
                     <Td dataLabel={t('Actions')} isActionCell>
                       <Flex gap={{ default: 'gapSm' }}>

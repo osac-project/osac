@@ -28,6 +28,7 @@ import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
+  isQuotaValue,
   quotaDimensionCatalog,
   quotaResourceName,
 } from './quotaDimensions';
@@ -82,7 +83,7 @@ const QuotaDefaultLimitDialog = ({
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const duplicate =
     !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
-  const isValid = dimensionId !== '' && !duplicate && /^\d+$/.test(value);
+  const isValid = dimensionId !== '' && !duplicate && isQuotaValue(value);
   const isSaving = createDefault.isPending || updateDefault.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
@@ -104,11 +105,12 @@ const QuotaDefaultLimitDialog = ({
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
           updateMask: { paths: ['spec.value'] },
+          lock: true,
         });
       } else {
         await createDefault.mutateAsync({
           object: {
-            metadata: { name: quotaResourceName('quota-default', dimensionId) },
+            metadata: { name: quotaResourceName(dimensionId) },
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
         });

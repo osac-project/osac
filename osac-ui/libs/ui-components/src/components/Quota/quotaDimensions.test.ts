@@ -8,7 +8,9 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   dynamicQuotaDimensions,
+  isQuotaValue,
   quotaPercent,
+  quotaResourceName,
   quotaStatusLabel,
   quotaTone,
 } from './quotaDimensions';
@@ -125,5 +127,25 @@ describe('dynamicQuotaDimensions', () => {
     expect(
       dimensions.find((dimension) => dimension.id === 'bare_metal.instances.worker-x')?.label,
     ).toBe('Bare metal (Worker X)');
+  });
+});
+
+describe('quotaResourceName', () => {
+  it('fits the API name limit even for a long dimension', () => {
+    const name = quotaResourceName('bare_metal.instances.dell-poweredge-r7625');
+    expect(name.length).toBeLessThanOrEqual(63);
+    expect(name).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
+  });
+
+  it('keeps dimensions that sanitize alike distinct', () => {
+    expect(quotaResourceName('compute.gpu.vendor/a')).not.toBe(
+      quotaResourceName('compute.gpu.vendor.a'),
+    );
+  });
+
+  it('rejects values above int64', () => {
+    expect(isQuotaValue('9223372036854775807')).toBe(true);
+    expect(isQuotaValue('9223372036854775808')).toBe(false);
+    expect(isQuotaValue('12x')).toBe(false);
   });
 });

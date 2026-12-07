@@ -21,7 +21,7 @@ export const buildClusterCreatePayload = (
 
   const sshKey = values.spec.sshKey.value.trim();
   if (!values.spec.sshKey.locked && sshKey) {
-    spec.sshKey = { name: sshKey };
+    spec.sshKey = { name: sshKey, project: values.metadata.project };
   }
 
   if (!values.spec.versionName.locked && values.spec.versionName.value) {

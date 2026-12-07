@@ -111,7 +111,7 @@ const QuotaThresholdDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name ?? quotaResourceName('quota-threshold', dimensionId),
+              name: existing.metadata?.name ?? quotaResourceName(dimensionId),
               tenant,
               project: projectPath,
               version: existing.metadata?.version,
@@ -119,12 +119,13 @@ const QuotaThresholdDialog = ({
             spec: { dimension: dimensionId, percent: percentNumber, scope },
           },
           updateMask: { paths: ['spec.percent'] },
+          lock: true,
         });
       } else {
         await createThreshold.mutateAsync({
           object: {
             metadata: {
-              name: quotaResourceName('quota-threshold', dimensionId),
+              name: quotaResourceName(dimensionId),
               tenant,
               project: projectPath,
             },

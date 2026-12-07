@@ -72,11 +72,7 @@ const TenantQuotasPage = () => {
         }
       }
     }
-    return [...ceilings.entries()].map(([dimension, limit]) => ({
-      dimension,
-      limit,
-      usage: 0n,
-    }));
+    return [...ceilings.entries()].map(([dimension, limit]) => ({ dimension, limit }));
   };
 
   const dimensionSuggestions = useMemo(

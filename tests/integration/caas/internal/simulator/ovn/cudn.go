@@ -30,7 +30,6 @@ const (
 	version      = "v1"
 	cudnKind     = "ClusterUserDefinedNetwork"
 	vtepKind     = "VTEP"
-	managerLabel = "osac.openshift.io/k8s-manager"
 	fixtureName  = "caas-it-networking-fixture"
 	heldCUDNsKey = "notReadyCudns"
 	// Retry held objects so a missed fixture settings event cannot leave them stuck.
@@ -51,7 +50,18 @@ type ResourceStatus struct {
 type CUDN struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitzero"`
+	Spec              CUDNSpec       `json:"spec,omitzero"`
 	Status            ResourceStatus `json:"status,omitzero"`
+}
+
+// CUDNSpec describes the provider field needed to select EVPN resources.
+type CUDNSpec struct {
+	Network CUDNNetworkSpec `json:"network,omitzero"`
+}
+
+// CUDNNetworkSpec contains the selected transport for a user-defined network.
+type CUDNNetworkSpec struct {
+	Transport string `json:"transport,omitempty"`
 }
 
 // DeepCopyObject returns a detached CUDN copy for Kubernetes clients.
@@ -155,7 +165,7 @@ type CUDNReconciler struct {
 	SettingsNamespace string
 }
 
-// Reconcile updates only CUDNs created for OSAC's production Kubernetes Manager.
+// Reconcile reports status for EVPN CUDNs supported by the Kind OVN fixture.
 func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -165,7 +175,7 @@ func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	if object.GetDeletionTimestamp() != nil || object.GetLabels()[managerLabel] != "cudn_evpn" {
+	if object.GetDeletionTimestamp() != nil || object.Spec.Network.Transport != "EVPN" {
 		return ctrl.Result{}, nil
 	}
 
@@ -247,7 +257,7 @@ func (r *CUDNReconciler) cudnsForFixtureConfig(ctx context.Context, object clien
 	requests := make([]reconcile.Request, 0, len(cudns.Items))
 	for index := range cudns.Items {
 		cudn := &cudns.Items[index]
-		if cudn.GetLabels()[managerLabel] == "cudn_evpn" {
+		if cudn.Spec.Network.Transport == "EVPN" {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cudn)})
 		}
 	}

@@ -24,7 +24,7 @@ var _ = Describe("Kind OVN status fixture", func() {
 
 		object := CUDNObject()
 		object.SetName("network-a")
-		object.Labels = map[string]string{managerLabel: "cudn_evpn"}
+		object.Spec.Network.Transport = "EVPN"
 
 		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object).
 			WithStatusSubresource(CUDNObject(), VTEPObject()).Build()
@@ -47,7 +47,7 @@ var _ = Describe("Kind OVN status fixture", func() {
 
 		object := CUDNObject()
 		object.SetName("network-a")
-		object.Labels = map[string]string{managerLabel: "cudn_evpn"}
+		object.Spec.Network.Transport = "EVPN"
 		settings := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "settings", Name: fixtureName},
 			Data:       map[string]string{heldCUDNsKey: "network-a"},
@@ -74,6 +74,26 @@ var _ = Describe("Kind OVN status fixture", func() {
 		for _, kind := range []string{"TransportAccepted", "NetworkCreated", "NetworkAllocationSucceeded"} {
 			Expect(cudnCondition(ctx, store, object, kind)).To(Equal("True"))
 		}
+	})
+
+	It("leaves non-EVPN CUDNs to their provider controller", func(ctx SpecContext) {
+		scheme := runtime.NewScheme()
+		Expect(corev1.AddToScheme(scheme)).To(Succeed())
+		Expect(AddToScheme(scheme)).To(Succeed())
+
+		object := CUDNObject()
+		object.SetName("geneve-network")
+		object.Spec.Network.Transport = "Geneve"
+		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object).
+			WithStatusSubresource(CUDNObject(), VTEPObject()).Build()
+		reconciler := &CUDNReconciler{Client: store, APIReader: store, SettingsNamespace: "settings"}
+
+		_, err := reconciler.Reconcile(ctx, ctrlRequest(object))
+		Expect(err).NotTo(HaveOccurred())
+
+		current := CUDNObject()
+		Expect(store.Get(ctx, client.ObjectKeyFromObject(object), current)).To(Succeed())
+		Expect(current.Status.Conditions).To(BeEmpty())
 	})
 
 	It("accepts the configured tenant VTEP", func(ctx SpecContext) {

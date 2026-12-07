@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import shlex
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -30,11 +31,20 @@ from tests.e2e.core.helpers import (
     wait_for_subnet_cr,
     wait_for_subnet_deletion,
     wait_for_subnet_ready,
+    wait_for_tenant_default_networking_ready,
+    wait_for_tenant_deletion,
     wait_for_virtual_network_cr,
     wait_for_virtual_network_deletion,
     wait_for_virtual_network_ready,
 )
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.keycloak import get_jwt
+from tests.e2e.core.keycloak_admin import (
+    delete_user_by_username,
+    get_admin_token,
+    provision_organization_password_user,
+    wait_for_organization,
+)
 from tests.e2e.core.metering import (
     HEARTBEAT_TYPE,
     MeteringCollector,
@@ -46,7 +56,7 @@ from tests.e2e.core.metering import (
     usage_interval,
 )
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 pytestmark = pytest.mark.sanity
@@ -65,6 +75,8 @@ CR_STAMP_TOLERANCE = timedelta(seconds=1)
 
 RESIZE_IT_VCPUS: int = 4
 RESIZE_IT_MEMORY_GIB: int = 8
+
+MANUAL_BILLING_ID: str = "manual-e2e-billing-id"
 
 
 @pytest.fixture
@@ -668,12 +680,13 @@ def _tenant_object(private_grpc: GRPCClient, name: str) -> dict[str, Any]:
     return private_grpc.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
 
 
-def _set_external_billing_id(
+def _set_manual_external_billing_id(
     private_grpc: GRPCClient, tenant: dict[str, Any], billing_id: str | None
 ) -> dict[str, Any]:
-    """Set or clear only the tenant's billing id.
+    """Set or clear only the tenant's billing id by hand.
 
-    The update mask limits the write to that field, so domains, the break-glass
+    The API accepts this write only while the tenant has no assignment. The
+    update mask limits the write to that field, so domains, the break-glass
     secret reference and the finalizers stay as stored. A whole-object write
     would carry the finalizers read earlier, and the server rejects it with
     Aborted if a controller has changed them since.
@@ -683,6 +696,67 @@ def _set_external_billing_id(
         service=f"{PRIVATE_API}.Tenants/Update",
         data={"object": {"id": tenant["id"], "spec": spec}, "updateMask": {"paths": ["spec.external_billing_id"]}},
     )["object"]
+
+
+def _linkable_billing_accounts(private_grpc: GRPCClient) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Two ACTIVE accounts with an attribution token that no assignment holds."""
+    provider = private_grpc.call(service=f"{PRIVATE_API}.BillingProviderStatuses/Get")["object"]
+    if provider.get("state") != "BILLING_PROVIDER_STATE_AVAILABLE":
+        pytest.skip(f"Prerequisite state missing: billing provider is {provider.get('state')}")
+    current = private_grpc.list_with_filter(
+        service=f"{PRIVATE_API}.TenantBillingAssignments/List", filter_expr="!has(this.status.effective_to_timestamp)"
+    )
+    bound = {item["spec"]["billingAccount"]["id"] for item in current}
+    accounts = private_grpc.list_with_filter(
+        service=f"{PRIVATE_API}.BillingAccounts/List", filter_expr="this.status.state == 1"
+    )
+    candidates = [
+        account
+        for account in accounts
+        if account.get("status", {}).get("externalBillingAccountId") and account["id"] not in bound
+    ]
+    if len(candidates) < 2:
+        pytest.skip(
+            f"Prerequisite state missing: needs two unbound ACTIVE billing accounts with a token, "
+            f"found {len(candidates)}"
+        )
+    return candidates[0], candidates[1]
+
+
+def _assign_billing_account(
+    private_grpc: GRPCClient, tenant: dict[str, Any], account: dict[str, Any], current: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Link the tenant to the account, or move its current assignment to it, and return the assignment.
+
+    Create and Update validate the provider-side match before they persist, so
+    an assignment that is not CONNECTED means the account cannot serve the tenant.
+    """
+    spec = {"billing_account": {"id": account["id"]}}
+    if current is None:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.TenantBillingAssignments/Create",
+            data={"object": {"metadata": {"name": unique_name("e2e-billing"), "tenant": tenant["id"]}, "spec": spec}},
+        )
+    else:
+        response = private_grpc.call(
+            service=f"{PRIVATE_API}.TenantBillingAssignments/Update",
+            data={
+                "object": {
+                    "id": current["id"],
+                    "metadata": {"name": current["metadata"]["name"], "tenant": tenant["id"]},
+                    "spec": spec,
+                },
+                "updateMask": {"paths": ["spec.billing_account"]},
+            },
+        )
+    assignment: dict[str, Any] = response["object"]
+    status = assignment.get("status", {})
+    state = status.get("connectionState")
+    assert state == "TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED", (
+        f"assignment of tenant {tenant['id']} to account {account['id']} is {state!r}, want CONNECTED: "
+        f"{status.get('message', '')}"
+    )
+    return assignment
 
 
 def _accounts_by_event_id(metering: MeteringCollector, resource_id: str) -> dict[str, str | None]:
@@ -725,39 +799,144 @@ def _wait_for_billing_account(
 
 @pytest.mark.metering
 def test_metering_external_billing_account_on_heartbeats(
-    cli: OsacCLI,
-    grpc: GRPCClient,
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
-    metering_network_attachment: dict[str, object],
     metering: MeteringCollector,
-    metering_project: str,
-    jwt_tenant: str,
+    fulfillment_address: str,
+    namespace: str,
+    keycloak_url: str,
+    keycloak_realm: str,
+    keycloak_client_id: str,
+    keycloak_admin_password: str,
+    jwt_password: str,
+    networking_provisioning_enabled: bool,
+    default_instance_type: str,
+    default_disk_image: str,
+    default_storage_tier: str,
 ) -> None:
-    """Heartbeats on the tenant topic carry the private tenant billing id.
+    """Heartbeats carry ``external_billing_account_id`` only for a CONNECTED assignment to an ACTIVE account.
 
-    The JWT tenant is already onboarded, so the test sets the field through
-    private Tenants/Update with an update mask on spec.external_billing_id, so
-    the rest of the tenant stays as stored. Three paths from the design test
-    plan:
+    The test creates a fresh tenant and JWT user, then links that tenant through
+    the billing account and tenant assignment API. Four paths:
 
-    - omit: a tenant without the field publishes heartbeats that omit the key
-    - present: setting the field makes later heartbeats carry it
-    - change: a further change shows on later heartbeats; earlier ones stay
+    - no link: a tenant without an assignment publishes heartbeats that omit ``external_billing_account_id``
+    - manual value: a billing id set by hand on the unlinked tenant is not sent
+    - linked: a CONNECTED assignment puts the account's token on later heartbeats
+    - reassigned: moving to another account changes later heartbeats; earlier ones stay
+
+    Tenant deletion closes the final assignment while retaining its billing
+    history, so every run can use a new tenant.
     """
-    original = _tenant_object(private_grpc, jwt_tenant)
+    first, second = _linkable_billing_accounts(private_grpc)
+    first_token: str = first["status"]["externalBillingAccountId"]
+    second_token: str = second["status"]["externalBillingAccountId"]
+
+    tenant_name = unique_name("e2e-metering-billing-tenant")
+    username = unique_name("e2e-metering-billing-user")
+    metering.with_tenant(tenant_name)
+
+    tenant_id: str | None = None
+    original: dict[str, Any] | None = None
+    tenant_grpc: GRPCClient | None = None
+    tenant_cli: OsacCLI | None = None
+    keycloak_user_may_exist = False
     uuid: str | None = None
     ci_name: str | None = None
+    assignment: dict[str, Any] | None = None
     try:
-        _set_external_billing_id(private_grpc, original, None)
-        uuid = _create_vm(
-            cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
+        private_grpc.ensure_tenant(name=tenant_name)
+        tenant_id = poll_until(
+            fn=lambda: private_grpc.find_tenant_id(name=tenant_name),
+            until=bool,
+            retries=24,
+            delay=2,
+            description=f"private tenant {tenant_name}",
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
         )
+        original = private_grpc.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})["object"]
+        wait_for_tenant_default_networking_ready(
+            grpc=private_grpc,
+            tenant_name=tenant_name,
+            expected_reasons=None if networking_provisioning_enabled else {"ProvisioningDisabled"},
+        )
+
+        admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
+        org_id = wait_for_organization(
+            keycloak_url=keycloak_url, admin_token=admin_token, org_name=tenant_name, timeout_seconds=120
+        )
+        keycloak_user_may_exist = True
+        provision_organization_password_user(
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            org_id=org_id,
+            org_name=tenant_name,
+            username=username,
+            password=jwt_password,
+        )
+
+        tenant_grpc = GRPCClient(
+            address=fulfillment_address,
+            token_factory=lambda: get_jwt(
+                keycloak_url=keycloak_url,
+                realm=keycloak_realm,
+                client_id=keycloak_client_id,
+                username=username,
+                password=jwt_password,
+            ),
+        )
+        token_url = f"{keycloak_url.rstrip('/')}/realms/{keycloak_realm}/protocol/openid-connect/token"
+        token_script = (
+            f"curl -sk -X POST {shlex.quote(token_url)}"
+            f" -d grant_type=password -d client_id={shlex.quote(keycloak_client_id)}"
+            f" -d username={shlex.quote(username)} -d password={shlex.quote(jwt_password)}"
+            " -d 'scope=openid organization'"
+            " | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
+        )
+        tenant_cli = OsacCLI(
+            binary=env("OSAC_CLI_PATH", "osac"),
+            address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+            token_script=token_script,
+            namespace=namespace,
+            default_instance_type=default_instance_type,
+            default_disk_image=default_disk_image,
+            default_storage_tier=default_storage_tier,
+        )
+
+        subnet_ids: list[str] = poll_until(
+            fn=tenant_grpc.list_subnet_ids,
+            until=lambda ids: len(ids) > 0,
+            retries=60,
+            delay=2,
+            description=f"default subnet for {tenant_name}",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
+        )
+        for subnet_id in subnet_ids:
+            wait_for_grpc_subnet_ready(grpc=tenant_grpc, subnet_id=subnet_id)
+        security_group_ids: list[str] = poll_until(
+            fn=tenant_grpc.list_security_group_ids,
+            until=lambda ids: len(ids) > 0,
+            retries=60,
+            delay=2,
+            description=f"default security group for {tenant_name}",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.TENANT,
+            resource_id=tenant_name,
+        )
+        for sg_id in security_group_ids:
+            wait_for_grpc_security_group_ready(grpc=tenant_grpc, sg_id=sg_id)
+
+        network_attachment: dict[str, object] = {"subnet": subnet_ids[0], "security_groups": security_group_ids}
+        assert original is not None and tenant_cli is not None and tenant_grpc is not None
+
+        uuid = _create_vm(tenant_cli, vm_template=vm_template, network_attachment=network_attachment)
         ci_name = _wait_for_running_vm(k8s_hub_client, uuid=uuid)
         omitted = metering.heartbeat_with_dimensions(
             uuid,
-            {"instance_type": cli.default_instance_type},
+            {"instance_type": tenant_cli.default_instance_type},
             timeout=HEARTBEAT_TIMEOUT,
             resource_kind=WaitResourceKind.HEARTBEAT,
         )
@@ -767,32 +946,56 @@ def test_metering_external_billing_account_on_heartbeats(
         )
 
         seen = _accounts_by_event_id(metering, uuid)
-        first_id = "acct-e2e-1"
-        current = _tenant_object(private_grpc, jwt_tenant)
-        _set_external_billing_id(private_grpc, current, first_id)
-        stored = _spec_billing_id(_tenant_object(private_grpc, jwt_tenant).get("spec") or {})
-        assert stored == first_id, f"private Get returned billing id {stored!r}, want {first_id!r}"
-        present = _wait_for_billing_account(metering, uuid, first_id, excluding=set(seen))
+        _set_manual_external_billing_id(private_grpc, original, MANUAL_BILLING_ID)
+        stored = _spec_billing_id(_tenant_object(private_grpc, tenant_name).get("spec") or {})
+        assert stored == MANUAL_BILLING_ID, f"private Get returned billing id {stored!r}, want {MANUAL_BILLING_ID!r}"
+        manual = _wait_for_billing_account(metering, uuid, None, excluding=set(seen))
+        metering.verify_event(manual, resource_id=uuid)
+        assert billing_account_id(manual) is None, (
+            f"heartbeat named billing account {billing_account_id(manual)!r} for a tenant with no assignment"
+        )
+
+        seen = _accounts_by_event_id(metering, uuid)
+        assignment = _assign_billing_account(private_grpc, original, first)
+        present = _wait_for_billing_account(metering, uuid, first_token, excluding=set(seen))
         metering.verify_event(present, resource_id=uuid)
-        assert billing_account_id(present) == first_id
+        assert billing_account_id(present) == first_token
 
         published = _accounts_by_event_id(metering, uuid)
-        second_id = "acct-e2e-2"
-        current = _tenant_object(private_grpc, jwt_tenant)
-        _set_external_billing_id(private_grpc, current, second_id)
-        changed = _wait_for_billing_account(metering, uuid, second_id, excluding=set(published))
+        assignment = _assign_billing_account(private_grpc, original, second, current=assignment)
+        changed = _wait_for_billing_account(metering, uuid, second_token, excluding=set(published))
         metering.verify_event(changed, resource_id=uuid)
-        assert billing_account_id(changed) == second_id
+        assert billing_account_id(changed) == second_token
 
         still = _accounts_by_event_id(metering, uuid)
         for event_id, account in published.items():
             assert still.get(event_id) == account, (
                 f"heartbeat {event_id} changed from {account!r} to {still.get(event_id)!r} "
-                "after the tenant billing id was updated"
+                "after the tenant was reassigned"
             )
     finally:
         try:
-            _set_external_billing_id(private_grpc, original, _spec_billing_id(original.get("spec") or {}))
+            if assignment is None and original is not None:
+                _set_manual_external_billing_id(private_grpc, original, _spec_billing_id(original.get("spec") or {}))
         finally:
-            if uuid is not None:
-                _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
+            vm_removed = uuid is None
+            try:
+                if uuid is not None:
+                    assert tenant_cli is not None and tenant_grpc is not None
+                    _delete_vm(tenant_cli, tenant_grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
+                    vm_removed = True
+            finally:
+                if tenant_cli is not None:
+                    tenant_cli.close()
+                try:
+                    if keycloak_user_may_exist:
+                        cleanup_admin_token = get_admin_token(
+                            keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password
+                        )
+                        delete_user_by_username(
+                            keycloak_url=keycloak_url, admin_token=cleanup_admin_token, username=username
+                        )
+                finally:
+                    if tenant_id is not None and vm_removed:
+                        private_grpc.call(service=f"{PRIVATE_API}.Tenants/Delete", data={"id": tenant_id})
+                        wait_for_tenant_deletion(k8s=k8s_hub_client, name=tenant_name)

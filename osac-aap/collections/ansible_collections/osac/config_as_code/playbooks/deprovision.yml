@@ -26,3 +26,25 @@
     - name: Deprovision AAP
       ansible.builtin.include_role:
         name: osac.config_as_code.aap
+      vars:
+        # The dispatcher's order runs gateway_organizations before the
+        # contents roles (controller_projects and the rest), and an
+        # organization's deletion cascades every org-scoped object -- so
+        # every role after it fails its organization lookup ("returned
+        # 0 items, expected 1") and the deprovision exits non-zero,
+        # failing the chart's pre-delete hook (live-verified). Keep the
+        # organization out of the dispatch; the task below deletes it
+        # once the contents are gone.
+        aap_configuration_dispatcher_exclude_roles:
+          - gateway_organizations
+
+    - name: Deprovision the organization
+      # Last on purpose: the organization is the container, and its
+      # deletion cascades anything the dispatch above left behind (or
+      # that a declaration added tomorrow), so this stays correct
+      # without a second list to maintain.
+      ansible.builtin.include_role:
+        name: infra.aap_configuration.gateway_organizations
+      vars:
+        aap_organizations:
+          - name: "{{ aap_organization_name }}"

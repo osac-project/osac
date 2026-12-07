@@ -23,12 +23,16 @@ _GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 
 
 def create_and_wait_for_virtual_network(
-    grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, ipv4_cidr: str
+    grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, ipv4_cidr: str, project: str | None = None
 ) -> tuple[str, str]:
-    virtual_network_id = grpc.create_virtual_network(name=name, ipv4_cidr=ipv4_cidr)
-    virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
-    wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
-    return virtual_network_id, virtual_network_cr_name
+    virtual_network_id = grpc.create_virtual_network(name=name, ipv4_cidr=ipv4_cidr, project=project)
+    try:
+        virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
+        wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
+        return virtual_network_id, virtual_network_cr_name
+    except Exception:
+        delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, None)
+        raise
 
 
 def create_and_wait_for_subnet(
@@ -37,9 +41,12 @@ def create_and_wait_for_subnet(
     virtual_network_id: str,
     ipv4_cidr: str,
     name_prefix: str = "test-subnet",
+    project: str | None = None,
 ) -> tuple[str, str]:
     subnet_name = f"{name_prefix}-{uuid4().hex[:8]}"
-    subnet_id = grpc.create_subnet(name=subnet_name, virtual_network=virtual_network_id, ipv4_cidr=ipv4_cidr)
+    subnet_id = grpc.create_subnet(
+        name=subnet_name, virtual_network=virtual_network_id, ipv4_cidr=ipv4_cidr, project=project
+    )
     subnet_cr_name: str | None = None
     try:
         subnet_cr_name = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_id)

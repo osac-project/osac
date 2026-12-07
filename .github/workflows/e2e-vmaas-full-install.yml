@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      test-suite:
+        description: "Suite relative to tests/e2e; mcp selects the deployed MCP lifecycle"
+        required: false
+        type: string
+        default: "vmaas"
     secrets:
       # Passed by a caller (the merge queue, for its ci-observe capture).
       # Empty when the workflow runs on its own schedule; a run without the
@@ -66,7 +71,7 @@ on:
   workflow_dispatch:
     inputs:
       test-suite:
-        description: "Suite relative to tests/e2e (vmaas/sanity, vmaas/serial, or vmaas for all)"
+        description: "Suite relative to tests/e2e (vmaas/sanity, vmaas/serial, vmaas, or mcp)"
         required: false
         type: choice
         default: "vmaas/sanity"
@@ -74,6 +79,7 @@ on:
           - "vmaas/sanity"
           - "vmaas/serial"
           - "vmaas"
+          - "mcp"
       test-filter:
         description: "pytest -k filter"
         required: false
@@ -101,7 +107,7 @@ jobs:
       # workflow_dispatch: honor the selected input, else sanity.
       test-suite: >-
         ${{
-          inputs.sha != '' && 'vmaas' ||
+          inputs.sha != '' && inputs.test-suite ||
           github.event_name == 'schedule' && 'vmaas' ||
           inputs.test-suite != '' && inputs.test-suite ||
           'vmaas/sanity'
@@ -112,8 +118,10 @@ jobs:
       test-marker: >-
         ${{
           inputs.sha != '' && inputs.tier == 'full' && 'sanity or regression or requires_vmaas or reference_common or reference_networking' ||
+          inputs.sha != '' && inputs.test-suite == 'mcp' && 'mcp' ||
           inputs.sha != '' && 'sanity' ||
           inputs.test-marker != '' && inputs.test-marker ||
+          inputs.test-suite == 'mcp' && 'mcp' ||
           inputs.test-suite == 'vmaas/regression' && 'regression' ||
           inputs.test-suite == 'vmaas/serial' && 'serial' ||
           inputs.test-suite == 'vmaas/sanity' && 'sanity' ||

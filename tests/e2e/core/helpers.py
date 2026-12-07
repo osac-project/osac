@@ -357,6 +357,24 @@ def wait_for_subnet_grpc_removal(*, grpc: GRPCClient, subnet_id: str) -> None:
     )
 
 
+def wait_for_project_membership_ready(*, grpc: GRPCClient, membership_id: str) -> None:
+    """Wait for a ProjectMembership to report READY."""
+
+    def state() -> str:
+        response = grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})
+        return response["object"].get("status", {}).get("state", "")
+
+    poll_until(
+        fn=state,
+        until=lambda value: value == "PROJECT_MEMBERSHIP_STATE_READY",
+        retries=60,
+        delay=2,
+        description=f"Project membership {membership_id} ready",
+        resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
+        resource_id=membership_id,
+    )
+
+
 def delete_instance_type_if_present(*, grpc: GRPCClient, name: str) -> None:
     """Delete a test InstanceType, tolerating cleanup after an earlier delete."""
     try:

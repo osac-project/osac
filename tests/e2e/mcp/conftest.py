@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import subprocess
 from collections.abc import Callable, Iterator
@@ -9,21 +8,15 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
     unique_name,
     wait_for_grpc_security_group_ready,
     wait_for_grpc_subnet_ready,
     wait_for_grpc_virtual_network_ready,
+    wait_for_project_membership_ready,
     wait_for_security_group_cr,
-    wait_for_security_group_deletion,
     wait_for_security_group_ready,
-    wait_for_subnet_cr,
-    wait_for_subnet_deletion,
-    wait_for_subnet_ready,
-    wait_for_virtual_network_cr,
-    wait_for_virtual_network_deletion,
-    wait_for_virtual_network_ready,
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.keycloak_admin import (
@@ -34,8 +27,7 @@ from tests.e2e.core.keycloak_admin import (
     provision_organization_password_user,
     wait_for_organization,
 )
-from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
-from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env
 from tests.e2e.mcp.client import MCPClient, get_mcp_token
 from tests.e2e.vmaas.conftest import (
     default_disk_image,
@@ -44,74 +36,21 @@ from tests.e2e.vmaas.conftest import (
     test_run_id,
     vm_template,
 )
+from tests.e2e.vmaas.networking_lifecycle_helpers import (
+    create_and_wait_for_subnet,
+    create_and_wait_for_virtual_network,
+    delete_and_wait_for_security_group,
+    delete_and_wait_for_subnet,
+    delete_and_wait_for_virtual_network,
+)
 
 __all__ = ["default_disk_image", "default_instance_type", "k8s_virt_client", "test_run_id", "vm_template"]
-
-_GRPC_NOT_FOUND_RE = re.compile(r"(?m)^\s*Code:\s*NotFound\s*$")
-
-
-def _is_grpc_not_found(exc: subprocess.CalledProcessError) -> bool:
-    output = f"{exc.stdout or ''}\n{exc.stderr or ''}"
-    return _GRPC_NOT_FOUND_RE.search(output) is not None
 
 
 def _describe_cleanup_error(exc: BaseException) -> str:
     if isinstance(exc, CommandFailed | CommandTimedOut | StuckState):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
-
-
-def _wait_for_public_api_removal(
-    grpc: GRPCClient, *, service: str, resource_id: str, resource_kind: WaitResourceKind
-) -> None:
-    def _is_removed() -> bool:
-        try:
-            grpc.call(service=service, data={"id": resource_id})
-        except subprocess.CalledProcessError as exc:
-            if _is_grpc_not_found(exc):
-                return True
-            raise
-        return False
-
-    poll_until(
-        fn=_is_removed,
-        until=lambda removed: removed is True,
-        retry_on_error=True,
-        retries=120,
-        delay=5,
-        description=f"{resource_kind.value} {resource_id} API removal",
-        resource_kind=resource_kind,
-        resource_id=resource_id,
-    )
-
-
-def _cleanup_networking_resource(
-    grpc: GRPCClient,
-    k8s: K8sClient,
-    *,
-    resource_id: str | None,
-    cr_name: str | None,
-    delete: Callable[[], None],
-    wait_for_cr_deletion: Callable[..., None],
-    get_service: str,
-    resource_kind: WaitResourceKind,
-    cleanup_errors: list[str],
-) -> bool:
-    if resource_id is None:
-        return True
-    try:
-        try:
-            delete()
-        except subprocess.CalledProcessError as exc:
-            if not _is_grpc_not_found(exc):
-                raise
-        if cr_name is not None:
-            wait_for_cr_deletion(k8s=k8s, name=cr_name)
-        _wait_for_public_api_removal(grpc, service=get_service, resource_id=resource_id, resource_kind=resource_kind)
-    except Exception as exc:
-        cleanup_errors.append(f"{resource_kind.value}: {_describe_cleanup_error(exc)}")
-        return False
-    return True
 
 
 @pytest.fixture(scope="session")
@@ -143,41 +82,17 @@ def mcp_project(
     project_id = grpc.create_project(name=project_name)
     membership_id: str | None = None
     try:
-        response = private_grpc.call(
-            service=f"{PRIVATE_API}.ProjectMemberships/Create",
-            data={
-                "object": {
-                    "metadata": {
-                        "name": unique_name("mcp-reader-membership"),
-                        "tenant": jwt_tenant,
-                        "project": project_name,
-                    },
-                    "spec": {
-                        "role": "PROJECT_MEMBERSHIP_ROLE_VIEWER",
-                        "users": [{"name": mcp_reader_credentials["username"]}],
-                    },
-                }
-            },
+        membership_id = grpc.create_project_membership(
+            name=unique_name("mcp-reader-membership"),
+            user_names=[mcp_reader_credentials["username"]],
+            project=project_name,
         )
-        membership_id = response["object"]["id"]
-        poll_until(
-            fn=lambda: (
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Get", data={"id": membership_id})["object"]
-                .get("status", {})
-                .get("state", "")
-            ),
-            until=lambda state: state == "PROJECT_MEMBERSHIP_STATE_READY",
-            retries=60,
-            delay=2,
-            description=f"Project membership {membership_id} ready",
-            resource_kind=WaitResourceKind.PROJECT_MEMBERSHIP,
-            resource_id=membership_id,
-        )
+        wait_for_project_membership_ready(grpc=private_grpc, membership_id=membership_id)
         yield {"name": project_name, "id": project_id}
     finally:
         if membership_id is not None:
             try:
-                private_grpc.call(service=f"{PRIVATE_API}.ProjectMemberships/Delete", data={"id": membership_id})
+                grpc.delete_project_membership(membership_id=membership_id)
             finally:
                 grpc.delete_project(project_id=project_id)
         else:
@@ -197,21 +112,16 @@ def mcp_networking(
     security_group_cr_name: str | None = None
 
     try:
-        virtual_network_id = grpc.create_virtual_network(
-            name=unique_name("mcp-vn"), ipv4_cidr="172.21.0.0/16", project=project
+        virtual_network_name = unique_name("mcp-vn")
+        virtual_network_id, virtual_network_cr_name = create_and_wait_for_virtual_network(
+            grpc, k8s_hub_client, virtual_network_name, "172.21.0.0/16", project=project
         )
-        virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
-        wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
         wait_for_grpc_virtual_network_ready(grpc=grpc, vn_id=virtual_network_id)
 
-        subnet_id = grpc.create_subnet(
-            name=unique_name("mcp-subnet"),
-            virtual_network=virtual_network_id,
-            ipv4_cidr="172.21.100.0/24",
-            project=project,
+        subnet_name = unique_name("mcp-subnet")
+        subnet_id, subnet_cr_name = create_and_wait_for_subnet(
+            grpc, k8s_hub_client, virtual_network_id, "172.21.100.0/24", name_prefix=subnet_name, project=project
         )
-        subnet_cr_name = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_id)
-        wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_cr_name)
         wait_for_grpc_subnet_ready(grpc=grpc, subnet_id=subnet_id)
 
         security_group_id = grpc.create_security_group_with_rules(
@@ -228,40 +138,25 @@ def mcp_networking(
         yield {"virtual_network_id": virtual_network_id, "subnet_id": subnet_id, "security_group_id": security_group_id}
     finally:
         cleanup_errors: list[str] = []
-        security_group_removed = _cleanup_networking_resource(
-            grpc,
-            k8s_hub_client,
-            resource_id=security_group_id,
-            cr_name=security_group_cr_name,
-            delete=lambda: grpc.delete_security_group(sg_id=security_group_id),
-            wait_for_cr_deletion=wait_for_security_group_deletion,
-            get_service=f"{PUBLIC_API}.SecurityGroups/Get",
-            resource_kind=WaitResourceKind.SECURITY_GROUP,
-            cleanup_errors=cleanup_errors,
-        )
-        subnet_removed = _cleanup_networking_resource(
-            grpc,
-            k8s_hub_client,
-            resource_id=subnet_id,
-            cr_name=subnet_cr_name,
-            delete=lambda: grpc.delete_subnet(subnet_id=subnet_id),
-            wait_for_cr_deletion=wait_for_subnet_deletion,
-            get_service=f"{PUBLIC_API}.Subnets/Get",
-            resource_kind=WaitResourceKind.SUBNET,
-            cleanup_errors=cleanup_errors,
-        )
+        security_group_removed = False
+        if security_group_id is not None:
+            try:
+                delete_and_wait_for_security_group(grpc, k8s_hub_client, security_group_id, security_group_cr_name)
+                security_group_removed = True
+            except Exception as exc:
+                cleanup_errors.append(f"SecurityGroup: {_describe_cleanup_error(exc)}")
+        subnet_removed = False
+        if subnet_id is not None:
+            try:
+                delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
+                subnet_removed = True
+            except Exception as exc:
+                cleanup_errors.append(f"Subnet: {_describe_cleanup_error(exc)}")
         if virtual_network_id is not None and security_group_removed and subnet_removed:
-            _cleanup_networking_resource(
-                grpc,
-                k8s_hub_client,
-                resource_id=virtual_network_id,
-                cr_name=virtual_network_cr_name,
-                delete=lambda: grpc.delete_virtual_network(vn_id=virtual_network_id),
-                wait_for_cr_deletion=wait_for_virtual_network_deletion,
-                get_service=f"{PUBLIC_API}.VirtualNetworks/Get",
-                resource_kind=WaitResourceKind.VIRTUAL_NETWORK,
-                cleanup_errors=cleanup_errors,
-            )
+            try:
+                delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, virtual_network_cr_name)
+            except Exception as exc:
+                cleanup_errors.append(f"VirtualNetwork: {_describe_cleanup_error(exc)}")
         elif virtual_network_id is not None:
             cleanup_errors.append("VirtualNetwork: cleanup skipped because a child resource was not removed")
         if cleanup_errors:

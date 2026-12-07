@@ -404,6 +404,13 @@ INFRA_VALUES         := values/bmaas-ci/infra.yaml
 INFRA_VALUES_EXTRA   := -f values/bmaas-netbox-ci/infra.yaml
 INSTANCE_VALUES      := values/bmaas-ci/instance.yaml
 INSTANCE_VALUES_EXTRA := -f values/bmaas-netbox-ci/instance.yaml
+else ifeq ($(PLATFORM)/$(PROFILE),openshift/vmaas-ci)
+INFRA_VALUES    := values/$(PROFILE)/infra.yaml
+INSTANCE_VALUES := values/$(PROFILE)/instance.yaml
+INFRA_HELM_ARGS := --set-string keycloak.devFixtures.mcpResourceURL=https://fulfillment-mcp-server-$(NS).$(DOMAIN)/
+INSTANCE_HELM_ARGS := --set service.mcp.enabled=true \
+	--set-string service.mcp.externalHostname=fulfillment-mcp-server-$(NS).$(DOMAIN) \
+	--set-string service.mcp.exchangeClientId=https://fulfillment-mcp-server-$(NS).$(DOMAIN)/
 else ifdef PROFILE
 INFRA_VALUES    := values/$(PROFILE)/infra.yaml
 INSTANCE_VALUES := values/$(PROFILE)/instance.yaml

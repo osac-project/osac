@@ -12,6 +12,7 @@ import pytest
 
 from tests.e2e.core import helpers, runner
 from tests.e2e.core import k8s_client as k8s_client_module
+from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas import networking_lifecycle_helpers
@@ -108,6 +109,44 @@ def test_wait_for_subnet_grpc_removal_propagates_other_rpc_errors() -> None:
 
     assert exc_info.value is error
     grpc.get_subnet.assert_called_once_with(subnet_id="test-subnet")
+
+
+def test_create_project_membership_includes_explicit_project() -> None:
+    grpc = GRPCClient(address="fulfillment-api.example:443")
+    grpc.call = Mock(return_value={"object": {"id": "membership-id"}})
+
+    membership_id = grpc.create_project_membership(
+        name="membership-name", user_names=["reader"], project="project-name"
+    )
+
+    assert membership_id == "membership-id"
+    grpc.call.assert_called_once_with(
+        service="osac.public.v1.ProjectMemberships/Create",
+        data={
+            "object": {
+                "metadata": {"name": "membership-name", "project": "project-name"},
+                "spec": {"role": "PROJECT_MEMBERSHIP_ROLE_VIEWER", "users": [{"name": "reader"}]},
+            }
+        },
+    )
+
+
+def test_wait_for_project_membership_ready_polls_private_get(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    grpc.call.side_effect = [
+        {"object": {"status": {"state": "PROJECT_MEMBERSHIP_STATE_PENDING"}}},
+        {"object": {"status": {"state": "PROJECT_MEMBERSHIP_STATE_READY"}}},
+    ]
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    helpers.wait_for_project_membership_ready(grpc=grpc, membership_id="membership-id")
+
+    assert (
+        grpc.call.call_args_list
+        == [call(service="osac.private.v1.ProjectMemberships/Get", data={"id": "membership-id"})] * 2
+    )
+    sleep.assert_called_once_with(2)
 
 
 def test_lifecycle_private_removal_polls_until_not_found(monkeypatch: pytest.MonkeyPatch) -> None:

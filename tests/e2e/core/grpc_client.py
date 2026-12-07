@@ -1135,13 +1135,18 @@ class GRPCClient:
     # ProjectMembership operations (public API)
 
     def create_project_membership(
-        self, *, name: str, user_names: list[str], role: str = "PROJECT_MEMBERSHIP_ROLE_VIEWER"
+        self,
+        *,
+        name: str,
+        user_names: list[str],
+        role: str = "PROJECT_MEMBERSHIP_ROLE_VIEWER",
+        project: str | None = None,
     ) -> str:
         response: dict[str, Any] = self.call(
             service=f"{PUBLIC_API}.ProjectMemberships/Create",
             data={
                 "object": {
-                    "metadata": {"name": name},
+                    "metadata": _metadata(name=name, project=project),
                     "spec": {"role": role, "users": [{"name": u} for u in user_names]},
                 }
             },

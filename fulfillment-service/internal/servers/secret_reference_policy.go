@@ -41,18 +41,32 @@ func (s *GenericServer[O]) filtersProtectedSecretReference(ctx context.Context, 
 		return false, nil
 	}
 
+	requests := make([]secretReferenceLookupRequest, 0, len(ids))
 	for _, id := range ids {
-		reference := privatev1.SecretReference_builder{Id: id}.Build()
-		protected, err := secretReferenceIsProtected(ctx, reference.ProtoReflect(), "", s.secretLookup)
-		if errors.Is(err, errSecretReferenceMetadataNotFound) ||
-			errors.Is(err, errSecretReferenceMetadataAmbiguous) ||
-			errors.Is(err, errSecretReferenceOutsideVisibility) {
+		requests = append(requests, secretReferenceLookupRequest{id: id})
+	}
+	results, err := s.secretBatchLookup(ctx, requests)
+	if err != nil {
+		return false, err
+	}
+	for _, request := range requests {
+		result, ok := results[request]
+		if !ok {
+			return false, errors.New("failed to resolve Secret reference metadata for public filter")
+		}
+		if errors.Is(result.err, errSecretReferenceMetadataNotFound) ||
+			errors.Is(result.err, errSecretReferenceMetadataAmbiguous) ||
+			errors.Is(result.err, errSecretReferenceOutsideVisibility) {
 			return true, nil
 		}
-		if err != nil {
-			return false, err
+		if result.err != nil {
+			return false, result.err
 		}
-		if protected {
+		if result.resolved == nil {
+			return false, errors.New("failed to resolve Secret reference metadata for public filter")
+		}
+		if result.resolved.Tenant == auth.SystemTenant ||
+			auth.IsInReservedSystemProjectScope(result.resolved.Tenant, result.resolved.Project) {
 			return true, nil
 		}
 	}
@@ -73,6 +87,7 @@ func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.Messag
 	// unsatisfiable after redaction. Do not descend into OR expressions, whose
 	// other branches may still match visible resources.
 	pending := []ast.Expr{ast.NavigateAST(parsed.NativeRep())}
+	seenIDs := make(map[string]struct{})
 	var ids []string
 	for len(pending) > 0 {
 		current := pending[0]
@@ -94,7 +109,10 @@ func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.Messag
 		}
 		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
 			if id, ok := secretReferenceIDLiteral(pair[0], pair[1], descriptor); ok {
-				ids = append(ids, id)
+				if _, seen := seenIDs[id]; !seen {
+					seenIDs[id] = struct{}{}
+					ids = append(ids, id)
+				}
 				break
 			}
 		}

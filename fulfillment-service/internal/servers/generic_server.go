@@ -117,33 +117,34 @@ type GenericServerBuilder[O dao.Object] struct {
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
 // any object that has identifier and metadata fields.
 type GenericServer[O dao.Object] struct {
-	logger           *slog.Logger
-	service          string
-	dao              *dao.GenericDAO[O]
-	attributionLogic auth.AttributionLogic
-	tenancyLogic     auth.TenancyLogic
-	allowedTenants   collections.Set[string]
-	template         proto.Message
-	metadataField    protoreflect.FieldDescriptor
-	listRequest      proto.Message
-	listResponse     proto.Message
-	getRequest       proto.Message
-	getResponse      proto.Message
-	createRequest    proto.Message
-	createResponse   proto.Message
-	updateRequest    proto.Message
-	updateResponse   proto.Message
-	deleteRequest    proto.Message
-	deleteResponse   proto.Message
-	signalRequest    proto.Message
-	signalResponse   proto.Message
-	pathCompiler     *masks.PathCompiler[O]
-	pathCache        map[string]*masks.Path[O]
-	pathCacheLock    *sync.Mutex
-	validator        protovalidate.Validator
-	quota            *quotaEnforcer
-	filterDesc       protoreflect.MessageDescriptor
-	secretLookup     references.ReferenceLookupFunc
+	logger            *slog.Logger
+	service           string
+	dao               *dao.GenericDAO[O]
+	attributionLogic  auth.AttributionLogic
+	tenancyLogic      auth.TenancyLogic
+	allowedTenants    collections.Set[string]
+	template          proto.Message
+	metadataField     protoreflect.FieldDescriptor
+	listRequest       proto.Message
+	listResponse      proto.Message
+	getRequest        proto.Message
+	getResponse       proto.Message
+	createRequest     proto.Message
+	createResponse    proto.Message
+	updateRequest     proto.Message
+	updateResponse    proto.Message
+	deleteRequest     proto.Message
+	deleteResponse    proto.Message
+	signalRequest     proto.Message
+	signalResponse    proto.Message
+	pathCompiler      *masks.PathCompiler[O]
+	pathCache         map[string]*masks.Path[O]
+	pathCacheLock     *sync.Mutex
+	validator         protovalidate.Validator
+	quota             *quotaEnforcer
+	filterDesc        protoreflect.MessageDescriptor
+	secretLookup      references.ReferenceLookupFunc
+	secretBatchLookup secretReferenceBatchLookupFunc
 }
 
 type objectIface interface {
@@ -305,21 +306,27 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
 		return
 	}
+	secretBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
+		return
+	}
 
 	// Create the object early so that we can use its methods as callbacks:
 	s := &GenericServer[O]{
-		logger:           b.logger,
-		service:          b.service,
-		attributionLogic: b.attributionLogic,
-		tenancyLogic:     b.tenancyLogic,
-		allowedTenants:   b.allowedTenants,
-		pathCompiler:     pathCompiler,
-		pathCache:        map[string]*masks.Path[O]{},
-		pathCacheLock:    &sync.Mutex{},
-		validator:        validator,
-		quota:            quota,
-		filterDesc:       b.filterDesc,
-		secretLookup:     secretLookup,
+		logger:            b.logger,
+		service:           b.service,
+		attributionLogic:  b.attributionLogic,
+		tenancyLogic:      b.tenancyLogic,
+		allowedTenants:    b.allowedTenants,
+		pathCompiler:      pathCompiler,
+		pathCache:         map[string]*masks.Path[O]{},
+		pathCacheLock:     &sync.Mutex{},
+		validator:         validator,
+		quota:             quota,
+		filterDesc:        b.filterDesc,
+		secretLookup:      secretLookup,
+		secretBatchLookup: secretBatchLookup,
 	}
 
 	// Create the DAO:

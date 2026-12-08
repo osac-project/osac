@@ -114,7 +114,7 @@ var _ = Describe("Secret reference metadata lookup", func() {
 			}},
 		}
 		lookupCtx := database.TxIntoContext(context.Background(), tx)
-		results, err := lookup(lookupCtx, []secretReferenceLookupRequest{secondRequest, firstRequest})
+		results, err := lookup(lookupCtx, []secretReferenceLookupRequest{secondRequest, firstRequest, firstRequest})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(tx.queries).To(Equal(1))
 		Expect(strings.ToLower(tx.query)).To(ContainSubstring("select id, name, tenant, project::text from secrets"))

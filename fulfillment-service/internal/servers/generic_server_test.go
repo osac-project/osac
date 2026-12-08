@@ -1151,6 +1151,26 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(conjunctionResponse.GetSize()).To(Equal(int32(0)))
 		Expect(conjunctionResponse.GetTotal()).To(Equal(int32(0)))
 
+		repeatedProtectedFilter := "this.spec_defaults.ssh_key.id == '" + protectedID +
+			"' && this.spec_defaults.ssh_key.id == '" + protectedID + "'"
+		filterIDs, isExactFilter := exactSecretReferenceIDFilters(repeatedProtectedFilter, server.filterDesc)
+		Expect(isExactFilter).To(BeTrue())
+		Expect(filterIDs).To(Equal([]string{protectedID}))
+		repeatedProtectedResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &repeatedProtectedFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(repeatedProtectedResponse.GetItems()).To(BeEmpty())
+		Expect(repeatedProtectedResponse.GetTotal()).To(BeZero())
+
+		repeatedOrdinaryFilter := "this.spec_defaults.ssh_key.id == '" + ordinaryID +
+			"' && this.spec_defaults.ssh_key.id == '" + ordinaryID + "'"
+		repeatedOrdinaryResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &repeatedOrdinaryFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(repeatedOrdinaryResponse.GetTotal()).To(Equal(int32(1)))
+
 		// A stale reference must not reveal its presence through an exact-ID filter when metadata lookup fails.
 		missingID := "missing-secret-reference-filter"
 		_, err = server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{

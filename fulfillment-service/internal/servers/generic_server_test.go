@@ -1066,6 +1066,13 @@ var _ = Describe("Generic server protected Secret references", func() {
 			}.Build(),
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
+		_, err = projectsDAO.Create().SetObject(privatev1.Project_builder{
+			Id: "test-tenant-apps-project",
+			Metadata: privatev1.Metadata_builder{
+				Name: "apps", Tenant: testTenant,
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
 
 		secretsDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
 			SetLogger(logger).

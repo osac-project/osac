@@ -27,10 +27,18 @@
     # Action roles have no absent-state semantics: the inventory-source
     # update role launches syncs, and the dispatch role that follows it
     # in the reversed order then cannot delete the sources ("Resource
-    # is being used by running jobs" -- live-verified). Keep it out of
-    # the deprovision dispatch.
+    # is being used by running jobs" -- live-verified). The organization
+    # must also stay out of the dispatch: it appears TWICE in the
+    # composed list (the gateway list and the controller list), and the
+    # controller-list copy sits mid-run in the reversed order -- it
+    # deletes the organization before the credentials, execution
+    # environments and instance groups that follow, whose org-scoped
+    # lookups then fail (live-verified). Both problems are handled by
+    # the exclusions here plus the explicit last-deletion task below;
+    # the aap role reverses the remaining dispatch (see its main.yml).
     aap_configuration_dispatcher_exclude_roles:
       - controller_inventory_source_update
+      - gateway_organizations
 
   tasks:
     # The aap role loads the declarations (controller.yml) and drives
@@ -42,3 +50,16 @@
     - name: Deprovision AAP
       ansible.builtin.include_role:
         name: osac.config_as_code.aap
+
+    - name: Deprovision the organization
+      # Last on purpose, after every org-scoped role above succeeded:
+      # the organization is the container, and its deletion SET-NULLs
+      # the organization on job templates, projects, workflows and
+      # instance groups instead of removing them (live-verified), so the
+      # contents must already be gone. AAP cascades anything a future
+      # declaration adds.
+      ansible.builtin.include_role:
+        name: infra.aap_configuration.gateway_organizations
+      vars:
+        aap_organizations:
+          - name: "{{ aap_organization_name }}"

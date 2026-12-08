@@ -199,7 +199,7 @@
       "name": "external_billing_account_id",
       "type": "string",
       "required": false,
-      "description": "Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists.",
+      "description": "Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced, or the tenant's configured external billing id when billing is off and no assignment exists. It is omitted when no eligible token exists.",
       "unit": ""
     }
   ]

@@ -204,7 +204,7 @@
       "x-osac-version": "v2",
       "x-osac-effective-at": "2026-12-02T00:00:00Z",
       "x-osac-source-file": "osac-metering/schema/versions/v2.json",
-      "x-osac-source-sha256": "6b73c06dbd4edc63a3ec942da30f627630c3c57409a2e8085f1a8d8111bc9cda",
+      "x-osac-source-sha256": "3d460b4bd9c3ab57c3475c9ca264288655c15448da4cf6198791fe6ce4d704ce",
       "type": "object",
       "required": [
         "data",
@@ -234,7 +234,7 @@
               "type": "string"
             },
             "external_billing_account_id": {
-              "description": "Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists.",
+              "description": "Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced, or the tenant's configured external billing id when billing is off and no assignment exists. It is omitted when no eligible token exists.",
               "type": "string"
             },
             "heartbeat_time": {

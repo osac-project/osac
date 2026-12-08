@@ -192,14 +192,17 @@ Two paths connect them:
 
 The event publisher stamps each event with the tenant's private
 `spec.external_billing_id` and billing state, and metering copies the token to
-the heartbeat's `external_billing_account_id` only while that state is
-`CONNECTED` and the token is non-empty. `CONNECTED` means the tenant's current
-assignment was validated against an `ACTIVE` billing account. The field is
-omitted otherwise: when the tenant has no current assignment, when its
-assignment is `PENDING` or `FAILED`, when the account is inactive or the token
-is empty, and when billing is off and the tenant has no assignment. A manual
-`spec.external_billing_id` without an assignment is also omitted, because the
-state is then `NOT_ASSIGNED` or `BILLING_NOT_CONFIGURED`.
+the heartbeat's `external_billing_account_id` while the state is `CONNECTED`
+and the token is non-empty. `CONNECTED` means the tenant's current assignment
+was validated against an `ACTIVE` billing account. Metering also copies the
+token when billing is off, the state is `BILLING_NOT_CONFIGURED`, and the
+tenant carries an explicit `spec.external_billing_id`; that case needs no
+assignment. The field is omitted otherwise: when the tenant has no current
+assignment and billing is on (`NOT_ASSIGNED`), when its assignment is
+`PENDING` or `FAILED`, when the account is inactive, when the token is empty,
+and when the tenant has no billing state. A manual `spec.external_billing_id`
+without an assignment is omitted when billing is on, because the state is then
+`NOT_ASSIGNED`.
 
 A current assignment decides the state even when billing is turned off
 afterwards. If a tenant was linked while billing was configured, its

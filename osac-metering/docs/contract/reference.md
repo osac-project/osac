@@ -72,7 +72,7 @@ A published version stays readable for as long as its records are retained. Rete
 | Version | CloudEvent type | Effective from | Source file | SHA-256 |
 |---|---|---|---|---|
 | `v1` | `osac.resource.heartbeat.v1` | 1970-01-01T00:00:00Z | `osac-metering/schema/versions/v1.json` | `6f691f271e178162b4b5c0ad4e0049ac69d68214951bb812b723ac2ec5602988` |
-| `v2` | `osac.resource.heartbeat.v2` | 2026-12-02T00:00:00Z | `osac-metering/schema/versions/v2.json` | `6b73c06dbd4edc63a3ec942da30f627630c3c57409a2e8085f1a8d8111bc9cda` |
+| `v2` | `osac.resource.heartbeat.v2` | 2026-12-02T00:00:00Z | `osac-metering/schema/versions/v2.json` | `3d460b4bd9c3ab57c3475c9ca264288655c15448da4cf6198791fe6ce4d704ce` |
 
 A reader that meets a type it has not adopted alerts, keeps the event, and adds support before that version's effective date. OSAC's adapters forward the CloudEvent type unchanged; they never relabel an event as another version.
 
@@ -150,7 +150,7 @@ A reader that meets a type it has not adopted alerts, keeps the event, and adds 
 | `heartbeat_time` | string | required | UTC, whole seconds | Round time that produced the event. It is part of the deduplication key. |
 | `last_applied_offset` | integer | required | event-log offset | Position in the tenant's event topic the round had folded. |
 | `rules_revision` | string | required | - | Rule revision that produced the event, for example 0001. |
-| `external_billing_account_id` | string | optional | - | Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists. |
+| `external_billing_account_id` | string | optional | - | Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced, or the tenant's configured external billing id when billing is off and no assignment exists. It is omitted when no eligible token exists. |
 
 The billable line that `component` names is listed in the Component column of each resource table below.
 
@@ -424,7 +424,7 @@ Schema version `v1` and later carry `external_billing_account_id` when the produ
 
 In schema version `v1`: Tenant's external billing account id, when the tenant has one. The provider supplies it; OSAC copies it as given. M360 keeps its own mapping. The event omits it otherwise.
 
-In schema version `v2`: Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists.
+In schema version `v2`: Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced, or the tenant's configured external billing id when billing is off and no assignment exists. It is omitted when no eligible token exists.
 
 The value is a routing label, not a usage identity. Match a correction to the event it corrects by tenant, resource, meter, component, and billing dimensions. Metering reads the current value when it produces each heartbeat and never rewrites published events.
 

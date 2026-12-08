@@ -2111,8 +2111,8 @@ func assertNoBillingAccount(t *testing.T, p *pipelinetest.Pipeline, tenant strin
 	}
 }
 
-// TestRoundOmitsExternalBillingAccountIDUnlessConnected checks that heartbeats name the
-// account only while the tenant's billing state is connected.
+// TestRoundOmitsExternalBillingAccountIDUnlessConnected checks that heartbeats drop the
+// account for every state other than connected and billing-not-configured.
 func TestRoundOmitsExternalBillingAccountIDUnlessConnected(t *testing.T) {
 	states := []struct {
 		name  string
@@ -2122,6 +2122,7 @@ func TestRoundOmitsExternalBillingAccountIDUnlessConnected(t *testing.T) {
 		{"not-assigned", privatev1.TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED},
 		{"pending", privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING},
 		{"failed", privatev1.TenantBillingState_TENANT_BILLING_STATE_FAILED},
+		{"account-inactive", privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE},
 	}
 	for _, tc := range states {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2136,6 +2137,31 @@ func TestRoundOmitsExternalBillingAccountIDUnlessConnected(t *testing.T) {
 			p.RoundAt(t, base.Add(time.Minute))
 			assertNoBillingAccount(t, p, tenant)
 		})
+	}
+}
+
+// TestRoundCarriesExternalBillingAccountIDWhenBillingIsOff checks that a tenant with an
+// explicit attribution token keeps it on heartbeats while billing is off and it has no
+// assignment, even though the state is not connected.
+func TestRoundCarriesExternalBillingAccountIDWhenBillingIsOff(t *testing.T) {
+	const tenant = "billing-state-off"
+	p := pipelinetest.NewPipeline(t, tenant)
+	created := testenv.VMEvent("e1", privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+		base, base, "web", "RUNNING", base, "small", base)
+	created.SetExternalBillingId("acct-1")
+	created.SetBillingState(privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED)
+	total := testenv.ProduceEvents(t, tenant, []*privatev1.Event{created})
+	p.FoldAll(t, total)
+	p.RoundAt(t, base.Add(time.Minute))
+	rows := pendingHeartbeats(t, p.Store, tenant)
+	if len(rows) == 0 {
+		t.Fatal("expected heartbeats")
+	}
+	for _, row := range rows {
+		data := heartbeatDataOf(t, row)
+		if data.ExternalBillingAccountID == nil || *data.ExternalBillingAccountID != "acct-1" {
+			t.Fatalf("heartbeat %s billing id = %v, want acct-1", row.ID, data.ExternalBillingAccountID)
+		}
 	}
 }
 

@@ -248,9 +248,15 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		return err
 	}
 	billingID := billing[database.BillingField]
-	if billing[database.BillingStateField] != privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String() {
-		// Heartbeats name the account only while the tenant is connected to it.
-		billingID = ""
+	if billingID != "" {
+		billingState := billing[database.BillingStateField]
+		connected := billingState == privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String()
+		billingOff := billingState == privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED.String()
+		if !connected && !billingOff {
+			// Heartbeats name the account while the tenant is connected to it, and keep
+			// a tenant-configured token while billing is off and no assignment exists.
+			billingID = ""
+		}
 	}
 	if err := r.compare(ctx, tx, tenant, progress, roundTime, billingID); err != nil {
 		return err

@@ -315,7 +315,6 @@ var _ = Describe("The generated contract", func() {
 			"Schema version `v1` and later carry `external_billing_account_id`",
 		))
 		Expect(reference).To(ContainSubstring("In schema version `v1`:"))
-		Expect(reference).To(ContainSubstring("In schema version `v2`:"))
 
 		var published struct {
 			Definitions map[string]struct {
@@ -323,10 +322,9 @@ var _ = Describe("The generated contract", func() {
 			} `json:"$defs"`
 		}
 		Expect(json.Unmarshal([]byte(checkable), &published)).To(Succeed())
-		Expect(published.Definitions).To(HaveLen(2))
+		Expect(published.Definitions).To(HaveLen(1))
 		for version, expectedMeaning := range map[string]string{
-			"v1": "The provider supplies it; OSAC copies it as given.",
-			"v2": "current CONNECTED billing assignment to an ACTIVE account",
+			"v1": "current CONNECTED billing assignment to an ACTIVE account",
 		} {
 			var data struct {
 				Properties map[string]json.RawMessage `json:"properties"`

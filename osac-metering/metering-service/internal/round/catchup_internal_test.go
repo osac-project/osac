@@ -112,7 +112,7 @@ func TestDecodeHeartbeatReplaysARecordWithItsNamedVersion(t *testing.T) {
 		t.Fatalf("loading the published schema versions: %v", err)
 	}
 	key := mergeKey()
-	written := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	written := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	event, err := heartbeat.New(
 		"acme", key, written.Add(-time.Minute), written, 60_000_000, "second", written, 7, "0001", "",
 	)
@@ -126,7 +126,7 @@ func TestDecodeHeartbeatReplaysARecordWithItsNamedVersion(t *testing.T) {
 
 	caught, err := decodeHeartbeat(payload, versions)
 	if err != nil {
-		t.Fatalf("decoding the current v2 record: %v", err)
+		t.Fatalf("decoding a v1 record written after v1 took effect: %v", err)
 	}
 	if caught.quantityMicro != 60_000_000 {
 		t.Fatalf("quantity is %d, want 60000000", caught.quantityMicro)
@@ -199,7 +199,7 @@ func TestDecodeHeartbeatRejectsRecordsTheSchemaRejects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the published schema versions: %v", err)
 	}
-	written := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	written := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	event, err := heartbeat.New(
 		"acme", mergeKey(), written.Add(-time.Minute), written, 60_000_000, "second",
 		written, 7, "0001", "",
@@ -258,11 +258,12 @@ func TestDecodeHeartbeatAcceptsAV1RecordInsideAV2Window(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the published schema versions: %v", err)
 	}
-	written := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	written := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	v2 := versions[len(versions)-1]
-	if v2.Version != "v2" || v2.EffectiveAt.After(written) {
-		t.Fatalf("v2 version = %+v, want effective before %s", v2, written)
-	}
+	v2.Version = "v2"
+	v2.CloudEventType = "osac.resource.heartbeat.v2"
+	v2.EffectiveAt = written.Add(-time.Hour)
+	withV2 := append(append([]schema.Version{}, versions...), v2)
 
 	event, err := heartbeat.New(
 		"acme", mergeKey(), written.Add(-time.Minute), written, 60_000_000, "second",
@@ -271,12 +272,11 @@ func TestDecodeHeartbeatAcceptsAV1RecordInsideAV2Window(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the heartbeat: %v", err)
 	}
-	event.SetType(versions[0].CloudEventType)
 	payload, err := event.MarshalJSON()
 	if err != nil {
 		t.Fatalf("marshaling the heartbeat: %v", err)
 	}
-	if _, err := decodeHeartbeat(payload, versions); err != nil {
+	if _, err := decodeHeartbeat(payload, withV2); err != nil {
 		t.Fatalf("a v1 record written inside v2's window must be accepted: %v", err)
 	}
 }

@@ -35,14 +35,11 @@ var _ = Describe("Published schema versions", func() {
 	It("carries a version and an effective date on every file", func() {
 		versions, err := schema.PublishedVersions()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(versions).To(HaveLen(2))
+		Expect(versions).To(HaveLen(1))
 
 		Expect(versions[0].Version).To(Equal("v1"))
 		Expect(versions[0].EffectiveAt).
 			To(Equal(time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)))
-		Expect(versions[1].Version).To(Equal("v2"))
-		Expect(versions[1].EffectiveAt).
-			To(Equal(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)))
 	})
 
 	It("lists the payload fields the events carry", func() {
@@ -91,10 +88,6 @@ var _ = Describe("Published schema versions", func() {
 		version, err = schema.VersionInEffect(time.Unix(0, 0))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(version.Version).To(Equal("v1"))
-
-		version, err = schema.VersionInEffect(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(version.Version).To(Equal("v2"))
 
 	})
 

@@ -1217,7 +1217,7 @@ var _ = Describe("BCM Inventory Adapter", func() {
 			Expect(err).To(HaveOccurred())
 		})
 
-		It("returns ErrNICDiscoveryUnsupported when BMH has no hardware details", func() {
+		It("returns no NICs when BMH has no hardware details", func() {
 			scheme := newTestScheme()
 			bmh := &metal3api.BareMetalHost{
 				ObjectMeta: metav1.ObjectMeta{Name: "node001", Namespace: bmhNamespace},
@@ -1226,14 +1226,14 @@ var _ = Describe("BCM Inventory Adapter", func() {
 			mgr := newTestBMHManagerFor(k8sClient, bmhNamespace)
 			client := NewBCMClient(mockAPI, mgr, nil, "bcm")
 			nics, err := client.GetHostNICs(ctx, "osac-baremetal/node001")
-			Expect(errors.Is(err, ErrNICDiscoveryUnsupported)).To(BeTrue())
+			Expect(err).NotTo(HaveOccurred())
 			Expect(nics).To(BeEmpty())
 		})
 
-		It("returns ErrNICDiscoveryUnsupported when BMH hardware.nics is empty", func() {
+		It("returns no NICs when BMH hardware.nics is empty", func() {
 			client := newClientWithNICs("node001") // no MACs
 			nics, err := client.GetHostNICs(ctx, "osac-baremetal/node001")
-			Expect(errors.Is(err, ErrNICDiscoveryUnsupported)).To(BeTrue())
+			Expect(err).NotTo(HaveOccurred())
 			Expect(nics).To(BeEmpty())
 		})
 

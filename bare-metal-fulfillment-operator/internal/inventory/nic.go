@@ -24,12 +24,6 @@ import (
 const noNICInventoryMessage = "no NIC inventory"
 
 var (
-	// ErrNICDiscoveryUnsupported indicates that NIC discovery is not available
-	// for this host. Callers may treat this as "not applicable" rather than a
-	// failure. BCM returns it when the BMH has no hardware inspection data, to
-	// preserve the existing empty-NIC flow.
-	ErrNICDiscoveryUnsupported = errors.New("NIC discovery is not supported")
-
 	// ErrNoNICInventory indicates that the backend supports NIC discovery, but
 	// an allocated host has no NIC data.
 	ErrNoNICInventory = errors.New(noNICInventoryMessage)

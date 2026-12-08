@@ -1755,20 +1755,6 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(bareMetalInstance.Status.Hardware).To(BeNil())
 			})
 
-			It("reaches Ready with empty hardware when NIC discovery is unsupported (BCM flow)", func() {
-				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
-					return nil, fmt.Errorf("%w: test backend", inventory.ErrNICDiscoveryUnsupported)
-				}
-
-				result, err := reconciler.reconcileManagement(ctx, bareMetalInstance)
-
-				Expect(err).NotTo(HaveOccurred())
-				Expect(result).To(Equal(ctrl.Result{}))
-				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseReady))
-				Expect(bareMetalInstance.Status.Hardware).NotTo(BeNil())
-				Expect(bareMetalInstance.Status.Hardware.NICs).To(BeEmpty())
-			})
-
 			It("sets Phase=Ready and populates hardware when GetHostNICs succeeds", func() {
 				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
@@ -2729,20 +2715,6 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Entry("nil slice", nil),
 				Entry("empty non-nil slice", []inventory.HostNIC{}),
 			)
-		})
-
-		Context("when GetHostNICs reports NIC discovery as unsupported (BCM flow)", func() {
-			It("keeps the existing empty-NIC success flow", func() {
-				invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
-					return nil, fmt.Errorf("%w: test backend", inventory.ErrNICDiscoveryUnsupported)
-				}
-
-				err := reconcilerForNICs.reconcileNICMetadata(ctx, bmi)
-
-				Expect(err).NotTo(HaveOccurred())
-				Expect(bmi.Status.Hardware).NotTo(BeNil())
-				Expect(bmi.Status.Hardware.NICs).To(BeEmpty())
-			})
 		})
 
 		Context("when GetHostNICs returns an error", func() {

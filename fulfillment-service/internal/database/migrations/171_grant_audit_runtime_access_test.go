@@ -18,7 +18,7 @@ import (
 
 var _ = DescribeMigration("Grant audit runtime access", func() {
 	It("grants only the privileges required by the audit consumer", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 168)).To(Succeed())
+		Expect(tool.Migrate(ctx, 169)).To(Succeed())
 
 		_, err := conn.Exec(ctx, `set role osac_audit_consumer`)
 		Expect(err).ToNot(HaveOccurred())

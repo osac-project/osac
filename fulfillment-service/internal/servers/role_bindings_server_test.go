@@ -16,6 +16,8 @@ package servers
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -91,6 +93,41 @@ var _ = Describe("Public role bindings server", func() {
 			Expect(response.GetObject().GetMetadata().GetName()).To(Equal("test-binding"))
 			Expect(response.GetObject().GetSpec().GetRole().GetId()).To(Equal("my-role-id"))
 			Expect(refIDs(response.GetObject().GetSpec().GetUsers())).To(ConsistOf("user-a", "user-b"))
+		})
+
+		It("scopes RoleBinding names to the tenant", func() {
+			const secondTenant = "second-tenant"
+			_, err := suiteTx.Exec(ctx, `
+				insert into tenants (id, name, tenant, creator, data)
+				values ($1, $1, $1, 'system', '{}')
+			`, secondTenant)
+			Expect(err).NotTo(HaveOccurred())
+
+			request := func(tenant string) *publicv1.RoleBindingsCreateRequest {
+				return publicv1.RoleBindingsCreateRequest_builder{
+					Object: publicv1.RoleBinding_builder{
+						Metadata: publicv1.Metadata_builder{
+							Name:   "company-reader",
+							Tenant: tenant,
+						}.Build(),
+						Spec: publicv1.RoleBindingSpec_builder{
+							Role: publicv1.RoleReference_builder{Name: "tenant-reader"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build()
+			}
+
+			first, err := roleBindingsServer.Create(ctx, request(testTenant))
+			Expect(err).NotTo(HaveOccurred())
+			second, err := roleBindingsServer.Create(ctx, request(secondTenant))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
+			Expect(second.GetObject().GetMetadata().GetTenant()).To(Equal(secondTenant))
+			Expect(second.GetObject().GetId()).NotTo(Equal(first.GetObject().GetId()))
+
+			_, err = roleBindingsServer.Create(ctx, request(secondTenant))
+			Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
+			Expect(status.Convert(err).Message()).To(Equal("role binding 'company-reader' already exists in this tenant"))
 		})
 
 		It("Lists role bindings", func() {

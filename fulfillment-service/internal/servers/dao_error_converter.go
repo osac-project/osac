@@ -42,7 +42,7 @@ func ConvertDAOErrorToGRPC(err error, operation string, objectID string) error {
 		return grpcstatus.Errorf(grpccodes.NotFound, "%s", notFoundErr.Error())
 	}
 
-	// AlreadyExists errors (with special handling for singleton constraints)
+	// AlreadyExists errors
 	var alreadyExistsErr *dao.ErrAlreadyExists
 	if errors.As(err, &alreadyExistsErr) {
 		// Singleton constraints should use FailedPrecondition instead of AlreadyExists
@@ -50,6 +50,10 @@ func ConvertDAOErrorToGRPC(err error, operation string, objectID string) error {
 			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 				"concurrent create violated a singleton invariant (constraint '%s'); please retry",
 				alreadyExistsErr.ConstraintName)
+		}
+		if alreadyExistsErr.ConstraintName == "idx_role_bindings_tenant_unique_name" {
+			return grpcstatus.Errorf(grpccodes.AlreadyExists,
+				"role binding '%s' already exists in this tenant", alreadyExistsErr.Name)
 		}
 		return grpcstatus.Errorf(grpccodes.AlreadyExists, "%s", alreadyExistsErr.Error())
 	}

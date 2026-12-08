@@ -1,0 +1,59 @@
+{{- if .Values.aiGrid.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: osac-ai-grid-managed-clusters
+rules:
+  - apiGroups: ["cluster.open-cluster-management.io"]
+    resources: ["managedclusters"]
+    verbs: ["get", "list", "watch"{{ if .Values.aiGrid.backend.clusterWrites }}, "patch"{{ end }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: osac-ai-grid-managed-clusters
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: osac-ai-grid-managed-clusters
+subjects:
+  - kind: ServiceAccount
+    name: osac-ai-grid
+    namespace: {{ .Release.Namespace }}
+---
+{{- range $scope := list
+  (dict "name" "grid-readiness" "namespace" "ai-grid-policies" "apiGroup" "policy.open-cluster-management.io" "resource" "policies" "resourceNames" (list "ai-grid-ready") "verbs" (list "get"))
+  (dict "name" "catalog-status" "namespace" "openshift-gitops" "apiGroup" "argoproj.io" "resource" "applications" "verbs" (list "get" "list"))
+  (dict "name" "idp-secrets" "namespace" .Values.aiGrid.backend.idpSecretsNamespace "apiGroup" "" "resource" "secrets" "verbs" (list "get"))
+}}
+{{- if $scope.namespace }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-ai-grid-{{ $scope.name }}
+  namespace: {{ $scope.namespace | quote }}
+rules:
+  - apiGroups: [{{ $scope.apiGroup | quote }}]
+    resources: [{{ $scope.resource | quote }}]
+    {{- with $scope.resourceNames }}
+    resourceNames: {{ toJson . }}
+    {{- end }}
+    verbs: {{ toJson $scope.verbs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: osac-ai-grid-{{ $scope.name }}
+  namespace: {{ $scope.namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: osac-ai-grid-{{ $scope.name }}
+subjects:
+  - kind: ServiceAccount
+    name: osac-ai-grid
+    namespace: {{ $.Release.Namespace }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

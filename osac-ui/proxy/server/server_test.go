@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,36 @@ func TestSpaHandlerAppliesCSPToHTMLResponsesOnly(t *testing.T) {
 				t.Fatalf("Content-Security-Policy = %q, want %q", got, test.wantCSP)
 			}
 		})
+	}
+}
+
+func TestNativeAIGridDeepLinkServesFreshStyleNonce(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	index := []byte("<!doctype html><html><head></head><body>OSAC</body></html>")
+	if err := os.WriteFile(filepath.Join(root, "index.html"), index, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy := "default-src 'self'; style-src 'self' https://plugins.example.org; connect-src 'self'"
+	handler := SpaHandler{Dir: root, ContentSecurityPolicy: policy, StyleNonce: true}
+	meta := regexp.MustCompile("<meta name=\"csp-nonce\" content=\"([A-Z2-7]+)\">")
+	previous := ""
+	for range 2 {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/extensions/ai-grid/monitoring", nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("deep link returned %d", response.Code)
+		}
+		match := meta.FindStringSubmatch(response.Body.String())
+		if len(match) != 2 || match[1] == previous {
+			t.Fatal("expected a fresh nonce on each document")
+		}
+		previous = match[1]
+		if got := response.Header().Get("Content-Security-Policy"); !strings.Contains(got, "style-src 'self' https://plugins.example.org 'nonce-"+previous+"'") {
+			t.Errorf("CSP lost an existing plugin origin or did not authorize the nonce: %s", got)
+		}
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Error("the nonce-bearing HTML must not be cached")
+		}
 	}
 }

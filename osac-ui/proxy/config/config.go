@@ -19,6 +19,12 @@ var (
 	// PluginsConfig is the path to the YAML file containing runtime plugin descriptors
 	// and optional plugin backend routes.
 	PluginsConfig = getEnvVar("PLUGINS_CONFIG", "")
+	// AIGridRelayURL is the HTTPS origin of the optional native AI Grid relay.
+	AIGridRelayURL = getEnvUrlVar("AI_GRID_RELAY_URL", "")
+	// AIGridRelayCAFile adds the relay serving CA to the system roots.
+	AIGridRelayCAFile = getEnvVar("AI_GRID_RELAY_CA_FILE", "")
+	// AIGridMapTileURL supplies the configured tile origin for the SPA CSP.
+	AIGridMapTileURL = getEnvVar("AI_GRID_MAP_TILE_URL", "")
 	// PluginsInsecure allows HTTP plugin frontend and plugin backend URLs when set to "1".
 	PluginsInsecure = getEnvVar("PLUGINS_INSECURE", "") == "1"
 	// OIDCClientID is the client_id registered in the IdP for this UI application.

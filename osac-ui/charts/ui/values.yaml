@@ -59,3 +59,46 @@ plugins: []
 #    url: https://plugins.example.com/
 #    backend:
 #      url: https://ai-grid-provider-console.ai-grid.svc:8443
+
+# Built-in AI Grid provider administration. Use the existing provider catalog
+# and credentials when migrating from the legacy ai-grid-provider-console plugin.
+aiGrid:
+  enabled: false
+  relay:
+    tls:
+      # Leave both empty to use the OpenShift service CA. Otherwise supply the
+      # serving Secret (tls.crt and tls.key) and trust ConfigMap (service-ca.crt).
+      servingSecretName: ""
+      caConfigMap: ""
+    gridConsumerUrl: ""
+    mapTileUrl: ""
+    mapTileAttribution: ""
+    billingUrl: ""
+    modelHardware: []
+    perses:
+      url: ""
+      project: ""
+      # Existing ConfigMap with service-ca.crt. Empty uses the OpenShift service CA.
+      caConfigMap: ""
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 256Mi }
+  backend:
+    # Matches the console's ai_grid.v1 API baseline (840bd4d).
+    image: ghcr.io/ai-grid-cloud/ai-grid-provider-backend:sha-eb1acde5a4825a524b86ee774d2d3db6f444b17c@sha256:70a937d52c9e08d738653cd43d6d887630ceac03e892090ba8dfee04cdf84226
+    imagePullSecrets: []
+    keycloakSecretName: ai-grid-backend-keycloak
+    clusterWrites: false
+    idpSecretsNamespace: ""
+    git:
+      url: ""
+      branch: main
+      tokenSecretName: ai-grid-backend-git
+      gridNamespace: ""
+      modelsNamespace: ""
+    trustedCABundle:
+      inject: false
+      configMap: ""
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 256Mi }

@@ -1,0 +1,56 @@
+{{- if and .Values.aiGrid.enabled .Values.aiGrid.backend.clusterWrites }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: osac-ai-grid
+  labels:
+    {{- include "osac.standardLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cluster.open-cluster-management.io]
+        apiVersions: ["*"]
+        resources: [managedclusters]
+        operations: [UPDATE]
+  matchConditions:
+    - name: ai-grid-backend
+      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace "osac-ai-grid" | quote }}
+  variables:
+    - { name: nl, expression: "has(object.metadata.labels) ? object.metadata.labels : {}" }
+    - { name: ol, expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}" }
+    - { name: na, expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}" }
+    - { name: oa, expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}" }
+  validations:
+    - expression: "object.spec == oldObject.spec"
+      message: "the console backend may not change a ManagedCluster's spec"
+    - expression: "(has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])"
+      message: "the console backend may not change finalizers"
+    # OwnerReferencesPermissionEnforcement already refuses this (the backend can't delete
+    # clusters); checked here too, so a later delete grant can't turn an owner reference into a
+    # deletion.
+    - expression: "(has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])"
+      message: "the console backend may not change owner references"
+    - expression: >-
+        variables.nl.all(k, k.startsWith('ai-grid/') || k == 'location' || (k in variables.ol && variables.ol[k] == variables.nl[k]))
+        && variables.ol.all(k, k.startsWith('ai-grid/') || k == 'location' || k in variables.nl)
+      message: "the console backend may change only ai-grid/* and location labels"
+    - expression: >-
+        variables.na.all(k, k.startsWith('ai-grid/') || (k in variables.oa && variables.oa[k] == variables.na[k]))
+        && variables.oa.all(k, k.startsWith('ai-grid/') || k in variables.na)
+      message: "the console backend may change only ai-grid/* annotations"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: osac-ai-grid
+  labels:
+    {{- include "osac.standardLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: osac-ai-grid
+  validationActions: [Deny]
+{{- end }}

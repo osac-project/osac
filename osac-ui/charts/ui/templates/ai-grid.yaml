@@ -1,0 +1,269 @@
+{{- if .Values.aiGrid.enabled }}
+{{- range .Values.plugins }}
+{{- if eq .id "ai-grid-provider-console" }}
+{{- fail "remove the legacy ai-grid-provider-console plugin before enabling built-in AI Grid" }}
+{{- end }}
+{{- end }}
+{{- $grid := .Values.aiGrid }}
+{{- $tls := $grid.relay.tls }}
+{{- if ne (empty $tls.servingSecretName) (empty $tls.caConfigMap) }}
+{{- fail "aiGrid.relay.tls.servingSecretName and aiGrid.relay.tls.caConfigMap must be specified together" }}
+{{- end }}
+{{- if eq $grid.backend.idpSecretsNamespace .Release.Namespace }}
+{{- fail "aiGrid.backend.idpSecretsNamespace must be a dedicated namespace outside the OSAC release namespace" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: osac-ai-grid
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.standardLabels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: osac-ai-grid
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.standardLabels" . | nindent 4 }}
+  {{- if not $tls.servingSecretName }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: osac-ai-grid-tls
+  {{- end }}
+spec:
+  selector:
+    app: osac-ai-grid
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+---
+{{- if not $tls.caConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-ai-grid-relay-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+---
+{{- end }}
+{{- if and $grid.relay.perses.url (not $grid.relay.perses.caConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-ai-grid-perses-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+---
+{{- end }}
+{{- if $grid.backend.trustedCABundle.inject }}
+{{- if $grid.backend.trustedCABundle.configMap }}
+{{- fail "aiGrid.backend.trustedCABundle.inject and configMap are mutually exclusive" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-ai-grid-backend-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    config.openshift.io/inject-trusted-cabundle: "true"
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: osac-ai-grid
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.standardLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: osac-ai-grid
+  template:
+    metadata:
+      labels:
+        app: osac-ai-grid
+    spec:
+      serviceAccountName: osac-ai-grid
+      automountServiceAccountToken: false
+      {{- with $grid.backend.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay
+          image: {{ .Values.images.ui }}
+          {{- if ne .Values.images.pullPolicy "auto" }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- end }}
+          command: ["/usr/local/bin/ai-grid-relay"]
+          ports:
+            - name: https
+              containerPort: 8443
+          env:
+            - name: BIND_ADDRESS
+              value: 0.0.0.0
+            - name: PORT
+              value: "8443"
+            - name: CERT_FILE
+              value: /etc/osac-ai-grid/tls/tls.crt
+            - name: KEY_FILE
+              value: /etc/osac-ai-grid/tls/tls.key
+            - name: BACKEND_ADDRESS
+              value: "127.0.0.1:9090"
+            - name: OIDC_ISSUER_URL
+              value: {{ required "auth.oidcIssuerURL is required" .Values.auth.oidcIssuerURL | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.auth.oidcClientId | quote }}
+            - name: OIDC_CA_FILE
+              value: /etc/osac-ai-grid/oidc-ca/bundle.pem
+            - name: GRID_CONSUMER_URL
+              value: {{ $grid.relay.gridConsumerUrl | quote }}
+            - name: MAP_TILE_URL
+              value: {{ $grid.relay.mapTileUrl | quote }}
+            - name: MAP_TILE_ATTRIBUTION
+              value: {{ $grid.relay.mapTileAttribution | quote }}
+            - name: BILLING_URL
+              value: {{ $grid.relay.billingUrl | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.log.level | quote }}
+            {{- with $grid.relay.modelHardware }}
+            - name: MODEL_HARDWARE
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- if $grid.relay.perses.url }}
+            - name: PERSES_URL
+              value: {{ $grid.relay.perses.url | quote }}
+            - name: PERSES_PROJECT
+              value: {{ required "aiGrid.relay.perses.project is required with a Perses URL" $grid.relay.perses.project | quote }}
+            - name: PERSES_CA_FILE
+              value: /etc/osac-ai-grid/perses-ca/service-ca.crt
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /readyz
+              port: https
+            timeoutSeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthcheck
+              port: https
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml $grid.relay.resources | nindent 12 }}
+          volumeMounts:
+            - name: relay-tls
+              mountPath: /etc/osac-ai-grid/tls
+              readOnly: true
+            - name: oidc-ca
+              mountPath: /etc/osac-ai-grid/oidc-ca
+              readOnly: true
+            {{- if $grid.relay.perses.url }}
+            - name: perses-ca
+              mountPath: /etc/osac-ai-grid/perses-ca
+              readOnly: true
+            {{- end }}
+        - name: provider-backend
+          image: {{ $grid.backend.image | quote }}
+          {{- if ne .Values.images.pullPolicy "auto" }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- end }}
+          args:
+            - --listen-address=127.0.0.1:9090
+            - --http-listen-address=127.0.0.1:8081
+          env:
+            {{- range list (list "KEYCLOAK_URL" "url") (list "KEYCLOAK_ADMIN_REALM" "admin-realm") (list "KEYCLOAK_REALM" "realm") (list "KEYCLOAK_ADMIN_USERNAME" "username") (list "KEYCLOAK_ADMIN_PASSWORD" "password") }}
+            - name: {{ index . 0 }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $grid.backend.keycloakSecretName }}
+                  key: {{ index . 1 }}
+            {{- end }}
+            {{- with $grid.backend.idpSecretsNamespace }}
+            - name: AI_GRID_IDP_SECRET_NAMESPACE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: AI_GRID_GIT_URL
+              value: {{ required "aiGrid.backend.git.url is required when AI Grid is enabled" $grid.backend.git.url | quote }}
+            - name: AI_GRID_GIT_BRANCH
+              value: {{ $grid.backend.git.branch | quote }}
+            - name: AI_GRID_GIT_TOKEN_FILE
+              value: /var/run/secrets/ai-grid-git/token
+            {{- with $grid.backend.git.gridNamespace }}
+            - name: AI_GRID_GRID_NAMESPACE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $grid.backend.git.modelsNamespace }}
+            - name: AI_GRID_MODELS_NAMESPACE
+              value: {{ . | quote }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml $grid.backend.resources | nindent 12 }}
+          volumeMounts:
+            - name: hub-credentials
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: catalog-token
+              mountPath: /var/run/secrets/ai-grid-git
+              readOnly: true
+            {{- if or $grid.backend.trustedCABundle.inject $grid.backend.trustedCABundle.configMap }}
+            - name: backend-ca
+              mountPath: /etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt
+              subPath: ca-bundle.crt
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: relay-tls
+          secret:
+            secretName: {{ default "osac-ai-grid-tls" $tls.servingSecretName }}
+        - name: oidc-ca
+          configMap:
+            name: {{ required "auth.certs.caBundle.configMap is required" .Values.auth.certs.caBundle.configMap }}
+        {{- if $grid.relay.perses.url }}
+        - name: perses-ca
+          configMap:
+            name: {{ default "osac-ai-grid-perses-ca" $grid.relay.perses.caConfigMap }}
+        {{- end }}
+        {{- if or $grid.backend.trustedCABundle.inject $grid.backend.trustedCABundle.configMap }}
+        - name: backend-ca
+          configMap:
+            name: {{ default "osac-ai-grid-backend-ca" $grid.backend.trustedCABundle.configMap }}
+        {{- end }}
+        - name: hub-credentials
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+        - name: catalog-token
+          secret:
+            secretName: {{ $grid.backend.git.tokenSecretName }}
+            items:
+              - key: token
+                path: token
+{{- end }}

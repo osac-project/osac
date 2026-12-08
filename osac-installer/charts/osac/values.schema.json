@@ -1687,6 +1687,210 @@
           },
           "additionalProperties": false
         },
+        "aiGrid": {
+          "description": "Built-in AI Grid provider administration configuration",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable the native AI Grid provider administration UI, relay, and provider workload",
+              "default": false
+            },
+            "relay": {
+              "type": "object",
+              "properties": {
+                "tls": {
+                  "type": "object",
+                  "properties": {
+                    "servingSecretName": {
+                      "type": "string"
+                    },
+                    "caConfigMap": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "gridConsumerUrl": {
+                  "type": "string"
+                },
+                "mapTileUrl": {
+                  "type": "string"
+                },
+                "mapTileAttribution": {
+                  "type": "string"
+                },
+                "billingUrl": {
+                  "type": "string"
+                },
+                "modelHardware": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "accelerator": {
+                        "type": "string"
+                      },
+                      "image": {
+                        "type": "string"
+                      },
+                      "imageName": {
+                        "type": "string"
+                      },
+                      "env": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "defaults": {
+                        "type": "object",
+                        "properties": {
+                          "accelerators": {
+                            "type": "integer"
+                          },
+                          "cpu": {
+                            "type": "string"
+                          },
+                          "memory": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "perses": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "caConfigMap": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "limits": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "backend": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "string"
+                },
+                "imagePullSecrets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "keycloakSecretName": {
+                  "type": "string"
+                },
+                "clusterWrites": {
+                  "type": "boolean"
+                },
+                "idpSecretsNamespace": {
+                  "type": "string"
+                },
+                "git": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "tokenSecretName": {
+                      "type": "string"
+                    },
+                    "gridNamespace": {
+                      "type": "string"
+                    },
+                    "modelsNamespace": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "trustedCABundle": {
+                  "type": "object",
+                  "properties": {
+                    "inject": {
+                      "type": "boolean"
+                    },
+                    "configMap": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "limits": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "plugins": {
           "type": "array",
           "description": "Runtime-loaded UI plugins: unique ID, frontend base URL and optional plugin backend upstream URL; see osac-ui/charts/ui/README.md",

@@ -58,6 +58,7 @@ COPY osac-ui/libs/types/package.json ./libs/types/
 COPY osac-ui/libs/ui-components/package.json ./libs/ui-components/
 COPY osac-ui/libs/extensions/package.json ./libs/extensions/
 COPY osac-ui/apps/app-frontend/package.json ./apps/app-frontend/
+COPY osac-ui/patches/ ./patches/
 
 # [ -f /cachi2/cachi2.env ] && . ... sources Hermeto/Cachi2's generated env
 # (pointed at the prefetched pnpm store) when present -- i.e. a hermetic
@@ -122,7 +123,8 @@ RUN cd osac-ui/proxy && { [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; GOD
 
 COPY osac-ui/proxy/ osac-ui/proxy/
 WORKDIR /build/osac-ui/proxy
-RUN [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o osac-proxy .
+RUN [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o osac-proxy . && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o ai-grid-relay ./cmd/ai-grid-relay
 
 # ── Stage 4: production image ──────────────────────────────────────────────
 FROM registry.access.redhat.com/ubi9/ubi-minimal:9.8-1793578971 AS production
@@ -145,9 +147,11 @@ ENV LOG_LEVEL=info
 
 # Copy the compiled Go binary
 COPY --from=proxy-builder /build/osac-ui/proxy/osac-proxy ./osac-proxy
+COPY --from=proxy-builder /build/osac-ui/proxy/ai-grid-relay /usr/local/bin/ai-grid-relay
 
 # Copy the built SPA (vite outDir = apps/app-frontend/dist)
 COPY --from=spa-builder /app/apps/app-frontend/dist ./public
+COPY osac-ui/apps/app-frontend/src/ai-grid/NOTICE /usr/share/licenses/osac-ui/AI-Grid-NOTICE
 
 EXPOSE 8080
 USER 1001

@@ -4,6 +4,8 @@ import type { TFunction } from 'i18next';
 import { ServiceTier } from '@osac/types';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 
+import { AI_GRID_PATH } from '../ai-grid/plugin/pluginPaths';
+
 export const isNavSection = (row: NavRow): row is NavSection => row.kind === 'section';
 export const isNavLink = (row: NavRow): row is NavLink => row.kind === 'link';
 
@@ -228,15 +230,52 @@ const getBaseNav = (t: TFunction): NavRow[] => [
   getProjectsNav(t),
 ];
 
+const getAIGridNav = (t: TFunction): NavSection => ({
+  kind: 'section',
+  id: 'nav-ai-grid',
+  label: t('AI grid'),
+  children: [
+    {
+      kind: 'link',
+      id: 'ai-grid-overview',
+      label: t('Overview'),
+      path: AI_GRID_PATH + '/overview',
+    },
+    {
+      kind: 'link',
+      id: 'ai-grid-monitoring',
+      label: t('Monitoring'),
+      path: AI_GRID_PATH + '/monitoring',
+    },
+    {
+      kind: 'link',
+      id: 'ai-grid-clusters',
+      label: t('Grid clusters'),
+      path: AI_GRID_PATH + '/clusters',
+    },
+    { kind: 'link', id: 'ai-grid-models', label: t('Models'), path: AI_GRID_PATH + '/models' },
+    {
+      kind: 'link',
+      id: 'ai-grid-subscriptions',
+      label: t('Subscriptions'),
+      path: AI_GRID_PATH + '/subscriptions',
+    },
+  ],
+});
+
 export const navRowsForRole = (
   role: UserRole,
   t: TFunction,
   enabledServices: readonly ServiceTier[],
+  aiGridEnabled = false,
 ): NavRow[] => {
   let rows: NavRow[];
 
   if (role === 'admin') {
     rows = getAdminNav(t);
+    if (aiGridEnabled) {
+      rows.push(getAIGridNav(t));
+    }
   } else if (role === 'tenant-idp-manager') {
     rows = getIdpManagerNav(t);
   } else if (role === 'tenant-admin') {

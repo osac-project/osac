@@ -34,6 +34,11 @@ spec:
         configMap:
           name: osac-ui-plugins
       {{- end }}
+      {{- if .Values.aiGrid.enabled }}
+      - name: ai-grid-relay-ca
+        configMap:
+          name: {{ default "osac-ai-grid-relay-ca" .Values.aiGrid.relay.tls.caConfigMap }}
+      {{- end }}
       containers:
       - name: osac-ui
         image: {{ .Values.images.ui }}
@@ -55,6 +60,11 @@ spec:
           subPath: plugins.yaml
           readOnly: true
         {{- end }}
+        {{- if .Values.aiGrid.enabled }}
+        - name: ai-grid-relay-ca
+          mountPath: /etc/osac-ui/tls/ai-grid
+          readOnly: true
+        {{- end }}
         envFrom:
         - configMapRef:
             name: osac-ui
@@ -62,6 +72,14 @@ spec:
         {{- if .Values.plugins }}
         - name: PLUGINS_CONFIG
           value: /etc/osac-ui/plugins.yaml
+        {{- end }}
+        {{- if .Values.aiGrid.enabled }}
+        - name: AI_GRID_RELAY_URL
+          value: {{ printf "https://osac-ai-grid.%s.svc:8443" .Release.Namespace | quote }}
+        - name: AI_GRID_RELAY_CA_FILE
+          value: /etc/osac-ui/tls/ai-grid/service-ca.crt
+        - name: AI_GRID_MAP_TILE_URL
+          value: {{ .Values.aiGrid.relay.mapTileUrl | quote }}
         {{- end }}
         - name: OIDC_SERVICE_CLIENT_ID
           valueFrom:

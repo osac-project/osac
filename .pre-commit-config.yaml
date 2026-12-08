@@ -11,7 +11,7 @@
 # bundled scripts, committed byte-identical to a real `ansible-builder
 # create` run so a diff against upstream stays meaningful -- trailing-
 # whitespace "fixing" them would defeat that.
-exclude: ^(osac-aap/(vendor|charts|execution-environment/ansible-builder-scripts)/.*|osac-installer/charts/.*|osac-ui/libs/types/src/.*)
+exclude: ^(osac-aap/(vendor|charts|execution-environment/ansible-builder-scripts)/.*|osac-installer/charts/.*|osac-ui/libs/types/src/.*|osac-ui/apps/app-frontend/src/ai-grid/gen/.*)
 
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks

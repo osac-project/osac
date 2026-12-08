@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -12,6 +14,7 @@ import (
 type SpaHandler struct {
 	Dir                   string
 	ContentSecurityPolicy string
+	StyleNonce            bool
 }
 
 // ServeHTTP serves HTTP requests with the contents of the file system
@@ -38,7 +41,21 @@ func (h SpaHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.setContentSecurityPolicy(w)
+	if h.StyleNonce {
+		nonce := rand.Text()
+		policy := strings.Split(h.ContentSecurityPolicy, ";")
+		for i := range policy {
+			if strings.HasPrefix(strings.TrimSpace(policy[i]), "style-src ") {
+				policy[i] += " 'nonce-" + nonce + "'"
+			}
+		}
+		w.Header().Set("Content-Security-Policy", strings.Join(policy, ";"))
+		w.Header().Set("Cache-Control", "no-store")
+		meta := []byte("<meta name=\"csp-nonce\" content=\"" + nonce + "\">")
+		content = bytes.Replace(content, []byte("</head>"), append(meta, []byte("</head>")...), 1)
+	} else {
+		h.setContentSecurityPolicy(w)
+	}
 	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(content))
 }
 

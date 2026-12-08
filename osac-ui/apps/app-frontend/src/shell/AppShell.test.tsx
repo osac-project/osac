@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
 import { create } from '@bufbuild/protobuf';
-import { act, screen, waitFor } from '@testing-library/react';
+import { QueryClient, useQueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginDescriptorsContext } from '@osac/extensions';
@@ -11,7 +12,10 @@ import type { UserRole } from '@osac/ui-components/shellTypes';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 vi.mock('./StorageRoutes', () => ({
-  StorageRoutes: () => <h1>Storage routes</h1>,
+  StorageRoutes: () => {
+    const value = useQueryClient().getQueryData<string>(['host-cache']);
+    return <h1>{value ?? 'Storage routes'}</h1>;
+  },
 }));
 
 vi.mock('react-svg', () => ({
@@ -52,10 +56,12 @@ const renderAppShell = (
   role: UserRole = 'admin',
   enabledServices: ServiceTier[] = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
   descriptors: PluginDescriptor[] = [],
+  aiGridEnabled = false,
+  queryClient?: QueryClient,
 ) =>
   renderWithProviders(
     <TestPluginDescriptors descriptors={descriptors}>
-      <AppShell logout={vi.fn().mockResolvedValue(undefined)} />
+      <AppShell logout={vi.fn().mockResolvedValue(undefined)} aiGridEnabled={aiGridEnabled} />
     </TestPluginDescriptors>,
     {
       apiFixtures: {
@@ -67,6 +73,7 @@ const renderAppShell = (
         privateBaremetalInstanceTypes: [],
       },
       routerEntries: [entry],
+      queryClient,
       session: { role, tenantId: 'tenant-1' },
     },
   );
@@ -135,6 +142,34 @@ describe('AppShell', () => {
 
     expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Operator alpha' })).not.toBeInTheDocument();
+  });
+
+  it('shows native AI Grid navigation for an enabled provider admin', async () => {
+    renderAppShell('/admin/infrastructure/storage/backends', 'admin', [], [], true);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Global navigation' }));
+    expect(await screen.findByRole('link', { name: 'Overview' })).toHaveAttribute(
+      'href',
+      '/extensions/ai-grid/overview',
+    );
+    expect(screen.getByRole('link', { name: 'Grid clusters' })).toBeInTheDocument();
+  });
+
+  it('preserves the host query cache outside AI Grid when the feature is enabled', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['host-cache'], 'Existing OSAC storage cache');
+    renderAppShell('/admin/infrastructure/storage/backends', 'admin', [], [], true, queryClient);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Existing OSAC storage cache' }),
+    ).toBeInTheDocument();
+  });
+
+  it('denies an enabled AI Grid detail route to a tenant user', async () => {
+    renderAppShell('/extensions/ai-grid/models/example', 'tenant-user', [], [], true);
+
+    expect(await screen.findByRole('heading', { name: 'Unauthorized' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Grid clusters' })).not.toBeInTheDocument();
   });
 
   it('renders the storage route through the admin shell', async () => {

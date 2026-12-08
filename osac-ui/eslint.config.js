@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', 'libs/types/**'],
+    ignores: ['**/dist/**', '**/node_modules/**', 'libs/types/**', 'apps/app-frontend/src/ai-grid/gen/**'],
   },
 
   // Base: JS + TypeScript rules for all source files

@@ -18,6 +18,10 @@ spec:
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
+  {{- if .Values.aiGrid.enabled }}
+  annotations:
+    haproxy.router.openshift.io/timeout: 70s
+  {{- end }}
   namespace: {{ .Release.Namespace }}
   name: osac-ui
   labels:

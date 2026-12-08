@@ -19,6 +19,7 @@ import (
 	"github.com/osac/proxy/auth"
 	"github.com/osac/proxy/bridge"
 	"github.com/osac/proxy/config"
+	aigridconfig "github.com/osac/proxy/internal/aigrid/config"
 	proxylog "github.com/osac/proxy/log"
 	proxymiddleware "github.com/osac/proxy/middleware"
 	"github.com/osac/proxy/server"
@@ -82,6 +83,11 @@ func main() {
 			return
 		}
 	})
+	if err := registerAIGridRoutes(router, config.AIGridRelayURL, config.AIGridRelayCAFile, func(r *http.Request, err error) {
+		log.WithError(err).WithField("path", r.URL.Path).Warn("AI Grid relay request failed")
+	}); err != nil {
+		log.WithError(err).Fatal("Failed to configure native AI Grid")
+	}
 	registerPluginSourceRoutes(router, plugins)
 	for _, plugin := range plugins {
 		if plugin.Backend == nil {
@@ -172,6 +178,17 @@ func main() {
 
 	log.Info("Serving SPA static files from /app/public")
 	spa := server.SpaHandler{Dir: "/app/public", ContentSecurityPolicy: pluginCSP(plugins)}
+	if config.AIGridRelayURL != "" {
+		origin, err := aigridconfig.MapTileSource(config.AIGridMapTileURL)
+		if err != nil {
+			log.WithError(err).Fatal("Failed to configure AI Grid map tiles")
+		}
+		spa.ContentSecurityPolicy += "; img-src 'self' data: blob:"
+		if origin != "" {
+			spa.ContentSecurityPolicy += " " + origin
+		}
+		spa.StyleNonce = true
+	}
 	router.NotFound(spa.ServeHTTP)
 
 	srv := &http.Server{

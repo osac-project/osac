@@ -4,3 +4,15 @@ packages:
 allowBuilds:
   "@bufbuild/buf": true
   esbuild: true
+
+overrides:
+  '@bufbuild/protobuf': 2.12.0
+  ws: 8.23.1
+  '@connectrpc/connect': 2.3.0
+  '@connectrpc/connect-web': 2.3.0
+  '@tanstack/react-query': 5.105.0
+  'fast-uri@<3.1.9': 3.1.9
+  'qs@>=6.7.0 <6.16.1': 6.16.1
+patchedDependencies:
+  '@perses-dev/bar-chart-plugin@0.15.0-beta.1': patches/@perses-dev__bar-chart-plugin@0.15.0-beta.1.patch
+  '@perses-dev/components@0.56.0-beta.1': patches/@perses-dev__components@0.56.0-beta.1.patch

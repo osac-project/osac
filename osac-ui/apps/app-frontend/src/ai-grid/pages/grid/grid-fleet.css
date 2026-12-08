@@ -1,0 +1,156 @@
+/* The AI grid map. Layout comes from PatternFly (Stack, Gallery, Card, Drawer, Flex); these rules
+   only size the Leaflet map and place what sits on top of it, with PatternFly's tokens. */
+
+/* The card's rounded corners clip the map. */
+.fleet-region {
+  overflow: hidden;
+}
+
+/* Leaflet needs a sized container; the drawer beside it scrolls within the same height. */
+.fleet-map-area {
+  position: relative;
+  height: clamp(380px, 60vh, 720px);
+}
+.fleet-drawer {
+  max-height: clamp(380px, 60vh, 720px);
+  min-width: 19rem;
+}
+.fleet-map {
+  position: relative;
+  height: 100%;
+  background: var(--pf-t--global--background--color--secondary--default);
+}
+.fleet-map__leaflet {
+  position: absolute;
+  inset: 0;
+}
+/* Leaflet's stylesheet colours its sea, controls, tooltips and popups with fixed light colours;
+   these give them PatternFly's tokens, so they follow the console's theme. The sea keeps the grey
+   Leaflet's own was (#ddd) in the light theme, and is darker than the land in the dark one. */
+.fleet-map {
+  --fleet-map--sea: var(--pf-t--color--gray--20);
+}
+:root.pf-v6-theme-dark .fleet-map {
+  --fleet-map--sea: var(--pf-t--global--background--color--secondary--default);
+}
+.fleet-map .leaflet-container {
+  background: var(--fleet-map--sea);
+}
+.fleet-map .leaflet-bar a,
+.fleet-map .leaflet-bar a:hover,
+.fleet-map .leaflet-bar a:focus {
+  color: var(--pf-t--global--text--color--regular);
+  border-bottom-color: var(--pf-t--global--border--color--default);
+}
+.fleet-map .leaflet-bar a {
+  background-color: var(--pf-t--global--background--color--primary--default);
+}
+.fleet-map .leaflet-bar a:hover,
+.fleet-map .leaflet-bar a:focus {
+  background-color: var(--pf-t--global--background--color--primary--hover);
+}
+.fleet-map .leaflet-bar a.leaflet-disabled {
+  color: var(--pf-t--global--text--color--disabled);
+  background-color: var(--pf-t--global--background--color--disabled--default);
+}
+.fleet-map .leaflet-container .leaflet-control-attribution {
+  color: var(--pf-t--global--text--color--subtle);
+  background: color-mix(in srgb, var(--pf-t--global--background--color--primary--default) 80%, transparent);
+}
+.fleet-map .leaflet-container .leaflet-control-attribution a {
+  color: var(--pf-t--global--text--color--link--default);
+}
+.fleet-map .leaflet-tooltip {
+  color: var(--pf-t--global--text--color--regular);
+  background-color: var(--pf-t--global--background--color--floating--default);
+  border-color: var(--pf-t--global--background--color--floating--default);
+}
+.fleet-map .leaflet-tooltip-top::before {
+  border-top-color: var(--pf-t--global--background--color--floating--default);
+}
+.fleet-map .leaflet-tooltip-bottom::before {
+  border-bottom-color: var(--pf-t--global--background--color--floating--default);
+}
+.fleet-map .leaflet-tooltip-left::before {
+  border-left-color: var(--pf-t--global--background--color--floating--default);
+}
+.fleet-map .leaflet-tooltip-right::before {
+  border-right-color: var(--pf-t--global--background--color--floating--default);
+}
+/* The popup a pin opens when it stands for several clusters (GridFleetMap's bindPopup). */
+.fleet-map .leaflet-popup-content-wrapper,
+.fleet-map .leaflet-popup-tip {
+  color: var(--pf-t--global--text--color--regular);
+  background: var(--pf-t--global--background--color--floating--default);
+  box-shadow: var(--pf-t--global--box-shadow--md);
+}
+.fleet-map .leaflet-container a.leaflet-popup-close-button {
+  color: var(--pf-t--global--icon--color--subtle);
+}
+.fleet-map .leaflet-container a.leaflet-popup-close-button:hover,
+.fleet-map .leaflet-container a.leaflet-popup-close-button:focus {
+  color: var(--pf-t--global--icon--color--regular);
+}
+
+/* The bundled land outline drawn when no tile server is configured. */
+.fleet-map-land {
+  fill: var(--pf-t--global--background--color--primary--default);
+  fill-opacity: 1;
+  stroke: var(--pf-t--global--border--color--default);
+  stroke-width: 1;
+}
+
+/* Boxes on top of the map: the legend, and a message when there is nothing to show. Above
+   Leaflet's panes (z-index 400), below its controls (1000). */
+.fleet-map__overlay {
+  position: absolute;
+  z-index: 500;
+  margin: 0;
+  padding: var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--md);
+  background: var(--pf-t--global--background--color--primary--default);
+  border-radius: var(--pf-t--global--border--radius--small);
+  font-size: var(--pf-t--global--font--size--sm);
+}
+.fleet-map__overlay--legend {
+  inset-block-end: var(--pf-t--global--spacer--md);
+  inset-inline-start: var(--pf-t--global--spacer--md);
+}
+.fleet-map__overlay--empty,
+.fleet-map__overlay--notice {
+  inset-inline: 15%;
+  text-align: center;
+}
+.fleet-map__overlay--empty {
+  inset-block-start: 45%;
+}
+.fleet-map__overlay--notice {
+  inset-block-end: var(--pf-t--global--spacer--3xl);
+}
+
+/* On a phone the drawer stacks under a shorter map, instead of covering it. */
+@media (max-width: 700px) {
+  .fleet-region .pf-v6-c-drawer__main {
+    display: flex;
+    flex-direction: column;
+  }
+  .fleet-region .pf-v6-c-drawer__content {
+    display: block;
+    flex: 0 0 auto;
+  }
+  /* Beats PatternFly's overlay rule (.pf-v6-c-drawer.pf-m-expanded > __main > __panel). */
+  .fleet-region .pf-v6-c-drawer.pf-m-expanded > .pf-v6-c-drawer__main > .pf-v6-c-drawer__panel.fleet-drawer {
+    position: static;
+    flex-basis: auto;
+    width: 100%;
+    max-width: none;
+    margin-inline-start: 0;
+    transform: none;
+  }
+  .fleet-map-area {
+    height: 280px;
+  }
+  .fleet-drawer {
+    min-width: 0;
+    max-height: none;
+  }
+}

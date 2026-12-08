@@ -50,8 +50,15 @@ const useContainerWidth = () => {
 const OsacForm = ({
   className,
   children,
+  id,
+  maxWidth,
   isResponsive = false,
-}: React.PropsWithChildren<{ className?: string; isResponsive?: boolean }>) => {
+}: React.PropsWithChildren<{
+  className?: string;
+  id?: string;
+  maxWidth?: string;
+  isResponsive?: boolean;
+}>) => {
   const [ref, width] = useContainerWidth();
 
   return (
@@ -60,6 +67,8 @@ const OsacForm = ({
         <GridItem>
           <Form
             className={className}
+            id={id}
+            maxWidth={maxWidth}
             onSubmit={(ev) => {
               ev.preventDefault();
             }}

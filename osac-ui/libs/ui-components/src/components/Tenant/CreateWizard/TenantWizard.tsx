@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bullseye, PageSection, Spinner, WizardStep } from '@patternfly/react-core';
 
@@ -76,6 +76,9 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     settle: () => void;
   }>();
   const [isConfirmingReassignment, setIsConfirmingReassignment] = useState(false);
+  // Latches once the initial billing data has settled, so later reloads keep the
+  // wizard and its Formik draft mounted with complete initial values.
+  const [billingHydrated, setBillingHydrated] = useState(false);
   const billingStatus = useBillingProviderStatus();
   const isBillingConfigured = isBillingProviderConfigured(billingStatus.data?.state);
   const billingAssignments = useTenantBillingAssignments(
@@ -263,6 +266,32 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           await updateTenant({ object: { id: tenant.id, ...payload } });
         }
 
+        if (confirmedAssignment) {
+          // The user already confirmed the reassignment, so it must not depend on
+          // billing still being available when the dialog settles. Report a failure
+          // instead of navigating as though the reassignment ran.
+          const billingAvailable =
+            !billingStatus.isError && billingStatus.data?.state === BillingProviderState.AVAILABLE;
+          const warning: TenantBillingCreationWarningData | undefined = billingAvailable
+            ? await updateAssignmentForTenant(
+                confirmedAssignment,
+                tenant.id,
+                values.billingAccountId,
+              )
+            : {
+                state: 'failed',
+                error: { kind: 'unavailable', reasonCode: 'BILLING_PROVIDER_UNAVAILABLE' },
+              };
+          if (warning) {
+            navigate(tenantDetailsPath(tenant.id), {
+              state: { billingCreationWarning: { ...warning, operation: 'reassigned' } },
+            });
+            return;
+          }
+          navigate(TENANTS_LIST_PATH);
+          return;
+        }
+
         let warning: TenantBillingCreationWarningData | undefined;
         if (linksBilling && !currentAssignment) {
           warning = await createAssignmentForTenant(tenant.id, values.billingAccountId);
@@ -344,7 +373,13 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
             Boolean(currentAssignment) &&
             billingAccounts.isLoading))));
 
-  if (editBillingDataLoading) {
+  useEffect(() => {
+    if (!editBillingDataLoading) {
+      setBillingHydrated(true);
+    }
+  }, [editBillingDataLoading]);
+
+  if (editBillingDataLoading && !billingHydrated) {
     return (
       <PageSection hasBodyWrapper={false}>
         <Bullseye>
@@ -372,6 +407,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
             onCancel={() => navigate(TENANTS_LIST_PATH)}
             stepHasErrors={tenantStepHasErrors}
             isEdit={Boolean(tenant)}
+            isNextDisabled={billingHydrated && editBillingDataLoading}
             submitLabel={tenant ? t('Save') : t('Register tenant')}
             disableSubmitWhenPristine={Boolean(tenant)}
             errorTitle={tenant ? t('Unable to save tenant') : t('Unable to register tenant')}

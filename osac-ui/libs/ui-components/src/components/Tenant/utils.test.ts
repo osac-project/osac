@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf';
+import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -44,6 +45,10 @@ const connectedAssignment = (tenantId: string) =>
   });
 
 const billingOff = makeBilling();
+
+const LIVE_TENANT_FILTER = '!has(this.metadata.deletion_timestamp)';
+const live = (filter: string | undefined) =>
+  filter ? `${LIVE_TENANT_FILTER} && ${filter}` : LIVE_TENANT_FILTER;
 
 const filter = (
   statusFilters: Array<'active' | 'pending'> = [],
@@ -93,7 +98,12 @@ describe('buildTenantListFilter', () => {
         setupFilters as Array<'ready' | 'needs-billing' | 'needs-identity-provider'>,
         nameSearch,
       ),
-    ).toBe(expected);
+    ).toBe(live(expected));
+  });
+
+  it('excludes tenants whose deletion was accepted but whose tombstone remains', () => {
+    expect(filter()).toBe(LIVE_TENANT_FILTER);
+    expect(filter(['active'])).toBe(live(`this.status.state == ${TenantState.SYNCED}`));
   });
 
   it('filters connected billing status by tenant id and keeps pending activation server-side', () => {
@@ -105,16 +115,18 @@ describe('buildTenantListFilter', () => {
     });
 
     expect(filter(['active'], [], '', billing)).toBe(
-      `this.status.state == ${TenantState.SYNCED} && this.id in ["tenant-connected"]`,
+      live(`this.status.state == ${TenantState.SYNCED} && this.id in ["tenant-connected"]`),
     );
     expect(filter(['pending'], [], '', billing)).toBe(
-      `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED} && this.id != "tenant-connected")`,
+      live(
+        `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED} && this.id != "tenant-connected")`,
+      ),
     );
     expect(filter([], ['ready'], '', billing)).toBe(
-      `this.status.state == ${TenantState.SYNCED} && this.id in ["tenant-connected"]`,
+      live(`this.status.state == ${TenantState.SYNCED} && this.id in ["tenant-connected"]`),
     );
     expect(filter([], ['needs-billing'], '', billing)).toBe(
-      `this.status.state == ${TenantState.SYNCED} && this.id != "tenant-connected"`,
+      live(`this.status.state == ${TenantState.SYNCED} && this.id != "tenant-connected"`),
     );
   });
 
@@ -127,10 +139,12 @@ describe('buildTenantListFilter', () => {
     });
 
     expect(filter(['active'], [], '', billing)).toBe(
-      `this.status.state == ${TenantState.SYNCED} && this.id in []`,
+      live(`this.status.state == ${TenantState.SYNCED} && this.id in []`),
     );
     expect(filter(['pending'], [], '', billing)).toBe(
-      `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED})`,
+      live(
+        `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED})`,
+      ),
     );
   });
 
@@ -143,29 +157,37 @@ describe('buildTenantListFilter', () => {
     });
 
     expect(filter([], ['needs-billing'], '', billing)).toBe(
-      `this.status.state == ${TenantState.SYNCED}`,
+      live(`this.status.state == ${TenantState.SYNCED}`),
     );
   });
 
-  it('caps billing-assignment ids used in CEL at the API page limit', () => {
+  it('emits every current-assignment tenant id and ignores expired assignments', () => {
     const tenantIds = Array.from(
-      { length: 101 },
+      { length: 150 },
       (_, index) => `tenant-${index.toString().padStart(3, '0')}`,
     );
+    const expiredAssignment = create(TenantBillingAssignmentSchema, {
+      id: 'assignment-expired',
+      metadata: { name: 'billing-tenant-expired', tenant: 'tenant-expired' },
+      spec: { billingAccount: { id: account.id } },
+      status: {
+        connectionState: TenantBillingAssignmentConnectionState.CONNECTED,
+        effectiveToTimestamp: timestampFromDate(new Date('2026-10-15T00:00:00Z')),
+      },
+    });
     const billing = makeBilling({
       configured: true,
       providerState: BillingProviderState.AVAILABLE,
       accounts: [account],
-      assignments: tenantIds.map(connectedAssignment),
+      assignments: [...tenantIds.map(connectedAssignment), expiredAssignment],
     });
 
     const result = filter(['active'], [], '', billing);
     const idsMatch = result?.match(/this\.id in \[(.*)\]$/)?.[1];
     const emittedIds = idsMatch ? (JSON.parse(`[${idsMatch}]`) as string[]) : [];
 
-    expect(emittedIds).toHaveLength(100);
-    expect(emittedIds[0]).toBe('tenant-000');
-    expect(emittedIds.at(-1)).toBe('tenant-099');
+    expect(emittedIds).toEqual(tenantIds);
+    expect(emittedIds).not.toContain('tenant-expired');
   });
 
   it('uses current assignments for activation while billing is unavailable and waits for loading lists', () => {
@@ -186,14 +208,18 @@ describe('buildTenantListFilter', () => {
     });
 
     expect(filter(['active'], [], '', unavailableBilling)).toBe(
-      `this.status.state == ${TenantState.SYNCED} && this.id in []`,
+      live(`this.status.state == ${TenantState.SYNCED} && this.id in []`),
     );
     expect(filter(['pending'], [], '', unavailableBilling)).toBe(
-      `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED})`,
+      live(
+        `((this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state)) || this.status.state == ${TenantState.SYNCED})`,
+      ),
     );
-    expect(filter(['active'], [], '', loadingBilling)).toBe('false');
+    expect(filter(['active'], [], '', loadingBilling)).toBe(live('false'));
     expect(filter(['pending'], [], '', loadingBilling)).toBe(
-      `(this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+      live(
+        `(this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+      ),
     );
   });
 });

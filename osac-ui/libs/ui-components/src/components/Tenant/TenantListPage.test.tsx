@@ -375,7 +375,14 @@ describe('TenantListPage', () => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('');
       });
       await waitFor(() => {
-        expect(getTenantListFilter()).toBeUndefined();
+        expect(getTenantListFilter()).toBe(
+          buildTenantListFilter({
+            statusFilters: [],
+            setupFilters: [],
+            nameSearch: '',
+            billing: makeBilling(),
+          }),
+        );
       });
 
       expect(screen.getByRole('button', { name: 'All statuses' })).toBeInTheDocument();

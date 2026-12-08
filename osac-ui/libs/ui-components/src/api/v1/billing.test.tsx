@@ -122,6 +122,82 @@ describe('billing API hooks', () => {
     expect(calls).toEqual({ status: 1, accounts: 1, assignments: 1 });
   });
 
+  it('fetches every page before returning accounts and assignments', async () => {
+    const accounts = Array.from({ length: 101 }, (_, index) =>
+      create(BillingAccountSchema, {
+        id: `billing-account-${index}`,
+        status: {
+          providerKey: 'm360',
+          displayName: `Billing account ${index}`,
+          baseCurrency: 'USD',
+          state: BillingAccountState.ACTIVE,
+        },
+      }),
+    );
+    const assignments = Array.from({ length: 101 }, (_, index) =>
+      create(TenantBillingAssignmentSchema, {
+        id: `assignment-${index}`,
+        metadata: { name: `tenant-account-${index}`, tenant: 'tenant-1' },
+        spec: { billingAccount: { id: 'billing-account-0' } },
+      }),
+    );
+    const accountPage = [
+      ...accounts,
+      create(BillingAccountSchema, {
+        id: 'billing-account-invalid',
+        status: { providerKey: 'm360', displayName: '   ' },
+      }),
+    ];
+    const accountRequests: { offset?: number; limit?: number }[] = [];
+    const assignmentRequests: { offset?: number; limit?: number }[] = [];
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingAccountsList: (request) => {
+          accountRequests.push({ offset: request.offset, limit: request.limit });
+          const offset = request.offset ?? 0;
+          const items = accountPage.slice(offset, offset + (request.limit ?? accountPage.length));
+          return { items, size: items.length, total: accountPage.length };
+        },
+        onTenantBillingAssignmentsList: (request) => {
+          assignmentRequests.push({ offset: request.offset, limit: request.limit });
+          const offset = request.offset ?? 0;
+          const items = assignments.slice(offset, offset + (request.limit ?? assignments.length));
+          return { items, size: items.length, total: assignments.length };
+        },
+      },
+    );
+    const { wrapper } = makeWrapper(transport);
+
+    const hooks = renderHook(
+      () => ({
+        accounts: useBillingAccounts(),
+        assignments: useTenantBillingAssignments(),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(hooks.result.current.accounts.data).toHaveLength(accounts.length));
+    await waitFor(() =>
+      expect(hooks.result.current.assignments.data).toHaveLength(assignments.length),
+    );
+
+    expect(hooks.result.current.accounts.data?.map(({ id }) => id)).toEqual(
+      accounts.map(({ id }) => id),
+    );
+    expect(hooks.result.current.assignments.data?.map(({ id }) => id)).toEqual(
+      assignments.map(({ id }) => id),
+    );
+    expect(accountRequests).toEqual([
+      { offset: 0, limit: 100 },
+      { offset: 100, limit: 100 },
+    ]);
+    expect(assignmentRequests).toEqual([
+      { offset: 0, limit: 100 },
+      { offset: 100, limit: 100 },
+    ]);
+  });
+
   it('sends the supported update mask and refreshes billing lists after assignment writes', async () => {
     const calls = { accounts: 0, assignments: 0 };
     let updateMaskPaths: string[] | undefined;

@@ -6,6 +6,7 @@ import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import { type TenantActivationBilling, deriveTenantActivationStatus } from './tenantActivation';
 import { getTenantSetupStatus, getTenantSetupSteps } from './tenantSetupSteps';
 import type { TenantBilling } from './useTenantBilling';
+import { isCurrentAssignment } from '../Billing/billingAssignment';
 
 export const TENANT_STATUS_FILTER_VALUES = ['active', 'pending'] as const;
 export type TenantStatusFilterValue = (typeof TENANT_STATUS_FILTER_VALUES)[number];
@@ -48,22 +49,17 @@ interface BuildTenantListFilterOptions {
   billing: TenantListFilterBilling;
 }
 
-const MAX_BILLING_FILTER_TENANT_IDS = 100;
-
 const getAssignmentTenantIds = (billing: TenantListFilterBilling): string[] => {
-  // TenantBillingAssignments is loaded through its default list page, capped at 100 (OSAC-8148).
+  // Every page of current assignments is loaded, so no tenant id needs to be dropped.
   return [
     ...new Set(
       (billing.assignments ?? [])
+        .filter(isCurrentAssignment)
         .map((assignment) => assignment.metadata?.tenant)
         .filter((tenantId): tenantId is string => Boolean(tenantId)),
     ),
   ].sort();
 };
-
-// Keep CEL literals bounded to the assignment list page limit.
-const capTenantIdsForFilter = (tenantIds: string[]): string[] =>
-  tenantIds.slice(0, MAX_BILLING_FILTER_TENANT_IDS);
 
 const getSetupStatusForTenant = (
   tenantId: string,
@@ -98,11 +94,9 @@ export const buildTenantListFilter = ({
       TenantState.SYNCED,
       billing,
     );
-    const activeTenantIds = capTenantIdsForFilter(
-      assignmentTenantIds.filter(
-        (tenantId) =>
-          deriveTenantActivationStatus(tenantId, TenantState.SYNCED, billing) === 'active',
-      ),
+    const activeTenantIds = assignmentTenantIds.filter(
+      (tenantId) =>
+        deriveTenantActivationStatus(tenantId, TenantState.SYNCED, billing) === 'active',
     );
 
     const statusPredicates = statusFilters.map((filter) => {
@@ -129,11 +123,9 @@ export const buildTenantListFilter = ({
     const defaultSetupStatus = getSetupStatusForTenant('', TenantState.SYNCED, billing);
     const readyTenantIds =
       defaultSetupStatus === 'needs-billing'
-        ? capTenantIdsForFilter(
-            assignmentTenantIds.filter(
-              (tenantId) =>
-                getSetupStatusForTenant(tenantId, TenantState.SYNCED, billing) === 'ready',
-            ),
+        ? assignmentTenantIds.filter(
+            (tenantId) =>
+              getSetupStatusForTenant(tenantId, TenantState.SYNCED, billing) === 'ready',
           )
         : [];
 
@@ -161,6 +153,10 @@ export const buildTenantListFilter = ({
     });
 
     return b.and(
+      // An accepted deletion leaves a tombstone until the tenant finalizers
+      // finish, so every list issued meanwhile still returns the tenant. Only
+      // live tenants belong in the overview.
+      '!has(this.metadata.deletion_timestamp)' as CelFilter<Tenant>,
       statusPredicates.length === 1
         ? statusPredicates[0]
         : statusPredicates.length > 1

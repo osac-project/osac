@@ -197,7 +197,7 @@ describe('TenantListPage with billing off', () => {
 
     await waitFor(() => {
       expect(tenantListFilters.at(-1)).toBe(
-        `(this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
+        `!has(this.metadata.deletion_timestamp) && (this.status.state in [${TenantState.UNSPECIFIED}, ${TenantState.PENDING}] || !has(this.status.state))`,
       );
     });
   });

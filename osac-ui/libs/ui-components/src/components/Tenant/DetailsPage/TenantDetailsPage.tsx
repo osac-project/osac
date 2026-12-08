@@ -22,7 +22,7 @@ const TenantDetailsPage = () => {
     { id },
     { enabled: Boolean(id) },
   );
-  const billing = useTenantBilling();
+  const billing = useTenantBilling(id);
 
   return (
     <ResourceDetailsPage

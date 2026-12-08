@@ -1,5 +1,6 @@
 import type { NavigateFunction, NavigateOptions } from 'react-router-dom';
 import { Code, ConnectError } from '@connectrpc/connect';
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,9 +10,11 @@ import {
   BillingAccountState,
   type BillingAccountsListRequest,
   BillingProviderState,
+  BillingProviderStatuses,
   type Tenant,
   type TenantBillingAssignment,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignments,
   type TenantBillingAssignmentsCreateRequest,
   type TenantBillingAssignmentsCreateResponse,
   type TenantBillingAssignmentsUpdateRequest,
@@ -107,9 +110,11 @@ const renderWizard = (
   overrides?: MockTransportOverrides,
   startStep?: TenantWizardStartStep,
   resource: Tenant = tenant,
+  queryClient?: QueryClient,
 ) =>
   renderWithProviders(<TenantWizard tenant={resource} startStep={startStep} />, {
     transportOverrides: overrides,
+    queryClient,
   });
 
 const renderCreateWizard = (overrides?: MockTransportOverrides) =>
@@ -1097,6 +1102,64 @@ describe('TenantWizard billing on edit', () => {
     expect(JSON.stringify(navigation)).not.toContain(externalId);
   });
 
+  it('reports a confirmed reassignment that did not run when billing becomes unavailable', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: false },
+      },
+    });
+    const onUpdate = makeUpdateMock(tenant);
+    const onAssignmentUpdate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentUpdate: onAssignmentUpdate,
+      },
+      'billing',
+      tenant,
+      queryClient,
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await user.click(screen.getByRole('button', { name: 'Billing account' }));
+    await user.click(await screen.findByRole('option', { name: /^Replacement account/ }));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    const domain = screen.getByRole('textbox', { name: 'Primary email domain' });
+    await user.clear(domain);
+    await user.type(domain, 'updated.example.com');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await screen.findByRole('button', { name: 'Confirm reassignment' });
+    queryClient.setQueryData([BillingProviderStatuses.typeName, 'get', {}], {
+      object: { state: BillingProviderState.UNAVAILABLE, providerKey: 'm360' },
+    });
+    expect(await screen.findByText('Billing setup could not be checked.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm reassignment' }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(onUpdate).toHaveBeenCalledOnce();
+    expect(onAssignmentUpdate).not.toHaveBeenCalled();
+    const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/admin/tenants/tenant-1');
+    expect(navigation).toMatchObject({
+      state: {
+        billingCreationWarning: {
+          state: 'failed',
+          operation: 'reassigned',
+          error: { kind: 'unavailable', reasonCode: 'BILLING_PROVIDER_UNAVAILABLE' },
+        },
+      },
+    });
+    expect(mockNavigate).not.toHaveBeenCalledWith('/admin/tenants');
+    expect(JSON.stringify(navigation)).not.toContain('m360');
+  });
+
   it('creates an assignment for an unassigned tenant after saving tenant changes', async () => {
     const callOrder: string[] = [];
     const onUpdate = vi.fn((_request: TenantsUpdateRequest): TenantsUpdateResponse => {
@@ -1249,5 +1312,56 @@ describe('TenantWizard billing on edit', () => {
     expect(await screen.findByLabelText('Checking billing setup')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'External billing ID' })).not.toBeInTheDocument();
     await waitFor(() => expect(onAssignmentsList).toHaveBeenCalledOnce());
+  });
+
+  it('keeps the mounted form and its draft when billing data reloads after hydration', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: false },
+      },
+    });
+    let assignmentCalls = 0;
+    const onAssignmentsList = vi.fn(
+      (): { items: TenantBillingAssignment[] } | Promise<{ items: TenantBillingAssignment[] }> => {
+        assignmentCalls += 1;
+        return assignmentCalls === 1
+          ? { items: [currentTenantAssignment] }
+          : new Promise<{ items: TenantBillingAssignment[] }>(() => {});
+      },
+    );
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: onAssignmentsList,
+      },
+      'general',
+      tenant,
+      queryClient,
+    );
+
+    const domain = await screen.findByRole('textbox', { name: 'Primary email domain' });
+    await user.clear(domain);
+    await user.type(domain, 'draft.example.com');
+
+    // Force the post-mount billing reload that used to unmount the whole wizard.
+    void queryClient.resetQueries({ queryKey: [TenantBillingAssignments.typeName] });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled());
+    await waitFor(() => expect(onAssignmentsList).toHaveBeenCalledTimes(2));
+    // The reload happened after hydration, so the full-page spinner must stay away.
+    expect(screen.queryByLabelText('Checking billing setup')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
+      'draft.example.com',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Billing' }));
+    expect(await screen.findByText('Checking billing setup…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'General' }));
+    expect(await screen.findByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
+      'draft.example.com',
+    );
   });
 });

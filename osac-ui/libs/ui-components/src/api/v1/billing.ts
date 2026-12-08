@@ -14,7 +14,7 @@ import {
   useCreateResource,
   useGetResource,
   useInvalidateServiceQueries,
-  useListResource,
+  useListAllResources,
   useUpdateResource,
 } from '../use-resource';
 
@@ -43,7 +43,7 @@ export const useBillingAccounts = (
   params: ListParams = {},
   options: { enabled?: boolean } = {},
 ) => {
-  const query = useListResource(BillingAccounts, params, {
+  const query = useListAllResources(BillingAccounts, params.filter, {
     enabled: options.enabled ?? true,
     refetchInterval: false,
   });
@@ -54,7 +54,7 @@ export const useTenantBillingAssignments = (
   params: ListParams = {},
   options: { enabled?: boolean } = {},
 ) => {
-  const query = useListResource(TenantBillingAssignments, params, {
+  const query = useListAllResources(TenantBillingAssignments, params.filter, {
     enabled: options.enabled ?? true,
     refetchInterval: false,
   });

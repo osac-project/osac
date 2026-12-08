@@ -55,6 +55,102 @@ describe('useTenantBilling', () => {
     expect(result.current.listError).toBeNull();
   });
 
+  it('scopes assignment reads to the details tenant', async () => {
+    const assignmentFilters: Array<string | undefined> = [];
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => ({
+          object: { state: BillingProviderState.AVAILABLE, providerKey: 'm360' },
+        }),
+        onTenantBillingAssignmentsList: (req) => {
+          assignmentFilters.push(req.filter);
+          return { items: [assignment] };
+        },
+      },
+    );
+    const { result } = renderHook(() => useTenantBilling('tenant-a'), {
+      wrapper: wrapperFor(transport),
+    });
+
+    await waitFor(() => expect(result.current.assignments).toEqual([assignment]));
+
+    expect(assignmentFilters).toEqual(['this.metadata.tenant == "tenant-a"']);
+  });
+
+  it('reports loading while another tenant slows the previous assignments as placeholder data', async () => {
+    const tenantBAssignment = create(TenantBillingAssignmentSchema, {
+      id: 'assignment-b',
+      metadata: { name: 'assignment-b', tenant: 'tenant-b' },
+      spec: { billingAccount: { id: account.id } },
+      status: { connectionState: TenantBillingAssignmentConnectionState.CONNECTED },
+    });
+    let releaseTenantB: () => void = () => {};
+    const tenantBGate = new Promise<void>((resolve) => {
+      releaseTenantB = resolve;
+    });
+    const assignmentFilters: Array<string | undefined> = [];
+
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => ({
+          object: { state: BillingProviderState.AVAILABLE, providerKey: 'm360' },
+        }),
+        onTenantBillingAssignmentsList: async (req) => {
+          assignmentFilters.push(req.filter);
+          if (req.filter?.includes('tenant-b')) {
+            await tenantBGate;
+            return { items: [tenantBAssignment] };
+          }
+          return { items: [assignment] };
+        },
+      },
+    );
+    const { result, rerender } = renderHook(
+      ({ tenantId }: { tenantId: string }) => useTenantBilling(tenantId),
+      { initialProps: { tenantId: 'tenant-a' }, wrapper: wrapperFor(transport) },
+    );
+
+    await waitFor(() => expect(result.current.assignments).toEqual([assignment]));
+    expect(result.current.assignmentsIsLoading).toBe(false);
+
+    rerender({ tenantId: 'tenant-b' });
+
+    await waitFor(() => expect(assignmentFilters).toContain('this.metadata.tenant == "tenant-b"'));
+    // The assignment query still holds tenant-a's items as placeholder data for tenant-b.
+    expect(result.current.assignments).toEqual([assignment]);
+    expect(result.current.assignmentsIsLoading).toBe(true);
+    expect(result.current.isLoading).toBe(true);
+
+    releaseTenantB();
+
+    await waitFor(() => expect(result.current.assignments).toEqual([tenantBAssignment]));
+    expect(result.current.assignmentsIsLoading).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('reads assignments without a tenant scope for the list page', async () => {
+    const assignmentFilters: Array<string | undefined> = [];
+    const transport = createMockConnectTransport(
+      {},
+      {
+        onBillingProviderStatusGet: () => ({
+          object: { state: BillingProviderState.AVAILABLE, providerKey: 'm360' },
+        }),
+        onTenantBillingAssignmentsList: (req) => {
+          assignmentFilters.push(req.filter);
+          return { items: [assignment] };
+        },
+      },
+    );
+    const { result } = renderHook(() => useTenantBilling(), { wrapper: wrapperFor(transport) });
+
+    await waitFor(() => expect(result.current.assignments).toEqual([assignment]));
+
+    expect(assignmentFilters).toEqual([undefined]);
+  });
+
   it('skips the billing reads when billing is not configured', async () => {
     let accountCalls = 0;
     let assignmentCalls = 0;

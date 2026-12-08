@@ -61,7 +61,8 @@ func (e *OPAAuthorizationEvaluator) evaluateHumanRoles(
 	ctx context.Context, identity *AuthContext, method string, policy map[string]any, decision *AuthzDecision,
 ) error {
 	platformAdmin, _ := policy["is_admin"].(bool)
-	if !platformAdmin {
+	globalTenantScope, _ := policy["global_tenant_scope"].(bool)
+	if !platformAdmin && !globalTenantScope {
 		decision.SubjectTenants = slices.DeleteFunc(decision.SubjectTenants, func(tenant string) bool {
 			return tenant == "" || tenant == "*"
 		})

@@ -89,6 +89,10 @@ cloud_provider_admin_roles := {
   "cloud-provider-admin",
 }
 
+cloud_provider_idp_manager_roles := {
+  "cloud-provider-idp-manager",
+}
+
 # Tenant admin roles - users with these roles can manage users in their tenant
 tenant_admin_roles := {
   "tenant-admin",
@@ -210,6 +214,16 @@ is_admin if {
   role in cloud_provider_admin_roles
 }
 
+default global_tenant_scope = false
+global_tenant_scope if is_admin
+global_tenant_scope if is_cloud_provider_idp_manager
+
+default is_cloud_provider_idp_manager = false
+is_cloud_provider_idp_manager if {
+  some role in subject_realm_roles
+  role in cloud_provider_idp_manager_roles
+}
+
 # Check if an account is a tenant admin (can manage users AND IdP in their tenant):
 default is_tenant_admin = false
 is_tenant_admin if {
@@ -263,6 +277,7 @@ is_client if {
   not is_admin
   not is_tenant_admin
   not is_tenant_idp_manager
+  not is_cloud_provider_idp_manager
   not is_csi
   not is_reader
 }
@@ -324,7 +339,7 @@ human_role_names contains role if {
   uses_human_role_permissions
   not is_admin
   some role in subject_realm_roles
-  role in {"tenant-admin", "tenant-idp-manager", "tenant-reader", "cloud-provider-reader"}
+  role in {"cloud-provider-idp-manager", "tenant-admin", "tenant-idp-manager", "tenant-reader", "cloud-provider-reader"}
 }
 
 human_role_names contains "tenant-user" if {
@@ -824,7 +839,7 @@ service_account_namespace := split(input.auth.identity.user.username, ":")[2] if
 # Resolve the principal's home tenant independently of which tenants are visible.
 default subject_tenant := ""
 subject_tenant := "system" if {
-  is_admin
+  global_tenant_scope
 }
 subject_tenant := "system" if {
   is_csi
@@ -836,10 +851,10 @@ subject_tenant := input.auth.identity.managed_service_account_tenant if {
   is_managed_service_account_valid
 }
 subject_tenant := service_account_namespace if {
-  not is_admin
+  not global_tenant_scope
 }
 subject_tenant := tenant if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
   is_legacy_principal
   input.auth.identity.authnMethod == "jwt"
@@ -851,7 +866,7 @@ subject_tenant := tenant if {
 }
 
 subject_tenant_result = ["*"] if {
-  is_admin
+  global_tenant_scope
 }
 subject_tenant_result = ["*"] if {
   aap_secret_read_allowed
@@ -883,12 +898,12 @@ subject_tenant_result = ["*"] if {
   is_csi
 }
 subject_tenant_result = subject_tenants if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
   input.auth.identity.authnMethod == "jwt"
   is_legacy_principal
 }
 subject_tenant_result = [service_account_namespace] if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
 }

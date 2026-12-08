@@ -17,7 +17,7 @@ spec:
       serviceAccountName: {{ include "osac-infra.fullname" . }}-coredns-patch
       containers:
         - name: patch
-          image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
           command:
             - /bin/bash
             - -c

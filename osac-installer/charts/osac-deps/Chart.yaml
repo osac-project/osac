@@ -3,3 +3,8 @@ name: osac-deps
 description: CRD providers for OSAC (OLM subscriptions on OpenShift, upstream Helm on Kind)
 type: application
 version: 0.0.1
+
+dependencies:
+  - name: osac-common
+    version: ">=0.0.0-0"
+    repository: "file://../osac-common"

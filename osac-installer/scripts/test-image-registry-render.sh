@@ -3,6 +3,9 @@
 # Verify that global.imageRegistry rewrites every Helm-rendered OSAC image
 # without changing the default (empty registry) rendering.
 #
+# Run through `make image-registry-render-test`: each chart needs its
+# osac-common dependency built first.
+#
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

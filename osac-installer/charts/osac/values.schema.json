@@ -4,6 +4,10 @@
   "description": "Configuration values for Open Sovereign AI Cloud deployment",
   "type": "object",
   "properties": {
+    "osac-common": {
+      "type": "object",
+      "description": "Shared OSAC Helm library chart values (empty)."
+    },
     "global": {
       "type": "object",
       "description": "Values propagated unchanged into every subchart, shared between the umbrella chart's own templates and its subcharts. Use global.networking as the primary networking configuration API.",
@@ -323,6 +327,10 @@
       "type": "object",
       "description": "OSAC Operator configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "fabricDomainInventory": {
           "type": "object",
           "description": "Admin-managed map of exact Netris hostnames to BareMetalInstanceType ID strings. Creates osac-fabric-domain-inventory in the operator networking (release) namespace only when nonempty. No credentials or template configuration.",
@@ -796,6 +804,10 @@
         "certs"
       ],
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "enabled": {
           "type": "boolean",
           "description": "Deploy the fulfillment service",
@@ -1217,6 +1229,10 @@
       "type": "object",
       "description": "AAP bootstrap and instance configuration",
       "properties": {
+        "osac-common": {
+          "type": "object",
+          "description": "Shared OSAC Helm library chart values (empty)."
+        },
         "aap": {
           "type": "object",
           "properties": {
@@ -1676,6 +1692,10 @@
       "type": "object",
       "description": "OSAC UI web console configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "enabled": {
           "type": "boolean",
           "description": "Deploy the OSAC UI web console",
@@ -1853,6 +1873,10 @@
       "type": "object",
       "description": "OSAC Metering Service configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "image": {
           "type": "object",
           "properties": {
@@ -2063,6 +2087,10 @@
       "type": "object",
       "description": "Bare Metal Fulfillment Operator configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "image": {
           "type": "object",
           "properties": {

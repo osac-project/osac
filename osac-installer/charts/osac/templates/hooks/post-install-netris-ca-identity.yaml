@@ -30,7 +30,7 @@ spec:
       serviceAccountName: {{ include "osac.fullname" . }}-netris-ca-validate
       containers:
       - name: validate
-        image: "{{ include "osac.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         env:
         - name: HOME
           value: /tmp

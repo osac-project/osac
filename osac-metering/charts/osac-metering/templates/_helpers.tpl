@@ -60,7 +60,7 @@ Args: list of [context, saslSecretName]
 {{- $root := index . 0 -}}
 {{- $saslSecret := index . 1 -}}
 - name: fetch-kafka-secrets
-  image: "{{ include "osac-metering.imageRef" (dict "image" ($root.Values.cliImage | default "quay.io/openshift/origin-cli:4.20.0") "global" ($root.Values.global | default (dict))) }}"
+  image: "{{ include "osac-common.imageRef" (dict "image" ($root.Values.cliImage | default "quay.io/openshift/origin-cli:4.20.0") "global" ($root.Values.global | default (dict))) }}"
   env:
     - name: HOME
       value: /tmp
@@ -166,35 +166,3 @@ Args: adapter user name (also the consumer group name)
     - Read
   host: "*"
 {{- end -}}
-
-{{/*
-Rewrite an image reference for a mirror registry.
-Keep this helper in sync with the other OSAC charts.
-
-Arguments:
-  image  - full image reference, tag, or digest
-  global - the chart's global values map
-
-When global.imageRegistry is empty the image is returned unchanged.
-Otherwise the original registry host is replaced, preserving the repository
-path, tag, and digest. Images without a registry host get the override
-prepended.
-*/}}
-{{- define "osac-metering.imageRef" -}}
-{{- $image := .image -}}
-{{- $registry := "" -}}
-{{- if .global -}}
-{{- $registry = .global.imageRegistry | default "" -}}
-{{- end -}}
-{{- if and $registry $image -}}
-{{- $parts := splitList "/" $image -}}
-{{- $first := first $parts -}}
-{{- if and (gt (len $parts) 1) (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) -}}
-{{- printf "%s/%s" (trimSuffix "/" $registry) (join "/" (rest $parts)) -}}
-{{- else -}}
-{{- printf "%s/%s" (trimSuffix "/" $registry) $image -}}
-{{- end -}}
-{{- else -}}
-{{- $image -}}
-{{- end -}}
-{{- end }}

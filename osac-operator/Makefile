@@ -78,6 +78,7 @@ test: manifests generate fmt vet envtest ## Run tests.
 
 .PHONY: helm-lint
 helm-lint: ## Lint Helm charts.
+	helm dependency build charts/operator/
 	helm lint charts/operator/
 	helm lint charts/operator-crds/
 

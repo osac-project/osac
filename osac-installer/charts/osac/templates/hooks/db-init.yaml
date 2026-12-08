@@ -44,7 +44,7 @@ spec:
     spec:
       initContainers:
       - name: wait-for-cert
-        image: "{{ include "osac.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -euo
@@ -83,7 +83,7 @@ spec:
             drop: ["ALL"]
       containers:
       - name: psql
-        image: "{{ include "osac.imageRef" (dict "image" "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2" "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2" "global" (.Values.global | default (dict))) }}"
         command: ["/bin/bash", "/scripts/db-init.sh"]
         env:
         - name: INSTANCE_PREFIX

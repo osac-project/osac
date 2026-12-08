@@ -35,7 +35,7 @@ spec:
           secretName: fulfillment-api-tls
       containers:
       - name: envoy
-        image: "{{ include "fulfillment-service.imageRef" (dict "image" (printf "%s:%s" .Values.images.envoy.repository .Values.images.envoy.tag) "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.images.envoy.repository .Values.images.envoy.tag) "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: {{ .Values.images.envoy.pullPolicy }}
         volumeMounts:
         - name: config

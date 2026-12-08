@@ -36,7 +36,7 @@ spec:
       {{- end }}
       containers:
       - name: osac-ui
-        image: "{{ include "osac-ui.imageRef" (dict "image" .Values.images.ui "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.images.ui "global" (.Values.global | default (dict))) }}"
         {{ if ne .Values.images.pullPolicy "auto" }}
         imagePullPolicy: {{ .Values.images.pullPolicy }}
         {{ end }}

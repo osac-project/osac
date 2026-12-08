@@ -83,6 +83,7 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 
 .PHONY: helm-lint
 helm-lint: ## Lint Helm charts.
+	helm dependency build charts/operator/
 	helm lint charts/operator/
 	helm lint charts/operator-crds/
 

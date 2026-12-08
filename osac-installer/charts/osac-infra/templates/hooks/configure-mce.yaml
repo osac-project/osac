@@ -136,7 +136,7 @@ spec:
             name: osac-infra-hook-scripts
       containers:
         - name: configure-mce
-          image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
           env:
             - name: HOME
               value: /tmp

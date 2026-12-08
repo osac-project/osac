@@ -123,8 +123,18 @@ __pycache__
 /fulfillment-service/fulfillment-service
 /fulfillment-service/logs
 /fulfillment-service/osac
+/fulfillment-service/charts/*/charts/
+/fulfillment-service/charts/*/Chart.lock
 /fulfillment-service/osac-dev
 /fulfillment-service/.buf
+
+# osac-metering
+/osac-metering/charts/*/charts/
+/osac-metering/charts/*/Chart.lock
+
+# osac-ui
+/osac-ui/charts/*/charts/
+/osac-ui/charts/*/Chart.lock
 
 # osac-operator
 /osac-operator/bin/*

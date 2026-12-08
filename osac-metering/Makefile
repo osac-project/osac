@@ -11,6 +11,7 @@
 all: test lint
 
 helm-lint:
+	helm dependency build charts/osac-metering/
 	helm lint charts/osac-metering/
 
 test:

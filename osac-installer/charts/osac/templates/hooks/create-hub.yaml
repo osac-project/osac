@@ -65,7 +65,7 @@ spec:
       {{- include "osac.waitForFulfillment" . | nindent 6 }}
       containers:
       - name: create-hub
-        image: "{{ include "osac.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -euo

@@ -59,7 +59,7 @@ spec:
       serviceAccountName: osac-infra-reconcile-aap-reader
       containers:
       - name: reconcile
-        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command: ["/bin/bash", "/scripts/reconcile-aap-reader-client.sh"]
         env:
         - name: HOME

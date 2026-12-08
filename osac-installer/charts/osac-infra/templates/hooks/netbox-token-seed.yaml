@@ -76,7 +76,7 @@ spec:
       serviceAccountName: {{ .Release.Name }}-netbox-token-seed
       containers:
       - name: seed
-        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command: ["/bin/sh", "/scripts/netbox-token-seed.sh"]
         env:
         - name: OPERATOR_NS
@@ -148,7 +148,7 @@ spec:
       serviceAccountName: {{ .Release.Name }}-netbox-token-seed
       containers:
       - name: cleanup
-        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command: ["/bin/sh", "/scripts/netbox-token-cleanup.sh"]
         env:
         - name: OPERATOR_NS

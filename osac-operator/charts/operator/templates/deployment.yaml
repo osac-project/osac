@@ -37,7 +37,7 @@ spec:
           - --health-probe-bind-address=:8081
           - --metrics-bind-address=:8443
           - --fulfillment-ca-file=/etc/ca-bundle/bundle.pem
-        image: "{{ include "osac-operator.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         envFrom:
           - secretRef:

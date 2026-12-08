@@ -244,7 +244,7 @@ spec:
       automountServiceAccountToken: true
       initContainers:
         - name: cert-manager-package-debian
-          image: "{{ include "osac-infra.imageRef" (dict "image" ("quay.io/jetstack/trust-pkg-debian-bookworm:20250419-deb12u2.0") "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" ("quay.io/jetstack/trust-pkg-debian-bookworm:20250419-deb12u2.0") "global" (.Values.global | default (dict))) }}"
           imagePullPolicy: IfNotPresent
           args:
             - "/copyandmaybepause"
@@ -265,7 +265,7 @@ spec:
               type: RuntimeDefault
       containers:
         - name: trust-manager
-          image: "{{ include "osac-infra.imageRef" (dict "image" ("quay.io/jetstack/trust-manager:v0.20.0") "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" ("quay.io/jetstack/trust-manager:v0.20.0") "global" (.Values.global | default (dict))) }}"
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 6443

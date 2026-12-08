@@ -313,9 +313,21 @@ unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # One archive and repository per external subchart declared in the chart's
 # Chart.yaml; both lists are derived, so adding a dependency to osac-infra or
 # osac-devstack requires no Makefile change.
-INFRA_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); print "$(INFRA_CHART)/charts/" dep "-" $$2 ".tgz"} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
+INFRA_DEP_ARCHIVES := $(shell awk '\
+	/^dependencies:/ {deps = 1; next} \
+	deps && /^  - name:/ {dep = $$3; next} \
+	deps && /^    version:/ {gsub(/"/, ""); version = $$2; next} \
+	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(INFRA_CHART)/charts/" dep "-" version ".tgz"; next} \
+	deps && /^[^ ]/ {deps = 0} \
+' $(INFRA_CHART)/Chart.yaml)
 INFRA_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
-DEVSTACK_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); version = $$2} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
+DEVSTACK_DEP_ARCHIVES := $(shell awk '\
+	/^dependencies:/ {deps = 1; next} \
+	deps && /^  - name:/ {dep = $$3; next} \
+	deps && /^    version:/ {gsub(/"/, ""); version = $$2; next} \
+	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"; next} \
+	deps && /^[^ ]/ {deps = 0} \
+' $(CHARTS)/osac-devstack/Chart.yaml)
 DEVSTACK_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
@@ -1129,7 +1141,7 @@ install-osac: install-infra
 endif
 
 .PHONY: install-dry-run
-install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
+install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps helm-infra-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
 ifeq ($(PLATFORM),kind)
 	helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager \
@@ -1405,8 +1417,24 @@ helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
 helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
 	$(MAKE) helm-devstack-deps
 
+.PHONY: helm-component-deps
+helm-component-deps: ## Build component chart dependencies
+	@for chart in \
+		../osac-operator/charts/operator \
+		../fulfillment-service/charts/service \
+		../osac-aap/charts/aap \
+		../bare-metal-fulfillment-operator/charts/operator \
+		../osac-metering/charts/osac-metering \
+		../osac-csi-driver/charts/csi-driver \
+		../osac-csi-driver/charts/csi-backends \
+		../osac-ui/charts/ui \
+		$(DEPS_CHART); do \
+		helm dependency build "$$chart" || exit 1; \
+	done
+
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
+	helm dependency build $(DEPS_CHART)
 
 # One rule for every archive: `helm dependency build` vendors all declared
 # dependencies in a single pass, so any missing archive triggers a full build.
@@ -1422,17 +1450,19 @@ endif
 
 .PHONY: helm-devstack-deps
 helm-devstack-deps: $(DEVSTACK_DEP_ARCHIVES) ## Build osac-devstack Helm dependencies
-	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
-	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
-
-$(DEVSTACK_DEP_ARCHIVES):
 	@for repo in $(DEVSTACK_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done
+	helm dependency build ../osac-ui/charts/ui
+	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
+	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
 	helm dependency build $(CHARTS)/osac-devstack
 
+$(DEVSTACK_DEP_ARCHIVES):
+	@:
+
 .PHONY: image-registry-render-test
-image-registry-render-test: helm-deps helm-infra-deps ## Verify global.imageRegistry rewrites OSAC component images
+image-registry-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify global.imageRegistry rewrites OSAC component images
 	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
@@ -1442,14 +1472,14 @@ helm-lint: helm-deps helm-infra-deps image-registry-render-test ## Lint all char
 	helm lint $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
 
 .PHONY: helm-template
-helm-template: helm-infra-deps ## Dry-run render all templates
+helm-template: helm-deps helm-infra-deps ## Dry-run render all templates
 	helm template osac-deps $(DEPS_CHART)
 	helm template osac-infra $(INFRA_CHART)
 	helm template osac $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify CSI and storage-provider chart rendering
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \

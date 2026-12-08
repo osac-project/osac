@@ -8,7 +8,7 @@ Run from the OSAC repository root with the companion change checked out:
 
 import json
 import os
-import re
+import shutil
 import stat
 import subprocess
 from collections.abc import Callable
@@ -24,21 +24,52 @@ ROLE = b"osac-lvms-data"
 BY_ID = "/dev/disk/by-id/"
 DEFAULT_FLAVOR = "sno-4-22"
 DEFAULT_IMAGE = f"quay.io/osac-project/cluster-flavors:{DEFAULT_FLAVOR}"
+SCRIPTS = Path(".github/scripts")
+PREFLIGHT = SCRIPTS / "caas-lvms-preflight.sh"
+PROBE = SCRIPTS / "caas-lvms-guest-probe.py"
 Steps = dict[str, dict[str, Any]]
 Runner = tuple[Callable[[str, str], None], Callable[..., subprocess.CompletedProcess[str]]]
 
 
 @pytest.fixture
-def workflow() -> Steps:
+def companion() -> Path:
     directory = os.environ.get("OSAC_TEST_INFRA_DIR")
     if not directory:
         pytest.skip("Set OSAC_TEST_INFRA_DIR to the osac-test-infra checkout")
-    path = Path(directory) / ".github/workflows/e2e-caas-full-install.yml"
+    return Path(directory)
+
+
+@pytest.fixture
+def workflow(companion: Path) -> Steps:
+    path = companion / ".github/workflows/e2e-caas-full-install.yml"
     job = yaml.safe_load(path.read_text())["jobs"]["e2e"]
     steps = {step.get("id", step.get("name")): step for step in job["steps"]}
     if "lvms-disk" not in steps:
         pytest.fail("Check out the companion CaaS LVMS workflow or merge its staged change first")
     return steps
+
+
+def test_preflight_helpers_use_the_executing_workflow_revision(workflow: Steps) -> None:
+    checkout = workflow["Checkout management LVMS helpers"]
+    assert checkout["uses"] == workflow["Checkout repository"]["uses"]
+    assert checkout["with"] == {
+        "repository": "${{ job.workflow_repository }}",
+        "ref": "${{ job.workflow_sha }}",
+        "path": "${{ steps.boot.outputs.lvms-helpers-dir }}",
+        "persist-credentials": False,
+        "sparse-checkout-cone-mode": False,
+        "sparse-checkout": f"/{PREFLIGHT}\n/{PROBE}\n",
+    }
+    assert checkout["if"] == (
+        "steps.boot.outputs.lvms-by-id == 'true' && steps.boot.outputs.lvms-helpers-dir != '' && "
+        "job.workflow_repository != '' && job.workflow_sha != ''"
+    )
+    preflight = workflow["lvms-disk"]
+    assert preflight["if"] == "steps.boot.outputs.lvms-by-id == 'true'"
+    assert preflight["env"]["LVMS_HELPERS_DIR"] == checkout["with"]["path"]
+    order = list(workflow)
+    assert order.index("boot") < order.index("Checkout management LVMS helpers") < order.index("lvms-disk")
+    assert order.index("lvms-disk") < order.index("install-infra")
 
 
 @pytest.mark.parametrize(
@@ -87,7 +118,15 @@ def test_boot_opt_in_only_for_known_flavor(
         assert not (tmp_path / "commands").exists()
         return
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "output").read_text().strip() == f"lvms-by-id={expected}"
+    outputs = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
+    assert outputs.pop("lvms-by-id") == expected
+    if expected == "true":
+        helpers_dir = outputs.pop("lvms-helpers-dir")
+        assert helpers_dir.startswith(".caas-lvms-workflow.")
+        assert Path(helpers_dir).name == helpers_dir
+        assert (tmp_path / helpers_dir).is_dir()
+        assert not list((tmp_path / helpers_dir).iterdir())
+    assert not outputs
     call = (tmp_path / "commands").read_text().splitlines()
     assert call == [
         "python3",
@@ -132,16 +171,15 @@ def block(name: str, number: str, kind: str = "disk") -> dict[str, Any]:
     ],
 )
 def test_guest_preflight(
-    workflow: Steps,
+    companion: Path,
     capsys: pytest.CaptureFixture[str],
     data_letter: str,
     link_name: str,
     problem: str | None,
     error: str | None,
 ) -> None:
-    match = re.search(r"<<'PY'\n(.*?)\nPY\n", workflow["lvms-disk"]["run"], re.S)
-    assert match is not None
-    probe = compile(match.group(1), "CaaS LVMS guest probe", "exec")
+    probe_path = companion / PROBE
+    probe = compile(probe_path.read_text(), str(probe_path), "exec")
     data = f"/dev/sd{data_letter}"
     boot = "/dev/sda" if data_letter == "b" else "/dev/sdb"
     data_num, boot_num = ("8:16", "8:0") if data_letter == "b" else ("8:0", "8:16")
@@ -222,9 +260,9 @@ def test_guest_preflight(
     ):
         if error:
             with pytest.raises(SystemExit, match=error):
-                exec(probe, {})
+                exec(probe, {"__name__": "__main__"})
         else:
-            exec(probe, {})
+            exec(probe, {"__name__": "__main__"})
     assert capsys.readouterr().out.strip() == ("" if error else link)
 
 
@@ -243,6 +281,7 @@ def runner(tmp_path: Path) -> Runner:
                 **os.environ,
                 "PATH": f"{tmp_path}:{os.environ['PATH']}",
                 "GITHUB_OUTPUT": str(tmp_path / "output"),
+                "GITHUB_WORKSPACE": str(tmp_path),
                 "RUNNER_TEMP": str(tmp_path),
                 "INSTALLER_DIR": str(tmp_path),
                 "INSTALLER_NAMESPACE": "osac-test",
@@ -257,11 +296,22 @@ def runner(tmp_path: Path) -> Runner:
     return add_tool, run
 
 
-@pytest.mark.parametrize("probe_answer", ["valid", "failure", "unsafe", "two-nodes"])
+@pytest.mark.parametrize(
+    "probe_answer", ["valid", "failure", "unsafe", "two-nodes", "no-directory", "no-wrapper", "no-probe"]
+)
 def test_preflight_emits_only_verified_values(
-    workflow: Steps, runner: Runner, tmp_path: Path, probe_answer: str
+    companion: Path, workflow: Steps, runner: Runner, tmp_path: Path, probe_answer: str
 ) -> None:
     add_tool, run = runner
+    # Model the sparse workflow checkout alongside a caller's primary checkout.
+    (tmp_path / SCRIPTS).mkdir(parents=True)
+    (tmp_path / PREFLIGHT).write_text('echo "unexpected primary checkout wrapper" >&2\nexit 99\n')
+    (tmp_path / PROBE).write_text('raise SystemExit("unexpected primary checkout probe")\n')
+    helpers_dir = tmp_path / ".caas-lvms-workflow.fixture"
+    (helpers_dir / SCRIPTS).mkdir(parents=True)
+    for path, missing in [(PREFLIGHT, "no-wrapper"), (PROBE, "no-probe")]:
+        if probe_answer != missing:
+            shutil.copyfile(companion / path, helpers_dir / path)
     add_tool(
         "oc",
         """
@@ -273,7 +323,9 @@ def test_preflight_emits_only_verified_values(
             fi
             exit 0
         fi
+        [[ "$#" == 10 ]]
         [[ "$1 $2 $3 $4 $5 $6 $7 $8 $9" == 'debug --quiet node/sno -t=false -- chroot /host python3 -c' ]]
+        printf '%s' "${10}" > "$RUN_LOG"
         case "$PROBE_ANSWER" in
             valid) echo '/dev/disk/by-id/wwn-0x123';;
             unsafe) printf '/dev/disk/by-id/scsi-fixture\nextra output\n';;
@@ -281,7 +333,17 @@ def test_preflight_emits_only_verified_values(
         esac
     """,
     )
-    result = run(workflow["lvms-disk"], PROBE_ANSWER=probe_answer)
+    result = run(
+        workflow["lvms-disk"],
+        PROBE_ANSWER=probe_answer,
+        LVMS_HELPERS_DIR="" if probe_answer == "no-directory" else helpers_dir.name,
+    )
+    commands = tmp_path / "commands"
+    if probe_answer in {"valid", "failure", "unsafe"}:
+        assert commands.read_text() == (companion / PROBE).read_text().rstrip("\n")
+    else:
+        assert not commands.exists()
+    assert "unexpected primary checkout" not in result.stderr
     if probe_answer != "valid":
         assert result.returncode != 0, result.stdout
         assert not list(tmp_path.glob("caas-lvms.*.json"))

@@ -13,6 +13,7 @@ ROLE_COVERAGE_ENV = OSAC_TASK_COVERAGE_DIR=$(ROLE_COVERAGE_DIR) \
 ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report=json:$(ROLE_COVERAGE_DIR)/python.json
 
 helm-deps:
+	rm -f charts/aap/Chart.lock ../osac-csi-driver/charts/csi-driver/Chart.lock
 	helm dependency build --skip-refresh charts/aap
 	helm dependency build --skip-refresh ../osac-csi-driver/charts/csi-driver
 
@@ -32,7 +33,7 @@ test: helm-deps
 
 # Only what measures the two roles: the unit tests, then their targets on a
 # small Kind cluster of its own, without the setup of the whole of `make test`.
-role-coverage:
+role-coverage: helm-deps
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
 	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
 	$(ROLE_COVERAGE_ENV) tests/coverage/run_role_targets.sh

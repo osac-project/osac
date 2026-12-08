@@ -280,6 +280,7 @@ sandbox:
           cd osac-aap
           # --offline: collections are vendored and galaxy is not reachable.
           # --no-sync: setup synced .venv without the GitHub-only python-esiclient.
+          make helm-deps
           uv run --no-sync ansible-lint --offline .
           uv run --no-sync pytest -q tests/unit
         fi

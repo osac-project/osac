@@ -1588,7 +1588,7 @@ fulfillment-trust-render-test: helm-deps ## Check verified fulfillment transport
 	python3 scripts/test-fulfillment-trust-render.py
 
 .PHONY: service-account-idp-render-test
-service-account-idp-render-test: helm-infra-deps helm-osac-deps ## Check service-account management credentials and realm permissions
+service-account-idp-render-test: helm-component-deps helm-infra-deps helm-osac-deps ## Check service-account management credentials and realm permissions
 	python3 scripts/test-service-account-idp-render.py
 
 .PHONY: metering-auth-render-test
@@ -1600,7 +1600,7 @@ event-publisher-render-test: helm-deps ## Check the event publisher and metering
 	python3 scripts/test-event-publisher-render.py
 
 .PHONY: billing-render-test
-billing-render-test: helm-osac-deps ## Check billing provider config renders and validates
+billing-render-test: helm-component-deps helm-osac-deps ## Check billing provider config renders and validates
 	uv run --project .. python scripts/test-billing-render.py
 
 .PHONY: mce-render-test
@@ -1654,7 +1654,7 @@ dev-full-fedora-test: ## Check Mac Fedora image build/load and catalog create/up
 	python3 scripts/test-dev-full-fedora.py
 
 .PHONY: bmf-netbox-render-test
-bmf-netbox-render-test: helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
+bmf-netbox-render-test: helm-component-deps helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
 	uv run --project .. python scripts/test-bmf-netbox-render.py
 
 .PHONY: netris-ca-lifecycle-test
@@ -1697,5 +1697,5 @@ network-class-step-test: ## Test the installer NetworkClass step against a fake 
 	python3 scripts/test-network-class-step.py
 
 .PHONY: input-validation-test
-input-validation-test: helm-deps helm-infra-deps ## Test the upfront input-validation gate wiring and schema rejections
+input-validation-test: helm-component-deps helm-deps helm-infra-deps ## Test the upfront input-validation gate wiring and schema rejections
 	./scripts/test-input-validation.sh

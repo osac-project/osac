@@ -157,7 +157,9 @@ make helm-deps
 Infrastructure installation and chart validation download the TopoLVM version pinned in
 [`charts/osac-infra/Chart.yaml`](charts/osac-infra/Chart.yaml) if its
 archive is missing. Downloaded chart archives are ignored by Git.
-`make helm-deps` builds only the OSAC and devstack dependencies. Helm requires
+`make helm-deps` builds only the OSAC and devstack dependencies;
+`make helm-component-deps` builds the component chart dependencies used by the
+standalone render checks. Helm requires
 the TopoLVM archive when rendering or installing `osac-infra`, even when
 `topolvm.enabled` is false; the applicable targets prepare it automatically.
 

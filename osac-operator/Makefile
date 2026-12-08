@@ -74,6 +74,7 @@ vet: ## Run go vet against code.
 
 .PHONY: helm-deps
 helm-deps: ## Build the operator chart's Helm dependencies.
+	rm -f charts/operator/Chart.lock
 	helm dependency build --skip-refresh charts/operator
 
 .PHONY: test
@@ -81,8 +82,7 @@ test: manifests generate fmt vet envtest helm-deps ## Run tests.
 	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
 
 .PHONY: helm-lint
-helm-lint: ## Lint Helm charts.
-	helm dependency build charts/operator/
+helm-lint: helm-deps ## Lint Helm charts.
 	helm lint charts/operator/
 	helm lint charts/operator-crds/
 

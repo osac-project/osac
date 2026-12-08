@@ -744,11 +744,13 @@ if ok "$rc" && ! log_has "$WORK/s14t" "cannot be combined"; then
   pass "14t uninstall skips the values gate"
 else fail "14t uninstall skips the values gate (rc=$rc)"; fi
 
-# A CSV-quoted field keeps its commas: -f '"site,blue.yaml"' is one file
-# to Helm (the recipe shell strips the single quotes, pflag decodes the
-# CSV), so it is one file to the checker too.
+# A CSV-quoted field keeps its commas: -f "site,blue.yaml" reaches the
+# recipe as one argument carrying literal quotes (the shell does not
+# strip quotes from an unquoted expansion, so Helm receives them too);
+# the checker decodes them with shlex.split, so it is one file to the
+# checker as well.
 printf 'service:\n  ingress:\n    gatewayapi:\n      gatewayAddress: "192.0.2.99"\n' > "$WORK/site,blue.yaml"
-rc=$(run_make "$WORK/s14u" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f '\"$WORK/site,blue.yaml\"'")
+rc=$(run_make "$WORK/s14u" -- install-osac INGRESS_DRIVER=gatewayapi INSTANCE_VALUES_EXTRA="-f \"${WORK}/site,blue.yaml\"")
 if ! ok "$rc" && log_has "$WORK/s14u" "cannot be combined with INGRESS_DRIVER=gatewayapi" \
    && log_has "$WORK/s14u" "site,blue.yaml"; then
   pass "14u CSV-quoted comma filename checked as one file"

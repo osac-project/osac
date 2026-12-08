@@ -842,6 +842,10 @@
                   "type": "string",
                   "description": "gRPC route request timeout; must stay 0s (uncapped) for streams"
                 },
+                "grpcUnaryRequestTimeout": {
+                  "type": "string",
+                  "description": "Request timeout for the unary gRPC catch-all; bounded (300s) like the Envoy driver, while stream routes stay uncapped"
+                },
                 "restRequestTimeout": {
                   "type": "string",
                   "description": "REST route request timeout"

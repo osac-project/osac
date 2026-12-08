@@ -38,7 +38,6 @@ from __future__ import annotations
 import csv
 import glob
 import os
-import shlex
 import sys
 from typing import Iterator
 
@@ -64,10 +63,14 @@ def values_pieces() -> Iterator[str]:
     """Yield every values-file argument piece Helm receives.
 
     The recipes pass the lists to Helm unquoted, so the shell word-splits
-    them with quote removal first; split the same way here (shlex, with a
-    plain whitespace fallback when the quotes do not balance - the recipe
-    shell would mangle those too, and Helm fails on its own). The shell
-    then glob-expands the words; expand the same patterns here (sorted,
+    and glob-expands them - but quote characters inside a variable
+    expansion are not shell syntax, so the shell does NOT remove them:
+    Helm receives quotes from the value as literal characters, and its
+    CSV decode of the string-slice flag is what handles them (-f
+    "file,with,commas.yaml" is one file to Helm). Split on plain
+    whitespace here to mirror that; stripping quotes the way shlex does
+    would let a CSV-quoted overlay slip past the check. The shell then
+    glob-expands the words; expand the same patterns here (sorted,
     like the shell) so a globbed overlay cannot slip past the check.
     Helm's flag parser accepts every attached spelling of the values flag
     (-f=x, -fx, --values=x) and, being a string-slice flag, decodes every
@@ -81,10 +84,7 @@ def values_pieces() -> Iterator[str]:
     combined = " ".join(
         [os.environ.get("INSTANCE_VALUES", ""), os.environ.get("INSTANCE_VALUES_EXTRA", "")]
     )
-    try:
-        words = shlex.split(combined)
-    except ValueError:
-        words = combined.split()
+    words = combined.split()
     for word in words:
         if word in ("-f", "--values"):
             continue

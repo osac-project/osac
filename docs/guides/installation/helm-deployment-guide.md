@@ -613,6 +613,55 @@ resource. Helm 3 does not support `--force-conflicts`.
 reference, and verification steps; see the
 [customer install guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/customer-install-guide.md).
 
+## Gateway API ingress (experimental)
+
+The default ingress driver is the bundled Envoy proxy. As an alternative,
+`INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
+Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
+`openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
+to the Gateway's Service. OpenShift only — on Kind/dev the Envoy Gateway
+above stays.
+
+Prerequisites beyond the usual `oc`, Helm and git:
+
+* **OpenShift 4.22 or later** — the driver renders `BackendTLSPolicy/v1`,
+  which the cluster's Gateway API bundle provides from 4.22.
+* **GNU Make 4.4 or later** — the install-time values gate passes exported
+  variables to `$(shell)` calls, which older makes (RHEL 9 ships 4.3) do
+  not support. The gate stops with an explicit error naming the version.
+* **`uv`** — the gate's values checker (`scripts/check-gateway-address.py`)
+  runs under `uv`, fetching PyYAML from PyPI on first run. Air-gapped hosts
+  need the dependency pre-seeded.
+
+Installation is two steps, one per release:
+
+```bash
+# Phase 1b: enable the Gateway API machinery in osac-infra
+make install-infra ... INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
+
+# Phase 2: select the driver
+make install-osac ... INGRESS_DRIVER=gatewayapi
+```
+
+(`gatewayapi.enabled: true` in `my-infra-values.yaml` works too; the
+`--set` form is what the preflight error suggests when the GatewayClass is
+missing.)
+
+The Gateway identity comes from installer variables, not the values file:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGRESS_DRIVER` | `envoy` | `gatewayapi` selects this driver. |
+| `GATEWAY_NAME` | `osac-gateway-$(NS)` | Gateway name; namespaces longer than 32 characters need an explicit shorter name (the CIO appends the GatewayClass to the Service name, 63-char cap). |
+| `GATEWAY_NAMESPACE` | `openshift-ingress` | Where the CIO runs gateways. |
+| `GATEWAY_CLASS_NAME` | `openshift-default` | The CIO-managed GatewayClass. |
+
+Keep `service.ingress.gatewayapi.gatewayAddress` **empty** in this mode:
+the installer's bridge owns the wiring, and a chart-managed static address
+conflicts with it. The values gate checks every values file and overlay
+before install and fails with the offending file named; the same gate is
+skipped on uninstall so a stale setting cannot block teardown.
+
 ## Phase-1 Parameters
 
 The same values file (`my-infra-values.yaml`) is passed to both `osac-deps`

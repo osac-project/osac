@@ -67,12 +67,12 @@ spec:
       port: 8000
     timeouts:
       request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
-  # gRPC catch-all (all services) -> grpc-server
+  # gRPC catch-all (unary; all services) -> grpc-server
   - matches:
     - path: { type: PathPrefix, value: / }
     backendRefs:
     - name: fulfillment-grpc-server
       port: 8000
     timeouts:
-      request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+      request: {{ .Values.ingress.gatewayapi.grpcUnaryRequestTimeout | quote }}
 {{- end }}

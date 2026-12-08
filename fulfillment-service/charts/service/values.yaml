@@ -91,8 +91,11 @@ ingress:
     # are not rendered here and the installer's gateway-bridge.sh
     # maintains them against the ready gateway Pod IPs.
     gatewayAddress: ""
-    # Request timeouts. gRPC stream routes MUST be 0s (uncapped); REST stays bounded.
+    # Request timeouts. gRPC stream routes (Watch, console websockets and
+    # ConsoleProxy/Connect) MUST be 0s (uncapped); unary gRPC and REST stay
+    # bounded, matching the Envoy driver's per-route bounds.
     grpcRequestTimeout: "0s"
+    grpcUnaryRequestTimeout: "300s"
     restRequestTimeout: "300s"
     jwksRequestTimeout: "10s"
     # ConfigMap (keyed ca.crt) for BackendTLSPolicy upstream validation.

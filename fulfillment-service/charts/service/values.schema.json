@@ -16,6 +16,7 @@
             "gatewayName": { "type": "string" },
             "gatewayAddress": { "type": "string" },
             "grpcRequestTimeout": { "type": "string" },
+            "grpcUnaryRequestTimeout": { "type": "string" },
             "restRequestTimeout": { "type": "string" },
             "jwksRequestTimeout": { "type": "string" },
             "backendCaConfigMap": { "type": "string" },

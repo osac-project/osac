@@ -14,8 +14,9 @@ specific language governing permissions and limitations under the License.
 {{/*
 External (public) routes. Precedence is specificity-driven: Exact/Prefix beat the
 broad gRPC RegEx, which the Gateway API spec leaves implementation-specific. Connect
-MUST be Exact so it is not shadowed by the unary catch-all (OSAC-7243 ISSUE-2). All
-gRPC rules use request:0s so long-lived streams are never request-capped (D5).
+MUST be Exact so it is not shadowed by the unary catch-all (OSAC-7243 ISSUE-2). gRPC
+stream rules (console websockets, Connect) use request:0s so they are never
+request-capped (D5); the unary catch-all stays bounded at 300s like the Envoy driver.
 */}}
 {{- if eq .Values.ingress.driver "gatewayapi" }}
 apiVersion: gateway.networking.k8s.io/v1
@@ -76,5 +77,5 @@ spec:
     - name: fulfillment-grpc-server
       port: 8000
     timeouts:
-      request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+      request: {{ .Values.ingress.gatewayapi.grpcUnaryRequestTimeout | quote }}
 {{- end }}

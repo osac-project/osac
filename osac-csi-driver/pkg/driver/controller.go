@@ -51,7 +51,7 @@ func NewControllerServer(vc fulfillment.VolumeClient, proxyMgr *proxy.Manager, v
 	return &ControllerServer{
 		volumes:             vc,
 		proxyMgr:            proxyMgr,
-		vendorControllers:   vendorControllers,
+		vendorControllers:   normalizeVendorControllers(vendorControllers),
 		clusterID:           clusterID,
 		pollInitialInterval: defaultPollInitialInterval,
 		pollMaxInterval:     defaultPollMaxInterval,

@@ -355,8 +355,8 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, bmh))
-	if len(nics) == 0 {
-		return nil, fmt.Errorf("BareMetalHost %s has no NIC inventory despite being allocated", inventoryHostID)
+	if err := ValidateHostNICs(inventoryHostID, nics); err != nil {
+		return nil, err
 	}
 	return nics, nil
 }

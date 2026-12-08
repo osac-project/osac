@@ -18,6 +18,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -1243,6 +1244,9 @@ func TestGetHostNICs(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error when no NIC data in either source, got nil")
 		}
+		if !errors.Is(err, ErrNICInventoryUnavailable) {
+			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
+		}
 	})
 
 	t.Run("returns error when HardwareData is present but empty and status is empty", func(t *testing.T) {
@@ -1252,6 +1256,9 @@ func TestGetHostNICs(t *testing.T) {
 		_, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
 		if err == nil {
 			t.Fatal("expected error for empty HardwareData and empty status, got nil")
+		}
+		if !errors.Is(err, ErrNICInventoryUnavailable) {
+			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
 		}
 	})
 

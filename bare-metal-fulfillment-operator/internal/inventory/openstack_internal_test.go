@@ -18,6 +18,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -125,6 +126,9 @@ func TestGetHostNICs_OpenStack(t *testing.T) {
 		_, err := c.GetHostNICs(context.Background(), "test-node-uuid")
 		if err == nil {
 			t.Fatal("expected error for empty port list, got nil")
+		}
+		if !errors.Is(err, ErrNICInventoryUnavailable) {
+			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
 		}
 	})
 

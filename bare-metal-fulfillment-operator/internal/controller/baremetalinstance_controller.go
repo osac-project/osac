@@ -645,6 +645,15 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	}
 	nics, err := r.InventoryClient.GetHostNICs(ctx, bmi.Spec.ExternalHostID)
 	if err != nil {
+		if errors.Is(err, inventory.ErrNICDiscoveryUnsupported) {
+			// Preserve the existing "NIC data unavailable" flow: record empty
+			// hardware and allow the instance to proceed.
+			bmi.Status.Hardware = &v1alpha1.BareMetalHardware{}
+			return nil
+		}
+		if !errors.Is(err, inventory.ErrNICInventoryUnavailable) {
+			return fmt.Errorf("%w: %w", inventory.ErrNICInventoryUnavailable, err)
+		}
 		return err
 	}
 	hw := &v1alpha1.BareMetalHardware{}

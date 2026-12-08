@@ -1172,6 +1172,7 @@ var _ = Describe("NetBox GetHostNICs", func() {
 			GetHostNICs(ctx, "baremetal/netbox-42")
 
 		Expect(err).To(MatchError(ContainSubstring("netbox-42 has no NIC inventory")))
+		Expect(errors.Is(err, ErrNICInventoryUnavailable)).To(BeTrue())
 		Expect(got).To(BeNil())
 	})
 

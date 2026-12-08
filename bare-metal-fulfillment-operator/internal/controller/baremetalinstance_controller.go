@@ -651,9 +651,9 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 			bmi.Status.Hardware = &v1alpha1.BareMetalHardware{}
 			return nil
 		}
-		if !errors.Is(err, inventory.ErrNICInventoryUnavailable) {
-			return fmt.Errorf("%w: %w", inventory.ErrNICInventoryUnavailable, err)
-		}
+		// Return the backend error unchanged so callers can classify it
+		// (transient, permanent, auth, etc.) instead of seeing a blanket
+		// "NIC inventory unavailable" wrapper.
 		return err
 	}
 	hw := &v1alpha1.BareMetalHardware{}

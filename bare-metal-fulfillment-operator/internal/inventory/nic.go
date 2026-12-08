@@ -30,8 +30,7 @@ var (
 	ErrNICDiscoveryUnsupported = errors.New("NIC discovery is not supported")
 
 	// ErrNICInventoryUnavailable indicates that the backend supports NIC
-	// discovery, but NIC data is unavailable for an allocated host, either
-	// because the result was empty or because the backend call failed.
+	// discovery, but an allocated host has no NIC data.
 	ErrNICInventoryUnavailable = errors.New("NIC inventory is unavailable")
 )
 

@@ -1726,7 +1726,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				}
 			})
 
-			It("returns error and sets Phase=Progressing when GetHostNICs fails", func() {
+			It("returns the backend error unchanged and keeps Phase=Progressing", func() {
 				backendErr := errors.New("inventory backend unavailable")
 				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, backendErr
@@ -1736,7 +1736,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 				Expect(err).To(MatchError(ContainSubstring("inventory backend unavailable")))
 				Expect(errors.Is(err, backendErr)).To(BeTrue())
-				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeTrue())
+				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeFalse())
 				Expect(result).To(Equal(ctrl.Result{}))
 				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
 			})
@@ -2746,7 +2746,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 		})
 
 		Context("when GetHostNICs returns an error", func() {
-			It("wraps the error as NIC inventory unavailable and leaves Hardware nil", func() {
+			It("returns the backend error unchanged and leaves Hardware nil", func() {
 				backendErr := errors.New("inventory backend unavailable")
 				invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, backendErr
@@ -2756,6 +2756,17 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 				Expect(err).To(MatchError(ContainSubstring("inventory backend unavailable")))
 				Expect(errors.Is(err, backendErr)).To(BeTrue())
+				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeFalse())
+				Expect(bmi.Status.Hardware).To(BeNil())
+			})
+
+			It("returns ErrNICInventoryUnavailable unchanged", func() {
+				invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
+					return nil, fmt.Errorf("%w: host test-host has no NIC inventory", inventory.ErrNICInventoryUnavailable)
+				}
+
+				err := reconcilerForNICs.reconcileNICMetadata(ctx, bmi)
+
 				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeTrue())
 				Expect(bmi.Status.Hardware).To(BeNil())
 			})
@@ -2810,7 +2821,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				err := reconcilerForNICs.reconcileNICMetadata(ctx, bmi)
 				Expect(err).To(MatchError(ContainSubstring("BMH is not ready")))
 				Expect(errors.Is(err, unavailableErr)).To(BeTrue())
-				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeTrue())
+				Expect(errors.Is(err, inventory.ErrNICInventoryUnavailable)).To(BeFalse())
 				Expect(bmi.Status.Hardware).To(BeNil())
 
 				err = reconcilerForNICs.reconcileNICMetadata(ctx, bmi)

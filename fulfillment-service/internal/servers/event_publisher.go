@@ -1385,6 +1385,7 @@ func billingStateForAssignment(
 		}
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED
 	}
+	// A current assignment decides the state, even when billing is turned off later.
 	switch connectionState {
 	case privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING.String():
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING

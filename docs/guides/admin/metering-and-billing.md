@@ -190,15 +190,24 @@ Two paths connect them:
 
 ### External billing account id
 
-Metering reads `status.external_billing_account_id` from the tenant's current
-billing assignment when it produces each usage heartbeat. It copies the value
-to the heartbeat's `external_billing_account_id` only when the tenant has a
-`CONNECTED` assignment to an `ACTIVE` billing account. The field is omitted
-otherwise: when billing is off, when the tenant has no current assignment or
-its assignment is `PENDING` or `FAILED`, when the account is inactive or has no
-token, and even if the tenant's `spec.external_billing_id` is set. The value is
-the assignment's provider-agnostic attribution token, not the tenant id or a
-provider-native account id.
+The event publisher stamps each event with the tenant's private
+`spec.external_billing_id` and billing state, and metering copies the token to
+the heartbeat's `external_billing_account_id` only while that state is
+`CONNECTED` and the token is non-empty. `CONNECTED` means the tenant's current
+assignment was validated against an `ACTIVE` billing account. The field is
+omitted otherwise: when the tenant has no current assignment, when its
+assignment is `PENDING` or `FAILED`, when the account is inactive or the token
+is empty, and when billing is off and the tenant has no assignment. A manual
+`spec.external_billing_id` without an assignment is also omitted, because the
+state is then `NOT_ASSIGNED` or `BILLING_NOT_CONFIGURED`.
+
+A current assignment decides the state even when billing is turned off
+afterwards. If a tenant was linked while billing was configured, its
+`CONNECTED` assignment keeps sending the token until the assignment is
+replaced or closed.
+
+The value is the assignment's provider-agnostic attribution token, not the
+tenant id or a provider-native account id.
 
 Any reader granted the heartbeat topics can read the copied value. Treat it as
 a routing label the billing system uses to route the charge. Reassignment
@@ -261,9 +270,9 @@ provider unset and the chart renders no billing configuration at all; the
 catalog-pricing cache settings below are separate and always render.
 
 Only `provider.key` also reaches the event publisher, set there as
-`OSAC_BILLING_PROVIDER` and read for presence alone to decide whether usage
-events carry a billing state. The base URL, credential and tuning variables
-stay on the gRPC server.
+`OSAC_BILLING_PROVIDER` and read for presence alone to choose the state a
+tenant without an assignment reports. The base URL, credential and tuning
+variables stay on the gRPC server.
 
 The credential never lives in values: name an existing Secret key in
 `credentialSecret`, and the chart mounts it into the gRPC server and passes

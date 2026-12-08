@@ -960,6 +960,8 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	privatev1.RegisterNATGatewaysServer(registrar, privateNATGatewaysServer)
 
+	// Quota APIs stay registered when enforcement is off: the provider seeds limits and the
+	// tenant/project controllers delete quota rows.
 	// Create the public quota limits server:
 	deps.Logger.InfoContext(ctx, "Creating quota limits server")
 	quotaLimitsServer, err := servers.NewQuotaLimitsServer().

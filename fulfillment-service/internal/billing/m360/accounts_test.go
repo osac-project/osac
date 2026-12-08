@@ -381,18 +381,25 @@ var _ = Describe("M360 accounts", func() {
 				LocalDuplicate: func(context.Context, string, string) (bool, error) { return false, nil },
 			})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(res.Value).ToNot(BeEmpty())
+			expectedValue := ""
 			if providerValue != "" {
-				Expect(res.Value).To(Equal(providerValue))
+				expectedValue = providerValue
 			} else if localValue != "" {
-				Expect(res.Value).To(Equal(localValue))
+				expectedValue = localValue
 			}
+			Expect(res.Value).To(Equal(expectedValue))
 			Expect(res.ProviderMatches).To(Equal(matches))
-			Expect(fake.hits.Load()).To(Equal(int32(2)), "one account read and one complete exact carrier scan")
+			expectedRequests := int32(2)
+			if expectedValue == "" {
+				expectedRequests = 1
+			}
+			Expect(fake.hits.Load()).To(Equal(expectedRequests))
 			Expect((<-queries).Get("q")).To(BeEmpty())
-			Expect((<-queries).Get("q")).To(Equal(res.Value))
+			if expectedValue != "" {
+				Expect((<-queries).Get("q")).To(Equal(res.Value))
+			}
 		},
-		Entry("generates locally", "", "", 0),
+		Entry("neither side set", "", "", 0),
 		Entry("retains locally", "", " local\t", 0),
 		Entry("adopts provider bytes", " provider\t", "", 1),
 		Entry("retains equal bytes", " equal\t", " equal\t", 1),

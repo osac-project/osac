@@ -737,7 +737,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		return row, status.Error(codes.PermissionDenied, "tenant is outside the authorized billing assignment scope")
 	}
 	// Reserved platform tenants never have billing accounts or correlation IDs. Reject before
-	// generating a correlation ID, or performing any provider I/O, including Update/Signal of a legacy row.
+	// resolving a correlation value or performing provider I/O, including Update/Signal of a legacy row.
 	if in.TenantID == auth.SharedTenant || in.TenantID == auth.SystemTenant {
 		return row, status.Error(codes.InvalidArgument, "reserved tenants cannot have billing assignments")
 	}
@@ -826,8 +826,10 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		state = tbaStateConnected
 	case 0:
 		state = tbaStatePending
-		message = billing.ReasonProviderCorrelationWriteUnsupported +
-			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
+		message = billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"
+		if resolution.Value != "" {
+			message += " to the external_billing_account_id shown by BillingAccounts.List"
+		}
 	default:
 		return nil, &billing.CorrelationResolutionError{
 			Reason: billing.ReasonAccountAmbiguous,
@@ -872,7 +874,9 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 	if strings.TrimSpace(storedToken) != "" && storedToken != resolution.Value {
 		return nil, errAssignChanged
 	}
-	mergedAccount.GetStatus().SetExternalBillingAccountId(resolution.Value)
+	if resolution.Value != "" {
+		mergedAccount.GetStatus().SetExternalBillingAccountId(resolution.Value)
+	}
 	if !proto.Equal(mergedAccount, latest.account) {
 		if _, err = s.accounts.Update().SetObject(mergedAccount).Do(txCtx); err != nil {
 			return nil, err

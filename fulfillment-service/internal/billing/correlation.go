@@ -18,12 +18,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	osacuuid "github.com/osac-project/osac/fulfillment-service/internal/uuid"
 )
-
-// maxGenerateAttempts bounds retries when a generated value collides with another local billing_account row.
-const maxGenerateAttempts = 5
 
 // Stable reasons ResolveAccountCorrelationID reports; callers map them to FAILED_PRECONDITION/<reason> statuses.
 const (
@@ -46,12 +41,6 @@ type CorrelationResolutionError struct {
 
 func (e *CorrelationResolutionError) Error() string {
 	return fmt.Sprintf("billing correlation resolution: %s", e.Reason)
-}
-
-// NewCorrelationValue returns a new, provider-agnostic correlation value, never derived from an OSAC or provider
-// identifier. Generating it here keeps the value format out of each adapter, which owns the native read mapping.
-func NewCorrelationValue() string {
-	return osacuuid.New()
 }
 
 // LocalCorrelationLookup reports whether value is already stored on another billing_account row, excluding
@@ -77,23 +66,23 @@ type AccountCorrelationInput struct {
 // Resolution is the outcome of ResolveAccountCorrelationID. The caller persists Value in its own transaction;
 // this function never writes billing_accounts.data->'status'->>'external_billing_account_id'.
 type Resolution struct {
-	// Value is the correlation value to persist in OSAC. Always set on success.
+	// Value is the correlation value to persist in OSAC, or empty when neither side has a value.
 	Value string
 	// ProviderMatches is 1 only when the selected account reports Value and is its sole carrier in the complete
-	// exact-value scan. Zero means the scan found no carrier, so the caller keeps the assignment PENDING.
+	// exact-value scan. Zero means no provider carrier was established, so the caller keeps the assignment PENDING.
 	ProviderMatches int
 }
 
-// ResolveAccountCorrelationID applies the correlation-id precedence for one account: generate, adopt, or report a
+// ResolveAccountCorrelationID applies the correlation-id precedence for one account: retain, adopt, or report a
 // conflict. It performs only provider reads; the caller commits Resolution.Value itself after the read-only checks.
 //
-// Every successful outcome makes one selected-account read and one complete exact-value carrier walk, bounded by
+// A selected-account read is followed by a complete exact-value carrier walk when a value is available, bounded by
 // MaxListPages and the caller's context deadline. A provider-present value must have the selected native identity as
 // its sole carrier to count as a match. When the selected account's read was absent, any carrier contradicts that
-// observation and fails with ACCOUNT_AMBIGUOUS. Zero carriers leave the resolved value PENDING for manual remediation.
+// observation and fails with ACCOUNT_AMBIGUOUS. Zero carriers leave the value PENDING for manual remediation.
 //
 // A nonblank established value is never trimmed or rotated. LocalDuplicate is only a check, not a reservation;
-// final persistence remains the caller's responsibility. Generated local collisions permit at most five attempts.
+// final persistence remains the caller's responsibility.
 func ResolveAccountCorrelationID(ctx context.Context, account AccountCorrelationInput) (Resolution, error) {
 	selected, err := account.Adapter.GetAccount(ctx, account.Ref)
 	if err != nil {
@@ -111,9 +100,9 @@ type AccountStateObservation struct {
 	At    time.Time
 }
 
-// ResolveObservedAccountCorrelationID uses the caller's selected-account read without fetching it again. In addition
-// to the correlation result it returns explicit state from the selected carrier, if found. The caller checks account
-// eligibility using both observations; the absence of a carrier is not a state observation.
+// ResolveObservedAccountCorrelationID uses the caller's selected-account read without fetching it again. It returns
+// an adopted or retained value (empty when neither side has one) and explicit state from the selected carrier, if found.
+// The caller checks eligibility using both observations; the absence of a carrier is not a state observation.
 func ResolveObservedAccountCorrelationID(ctx context.Context, account AccountCorrelationInput,
 	selected Account,
 ) (Resolution, *AccountStateObservation, error) {
@@ -145,11 +134,7 @@ func ResolveObservedAccountCorrelationID(ctx context.Context, account AccountCor
 		}
 
 	default:
-		var err error
-		candidate, err = account.generate(ctx)
-		if err != nil {
-			return Resolution{}, nil, err
-		}
+		candidate = ""
 	}
 
 	carriers, selectedCarrier, err := account.scanProviderCarriers(ctx, candidate)
@@ -164,23 +149,7 @@ func ResolveObservedAccountCorrelationID(ctx context.Context, account AccountCor
 	return Resolution{Value: candidate, ProviderMatches: carriers}, selectedCarrier, nil
 }
 
-// generate produces a new value absent on both sides, retrying on a local collision up to maxGenerateAttempts.
-func (account AccountCorrelationInput) generate(ctx context.Context) (string, error) {
-	for attempt := 0; attempt < maxGenerateAttempts; attempt++ {
-		candidate := NewCorrelationValue()
-		conflict, err := account.LocalDuplicate(ctx, candidate, account.AccountID)
-		if err != nil {
-			return "", err
-		}
-		if !conflict {
-			return candidate, nil
-		}
-	}
-	return "", &CorrelationResolutionError{Reason: ReasonAccountCorrelationConflict}
-}
-
 // checkLocalDuplicate fails with ACCOUNT_CORRELATION_CONFLICT when value is stored on a different local row.
-// Generated values regenerate on collision instead (see generate).
 func (account AccountCorrelationInput) checkLocalDuplicate(ctx context.Context, value string) error {
 	conflict, err := account.LocalDuplicate(ctx, value, account.AccountID)
 	if err != nil {
@@ -192,15 +161,19 @@ func (account AccountCorrelationInput) checkLocalDuplicate(ctx context.Context, 
 	return nil
 }
 
-// scanProviderCarriers runs one bounded exact-value provider scan, reporting how many accounts carry value and
-// the state observation of the selected carrier, if present. The adapter's q parameter only narrows candidates; its
-// equality filter decides each match, and the walk stays bounded by MaxListPages, so a provider that never ends the
-// match list is MALFORMED rather than merely ambiguous.
+// scanProviderCarriers runs one bounded exact-value provider scan for a nonempty value, reporting how many accounts
+// carry value and the state observation of the selected carrier, if present. The adapter's q parameter only narrows
+// candidates; its equality filter decides each match, and the walk stays bounded by MaxListPages, so a provider that
+// never ends the match list is MALFORMED rather than merely ambiguous.
 //
 // The carrier identity is the point of the scan: the selected account's own read and the match list are two provider
 // observations, and a provider that reports the value on the account but only ever lists a different carrier makes
 // them disagree. Counting alone would report that foreign account as this account's match.
 func (account AccountCorrelationInput) scanProviderCarriers(ctx context.Context, value string) (int, *AccountStateObservation, error) {
+	if value == "" {
+		// An empty ExternalID filter means no filter for some adapters; do not enumerate every account.
+		return 0, nil, nil
+	}
 	observedAt := time.Now().UTC()
 	carriers := 0
 	var selected *AccountStateObservation

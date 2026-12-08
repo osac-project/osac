@@ -962,6 +962,67 @@ var _ = Describe("Generic mapper", func() {
 		}
 	})
 
+	It("batches ID-based Secret metadata lookups across list items", func() {
+		privateObjects := []*privatev1.Cluster{
+			privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SshKey: privatev1.SecretReference_builder{Id: "protected-secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+			privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SshKey: privatev1.SecretReference_builder{Id: "ordinary-secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+		batchCalls := 0
+		singleCalls := 0
+		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+			SetLogger(logger).
+			SetSecretReferenceLookup(func(
+				_ context.Context, tenant, project, id, name string,
+			) (*references.ResolvedRef, error) {
+				singleCalls++
+				return &references.ResolvedRef{ID: id, Tenant: tenant, Project: project}, nil
+			}).
+			SetSecretReferenceBatchLookup(func(
+				_ context.Context,
+				requests []secretReferenceLookupRequest,
+			) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+				batchCalls++
+				results := make(map[secretReferenceLookupRequest]secretReferenceLookupResult, len(requests))
+				for _, request := range requests {
+					project := "apps"
+					if request.id == "protected-secret-id" {
+						project = "system"
+					}
+					results[request] = secretReferenceLookupResult{
+						resolved: &references.ResolvedRef{
+							ID: request.id, Name: request.name, Tenant: request.tenant, Project: project,
+						},
+					}
+				}
+				return results, nil
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		preparedContext, err := mapper.prepareSecretReferenceLookups(ctx, privateObjects...)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(batchCalls).To(Equal(1))
+
+		publicObjects := make([]*publicv1.Cluster, len(privateObjects))
+		for index, privateObject := range privateObjects {
+			publicObjects[index] = &publicv1.Cluster{}
+			Expect(mapper.Copy(preparedContext, privateObject, publicObjects[index])).To(Succeed())
+		}
+		Expect(singleCalls).To(BeZero())
+		Expect(publicObjects[0].GetSpec().GetSshKey().GetId()).To(BeEmpty())
+		Expect(publicObjects[1].GetSpec().GetSshKey().GetId()).To(Equal("ordinary-secret-id"))
+	})
+
 	It("withholds a Secret reference when metadata lookup fails", func() {
 		privateObject := privatev1.Cluster_builder{
 			Metadata: privatev1.Metadata_builder{Tenant: "acme"}.Build(),

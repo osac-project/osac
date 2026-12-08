@@ -156,6 +156,11 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
 		return
 	}
+	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
+		return
+	}
 	lookupWithTransaction := func(
 		ctx context.Context,
 		tenant, project, id, name string,
@@ -167,9 +172,23 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 			return secretReferenceLookup(txCtx, tenant, project, id, name)
 		})
 	}
+	batchLookupWithTransaction := func(
+		ctx context.Context,
+		requests []secretReferenceLookupRequest,
+	) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+		if _, txErr := database.TxFromContext(ctx); txErr == nil {
+			return secretReferenceBatchLookup(ctx, requests)
+		}
+		return database.WithNewTx(ctx, func(txCtx context.Context) (
+			map[secretReferenceLookupRequest]secretReferenceLookupResult, error,
+		) {
+			return secretReferenceBatchLookup(txCtx, requests)
+		})
+	}
 	mapper, err := NewGenericMapper[*privatev1.Event, *publicv1.Event]().
 		SetLogger(b.logger).
 		SetSecretReferenceLookup(lookupWithTransaction).
+		SetSecretReferenceBatchLookup(batchLookupWithTransaction).
 		Build()
 	if err != nil {
 		err = fmt.Errorf("failed to create mapper: %w", err)

@@ -118,10 +118,15 @@ func (b *BareMetalInstancesServerBuilder) Build() (result *BareMetalInstancesSer
 	if err != nil {
 		return
 	}
+	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		return
+	}
 	outMapper, err := NewGenericMapper[*privatev1.BareMetalInstance, *publicv1.BareMetalInstance]().
 		SetLogger(b.logger).
 		SetStrict(false).
 		SetSecretReferenceLookup(secretReferenceLookup).
+		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
 		Build()
 	if err != nil {
 		return
@@ -165,6 +170,10 @@ func (s *BareMetalInstancesServer) List(ctx context.Context,
 	}
 
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process bare metal instances")
+	}
 	publicItems := make([]*publicv1.BareMetalInstance, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.BareMetalInstance{}

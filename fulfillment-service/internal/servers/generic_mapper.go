@@ -33,22 +33,30 @@ import (
 
 // GenericMapperBuilder contains the data and logic neede to create new generic mapper.
 type GenericMapperBuilder[From, To proto.Message] struct {
-	logger                *slog.Logger
-	strict                bool
-	ignoredFields         []any
-	userReferenceLookup   references.ReferenceLookupFunc
-	secretReferenceLookup references.ReferenceLookupFunc
+	logger                     *slog.Logger
+	strict                     bool
+	ignoredFields              []any
+	userReferenceLookup        references.ReferenceLookupFunc
+	secretReferenceLookup      references.ReferenceLookupFunc
+	secretReferenceBatchLookup secretReferenceBatchLookupFunc
 }
 
 // GenericMapper is knows how to map the private representation of an object to the corresponding public representation,
 // and the other way around.
 type GenericMapper[From, To proto.Message] struct {
-	logger                *slog.Logger
-	strict                bool
-	ignoredFieldNames     map[protoreflect.Name]bool
-	ignoredFieldFullNames map[protoreflect.FullName]bool
-	userReferenceLookup   references.ReferenceLookupFunc
-	secretReferenceLookup references.ReferenceLookupFunc
+	logger                     *slog.Logger
+	strict                     bool
+	ignoredFieldNames          map[protoreflect.Name]bool
+	ignoredFieldFullNames      map[protoreflect.FullName]bool
+	userReferenceLookup        references.ReferenceLookupFunc
+	secretReferenceLookup      references.ReferenceLookupFunc
+	secretReferenceBatchLookup secretReferenceBatchLookupFunc
+}
+
+type secretReferenceLookupCacheKey struct{}
+
+type secretReferenceLookupCache struct {
+	results map[secretReferenceLookupRequest]secretReferenceLookupResult
 }
 
 // NewGenericMapper creates a builder that can then be used to configure and create a new generic mapper.
@@ -84,6 +92,14 @@ func (b *GenericMapperBuilder[From, To]) SetSecretReferenceLookup(
 	value references.ReferenceLookupFunc,
 ) *GenericMapperBuilder[From, To] {
 	b.secretReferenceLookup = value
+	return b
+}
+
+// SetSecretReferenceBatchLookup configures metadata lookup for a batch of Secret references before public projection.
+func (b *GenericMapperBuilder[From, To]) SetSecretReferenceBatchLookup(
+	value secretReferenceBatchLookupFunc,
+) *GenericMapperBuilder[From, To] {
+	b.secretReferenceBatchLookup = value
 	return b
 }
 
@@ -136,12 +152,13 @@ func (b *GenericMapperBuilder[From, To]) Build() (result *GenericMapper[From, To
 
 	// Create and populate the object:
 	result = &GenericMapper[From, To]{
-		logger:                b.logger,
-		ignoredFieldNames:     ignoredFieldNames,
-		ignoredFieldFullNames: ignoredFieldFullNames,
-		userReferenceLookup:   b.userReferenceLookup,
-		secretReferenceLookup: b.secretReferenceLookup,
-		strict:                b.strict,
+		logger:                     b.logger,
+		ignoredFieldNames:          ignoredFieldNames,
+		ignoredFieldFullNames:      ignoredFieldFullNames,
+		userReferenceLookup:        b.userReferenceLookup,
+		secretReferenceLookup:      b.secretReferenceLookup,
+		secretReferenceBatchLookup: b.secretReferenceBatchLookup,
+		strict:                     b.strict,
 	}
 	return
 }
@@ -160,15 +177,133 @@ func (m *GenericMapper[From, To]) Copy(ctx context.Context, from From, to To) er
 		return err
 	}
 	if toReflect.Descriptor().ParentFile().Package() == "osac.public.v1" {
+		var err error
+		ctx, err = m.prepareSecretReferenceLookups(ctx, from)
+		if err != nil {
+			return err
+		}
 		filterReservedMetadata(toReflect)
+		secretReferenceLookup := m.secretReferenceLookup
+		if cache, ok := ctx.Value(secretReferenceLookupCacheKey{}).(*secretReferenceLookupCache); ok {
+			secretReferenceLookup = cache.wrap(secretReferenceLookup)
+		}
 		if err := filterSystemTenantReferences(
 			ctx, toReflect, ownerTenant(fromReflect), ownerProject(fromReflect),
-			m.userReferenceLookup, m.secretReferenceLookup,
+			m.userReferenceLookup, secretReferenceLookup,
 		); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (m *GenericMapper[From, To]) prepareSecretReferenceLookups(
+	ctx context.Context,
+	messages ...From,
+) (context.Context, error) {
+	if m.secretReferenceBatchLookup == nil || len(messages) == 0 {
+		return ctx, nil
+	}
+	if _, ok := ctx.Value(secretReferenceLookupCacheKey{}).(*secretReferenceLookupCache); ok {
+		return ctx, nil
+	}
+
+	uniqueRequests := make(map[secretReferenceLookupRequest]struct{})
+	for _, message := range messages {
+		collectSecretReferenceLookupRequests(message.ProtoReflect(), "", uniqueRequests)
+	}
+	if len(uniqueRequests) == 0 {
+		return ctx, nil
+	}
+
+	requests := make([]secretReferenceLookupRequest, 0, len(uniqueRequests))
+	for request := range uniqueRequests {
+		requests = append(requests, request)
+	}
+	results, err := m.secretReferenceBatchLookup(ctx, requests)
+	if err != nil {
+		return ctx, secretReferenceProjectionError{cause: err}
+	}
+	return context.WithValue(ctx, secretReferenceLookupCacheKey{}, &secretReferenceLookupCache{results: results}), nil
+}
+
+func collectSecretReferenceLookupRequests(
+	message protoreflect.Message,
+	scopeTenant string,
+	requests map[secretReferenceLookupRequest]struct{},
+) {
+	if !message.IsValid() {
+		return
+	}
+	if metadataField := message.Descriptor().Fields().ByName("metadata"); metadataField != nil && message.Has(metadataField) {
+		scopeTenant = ownerTenant(message)
+	}
+	if message.Descriptor().Name() == "SecretReference" {
+		fields := message.Descriptor().Fields()
+		id := message.Get(fields.ByName("id")).String()
+		if id != "" {
+			tenant := message.Get(fields.ByName("tenant")).String()
+			sharedField := fields.ByName("shared")
+			shared := sharedField != nil && message.Get(sharedField).Bool()
+			if tenant == "" {
+				if shared {
+					tenant = auth.SharedTenant
+				} else {
+					tenant = scopeTenant
+				}
+			}
+			project := message.Get(fields.ByName("project")).String()
+			name := message.Get(fields.ByName("name")).String()
+			requests[secretReferenceLookupRequest{
+				tenant: tenant, project: project, id: id, name: name,
+			}] = struct{}{}
+		}
+		return
+	}
+
+	fields := message.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		if field.IsList() {
+			if field.Message() == nil {
+				continue
+			}
+			list := message.Get(field).List()
+			for j := range list.Len() {
+				collectSecretReferenceLookupRequests(list.Get(j).Message(), scopeTenant, requests)
+			}
+			continue
+		}
+		if field.IsMap() {
+			if field.MapValue().Message() == nil {
+				continue
+			}
+			values := message.Get(field).Map()
+			values.Range(func(key protoreflect.MapKey, value protoreflect.Value) bool {
+				collectSecretReferenceLookupRequests(value.Message(), scopeTenant, requests)
+				return true
+			})
+			continue
+		}
+		if field.Message() != nil && message.Has(field) {
+			collectSecretReferenceLookupRequests(message.Get(field).Message(), scopeTenant, requests)
+		}
+	}
+}
+
+func (c *secretReferenceLookupCache) wrap(lookup references.ReferenceLookupFunc) references.ReferenceLookupFunc {
+	return func(ctx context.Context, tenant, project, id, name string) (*references.ResolvedRef, error) {
+		result, ok := c.results[secretReferenceLookupRequest{
+			tenant: tenant, project: project, id: id, name: name,
+		}]
+		if !ok {
+			if lookup == nil {
+				return nil, errors.New("Secret reference metadata lookup is not configured")
+			}
+			return lookup(ctx, tenant, project, id, name)
+		}
+		return result.resolved, result.err
+	}
 }
 
 const reservedMetadataError = "Label or annotation is reserved for use by the system."

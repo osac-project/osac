@@ -114,10 +114,15 @@ func (b *InstanceTypesServerBuilder) Build() (result *InstanceTypesServer, err e
 	if err != nil {
 		return
 	}
+	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		return
+	}
 	outMapper, err := NewGenericMapper[*privatev1.InstanceType, *publicv1.InstanceType]().
 		SetLogger(b.logger).
 		SetStrict(false).
 		SetSecretReferenceLookup(secretReferenceLookup).
+		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
 		Build()
 	if err != nil {
 		return
@@ -169,6 +174,10 @@ func (s *InstanceTypesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process instance types")
+	}
 	publicItems := make([]*publicv1.InstanceType, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.InstanceType{}

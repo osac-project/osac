@@ -105,10 +105,15 @@ func (b *ClusterTemplatesServerBuilder) Build() (result *ClusterTemplatesServer,
 	if err != nil {
 		return
 	}
+	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
+	if err != nil {
+		return
+	}
 	outMapper, err := NewGenericMapper[*privatev1.ClusterTemplate, *publicv1.ClusterTemplate]().
 		SetLogger(b.logger).
 		SetStrict(false).
 		SetSecretReferenceLookup(secretReferenceLookup).
+		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
 		Build()
 	if err != nil {
 		return
@@ -156,6 +161,10 @@ func (s *ClusterTemplatesServer) List(ctx context.Context,
 
 	// Map private response to public format:
 	privateItems := privateResponse.GetItems()
+	if ctx, err = s.outMapper.prepareSecretReferenceLookups(ctx, privateItems...); err != nil {
+		s.logger.ErrorContext(ctx, "Failed to resolve Secret reference metadata for public projection", slog.Any("error", err))
+		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster templates")
+	}
 	publicItems := make([]*publicv1.ClusterTemplate, len(privateItems))
 	for i, privateItem := range privateItems {
 		publicItem := &publicv1.ClusterTemplate{}

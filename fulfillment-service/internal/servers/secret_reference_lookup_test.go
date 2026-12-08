@@ -66,6 +66,7 @@ func (*secretReferenceMetadataRows) Err() error { return nil }
 type secretReferenceLookupTestTx struct {
 	database.Tx
 	query    string
+	queries  int
 	args     []any
 	rows     pgx.Rows
 	queryErr error
@@ -79,6 +80,7 @@ func (*secretReferenceLookupTestRow) Scan(...any) error {
 
 func (t *secretReferenceLookupTestTx) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 	t.query = query
+	t.queries++
 	t.args = args
 	return t.rows, t.queryErr
 }
@@ -90,6 +92,47 @@ func (*secretReferenceLookupTestTx) QueryRow(context.Context, string, ...any) pg
 func (*secretReferenceLookupTestTx) ReportError(*error) {}
 
 var _ = Describe("Secret reference metadata lookup", func() {
+	It("resolves ID references from one metadata-only batch query", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		batchTenancy := auth.NewMockTenancyLogic(ctrl)
+		visibility, err := auth.NewVisibility().SetTotal(true).Build()
+		Expect(err).ToNot(HaveOccurred())
+		batchTenancy.EXPECT().DetermineVisibility(gomock.Any()).Return(visibility, nil)
+		lookup, err := newSecretReferenceBatchLookup(batchTenancy)
+		Expect(err).ToNot(HaveOccurred())
+
+		firstRequest := secretReferenceLookupRequest{
+			tenant: "acme", id: "secret-a",
+		}
+		secondRequest := secretReferenceLookupRequest{
+			tenant: "acme", project: "apps", id: "secret-b", name: "apps-secret",
+		}
+		tx := &secretReferenceLookupTestTx{
+			rows: &secretReferenceMetadataRows{items: []secretReferenceMetadataRow{
+				{id: "secret-a", name: "system-secret", tenant: "acme", project: "system"},
+				{id: "secret-b", name: "apps-secret", tenant: "acme", project: "apps"},
+			}},
+		}
+		lookupCtx := database.TxIntoContext(context.Background(), tx)
+		results, err := lookup(lookupCtx, []secretReferenceLookupRequest{secondRequest, firstRequest})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tx.queries).To(Equal(1))
+		Expect(strings.ToLower(tx.query)).To(ContainSubstring("select id, name, tenant, project::text from secrets"))
+		Expect(strings.ToLower(tx.query)).To(ContainSubstring("where id in ($1, $2)"))
+		Expect(strings.ToLower(tx.query)).ToNot(ContainSubstring("data"))
+		Expect(tx.args).To(Equal([]any{"secret-a", "secret-b"}))
+		Expect(results[firstRequest]).To(Equal(secretReferenceLookupResult{
+			resolved: &references.ResolvedRef{
+				ID: "secret-a", Name: "system-secret", Tenant: "acme", Project: "system",
+			},
+		}))
+		Expect(results[secondRequest]).To(Equal(secretReferenceLookupResult{
+			resolved: &references.ResolvedRef{
+				ID: "secret-b", Name: "apps-secret", Tenant: "acme", Project: "apps",
+			},
+		}))
+	})
+
 	It("queries only metadata and resolves protected scope even when hidden from the caller", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		restrictedTenancy := auth.NewMockTenancyLogic(ctrl)

@@ -1421,12 +1421,20 @@ sync-charts: helm-deps ## Rebuild chart dependencies (alias for helm-deps)
 helm-component-deps: ## Build component chart dependencies
 	@for dep in $(call dep_chart_dirs,$(OSAC_CHART)); do \
 		chart="$(abspath $(OSAC_CHART))/$$dep"; \
+		if [ ! -f "$$chart/Chart.yaml" ]; then \
+			echo "ERROR: missing chart $$chart" >&2; \
+			exit 1; \
+		fi; \
 		if grep -q '^dependencies:' "$$chart/Chart.yaml"; then \
 			rm -f "$$chart/Chart.lock"; \
 			helm dependency build "$$chart" || exit 1; \
 		fi; \
 	done
 	@for chart in ../osac-csi-driver/charts/csi-driver ../osac-csi-driver/charts/csi-backends; do \
+		if [ ! -f "$$chart/Chart.yaml" ]; then \
+			echo "ERROR: missing chart $$chart" >&2; \
+			exit 1; \
+		fi; \
 		rm -f "$$chart/Chart.lock"; \
 		helm dependency build "$$chart" || exit 1; \
 	done

@@ -60,9 +60,7 @@
           - _bind_task.operation == 'publish' or (osac_job_vars.external_ip | default({}) == {})
           - >-
             _bind_task.operation != 'publish'
-            or ('/' not in (osac_job_vars.external_ip.address | default(''))
-                and (osac_job_vars.external_ip.address | default('')
-                     | ansible.utils.ipaddr('ipv4')) is not false)
+            or (osac_job_vars.external_ip.address | default(none)) is dns.rfc2136.ipv4_literal
         quiet: true
       vars:
         _bind_uuid: '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'

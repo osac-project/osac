@@ -1473,6 +1473,7 @@ helm-devstack-deps: ## Build osac-devstack Helm dependencies
 	helm dependency build --skip-refresh ../osac-ui/charts/ui
 	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
 	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
+	rm -f $(CHARTS)/osac-devstack/charts/osac-common-*.tgz
 	helm package $(CHARTS)/osac-common --destination $(CHARTS)/osac-devstack/charts
 	@if ls $(CHARTS)/osac-devstack/charts/awx-operator-*.tgz >/dev/null 2>&1; then \
 		echo "Using cached AWX chart; skipping dependency download"; \
@@ -1486,7 +1487,7 @@ helm-devstack-deps: ## Build osac-devstack Helm dependencies
 	fi
 
 .PHONY: image-registry-render-test
-image-registry-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify global.imageRegistry rewrites OSAC component images
+image-registry-render-test: helm-component-deps helm-deps helm-infra-deps ## Verify global.imageRegistry rewrites OSAC component images
 	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
@@ -1503,7 +1504,7 @@ helm-template: helm-deps helm-infra-deps ## Dry-run render all templates
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: helm-component-deps helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \

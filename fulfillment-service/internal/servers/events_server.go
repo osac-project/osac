@@ -33,10 +33,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
-	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
-	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/util"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -161,34 +159,10 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
 		return
 	}
-	lookupWithTransaction := func(
-		ctx context.Context,
-		tenant, project, id, name string,
-	) (*references.ResolvedRef, error) {
-		if _, txErr := database.TxFromContext(ctx); txErr == nil {
-			return secretReferenceLookup(ctx, tenant, project, id, name)
-		}
-		return database.WithNewTx(ctx, func(txCtx context.Context) (*references.ResolvedRef, error) {
-			return secretReferenceLookup(txCtx, tenant, project, id, name)
-		})
-	}
-	batchLookupWithTransaction := func(
-		ctx context.Context,
-		requests []secretReferenceLookupRequest,
-	) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
-		if _, txErr := database.TxFromContext(ctx); txErr == nil {
-			return secretReferenceBatchLookup(ctx, requests)
-		}
-		return database.WithNewTx(ctx, func(txCtx context.Context) (
-			map[secretReferenceLookupRequest]secretReferenceLookupResult, error,
-		) {
-			return secretReferenceBatchLookup(txCtx, requests)
-		})
-	}
 	mapper, err := NewGenericMapper[*privatev1.Event, *publicv1.Event]().
 		SetLogger(b.logger).
-		SetSecretReferenceLookup(lookupWithTransaction).
-		SetSecretReferenceBatchLookup(batchLookupWithTransaction).
+		SetSecretReferenceLookup(secretReferenceLookup).
+		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
 		Build()
 	if err != nil {
 		err = fmt.Errorf("failed to create mapper: %w", err)
@@ -308,7 +282,7 @@ func (s *EventsServer) newSubscription(
 		err = grpcstatus.Error(grpccodes.Internal, "failed to determine tenant")
 		return
 	}
-	visibility, err := s.tenancyLogic.DetermineVisibility(ctx)
+	visibility, err := withDatabaseTransactionIfMissing(ctx, s.tenancyLogic.DetermineVisibility)
 	if err != nil {
 		cancel()
 		logger.ErrorContext(ctx, "Failed to determine visibility", slog.Any("error", err))

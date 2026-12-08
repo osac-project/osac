@@ -32,6 +32,22 @@ var (
 	errSecretReferenceOutsideVisibility = errors.New("secret reference is outside caller visibility")
 )
 
+func withDatabaseTransactionIfMissing[T any](
+	ctx context.Context,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	if _, err := database.TxFromContext(ctx); err == nil {
+		return fn(ctx)
+	}
+	if _, err := database.TxManagerFromContext(ctx); err != nil {
+		// Keep lightweight callers that provide a tenancy mock usable without a
+		// database manager. Database-backed functions still return their normal
+		// missing-transaction error from fn.
+		return fn(ctx)
+	}
+	return database.WithNewTx(ctx, fn)
+}
+
 type secretReferenceLookupRequest struct {
 	tenant  string
 	project string
@@ -57,7 +73,7 @@ func newSecretReferenceLookup(
 		return nil, errors.New("tenancy logic is mandatory")
 	}
 
-	return func(ctx context.Context, tenant, project, id, name string) (
+	lookup := func(ctx context.Context, tenant, project, id, name string) (
 		resolved *references.ResolvedRef, err error,
 	) {
 		if id == "" && name == "" {
@@ -104,6 +120,13 @@ func newSecretReferenceLookup(
 			return nil, errSecretReferenceOutsideVisibility
 		}
 		return resolved, nil
+	}
+	return func(ctx context.Context, tenant, project, id, name string) (
+		*references.ResolvedRef, error,
+	) {
+		return withDatabaseTransactionIfMissing(ctx, func(txCtx context.Context) (*references.ResolvedRef, error) {
+			return lookup(txCtx, tenant, project, id, name)
+		})
 	}, nil
 }
 
@@ -112,7 +135,7 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 		return nil, errors.New("tenancy logic is mandatory")
 	}
 
-	return func(
+	lookup := func(
 		ctx context.Context,
 		requests []secretReferenceLookupRequest,
 	) (results map[secretReferenceLookupRequest]secretReferenceLookupResult, err error) {
@@ -206,6 +229,16 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 			results[request] = result
 		}
 		return results, nil
+	}
+	return func(
+		ctx context.Context,
+		requests []secretReferenceLookupRequest,
+	) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+		return withDatabaseTransactionIfMissing(ctx, func(txCtx context.Context) (
+			map[secretReferenceLookupRequest]secretReferenceLookupResult, error,
+		) {
+			return lookup(txCtx, requests)
+		})
 	}, nil
 }
 

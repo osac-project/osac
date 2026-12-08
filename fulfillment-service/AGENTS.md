@@ -58,6 +58,7 @@ Run these checks from `fulfillment-service/` as applicable.
 ```bash
 uv run dev.py lint # Lint Go and Protobuf.
 uv run ruff check # Lint Python.
+helm dependency build charts/service
 helm lint charts/service -f charts/service/ci-values.yaml
 helm template test charts/service -f charts/service/ci-values.yaml
 go build ./cmd/fulfillment-service ./cmd/osac

@@ -5,13 +5,15 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 
-.PHONY: all clean helm-lint test lint rules-render-test rules-unchanged-test \
+.PHONY: all clean helm-deps helm-lint test lint rules-render-test rules-unchanged-test \
 	readers-render-test contract contract-check schemas-unchanged-test
 
 all: test lint
 
-helm-lint:
+helm-deps:
 	helm dependency build charts/osac-metering/
+
+helm-lint: helm-deps
 	helm lint charts/osac-metering/
 
 test:
@@ -25,12 +27,12 @@ test:
 
 # Granting or revoking a reader must not change the metering Deployment, and a
 # removed reader's KafkaUser must disappear; see scripts/test-readers-render.sh.
-readers-render-test:
+readers-render-test: helm-deps
 	./scripts/test-readers-render.sh
 
 # The revision ConfigMap is immutable, so its render must not change across
 # chart versions; see scripts/test-rules-render.sh.
-rules-render-test:
+rules-render-test: helm-deps
 	./scripts/test-rules-render.sh
 
 # A released revision must never be edited; see scripts/test-rules-unchanged.sh.

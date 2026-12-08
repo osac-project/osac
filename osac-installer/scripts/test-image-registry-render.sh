@@ -90,6 +90,15 @@ render operator-path "${repo_dir}/osac-operator/charts/operator" --set "global.i
 assert_contains operator-path "image: \"${mirror}/osac/osac-project/osac-operator:latest\""
 assert_all_images_mirrored operator-path "${mirror}/osac"
 
+# A packaged standalone chart must include the osac-common library chart.
+package_dir="${tmp_dir}/packages"
+mkdir -p "${package_dir}"
+helm package "${repo_dir}/osac-operator/charts/operator" --destination "${package_dir}" >/dev/null
+helm template packaged-operator "${package_dir}"/osac-operator-*.tgz \
+  --set "global.imageRegistry=${mirror}" >"${tmp_dir}/packaged-operator.yaml"
+assert_contains packaged-operator "image: \"${mirror}/osac-project/osac-operator:latest\""
+assert_all_images_mirrored packaged-operator "${mirror}"
+
 # bare-metal-fulfillment-operator
 render bmf "${repo_dir}/bare-metal-fulfillment-operator/charts/operator"
 render bmf-mirror "${repo_dir}/bare-metal-fulfillment-operator/charts/operator" --set "global.imageRegistry=${mirror}"
@@ -158,6 +167,13 @@ assert_contains ui 'image: "ghcr.io/osac-project/osac-ui:main"'
 assert_contains ui-mirror "image: \"${mirror}/osac-project/osac-ui:main\""
 assert_all_images_mirrored ui-mirror "${mirror}"
 
+# Registry-less references get the mirror prefix prepended.
+render ui-registryless "${repo_dir}/osac-ui/charts/ui" "${ui_args[@]}" \
+  --set images.ui=envoyproxy/envoy:v1 \
+  --set "global.imageRegistry=${mirror}"
+assert_contains ui-registryless "image: \"${mirror}/envoyproxy/envoy:v1\""
+assert_all_images_mirrored ui-registryless "${mirror}"
+
 # osac umbrella chart
 umbrella_args=(
   -f "${installer_dir}/charts/osac/ci/default-values.yaml"
@@ -205,6 +221,19 @@ assert_contains infra-gated "image: \"${mirror}/openshift/origin-cli:4.20.0\""
 assert_contains infra-gated \
   "image: \"${mirror}/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2\""
 assert_all_images_mirrored infra-gated "${mirror}"
+
+# osac-infra optional operator hooks, disabled by default. EVPN is omitted
+# because it requires real fabric values; the other gates only render hooks.
+render infra-features "${installer_dir}/charts/osac-infra" \
+  --set metal3.enabled=true \
+  --set mce.enabled=true \
+  --set cnv.enabled=true \
+  --set metallb.enabled=true \
+  --set lvms.enabled=true \
+  --set kafka.enabled=true \
+  --set "global.imageRegistry=${mirror}"
+assert_contains infra-features "image: \"${mirror}/openshift/origin-cli:4.20.0\""
+assert_all_images_mirrored infra-features "${mirror}"
 
 # Third-party charts in osac-infra. NetBox and its Bitnami subcharts honor
 # global.imageRegistry; NetBox's test pod and TopoLVM need explicit overrides.

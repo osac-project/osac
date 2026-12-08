@@ -276,8 +276,9 @@ Known limitations:
   Bitnami subcharts refuse substituted images unless you explicitly opt in to
   `netbox.global.security.allowInsecureImages=true`. That opt-in disables
   Bitnami's image-source validation for the whole NetBox release, including
-  its PostgreSQL/Valkey subcharts, so keep the mirror mapping exact and revert
-  the flag once those images are mirrored. NetBox's Helm test pod bypasses the
+  its PostgreSQL/Valkey subcharts, so keep the mirror mapping exact and
+  digest-pinned, and revert the flag once those images are mirrored and
+  verified. NetBox's Helm test pod bypasses the
   shared image helper; set
   `netbox.test.image.repository=<registry>/busybox` as well. For example:
 
@@ -310,6 +311,11 @@ Known limitations:
 - The static manifests under [`prerequisites/`](prerequisites/) are applied
   directly with `oc`, not rendered by Helm; update their image references to
   the mirror when using that path instead of the charts.
+
+The render tests verify chart output, not a deployed mirrored installation.
+Real image pulls, `--wait` failures, and post-install hooks through a mirror
+remain an open verification gap tracked in
+[`docs/testing/osac-installer.md`](../docs/testing/osac-installer.md).
 
 #### Two-cluster VMaaS installation (OpenShift)
 

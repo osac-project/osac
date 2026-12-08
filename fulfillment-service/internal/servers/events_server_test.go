@@ -558,6 +558,27 @@ var _ = Describe("Events server visibility", Ordered, func() {
 
 	It("redacts Secret references into the reserved project and built-in system tenant", func() {
 		server, client := startServer(makeTenancyWithProject("tenant-a", "apps"))
+		server.mapper.secretReferenceBatchLookup = func(
+			_ context.Context,
+			requests []secretReferenceLookupRequest,
+		) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+			results := make(map[secretReferenceLookupRequest]secretReferenceLookupResult, len(requests))
+			for _, request := range requests {
+				resolved := &references.ResolvedRef{
+					ID: request.id, Name: request.name, Tenant: request.tenant, Project: request.project,
+				}
+				if request.id == "reserved-secret-id" {
+					resolved.Tenant = "tenant-a"
+					resolved.Project = "system"
+				}
+				if request.id == "system-secret-id" {
+					resolved.Tenant = auth.SystemTenant
+					resolved.Project = "internal"
+				}
+				results[request] = secretReferenceLookupResult{resolved: resolved}
+			}
+			return results, nil
+		}
 		collector, cancel := startWatch(server, client)
 		defer cancel()
 
@@ -593,7 +614,10 @@ var _ = Describe("Events server visibility", Ordered, func() {
 
 	It("withholds an event when Secret metadata lookup fails and continues the watch", func() {
 		server, client := startServer(makeTenancy("tenant-a"))
-		server.mapper.secretReferenceLookup = func(context.Context, string, string, string, string) (*references.ResolvedRef, error) {
+		server.mapper.secretReferenceBatchLookup = func(
+			context.Context,
+			[]secretReferenceLookupRequest,
+		) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
 			return nil, errors.New("metadata database unavailable")
 		}
 		collector, cancel := startWatch(server, client)

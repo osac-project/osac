@@ -192,8 +192,9 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		return newBillingTenant(ctx, nil, nil).GetMetadata().GetName()
 	}
 
-	// Prove assignment-time resolution reads the selected account and then scans for the exact correlation value.
-	// M360 has no correlation-write operation: discovery, assignment, and remediation must all remain read-only.
+	// Prove assignment-time resolution reads the selected account and, when a value is
+	// established, scans for the exact correlation value. M360 has no correlation-write
+	// operation: discovery, assignment, and remediation must all remain read-only.
 	expectReadOnlyResolution := func(nativeID, value string, since int) {
 		GinkgoHelper()
 		requests := stub.Requests()[since:]
@@ -215,9 +216,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				}
 			}
 		}
-		Expect(value).ToNot(BeEmpty())
 		Expect(readAccount).To(BeTrue(), "resolution must read the selected account through the real adapter")
-		Expect(scanned).To(BeTrue(), "resolution must scan provider accounts for the exact correlation value")
+		if value == "" {
+			// An empty value must not enumerate every provider account.
+			Expect(scanned).To(BeFalse(), "an absent value must not scan provider accounts")
+		} else {
+			Expect(scanned).To(BeTrue(), "resolution must scan provider accounts for the exact correlation value")
+		}
 		Expect(stub.Writes()).To(BeEmpty(), "OSAC must never attempt an M360 account PUT or any other provider write")
 	}
 
@@ -542,7 +547,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(pending.GetStatus().GetConnectionState()).To(Equal(
 			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
 		remediation := billing.ReasonProviderCorrelationWriteUnsupported +
-			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
+			": set externalId on the account in the provider"
 		Expect(pending.GetStatus().GetMessage()).To(Equal(remediation))
 		Expect(pending.GetStatus().GetEffectiveFromTimestamp()).ToNot(BeNil())
 		Expect(pending.GetStatus().GetEffectiveToTimestamp()).To(BeNil())
@@ -550,12 +555,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		expectBillingAssignmentCLI(ctx, home, []*privatev1.TenantBillingAssignment{pending}, pending.GetMetadata().GetName(),
 			"--filter", `this.metadata.labels["billing-cli"] == "configured" && this.status.connection_state == 1 && !has(this.status.effective_to_timestamp)`)
 		Expect(stub.Writes()).To(BeEmpty(), "unsupported capability must not attempt even a failed PUT")
+		// Neither side has a value, so resolution reads the selected account without scanning.
+		expectReadOnlyResolution(accounts[0].ID, "", beforeCreate)
 		accountID := account.GetId()
 		account = findAccount(ctx, accounts[0].Name)
 		Expect(account.GetId()).To(Equal(accountID))
-		Expect(account.GetStatus().GetExternalBillingAccountId()).ToNot(BeEmpty(), "PENDING must retain the OSAC-side correlation")
-		Expect(account.GetStatus().GetExternalBillingAccountId()).ToNot(BeElementOf(tenant, accounts[0].ID, accountID, accounts[1].ExternalID))
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeCreate)
+		Expect(account.GetStatus().HasExternalBillingAccountId()).To(BeFalse(),
+			"PENDING must not invent an OSAC-side correlation")
 		persisted, err := client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(persisted.GetObject().GetStatus().GetConnectionState()).To(Equal(pending.GetStatus().GetConnectionState()))
@@ -572,12 +578,13 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(proto.Equal(retried.GetObject().GetStatus().GetEffectiveFromTimestamp(),
 			pending.GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 		Expect(retried.GetObject().GetStatus().GetEffectiveToTimestamp()).To(BeNil())
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeRetry)
-		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(account.GetStatus().GetExternalBillingAccountId()))
+		expectReadOnlyResolution(accounts[0].ID, "", beforeRetry)
+		Expect(findAccount(ctx, accounts[0].Name).GetStatus().HasExternalBillingAccountId()).To(BeFalse())
 
 		// Simulate the external provider admin, not an OSAC API write. Preserve every native ID, name and state;
 		// only this account's provider-side correlation changes. SetScenario keeps the HTTP request log intact.
-		accounts[0].ExternalID = account.GetStatus().GetExternalBillingAccountId()
+		remediated := "billing-correlation-remediated-" + uuid.New()
+		accounts[0].ExternalID = remediated
 		stub.SetScenario(accountScenario())
 		persisted, err = client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -595,8 +602,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(proto.Equal(updated.GetObject().GetStatus().GetEffectiveFromTimestamp(),
 			pending.GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 		Expect(updated.GetObject().GetStatus().GetEffectiveToTimestamp()).To(BeNil())
-		expectReadOnlyResolution(accounts[0].ID, account.GetStatus().GetExternalBillingAccountId(), beforeUpdate)
-		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(account.GetStatus().GetExternalBillingAccountId()))
+		expectReadOnlyResolution(accounts[0].ID, remediated, beforeUpdate)
+		Expect(findAccount(ctx, accounts[0].Name).GetStatus().GetExternalBillingAccountId()).To(Equal(remediated))
 		persisted, err = client.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pending.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(persisted.GetObject().GetStatus().GetConnectionState()).To(Equal(

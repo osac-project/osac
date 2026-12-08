@@ -33,7 +33,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// Interleave a committed DiskImage change after count and before list-page retrieval.
+// Interleave a committed DiskImage change before a selected list query.
 type diskImagePageHookTx struct {
 	database.Tx
 	page       int
@@ -56,7 +56,7 @@ func (t *diskImagePageHookTx) Query(ctx context.Context, query string, args ...a
 }
 
 var _ = Describe("DiskImage name resolution during concurrent updates", func() {
-	DescribeTable("uses items returned by each list query", func(specCtx SpecContext, scenario string) {
+	DescribeTable("resolves against each list query's snapshot", func(specCtx SpecContext, scenario string) {
 		const (
 			preferredTenant = "resolution-preferred"
 			otherTenant     = "resolution-other"
@@ -65,7 +65,7 @@ var _ = Describe("DiskImage name resolution during concurrent updates", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		var key, preferred string
-		var hookPage int
+		var hookPage, wantPages int
 		var mutate func(context.Context) error
 		var wantID string
 		wantCode := codes.OK
@@ -81,14 +81,13 @@ var _ = Describe("DiskImage name resolution during concurrent updates", func() {
 				return createDiskImageForResolution(ctx, images, wantID, key, auth.SharedTenant)
 			}
 		case "preferred match removed before tie-break page query":
-			key, preferred, hookPage = "preferred-delete-image", preferredTenant, 2
+			key, preferred, hookPage, wantPages, wantID = "preferred-delete-image", preferredTenant, 2, 3, "shared-delete-id"
 			createTenant(preferredTenant)
 			createAvailableDiskImageInTenant("preferred-delete-id", key, preferredTenant)
 			createAvailableDiskImageInTenant("shared-delete-id", key, auth.SharedTenant)
 			mutate = func(ctx context.Context) error {
 				return deleteDiskImageForResolution(ctx, images, "preferred-delete-id")
 			}
-			wantCode = codes.NotFound
 		case "preferred match added before tie-break page query":
 			key, preferred, hookPage, wantID = "preferred-add-image", preferredTenant, 2, "preferred-add-id"
 			createTenant(preferredTenant)
@@ -119,7 +118,10 @@ var _ = Describe("DiskImage name resolution during concurrent updates", func() {
 		})
 		Expect(status.Code(err)).To(Equal(wantCode), "%v", err)
 		Expect(pageTx.hookCalled).To(BeTrue())
-		Expect(pageTx.page).To(Equal(hookPage))
+		if wantPages == 0 {
+			wantPages = hookPage
+		}
+		Expect(pageTx.page).To(Equal(wantPages))
 		if wantID != "" {
 			Expect(got).NotTo(BeNil())
 			Expect(got.GetId()).To(Equal(wantID))

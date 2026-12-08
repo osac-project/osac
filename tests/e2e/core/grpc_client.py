@@ -15,9 +15,9 @@ PRIVATE_API: str = "osac.private.v1"
 DEFAULT_HOST_LABEL_SELECTOR = {"osac.openshift.io/host-type": "default"}
 
 # A generous default limit for the quota dimensions the E2E suite touches.
-# Quota is enforced in the request path and a dimension with no default has
-# limit 0, so every type, tier or GPU resource this suite creates also sets
-# its dimension's default, or the tenant's first create with it is refused.
+# When quota enforcement is enabled, a dimension with no default has limit 0,
+# so every type, tier or GPU resource this suite creates also sets its
+# dimension's default, or the tenant's first create with it is refused.
 QUOTA_DEFAULT_VALUE: int = 10_000
 
 _T = TypeVar("_T")
@@ -26,9 +26,9 @@ _T = TypeVar("_T")
 def host_quota_dimension(instance_type: str) -> str:
     """The quota dimension a bare-metal host of ``instance_type`` counts against.
 
-    A host counts against bare_metal.instances.<type>, and quota is enforced in
-    the request path, so a tenant's first host of the type is refused without a
-    default or limit of that dimension.
+    A host counts against bare_metal.instances.<type>. When quota enforcement is
+    enabled, a tenant's first host of the type is refused without a default or
+    limit of that dimension.
     """
     return f"bare_metal.instances.{instance_type}"
 

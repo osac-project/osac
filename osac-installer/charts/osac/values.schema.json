@@ -2279,6 +2279,32 @@
           },
           "additionalProperties": false
         },
+        "nico": {
+          "type": "object",
+          "description": "NICo Machine inventory for BMaaS.",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "url": { "type": "string", "description": "NICo REST API base URL." },
+            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
+            "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
+            "hostClass": { "type": "string", "default": "nico" },
+            "credentials": {
+              "type": "object",
+              "properties": {
+                "tokenUrl": { "type": "string", "description": "OAuth client credentials token endpoint." },
+                "clientId": { "type": "string" },
+                "clientSecret": { "type": "string", "writeOnly": true }
+              },
+              "additionalProperties": false
+            },
+            "machinePoolSelector": {
+              "type": "object",
+              "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
         "secretAPI": {
           "type": "object",
           "description": "Secret API connection settings for the BMF operator.",

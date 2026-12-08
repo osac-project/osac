@@ -1072,6 +1072,36 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
 			})
 
+			It("marks the BMI failed when the provider rejects the claim labels", func() {
+				mockInvClient.assignHostFunc = func(context.Context, string, string, map[string]string) (*inventory.Host, error) {
+					return nil, fmt.Errorf("%w: up to 10 key/value pairs can be specified in labels", inventory.ErrInvalidInventoryLabels)
+				}
+
+				_, err := reconciler.reconcileInventory(ctx, bareMetalInstance)
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseFailed))
+				condition := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionAllocated)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(v1alpha1.HostConditionReasonInvalidInventoryLabels))
+			})
+
+			It("marks the BMI failed when claim labels are invalid", func() {
+				mockInvClient.assignHostFunc = func(context.Context, string, string, map[string]string) (*inventory.Host, error) {
+					return nil, fmt.Errorf("%w: inventory label \"bmi-uid\" is reserved", inventory.ErrInvalidSelector)
+				}
+
+				_, err := reconciler.reconcileInventory(ctx, bareMetalInstance)
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseFailed))
+				condition := bareMetalInstance.GetStatusCondition(v1alpha1.HostConditionAllocated)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(v1alpha1.HostConditionReasonInvalidSelector))
+			})
+
 			It("records the selected interface MAC after assignment without filtering candidates", func() {
 				reconciler.NetworkingEnabled = true
 				bareMetalInstance.Spec.NetworkAttachments = []v1alpha1.BareMetalNetworkAttachment{{

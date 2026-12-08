@@ -53,7 +53,7 @@ type HostNIC struct {
 
 // Client interface for inventory implementations
 type Client interface {
-	// FindFreeHost returns a host with matching fields that is not already assigned
+	// FindFreeHost returns a host with matching fields that is not already assigned.
 	FindFreeHost(ctx context.Context, matchExpressions map[string]string) (*Host, error)
 
 	// AssignHost attempts to mark a host as assigned

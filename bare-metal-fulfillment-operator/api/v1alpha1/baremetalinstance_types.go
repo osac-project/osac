@@ -254,6 +254,10 @@ const (
 	// HostConditionReasonInvalidSelector indicates the host selector is missing or empty.
 	HostConditionReasonInvalidSelector = "InvalidSelector"
 
+	// HostConditionReasonInvalidInventoryLabels indicates the requested inventory
+	// labels exceed the provider's per-host limit.
+	HostConditionReasonInvalidInventoryLabels = "InvalidInventoryLabels"
+
 	// HostConditionReasonSelectedPortMACUnavailable indicates inventory did not
 	// provide a valid MAC for the selected network interface.
 	HostConditionReasonSelectedPortMACUnavailable = "SelectedPortMACUnavailable"

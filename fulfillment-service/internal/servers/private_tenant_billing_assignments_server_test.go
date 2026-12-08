@@ -370,8 +370,9 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		accountID := newAccount(&accounts, strings.Repeat("a", 257), "", "ACTIVE")
 		server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
 		_, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "tenant-too-long"))
-		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
-		Expect(reason(err)).To(Equal("MALFORMED"))
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("spec.external_billing_id"))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("256"))
 		Expect(readTenant(server, testTenant).GetSpec().HasExternalBillingId()).To(BeFalse())
 		var count int
 		Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments where tenant = $1`, testTenant).Scan(&count)).To(Succeed())

@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"buf.build/go/protovalidate"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
@@ -381,7 +382,8 @@ const billingDiscoveryInput = `with incoming as (
 const billingDiscoveryTrimSet = `U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'`
 
 // storeAccounts requires the transaction-scoped provider guard. Provider I/O is finished. Lock the live system
-// tenant, then the eligible account IDs in the same SQL order used by assignment before changing any rows.
+// tenant, then the linked tenant identities (see lockLinkedBillingTenants), then the eligible account IDs in the
+// same SQL order used by assignment before changing any rows.
 func (s *PrivateBillingAccountsServer) storeAccounts(
 	ctx context.Context, accounts []billing.Account, observedAt time.Time) (err error) {
 	tx, err := database.TxFromContext(ctx)
@@ -432,6 +434,9 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	if deleting {
 		return errors.New("system tenant is being deleted")
 	}
+	// Lock order: attribution advisory, system tenant, linked tenant identities, then billing account rows.
+	// Tenant delete takes identity, then tenant row, then accounts, so this call must stay before the account
+	// locks. Same-transaction re-entry of pg_advisory_xact_lock is safe; for tenants, id and name are one key.
 	tenantIDs, err := s.lockLinkedBillingTenants(ctx, providerKey)
 	if err != nil {
 		return err
@@ -618,6 +623,12 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 			return err
 		}
 		if err = persistTenantExternalBillingID(ctx, s.tenants, stored.GetObject(), externalBillingAccountID); err != nil {
+			var validationErr *protovalidate.ValidationError
+			if errors.As(err, &validationErr) {
+				s.logger.WarnContext(ctx, "Skipping tenant external billing ID sync after validation failure",
+					slog.String("tenant_id", item.id))
+				continue
+			}
 			return err
 		}
 	}

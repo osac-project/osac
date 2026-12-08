@@ -7,9 +7,12 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && (target_branch
-      == "main" || target_branch.startsWith("release-")) && ( "osac-installer/charts/osac/***".pathChanged() || ".tekton/osac-chart/push.yaml".pathChanged()
-      )
+    pipelinesascode.tekton.dev/on-cel-expression: >-
+      event == "push" && (target_branch == "main" ||
+      (target_branch.startsWith("release-") &&
+      ("osac-installer/charts/osac/***".pathChanged() ||
+      "osac-operator/charts/operator-crds/***".pathChanged() ||
+      ".tekton/osac-chart/push.yaml".pathChanged())))
   labels:
     appstudio.openshift.io/application: osac
     appstudio.openshift.io/component: osac-chart

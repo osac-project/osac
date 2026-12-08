@@ -534,7 +534,7 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 					Id:     item.GetId(),
 					Tenant: auth.SharedTenant,
 				}.Build(),
-				DiskImage: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+				DiskImage: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: auth.SharedTenant}.Build(),
 				UserDataSource: publicv1.UserDataSource_builder{
 					Secret: publicv1.SecretLocalReference_builder{Id: secretID}.Build(),
 				}.Build(),
@@ -668,7 +668,7 @@ func windowsUserDataComputeSpec(
 			Id:     templateID,
 			Tenant: auth.SharedTenant,
 		}.Build(),
-		DiskImage: publicv1.DiskImageReference_builder{Id: imageID}.Build(),
+		DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Tenant: auth.SharedTenant}.Build(),
 		UserDataSource: publicv1.UserDataSource_builder{
 			Secret: secret,
 		}.Build(),

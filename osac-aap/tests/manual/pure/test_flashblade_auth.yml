@@ -34,7 +34,7 @@
 
     - name: Display connection info (no credentials)
       ansible.builtin.debug:
-        msg: "Testing FlashBlade at {{ fb_mgmt_endpoint }}, Realm: {{ fb_realm_name }}"
+        msg: "Testing the configured FlashBlade, Realm: {{ fb_realm_name }}"
 
     - name: Authenticate to FlashBlade API
       ansible.builtin.uri:
@@ -99,7 +99,6 @@
         msg:
           - "════════════════════════════════════════"
           - "FlashBlade Authentication: SUCCESS"
-          - "   Endpoint: {{ fb_mgmt_endpoint }}"
           - "   Realm: {{ fb_realm_name }}"
           - "   Total filesystems: {{ _fb_filesystems.json.total_item_count }}"
           - "   Filesystems in Realm: {{ _realm_filesystems.json.total_item_count }}"

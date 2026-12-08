@@ -79,9 +79,9 @@
 - name: "Fail when the FlashBlade rejected the array-admin token"
   ansible.builtin.fail:
     msg: >-
-      Could not authenticate to the FlashBlade at {{ pure_realm_fb_url }}.
-      Check that PUREFB_API carries a valid array-wide admin token and that
-      PUREFB_URL names the management endpoint.
+      Could not authenticate to the configured FlashBlade. Check that
+      PUREFB_API carries a valid array-wide admin token and that PUREFB_URL
+      names the management endpoint.
   when: _pure_realm_login.x_auth_token is not defined
 
 # Realm names are array-scoped, but the hub Secret is not. Check before any
@@ -104,9 +104,9 @@
 - name: "Reject a Realm name already registered to another array"
   ansible.builtin.fail:
     msg: >-
-      Realm '{{ realm.name }}' already has credentials for management endpoint
-      '{{ _pure_realm_existing_secret.resources[0].data.mgmt_endpoint | default('') | b64decode }}',
-      not '{{ _pure_realm_fb_host }}'.
+      Realm '{{ realm.name }}' already has credentials registered for a
+      different FlashBlade management endpoint. Remove or rename the existing
+      credential Secret before provisioning this Realm here.
   when:
     - _pure_realm_existing_secret.resources | length > 0
     - >-

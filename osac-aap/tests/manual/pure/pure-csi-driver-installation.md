@@ -23,14 +23,14 @@ The installation manifests are in `pure-csi-manifests/`:
 | `05-purevolumes-crd.yaml` | `purevolumes.storage.purestorage.com` (Namespaced, v1alpha1, preserve-unknown-fields) |
 | `06-storagenodeinitiators-crd.yaml` | `storagenodeinitiators.storage.purestorage.com` (**Cluster-scoped**, preserve-unknown-fields) |
 | `20-controller.yaml` | SA/ClusterRole/Binding + `pure-csi-controller` Deployment: driver (`--plugin=controller --mode=standalone`, unix socket) + `csi-provisioner` + `csi-attacher` |
-| `30-node.yaml` | SA/ClusterRole/Binding + ConfigMaps (`multipath`, `mountshim`) + `osac-csi` NetworkPolicy + `pure-csi-node` DaemonSet: driver (`--plugin=node --mode=standalone`) + `csi-node-driver-registrar`, with health probes |
+| `30-node.yaml` | SA/ClusterRole/Binding + ConfigMaps (`multipath`, `mountshim`) + `osac-csi` NetworkPolicy + `pure-csi-node` DaemonSet: driver (`--plugin=node --mode=standalone`) + `csi-liveness-probe` (CSI `Probe` behind `/healthz`) + `csi-node-driver-registrar` |
 | `40-csidriver.yaml` | CSIDriver `pxd.portworx.com` registration |
 
 `30-node.yaml` documents one scoped security-policy exception: the
 `pure-csi-node` container runs privileged as root with `hostPID`/`hostNetwork`
 to mount host filesystems and enter the host mount namespace via `nsenter`. The
-registrar sidecar runs unprivileged. Do not replicate the exception for other
-workloads.
+registrar and liveness-probe sidecars run unprivileged. Do not replicate the
+exception for other workloads.
 
 ## Installation Steps
 
@@ -46,8 +46,10 @@ kubectl apply -f 05-purevolumes-crd.yaml -f 06-storagenodeinitiators-crd.yaml
 # 3. Create the FlashBlade credential Secret in both namespaces.
 #    The controller mounts the whole Secret; the node plugin mounts its
 #    pure.json key. Both workloads read the same Secret name.
-#    mktemp creates the file owner-only (0600), and the trap removes it even
-#    when a Secret creation fails.
+#    The block runs in a subshell: mktemp creates the file owner-only (0600)
+#    and the EXIT trap deletes it as soon as the block ends, including when a
+#    Secret creation fails.
+(
 pure_file="$(mktemp)"
 trap 'rm -f "$pure_file"' EXIT
 cat > "$pure_file" <<'EOF'
@@ -57,6 +59,7 @@ for ns in osac-csi osac-csi-backends; do
   kubectl -n "$ns" create secret generic pure-csi-credentials \
     --from-file=pure.json="$pure_file"
 done
+)
 
 # 4. Deploy controller
 kubectl apply -f 20-controller.yaml

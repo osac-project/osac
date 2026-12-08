@@ -919,8 +919,12 @@
         - name: Assert the failure came from the reuse validation
           ansible.builtin.assert:
             that:
-              - ansible_failed_task.name is search(
-                  'Verify existing allocation has required fields')
+              # The role re-raises through its own "Report Pure Storage setup
+              # failure" task, so ansible_failed_task here is that task; the
+              # original failure is recorded in its message.
+              - >-
+                ansible_failed_result.msg is search(
+                'Failed task: Verify existing allocation has required fields')
               - ansible_failed_result.msg is search('missing required fields')
             fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default('') }}"
             success_msg: "Failed on the existing allocation's required fields"

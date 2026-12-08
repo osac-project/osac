@@ -279,9 +279,13 @@ ansible-playbook tests/manual/pure/test_flashblade_auth.yml
 # 1. Provision Realms and publish the Realm pool (one-time setup).
 #    Only this playbook writes the pure-realm-pool ConfigMap that tenant
 #    setup checks out from; the role-only test above does not.
+#    -e fb_url passes the endpoint selected in PUREFB_URL, which otherwise
+#    loses to the fb_url value stored in realms.yaml.
 export PUREFB_API="T-your-storage-admin-token"
+export PUREFB_URL="https://10.3.11.50"
 ansible-playbook playbook_osac_provision_pure_realms.yml \
-  -e pure_realms_config_path="${PWD}/tests/manual/pure/realms.yaml"
+  -e pure_realms_config_path="${PWD}/tests/manual/pure/realms.yaml" \
+  -e fb_url="${PUREFB_URL}"
 
 # 2. Tenant onboarding
 ansible-playbook tests/manual/pure/test_pure_setup.yml

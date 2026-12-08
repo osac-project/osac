@@ -14,6 +14,10 @@
 # This applies to the `pure-csi-node` container only. The registrar sidecar
 # runs without privileges (see its securityContext), and no other workload in
 # osac-csi may rely on this exception.
+#
+# Health: a csi-liveness-probe sidecar answers /healthz by issuing a bounded
+# CSI Probe RPC to the node plugin, so the node container's probes fail when
+# the gRPC service stops responding, not only when its socket disappears.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -173,21 +177,17 @@ spec:
             privileged: true
             runAsUser: 0
           livenessProbe:
-            exec:
-              command:
-                - /bin/bash
-                - -c
-                - test -S /csi/csi.sock
+            httpGet:
+              path: /healthz
+              port: 9808
             initialDelaySeconds: 10
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
-            exec:
-              command:
-                - /bin/bash
-                - -c
-                - test -S /csi/csi.sock
+            httpGet:
+              path: /healthz
+              port: 9808
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 5
@@ -226,6 +226,29 @@ spec:
               readOnly: true
             - name: host-run
               mountPath: /run
+        - name: csi-liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.12.0
+          args:
+            - "--csi-address=/csi/csi.sock"
+            - "--health-port=9808"
+            - "--probe-timeout=3s"
+          ports:
+            - name: liveness
+              containerPort: 9808
+              protocol: TCP
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+              readOnly: true
         - name: csi-node-driver-registrar
           image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.12.0
           args:

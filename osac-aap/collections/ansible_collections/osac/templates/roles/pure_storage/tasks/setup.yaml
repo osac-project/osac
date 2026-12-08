@@ -366,6 +366,30 @@
         _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
         _pure_controller_name: "pure-csi-{{ (tenant_name | hash('sha256'))[:16] | lower }}"
 
+    # OpenShift assigns runAsUser/fsGroup from the namespace range of its SCC
+    # and rejects pods that pin a UID outside it, so the numeric values are
+    # only applied where no SCC exists. Other clusters need them because the
+    # image ships `USER nobody`, which kubelet cannot verify against
+    # runAsNonRoot. The SCC path keeps runAsNonRoot and lets OpenShift choose.
+    - name: Detect whether the cluster enforces OpenShift SCCs
+      kubernetes.core.k8s_info:
+        api_version: security.openshift.io/v1
+        kind: SecurityContextConstraints
+        name: restricted-v2
+      register: _pure_scc_check
+      failed_when: false
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Select the controller pod security context for this platform
+      ansible.builtin.set_fact:
+        _pure_controller_pod_security_context: >-
+          {{ {'runAsNonRoot': true}
+             if (_pure_scc_check.resources | default([]) | length > 0)
+             else {'runAsNonRoot': true, 'runAsUser': 65534,
+                   'fsGroup': 65534} }}
+
     # ── Create per-tenant Portworx controller ──
     - name: Create px-pure-secret for tenant controller
       kubernetes.core.k8s:
@@ -425,10 +449,7 @@
                   osac.openshift.io/tenant: "{{ tenant_name }}"
               spec:
                 serviceAccountName: "{{ pure_storage_controller_service_account }}"
-                securityContext:
-                  runAsNonRoot: true
-                  runAsUser: 65534
-                  fsGroup: 65534
+                securityContext: "{{ _pure_controller_pod_security_context }}"
                 containers:
                   - name: pure-csi-controller
                     image: "{{ pure_storage_controller_image }}"
@@ -496,9 +517,12 @@
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
 
-    # Restrict the controller's gRPC port to the OSAC control-plane namespaces
-    # that call it. Egress is intentionally unrestricted: the management
-    # endpoint differs per deployment and may be an IP, hostname or proxy.
+    # Restrict the controller's gRPC port to the two namespaces that dial it:
+    # the CSI driver, and the OSAC operator, which runs in the storage config
+    # namespace (the chart sets OSAC_STORAGE_CONFIG_NAMESPACE from its own pod
+    # namespace, so this follows the install instead of assuming a name).
+    # Egress is intentionally unrestricted: the management endpoint differs
+    # per deployment and may be an IP, hostname or proxy.
     - name: Create a NetworkPolicy for the tenant controller
       kubernetes.core.k8s:
         state: present
@@ -525,10 +549,7 @@
                         kubernetes.io/metadata.name: osac-csi
                   - namespaceSelector:
                       matchLabels:
-                        kubernetes.io/metadata.name: osac-operator
-                  - namespaceSelector:
-                      matchLabels:
-                        kubernetes.io/metadata.name: osac-system
+                        kubernetes.io/metadata.name: "{{ pure_storage_config_namespace }}"
                 ports:
                   - protocol: TCP
                     port: 50051

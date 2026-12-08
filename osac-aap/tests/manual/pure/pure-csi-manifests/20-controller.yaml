@@ -95,6 +95,10 @@ spec:
         app: pure-csi-controller
     spec:
       serviceAccountName: pure-csi-controller-sa
+      # The controller plugin ships `USER nobody`; fsGroup makes the shared
+      # socket emptyDir writable by that uid so the driver needs no root.
+      securityContext:
+        fsGroup: 65534
       containers:
         - name: pure-csi-driver
           image: docker.io/portworx/px-pure-csi-driver:26.2.2
@@ -114,7 +118,11 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
           securityContext:
-            runAsUser: 0
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           resources:
             limits:
               cpu: 500m
@@ -138,6 +146,8 @@ spec:
             limits:
               cpu: 200m
               memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
@@ -150,6 +160,8 @@ spec:
             limits:
               cpu: 200m
               memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: socket-dir
               mountPath: /csi

@@ -46,7 +46,10 @@ def start_mock_server():
 
     if port is None:
         proc.kill()
-        stdout, _ = proc.communicate(timeout=5)
+        try:
+            stdout, _ = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            stdout = ""
         raise RuntimeError(
             "Failed to start mock FlashBlade server. Output:\n"
             f"{stdout or 'No output'}"
@@ -72,8 +75,13 @@ def start_mock_server():
     try:
         stdout, _ = proc.communicate(timeout=5)
     except subprocess.TimeoutExpired:
-        stdout = b""
-    error_msg = f"Failed to start mock FlashBlade server. Output:\n{stdout.decode() if stdout else 'No output'}"
+        # communicate() returns str under text=True, so the fallback must be
+        # str too: decoding it here raised AttributeError and lost the report.
+        stdout = ""
+    error_msg = (
+        "Failed to start mock FlashBlade server. Output:\n"
+        f"{stdout or 'No output'}"
+    )
     raise RuntimeError(error_msg)
 
 

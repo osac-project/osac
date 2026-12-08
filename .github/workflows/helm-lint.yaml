@@ -172,6 +172,10 @@ jobs:
       working-directory: osac-installer
       run: helm dependency build charts/osac/
 
+    - name: Test image registry rendering
+      working-directory: osac-installer
+      run: make image-registry-render-test
+
     - name: Test networking values
       working-directory: osac-installer
       run: uv run --project .. python scripts/test-networking-values.py

@@ -39,8 +39,11 @@ rolls out. No separate approval action is required. A fresh page load reads
 `GET /api/plugins`; the endpoint returns only each plugin's `id` and frontend
 `url` and sends `Cache-Control: no-store`. Plugin backend URLs stay on the
 server. The UI HTML response's CSP includes the exact origins of configured
-frontend URLs in `script-src` and `connect-src`, and does not add plugin backend
-origins.
+frontend URLs in `script-src`, `style-src`, `font-src`, `img-src`, and
+`connect-src`, and does not add plugin backend origins. Each HTML document also
+gets a per-response `style-src` nonce and a matching
+`<meta name="csp-nonce" content="…">` so federated plugins that inject styles
+(Emotion/MUI, Perses Monitoring) can run under the host CSP.
 
 ## Build a remote and define its descriptor
 
@@ -145,11 +148,12 @@ coordinate changes to descriptors, exposed modules, or shared dependencies.
 
 A remote runs in the host page and can use the browser capabilities available
 to OSAC UI. CSP allows the OSAC UI's own origin and configured frontend origins
-as script and connection sources, but it is not a JavaScript sandbox and does
-not authorize backend requests. OSAC UI does not require signed plugin
-manifests or Subresource Integrity for remote assets. Configure only plugin
-URLs and releases that your organization trusts, and protect their publishing
-pipeline and hosting.
+as script, style, font, image, and connection sources, with a per-document
+style nonce for inline styles from trusted plugin code, but it is not a
+JavaScript sandbox and does not authorize backend requests. OSAC UI does not
+require signed plugin manifests or Subresource Integrity for remote assets.
+Configure only plugin URLs and releases that your organization trusts, and
+protect their publishing pipeline and hosting.
 
 ## Plugin backend routes
 

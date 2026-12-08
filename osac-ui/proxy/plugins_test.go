@@ -179,21 +179,26 @@ func TestPluginSourcesHandler_ReturnsOnlyPublicSourcesWithoutCaching(t *testing.
 	}
 }
 
-func TestPluginCSP_ContainsUniqueExactFrontendOriginsOnly(t *testing.T) {
+func TestPluginOrigins_ContainsUniqueExactFrontendOriginsOnly(t *testing.T) {
 	plugins := []pluginDefinition{
 		{ID: "inventory", URL: "https://plugins.example.com/inventory/remoteEntry.js", Backend: &pluginBackend{URL: "https://inventory-backend.example.com"}},
 		{ID: "orders", URL: "https://plugins.example.com/orders/remoteEntry.js"},
 		{ID: "reports", URL: "https://reports.example.com/plugins/remoteEntry.js"},
 	}
-	want := "default-src 'self'; script-src 'self' https://plugins.example.com https://reports.example.com; style-src 'self' https://plugins.example.com https://reports.example.com; font-src 'self' https://plugins.example.com https://reports.example.com; connect-src 'self' https://plugins.example.com https://reports.example.com"
-	if got := pluginCSP(plugins); got != want {
-		t.Fatalf("pluginCSP() = %q, want %q", got, want)
+	got := pluginOrigins(plugins)
+	want := []string{"https://plugins.example.com", "https://reports.example.com"}
+	if len(got) != len(want) {
+		t.Fatalf("pluginOrigins() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("pluginOrigins() = %v, want %v", got, want)
+		}
 	}
 }
 
-func TestPluginCSP_WithoutPluginsAllowsOnlySelf(t *testing.T) {
-	want := "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'"
-	if got := pluginCSP(nil); got != want {
-		t.Fatalf("pluginCSP(nil) = %q, want %q", got, want)
+func TestPluginOrigins_WithoutPlugins(t *testing.T) {
+	if got := pluginOrigins(nil); len(got) != 0 {
+		t.Fatalf("pluginOrigins(nil) = %v, want empty", got)
 	}
 }

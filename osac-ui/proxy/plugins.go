@@ -55,7 +55,8 @@ func pluginSourcesHandler(plugins []pluginDefinition) http.Handler {
 	})
 }
 
-func pluginCSP(plugins []pluginDefinition) string {
+// pluginOrigins returns unique exact frontend origins for HTML CSP allowlists.
+func pluginOrigins(plugins []pluginDefinition) []string {
 	origins := make([]string, 0, len(plugins))
 	seen := make(map[string]struct{}, len(plugins))
 	for _, plugin := range plugins {
@@ -70,10 +71,7 @@ func pluginCSP(plugins []pluginDefinition) string {
 		seen[origin] = struct{}{}
 		origins = append(origins, origin)
 	}
-	sources := append([]string{"'self'"}, origins...)
-	joinedSources := strings.Join(sources, " ")
-	return "default-src 'self'; script-src " + joinedSources + "; style-src " + joinedSources +
-		"; font-src " + joinedSources + "; connect-src " + joinedSources
+	return origins
 }
 
 func loadPluginConfig(filename string) ([]pluginDefinition, error) {

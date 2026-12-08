@@ -140,7 +140,6 @@ jobs:
       component-versions: ${{ steps.versions.outputs.component-versions }}
       components-needing-build: ${{ steps.versions.outputs.components-needing-build }}
       components-to-tag: ${{ steps.versions.outputs.components-to-tag }}
-      nightly-fulfillment-image: ${{ steps.stamp.outputs.nightly-fulfillment-image }}
       version: ${{ steps.umbrella-version.outputs.version }}
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
 
@@ -420,7 +419,7 @@ jobs:
         } >> "$GITHUB_STEP_SUMMARY"
 
     # Stamp every sub-chart's Chart.yaml, the umbrella's own values.yaml, and
-    # the CI overlay files -- all of it now, before the temp branch is
+    # the 4 CI overlay files -- all of it now, before the temp branch is
     # pushed, so both the parallel build phase and the e2e jobs operate on
     # consistent references.
     #
@@ -439,9 +438,7 @@ jobs:
     # dependency instead pulls the already-published OCI artifact directly,
     # same mechanism OSAC-5178 already uses).
     - name: Stamp charts and values
-      id: stamp
       env:
-        MODE: ${{ inputs.mode }}
         COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
         COMPONENTS_NEEDING_BUILD: ${{ steps.versions.outputs.components-needing-build }}
       run: |
@@ -524,7 +521,7 @@ jobs:
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitBranch "${GITHUB_SHA}"
         stamp_umbrella_nested_field "${UMBRELLA_VALUES}" aap configAsCode projectGitUri "https://github.com/${GITHUB_REPOSITORY}"
 
-        # The CI overlay values files (osac-installer/values/*)
+        # The 4 CI overlay values files (osac-installer/values/*/instance.yaml)
         # have their own separate floating image tag overrides on top of the
         # umbrella chart's own values.yaml, and the e2e jobs below install using
         # one of them. Each field must point at whatever image reference
@@ -556,8 +553,9 @@ jobs:
 
         for overlay in "${NIGHTLY_CI_OVERLAY_VALUES[@]}"; do
           [[ -f "${overlay}" ]] || continue
-          # Keep the release-mode CaaS profile as configured.
-          [[ "${MODE}" == "nightly" || "${overlay}" != "osac-installer/values/caas-ci/instance.yaml" ]] || continue
+          if [[ "${overlay}" == "osac-installer/values/caas-ci/instance.yaml" && "${{ inputs.mode != 'nightly' }}" == "true" ]]; then
+            continue
+          fi
           if [[ -n "${OPERATOR_VER}" ]]; then
             NB=$(needs_build_for osac-operator)
             if [[ "${NB}" == "true" ]]; then
@@ -602,12 +600,6 @@ jobs:
           fi
           echo "Stamped ${overlay} (fields present in that file only)"
         done
-
-        if [[ "${MODE}" == "nightly" ]]; then
-          # Use the image already selected by chart stamping for the test CLI.
-          FULFILLMENT_IMAGE=$(yq -er '.service.images.service | .repository + ":" + .tag' "${UMBRELLA_VALUES}")
-          echo "nightly-fulfillment-image=${FULFILLMENT_IMAGE}" >> "$GITHUB_OUTPUT"
-        fi
 
     - name: Push temporary branch
       id: push
@@ -901,7 +893,6 @@ jobs:
     uses: osac-project/osac-test-infra/.github/workflows/e2e-vmaas-full-install.yml@main
     with:
       test-suite: vmaas
-      osac-cli-image: ${{ needs.prepare.outputs.nightly-fulfillment-image }}
       ci-observe: true
       # The references module contains CaaS and BMaaS tests too. Those
       # services are disabled in the VMaaS profile, so exclude tests marked
@@ -948,7 +939,6 @@ jobs:
     uses: osac-project/osac-test-infra/.github/workflows/e2e-caas-full-install.yml@main
     with:
       test-suite: caas
-      osac-cli-image: ${{ needs.prepare.outputs.nightly-fulfillment-image }}
       ci-observe: true
       installer-repo: ${{ github.repository }}
       installer-ref: ${{ needs.prepare.outputs.temp-branch }}
@@ -971,7 +961,6 @@ jobs:
     uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-full-install.yml@main
     with:
       test-suite: bmaas
-      osac-cli-image: ${{ needs.prepare.outputs.nightly-fulfillment-image }}
       ci-observe: true
       test-filter: 'not TestBmaasNetworking and not TestCrossTenantBmaasNetworking'
       installer-repo: ${{ github.repository }}

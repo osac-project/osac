@@ -251,10 +251,16 @@ var _ = Describe("REST gateway", func() {
 		Expect(string(body)).To(ContainSubstring("token expired"))
 	})
 
-	// Billing is private-only, so the public routes do not exist and return 404. The dev deployment configures no
-	// billing provider, so the private billing routes carry the disabled-mode error: FAILED_PRECONDITION over gRPC
-	// maps to HTTP 400 here.
-	It("Should return 404 for public billing routes and 400 for private ones when billing is not configured", Label("billing", "area:metering"), func() {
+	// Billing accounts and assignments are private-only, so their public routes do not exist and return 404. The
+	// tenant spend status read is the single public billing route: it exists and, with no provider configured,
+	// answers 200 with state UNKNOWN instead of failing. The dev deployment configures no billing provider, so the
+	// private billing routes that need one carry the disabled-mode error: FAILED_PRECONDITION over gRPC maps to HTTP
+	// 400 here.
+	It("Should serve the public spend status route and keep the other billing routes private", Label("billing", "area:metering"), func(ctx context.Context) {
+		// The read takes a tenant name, not an id, so the generated name is what the routes address.
+		tenant := "spend-status-" + uuid.New()
+		createTenant(ctx, privatev1.NewTenantsClient(tool.InternalView().AdminConn()), tenant)
+
 		for _, path := range []string{
 			"/api/fulfillment/v1/billing/accounts",
 			"/api/fulfillment/v1/billing/tenant_billing_assignments",
@@ -266,6 +272,39 @@ var _ = Describe("REST gateway", func() {
 			response.Body.Close()
 			Expect(response.StatusCode).To(Equal(http.StatusNotFound), path)
 		}
+
+		// Unknown is not zero: the disabled answer reports no balance at all. The reason distinguishes a deployment
+		// without a provider from a tenant without a billing assignment, and both mean there are no funds to read.
+		expectUnknownSpendStatus := func(response *http.Response, path string) {
+			GinkgoHelper()
+			Expect(response.StatusCode).To(Equal(http.StatusOK), path)
+			var status map[string]any
+			Expect(json.NewDecoder(response.Body).Decode(&status)).To(Succeed(), path)
+			Expect(status).To(HaveKeyWithValue("tenant", tenant), path)
+			Expect(status).To(HaveKeyWithValue("status", "SPEND_STATE_UNKNOWN"), path)
+			Expect(status["unknown_reason"]).To(BeElementOf(
+				"SPEND_UNKNOWN_REASON_NOT_CONFIGURED",
+				"SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT",
+			), path)
+			Expect(status).ToNot(HaveKey("balance"), path)
+		}
+
+		publicPath := "/api/fulfillment/v1/spend_status/" + tenant
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, publicPath, nil)
+		Expect(err).ToNot(HaveOccurred())
+		response, err := tool.ExternalView().AdminClient().Do(request)
+		Expect(err).ToNot(HaveOccurred())
+		defer response.Body.Close()
+		expectUnknownSpendStatus(response, publicPath)
+
+		privatePath := "/api/private/v1/spend_status/" + tenant
+		request, err = http.NewRequestWithContext(ctx, http.MethodGet, privatePath, nil)
+		Expect(err).ToNot(HaveOccurred())
+		response, err = tool.InternalView().AdminClient().Do(request)
+		Expect(err).ToNot(HaveOccurred())
+		defer response.Body.Close()
+		expectUnknownSpendStatus(response, privatePath)
+
 		private := map[string]func(*http.Request) (*http.Response, error){
 			"/api/private/v1/billing/accounts":                   tool.InternalView().AdminClient().Do,
 			"/api/private/v1/billing/tenant_billing_assignments": tool.InternalView().AdminClient().Do,

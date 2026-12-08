@@ -27,11 +27,13 @@ reads that field and does not write it. The provider-neutral `billing.Adapter` e
 neither a correlation setter nor a write-capability query.
 
 This is the **approved OSAC capability for this increment**, not a claim about what M360 can
-do. During assignment, the resolution still generates or adopts the value and stores it on the
-OSAC side, but it never copies it to M360. When no provider account carries that value,
-the assignment stays `PENDING` with the
-stable reason `BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED` until the Cloud Provider Admin
-sets the matching `externalId` on the M360 account (the value is shown by
+do. During assignment, the resolution retains a locally discovered value or adopts one only from
+the provider and stores it on the OSAC side, but never copies it to M360. If neither side has a
+value, the assignment stays `PENDING` with the stable reason
+`BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED` until the Cloud
+Provider Admin sets `externalId` on the M360 account. When no provider account carries an
+established value, the assignment stays `PENDING` with the same reason until the Cloud Provider
+Admin sets the matching `externalId` on the M360 account (the value is shown by
 `BillingAccounts.List`) and re-submits `Update`. When the selected account already reports an
 `externalId` that differs from the value OSAC stores, the assignment fails with the stable reason
 `BILLING_CORRELATION_ID_CONFLICT`; that is a conflict, not a missing carrier. Its remediation is the

@@ -92,7 +92,7 @@ write_agentless_kind_config() {
 
 prepare_agentless_fixture_env() {
 	local fixture_name="$1"
-	local host_root node_path job_workspace prepared
+	local host_root mount_root node_path job_workspace prepared
 	local -n _make_args=$2
 
 	[[ -f "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" ]] ||
@@ -101,26 +101,28 @@ prepare_agentless_fixture_env() {
 
 	agentless_host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
 	host_root="$agentless_host_root"
+	chmod 0700 "$host_root"
+	mount_root="$host_root/worker-workspace"
+	mkdir -- "$mount_root"
+	chmod 0755 "$mount_root"
 	node_path="/osac-agentless-fixture"
 	job_workspace="/osac-agentless-fixture"
-	write_agentless_kind_config "$host_root" "$node_path"
 
 	# AWX syncs the monorepo root; AgentlessNet fixtures live under osac-aap/.
 	prepared="$(
 		python3 "$repo_root/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
-			--workspace "$host_root" \
+			--workspace "$mount_root" \
 			--job-workspace "$job_workspace" \
 			--project-root-in-job /runner/project/osac-aap \
 			--tenant "osac-7925-${fixture_name}" \
 			--fixture-name "$fixture_name"
 	)"
 	agentless_workspace="$(jq -er '.workspace' <<<"$prepared")"
+	write_agentless_kind_config "$mount_root" "$node_path"
 	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
 	agentless_seed_file="$agentless_workspace/seed-switch.json"
 	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
-	# The host-side parent stays private; the mounted workspace grants the worker
-	# access without exposing fixture state to other local users.
-	chmod 0700 "$host_root"
+	# Keep the host parent private and mount only its worker-accessible child.
 	find "$agentless_workspace" -type d -exec chmod 0777 {} +
 	find "$agentless_workspace" -type f -exec chmod 0666 {} +
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.

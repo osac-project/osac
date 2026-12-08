@@ -24,14 +24,12 @@ import (
 const noNICInventoryMessage = "no NIC inventory"
 
 var (
-	// ErrNoNICInventory indicates that the backend supports NIC discovery, but
-	// an allocated host has no NIC data.
+	// ErrNoNICInventory indicates that an allocated host has no NIC inventory.
 	ErrNoNICInventory = errors.New(noNICInventoryMessage)
 )
 
-// HostNICsFromMACs converts MAC addresses to inventory NIC entries. It
-// lowercases each MAC and preserves the input order; backends remain
-// responsible for their own filtering, deduplication, and sorting.
+// HostNICsFromMACs converts MAC addresses to HostNIC entries. It lowercases
+// each MAC and preserves the input order.
 func HostNICsFromMACs(macs []string) []HostNIC {
 	nics := make([]HostNIC, 0, len(macs))
 	for _, mac := range macs {
@@ -41,7 +39,7 @@ func HostNICsFromMACs(macs []string) []HostNIC {
 }
 
 // ValidateHostNICs returns ErrNoNICInventory when an allocated host has no NIC
-// inventory. The orchestration layer adds host/backend context around the error.
+// inventory.
 func ValidateHostNICs(nics []HostNIC) error {
 	if len(nics) > 0 {
 		return nil

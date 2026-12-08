@@ -324,6 +324,7 @@ func (m *Metal3Client) AssignHost(ctx context.Context, inventoryHostID string, b
 	return bmhToHost(bmh, m.hostClass), nil
 }
 
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	namespace, name, err := ParseHostID(inventoryHostID)
 	if err != nil {

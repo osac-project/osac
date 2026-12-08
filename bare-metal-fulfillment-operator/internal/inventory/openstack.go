@@ -360,6 +360,7 @@ func getNestedLabel(node *nodes.Node, labelKey string) (string, bool) {
 	return "", false
 }
 
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	portList, err := c.listNodePorts(ctx, inventoryHostID)
 	if err != nil {

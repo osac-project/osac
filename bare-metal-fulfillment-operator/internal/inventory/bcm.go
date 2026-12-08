@@ -737,9 +737,9 @@ func (c *BCMClient) clearBCMAssignment(ctx context.Context, hostname, bareMetalI
 	return false, err
 }
 
-// GetHostNICs reads all NIC MAC addresses from the BareMetalHost CR hardware inspection data.
-// inventoryHostID must be in namespace/hostname format where hostname is the BMH name.
-// Reading from the BMH CR avoids a costly GetDevices round-trip to the BCM API.
+// GetHostNICs returns the inspected NIC inventory for the host.
+// inventoryHostID must be in namespace/hostname format where hostname is the
+// BMH name.
 func (c *BCMClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	_, bmhName, err := ParseHostID(inventoryHostID)
 	if err != nil {

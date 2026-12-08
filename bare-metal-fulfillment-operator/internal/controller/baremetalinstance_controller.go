@@ -645,9 +645,8 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	}
 	nics, err := r.InventoryClient.GetHostNICs(ctx, bmi.Spec.ExternalHostID)
 	if err != nil {
-		// Return the backend error unchanged so callers can classify it
-		// (transient, permanent, auth, etc.) instead of seeing a blanket
-		// "NIC inventory unavailable" wrapper. The wrap adds context only.
+		// Preserve the backend error identity so callers can classify it
+		// (transient, permanent, auth, etc.); add context only.
 		return fmt.Errorf("failed to get host nics: %w", err)
 	}
 	if err := inventory.ValidateHostNICs(nics); err != nil {

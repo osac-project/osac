@@ -653,7 +653,7 @@ func (c *NetBoxClient) stageNetBoxDevice(ctx context.Context, deviceID, etag str
 	return nil
 }
 
-// GetHostNICs reads inspected NICs from the allocated BareMetalHost.
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	_, deviceID, err := c.parseNetBoxHostID(inventoryHostID)
 	if err != nil {

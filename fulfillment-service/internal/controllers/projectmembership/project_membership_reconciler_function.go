@@ -473,7 +473,7 @@ func (t *task) resolveProjectGroup(
 ) (
 	project *privatev1.Project, organizationName string, groupID string, err error,
 ) {
-	if existingProject != nil {
+	if existingProject != nil && !allowLegacyProject {
 		project = existingProject
 	} else {
 		projectNameOrID := t.membership.GetMetadata().GetProject()
@@ -484,10 +484,12 @@ func (t *task) resolveProjectGroup(
 			return
 		}
 
-		project, err = t.getProjectForGrant(ctx, projectNameOrID)
-		if allowLegacyProject && err != nil &&
-			(status.Code(err) == codes.NotFound || status.Code(err) == codes.FailedPrecondition) {
+		if allowLegacyProject {
+			// Resolve the legacy target globally so a same-tenant name match cannot
+			// hide another tenant's project with the same name.
 			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
+		} else {
+			project, err = t.getProjectForGrant(ctx, projectNameOrID)
 		}
 		if err != nil {
 			t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)

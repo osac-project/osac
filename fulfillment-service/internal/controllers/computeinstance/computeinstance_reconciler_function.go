@@ -33,6 +33,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -118,6 +119,7 @@ type function struct {
 type task struct {
 	r                  *function
 	computeInstance    *privatev1.ComputeInstance
+	savedConditions    []*privatev1.ComputeInstanceCondition
 	registeredVolumes  []*privatev1.ComputeInstanceVolume
 	hubId              string
 	hubNamespace       string
@@ -201,6 +203,15 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		reconcileErr = t.delete(ctx)
 	} else {
 		reconcileErr = t.update(ctx)
+	}
+	if t.savedConditions != nil {
+		// These conditions were already persisted before the Kubernetes handoff.
+		// Advance only their comparison baseline so the outer save sends later
+		// changes, rather than resending disk progress over operator feedback.
+		if !oldComputeInstance.HasStatus() {
+			oldComputeInstance.SetStatus(&privatev1.ComputeInstanceStatus{})
+		}
+		oldComputeInstance.GetStatus().SetConditions(t.savedConditions)
 	}
 	var hubResolutionRetryErr error
 	if reconcileErr != nil {
@@ -328,6 +339,23 @@ func (t *task) update(ctx context.Context) error {
 				},
 			},
 			Spec: spec,
+		}
+		if len(t.registeredVolumes) > 0 {
+			// Save the disk handoff only after spec preparation succeeds, and
+			// before creating the Kubernetes CI enables operator feedback.
+			_, err = t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Id: t.computeInstance.GetId(),
+					Status: privatev1.ComputeInstanceStatus_builder{
+						Conditions: t.computeInstance.GetStatus().GetConditions(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+			}.Build())
+			if err != nil {
+				return diskRegistrationRetry(err)
+			}
+			t.savedConditions = proto.Clone(t.computeInstance.GetStatus()).(*privatev1.ComputeInstanceStatus).GetConditions()
 		}
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {

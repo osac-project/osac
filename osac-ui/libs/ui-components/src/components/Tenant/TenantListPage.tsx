@@ -88,7 +88,12 @@ const TenantListPage = () => {
   } = useListResource(Tenants, { filter });
 
   const items = data?.items ?? [];
-  const isLoading = dataLoading || isPlaceholderData;
+  const hasBillingDependentFilters =
+    statusFilters.length > 0 ||
+    setupFilters.some((value) => value === 'ready' || value === 'needs-billing');
+  const isBillingLoading = billing.isLoading || billing.providerStatusIsLoading;
+  const isLoading =
+    dataLoading || isPlaceholderData || (hasBillingDependentFilters && isBillingLoading);
 
   const isFiltered = Boolean(search || statusFilters.length || setupFilters.length);
 

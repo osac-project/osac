@@ -226,6 +226,27 @@ describe('TenantListPage', () => {
     expect(screen.getByText('No tenants are available yet.')).toBeInTheDocument();
   });
 
+  it.each(['isLoading', 'providerStatusIsLoading'] as const)(
+    'keeps the filtered empty state hidden while billing %s',
+    async (loadingFlag) => {
+      mockListResource([], 0);
+      vi.mocked(useTenantBilling).mockReturnValue(makeBilling({ [loadingFlag]: true }));
+
+      const { rerender } = renderPage(['/?state=active']);
+
+      expect(
+        screen.queryByRole('heading', { name: 'No tenants match your filters', level: 2 }),
+      ).not.toBeInTheDocument();
+
+      vi.mocked(useTenantBilling).mockReturnValue(makeBilling());
+      rerender(<TenantListPage />);
+
+      expect(
+        await screen.findByRole('heading', { name: 'No tenants match your filters', level: 2 }),
+      ).toBeInTheDocument();
+    },
+  );
+
   it('shows a filter-specific empty state when the search matches nothing', async () => {
     mockListResource([], 2);
 

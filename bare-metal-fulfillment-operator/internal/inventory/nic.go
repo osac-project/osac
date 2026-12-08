@@ -18,9 +18,10 @@ package inventory
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
+
+const noNICInventoryMessage = "no NIC inventory"
 
 var (
 	// ErrNICDiscoveryUnsupported indicates that NIC discovery is not available
@@ -29,12 +30,10 @@ var (
 	// preserve the existing empty-NIC flow.
 	ErrNICDiscoveryUnsupported = errors.New("NIC discovery is not supported")
 
-	// ErrNICInventoryUnavailable indicates that the backend supports NIC
-	// discovery, but an allocated host has no NIC data.
-	ErrNICInventoryUnavailable = errors.New("NIC inventory is unavailable")
+	// ErrNoNICInventory indicates that the backend supports NIC discovery, but
+	// an allocated host has no NIC data.
+	ErrNoNICInventory = errors.New(noNICInventoryMessage)
 )
-
-const noNICInventoryMessage = "host %s has no NIC inventory despite being allocated"
 
 // HostNICsFromMACs converts MAC addresses to inventory NIC entries. It
 // lowercases each MAC and preserves the input order; backends remain
@@ -47,28 +46,21 @@ func HostNICsFromMACs(macs []string) []HostNIC {
 	return nics
 }
 
-// BuildHostNICs converts MAC addresses and validates that an allocated host
-// has at least one NIC. Backends choose whether an empty result is fatal
-// (ErrNICInventoryUnavailable) or a non-fatal unsupported case
-// (ErrNICDiscoveryUnsupported).
-func BuildHostNICs(inventoryHostID string, macs []string, emptyErr error) ([]HostNIC, error) {
+// BuildHostNICs converts MAC addresses and returns ErrNoNICInventory when the
+// result is empty. Callers add their own host/backend context around the error.
+func BuildHostNICs(macs []string) ([]HostNIC, error) {
 	nics := HostNICsFromMACs(macs)
-	if err := ValidateHostNICs(inventoryHostID, nics, emptyErr); err != nil {
+	if err := ValidateHostNICs(nics); err != nil {
 		return nil, err
 	}
 	return nics, nil
 }
 
-// ValidateHostNICs returns an error wrapping emptyErr when an allocated host
-// has no NIC inventory. Backends choose whether an empty result is fatal
-// (ErrNICInventoryUnavailable) or a non-fatal unsupported case
-// (ErrNICDiscoveryUnsupported).
-func ValidateHostNICs(inventoryHostID string, nics []HostNIC, emptyErr error) error {
+// ValidateHostNICs returns ErrNoNICInventory when an allocated host has no NIC
+// inventory. Callers add their own host/backend context around the error.
+func ValidateHostNICs(nics []HostNIC) error {
 	if len(nics) > 0 {
 		return nil
 	}
-	if emptyErr == nil {
-		emptyErr = ErrNICInventoryUnavailable
-	}
-	return fmt.Errorf("%w: "+noNICInventoryMessage, emptyErr, inventoryHostID)
+	return ErrNoNICInventory
 }

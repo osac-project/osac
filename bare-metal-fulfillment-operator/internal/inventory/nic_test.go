@@ -18,7 +18,6 @@ package inventory
 
 import (
 	"errors"
-	"fmt"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
@@ -35,22 +34,29 @@ var _ = Describe("NIC inventory helpers", func() {
 		})
 	})
 
+	Describe("ValidateHostNICs", func() {
+		It("returns ErrNoNICInventory when no NICs are present", func() {
+			err := ValidateHostNICs(nil)
+			Expect(errors.Is(err, ErrNoNICInventory)).To(BeTrue())
+			Expect(err).To(MatchError(noNICInventoryMessage))
+		})
+
+		It("returns nil when NICs are present", func() {
+			Expect(ValidateHostNICs([]HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}})).To(Succeed())
+		})
+	})
+
 	Describe("BuildHostNICs", func() {
 		It("returns NICs when data exists", func() {
-			got, err := BuildHostNICs("host-1", []string{"AA:BB:CC:DD:EE:01"}, ErrNICInventoryUnavailable)
+			got, err := BuildHostNICs([]string{"AA:BB:CC:DD:EE:01"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal([]HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}))
 		})
 
-		It("returns ErrNICInventoryUnavailable with the shared message when data is empty", func() {
-			_, err := BuildHostNICs("host-1", nil, ErrNICInventoryUnavailable)
-			Expect(errors.Is(err, ErrNICInventoryUnavailable)).To(BeTrue())
-			Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(noNICInventoryMessage, "host-1"))))
-		})
-
-		It("returns ErrNICDiscoveryUnsupported for a non-fatal empty result", func() {
-			_, err := BuildHostNICs("host-1", nil, ErrNICDiscoveryUnsupported)
-			Expect(errors.Is(err, ErrNICDiscoveryUnsupported)).To(BeTrue())
+		It("returns ErrNoNICInventory when data is empty", func() {
+			_, err := BuildHostNICs(nil)
+			Expect(errors.Is(err, ErrNoNICInventory)).To(BeTrue())
+			Expect(err).To(MatchError(noNICInventoryMessage))
 		})
 	})
 })

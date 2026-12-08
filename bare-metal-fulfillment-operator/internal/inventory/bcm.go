@@ -751,7 +751,11 @@ func (c *BCMClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("GetHostNICs: failed to get BMH %s: %w", bmhName, err)
 	}
-	return BuildHostNICs(bmhName, macs, ErrNICDiscoveryUnsupported)
+	nics := HostNICsFromMACs(macs)
+	if len(nics) == 0 {
+		return nil, ErrNICDiscoveryUnsupported
+	}
+	return nics, nil
 }
 
 // GetHostLogicalPortMACs reads the administrator mapping from BCM extra_values.

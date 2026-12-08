@@ -653,8 +653,8 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 		}
 		// Return the backend error unchanged so callers can classify it
 		// (transient, permanent, auth, etc.) instead of seeing a blanket
-		// "NIC inventory unavailable" wrapper.
-		return err
+		// "NIC inventory unavailable" wrapper. The wrap adds context only.
+		return fmt.Errorf("failed to get host nics: %w", err)
 	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {

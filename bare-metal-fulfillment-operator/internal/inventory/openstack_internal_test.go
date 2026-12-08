@@ -127,8 +127,8 @@ func TestGetHostNICs_OpenStack(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for empty port list, got nil")
 		}
-		if !errors.Is(err, ErrNICInventoryUnavailable) {
-			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
+		if !errors.Is(err, ErrNoNICInventory) {
+			t.Fatalf("expected ErrNoNICInventory, got %v", err)
 		}
 	})
 

@@ -664,7 +664,11 @@ func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	if err != nil {
 		return nil, err
 	}
-	return BuildHostNICs(bmhName, macs, ErrNICInventoryUnavailable)
+	nics, err := BuildHostNICs(macs)
+	if err != nil {
+		return nil, fmt.Errorf("host %s: %w", bmhName, err)
+	}
+	return nics, nil
 }
 
 // GetHostLogicalPortMACs returns the logical-port MAC mapping for a NetBox device.

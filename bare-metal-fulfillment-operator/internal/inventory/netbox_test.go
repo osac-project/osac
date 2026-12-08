@@ -1171,8 +1171,8 @@ var _ = Describe("NetBox GetHostNICs", func() {
 		got, err := newNetBoxClient(&selectorQueryTestAPI{}, manager, testNetBoxHostClass, nil).
 			GetHostNICs(ctx, "baremetal/netbox-42")
 
-		Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf(noNICInventoryMessage, "netbox-42"))))
-		Expect(errors.Is(err, ErrNICInventoryUnavailable)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("host netbox-42: " + noNICInventoryMessage)))
+		Expect(errors.Is(err, ErrNoNICInventory)).To(BeTrue())
 		Expect(got).To(BeNil())
 	})
 

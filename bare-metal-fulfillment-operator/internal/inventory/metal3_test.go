@@ -1244,8 +1244,8 @@ func TestGetHostNICs(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error when no NIC data in either source, got nil")
 		}
-		if !errors.Is(err, ErrNICInventoryUnavailable) {
-			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
+		if !errors.Is(err, ErrNoNICInventory) {
+			t.Fatalf("expected ErrNoNICInventory, got %v", err)
 		}
 	})
 
@@ -1257,8 +1257,8 @@ func TestGetHostNICs(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for empty HardwareData and empty status, got nil")
 		}
-		if !errors.Is(err, ErrNICInventoryUnavailable) {
-			t.Fatalf("expected ErrNICInventoryUnavailable, got %v", err)
+		if !errors.Is(err, ErrNoNICInventory) {
+			t.Fatalf("expected ErrNoNICInventory, got %v", err)
 		}
 	})
 

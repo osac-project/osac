@@ -1,0 +1,221 @@
+import type { TFunction } from 'i18next';
+import { describe, expect, it } from 'vitest';
+
+import {
+  type SpendStatus,
+  SpendStatusError,
+  eligibilityLabel,
+  formatRemainingPercentage,
+  formatSpendAge,
+  formatSpendAmount,
+  fundingModeLabel,
+  isSpendStatusUnknown,
+  parseSpendStatus,
+  spendStatusLabel,
+  spendStatusPath,
+  unknownReasonLabel,
+} from './spend-status';
+
+const t = ((key: string, options?: Record<string, unknown>) =>
+  options
+    ? key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options[name]))
+    : key) as TFunction;
+
+const unknownBody = {
+  scope: 'SPEND_STATUS_SCOPE_TENANT',
+  tenant: 'tenant1',
+  status: 'SPEND_STATE_UNKNOWN',
+  unknown_reason: 'SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT',
+  provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN',
+};
+
+const fundedBody = {
+  scope: 'SPEND_STATUS_SCOPE_TENANT',
+  tenant: 'tenant1',
+  funding_mode: 'SPEND_FUNDING_MODE_PREPAID_WALLET',
+  balance: { amount: '120.50', currency: 'USD' },
+  ceiling: { amount: '300.00', currency: 'USD' },
+  remaining_percentage: '40.166666',
+  remaining_percentage_source: 'SPEND_VALUE_SOURCE_DERIVED',
+  status: 'SPEND_STATE_FUNDED',
+  provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
+  retrieved_at: '2026-12-09T10:00:00Z',
+  staleness: '1.500s',
+};
+
+const status = (overrides: Partial<SpendStatus>): SpendStatus => ({
+  tenant: 'tenant1',
+  status: 'SPEND_STATE_FUNDED',
+  ...overrides,
+});
+
+describe('spendStatusPath', () => {
+  it('targets the public tenant-scoped REST route', () => {
+    expect(spendStatusPath('tenant1')).toBe('/api/fulfillment/v1/spend_status/tenant1');
+  });
+
+  it('encodes a tenant name so it stays one path segment', () => {
+    expect(spendStatusPath('tenant/1')).toBe('/api/fulfillment/v1/spend_status/tenant%2F1');
+  });
+});
+
+describe('parseSpendStatus', () => {
+  it('reads the documented snake_case body', () => {
+    expect(parseSpendStatus(fundedBody)).toEqual(fundedBody);
+  });
+
+  it('keeps absent fields absent instead of defaulting them', () => {
+    expect(parseSpendStatus(unknownBody)).toEqual(unknownBody);
+  });
+
+  it('rejects a body that is not an object', () => {
+    expect(() => parseSpendStatus('funded')).toThrow(SpendStatusError);
+  });
+
+  it('rejects a body without a tenant', () => {
+    expect(() => parseSpendStatus({ status: 'SPEND_STATE_FUNDED' })).toThrow(
+      'The spend status response has no tenant.',
+    );
+  });
+
+  it('rejects an unknown state instead of guessing', () => {
+    expect(() => parseSpendStatus({ tenant: 'tenant1', status: 'FUNDED' })).toThrow(
+      'The spend status response has an unknown state.',
+    );
+  });
+
+  it('rejects a malformed amount', () => {
+    expect(() =>
+      parseSpendStatus({
+        tenant: 'tenant1',
+        status: 'SPEND_STATE_FUNDED',
+        balance: { amount: 120.5, currency: 'USD' },
+      }),
+    ).toThrow('The spend status response contains a malformed amount.');
+  });
+});
+
+describe('isSpendStatusUnknown', () => {
+  it('is true only for the unknown state', () => {
+    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_UNKNOWN' }))).toBe(true);
+    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_DEPLETED' }))).toBe(false);
+    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_FUNDED' }))).toBe(false);
+  });
+});
+
+describe('spendStatusLabel', () => {
+  it.each([
+    ['SPEND_STATE_FUNDED', 'Funded'],
+    ['SPEND_STATE_LOW', 'Low'],
+    ['SPEND_STATE_DEPLETED', 'Depleted'],
+    ['SPEND_STATE_UNKNOWN', 'Unknown'],
+    ['SPEND_STATE_UNSPECIFIED', 'Unknown'],
+    [undefined, 'Unknown'],
+  ] as const)('labels state %s as %s', (state, label) => {
+    expect(spendStatusLabel(state, t)).toBe(label);
+  });
+});
+
+describe('fundingModeLabel', () => {
+  it.each([
+    ['SPEND_FUNDING_MODE_PREPAID_WALLET', 'Prepaid wallet'],
+    ['SPEND_FUNDING_MODE_POSTPAID_BUDGET', 'Postpaid budget'],
+    ['SPEND_FUNDING_MODE_UNSPECIFIED', 'Not provided'],
+    [undefined, 'Not provided'],
+  ] as const)('labels funding mode %s as %s', (mode, label) => {
+    expect(fundingModeLabel(mode, t)).toBe(label);
+  });
+});
+
+describe('unknownReasonLabel', () => {
+  it.each([
+    ['SPEND_UNKNOWN_REASON_NOT_CONFIGURED', 'Billing is not configured for this deployment.'],
+    [
+      'SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT',
+      'The tenant has no active billing account.',
+    ],
+    ['SPEND_UNKNOWN_REASON_UNSUPPORTED', 'The billing provider does not report balances.'],
+    ['SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE', 'The billing provider could not be reached.'],
+    ['SPEND_UNKNOWN_REASON_PROVIDER_REPORTED', 'The billing provider did not report a balance.'],
+    ['SPEND_UNKNOWN_REASON_UNSPECIFIED', 'The reason was not reported.'],
+    [undefined, 'The reason was not reported.'],
+  ] as const)('labels reason %s with %s', (reason, label) => {
+    expect(unknownReasonLabel(reason, t)).toBe(label);
+  });
+});
+
+describe('eligibilityLabel', () => {
+  it.each([
+    ['SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE', 'Eligible'],
+    ['SPEND_PROVISIONING_ELIGIBILITY_NOT_ELIGIBLE', 'Not eligible'],
+    ['SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN', 'Unknown'],
+    [undefined, 'Unknown'],
+  ] as const)('labels eligibility %s as %s', (eligibility, label) => {
+    expect(eligibilityLabel(eligibility, t)).toBe(label);
+  });
+});
+
+describe('formatSpendAmount', () => {
+  it('never renders an absent amount as zero', () => {
+    expect(formatSpendAmount(undefined, t)).toBe('Not provided');
+    expect(formatSpendAmount({}, t)).toBe('Not provided');
+    expect(formatSpendAmount({ amount: '  ', currency: 'USD' }, t)).toBe('Not provided');
+  });
+
+  it('formats the amount exactly as reported', () => {
+    expect(formatSpendAmount({ amount: '120.50', currency: 'USD' }, t)).toBe('120.50 USD');
+    expect(formatSpendAmount({ amount: '0.00', currency: 'USD' }, t)).toBe('0.00 USD');
+  });
+
+  it('keeps an amount without a currency instead of inventing one', () => {
+    expect(formatSpendAmount({ amount: '120.50' }, t)).toBe('120.50');
+  });
+});
+
+describe('formatRemainingPercentage', () => {
+  it('marks a derived percentage', () => {
+    expect(
+      formatRemainingPercentage(
+        status({
+          remaining_percentage: '42.85',
+          remaining_percentage_source: 'SPEND_VALUE_SOURCE_DERIVED',
+        }),
+        t,
+      ),
+    ).toBe('42.85% (derived)');
+  });
+
+  it('leaves a provider-reported percentage unmarked', () => {
+    expect(
+      formatRemainingPercentage(
+        status({
+          remaining_percentage: '42.85',
+          remaining_percentage_source: 'SPEND_VALUE_SOURCE_PROVIDER',
+        }),
+        t,
+      ),
+    ).toBe('42.85%');
+  });
+
+  it('shows not provided when the server omits the percentage', () => {
+    expect(formatRemainingPercentage(status({}), t)).toBe('Not provided');
+  });
+});
+
+describe('formatSpendAge', () => {
+  it('formats a protobuf duration with sub-second precision under ten seconds', () => {
+    expect(formatSpendAge('1.500s', t)).toBe('1.5 s ago');
+  });
+
+  it('drops the fraction for longer ages', () => {
+    expect(formatSpendAge('12.000s', t)).toBe('12 s ago');
+  });
+
+  it('shows not provided when the server omits the age', () => {
+    expect(formatSpendAge(undefined, t)).toBe('Not provided');
+  });
+
+  it('shows unparseable text as received', () => {
+    expect(formatSpendAge('soon', t)).toBe('soon');
+  });
+});

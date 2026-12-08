@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
@@ -35,10 +36,14 @@ type Scenario struct {
 	Services []ServiceSpec `json:"services"`
 	// Failures scripts a failure per adapter method name, such as "ListAccounts".
 	Failures map[string]Failure `json:"failures"`
+	// SpendStatusUnsupported scripts a provider without wallet reads: the spend-status capability is
+	// absent, and GetSpendStatus fails UNSUPPORTED instead of returning a balance.
+	SpendStatusUnsupported bool `json:"spendStatusUnsupported"`
 }
 
 // AccountSpec scripts one provider account. ExternalID is its correlation value, empty when it has none.
-// BaseCurrency is empty when the scripted provider does not supply one, mimicking M360.
+// BaseCurrency is empty when the scripted provider does not supply one, mimicking M360. Wallet scripts
+// the account's spend status; an account without one has no wallet.
 type AccountSpec struct {
 	ID             string               `json:"id"`
 	Name           string               `json:"name"`
@@ -47,6 +52,32 @@ type AccountSpec struct {
 	RawStatus      string               `json:"rawStatus"`
 	ApprovalStatus string               `json:"approvalStatus"`
 	BaseCurrency   string               `json:"baseCurrency"`
+	Wallet         *WalletSpec          `json:"wallet"`
+}
+
+// WalletSpec scripts one account's wallet. Percentage is the provider-reported remaining percentage,
+// empty when the provider reports none; Ceiling is what the balance is measured against, empty when
+// there is none, exactly as a provider that sends neither field leaves them.
+type WalletSpec struct {
+	ID          string                   `json:"id"`
+	FundingMode billing.SpendFundingMode `json:"fundingMode"`
+	Balance     string                   `json:"balance"`
+	Currency    string                   `json:"currency"`
+	Ceiling     string                   `json:"ceiling"`
+	Percentage  string                   `json:"percentage"`
+	State       billing.SpendState       `json:"state"`
+}
+
+// status maps the scripted wallet to billing.SpendStatus, read at time at.
+func (w *WalletSpec) status(at time.Time) billing.SpendStatus {
+	return billing.SpendStatus{
+		FundingMode:         w.FundingMode,
+		Balance:             billing.SpendAmount{Amount: w.Balance, Currency: w.Currency},
+		Ceiling:             billing.SpendAmount{Amount: w.Ceiling, Currency: w.Currency},
+		RemainingPercentage: w.Percentage,
+		State:               w.State,
+		RetrievedAt:         at,
+	}
 }
 
 // ServiceSpec scripts one provider service. Rates are keyed by the requested currency; two services with the same
@@ -106,9 +137,23 @@ var _ billing.Adapter = (*Fake)(nil)
 func New(s Scenario) *Fake {
 	return &Fake{
 		scenario: s,
-		accounts: append([]AccountSpec(nil), s.Accounts...),
+		accounts: cloneAccounts(s.Accounts),
 		failed:   map[string]int{},
 	}
+}
+
+// cloneAccounts copies accounts and their wallets, so a caller changing either after New cannot change
+// what the Fake serves.
+func cloneAccounts(accounts []AccountSpec) []AccountSpec {
+	cloned := make([]AccountSpec, len(accounts))
+	copy(cloned, accounts)
+	for i := range cloned {
+		if cloned[i].Wallet != nil {
+			wallet := *cloned[i].Wallet
+			cloned[i].Wallet = &wallet
+		}
+	}
+	return cloned
 }
 
 // Provider is the injection seam: it describes a configured deployment backed by this Fake.
@@ -295,13 +340,32 @@ func (f *Fake) HealthCheck(context.Context) error {
 	return f.run("HealthCheck", "", "", func() error { return nil })
 }
 
-// GetSpendStatus implements billing.Adapter. Wallet scenario data lands with tenant spend status (OSAC-8095);
-// until then the fake reports no spend-status capability and fails with the classified UNSUPPORTED error.
-func (f *Fake) GetSpendStatus(context.Context, billing.AccountRef) (billing.SpendStatus, error) {
-	return billing.SpendStatus{}, billing.NewError(billing.ReasonUnsupported, "GetSpendStatus", false, 0)
+// GetSpendStatus implements billing.Adapter over the scripted wallet of the account.
+func (f *Fake) GetSpendStatus(_ context.Context, ref billing.AccountRef) (
+	status billing.SpendStatus, err error) {
+	err = f.run("GetSpendStatus", ref.ID(), "", func() error {
+		if f.scenario.SpendStatusUnsupported {
+			return billing.NewError(billing.ReasonUnsupported, "GetSpendStatus", false, 0)
+		}
+		account, err := f.find(ref.ID())
+		if err != nil {
+			return err
+		}
+		if account.Wallet == nil {
+			return billing.NewError(billing.ReasonNotFound, "GetSpendStatus", false, 404)
+		}
+		status = account.Wallet.status(time.Now().UTC())
+		return nil
+	})
+	return
 }
 
-// Capabilities implements billing.Adapter. Pricing only until wallet scenario data lands.
+// Capabilities implements billing.Adapter. Spend status is absent when the scenario scripts a provider
+// without wallet reads.
 func (f *Fake) Capabilities() []billing.Capability {
-	return []billing.Capability{billing.CapabilityPricing}
+	capabilities := []billing.Capability{billing.CapabilityPricing}
+	if !f.scenario.SpendStatusUnsupported {
+		capabilities = append(capabilities, billing.CapabilitySpendStatus)
+	}
+	return capabilities
 }

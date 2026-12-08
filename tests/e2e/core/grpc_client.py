@@ -1234,6 +1234,41 @@ class GRPCClient:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.NetworkClasses/List")
         return response.get("items", [])
 
+    # StorageBackend operations (private API)
+
+    def create_storage_backend(
+        self,
+        *,
+        name: str,
+        provider: str,
+        csp_managed: bool = False,
+        endpoint: str = "",
+        username: str = "",
+        password: str = "",
+    ) -> str:
+        """Register a storage backend and return its id.
+
+        A failure here carries the password in the request grpcurl echoes, so callers that
+        report it must redact it (see tests.e2e.storage.setup.ensure_storage_backend_and_tiers).
+        """
+        __tracebackhide__ = True
+        spec: dict[str, Any] = {
+            "description": "E2E test storage backend",
+            "provider": provider,
+            "csp_managed": csp_managed,
+        }
+        if endpoint:
+            spec["endpoint"] = endpoint
+        if username or password:
+            spec["credentials"] = {"username": username, "password": password}
+        response: dict[str, Any] = self.call(
+            service=f"{PRIVATE_API}.StorageBackends/Create", data={"object": {"metadata": {"name": name}, "spec": spec}}
+        )
+        return response["object"]["id"]
+
+    def delete_storage_backend(self, *, backend_id: str) -> None:
+        self.call(service=f"{PRIVATE_API}.StorageBackends/Delete", data={"id": backend_id})
+
     # StorageTier operations (private API)
 
     def get_storage_tier(self, *, name: str) -> dict[str, Any]:
@@ -1248,23 +1283,6 @@ class GRPCClient:
     def list_storage_backends(self) -> list[dict[str, Any]]:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.StorageBackends/List")
         return response.get("items", [])
-
-    def create_storage_backend(
-        self, *, name: str, provider: str, endpoint: str, username: str = "", password: str = ""
-    ) -> str:
-        """Register an OSAC-managed storage backend and return its id.
-
-        A failure here carries the password in the request grpcurl echoes, so callers that
-        report it must redact it (see tests.e2e.storage.setup.ensure_storage_backend_and_tiers).
-        """
-        __tracebackhide__ = True
-        spec: dict[str, Any] = {"provider": provider, "endpoint": endpoint}
-        if username or password:
-            spec["credentials"] = {"username": username, "password": password}
-        response: dict[str, Any] = self.call(
-            service=f"{PRIVATE_API}.StorageBackends/Create", data={"object": {"metadata": {"name": name}, "spec": spec}}
-        )
-        return response["object"]["id"]
 
     def create_storage_tier(self, *, name: str, backend_id: str, protocol: str = "STORAGE_PROTOCOL_BLOCK") -> str:
         response: dict[str, Any] = self.call(

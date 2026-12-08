@@ -340,6 +340,14 @@ class K8sClient:
         )
         return output if rc == 0 else ""
 
+    def get_compute_instance_disk_volume_ids(self, *, name: str, checked: bool = True) -> dict[str, str]:
+        output, rc = self._get(
+            "get", "computeinstance", name, "-n", self.namespace, "-o", "json", checked=checked
+        )
+        if rc != 0:
+            return {}
+        return json.loads(output).get("spec", {}).get("diskVolumeIDs", "") or {}
+
     def get_compute_instance_phase(self, *, name: str, checked: bool = True) -> str:
         output, rc = self._get(
             "get", "computeinstance", name, "-n", self.namespace, "-o", "jsonpath={.status.phase}", checked=checked

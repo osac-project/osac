@@ -45,7 +45,7 @@ ci-config:
 # live at proto/private/osac/private/v1/ -- keep them attributed to the same
 # suite the old fulfillment-service/**/*...*  patterns caught.
 vmaas-clear:
-  - '{osac-operator/**/*computeinstance*,fulfillment-service/**/*compute_instance*,proto/**/*compute_instance*,tests/e2e/vmaas/**,tests/e2e/references/**}'
+  - '{osac-operator/**/*computeinstance*,fulfillment-service/**/*compute_instance*,proto/**/*compute_instance*,tests/e2e/vmaas/**,tests/e2e/storage/**,tests/e2e/references/**}'
   - '!tests/e2e/references/test_cluster_baremetal_references.py'
 caas-clear:
   - '{osac-operator/**/*clusterorder*,fulfillment-service/**/*cluster*,proto/**/*cluster*,tests/e2e/caas/**,tests/e2e/references/test_cluster_baremetal_references.py}'

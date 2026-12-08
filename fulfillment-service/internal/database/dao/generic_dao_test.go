@@ -1283,6 +1283,8 @@ var _ = Describe("Generic DAO", func() {
 					Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(response.GetItems()).To(BeEmpty())
+				Expect(response.GetSize()).To(BeZero())
+				Expect(response.GetTotal()).To(Equal(int32(objectCount)))
 			})
 
 			It("Ignores negative offset", func() {

@@ -64,7 +64,7 @@ func resolveDiskImage(
 ) (*privatev1.DiskImage, error) {
 	response, err := diskImagesDao.List().
 		SetFilter(fmt.Sprintf("this.id == %[1]s || this.metadata.name == %[1]s", strconv.Quote(key))).
-		SetLimit(2).
+		SetLimit(1).
 		Do(ctx)
 	if err != nil {
 		var deniedErr *dao.ErrDenied
@@ -75,13 +75,12 @@ func resolveDiskImage(
 			"failed to retrieve disk image '%s'", key)
 	}
 
-	items := response.GetItems()
-	switch len(items) {
+	switch response.GetTotal() {
 	case 0:
 		return nil, grpcstatus.Errorf(grpccodes.NotFound,
 			"disk image '%s'%s not found", key, source)
 	case 1:
-		return items[0], nil
+		return response.GetItems()[0], nil
 	default:
 		// The name resolved to multiple disk images; break the tie by tenant precedence.
 		return resolvePreferredDiskImage(ctx, diskImagesDao, key, preferredTenant, source)
@@ -205,12 +204,8 @@ func resolvePreferredDiskImage(
 			return nil, grpcstatus.Errorf(grpccodes.Internal,
 				"failed to retrieve disk image '%s'", name)
 		}
-		if len(response.GetItems()) > 0 {
+		if response.GetTotal() >= 1 {
 			return response.GetItems()[0], nil
-		}
-		if response.GetTotal() > 0 {
-			return nil, grpcstatus.Errorf(grpccodes.NotFound,
-				"disk image '%s'%s not found", name, source)
 		}
 	}
 

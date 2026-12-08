@@ -14,7 +14,7 @@
       "x-osac-version": "v1",
       "x-osac-effective-at": "1970-01-01T00:00:00Z",
       "x-osac-source-file": "osac-metering/schema/versions/v1.json",
-      "x-osac-source-sha256": "d6473e1baeaf48ce7842320934e6481df691f95c1bd0876537acc37298fdbe8d",
+      "x-osac-source-sha256": "6f691f271e178162b4b5c0ad4e0049ac69d68214951bb812b723ac2ec5602988",
       "type": "object",
       "required": [
         "data",
@@ -44,7 +44,7 @@
               "type": "string"
             },
             "external_billing_account_id": {
-              "description": "Provider-agnostic attribution token from the tenant's current CONNECTED billing assignment to an ACTIVE account when this heartbeat was produced. It is omitted when no eligible assignment or token exists.",
+              "description": "Tenant's external billing account id, when the tenant has one. The provider supplies it; OSAC copies it as given. M360 keeps its own mapping. The event omits it otherwise.",
               "type": "string"
             },
             "heartbeat_time": {

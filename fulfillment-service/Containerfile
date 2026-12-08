@@ -30,7 +30,12 @@ RUN --mount=type=cache,id=osac-go-pkg,target=/opt/app-root/src/go/pkg,uid=1001,g
   set -e; \
   cd fulfillment-service; \
   [ -f /cachi2/cachi2.env ] && . /cachi2/cachi2.env; \
-  GODEBUG=http2client=0 go mod download
+  attempt=1; \
+  until GODEBUG=http2client=0 go mod download; do \
+    if [ "${attempt}" -ge 3 ]; then exit 1; fi; \
+    sleep $((attempt * 5)); \
+    attempt=$((attempt + 1)); \
+  done
 
 ARG VERSION=""
 

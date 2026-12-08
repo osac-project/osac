@@ -129,7 +129,7 @@ func secretReferenceIDLiteral(
 		return "", false
 	}
 	literal, ok := valueExpr.AsLiteral().Value().(string)
-	if !ok || !isSecretReferenceIDPath(resolveSelectPath(fieldExpr.AsSelect()), descriptor) {
+	if !ok || literal == "" || !isSecretReferenceIDPath(resolveSelectPath(fieldExpr.AsSelect()), descriptor) {
 		return "", false
 	}
 	return literal, true

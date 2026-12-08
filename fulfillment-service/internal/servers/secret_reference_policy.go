@@ -36,45 +36,70 @@ import (
 const publicSecretReferenceNotFoundMessage = "Secret was not found or is not visible in the selected project."
 
 func (s *GenericServer[O]) filtersProtectedSecretReference(ctx context.Context, filter string) (bool, error) {
-	id, ok := exactSecretReferenceIDFilter(filter, s.filterDesc)
+	ids, ok := exactSecretReferenceIDFilters(filter, s.filterDesc)
 	if !ok {
 		return false, nil
 	}
 
-	reference := privatev1.SecretReference_builder{Id: id}.Build()
-	protected, err := secretReferenceIsProtected(ctx, reference.ProtoReflect(), "", s.secretLookup)
-	if errors.Is(err, errSecretReferenceMetadataNotFound) ||
-		errors.Is(err, errSecretReferenceMetadataAmbiguous) ||
-		errors.Is(err, errSecretReferenceOutsideVisibility) {
-		return true, nil
+	for _, id := range ids {
+		reference := privatev1.SecretReference_builder{Id: id}.Build()
+		protected, err := secretReferenceIsProtected(ctx, reference.ProtoReflect(), "", s.secretLookup)
+		if errors.Is(err, errSecretReferenceMetadataNotFound) ||
+			errors.Is(err, errSecretReferenceMetadataAmbiguous) ||
+			errors.Is(err, errSecretReferenceOutsideVisibility) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if protected {
+			return true, nil
+		}
 	}
-	return protected, err
+	return false, nil
 }
 
-func exactSecretReferenceIDFilter(filter string, descriptor protoreflect.MessageDescriptor) (string, bool) {
+func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.MessageDescriptor) ([]string, bool) {
 	if filter == "" || descriptor == nil {
-		return "", false
+		return nil, false
 	}
 
 	parsed, issues := celSyntaxEnv.Parse(filter)
 	if issues != nil && issues.Err() != nil {
-		return "", false
+		return nil, false
 	}
-	root := ast.NavigateAST(parsed.NativeRep())
-	if root.Kind() != ast.CallKind || root.AsCall().FunctionName() != operators.Equals {
-		return "", false
-	}
-	args := root.AsCall().Args()
-	if len(args) != 2 {
-		return "", false
-	}
-	for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
-		id, ok := secretReferenceIDLiteral(pair[0], pair[1], descriptor)
-		if ok {
-			return id, true
+
+	// A protected ID equality in a top-level conjunction makes the whole filter
+	// unsatisfiable after redaction. Do not descend into OR expressions, whose
+	// other branches may still match visible resources.
+	pending := []ast.Expr{ast.NavigateAST(parsed.NativeRep())}
+	var ids []string
+	for len(pending) > 0 {
+		current := pending[0]
+		pending = pending[1:]
+		if current.Kind() != ast.CallKind {
+			continue
+		}
+		call := current.AsCall()
+		if call.FunctionName() == operators.LogicalAnd {
+			pending = append(pending, call.Args()...)
+			continue
+		}
+		if call.FunctionName() != operators.Equals {
+			continue
+		}
+		args := call.Args()
+		if len(args) != 2 {
+			continue
+		}
+		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
+			if id, ok := secretReferenceIDLiteral(pair[0], pair[1], descriptor); ok {
+				ids = append(ids, id)
+				break
+			}
 		}
 	}
-	return "", false
+	return ids, len(ids) > 0
 }
 
 func secretReferenceIDLiteral(

@@ -235,6 +235,17 @@ describe('navRowsForRole', () => {
     }
   });
 
+  it('shows Spend status to tenant admins only', () => {
+    expect(findLink('tenant-admin', 'spend-status')).toEqual({
+      kind: 'link',
+      id: 'spend-status',
+      label: 'Spend status',
+      path: '/tenant/spend-status',
+    });
+    expect(findLink('tenant-user', 'spend-status')).toBeUndefined();
+    expect(findLink('admin', 'spend-status')).toBeUndefined();
+  });
+
   it('includes Storage section with Volumes link only for tenant-admin', () => {
     const storage = findSection('tenant-admin', 'nav-tenant-storage');
     expect(storage).toBeDefined();

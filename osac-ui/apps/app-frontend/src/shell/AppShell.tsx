@@ -40,6 +40,7 @@ import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoute
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
 import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
+import { TenantSpendStatusPage } from '@osac/ui-components/pages/tenant/TenantSpendStatusPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
 
@@ -338,6 +339,16 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
+        {role === 'tenant-admin' && (
+          <Route
+            path="/tenant/spend-status"
+            element={
+              <ShellRoute>
+                <TenantSpendStatusPage />
+              </ShellRoute>
+            }
+          />
+        )}
         {role !== 'admin' && (
           <>
             <Route

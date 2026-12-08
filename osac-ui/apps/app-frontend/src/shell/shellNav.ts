@@ -123,6 +123,12 @@ const getTenantAdminNav = (t: TFunction): NavRow[] => [
     label: t('Administration'),
     children: [{ kind: 'link', id: 'quotas', label: t('Quotas'), path: '/quotas' }],
   },
+  {
+    kind: 'link',
+    id: 'spend-status',
+    label: t('Spend status'),
+    path: '/tenant/spend-status',
+  },
   getStorageNav(t),
   ...getIdpLinks(t),
   getNetworkNav(t),

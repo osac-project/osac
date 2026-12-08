@@ -194,7 +194,10 @@ func (t *task) getProjectByNameOrID(
 		Id: nameOrID,
 	}.Build())
 	project := projectResponse.GetObject()
-	if err == nil && (idTenant == "" || project.GetMetadata().GetTenant() == idTenant) {
+	if err == nil {
+		if idTenant != "" && project.GetMetadata().GetTenant() != idTenant {
+			return nil, status.Errorf(codes.NotFound, "project with name or ID '%s' not found", nameOrID)
+		}
 		return project, nil
 	}
 
@@ -284,6 +287,13 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 	if err != nil {
 		code := status.Code(err)
 		if code == codes.NotFound || code == codes.FailedPrecondition {
+			if t.hasPendingUserRemovals() {
+				_, legacyErr := t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
+				if legacyErr == nil || (status.Code(legacyErr) != codes.NotFound &&
+					status.Code(legacyErr) != codes.FailedPrecondition) {
+					return false, "", nil
+				}
+			}
 			return true, fmt.Sprintf("Project '%s' no longer exists", projectNameOrID), nil
 		}
 		return false, "", nil
@@ -298,6 +308,19 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 	}
 
 	return false, "", project
+}
+
+func (t *task) hasPendingUserRemovals() bool {
+	desiredUsers := make(map[string]struct{}, len(t.membership.GetSpec().GetUsers()))
+	for _, user := range t.membership.GetSpec().GetUsers() {
+		desiredUsers[controllers.RefKeyStr(user)] = struct{}{}
+	}
+	for _, user := range t.membership.GetStatus().GetUsers() {
+		if _, desired := desiredUsers[controllers.RefKeyStr(user)]; !desired {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *task) syncProjectMembership(ctx context.Context, existingProject *privatev1.Project) error {
@@ -679,8 +702,7 @@ func (t *task) cleanupProjectMembership(ctx context.Context) error {
 		return nil
 	}
 
-	tenant := t.membership.GetMetadata().GetTenant()
-	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, "", tenant)
+	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			t.r.logger.DebugContext(ctx, "Project not found during cleanup, skipping")

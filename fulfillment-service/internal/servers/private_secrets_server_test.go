@@ -468,7 +468,30 @@ var _ = Describe("Private secrets server", func() {
 					Expect(stored.GetData()).To(Equal(expectedData))
 				}
 				Expect(stored.GetDataRevision()).To(Equal(created.GetObject().GetDataRevision() + uint64(expectedStores)))
+				if updateMask != nil && len(updateMask.GetPaths()) == 0 {
+					Expect(stored.GetMetadata().GetVersion()).To(Equal(created.GetObject().GetMetadata().GetVersion()))
+				}
 			},
+			Entry("empty mask preserves user-data Secret",
+				privatev1.SecretType_SECRET_TYPE_USER_DATA,
+				map[string][]byte{"userdata": []byte("original")},
+				map[string][]byte{"userdata": []byte("changed")},
+				map[string]string{"updated": "true"},
+				&fieldmaskpb.FieldMask{},
+				map[string][]byte{"userdata": []byte("original")},
+				map[string]string{},
+				0,
+			),
+			Entry("empty mask preserves kubeconfig Secret without validating unselected data",
+				privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+				map[string][]byte{"kubeconfig": []byte("original")},
+				nil,
+				map[string]string{"updated": "true"},
+				&fieldmaskpb.FieldMask{},
+				map[string][]byte{"kubeconfig": []byte("original")},
+				map[string]string{},
+				0,
+			),
 			Entry("metadata-only user-data update preserves stored data",
 				privatev1.SecretType_SECRET_TYPE_USER_DATA,
 				map[string][]byte{"userdata": []byte("original")},
@@ -2157,7 +2180,7 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Update", func() {
-			DescribeTable("rejects Windows user-data updates before persistence",
+			DescribeTable("handles Windows user-data update masks before persistence",
 				func(name string, updatedType privatev1.SecretType,
 					updateMask *fieldmaskpb.FieldMask, expectedImmutableField string) {
 					userData := []byte("<root>original</root>")
@@ -2189,9 +2212,13 @@ var _ = Describe("Private secrets server", func() {
 						}.Build(),
 						UpdateMask: updateMask,
 					}.Build())
-					Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-					Expect(err.Error()).To(ContainSubstring(expectedImmutableField))
-					Expect(err.Error()).To(ContainSubstring("immutable"))
+					if expectedImmutableField == "" {
+						Expect(err).ToNot(HaveOccurred())
+					} else {
+						Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+						Expect(err.Error()).To(ContainSubstring(expectedImmutableField))
+						Expect(err.Error()).To(ContainSubstring("immutable"))
+					}
 
 					mockStore.EXPECT().
 						Fetch(gomock.Any(), testTenant, "", name).
@@ -2211,7 +2238,7 @@ var _ = Describe("Private secrets server", func() {
 					&fieldmaskpb.FieldMask{Paths: []string{"data"}}, "data"),
 				Entry("data update with an empty mask", "windows-user-data-empty-mask",
 					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
-					&fieldmaskpb.FieldMask{}, "data"),
+					&fieldmaskpb.FieldMask{}, ""),
 				Entry("data update with no mask", "windows-user-data-no-mask",
 					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, nil, "data"),
 				Entry("type retag with an explicit type mask", "windows-user-data-type-mask",
@@ -2219,7 +2246,7 @@ var _ = Describe("Private secrets server", func() {
 					&fieldmaskpb.FieldMask{Paths: []string{"type"}}, "type"),
 				Entry("type retag with an empty mask", "windows-user-data-retag-empty-mask",
 					privatev1.SecretType_SECRET_TYPE_USER_DATA,
-					&fieldmaskpb.FieldMask{}, "type"),
+					&fieldmaskpb.FieldMask{}, ""),
 				Entry("type retag with no mask", "windows-user-data-retag-no-mask",
 					privatev1.SecretType_SECRET_TYPE_USER_DATA, nil, "type"),
 			)

@@ -164,7 +164,12 @@ describe('ClusterCatalogItemWizard', () => {
                 items: {
                   workers: {
                     size: 2,
-                    baremetalInstanceType: { id: HOST_TYPE.id },
+                    worker: {
+                      case: 'bareMetal',
+                      value: {
+                        instanceType: { id: HOST_TYPE.id },
+                      },
+                    },
                   },
                 },
               },
@@ -261,7 +266,12 @@ describe('ClusterCatalogItemWizard', () => {
           items: {
             workers: {
               size: 3,
-              baremetalInstanceType: { id: HOST_TYPE.id, name: 'worker', tenant: 'shared' },
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: HOST_TYPE.id, name: 'worker', tenant: 'shared' },
+                },
+              },
             },
           },
         },

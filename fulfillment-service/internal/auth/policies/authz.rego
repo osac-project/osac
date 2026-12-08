@@ -89,6 +89,10 @@ cloud_provider_admin_roles := {
   "cloud-provider-admin",
 }
 
+cloud_provider_idp_manager_roles := {
+  "cloud-provider-idp-manager",
+}
+
 # Tenant admin roles - users with these roles can manage users in their tenant
 tenant_admin_roles := {
   "tenant-admin",
@@ -210,6 +214,16 @@ is_admin if {
   role in cloud_provider_admin_roles
 }
 
+default global_tenant_scope = false
+global_tenant_scope if is_admin
+global_tenant_scope if is_cloud_provider_idp_manager
+
+default is_cloud_provider_idp_manager = false
+is_cloud_provider_idp_manager if {
+  some role in subject_realm_roles
+  role in cloud_provider_idp_manager_roles
+}
+
 # Check if an account is a tenant admin (can manage users AND IdP in their tenant):
 default is_tenant_admin = false
 is_tenant_admin if {
@@ -263,6 +277,7 @@ is_client if {
   not is_admin
   not is_tenant_admin
   not is_tenant_idp_manager
+  not is_cloud_provider_idp_manager
   not is_csi
   not is_reader
 }
@@ -297,6 +312,39 @@ legacy_allow if {
 legacy_allow if {
   not is_reader_only
   startswith(grpc_method, "/grpc.health.")
+}
+
+# Human assignments still come from Keycloak. The evaluator reads the permissions
+# of these roles from PostgreSQL for API methods.
+uses_human_role_permissions if {
+  is_legacy_principal
+  is_authenticated
+  not subject_name in admin_service_accounts
+  not subject_name in emergency_service_accounts
+  not is_csi
+  not is_ui_backend
+}
+
+is_ui_backend if {
+  input.auth.identity.azp == "osac-ui-backend"
+  subject_name == "service-account-osac-ui-backend"
+}
+
+human_role_names contains "cloud-provider-admin" if {
+  uses_human_role_permissions
+  is_admin
+}
+
+human_role_names contains role if {
+  uses_human_role_permissions
+  not is_admin
+  some role in subject_realm_roles
+  role in {"cloud-provider-idp-manager", "tenant-admin", "tenant-idp-manager", "tenant-reader", "cloud-provider-reader"}
+}
+
+human_role_names contains "tenant-user" if {
+  uses_human_role_permissions
+  is_client
 }
 
 # Allow specific methods to clients (and tenant admins/IdP managers who inherit client permissions):
@@ -684,8 +732,22 @@ legacy_allow if {
   grpc_method == "/osac.public.v1.Projects/List"
 }
 
+project_membership_methods := {
+  "/osac.public.v1.Projects/Get",
+  "/osac.public.v1.Projects/Update",
+  "/osac.public.v1.Projects/Delete",
+  "/osac.public.v1.ProjectMemberships/Create",
+  "/osac.public.v1.ProjectMemberships/Get",
+  "/osac.public.v1.ProjectMemberships/Update",
+  "/osac.public.v1.ProjectMemberships/Delete",
+}
+
+requires_project_membership if grpc_method in project_membership_methods
+
+legacy_allow if project_group_grant
+
 # Project Get authorization - allow viewers or managers
-legacy_allow if {
+project_group_grant if {
   grpc_method == "/osac.public.v1.Projects/Get"
   tenant := input.context.context_extensions.tenant
   name := input.context.context_extensions.name
@@ -698,7 +760,7 @@ legacy_allow if {
 }
 
 # Project Update/Delete authorization via organization groups
-legacy_allow if {
+project_group_grant if {
   grpc_method in {
     "/osac.public.v1.Projects/Update",
     "/osac.public.v1.Projects/Delete",
@@ -718,20 +780,31 @@ legacy_allow if {
 }
 
 # Project managers can create memberships for their project.
-# For Create, only the project name is available from the request body (no DB lookup),
-# so we iterate over the user's tenants to find a matching manager group.
-legacy_allow if {
+# Create uses the requested tenant, or the only organization when it is omitted.
+project_group_grant if {
   grpc_method == "/osac.public.v1.ProjectMemberships/Create"
   input.auth.identity.authnMethod == "jwt"
   project := input.context.context_extensions.project
-  some tenant in subject_tenants
+  tenant := project_membership_create_tenant
   some group in subject_org_groups[tenant].groups
   group == sprintf("/%s/system:managers", [project])
 }
 
+project_membership_create_tenant := tenant if {
+  tenant := input.context.context_extensions.tenant
+  tenant in subject_tenants
+}
+
+project_membership_create_tenant := tenant if {
+  not input.context.context_extensions.tenant
+  tenants := {org | some org in subject_tenants}
+  count(tenants) == 1
+  some tenant in tenants
+}
+
 # Project managers can get, update, and delete memberships for their project.
 # Uses DB-authoritative tenant and project name from context extensions.
-legacy_allow if {
+project_group_grant if {
   grpc_method in {
     "/osac.public.v1.ProjectMemberships/Get",
     "/osac.public.v1.ProjectMemberships/Update",
@@ -766,7 +839,7 @@ service_account_namespace := split(input.auth.identity.user.username, ":")[2] if
 # Resolve the principal's home tenant independently of which tenants are visible.
 default subject_tenant := ""
 subject_tenant := "system" if {
-  is_admin
+  global_tenant_scope
 }
 subject_tenant := "system" if {
   is_csi
@@ -778,10 +851,10 @@ subject_tenant := input.auth.identity.managed_service_account_tenant if {
   is_managed_service_account_valid
 }
 subject_tenant := service_account_namespace if {
-  not is_admin
+  not global_tenant_scope
 }
 subject_tenant := tenant if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
   is_legacy_principal
   input.auth.identity.authnMethod == "jwt"
@@ -793,7 +866,7 @@ subject_tenant := tenant if {
 }
 
 subject_tenant_result = ["*"] if {
-  is_admin
+  global_tenant_scope
 }
 subject_tenant_result = ["*"] if {
   aap_secret_read_allowed
@@ -825,12 +898,12 @@ subject_tenant_result = ["*"] if {
   is_csi
 }
 subject_tenant_result = subject_tenants if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
   input.auth.identity.authnMethod == "jwt"
   is_legacy_principal
 }
 subject_tenant_result = [service_account_namespace] if {
-  not is_admin
+  not global_tenant_scope
   not is_csi
 }

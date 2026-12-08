@@ -96,6 +96,7 @@ type Tool struct {
 	kubeClient      crclient.Client
 	kubeClientSet   *kubernetes.Clientset
 	caPool          *trust.CertPool
+	caFiles         []string
 	kubeConfig      clientcmd.ClientConfig
 	internalView    *ToolView
 	externalView    *ToolView
@@ -627,6 +628,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 		}
 		caFiles = append(caFiles, caFile)
 	}
+	t.caFiles = caFiles
 
 	// Create the CA pool:
 	t.caPool, err = trust.NewCertPool().
@@ -2009,6 +2011,10 @@ func (t *Tool) UserTokenSource() auth.TokenSource {
 // CaPool returns the CA pool used by the integration clients.
 func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
+}
+
+func (t *Tool) CAFiles() []string {
+	return t.caFiles
 }
 
 // Names of the command line tools:

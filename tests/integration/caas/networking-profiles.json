@@ -4,7 +4,7 @@
     {
       "name": "networking-disabled",
       "status": "runnable",
-      "overlay": "values/networking/networking-disabled.yaml",
+      "overlays": [],
       "networkingEnabled": false,
       "services": ["caas", "bmaas"],
       "fabricManager": "netris",
@@ -27,7 +27,10 @@
     {
       "name": "caas-bmaas-netris-no-vmaas",
       "status": "runnable-after-6194",
-      "overlay": "values/networking/caas-bmaas-netris-no-vmaas.yaml",
+      "overlays": [
+        "values/networking/netris.yaml",
+        "values/networking/caas-bmaas.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["caas", "bmaas"],
       "fabricManager": "netris",
@@ -50,7 +53,10 @@
     {
       "name": "bmaas-netris",
       "status": "runnable-after-6194",
-      "overlay": "values/networking/bmaas-netris.yaml",
+      "overlays": [
+        "values/networking/netris.yaml",
+        "values/networking/bmaas.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["bmaas"],
       "fabricManager": "netris",
@@ -73,7 +79,10 @@
     {
       "name": "vmaas-netris-cudn-evpn",
       "status": "runnable-after-6194",
-      "overlay": "values/networking/vmaas-netris-cudn-evpn.yaml",
+      "overlays": [
+        "values/networking/netris.yaml",
+        "values/networking/vmaas.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["vmaas"],
       "fabricManager": "netris",
@@ -97,7 +106,10 @@
     {
       "name": "all-services-netris-cudn-evpn",
       "status": "runnable-after-6194",
-      "overlay": "values/networking/all-services-netris-cudn-evpn.yaml",
+      "overlays": [
+        "values/networking/netris.yaml",
+        "values/networking/all-services-netris-cudn-evpn.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["caas", "bmaas", "vmaas"],
       "fabricManager": "netris",
@@ -120,7 +132,10 @@
     {
       "name": "bmaas-agentless-net",
       "status": "runnable",
-      "overlay": "values/networking/bmaas-agentless-net.yaml",
+      "overlays": [
+        "values/networking/agentless-net.yaml",
+        "values/networking/bmaas.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["bmaas"],
       "fabricManager": "agentless_net",
@@ -143,7 +158,9 @@
     {
       "name": "caas-agentless-net",
       "status": "runnable",
-      "overlay": "values/networking/caas-bmaas-agentless-net.yaml",
+      "overlays": [
+        "values/networking/agentless-net.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["caas", "bmaas"],
       "fabricManager": "agentless_net",
@@ -166,7 +183,10 @@
     {
       "name": "vmaas-agentless-cudn-evpn",
       "status": "contract-rejected",
-      "overlay": "values/networking/vmaas-agentless-cudn-evpn.yaml",
+      "overlays": [
+        "values/networking/agentless-net.yaml",
+        "values/networking/vmaas.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["vmaas"],
       "fabricManager": "agentless_net",
@@ -192,7 +212,11 @@
     {
       "name": "vmaas-no-kubernetes-manager",
       "status": "contract-rejected",
-      "overlay": "values/networking/vmaas-no-kubernetes-manager.yaml",
+      "overlays": [
+        "values/networking/netris.yaml",
+        "values/networking/vmaas.yaml",
+        "values/networking/vmaas-no-kubernetes-manager.yaml"
+      ],
       "networkingEnabled": true,
       "services": ["vmaas"],
       "fabricManager": "netris",

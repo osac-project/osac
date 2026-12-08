@@ -77,6 +77,17 @@ func ExpectNetworkClassReady(
 		ready, message := networkClassReadiness(class)
 		g.Expect(ready).To(BeTrue(), "%s", message)
 
+		if !ready {
+			return
+		}
+
+		executions.NetworkingEnabled = class.Status.NetworkManagers != nil &&
+			class.Status.NetworkManagers.Fabric != nil
+		if executions.ExpectedNetworkingEnabled != nil {
+			g.Expect(executions.NetworkingEnabled).To(Equal(*executions.ExpectedNetworkingEnabled),
+				"provider networking enablement must match profile %s", executions.ProfileName)
+		}
+
 		if executions.NetworkingEnabled {
 			g.Expect(class.Status.NetworkManagers).NotTo(BeNil(), "the managers must be resolved")
 		}
@@ -413,15 +424,15 @@ func ExpectTenantNetworkJobs(
 		Should(Succeed(), "tenant default networking resources must be created")
 
 	for _, resource := range resources {
-		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
-		Expect(err).NotTo(HaveOccurred())
-
 		if !executions.NetworkingEnabled {
+			jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(jobs).To(BeEmpty(), "%s must not launch manager jobs in the networking-disabled profile", resource.GetName())
 			continue
 		}
 
 		ExpectSuccessfulJobs(ctx, executions, resource, networkPlaybook, pods)
+		ExpectNetworkManagerJobs(ctx, executions, resource)
 	}
 
 	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
@@ -430,6 +441,100 @@ func ExpectTenantNetworkJobs(
 
 	if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
 		ExpectAgentlessFixtureState()
+	}
+}
+
+// ExpectNetworkManagerJobs requires a successful create task from every assigned manager.
+func ExpectNetworkManagerJobs(
+	ctx SpecContext,
+	executions *awx.Installation,
+	resource osacv1.NetworkResourceObject,
+) {
+	GinkgoHelper()
+
+	task, ok := networkCreateTask(resource)
+	Expect(ok).To(BeTrue(), "unsupported default network resource type %T", resource)
+
+	if !ok {
+		return
+	}
+
+	managers := resource.GetNetworkManagers()
+
+	var expected []string
+
+	if managers.Fabric != nil {
+		expected = append(expected, managers.Fabric.Name)
+	}
+
+	if managers.Kubernetes != nil {
+		expected = append(expected, managers.Kubernetes.Name)
+	}
+
+	Expect(expected).NotTo(BeEmpty(),
+		"%s must have at least one selected network manager", resource.GetName())
+
+	expectedManagers := make(map[string]bool, len(expected))
+	for _, manager := range expected {
+		expectedManagers[manager] = true
+	}
+
+	Eventually(func(g Gomega) {
+		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(jobs).NotTo(BeEmpty(), "network create jobs must identify %s", resource.GetName())
+
+		succeeded := make(map[string]bool, len(expectedManagers))
+
+		for _, job := range jobs {
+			var input struct {
+				JobVars struct {
+					Task    string `json:"task"`
+					Manager struct {
+						Name string `json:"name"`
+					} `json:"manager"`
+				} `json:"osac_job_vars"`
+			}
+
+			if err := json.Unmarshal([]byte(job.ExtraVars), &input); err != nil {
+				g.Expect(err).NotTo(HaveOccurred(), "network job %d must include its manager and task", job.ID)
+				continue
+			}
+
+			g.Expect(input.JobVars.Task).To(Equal(task), "network job %d must run the resource create task", job.ID)
+			manager := input.JobVars.Manager.Name
+			g.Expect(expectedManagers).To(HaveKey(manager), "network job %d must use a selected manager", job.ID)
+
+			switch job.Status {
+			case "successful":
+				succeeded[manager] = true
+			case "failed", "error", "canceled":
+				g.Expect(job.Status).To(Equal("successful"), "network job %d for %s must succeed", job.ID, manager)
+			}
+		}
+
+		for _, manager := range expected {
+			g.Expect(succeeded[manager]).To(BeTrue(), "%s must have a successful %s job", manager, task)
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
+		Should(Succeed(), "every selected manager must complete the create task for %s", resource.GetName())
+}
+
+// networkCreateTask returns the create task used for one default networking resource.
+func networkCreateTask(resource osacv1.NetworkResourceObject) (string, bool) {
+	switch resource.(type) {
+	case *osacv1.VirtualNetwork:
+		return "create_virtual_network", true
+	case *osacv1.Subnet:
+		return "create_subnet", true
+	case *osacv1.SecurityGroup:
+		return "create_security_group", true
+	case *osacv1.ExternalIP:
+		return "create_external_ip", true
+	case *osacv1.NATGateway:
+		return "create_nat_gateway", true
+	default:
+		return "", false
 	}
 }
 
@@ -658,8 +763,8 @@ func localNetrisAdminURL(rawURL, path string) (string, error) {
 	return (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Path: path}).String(), nil
 }
 
-// ExpectCUDNManagerReady verifies the production Kubernetes Manager created CUDNs accepted by the OVN fixture.
-func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment) {
+// ExpectCUDNManagerReady verifies this tenant's CUDNs were accepted by the OVN fixture.
+func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment, tenantID string) {
 	GinkgoHelper()
 
 	var list cudnStatusList
@@ -680,12 +785,14 @@ func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment) {
 
 		selected := make([]cudnStatusResource, 0, len(list.Items))
 		for _, cudn := range list.Items {
-			if cudn.Spec.Network.Transport == "EVPN" {
+			if cudn.Spec.Network.Transport == "EVPN" &&
+				cudn.Metadata.Annotations[harness.TenantAnnotation] == tenantID {
 				selected = append(selected, cudn)
 			}
 		}
 
-		g.Expect(selected).NotTo(BeEmpty(), "the production Kubernetes Manager must create a CUDN")
+		g.Expect(selected).NotTo(BeEmpty(),
+			"the production Kubernetes Manager must create an EVPN CUDN for tenant %s", tenantID)
 
 		observed = len(selected)
 		for _, cudn := range selected {
@@ -709,7 +816,7 @@ func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment) {
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "production Kubernetes Manager resources must be accepted by the OVN fixture")
 
-	AddReportEntry("OVN fixture CUDN count", observed)
+	AddReportEntry("tenant OVN fixture CUDN count", observed)
 }
 
 // defaultNetworkResources returns this tenant's hub resources for AWX correlation.

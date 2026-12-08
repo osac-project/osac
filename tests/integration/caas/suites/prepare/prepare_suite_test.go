@@ -31,8 +31,8 @@ var _ = Describe("Persistent application fixtures", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectServiceControllers(ctx, environment, executions)
 		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectServiceControllers(ctx, environment, executions)
 
 		tool := fixtures.NewFulfillmentTool(environment)
 		DeferCleanup(tool.Close, NodeTimeout(2*time.Minute))
@@ -47,7 +47,7 @@ var _ = Describe("Persistent application fixtures", func() {
 		fixtures.ExpectTenantNetworkJobs(ctx, environment, executions, pods, tenantID, class)
 
 		if executions.NetworkingEnabled && executions.ExpectedK8s == "cudn_evpn" {
-			fixtures.ExpectCUDNManagerReady(ctx, environment)
+			fixtures.ExpectCUDNManagerReady(ctx, environment, tenantID)
 		}
 	}, SpecTimeout(20*time.Minute))
 })

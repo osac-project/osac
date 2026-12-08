@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -35,23 +36,23 @@ type AWXExecutionEvidence struct {
 	SCMRevision    string `json:"revision,omitempty"`
 }
 
-// Installation contains the deployment settings verified at suite startup.
-// ProjectURL and ProjectCommit select the playbooks; EEImage and EEPullPolicy
-// independently select the execution environment used to run them.
+// Installation contains verified AWX deployment inputs and separate profile
+// expectations used by the integration suite.
 //
 // The saved AWX project, execution environment and instance group IDs let each
 // job check confirm that it used the verified configuration.
 type Installation struct {
-	Client            *aap.Client       `json:"-"`
-	ProjectURL        string            `json:"projectURL"`
-	ProjectCommit     string            `json:"projectCommit"`
-	EEImage           string            `json:"eeImage"`
-	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
-	NetworkingEnabled bool              `json:"networkingEnabled"`
-	ProfileName       string            `json:"profileName"`
-	Services          string            `json:"services"`
-	ExpectedFabric    string            `json:"expectedFabricManager"`
-	ExpectedK8s       string            `json:"expectedK8sManager"`
+	Client                    *aap.Client       `json:"-"`
+	ProjectURL                string            `json:"projectURL"`
+	ProjectCommit             string            `json:"projectCommit"`
+	EEImage                   string            `json:"eeImage"`
+	EEPullPolicy              corev1.PullPolicy `json:"eePullPolicy"`
+	NetworkingEnabled         bool              `json:"-"`
+	ExpectedNetworkingEnabled *bool             `json:"-"`
+	ProfileName               string            `json:"-"`
+	Services                  string            `json:"-"`
+	ExpectedFabric            string            `json:"-"`
+	ExpectedK8s               string            `json:"-"`
 
 	projectID              int
 	executionEnvironmentID int
@@ -59,7 +60,7 @@ type Installation struct {
 }
 
 // Open connects to AWX and verifies the selected project, execution image and required groups.
-// The returned expectations are complete before execution checks can use them.
+// Profile expectations come from the test runner, separate from the Helm values.
 func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
 	secret, err := e.Kube.CoreV1().Secrets(e.Namespace).Get(ctx, "awx-token", metav1.GetOptions{})
 	if err != nil {
@@ -68,7 +69,45 @@ func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
 
 	api := aap.NewClient("http://awx.awx.localhost:8080/api", string(secret.Data["token"]), false)
 
-	return checkConfiguration(ctx, e, api)
+	profile, err := profileSettingsFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
+
+	return checkConfiguration(ctx, e, api, profile)
+}
+
+// profileSettings contains the test expectations passed by the profile runner.
+type profileSettings struct {
+	name                      string
+	services                  string
+	fabricManager             string
+	k8sManager                string
+	expectedNetworkingEnabled *bool
+}
+
+// profileSettingsFromEnvironment reads test-only profile expectations.
+func profileSettingsFromEnvironment() (profileSettings, error) {
+	profile := profileSettings{
+		name:          os.Getenv("NETWORK_PROFILE_NAME"),
+		services:      os.Getenv("NETWORK_PROFILE_SERVICES"),
+		fabricManager: os.Getenv("EXPECTED_FABRIC_MANAGER"),
+		k8sManager:    os.Getenv("EXPECTED_K8S_MANAGER"),
+	}
+	if profile.name == "" {
+		profile.name = "custom"
+	}
+
+	if value := os.Getenv("EXPECTED_NETWORKING_ENABLED"); value != "" {
+		enabled, err := parseNetworkingEnabled(value)
+		if err != nil {
+			return profileSettings{}, err
+		}
+
+		profile.expectedNetworkingEnabled = &enabled
+	}
+
+	return profile, nil
 }
 
 // checkConfiguration verifies deployment inputs independently of observed jobs.
@@ -76,35 +115,33 @@ func checkConfiguration(
 	ctx context.Context,
 	e *harness.Environment,
 	api *aap.Client,
+	profile profileSettings,
 ) (*Installation, error) {
+	if profile.name == "" {
+		profile.name = "custom"
+	}
+
 	configuration, err := e.Kube.CoreV1().ConfigMaps(e.Namespace).Get(ctx, "caas-it-configuration", metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
 
 	selected := &Installation{
-		Client:           api,
-		ProjectURL:       configuration.Data["projectURL"],
-		ProjectCommit:    configuration.Data["projectCommit"],
-		EEImage:          configuration.Data["eeImage"],
-		EEPullPolicy:     corev1.PullPolicy(configuration.Data["eePullPolicy"]),
-		ProfileName:      configuration.Data["profileName"],
-		Services:         configuration.Data["services"],
-		ExpectedFabric:   configuration.Data["expectedFabricManager"],
-		ExpectedK8s:      configuration.Data["expectedK8sManager"],
-		instanceGroupIDs: map[string]int{},
-	}
-	if selected.ProfileName == "" {
-		selected.ProfileName = "custom"
+		Client:                    api,
+		ProjectURL:                configuration.Data["projectURL"],
+		ProjectCommit:             configuration.Data["projectCommit"],
+		EEImage:                   configuration.Data["eeImage"],
+		EEPullPolicy:              corev1.PullPolicy(configuration.Data["eePullPolicy"]),
+		ProfileName:               profile.name,
+		Services:                  profile.services,
+		ExpectedFabric:            profile.fabricManager,
+		ExpectedK8s:               profile.k8sManager,
+		ExpectedNetworkingEnabled: profile.expectedNetworkingEnabled,
+		instanceGroupIDs:          map[string]int{},
 	}
 
 	if selected.ProjectURL == "" || len(selected.ProjectCommit) != 40 || selected.EEImage == "" {
 		return nil, fmt.Errorf("AWX Git URL, commit and EE image must be configured")
-	}
-
-	selected.NetworkingEnabled, err = parseNetworkingEnabled(configuration.Data["networkingEnabled"])
-	if err != nil {
-		return nil, err
 	}
 
 	pull, ok := map[corev1.PullPolicy]string{
@@ -158,15 +195,11 @@ func checkConfiguration(
 	return selected, nil
 }
 
-// parseNetworkingEnabled reads the optional networking toggle from AWX configuration.
+// parseNetworkingEnabled reads the optional provisioning expectation from the profile runner.
 func parseNetworkingEnabled(value string) (bool, error) {
-	if value == "" {
-		return false, nil
-	}
-
 	enabled, err := strconv.ParseBool(value)
 	if err != nil {
-		return false, fmt.Errorf("invalid AWX networking-enabled setting")
+		return false, fmt.Errorf("invalid profile networking-enabled expectation")
 	}
 
 	return enabled, nil
@@ -174,9 +207,10 @@ func parseNetworkingEnabled(value string) (bool, error) {
 
 // checkInstanceGroups observes the production groups required by this suite.
 func (selected *Installation) checkInstanceGroups(ctx context.Context) error {
-	requiredGroups := []string{"osac-bare-metal-fulfillment-ig", "osac-cluster-fulfillment-ig"}
-	if selected.NetworkingEnabled {
-		requiredGroups = append(requiredGroups, "osac-networking-operations-ig")
+	requiredGroups := []string{
+		"osac-bare-metal-fulfillment-ig",
+		"osac-cluster-fulfillment-ig",
+		"osac-networking-operations-ig",
 	}
 
 	for _, name := range requiredGroups {
@@ -228,9 +262,9 @@ func networkingSettingsMounted(pod corev1.Pod) bool {
 		configMapMounted, secretMounted := false, false
 		for _, source := range container.EnvFrom {
 			configMapMounted = configMapMounted ||
-				(source.ConfigMapRef != nil && source.ConfigMapRef.Name == "network-fulfillment-ig")
+				(source.ConfigMapRef != nil && source.ConfigMapRef.Name == "network-fulfillment-ig" && source.Prefix == "")
 			secretMounted = secretMounted ||
-				(source.SecretRef != nil && source.SecretRef.Name == "network-fulfillment-ig")
+				(source.SecretRef != nil && source.SecretRef.Name == "network-fulfillment-ig" && source.Prefix == "")
 		}
 
 		return configMapMounted && secretMounted

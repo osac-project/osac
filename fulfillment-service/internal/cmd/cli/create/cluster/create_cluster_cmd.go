@@ -300,6 +300,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		if err := fieldutil.ApplyFields(spec, c.args.setFields); err != nil {
 			return err
 		}
+		if fieldutil.WasFieldSet(c.args.setFields, "version.name") &&
+			!fieldutil.WasFieldSet(c.args.setFields, "version.tenant") && spec.GetVersion() != nil {
+			spec.GetVersion().SetTenant("")
+		}
 		return c.createCluster(ctx, spec)
 	}
 

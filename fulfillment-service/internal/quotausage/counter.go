@@ -565,7 +565,10 @@ func (g *statementGenerator) typeJoin(
 		left join lateral (
 			select t.name as name, t.data as data
 			from %s t
-			where (t.name = %s or t.id = %s)
+			where case
+				when %s is not null and %s <> '' then t.id = %s
+				else t.name = %s
+			end
 				and case
 					when %s is not null and %s <> '' then t.tenant = %s and ((%s is not null and %s <> '') or t.project::text = coalesce(%s, ''))
 					else t.tenant = %s.tenant or t.tenant = 'shared'
@@ -574,7 +577,7 @@ func (g *statementGenerator) typeJoin(
 			limit 1
 		) %s on true
 		`,
-		table, keyExpr, keyExpr, tenantExpr, tenantExpr, tenantExpr, idExpr, idExpr, projectExpr, row, row, alias,
+		table, idExpr, idExpr, idExpr, keyExpr, tenantExpr, tenantExpr, tenantExpr, idExpr, idExpr, projectExpr, row, row, alias,
 	)
 }
 

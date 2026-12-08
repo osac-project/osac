@@ -347,7 +347,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 
-	err = s.applyComputeTemplate(candidate, template)
+	err = s.applyComputeTemplate(ctx, candidate, template)
 	if err != nil {
 		return
 	}
@@ -732,6 +732,7 @@ func (s *PrivateComputeInstancesServer) Signal(ctx context.Context,
 // the Template, and stores the Template's actual ID, name, and scope on the VM. References
 // copied from a shared Template retain that scope when the VM belongs to a tenant.
 func (s *PrivateComputeInstancesServer) applyComputeTemplate(
+	ctx context.Context,
 	instance *privatev1.ComputeInstance,
 	template *privatev1.ComputeInstanceTemplate,
 ) error {
@@ -750,10 +751,38 @@ func (s *PrivateComputeInstancesServer) applyComputeTemplate(
 		inheritReferenceScope(spec.GetInstanceType(), template.GetMetadata())
 	}
 	if inheritDiskImage && spec.GetDiskImage() != nil {
-		inheritReferenceScope(spec.GetDiskImage(), template.GetMetadata())
+		if err := s.inheritTemplateDiskImageScope(ctx, spec.GetDiskImage(), template.GetMetadata()); err != nil {
+			return err
+		}
 	}
 	spec.SetTemplate(canonicalComputeInstanceTemplateReference(template))
 	return utils.ValidateRequiredSpecFields(spec)
+}
+
+// inheritTemplateDiskImageScope preserves the target tenant for older templates whose
+// ID-only disk-image default predates tenant selectors.
+func (s *PrivateComputeInstancesServer) inheritTemplateDiskImageScope(
+	ctx context.Context,
+	reference *privatev1.DiskImageReference,
+	owner *privatev1.Metadata,
+) error {
+	if reference.GetTenant() == "" && reference.GetId() != "" {
+		image, err := getReferenceResource(ctx, s.diskImagesDao, reference.GetId())
+		if err != nil {
+			return resourceLookupError(err, "disk image", reference.GetId(), "", grpccodes.NotFound)
+		}
+		targetTenant := image.GetMetadata().GetTenant()
+		if targetTenant != owner.GetTenant() && targetTenant != auth.SharedTenant {
+			return grpcstatus.Errorf(
+				grpccodes.InvalidArgument,
+				"disk image reference must belong to the template's tenant or the shared tenant",
+			)
+		}
+		reference.SetTenant(targetTenant)
+		return nil
+	}
+	inheritReferenceScope(reference, owner)
+	return nil
 }
 
 // validateInstanceType checks the instance type selected by the caller, Catalog policy, or

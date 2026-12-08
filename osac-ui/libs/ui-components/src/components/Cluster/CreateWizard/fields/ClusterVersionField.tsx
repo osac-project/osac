@@ -27,7 +27,7 @@ const ClusterVersionField = ({
   autoSelectSingleOption = true,
 }: ClusterVersionFieldProps) => {
   const { t } = useTranslation();
-  const { setFieldValue } = useFormikContext<ClusterWizardValues>();
+  const { setFieldValue, values } = useFormikContext<ClusterWizardValues>();
   const {
     data: versionReply,
     isLoading: versionsLoading,
@@ -37,15 +37,22 @@ const ClusterVersionField = ({
   const versions = versionReply?.items ?? [];
 
   const [versionField] = useField<string>(name);
-  const isSelectedDeprecated = isDeprecatedVersion(findVersionByName(versions, versionField.value));
+  const [versionTenantField] = useField<string>('spec.versionTenant');
+  const selectedTenant = versionTenantField.value || values.catalogItemReference?.tenant;
+  const selectedVersion = findVersionByName(versions, versionField.value, selectedTenant);
+  const isSelectedDeprecated = isDeprecatedVersion(selectedVersion);
 
   const versionOptions = useMemo(
     () =>
       (versionReply?.items ?? []).map((version) => {
         const versionName = version.metadata?.name ?? '';
-        const label = versionDisplayName(version, versionName);
+        const duplicateName = (versionReply?.items ?? []).some(
+          (other) => other.id !== version.id && other.metadata?.name === versionName,
+        );
+        const tenantLabel = duplicateName ? ` (${version.metadata?.tenant ?? ''})` : '';
+        const label = `${versionDisplayName(version, versionName)}${tenantLabel}`;
         return {
-          value: versionName,
+          value: version.id,
           label: isDeprecatedVersion(version)
             ? t('{{version}} (deprecated)', { version: label })
             : label,
@@ -81,8 +88,10 @@ const ClusterVersionField = ({
           isLoading={versionsLoading}
           placeholder={t('Select a version')}
           options={versionOptions}
-          onSelect={(name) => {
-            const selected = versions.find((version) => version.metadata?.name === name);
+          selectedValue={selectedVersion?.id ?? ''}
+          onSelect={(id) => {
+            const selected = versions.find((version) => version.id === id);
+            void setFieldValue(name, selected?.metadata?.name ?? '');
             void setFieldValue('spec.versionTenant', selected?.metadata?.tenant ?? '');
           }}
           labelInfo={labelInfo}

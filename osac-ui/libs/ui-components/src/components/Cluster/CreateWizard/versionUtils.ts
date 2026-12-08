@@ -9,8 +9,13 @@ export const versionDisplayName = (
   fallbackName = '',
 ): string => version?.spec?.version || version?.metadata?.name || fallbackName;
 
-/** Find a cluster version by its metadata.name (the value stored in the form). */
+/** Find a cluster version by its metadata.name, optionally scoped to a tenant. */
 export const findVersionByName = (
   versions: ClusterVersion[],
   name: string,
-): ClusterVersion | undefined => versions.find((version) => version.metadata?.name === name);
+  tenant?: string,
+): ClusterVersion | undefined =>
+  versions.find(
+    (version) =>
+      version.metadata?.name === name && (!tenant || version.metadata?.tenant === tenant),
+  );

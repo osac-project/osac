@@ -1,5 +1,8 @@
-# Values that are safe to check in for the local Netris fake. The fixture URL
-# and per-run password are provided by the profile runner at deployment time.
+global:
+  networking:
+    provisioningEnabled: true
+    fabricManager: netris
+
 aap:
   instanceGroups:
     networkFulfillment:

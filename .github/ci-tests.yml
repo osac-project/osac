@@ -74,6 +74,11 @@
   kind: it-caas
   timeout: 120  # Kind, local image builds, AWX deployment and the 45m Ginkgo suite
   filters: [integration-tests-caas]
+- id: Integration test (networking profile smoke)
+  group: integration
+  kind: it-caas-networking-profiles
+  timeout: 120  # Two sequential isolated Kind/AWX profile runs using Docker.
+  filters: [integration-tests-caas]
 - id: Integration test (fulfillment-service)
   group: integration
   kind: it-fulfillment-service

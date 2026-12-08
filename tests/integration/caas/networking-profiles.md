@@ -5,6 +5,21 @@ profile list used by the local runner. Each immutable manager configuration
 uses a fresh Kind cluster. A candidate or runnable-after-dependency row is not
 evidence that its integrated profile has passed.
 
+The common OSAC values live in `values/instance.yaml`; provider and service
+overrides are regular Helm values files. Existing deployment commands remain
+the same, with `EXTRA_VALUES` selecting one or more overlays:
+
+```sh
+make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/netris.yaml
+make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-net.yaml
+```
+
+For a VMaaS profile, combine the provider, service, and Kubernetes Manager
+overrides, for example:
+`EXTRA_VALUES="values/networking/netris.yaml values/networking/vmaas.yaml"`.
+The profile runner uses this same values path and only adds the ephemeral
+fixture inputs and test expectations needed for an isolated run.
+
 Run a profile with
 `make -C tests/integration/caas profile PROFILE=<profile-name>`. The runner
 creates a unique cluster, refuses to reuse an existing one, and removes only
@@ -15,6 +30,11 @@ The runner's current suite verifies profile registration, tenant defaults,
 production AWX jobs and fixture state. Workload lifecycle scenarios listed
 below are consumer coverage tracked separately by OSAC-7924 and OSAC-7926;
 they are not claimed as passed by profile preparation.
+
+Pull-request CI runs `all-services-netris-cudn-evpn` and `bmaas-agentless-net`
+sequentially with Docker, while the existing CaaS networking-disabled check
+remains enabled. These are representative profile smoke runs; the complete
+service and manager matrix is tracked by OSAC-7927.
 
 Before tenant setup, each enabled profile creates or reuses a profile-owned
 IPv4 pool through the private API. The real Fabric Manager job must make that
@@ -29,19 +49,19 @@ The disabled profile creates no pool.
 | `caas-bmaas-netris-no-vmaas` | CaaS, BMaaS | `netris` | None | Pass | Production Fabric tasks run; CaaS worker path remains available | Profile values added; integrated run awaits OSAC-6194. |
 | `bmaas-netris` | BMaaS | `netris` | None | Pass | Production Fabric tasks and physical/DHCP path | Profile values added; integrated run awaits OSAC-6194. |
 | `vmaas-netris-cudn-evpn` | VMaaS | `netris` | `cudn_evpn` | Pass | Production Fabric and Kubernetes Manager jobs; ComputeInstance controller enabled | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
-| `all-services-netris-cudn-evpn` | CaaS, BMaaS, VMaaS | `netris` | `cudn_evpn` | Pass | All service prerequisites enabled; real AWX dispatch for both managers | Profile values and OVN API fixture exist; integrated run awaits OSAC-6194. |
-| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Fixture and runner wiring exist; integrated run remains to be recorded. |
+| `all-services-netris-cudn-evpn` | CaaS, BMaaS, VMaaS | `netris` | `cudn_evpn` | Pass | All service prerequisites enabled; real AWX dispatch for both managers | Selected for CI smoke; requires the Netris fixture from OSAC-6194. |
+| `bmaas-agentless-net` | BMaaS | `agentless_net` | None | Pass | Production AgentlessNet role records physical switch changes and cleanup | Selected for Docker-backed CI smoke; passing run evidence is pending. |
 | `caas-agentless-net` | CaaS, BMaaS | `agentless_net` | None | Pass | CaaS and BMaaS controllers are enabled; production AgentlessNet tasks run through AWX | Fixture and runner wiring exist; CaaS worker lifecycle remains consumer coverage in OSAC-7926. |
 | `vmaas-agentless-cudn-evpn` | VMaaS | `agentless_net` | `cudn_evpn` | Reject | NetworkClass rejects the manager pair because AgentlessNet does not advertise EVPN | Runner deploys the profile and checks the NetworkClass rejection. |
 | `vmaas-no-kubernetes-manager` | VMaaS | `netris` | None | Reject | Installer rejects VMaaS without a Kubernetes Manager | Runner renders the profile and checks the installer error. |
 
-The base Kind installation enables CaaS and BMaaS controllers. VMaaS networking
-profiles explicitly enable `operator.controllers.computeInstance` and install
-the existing fake VirtualMachine and VirtualMachineInstance API schemas before
-the OSAC operator starts. They do not install a KubeVirt control plane or claim
-to provision VMs. The networking-disabled profile keeps the ComputeInstance
-controller off. CaaS requires BMaaS because its workers are bare-metal
-instances.
+The base Kind installation enables CaaS and BMaaS controllers. The local setup
+installs fake VirtualMachine and VirtualMachineInstance API schemas for every
+profile before the OSAC operator starts. VMaaS overrides enable the
+`operator.controllers.computeInstance` controller; the fake schemas do not
+install a KubeVirt control plane or claim to provision VMs. The
+networking-disabled profile keeps the ComputeInstance controller off. CaaS
+requires BMaaS because its workers are bare-metal instances.
 
 ## Capability and configuration rules
 

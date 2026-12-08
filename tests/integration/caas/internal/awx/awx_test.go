@@ -377,7 +377,7 @@ var _ = Describe("AWX job observation", func() {
 	)
 
 	DescribeTable(
-		"requires the installed project, image and both execution groups",
+		"requires the installed project, image and all three execution groups",
 		func(ctx SpecContext, missing, serviceAccount, worker string) {
 			const (
 				commit = "0123456789012345678901234567890123456789"
@@ -409,10 +409,16 @@ var _ = Describe("AWX job observation", func() {
 					}
 
 					result = aap.InstanceGroup{
-						ID:               map[string]int{"osac-bare-metal-fulfillment-ig": 3, "osac-cluster-fulfillment-ig": 5}[name],
+						ID: map[string]int{
+							"osac-bare-metal-fulfillment-ig": 3,
+							"osac-cluster-fulfillment-ig":    5,
+							"osac-networking-operations-ig":  7,
+						}[name],
 						IsContainerGroup: true,
 						PodSpecOverride: `{"spec":{"serviceAccountName":"` + serviceAccount + `","containers":[` +
-							`{"name":"` + worker + `","image":"example.invalid/template-default"}]}}`,
+							`{"name":"` + worker + `","image":"example.invalid/template-default","envFrom":[` +
+							`{"configMapRef":{"name":"network-fulfillment-ig"}},` +
+							`{"secretRef":{"name":"network-fulfillment-ig"}}]}]}}`,
 					}
 				default:
 					Fail("unexpected configuration endpoint: " + r.URL.Path)
@@ -435,7 +441,7 @@ var _ = Describe("AWX job observation", func() {
 
 			By("resolving the selected identities from the fake installation")
 
-			selected, err := checkConfiguration(ctx, environment, client)
+			selected, err := checkConfiguration(ctx, environment, client, profileSettings{})
 			if missing != "" {
 				Expect(err).To(MatchError("missing production container group " + missing))
 				return
@@ -452,16 +458,18 @@ var _ = Describe("AWX job observation", func() {
 			Expect(selected.instanceGroupIDs).To(Equal(map[string]int{
 				"osac-bare-metal-fulfillment-ig": 3,
 				"osac-cluster-fulfillment-ig":    5,
+				"osac-networking-operations-ig":  7,
 			}))
 		},
 		Entry("uses the assigned EE independently of template image defaults", "", "osac-sa", "worker"),
 		Entry("rejects a missing bare-metal group", "osac-bare-metal-fulfillment-ig", "osac-sa", "worker"),
 		Entry("rejects a missing cluster group", "osac-cluster-fulfillment-ig", "osac-sa", "worker"),
+		Entry("rejects a missing networking group", "osac-networking-operations-ig", "osac-sa", "worker"),
 		Entry("rejects another service account", "", "other-sa", "worker"),
 		Entry("rejects a missing worker container", "", "osac-sa", "other"),
 	)
 
-	It("requires the production networking group and manager settings when networking is enabled", func(ctx SpecContext) {
+	It("keeps profile expectations separate from AWX deployment values", func(ctx SpecContext) {
 		const (
 			commit = "0123456789012345678901234567890123456789"
 			image  = "localhost/osac-aap:it"
@@ -507,16 +515,22 @@ var _ = Describe("AWX job observation", func() {
 				ObjectMeta: metav1.ObjectMeta{Name: "caas-it-configuration", Namespace: "osac"},
 				Data: map[string]string{
 					"projectURL": "https://example.com/osac.git", "projectCommit": commit,
-					"eeImage": image, "eePullPolicy": "Never", "networkingEnabled": "true",
-					"profileName": "vmaas-netris-cudn-evpn", "services": "vmaas",
-					"expectedFabricManager": "netris", "expectedK8sManager": "cudn_evpn",
+					"eeImage": image, "eePullPolicy": "Never",
 				},
 			}),
 		}
 
-		selected, err := checkConfiguration(ctx, environment, client)
+		expectedNetworkingEnabled := true
+		profile := profileSettings{
+			name:                      "vmaas-netris-cudn-evpn",
+			services:                  "vmaas",
+			fabricManager:             "netris",
+			k8sManager:                "cudn_evpn",
+			expectedNetworkingEnabled: &expectedNetworkingEnabled,
+		}
+		selected, err := checkConfiguration(ctx, environment, client, profile)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(selected.NetworkingEnabled).To(BeTrue())
+		Expect(*selected.ExpectedNetworkingEnabled).To(BeTrue())
 		Expect(selected.ProfileName).To(Equal("vmaas-netris-cudn-evpn"))
 		Expect(selected.Services).To(Equal("vmaas"))
 		Expect(selected.ExpectedFabric).To(Equal("netris"))

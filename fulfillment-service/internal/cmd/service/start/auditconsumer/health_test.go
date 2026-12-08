@@ -13,32 +13,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestConsumerHealth(t *testing.T) {
-	health := &consumerHealth{}
-	handler := health.handler()
+func TestAuditConsumerSuite(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Audit Consumer Suite")
+}
 
-	for _, test := range []struct {
-		path       string
-		wantStatus int
-	}{
-		{path: "/healthz", wantStatus: http.StatusOK},
-		{path: "/readyz", wantStatus: http.StatusServiceUnavailable},
-	} {
-		t.Run(test.path+" before initialization", func(t *testing.T) {
+var _ = Describe("Consumer health", func() {
+	It("reports liveness and readiness", func() {
+		health := &consumerHealth{}
+		handler := health.handler()
+
+		for _, test := range []struct {
+			path       string
+			wantStatus int
+		}{
+			{path: "/healthz", wantStatus: http.StatusOK},
+			{path: "/readyz", wantStatus: http.StatusServiceUnavailable},
+		} {
+			By("checking " + test.path + " before initialization")
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
-			if response.Code != test.wantStatus {
-				t.Fatalf("status = %d, want %d", response.Code, test.wantStatus)
-			}
-		})
-	}
+			Expect(response.Code).To(Equal(test.wantStatus))
+		}
 
-	health.ready.Store(true)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("ready status = %d, want %d", response.Code, http.StatusOK)
-	}
-}
+		health.ready.Store(true)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		Expect(response.Code).To(Equal(http.StatusOK))
+	})
+})

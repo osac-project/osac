@@ -16,6 +16,14 @@ data:
   # Set to "false" for self-signed certificates in dev/test environments.
   # VAST_VALIDATE_CERTS: "true"
 
+  # Client addresses granted no-squash on tenant NFS exports, comma-separated.
+  # KubeVirt's node-side mount needs it (qemu chowns the disk image as a
+  # non-root user, which a squashed root cannot do), so the default is "*",
+  # every client. Narrow it to the addresses the hub nodes use on the VAST data
+  # network so a client that can merely route to a tenant VIP cannot write as
+  # root there.
+  # VAST_NFS_NO_SQUASH_CLIENTS: "10.100.0.0/22"
+
   # Per-tenant VIP pool (osac-<tenant>-vippool). OSAC reuses the pool if it already
   # exists (pre-created by the cloud admin). To let OSAC self-create a dedicated pool
   # per tenant when missing, set a routable supernet on the VAST data network; each

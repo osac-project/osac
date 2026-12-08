@@ -320,6 +320,20 @@
         - name: Create per-tenant VMS manager with CSI role
           ansible.builtin.include_tasks: create_tenant_manager.yaml
 
+        - name: Read the tenant config Secret an earlier run left, if any
+          # Only the VIP-pool ownership flag is read: it has to survive a re-run,
+          # or a pool this role created stops being reclaimable the second time
+          # setup runs (or after teardown handed the flag over to this backend).
+          # Read before the payload below, which consults the flag.
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+            namespace: "{{ vast_storage_config_namespace }}"
+          register: _vast_previous_backend_secret
+          no_log: true
+          failed_when: false
+
         - name: Build the tenant config Secret payload
           ansible.builtin.set_fact:
             _vast_tenant_config_data:
@@ -328,9 +342,18 @@
               vast_local_provider_id: "{{ _vast_local_provider_id | string }}"
               vip_pool_name: "{{ vast_storage_vip_pool_name }}"
               # True only when this role created the pool (no pre-existing pool was
-              # found). Teardown reclaims the pool and its addresses on that flag and
-              # never touches an operator-provided one.
-              vip_pool_owned: "{{ 'false' if (_vast_vip_pool_present | bool) else 'true' }}"
+              # found) or a previous run recorded that it did. Teardown reclaims the
+              # pool and its addresses on that flag and never touches an
+              # operator-provided one; preserving an earlier 'true' keeps it
+              # reclaimable after a re-run or after teardown handed it over from the
+              # backend that originally created the pool.
+              vip_pool_owned: >-
+                {{ 'true'
+                   if (not (_vast_vip_pool_present | bool))
+                      or ((_vast_previous_backend_secret.resources | default([]) | length > 0)
+                          and ((_vast_previous_backend_secret.resources[0].data.vip_pool_owned
+                                | default('') | b64decode) == 'true'))
+                   else 'false' }}
               vip_pool_fqdn: "{{ vast_storage_vip_pool_fqdn | default('') }}"
               vast_endpoint: "{{ vast_endpoint }}"
               storage_provider_type: "vast"
@@ -397,6 +420,48 @@
               stringData: "{{ _vast_tenant_config_data }}"
           no_log: true
 
+        # Upgrade migration. Before the per-backend Secret moved to its own
+        # prefix, `<tenant-config-prefix><tenant>-<backend>` WAS the per-backend
+        # Secret, so an upgraded cluster still holds one. Left behind it wedges
+        # teardown: _check_shared_vast_tenant lists hub Secrets by the tenant and
+        # storage-provider labels, so the stale Secret of an already-torn-down
+        # backend still counts as a same-endpoint peer and the last backend keeps
+        # `_vast_skip_tenant_delete` set -- the VAST tenant can then never be
+        # deleted. It also re-creates the name collision this split fixes, because
+        # that name is the alias of a tenant called `<tenant>-<backend>`.
+        #
+        # Only the real legacy Secret is deleted. The same name can legitimately
+        # belong to another tenant's alias, so require this tenant and this
+        # backend in the labels, and never touch a Secret marked as an alias.
+        - name: Read whatever currently holds the legacy per-backend Secret name
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+            namespace: "{{ vast_storage_config_namespace }}"
+          register: _vast_legacy_backend_secret
+          no_log: true
+          failed_when: false
+
+        - name: Delete the legacy per-backend Secret left by an earlier version
+          when:
+            - _vast_legacy_backend_secret.resources | default([]) | length > 0
+            - >-
+              (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+              .get('osac.openshift.io/tenant', '') == tenant_name
+            - >-
+              (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+              .get('osac.openshift.io/storage-backend-id', '') == _vast_backend_id
+            - >-
+              (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+              .get('osac.openshift.io/storage-config-alias', '') != 'true'
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Secret
+            name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+            namespace: "{{ vast_storage_config_namespace }}"
+          no_log: true
 
       rescue:
         # Rollback uses live VMS queries to find and delete all tenant resources.
@@ -603,6 +668,9 @@
         _vast_vip_slice_start: ""
         _vast_vip_slice_end: ""
         _vast_vip_pool_result: {}
+        # Both are whole Secret objects (they carry the tenant manager password).
+        _vast_previous_backend_secret: {}
+        _vast_legacy_backend_secret: {}
       no_log: true
 
 - name: Set storage_provider_tenant_config output fact

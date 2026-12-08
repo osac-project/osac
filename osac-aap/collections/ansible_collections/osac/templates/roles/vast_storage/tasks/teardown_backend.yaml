@@ -188,6 +188,32 @@
               data: "{{ _vast_teardown_alias_survivor_data }}"
           no_log: true
 
+        # The pool's ownership flag travels with the alias. This backend may be the
+        # one that created the tenant's VIP pool (vip_pool_owned=true) while every
+        # other backend saw it present (false). Reclaim reads the per-backend Secret
+        # of whichever backend tears down last, so without this handover the pool
+        # outlives the tenant and its addresses stay reserved.
+        - name: Hand VIP pool ownership to the surviving backend
+          when:
+            - _vast_skip_tenant_delete | default(false) | bool
+            - _vast_teardown_alias_survivor_id | length > 0
+            - _vast_teardown_config.resources | default([]) | length > 0
+            - >-
+              (_vast_teardown_config.resources[0].data.vip_pool_owned | default('') | b64decode) == 'true'
+            - >-
+              (_vast_teardown_alias_survivor_raw.vip_pool_owned | default('') | b64decode) != 'true'
+          kubernetes.core.k8s:
+            state: patched
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: "{{ _vast_same_endpoint_backends[0] }}"
+                namespace: "{{ vast_storage_config_namespace }}"
+              data:
+                vip_pool_owned: "{{ 'true' | b64encode }}"
+          no_log: true
+
         # Fail before the manager and backend Secret are deleted: the alias is
         # still valid then, so a retry can hand it over.
         - name: Fail when a shared tenant has no surviving backend to take the alias
@@ -333,6 +359,7 @@
              and not (_vast_teardown_tenant_result.failed | default(false))
              and not (_vast_manager_delete_failed | default(false))
              and not (_vast_teardown_lp_result.failed | default(false))
+             and not (_vast_teardown_pool_result.failed | default(false))
              and not (_vast_shared_check_failed | default(false)) }}
 
     - name: Delete tenant config Secret from hub cluster (only when cleanup succeeded)
@@ -344,6 +371,44 @@
         api_version: v1
         kind: Secret
         name: "{{ vast_storage_tenant_backend_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+        namespace: "{{ vast_storage_config_namespace }}"
+      no_log: true
+
+    # Same upgrade migration setup.yaml performs, repeated here so an upgraded
+    # cluster converges even when teardown is the first thing that runs: the
+    # legacy name is what _check_shared_vast_tenant would otherwise still count as
+    # a same-endpoint peer, wedging the next backend's teardown. Label-guarded for
+    # the same reason -- that name is another tenant's alias when the tenant is
+    # called `<tenant>-<backend>`.
+    - name: Read whatever currently holds the legacy per-backend Secret name
+      when: _vast_teardown_clean | bool
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
+        namespace: "{{ vast_storage_config_namespace }}"
+      register: _vast_legacy_backend_secret
+      no_log: true
+      failed_when: false
+
+    - name: Delete the legacy per-backend Secret left by an earlier version
+      when:
+        - _vast_teardown_clean | bool
+        - _vast_legacy_backend_secret.resources | default([]) | length > 0
+        - >-
+          (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+          .get('osac.openshift.io/tenant', '') == tenant_name
+        - >-
+          (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+          .get('osac.openshift.io/storage-backend-id', '') == _vast_backend_id
+        - >-
+          (_vast_legacy_backend_secret.resources[0].metadata.labels | default({}))
+          .get('osac.openshift.io/storage-config-alias', '') != 'true'
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ vast_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _vast_backend_id }}"
         namespace: "{{ vast_storage_config_namespace }}"
       no_log: true
 
@@ -401,6 +466,7 @@
         _vast_teardown_alias_survivor_raw: {}
         _vast_teardown_alias_survivor_data: {}
         _vast_teardown_pool_result: {}
+        _vast_legacy_backend_secret: {}
       no_log: true
 
 - name: Report backend teardown summary
@@ -410,6 +476,7 @@
       VMS: {% for r, v in (_vast_cleanup_results | default({})).items() %}{{ v.queried }} {{ r }}{{ ', ' if not loop.last else '' }}{% endfor %} deleted.
       Tenant: {{ 'ok' if not (_vast_teardown_tenant_result.failed | default(false)) else 'failed' }},
       Manager: {{ 'ok' if not (_vast_manager_delete_failed | default(false)) else 'failed' }},
+      VIP pool: {{ 'ok' if not (_vast_teardown_pool_result.failed | default(false)) else 'failed' }},
       Local provider: {{ 'ok' if not (_vast_teardown_lp_result.failed | default(false)) else 'failed' }}.
       Hub Secret: {{ 'deleted' if (_vast_teardown_clean | default(false) | bool) else 'preserved' }}.
 

@@ -1577,6 +1577,10 @@
                       "type": "string",
                       "description": "Validate the VAST VMS TLS certificate (true/false)"
                     },
+                    "VAST_NFS_NO_SQUASH_CLIENTS": {
+                      "type": "string",
+                      "description": "Comma-separated client addresses granted no-squash on tenant NFS exports; defaults to '*' (all clients)"
+                    },
                     "VAST_VIP_POOL_SUPERNET": {
                       "type": "string",
                       "description": "Supernet for OSAC-created per-tenant VAST VIP pools"

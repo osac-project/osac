@@ -34,16 +34,20 @@ func publishedFile(t *testing.T, name string) string {
 	return string(content)
 }
 
-// laterVersion returns version v2's file: the current file with its version, event type, and
-// effective date moved forward.
+// laterVersion returns the published v2 source used by add-only validation tests.
 func laterVersion(t *testing.T) string {
 	t.Helper()
-	content := strings.ReplaceAll(publishedFile(t, "v1.json"), "v1", "v2")
-	content = strings.ReplaceAll(
-		content, `"effective_at": "1970-01-01T00:00:00Z"`,
-		`"effective_at": "2026-12-01T00:00:00Z"`,
+	return publishedFile(t, "v2.json")
+}
+
+// nextVersion builds a synthetic v3 from the current source for add-only validation tests.
+func nextVersion(t *testing.T) string {
+	t.Helper()
+	content := strings.ReplaceAll(publishedFile(t, "v2.json"), "v2", "v3")
+	return strings.ReplaceAll(
+		content, `"effective_at": "2026-12-02T00:00:00Z"`,
+		`"effective_at": "2026-12-03T00:00:00Z"`,
 	)
-	return content
 }
 
 func TestLoadVersionsReadsPublishedFiles(t *testing.T) {
@@ -51,11 +55,13 @@ func TestLoadVersionsReadsPublishedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading published schemas: %v", err)
 	}
-	if len(versions) != 1 || versions[0].Version != "v1" {
-		t.Fatalf("want one version v1, got %v", versions)
+	if len(versions) != 2 || versions[0].Version != "v1" || versions[1].Version != "v2" {
+		t.Fatalf("want published versions v1 and v2, got %v", versions)
 	}
-	if len(versions[0].SourceSHA256) != 64 {
-		t.Fatalf("version v1 records hash %q", versions[0].SourceSHA256)
+	for _, version := range versions {
+		if len(version.SourceSHA256) != 64 {
+			t.Fatalf("version %s records hash %q", version.Version, version.SourceSHA256)
+		}
 	}
 }
 
@@ -76,7 +82,7 @@ func TestLoadVersionsRejectsReusedVersion(t *testing.T) {
 }
 
 func TestLoadVersionsRejectsChangedEffectiveDateOrder(t *testing.T) {
-	earlier := strings.ReplaceAll(laterVersion(t), "2026-12-01T00:00:00Z", "1969-12-31T00:00:00Z")
+	earlier := strings.ReplaceAll(laterVersion(t), "2026-12-02T00:00:00Z", "1969-12-31T00:00:00Z")
 	files := fstest.MapFS{
 		versionDirectory + "/v1.json": {Data: []byte(publishedFile(t, "v1.json"))},
 		versionDirectory + "/v2.json": {Data: []byte(earlier)},
@@ -140,7 +146,7 @@ func TestLoadVersionsRejectsMissingRequiredMarker(t *testing.T) {
 
 func TestLoadVersionsRequiresThePayloadShapeToMatchTheCode(t *testing.T) {
 	content := strings.Replace(
-		publishedFile(t, "v1.json"),
+		publishedFile(t, "v2.json"),
 		`    {
       "name": "tenant_id",
       "type": "string",
@@ -150,7 +156,10 @@ func TestLoadVersionsRequiresThePayloadShapeToMatchTheCode(t *testing.T) {
     },
 `, "", 1,
 	)
-	files := fstest.MapFS{versionDirectory + "/v1.json": {Data: []byte(content)}}
+	files := fstest.MapFS{
+		versionDirectory + "/v1.json": {Data: []byte(publishedFile(t, "v1.json"))},
+		versionDirectory + "/v2.json": {Data: []byte(content)},
+	}
 	_, err := loadVersions(files, testNow)
 	if err == nil || !strings.Contains(err.Error(), `missing field "tenant_id"`) {
 		t.Fatalf("want a payload drift error, got %v", err)
@@ -159,9 +168,12 @@ func TestLoadVersionsRequiresThePayloadShapeToMatchTheCode(t *testing.T) {
 
 func TestLoadVersionsRequiresTheEnvelopeToMatchTheEvent(t *testing.T) {
 	content := strings.Replace(
-		publishedFile(t, "v1.json"), `"name": "osactenant"`, `"name": "osactenantx"`, 1,
+		publishedFile(t, "v2.json"), `"name": "osactenant"`, `"name": "osactenantx"`, 1,
 	)
-	files := fstest.MapFS{versionDirectory + "/v1.json": {Data: []byte(content)}}
+	files := fstest.MapFS{
+		versionDirectory + "/v1.json": {Data: []byte(publishedFile(t, "v1.json"))},
+		versionDirectory + "/v2.json": {Data: []byte(content)},
+	}
 	_, err := loadVersions(files, testNow)
 	if err == nil || !strings.Contains(err.Error(), `missing field "osactenant"`) {
 		t.Fatalf("want an envelope drift error, got %v", err)
@@ -225,7 +237,10 @@ func TestLoadVersionsHashFollowsTheFileContent(t *testing.T) {
 	changed := strings.Replace(
 		publishedFile(t, "v1.json"), "Tenant the usage belongs to.", "Tenant the usage is billed to.", 1,
 	)
-	files := fstest.MapFS{versionDirectory + "/v1.json": {Data: []byte(changed)}}
+	files := fstest.MapFS{
+		versionDirectory + "/v1.json": {Data: []byte(changed)},
+		versionDirectory + "/v2.json": {Data: []byte(publishedFile(t, "v2.json"))},
+	}
 	modified, err := loadVersions(files, testNow)
 	if err != nil {
 		t.Fatalf("loading changed schema: %v", err)
@@ -244,11 +259,11 @@ func TestVersionInEffectSelectsByRecordTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading synthetic schemas: %v", err)
 	}
-	before, err := time.Parse(time.RFC3339, "2026-11-30T23:59:59Z")
+	before, err := time.Parse(time.RFC3339, "2026-12-01T23:59:59Z")
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := time.Parse(time.RFC3339, "2026-12-01T00:00:00Z")
+	after, err := time.Parse(time.RFC3339, "2026-12-02T00:00:00Z")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,19 +418,19 @@ func setFieldAttribute(fields []any, name, attribute, value string) bool {
 	return false
 }
 
-// twoVersions builds a v1 and a version-two file from the published file.
-func twoVersions(t *testing.T, second string) fstest.MapFS {
+func threeVersions(t *testing.T, third string) fstest.MapFS {
 	t.Helper()
 	return fstest.MapFS{
 		versionDirectory + "/v1.json": {Data: []byte(publishedFile(t, "v1.json"))},
-		versionDirectory + "/v2.json": {Data: []byte(second)},
+		versionDirectory + "/v2.json": {Data: []byte(publishedFile(t, "v2.json"))},
+		versionDirectory + "/v3.json": {Data: []byte(third)},
 	}
 }
 
 // TestLoadVersionsRejectsAVersionThatDropsAField is the load-level add-only rule: replay
-// decodes older records with the newest shape, so a v2 that drops a v1 field must not load.
+// decodes older records with the newest shape, so a v3 that drops an earlier field must not load.
 func TestLoadVersionsRejectsAVersionThatDropsAField(t *testing.T) {
-	_, err := loadVersions(twoVersions(t, dropDataField(t, laterVersion(t), "rules_revision")), testNow)
+	_, err := loadVersions(threeVersions(t, dropDataField(t, nextVersion(t), "rules_revision")), testNow)
 	if err == nil || !strings.Contains(err.Error(), `drops field "rules_revision"`) {
 		t.Fatalf("want a dropped-field error, got %v", err)
 	}
@@ -423,19 +438,19 @@ func TestLoadVersionsRejectsAVersionThatDropsAField(t *testing.T) {
 
 func TestLoadVersionsAcceptsAVersionThatOnlyAddsAField(t *testing.T) {
 	versions, err := loadVersions(
-		twoVersions(t, addDataField(t, laterVersion(t), "provider_region")), testNow,
+		threeVersions(t, addDataField(t, nextVersion(t), "provider_region")), testNow,
 	)
 	if err != nil {
 		t.Fatalf("a version that only adds an optional field must load: %v", err)
 	}
-	if len(versions) != 2 {
-		t.Fatalf("want two loaded versions, got %d", len(versions))
+	if len(versions) != 3 {
+		t.Fatalf("want three loaded versions, got %d", len(versions))
 	}
 }
 
 func TestLoadVersionsRejectsAChangedPublishedPattern(t *testing.T) {
-	second := setDataField(t, laterVersion(t), "quantity", "pattern", `^-?[0-9]+$`)
-	_, err := loadVersions(twoVersions(t, second), testNow)
+	third := setDataField(t, nextVersion(t), "quantity", "pattern", `^-?[0-9]+$`)
+	_, err := loadVersions(threeVersions(t, third), testNow)
 	if err == nil || !strings.Contains(err.Error(), "changes the pattern") {
 		t.Fatalf("want a changed-pattern error, got %v", err)
 	}
@@ -446,11 +461,11 @@ func TestLoadVersionsRejectsAChangedPublishedPattern(t *testing.T) {
 // effective date has not arrived.
 func TestLoadVersionsRejectsAFutureDatedCurrentVersion(t *testing.T) {
 	content := strings.Replace(
-		publishedFile(t, "v1.json"),
-		`"effective_at": "1970-01-01T00:00:00Z"`,
+		publishedFile(t, "v2.json"),
+		`"effective_at": "2026-12-02T00:00:00Z"`,
 		`"effective_at": "2028-01-01T00:00:00Z"`, 1,
 	)
-	files := fstest.MapFS{versionDirectory + "/v1.json": {Data: []byte(content)}}
+	files := fstest.MapFS{versionDirectory + "/v2.json": {Data: []byte(content)}}
 	_, err := loadVersions(files, testNow)
 	if err == nil || !strings.Contains(err.Error(), "after now") {
 		t.Fatalf("want a future-effective-date error, got %v", err)
@@ -530,9 +545,12 @@ func TestVersionCheckRequiredPayload(t *testing.T) {
 
 func TestLoadVersionsRejectsAChangedEnvelopeConstant(t *testing.T) {
 	content := strings.Replace(
-		publishedFile(t, "v1.json"), `"const": "osac-metering"`, `"const": "someone-else"`, 1,
+		publishedFile(t, "v2.json"), `"const": "osac-metering"`, `"const": "someone-else"`, 1,
 	)
-	files := fstest.MapFS{versionDirectory + "/v1.json": {Data: []byte(content)}}
+	files := fstest.MapFS{
+		versionDirectory + "/v1.json": {Data: []byte(publishedFile(t, "v1.json"))},
+		versionDirectory + "/v2.json": {Data: []byte(content)},
+	}
 	_, err := loadVersions(files, testNow)
 	if err == nil || !strings.Contains(err.Error(), `want "osac-metering"`) {
 		t.Fatalf("want an envelope constant error, got %v", err)

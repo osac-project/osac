@@ -248,9 +248,9 @@ var _ = Describe("Totals", func() {
 		totals := NewTotals()
 
 		unknownType := heartbeat("event-1", "60.000000", smallDimensions)
-		unknownType.SetType("osac.resource.heartbeat.v2")
+		unknownType.SetType("osac.resource.heartbeat.v99")
 		_, err := totals.Add(unknownType)
-		Expect(err).To(MatchError(ContainSubstring("not \"osac.resource.heartbeat.v1\"")))
+		Expect(err).To(MatchError(ContainSubstring("not \"osac.resource.heartbeat.v2\"")))
 
 		notANumber := heartbeat("event-2", "soon", smallDimensions)
 		_, err = totals.Add(notANumber)

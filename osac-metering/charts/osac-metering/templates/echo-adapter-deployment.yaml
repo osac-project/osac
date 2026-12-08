@@ -39,7 +39,7 @@ spec:
         {{- include "osac-metering.kafkaSecretsInitContainer" (list . "osac-metering-echo-adapter") | nindent 8 }}
       containers:
         - name: echo-adapter
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.echoAdapter.image.repository .Values.echoAdapter.image.tag) "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.echoAdapter.image.repository .Values.echoAdapter.image.tag) "global" .Values.global) }}"
           imagePullPolicy: {{ .Values.echoAdapter.image.pullPolicy }}
           env:
             - name: KAFKA_BROKERS

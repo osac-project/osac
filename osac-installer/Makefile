@@ -313,22 +313,24 @@ unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # One archive and repository per external subchart declared in the chart's
 # Chart.yaml; both lists are derived, so adding a dependency to osac-infra or
 # osac-devstack requires no Makefile change.
-INFRA_DEP_ARCHIVES := $(shell awk '\
+define dep_archives
+$(shell awk '\
 	/^dependencies:/ {deps = 1; next} \
 	deps && /^  - name:/ {dep = $$3; next} \
 	deps && /^    version:/ {gsub(/"/, ""); version = $$2; next} \
-	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(INFRA_CHART)/charts/" dep "-" version ".tgz"; next} \
+	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(1)/charts/" dep "-" version ".tgz"; next} \
 	deps && /^[^ ]/ {deps = 0} \
-' $(INFRA_CHART)/Chart.yaml)
-INFRA_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
-DEVSTACK_DEP_ARCHIVES := $(shell awk '\
-	/^dependencies:/ {deps = 1; next} \
-	deps && /^  - name:/ {dep = $$3; next} \
-	deps && /^    version:/ {gsub(/"/, ""); version = $$2; next} \
-	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"; next} \
-	deps && /^[^ ]/ {deps = 0} \
-' $(CHARTS)/osac-devstack/Chart.yaml)
-DEVSTACK_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
+' $(1)/Chart.yaml)
+endef
+
+define dep_repos
+$(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(1)/Chart.yaml)
+endef
+
+INFRA_DEP_ARCHIVES := $(call dep_archives,$(INFRA_CHART))
+INFRA_DEP_REPOS := $(call dep_repos,$(INFRA_CHART))
+DEVSTACK_DEP_ARCHIVES := $(call dep_archives,$(CHARTS)/osac-devstack)
+DEVSTACK_DEP_REPOS := $(call dep_repos,$(CHARTS)/osac-devstack)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
 
@@ -1427,8 +1429,7 @@ helm-component-deps: ## Build component chart dependencies
 		../osac-metering/charts/osac-metering \
 		../osac-csi-driver/charts/csi-driver \
 		../osac-csi-driver/charts/csi-backends \
-		../osac-ui/charts/ui \
-		$(DEPS_CHART); do \
+		../osac-ui/charts/ui; do \
 		helm dependency build "$$chart" || exit 1; \
 	done
 

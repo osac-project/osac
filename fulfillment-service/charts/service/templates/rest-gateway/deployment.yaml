@@ -39,7 +39,7 @@ spec:
           secretName: fulfillment-rest-gateway-tls
       containers:
       - name: rest-gateway
-        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.images.service.repository .Values.images.service.tag) "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.images.service.repository .Values.images.service.tag) "global" .Values.global) }}"
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         volumeMounts:
         - name: cas

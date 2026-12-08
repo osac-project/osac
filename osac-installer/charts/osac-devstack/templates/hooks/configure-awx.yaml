@@ -22,7 +22,7 @@ spec:
       restartPolicy: OnFailure
       initContainers:
       - name: wait-awx-ready
-        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["/bin/bash", "-c"]
         args:
           - |
@@ -41,14 +41,14 @@ spec:
             exit 1
       containers:
       - name: configure-awx
-        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["/bin/bash", "/scripts/configure-awx.sh"]
         args: ["{{ .Values.osacNamespace }}"]
         env:
         - name: NS
           value: {{ .Values.osacNamespace | quote }}
         - name: OSAC_EE_IMAGE
-          value: {{ include "osac-common.imageRef" (dict "image" .Values.awx.executionEnvironment.image "global" (.Values.global | default (dict))) | quote }}
+          value: {{ include "osac-common.imageRef" (dict "image" .Values.awx.executionEnvironment.image "global" .Values.global) | quote }}
         - name: OSAC_EE_PULL
           value: {{ .Values.awx.executionEnvironment.pull | quote }}
         volumeMounts:

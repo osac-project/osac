@@ -56,7 +56,7 @@ spec:
           - --leader-elect
           - --health-probe-bind-address=:8081
           - --metrics-bind-address=:8443
-        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" .Values.global) }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         name: manager
         ports: []

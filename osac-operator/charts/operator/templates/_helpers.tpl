@@ -58,7 +58,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: console-proxy
 {{- end }}
 
-
 {{/*
 Service account name
 */}}

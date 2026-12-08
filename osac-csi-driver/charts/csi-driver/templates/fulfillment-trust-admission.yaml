@@ -368,7 +368,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: trust-admission
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" $trust.admission.image.repository $admissionImageTag) "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" $trust.admission.image.repository $admissionImageTag) "global" .Values.global) }}"
           imagePullPolicy: {{ $trust.admission.image.pullPolicy }}
           command: ["/usr/local/bin/trust-admission"]
           args:
@@ -499,7 +499,7 @@ spec:
           emptyDir: {}
       containers:
         - name: bind-trust-sync
-          image: {{ include "osac-common.imageRef" (dict "image" $bootstrapImage "global" (.Values.global | default (dict))) | quote }}
+          image: {{ include "osac-common.imageRef" (dict "image" $bootstrapImage "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           env:
             - name: HOME
@@ -562,7 +562,7 @@ spec:
           emptyDir: {}
       containers:
         - name: remove-trust-sync-binding
-          image: {{ include "osac-common.imageRef" (dict "image" $bootstrapImage "global" (.Values.global | default (dict))) | quote }}
+          image: {{ include "osac-common.imageRef" (dict "image" $bootstrapImage "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           env:
             - name: HOME

@@ -80,7 +80,7 @@ spec:
       serviceAccountName: {{ include "osac.fullname" . }}-netris-ca-preflight
       containers:
       - name: validate
-        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         env:
         - name: HOME
           value: /tmp

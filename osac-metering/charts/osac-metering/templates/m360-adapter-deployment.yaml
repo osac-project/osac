@@ -42,7 +42,7 @@ spec:
         {{- include "osac-metering.kafkaSecretsInitContainer" (list . "osac-metering-m360-adapter") | nindent 8 }}
       containers:
         - name: m360-adapter
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" (required "m360Adapter.image.repository is required when m360Adapter is enabled" .Values.m360Adapter.image.repository) (required "m360Adapter.image.tag is required when m360Adapter is enabled" .Values.m360Adapter.image.tag)) "global" (.Values.global | default (dict))) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" (required "m360Adapter.image.repository is required when m360Adapter is enabled" .Values.m360Adapter.image.repository) (required "m360Adapter.image.tag is required when m360Adapter is enabled" .Values.m360Adapter.image.tag)) "global" .Values.global) }}"
           imagePullPolicy: {{ .Values.m360Adapter.image.pullPolicy | default "Always" }}
           env:
             - name: KAFKA_BROKERS

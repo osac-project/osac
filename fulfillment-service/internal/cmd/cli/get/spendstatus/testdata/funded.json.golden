@@ -1,0 +1,20 @@
+{
+  "@type": "type.googleapis.com/osac.public.v1.SpendStatus",
+  "balance": {
+    "amount": "250.00",
+    "currency": "USD"
+  },
+  "ceiling": {
+    "amount": "1000.00",
+    "currency": "USD"
+  },
+  "funding_mode": "SPEND_FUNDING_MODE_PREPAID_WALLET",
+  "provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
+  "remaining_percentage": "25.00",
+  "remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
+  "retrieved_at": "2026-01-02T03:04:05Z",
+  "scope": "SPEND_STATUS_SCOPE_TENANT",
+  "staleness": "1.500s",
+  "status": "SPEND_STATE_FUNDED",
+  "tenant": "customer"
+}

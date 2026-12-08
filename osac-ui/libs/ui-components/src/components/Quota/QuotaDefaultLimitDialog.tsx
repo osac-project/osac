@@ -17,6 +17,7 @@ import {
 import type { QuotaDefaultLimit } from '@osac/types';
 import {
   useCreateQuotaDefaultLimit,
+  useEnabledQuotaServices,
   useUpdateQuotaDefaultLimit,
 } from '@osac/ui-components/api/v1/quota';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
@@ -28,6 +29,7 @@ import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
+  isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
   quotaResourceName,
@@ -51,6 +53,7 @@ const QuotaDefaultLimitDialog = ({
   dimensions,
 }: QuotaDefaultLimitDialogProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
   const createDefault = useCreateQuotaDefaultLimit();
   const updateDefault = useUpdateQuotaDefaultLimit();
@@ -73,17 +76,20 @@ const QuotaDefaultLimitDialog = ({
     const taken = new Set(takenDimensions);
     return (dimensions ?? quotaDimensionCatalog()).filter(
       (entry) =>
-        !taken.has(entry.id) ||
-        entry.id === existing?.spec?.dimension ||
-        entry.id === initialDimension,
+        isQuotaDimensionEnabled(entry.id, enabledServices) &&
+        (!taken.has(entry.id) ||
+          entry.id === existing?.spec?.dimension ||
+          entry.id === initialDimension),
     );
-  }, [dimensions, existing, initialDimension, takenDimensions]);
+  }, [dimensions, enabledServices, existing, initialDimension, takenDimensions]);
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const duplicate =
     !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
-  const isValid = dimensionId !== '' && !duplicate && isQuotaValue(value);
+  const disabledDimension =
+    dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
+  const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
   const isSaving = createDefault.isPending || updateDefault.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
@@ -181,6 +187,11 @@ const QuotaDefaultLimitDialog = ({
                     {t(
                       'This dimension already has a default limit. Edit that limit instead of creating another.',
                     )}
+                  </Content>
+                ) : null}
+                {disabledDimension ? (
+                  <Content component="p">
+                    {t('This dimension belongs to a service that is not enabled on this server.')}
                   </Content>
                 ) : null}
               </FormGroup>

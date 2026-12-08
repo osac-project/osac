@@ -15,7 +15,11 @@ import {
 } from '@patternfly/react-core';
 
 import { type QuotaLimit, QuotaScope } from '@osac/types';
-import { useCreateQuotaLimit, useUpdateQuotaLimit } from '@osac/ui-components/api/v1/quota';
+import {
+  useCreateQuotaLimit,
+  useEnabledQuotaServices,
+  useUpdateQuotaLimit,
+} from '@osac/ui-components/api/v1/quota';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -26,6 +30,7 @@ import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   type QuotaDimensionCeiling,
   describeQuotaDimension,
+  isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
   quotaResourceName,
@@ -59,6 +64,7 @@ const QuotaLimitDialog = ({
   catalog,
 }: QuotaLimitDialogProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
   const createLimit = useCreateQuotaLimit();
   const updateLimit = useUpdateQuotaLimit();
@@ -83,10 +89,14 @@ const QuotaLimitDialog = ({
       ...suggestedDimensions,
       ...(catalog ?? quotaDimensionCatalog()).map((entry) => entry.id),
     ]
-      .filter((id) => !taken.has(id) || id === existing?.spec?.dimension || id === initialDimension)
+      .filter(
+        (id) =>
+          isQuotaDimensionEnabled(id, enabledServices) &&
+          (!taken.has(id) || id === existing?.spec?.dimension || id === initialDimension),
+      )
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [catalog, existing, initialDimension, suggestedDimensions, takenDimensions]);
+  }, [catalog, enabledServices, existing, initialDimension, suggestedDimensions, takenDimensions]);
 
   const dimensionId = customDimension.trim() || dimension;
   const selectedInfo = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
@@ -94,13 +104,17 @@ const QuotaLimitDialog = ({
   const missingCeiling = scope === QuotaScope.PROJECT && maxValue === undefined;
   const duplicate =
     !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
+  const disabledDimension =
+    dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid =
     dimensionId !== '' &&
     !duplicate &&
+    !disabledDimension &&
     !missingCeiling &&
     isQuotaValue(value) &&
     (maxValue === undefined || BigInt(value) <= maxValue);
   const isSaving = createLimit.isPending || updateLimit.isPending;
+  const projectScope = scope === QuotaScope.PROJECT && project !== '';
   const closeIfIdle = () => {
     if (!isSaving) {
       onClose();
@@ -137,7 +151,13 @@ const QuotaLimitDialog = ({
         });
       }
       addToast({
-        title: existing ? t('Quota limit updated') : t('Quota limit created'),
+        title: projectScope
+          ? existing
+            ? t('Project limit updated')
+            : t('Project limit created')
+          : existing
+            ? t('Tenant override updated')
+            : t('Tenant override created'),
         variant: 'success',
       });
       onClose();
@@ -154,7 +174,15 @@ const QuotaLimitDialog = ({
       aria-labelledby="quota-limit-dialog-title"
     >
       <ModalHeader
-        title={existing ? t('Edit quota limit') : t('Set quota limit')}
+        title={
+          projectScope
+            ? existing
+              ? t('Edit project limit')
+              : t('Set project limit')
+            : existing
+              ? t('Edit tenant override')
+              : t('Set tenant override')
+        }
         labelId="quota-limit-dialog-title"
       />
       <ModalBody>
@@ -178,7 +206,13 @@ const QuotaLimitDialog = ({
               />
               <FormGroup
                 label={
-                  selectedInfo ? t('Limit ({{unit}})', { unit: selectedInfo.unit }) : t('Limit')
+                  selectedInfo
+                    ? projectScope
+                      ? t('Project limit ({{unit}})', { unit: selectedInfo.unit })
+                      : t('Override ({{unit}})', { unit: selectedInfo.unit })
+                    : projectScope
+                      ? t('Project limit')
+                      : t('Override')
                 }
                 fieldId="quota-limit-value"
                 isRequired
@@ -205,6 +239,11 @@ const QuotaLimitDialog = ({
                     {t(
                       'This dimension already has a limit in this scope. Edit that limit instead of creating another.',
                     )}
+                  </Content>
+                ) : null}
+                {disabledDimension ? (
+                  <Content component="p">
+                    {t('This dimension belongs to a service that is not enabled on this server.')}
                   </Content>
                 ) : null}
                 {missingCeiling ? (

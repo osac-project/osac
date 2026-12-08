@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import type { BareMetalInstanceType, InstanceType, StorageTier } from '@osac/types';
+import { ServiceTier } from '@osac/types';
 
 /** The ceiling a project limit must respect: a dimension id and its effective limit. */
 export interface QuotaDimensionCeiling {
@@ -62,18 +62,6 @@ const KNOWN_DIMENSIONS: Record<string, Omit<QuotaDimensionInfo, 'id'>> = {
     unit: 'networks',
     domain: 'Networking',
     order: 62,
-  },
-  'network.security_groups': {
-    label: 'Security groups',
-    unit: 'units',
-    domain: 'Networking',
-    order: 63,
-  },
-  'network.subnets': {
-    label: 'Subnets',
-    unit: 'units',
-    domain: 'Networking',
-    order: 64,
   },
 };
 
@@ -154,39 +142,34 @@ export const describeQuotaDimensions = (ids: Iterable<string>): QuotaDimensionIn
 export const quotaDimensionCatalog = (): QuotaDimensionInfo[] =>
   describeQuotaDimensions(Object.keys(KNOWN_DIMENSIONS));
 
-export interface QuotaDimensionSources {
-  storageTiers?: readonly StorageTier[];
-  bareMetalInstanceTypes?: readonly BareMetalInstanceType[];
-  instanceTypes?: readonly InstanceType[];
-}
-
 /**
- * Dimensions that the CSP-created types add to the catalog. The quota design
- * derives them from the type names, so a new storage tier or host type needs
- * no quota code change; the UI only has to discover the type.
+ * The service tier a dimension belongs to. Storage, networking, images and
+ * unknown dimensions are cross-cutting or not owned by a tier, so they stay
+ * visible in every deployment. Only the tier-specific prefixes are filtered:
+ * a disabled service hides its own quotas rather than showing empty rows.
  */
-export const dynamicQuotaDimensions = (sources: QuotaDimensionSources): QuotaDimensionInfo[] => {
-  const ids = new Set<string>();
-  for (const tier of sources.storageTiers ?? []) {
-    const name = tier.metadata?.name || tier.id;
-    if (name) {
-      ids.add(`storage.${name}.gib`);
-    }
-  }
-  for (const type of sources.bareMetalInstanceTypes ?? []) {
-    const name = type.metadata?.name || type.id;
-    if (name) {
-      ids.add(`bare_metal.instances.${name}`);
-    }
-  }
-  for (const type of sources.instanceTypes ?? []) {
-    const resource = type.spec?.gpu?.resourceName;
-    if (resource) {
-      ids.add(`compute.gpu.${resource}`);
-    }
-  }
-  return describeQuotaDimensions([...ids]);
+const SERVICE_TIERS: ReadonlyArray<[prefix: string, tier: ServiceTier]> = [
+  ['bare_metal.', ServiceTier.BMAAS],
+  ['caas.', ServiceTier.CAAS],
+  ['compute.', ServiceTier.VMAAS],
+];
+
+export const quotaDimensionServiceTier = (id: string): ServiceTier | undefined =>
+  SERVICE_TIERS.find(([prefix]) => id.startsWith(prefix))?.[1];
+
+export const isQuotaDimensionEnabled = (
+  id: string,
+  enabledServices: readonly ServiceTier[],
+): boolean => {
+  const tier = quotaDimensionServiceTier(id);
+  return tier === undefined || enabledServices.includes(tier);
 };
+
+/** Drops the dimensions of every service tier that is not enabled. */
+export const filterQuotaDimensions = <T extends { id: string }>(
+  dimensions: readonly T[],
+  enabledServices: readonly ServiceTier[],
+): T[] => dimensions.filter((dimension) => isQuotaDimensionEnabled(dimension.id, enabledServices));
 
 export type QuotaTone = 'danger' | 'warning' | 'success' | 'info';
 

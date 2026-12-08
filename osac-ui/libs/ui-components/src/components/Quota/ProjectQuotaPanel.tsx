@@ -5,7 +5,7 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import QuotaUsageGrid from './QuotaUsageGrid';
+import QuotaUsageTable from './QuotaUsageTable';
 
 interface ProjectQuotaPanelProps {
   projectName: string;
@@ -35,7 +35,11 @@ const ProjectQuotaPanel = ({ projectName }: ProjectQuotaPanelProps) => {
             {t('Failed to load quota usage: {{error}}', { error: getErrorMessage(error) })}
           </Content>
         ) : (
-          <QuotaUsageGrid dimensions={project?.dimensions ?? []} />
+          <QuotaUsageTable
+            dimensions={project?.dimensions ?? []}
+            ariaLabel={t('Project quota usage')}
+            emptyMessage={t('No quota dimensions are reported for this project.')}
+          />
         )}
       </StackItem>
     </Stack>

@@ -25,6 +25,7 @@ import {
 import { useInvalidateServiceQueries } from '@osac/ui-components/api/use-resource';
 import {
   useCreateQuotaLimit,
+  useEnabledQuotaServices,
   useQuotaLimits,
   useQuotaUsage,
   useUpdateQuotaLimit,
@@ -37,6 +38,7 @@ import {
   type QuotaDimensionInfo,
   describeQuotaDimension,
   describeQuotaDimensions,
+  isQuotaDimensionEnabled,
   quotaResourceName,
 } from './quotaDimensions';
 
@@ -285,14 +287,17 @@ const QuotaCell = ({
   };
 
   const current = value === '' ? undefined : BigInt(value);
+  // The ceiling is only how high the input may go; usage is measured against
+  // the project's own limit, or the ceiling when the project inherits it.
+  const effectiveLimit = ownLimit?.spec?.value ?? max;
 
   return (
     <Stack>
       <StackItem>
         <Content component="p">
-          {t('{{used}} used / max {{max}}', {
+          {t('{{used}} used / limit {{limit}}', {
             used: usage.toString(),
-            max: max.toString(),
+            limit: effectiveLimit.toString(),
           })}
         </Content>
       </StackItem>
@@ -387,6 +392,7 @@ const LEADING_DIMENSIONS = [VCPU_DIMENSION, MEMORY_DIMENSION];
  */
 const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTableProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { data: limitsData, error: limitsError, isPlaceholderData } = useQuotaLimits(tenant);
   const { data: usage } = useQuotaUsage(tenant);
   // Editing before the limit list resolves would create duplicates of existing limits.
@@ -466,12 +472,15 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
     return describeQuotaDimensions(
       [...ids].filter(
         (id) =>
+          isQuotaDimensionEnabled(id, enabledServices) &&
           id !== IMAGES_DIMENSION &&
           !LEADING_DIMENSIONS.includes(id) &&
           !id.startsWith(GPU_DIMENSION_PREFIX),
       ),
     );
-  }, [ownLimits, projects]);
+  }, [enabledServices, ownLimits, projects]);
+
+  const showComputeColumns = isQuotaDimensionEnabled(VCPU_DIMENSION, enabledServices);
 
   const orderedProjects = useMemo(() => treeOrder(projects), [projects]);
 
@@ -554,9 +563,9 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
         <Stack>
           <StackItem>
             <Content component="p">
-              {t('{{used}} used / max {{max}}', {
+              {t('{{used}} used / limit {{limit}}', {
                 used: totalUsage.toString(),
-                max: totalMax.toString(),
+                limit: totalMax.toString(),
               })}
             </Content>
           </StackItem>
@@ -594,14 +603,14 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
           tabIndex={0}
           style={{ overflowX: 'auto' }}
         >
-          <Table aria-label={t('Project quotas')} variant="compact">
+          <Table aria-label={t('Project quotas')} variant="compact" borders>
             <Thead>
               <Tr>
                 <Th>{t('Project')}</Th>
                 <Th>{t('Status')}</Th>
-                <Th>{t('vCPU')}</Th>
-                <Th>{t('Memory')}</Th>
-                <Th>{t('GPUs')}</Th>
+                {showComputeColumns ? <Th>{t('vCPU')}</Th> : null}
+                {showComputeColumns ? <Th>{t('Memory')}</Th> : null}
+                {showComputeColumns ? <Th>{t('GPUs')}</Th> : null}
                 <Th>{t('Images')}</Th>
                 {extraDimensions.map((info) => (
                   <Th key={info.id}>{info.label}</Th>
@@ -610,7 +619,11 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
             </Thead>
             <Tbody>
               {orderedProjects.map((project) => {
-                const status = projectStatus(project.dimensions);
+                const status = projectStatus(
+                  project.dimensions.filter((dimension) =>
+                    isQuotaDimensionEnabled(dimension.dimension, enabledServices),
+                  ),
+                );
                 const depth = project.project.split('.').length - 1;
                 const parent = parentOf(project.project);
                 return (
@@ -637,17 +650,21 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
                         {statusLabel(t, status)}
                       </Label>
                     </Td>
-                    {renderDimensionCell(
-                      project,
-                      describeQuotaDimension(VCPU_DIMENSION),
-                      t('vCPU'),
-                    )}
-                    {renderDimensionCell(
-                      project,
-                      describeQuotaDimension(MEMORY_DIMENSION),
-                      t('Memory'),
-                    )}
-                    {renderGpuCell(project)}
+                    {showComputeColumns
+                      ? renderDimensionCell(
+                          project,
+                          describeQuotaDimension(VCPU_DIMENSION),
+                          t('vCPU'),
+                        )
+                      : null}
+                    {showComputeColumns
+                      ? renderDimensionCell(
+                          project,
+                          describeQuotaDimension(MEMORY_DIMENSION),
+                          t('Memory'),
+                        )
+                      : null}
+                    {showComputeColumns ? renderGpuCell(project) : null}
                     {renderDimensionCell(
                       project,
                       describeQuotaDimension(IMAGES_DIMENSION),

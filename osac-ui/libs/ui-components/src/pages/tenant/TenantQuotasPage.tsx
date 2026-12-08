@@ -1,11 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  Alert,
   Badge,
   Button,
-  Card,
-  CardBody,
-  Content,
   EmptyState,
   EmptyStateBody,
   Stack,
@@ -17,33 +13,40 @@ import {
 
 import { QuotaLimitRequestState } from '@osac/types';
 import {
-  useQuotaDimensionSources,
+  useEnabledQuotaServices,
+  useQuotaDimensions,
   useQuotaLimitRequests,
   useQuotaUsage,
 } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import QuotaAttention from '@osac/ui-components/components/Quota/QuotaAttention';
-import QuotaMeasuresTable from '@osac/ui-components/components/Quota/QuotaMeasuresTable';
+import {
+  describeQuotaDimensions,
+  isQuotaDimensionEnabled,
+} from '@osac/ui-components/components/Quota/quotaDimensions';
 import QuotaProjectsTable from '@osac/ui-components/components/Quota/QuotaProjectsTable';
+import QuotaRequestDialog from '@osac/ui-components/components/Quota/QuotaRequestDialog';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
-import QuotaThresholdsMatrix from '@osac/ui-components/components/Quota/QuotaThresholdsMatrix';
+import QuotaThresholdsTable from '@osac/ui-components/components/Quota/QuotaThresholdsTable';
+import QuotaUsageTable from '@osac/ui-components/components/Quota/QuotaUsageTable';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
-import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 type QuotasTabId = 'ceiling' | 'projects' | 'thresholds' | 'requests';
 
 const TenantQuotasPage = () => {
   const { t } = useTranslation();
   const { tenantId } = useSession();
+  const enabledServices = useEnabledQuotaServices();
+  const dimensions = useQuotaDimensions();
   const [activeTab, setActiveTab] = useState<QuotasTabId>('ceiling');
+  const [requestOpen, setRequestOpen] = useState(false);
   const { data: usage, isLoading, error } = useQuotaUsage(tenantId);
-  const { dimensions: sourceDimensions, error: sourceError } = useQuotaDimensionSources();
   const { data: requests } = useQuotaLimitRequests(tenantId);
+
   const pendingRequests =
-    requests?.items.filter((request) => request.status?.state === QuotaLimitRequestState.PENDING)
-      .length ?? 0;
+    requests?.items.filter((request) => request.status?.state === QuotaLimitRequestState.PENDING) ??
+    [];
 
   const projects = useMemo(
     () => (usage?.projects ?? []).filter((project) => project.project !== ''),
@@ -51,12 +54,17 @@ const TenantQuotasPage = () => {
   );
 
   const dimensionSuggestions = useMemo(
-    () => [
-      ...(usage?.dimensions ?? []).map((dimension) => dimension.dimension),
-      ...projects.flatMap((project) => project.dimensions.map((dimension) => dimension.dimension)),
-      ...sourceDimensions.map((dimension) => dimension.id),
-    ],
-    [projects, sourceDimensions, usage?.dimensions],
+    () =>
+      describeQuotaDimensions([
+        ...(usage?.dimensions ?? []).map((dimension) => dimension.dimension),
+        ...projects.flatMap((project) =>
+          project.dimensions.map((dimension) => dimension.dimension),
+        ),
+        ...dimensions.map((dimension) => dimension.id),
+      ])
+        .filter((dimension) => isQuotaDimensionEnabled(dimension.id, enabledServices))
+        .map((dimension) => dimension.id),
+    [dimensions, enabledServices, projects, usage?.dimensions],
   );
 
   return (
@@ -64,96 +72,70 @@ const TenantQuotasPage = () => {
       title={t('Quotas')}
       description={t('Tenant ceiling, project distribution, and increase requests.')}
       actions={
-        <Button variant="secondary" onClick={() => setActiveTab('requests')}>
+        <Button variant="secondary" onClick={() => setRequestOpen(true)}>
           {t('Request quota increase')}
         </Button>
       }
     >
-      <ListPageBody isLoading={isLoading} error={error}>
-        {sourceError ? (
-          <Alert isInline variant="danger" title={t('Failed to load quota dimensions')}>
-            {getErrorMessage(sourceError)}
-          </Alert>
-        ) : null}
-        {/* The page section is a column flex container; without a block wrapper the tab list collapses to its border. */}
-        <div>
+      <Stack hasGutter>
+        <StackItem>
           <Tabs
             activeKey={activeTab}
             onSelect={(_event, eventKey) => setActiveTab(String(eventKey) as QuotasTabId)}
             aria-label={t('Tenant quota management')}
           >
             <Tab eventKey="ceiling" title={<TabTitleText>{t('Ceiling')}</TabTitleText>}>
-              <Card>
-                <CardBody>
-                  <Stack hasGutter>
-                    <StackItem>
-                      <QuotaAttention dimensions={usage?.dimensions ?? []} />
-                    </StackItem>
-                    <StackItem>
-                      <QuotaMeasuresTable dimensions={usage?.dimensions ?? []} />
-                    </StackItem>
-                  </Stack>
-                </CardBody>
-              </Card>
+              <ListPageBody isLoading={isLoading} error={error}>
+                <QuotaUsageTable
+                  dimensions={usage?.dimensions ?? []}
+                  ariaLabel={t('Tenant quota ceiling')}
+                  emptyMessage={t('No quota dimensions are configured for this tenant.')}
+                />
+              </ListPageBody>
             </Tab>
             <Tab eventKey="projects" title={<TabTitleText>{t('Projects')}</TabTitleText>}>
               {projects.length === 0 ? (
-                <EmptyState>
+                <EmptyState titleText={t('No projects found')} headingLevel="h2">
                   <EmptyStateBody>
-                    {t(
-                      'This tenant has no named projects yet. Create a project before dividing the tenant ceiling.',
-                    )}
+                    {t('Create a project before dividing the tenant ceiling between projects.')}
                   </EmptyStateBody>
                 </EmptyState>
               ) : (
-                <Card>
-                  <CardBody>
-                    <Stack hasGutter>
-                      <StackItem>
-                        <Content component="p">
-                          {t(
-                            'Nested ceilings cannot exceed a parent or the tenant. Lowering below usage keeps existing resources; new provisioning is blocked until usage drops.',
-                          )}
-                        </Content>
-                      </StackItem>
-                      <StackItem>
-                        <QuotaProjectsTable projects={projects} tenant={tenantId} />
-                      </StackItem>
-                    </Stack>
-                  </CardBody>
-                </Card>
+                <QuotaProjectsTable projects={projects} tenant={tenantId} />
               )}
             </Tab>
             <Tab eventKey="thresholds" title={<TabTitleText>{t('Thresholds')}</TabTitleText>}>
-              <Card>
-                <CardBody>
-                  <QuotaThresholdsMatrix dimensions={sourceDimensions} tenant={tenantId} />
-                </CardBody>
-              </Card>
+              <QuotaThresholdsTable
+                tenant={tenantId}
+                dimensions={dimensions}
+                suggestedDimensions={dimensionSuggestions}
+              />
             </Tab>
             <Tab
               eventKey="requests"
               title={
                 <>
                   <TabTitleText>{t('Requests')}</TabTitleText>
-                  {pendingRequests > 0 ? <Badge isRead>{pendingRequests}</Badge> : null}
+                  {pendingRequests.length > 0 ? (
+                    <Badge isRead>{pendingRequests.length}</Badge>
+                  ) : null}
                 </>
               }
             >
-              <Card>
-                <CardBody>
-                  <QuotaRequestsTable
-                    tenant={tenantId}
-                    canReview={false}
-                    canWithdraw
-                    suggestedDimensions={dimensionSuggestions}
-                  />
-                </CardBody>
-              </Card>
+              <QuotaRequestsTable tenant={tenantId} canReview={false} canWithdraw />
             </Tab>
           </Tabs>
-        </div>
-      </ListPageBody>
+        </StackItem>
+      </Stack>
+      <QuotaRequestDialog
+        isOpen={requestOpen}
+        onClose={() => setRequestOpen(false)}
+        tenant={tenantId}
+        pendingDimensions={pendingRequests
+          .map((request) => request.spec?.dimension ?? '')
+          .filter(Boolean)}
+        suggestedDimensions={dimensionSuggestions}
+      />
     </ListPage>
   );
 };

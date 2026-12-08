@@ -1,8 +1,6 @@
 import { useMemo } from 'react';
 
 import {
-  BareMetalInstanceTypes,
-  InstanceTypes,
   QuotaDefaultLimits,
   type QuotaLimit,
   type QuotaLimitRequest,
@@ -11,13 +9,12 @@ import {
   type QuotaThreshold,
   QuotaThresholds,
   QuotaUsage,
-  StorageTiers,
 } from '@osac/types';
 import {
-  describeQuotaDimensions,
-  dynamicQuotaDimensions,
+  filterQuotaDimensions,
   quotaDimensionCatalog,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 
 import { cel } from '../cel';
 import {
@@ -55,32 +52,22 @@ export const useQuotaLimits = (tenant: string, project?: string) =>
 
 export const useQuotaDefaults = () => useListAllResources(QuotaDefaultLimits);
 
-export const useQuotaDimensionSources = () => {
-  const storageTiers = useStorageTiers();
-  const bareMetalInstanceTypes = useBareMetalInstanceTypes();
-  const instanceTypes = useInstanceTypes();
-  const dimensions = useMemo(() => {
-    const dynamic = dynamicQuotaDimensions({
-      storageTiers: storageTiers.data?.items,
-      bareMetalInstanceTypes: bareMetalInstanceTypes.data?.items,
-      instanceTypes: instanceTypes.data?.items,
-    });
-    return describeQuotaDimensions([
-      ...quotaDimensionCatalog().map((dimension) => dimension.id),
-      ...dynamic.map((dimension) => dimension.id),
-    ]);
-  }, [bareMetalInstanceTypes.data, instanceTypes.data, storageTiers.data]);
-  return {
-    dimensions,
-    isLoading:
-      storageTiers.isLoading || bareMetalInstanceTypes.isLoading || instanceTypes.isLoading,
-    error: storageTiers.error ?? bareMetalInstanceTypes.error ?? instanceTypes.error,
-  };
+/**
+ * The dimension catalog the quota tables and dialogs offer, limited to the
+ * service tiers this deployment enables. It is a static catalog: the tables
+ * add every dimension that already has quota state, so the pages never load
+ * instance types, storage tiers or bare metal types just to render.
+ */
+export const useQuotaDimensions = () => {
+  const { enabledServices } = useSession();
+  return useMemo(
+    () => filterQuotaDimensions(quotaDimensionCatalog(), enabledServices),
+    [enabledServices],
+  );
 };
 
-export const useStorageTiers = () => useListAllResources(StorageTiers);
-export const useBareMetalInstanceTypes = () => useListAllResources(BareMetalInstanceTypes);
-export const useInstanceTypes = () => useListAllResources(InstanceTypes);
+/** The enabled service tiers, for filtering dimension ids that come from data. */
+export const useEnabledQuotaServices = () => useSession().enabledServices;
 
 export const quotaThresholdsFilter = (tenant: string, project?: string) =>
   cel<QuotaThreshold>((filter) =>

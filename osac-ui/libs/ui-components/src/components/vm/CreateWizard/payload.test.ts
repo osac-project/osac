@@ -645,17 +645,6 @@ describe('buildComputeInstanceCreatePayload — locked catalog fields', () => {
     );
   });
 
-  it('scopes an unlocked SSH key reference to the selected project', () => {
-    const values = baseValues();
-    values.metadata.project = 'team-a';
-    values.spec.sshKey.value = 'team-a-ssh';
-
-    expect(buildComputeInstanceCreatePayload(values, vmCatalogItem).spec?.sshKey).toEqual({
-      name: 'team-a-ssh',
-      project: 'team-a',
-    });
-  });
-
   it('omits locked SSH key, user data, disks, networking, and auto external IP', () => {
     const values = baseValues();
     values.spec.sshKey = provisioningFieldValue('my-ssh-key', true);

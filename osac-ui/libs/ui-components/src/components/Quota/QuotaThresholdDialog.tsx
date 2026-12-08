@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
+  Content,
   FormGroup,
-  FormSelect,
-  FormSelectOption,
   Modal,
   ModalBody,
   ModalFooter,
@@ -16,7 +15,11 @@ import {
 } from '@patternfly/react-core';
 
 import { QuotaScope, type QuotaThreshold } from '@osac/types';
-import { useCreateQuotaThreshold, useUpdateQuotaThreshold } from '@osac/ui-components/api/v1/quota';
+import {
+  useCreateQuotaThreshold,
+  useEnabledQuotaServices,
+  useUpdateQuotaThreshold,
+} from '@osac/ui-components/api/v1/quota';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -26,6 +29,7 @@ import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
+  isQuotaDimensionEnabled,
   quotaDimensionCatalog,
   quotaResourceName,
 } from './quotaDimensions';
@@ -34,27 +38,23 @@ interface QuotaThresholdDialogProps {
   isOpen: boolean;
   onClose: () => void;
   tenant: string;
-  projects: readonly string[];
   existing?: QuotaThreshold;
-  defaultProject?: string;
   dimensions?: readonly QuotaDimensionInfo[];
 }
 
+/** A tenant-wide warning threshold. Project thresholds are not exposed yet. */
 const QuotaThresholdDialog = ({
   isOpen,
   onClose,
   tenant,
-  projects,
   existing,
-  defaultProject = '',
   dimensions,
 }: QuotaThresholdDialogProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
   const createThreshold = useCreateQuotaThreshold();
   const updateThreshold = useUpdateQuotaThreshold();
-  const [scope, setScope] = useState<QuotaScope>(QuotaScope.TENANT);
-  const [project, setProject] = useState('');
   const [dimension, setDimension] = useState('');
   const [customDimension, setCustomDimension] = useState('');
   const [percent, setPercent] = useState('');
@@ -64,14 +64,11 @@ const QuotaThresholdDialog = ({
     if (!isOpen) {
       return;
     }
-    const existingScope = existing?.spec?.scope ?? QuotaScope.TENANT;
-    setScope(existingScope);
-    setProject(existing?.metadata?.project || defaultProject);
     setDimension(existing?.spec?.dimension ?? '');
     setCustomDimension('');
     setPercent(existing?.spec?.percent?.toString() ?? '');
     setError(undefined);
-  }, [defaultProject, existing, isOpen]);
+  }, [existing, isOpen]);
 
   const options = useMemo(() => {
     const ids = new Set((dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id));
@@ -79,19 +76,22 @@ const QuotaThresholdDialog = ({
       ids.add(existing.spec.dimension);
     }
     return [...ids]
+      .filter((id) => isQuotaDimensionEnabled(id, enabledServices))
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [dimensions, existing]);
+  }, [dimensions, enabledServices, existing]);
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const percentNumber = Number(percent);
+  const disabledDimension =
+    dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid =
     dimensionId !== '' &&
+    !disabledDimension &&
     /^\d+$/.test(percent) &&
     percentNumber >= 1 &&
-    percentNumber <= 100 &&
-    (scope === QuotaScope.TENANT || project !== '');
+    percentNumber <= 100;
   const isSaving = createThreshold.isPending || updateThreshold.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
@@ -104,7 +104,6 @@ const QuotaThresholdDialog = ({
       return;
     }
     setError(undefined);
-    const projectPath = scope === QuotaScope.TENANT ? '' : project;
     try {
       if (existing) {
         await updateThreshold.mutateAsync({
@@ -113,10 +112,10 @@ const QuotaThresholdDialog = ({
             metadata: {
               name: existing.metadata?.name ?? quotaResourceName(dimensionId),
               tenant,
-              project: projectPath,
+              project: '',
               version: existing.metadata?.version,
             },
-            spec: { dimension: dimensionId, percent: percentNumber, scope },
+            spec: { dimension: dimensionId, percent: percentNumber, scope: QuotaScope.TENANT },
           },
           updateMask: { paths: ['spec.percent'] },
           lock: true,
@@ -124,12 +123,8 @@ const QuotaThresholdDialog = ({
       } else {
         await createThreshold.mutateAsync({
           object: {
-            metadata: {
-              name: quotaResourceName(dimensionId),
-              tenant,
-              project: projectPath,
-            },
-            spec: { dimension: dimensionId, percent: percentNumber, scope },
+            metadata: { name: quotaResourceName(dimensionId), tenant, project: '' },
+            spec: { dimension: dimensionId, percent: percentNumber, scope: QuotaScope.TENANT },
           },
         });
       }
@@ -165,37 +160,6 @@ const QuotaThresholdDialog = ({
           ) : null}
           <StackItem>
             <OsacForm>
-              <FormGroup label={t('Scope')} fieldId="quota-threshold-scope" isRequired>
-                <FormSelect
-                  id="quota-threshold-scope"
-                  value={String(scope)}
-                  isDisabled={!!existing}
-                  onChange={(_event, next) => setScope(Number(next) as QuotaScope)}
-                  aria-label={t('Threshold scope')}
-                >
-                  <FormSelectOption value={String(QuotaScope.TENANT)} label={t('Entire tenant')} />
-                  <FormSelectOption
-                    value={String(QuotaScope.PROJECT)}
-                    label={t('Specific project')}
-                  />
-                </FormSelect>
-              </FormGroup>
-              {scope === QuotaScope.PROJECT ? (
-                <FormGroup label={t('Project')} fieldId="quota-threshold-project" isRequired>
-                  <FormSelect
-                    id="quota-threshold-project"
-                    value={project}
-                    isDisabled={!!existing}
-                    onChange={(_event, next) => setProject(next)}
-                    aria-label={t('Project')}
-                  >
-                    <FormSelectOption value="" label={t('Select a project')} isPlaceholder />
-                    {projects.map((projectPath) => (
-                      <FormSelectOption key={projectPath} value={projectPath} label={projectPath} />
-                    ))}
-                  </FormSelect>
-                </FormGroup>
-              ) : null}
               <QuotaDimensionField
                 dimension={dimension}
                 customDimension={customDimension}
@@ -222,6 +186,11 @@ const QuotaThresholdDialog = ({
                   aria-label={t('Warning threshold percent')}
                   placeholder="80"
                 />
+                {disabledDimension ? (
+                  <Content component="p">
+                    {t('This dimension belongs to a service that is not enabled on this server.')}
+                  </Content>
+                ) : null}
               </FormGroup>
             </OsacForm>
           </StackItem>

@@ -10,6 +10,7 @@ import {
   QuotaUsageDimensionSchema,
   type QuotaUsageProject,
   QuotaUsageProjectSchema,
+  ServiceTier,
 } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
@@ -22,6 +23,7 @@ vi.mock('../../api/v1/quota', () => ({
   useQuotaUsage: vi.fn(),
   useCreateQuotaLimit: vi.fn(),
   useUpdateQuotaLimit: vi.fn(),
+  useEnabledQuotaServices: vi.fn(() => [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]),
 }));
 
 const dimension = (id: string, limit: number, usage: number): QuotaUsageDimension =>
@@ -135,9 +137,9 @@ describe('QuotaProjectsTable', () => {
     expect(screen.getByLabelText('vCPUs limit for ml-project.edge')).toHaveValue('');
     expect(screen.getAllByPlaceholderText('Inherit').length).toBeGreaterThan(0);
 
-    expect(screen.getByText('14 used / max 64')).toBeInTheDocument();
-    expect(screen.getByText('4 used / max 24')).toBeInTheDocument();
-    expect(screen.getByText('5 used / max 12')).toBeInTheDocument();
+    expect(screen.getByText('14 used / limit 24')).toBeInTheDocument();
+    expect(screen.getByText('4 used / limit 24')).toBeInTheDocument();
+    expect(screen.getByText('5 used / limit 12')).toBeInTheDocument();
     expect(screen.getAllByText('H100: 0/1').length).toBeGreaterThan(0);
 
     expect(

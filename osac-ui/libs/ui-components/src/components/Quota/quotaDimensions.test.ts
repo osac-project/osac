@@ -1,14 +1,15 @@
-import { create } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 
-import { BareMetalInstanceTypeSchema, InstanceTypeSchema, StorageTierSchema } from '@osac/types';
+import { ServiceTier } from '@osac/types';
 import { tIdentity } from '@osac/ui-components/test-utils/i18n';
 
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
-  dynamicQuotaDimensions,
+  filterQuotaDimensions,
+  isQuotaDimensionEnabled,
   isQuotaValue,
+  quotaDimensionServiceTier,
   quotaPercent,
   quotaResourceName,
   quotaStatusLabel,
@@ -86,47 +87,33 @@ describe('quotaDimensions', () => {
   });
 });
 
-describe('dynamicQuotaDimensions', () => {
-  it('derives storage, bare metal and GPU dimensions from the type lists', () => {
-    const dimensions = dynamicQuotaDimensions({
-      storageTiers: [
-        create(StorageTierSchema, { id: 'local', metadata: { name: 'local' } }),
-        create(StorageTierSchema, { id: 'fast', metadata: { name: 'fast' } }),
-      ],
-      bareMetalInstanceTypes: [
-        create(BareMetalInstanceTypeSchema, { id: 'worker-x', metadata: { name: 'worker-x' } }),
-      ],
-      instanceTypes: [
-        create(InstanceTypeSchema, {
-          id: 'gpu-large',
-          metadata: { name: 'gpu-large' },
-          spec: {
-            vcpus: 8,
-            memoryGib: 32,
-            description: 'gpu',
-            state: 1,
-            gpu: { pciDeviceSelector: '10DE:20B0', resourceName: 'nvidia.com/A100', count: 1 },
-          },
-        }),
-        create(InstanceTypeSchema, {
-          id: 'plain',
-          metadata: { name: 'plain' },
-          spec: { vcpus: 2, memoryGib: 4, description: 'plain', state: 1 },
-        }),
-      ],
-    });
-    expect(dimensions.map((dimension) => dimension.id)).toEqual([
-      'bare_metal.instances.worker-x',
-      'compute.gpu.nvidia.com/A100',
-      'storage.local.gib',
-      'storage.fast.gib',
-    ]);
-    expect(dimensions.find((dimension) => dimension.id === 'storage.fast.gib')?.label).toBe(
-      'Fast capacity',
-    );
+describe('service-tier filtering', () => {
+  it('maps tier-specific dimensions to their service tier', () => {
+    expect(quotaDimensionServiceTier('bare_metal.instances.worker-x')).toBe(ServiceTier.BMAAS);
+    expect(quotaDimensionServiceTier('caas.control_planes')).toBe(ServiceTier.CAAS);
+    expect(quotaDimensionServiceTier('compute.vcpus')).toBe(ServiceTier.VMAAS);
+    expect(quotaDimensionServiceTier('storage.fast.gib')).toBeUndefined();
+    expect(quotaDimensionServiceTier('network.external_ips')).toBeUndefined();
+    expect(quotaDimensionServiceTier('images.count')).toBeUndefined();
+  });
+
+  it('hides a dimension whose service tier is not enabled', () => {
+    const enabled = [ServiceTier.CAAS, ServiceTier.VMAAS];
+    expect(isQuotaDimensionEnabled('compute.vcpus', enabled)).toBe(true);
+    expect(isQuotaDimensionEnabled('caas.control_planes', enabled)).toBe(true);
+    expect(isQuotaDimensionEnabled('bare_metal.instances.worker-x', enabled)).toBe(false);
+    expect(isQuotaDimensionEnabled('storage.fast.gib', enabled)).toBe(true);
+  });
+
+  it('filters a list without changing cross-cutting dimensions', () => {
+    const dimensions = [
+      { id: 'compute.vcpus' },
+      { id: 'bare_metal.instances.worker-x' },
+      { id: 'storage.fast.gib' },
+    ];
     expect(
-      dimensions.find((dimension) => dimension.id === 'bare_metal.instances.worker-x')?.label,
-    ).toBe('Bare metal (Worker X)');
+      filterQuotaDimensions(dimensions, [ServiceTier.VMAAS]).map((dimension) => dimension.id),
+    ).toEqual(['compute.vcpus', 'storage.fast.gib']);
   });
 });
 

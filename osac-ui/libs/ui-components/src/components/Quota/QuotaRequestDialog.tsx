@@ -14,7 +14,10 @@ import {
   TextInput,
 } from '@patternfly/react-core';
 
-import { useCreateQuotaLimitRequest } from '@osac/ui-components/api/v1/quota';
+import {
+  useCreateQuotaLimitRequest,
+  useEnabledQuotaServices,
+} from '@osac/ui-components/api/v1/quota';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -23,6 +26,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import QuotaDimensionField from './QuotaDimensionField';
 import {
   describeQuotaDimension,
+  isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
   quotaResourceName,
@@ -44,6 +48,7 @@ const QuotaRequestDialog = ({
   suggestedDimensions = [],
 }: QuotaRequestDialogProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
   const createRequest = useCreateQuotaLimitRequest();
   const [dimension, setDimension] = useState('');
@@ -67,10 +72,12 @@ const QuotaRequestDialog = ({
       ...quotaDimensionCatalog().map((entry) => entry.id),
     ]);
     return [...ids]
-      .filter((id) => !pendingDimensions.includes(id))
+      .filter(
+        (id) => isQuotaDimensionEnabled(id, enabledServices) && !pendingDimensions.includes(id),
+      )
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [pendingDimensions, suggestedDimensions]);
+  }, [enabledServices, pendingDimensions, suggestedDimensions]);
 
   const isSaving = createRequest.isPending;
   const closeIfIdle = () => {
@@ -80,8 +87,13 @@ const QuotaRequestDialog = ({
   };
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
+  const disabledDimension =
+    dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid =
-    dimensionId !== '' && !pendingDimensions.includes(dimensionId) && isQuotaValue(value);
+    dimensionId !== '' &&
+    !disabledDimension &&
+    !pendingDimensions.includes(dimensionId) &&
+    isQuotaValue(value);
 
   const save = async () => {
     if (!isValid) {
@@ -149,6 +161,11 @@ const QuotaRequestDialog = ({
                   aria-label={t('Requested quota value')}
                   placeholder="0"
                 />
+                {disabledDimension ? (
+                  <Content component="p">
+                    {t('This dimension belongs to a service that is not enabled on this server.')}
+                  </Content>
+                ) : null}
               </FormGroup>
             </OsacForm>
           </StackItem>

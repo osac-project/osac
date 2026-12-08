@@ -242,7 +242,9 @@ quay.io/sclorg/postgresql-18-c10s@sha256:...
 ```
 
 The value is a registry host with an optional path and no scheme, for example
-`mirror.example.com:8443` or `mirror.example.com:8443/osac`.
+`mirror.example.com:8443` or `mirror.example.com:8443/osac`. Keep individual
+image values at their original upstream references and let the chart apply the
+prefix; pre-applying it would double the prefix or break the repository path.
 
 Set it in both installer values files so it reaches every release:
 

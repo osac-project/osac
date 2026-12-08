@@ -11,6 +11,7 @@ You may obtain a copy of the License at
 package workloadcluster
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -47,7 +48,7 @@ type runnerContext struct {
 	maas      maasCLIOptions
 }
 
-func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
+func (c *runnerContext) run(cmd *cobra.Command, _ []string) (runErr error) {
 	ctx := cmd.Context()
 	console := terminal.ConsoleFromContext(ctx)
 	cfg := config.SettingsFromContext(ctx)
@@ -73,7 +74,11 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("close gRPC connection: %w", closeErr))
+		}
+	}()
 
 	object := privatev1.WorkloadCluster_builder{
 		Metadata: privatev1.Metadata_builder{Name: c.name, Tenant: "shared"}.Build(),

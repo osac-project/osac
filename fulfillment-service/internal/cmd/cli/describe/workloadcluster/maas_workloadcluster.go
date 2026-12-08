@@ -18,34 +18,52 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-func renderMaaSConfig(w io.Writer, cluster *privatev1.WorkloadCluster) {
+func renderMaaSConfig(w io.Writer, cluster *privatev1.WorkloadCluster) error {
 	if config := cluster.GetSpec().GetMaasHubConfig(); config != nil {
-		fmt.Fprintf(w, "MaaS namespace:\t%s\n", display(config.GetNamespace()))
-		fmt.Fprintf(w, "Credential Secret:\t%s\n", display(cluster.GetSpec().GetSecret().GetName()))
+		if _, err := fmt.Fprintf(w, "MaaS namespace:\t%s\n", display(config.GetNamespace())); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "Credential Secret:\t%s\n", display(cluster.GetSpec().GetSecret().GetName())); err != nil {
+			return err
+		}
 	}
 	if config := cluster.GetSpec().GetMaasSpokeConfig(); config != nil {
-		fmt.Fprintf(w, "MaaS Hub:\t%s\n", display(config.GetMaasHub().GetName()))
-		fmt.Fprintf(w, "ManagedCluster:\t%s\n", display(config.GetManagedClusterName()))
-		fmt.Fprintf(w, "Role:\t%s\n", formatRole(config.GetRole()))
-		fmt.Fprintf(w, "Auto-discovered:\t%t\n", config.GetAutoDiscovered())
-		writeLabels(w, config.GetManagedClusterLabels())
+		if _, err := fmt.Fprintf(w, "MaaS Hub:\t%s\n", display(config.GetMaasHub().GetName())); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "ManagedCluster:\t%s\n", display(config.GetManagedClusterName())); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "Role:\t%s\n", formatRole(config.GetRole())); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "Auto-discovered:\t%t\n", config.GetAutoDiscovered()); err != nil {
+			return err
+		}
+		return writeLabels(w, config.GetManagedClusterLabels())
 	}
+	return nil
 }
 
-func writeLabels(w io.Writer, labels map[string]string) {
+func writeLabels(w io.Writer, labels map[string]string) error {
 	if len(labels) == 0 {
-		fmt.Fprintln(w, "Desired labels:\t(none)")
-		return
+		_, err := fmt.Fprintln(w, "Desired labels:\t(none)")
+		return err
 	}
 	keys := make([]string, 0, len(labels))
 	for key := range labels {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "Desired labels:")
-	for _, key := range keys {
-		fmt.Fprintf(w, "  %s:\t%s\n", key, labels[key])
+	if _, err := fmt.Fprintln(w, "Desired labels:"); err != nil {
+		return err
 	}
+	for _, key := range keys {
+		if _, err := fmt.Fprintf(w, "  %s:\t%s\n", key, labels[key]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func formatRole(role privatev1.AIGridRole) string {

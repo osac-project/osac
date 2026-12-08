@@ -81,7 +81,7 @@ func validateMaaSManagedClusterLabels(spoke *privatev1.MaasSpokeConfig) error {
 func (s *PrivateWorkloadClustersServer) resolveMaaSSpecReferences(ctx context.Context, object *privatev1.WorkloadCluster) error {
 	spec := object.GetSpec()
 	if hasMaaSWorkloadClusterType(spec, privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB) {
-		resolvedSecret, err := resolveAndCanonicalizeReference(ctx, s.secretsDAO, object.GetMetadata(), spec.GetSecret(),
+		resolvedSecret, err := resolveAndCanonicalizeLockedReference(ctx, s.secretsDAO, object.GetMetadata(), spec.GetSecret(),
 			"Secret in spec.secret", codes.InvalidArgument)
 		if err != nil {
 			return err

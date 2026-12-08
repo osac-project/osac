@@ -263,6 +263,14 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 }
 
 func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, candidate *privatev1.Tenant) error {
+	// A public request cannot carry the private billing id, so a mask that replaces the whole spec would clear it.
+	if current != nil && isPublicAPIView(ctx) && current.GetSpec().HasExternalBillingId() {
+		if candidate.GetSpec() == nil {
+			candidate.SetSpec(&privatev1.TenantSpec{})
+		}
+		candidate.GetSpec().SetExternalBillingId(current.GetSpec().GetExternalBillingId())
+	}
+
 	if current != nil && (current.GetSpec().HasExternalBillingId() != candidate.GetSpec().HasExternalBillingId() ||
 		current.GetSpec().GetExternalBillingId() != candidate.GetSpec().GetExternalBillingId()) {
 		tx, err := database.TxFromContext(ctx)

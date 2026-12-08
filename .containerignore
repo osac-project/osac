@@ -13,6 +13,7 @@
 !osac-metering/
 !osac-notifications/
 !osac-ui/
+!pkg/
 
 # osac-aap: ansible-builder execution-environment component, built from a
 # hand-maintained Containerfile (see osac-aap/Containerfile's own header

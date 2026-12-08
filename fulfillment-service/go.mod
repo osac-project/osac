@@ -35,6 +35,7 @@ require (
 	github.com/muesli/cancelreader v0.2.2
 	github.com/osac-project/osac/bare-metal-fulfillment-operator v0.0.0-00010101000000-000000000000
 	github.com/osac-project/osac/osac-operator/api v0.0.7
+	github.com/osac-project/osac/pkg/subscriptionwebhook v0.0.0-00010101000000-000000000000
 	github.com/osac-project/osac/proto v0.0.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -199,5 +200,6 @@ require (
 replace (
 	github.com/osac-project/osac/bare-metal-fulfillment-operator => ../bare-metal-fulfillment-operator
 	github.com/osac-project/osac/osac-operator/api => ../osac-operator/api
+	github.com/osac-project/osac/pkg/subscriptionwebhook => ../pkg/subscriptionwebhook
 	github.com/osac-project/osac/proto => ../proto
 )

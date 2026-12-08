@@ -52,8 +52,6 @@ message NotificationSubscriptionStatus {
 }
 
 // A Tenant Admin webhook subscription.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 message NotificationSubscription {
   // Unique identifier of the subscription.
   string id = 1;
@@ -120,8 +118,6 @@ message NotificationSubscriptionDeliveryStatus {
 }
 
 // A webhook delivery for one subscription match.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 message NotificationSubscriptionDelivery {
   // Unique identifier of the delivery.
   string id = 1;

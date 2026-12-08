@@ -26,11 +26,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/pkg/subscriptionwebhook"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -167,13 +167,20 @@ func (s *PrivateNotificationSubscriptionsServer) Create(ctx context.Context,
 	}
 
 	var plaintext string
+	var secretRef *privatev1.SecretLocalReference
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, candidate *privatev1.NotificationSubscription) error {
 			var createErr error
 			plaintext, createErr = s.createSigningSecret(ctx, candidate)
+			if createErr == nil {
+				secretRef = candidate.GetStatus().GetSigningSecret()
+			}
 			return createErr
 		})
 	if err != nil {
+		// Best-effort delete so a later failure during creation
+		// does not leave an orphaned secret.
+		s.deleteSigningSecret(ctx, secretRef)
 		return nil, err
 	}
 	if response != nil {
@@ -194,36 +201,25 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 	if id == "" {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
 	}
-	getRequest := &privatev1.NotificationSubscriptionsGetRequest{}
-	getRequest.SetId(id)
-	var getResponse *privatev1.NotificationSubscriptionsGetResponse
-	if err = s.generic.Get(ctx, getRequest, &getResponse); err != nil {
-		return nil, err
-	}
-	existing := getResponse.GetObject()
 	mask := request.GetUpdateMask()
+	// Empty mask is a no-op used by finalizer CAS checks; return the stored object once.
 	if mask == nil || len(mask.GetPaths()) == 0 {
+		getRequest := &privatev1.NotificationSubscriptionsGetRequest{}
+		getRequest.SetId(id)
+		var getResponse *privatev1.NotificationSubscriptionsGetResponse
+		if err = s.generic.Get(ctx, getRequest, &getResponse); err != nil {
+			return nil, err
+		}
 		response = &privatev1.NotificationSubscriptionsUpdateResponse{}
-		response.SetObject(existing)
+		response.SetObject(getResponse.GetObject())
 		return response, nil
 	}
 	if err = s.validateUpdatePaths(object, mask); err != nil {
 		return nil, err
 	}
-	merged := proto.Clone(existing).(*privatev1.NotificationSubscription)
-	if err = applySubscriptionUpdate(merged, object, mask); err != nil {
-		return nil, err
-	}
-	// Tenant Admin unpause (spec.paused=false) must also clear auto_paused. Public
-	// Update uses withPublicAPIView, which restores status after the mask merge, so
-	// clear in prepareCandidate after that restore — not on the pre-merge object.
+	// Clear auto_paused on unpause in prepareCandidate so it survives public status restore after the mask merge.
 	clearAutoPaused := updateIncludesField(mask, "spec.paused") &&
-		merged.GetSpec() != nil && !merged.GetSpec().GetPaused()
-	clientVersion := object.GetMetadata().GetVersion()
-	request.SetObject(merged)
-	if request.GetObject().GetMetadata() != nil {
-		request.GetObject().GetMetadata().SetVersion(clientVersion)
-	}
+		object.GetSpec() != nil && !object.GetSpec().GetPaused()
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
 		func(_ context.Context, _, candidate *privatev1.NotificationSubscription) error {
 			if clearAutoPaused {
@@ -270,10 +266,10 @@ func validateSubscriptionCreate(object *privatev1.NotificationSubscription) erro
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
 	}
-	if err := validateWebhookURL(spec.GetWebhookUrl()); err != nil {
+	if err := subscriptionwebhook.ValidateURL(spec.GetWebhookUrl()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
-	if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
+	if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
 	return nil
@@ -349,14 +345,14 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(
 			if spec == nil || spec.GetWebhookUrl() == "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.webhook_url' is required")
 			}
-			if err := validateWebhookURL(spec.GetWebhookUrl()); err != nil {
+			if err := subscriptionwebhook.ValidateURL(spec.GetWebhookUrl()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.filter":
 			if spec == nil || spec.GetFilter() == "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.filter' is required")
 			}
-			if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
+			if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.paused", "status.last_delivery_status", "status.auto_paused":
@@ -365,31 +361,6 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(
 			return grpcstatus.Error(grpccodes.InvalidArgument, "field 'status.signing_secret' is immutable")
 		default:
 			return grpcstatus.Errorf(grpccodes.InvalidArgument, "field '%s' is immutable", path)
-		}
-	}
-	return nil
-}
-
-func applySubscriptionUpdate(merged, incoming *privatev1.NotificationSubscription,
-	mask *fieldmaskpb.FieldMask) error {
-	for _, path := range mask.GetPaths() {
-		switch normalizeFieldMaskPath(path) {
-		case "spec.webhook_url":
-			merged.GetSpec().SetWebhookUrl(incoming.GetSpec().GetWebhookUrl())
-		case "spec.filter":
-			merged.GetSpec().SetFilter(incoming.GetSpec().GetFilter())
-		case "spec.paused":
-			merged.GetSpec().SetPaused(incoming.GetSpec().GetPaused())
-		case "status.last_delivery_status":
-			if merged.GetStatus() == nil {
-				merged.SetStatus(&privatev1.NotificationSubscriptionStatus{})
-			}
-			merged.GetStatus().SetLastDeliveryStatus(incoming.GetStatus().GetLastDeliveryStatus())
-		case "status.auto_paused":
-			if merged.GetStatus() == nil {
-				merged.SetStatus(&privatev1.NotificationSubscriptionStatus{})
-			}
-			merged.GetStatus().SetAutoPaused(incoming.GetStatus().GetAutoPaused())
 		}
 	}
 	return nil

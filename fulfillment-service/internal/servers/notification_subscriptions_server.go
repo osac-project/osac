@@ -253,19 +253,20 @@ func (s *NotificationSubscriptionsServer) Update(ctx context.Context,
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object identifier is mandatory")
 	}
 
-	getRequest := &privatev1.NotificationSubscriptionsGetRequest{}
-	getRequest.SetId(id)
-	getResponse, getErr := s.delegate.Get(ctx, getRequest)
-	if getErr != nil {
-		return nil, getErr
-	}
-
+	// With a field mask, map onto a fresh private object and let the private/generic
+	// path load the stored object once. Get only for empty-mask no-ops (same as clusters).
 	var privateObject *privatev1.NotificationSubscription
 	updateMask := request.GetUpdateMask()
 	if len(updateMask.GetPaths()) > 0 {
 		privateObject = &privatev1.NotificationSubscription{}
 		privateObject.SetId(id)
 	} else {
+		getRequest := &privatev1.NotificationSubscriptionsGetRequest{}
+		getRequest.SetId(id)
+		getResponse, getErr := s.delegate.Get(ctx, getRequest)
+		if getErr != nil {
+			return nil, getErr
+		}
 		privateObject = getResponse.GetObject()
 	}
 	if err = s.inMapper.Copy(ctx, publicObject, privateObject); err != nil {

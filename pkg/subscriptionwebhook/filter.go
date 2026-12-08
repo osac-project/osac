@@ -11,7 +11,7 @@ Unless required by applicable law or agreed to in writing, software distributed 
 language governing permissions and limitations under the License.
 */
 
-package servers
+package subscriptionwebhook
 
 import (
 	"fmt"
@@ -20,9 +20,9 @@ import (
 	"github.com/google/cel-go/cel"
 )
 
-// Subscription CEL attrs. Keep in sync with
-// osac-notifications/internal/match/filter.go.
-var subscriptionFilterAttrs = []string{
+// AttrNames are the string CEL variables available in subscription filters.
+// fulfillment-service compiles against these; osac-notifications evaluates them.
+var AttrNames = []string{
 	"kind",
 	"severity",
 	"event_type",
@@ -31,37 +31,37 @@ var subscriptionFilterAttrs = []string{
 }
 
 var (
-	subscriptionFilterEnvOnce sync.Once
-	subscriptionFilterEnv     *cel.Env
-	subscriptionFilterEnvErr  error
+	envOnce sync.Once
+	env     *cel.Env
+	envErr  error
 )
 
-func getSubscriptionFilterEnv() (*cel.Env, error) {
-	subscriptionFilterEnvOnce.Do(func() {
-		opts := make([]cel.EnvOption, 0, len(subscriptionFilterAttrs))
-		for _, name := range subscriptionFilterAttrs {
+// NewEnv returns the shared CEL environment for subscription webhook filters.
+func NewEnv() (*cel.Env, error) {
+	envOnce.Do(func() {
+		opts := make([]cel.EnvOption, 0, len(AttrNames))
+		for _, name := range AttrNames {
 			opts = append(opts, cel.Variable(name, cel.StringType))
 		}
-		subscriptionFilterEnv, subscriptionFilterEnvErr = cel.NewEnv(opts...)
+		env, envErr = cel.NewEnv(opts...)
 	})
-	return subscriptionFilterEnv, subscriptionFilterEnvErr
+	return env, envErr
 }
 
-// validateSubscriptionFilter compiles a subscription CEL filter against the
-// event-shaped variables used for webhook matching.
-func validateSubscriptionFilter(filter string) error {
+// ValidateFilter compiles a subscription CEL filter against AttrNames.
+func ValidateFilter(filter string) error {
 	if filter == "" {
 		return fmt.Errorf("filter is required")
 	}
-	env, err := getSubscriptionFilterEnv()
+	celEnv, err := NewEnv()
 	if err != nil {
 		return fmt.Errorf("subscription filter environment: %w", err)
 	}
-	ast, issues := env.Compile(filter)
+	ast, issues := celEnv.Compile(filter)
 	if issues != nil && issues.Err() != nil {
 		return fmt.Errorf("invalid filter: %w", issues.Err())
 	}
-	_, err = env.Program(ast)
+	_, err = celEnv.Program(ast)
 	if err != nil {
 		return fmt.Errorf("invalid filter: %w", err)
 	}

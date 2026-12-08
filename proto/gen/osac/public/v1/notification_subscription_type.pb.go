@@ -286,8 +286,6 @@ func (b0 NotificationSubscriptionStatus_builder) Build() *NotificationSubscripti
 }
 
 // A Tenant Admin webhook subscription.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 type NotificationSubscription struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Unique identifier of the subscription.
@@ -810,8 +808,6 @@ func (b0 NotificationSubscriptionDeliveryStatus_builder) Build() *NotificationSu
 }
 
 // A webhook delivery for one subscription match.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 type NotificationSubscriptionDelivery struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Unique identifier of the delivery.

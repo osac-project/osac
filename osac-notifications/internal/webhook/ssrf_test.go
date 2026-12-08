@@ -24,14 +24,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("ValidateURL", func() {
-	It("rejects non-https and loopback", func() {
-		Expect(ValidateURL("http://example.com/hook")).To(HaveOccurred())
-		Expect(ValidateURL("https://127.0.0.1/hook")).To(HaveOccurred())
-		Expect(ValidateURL("https://user:pass@example.com/hook")).To(HaveOccurred())
-	})
-})
-
 var _ = Describe("NewHTTPClient SSRF dial", func() {
 	It("refuses to dial loopback even when the request URL is https", func() {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

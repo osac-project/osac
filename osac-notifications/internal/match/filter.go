@@ -15,15 +15,12 @@ package match
 
 import (
 	"fmt"
-	"sync"
-
-	"github.com/google/cel-go/cel"
 
 	"github.com/osac-project/osac/osac-notifications/internal/cevent"
+	"github.com/osac-project/osac/pkg/subscriptionwebhook"
 )
 
-// Subscription CEL attrs. Keep in sync with
-// fulfillment-service/internal/servers/subscription_filter.go.
+// Bindings from shared CEL attr names onto an accepted CloudEvent.
 var filterBindings = []struct {
 	name string
 	get  func(*cevent.Accepted) string
@@ -33,23 +30,6 @@ var filterBindings = []struct {
 	{"event_type", func(a *cevent.Accepted) string { return a.Type }},
 	{"title", func(a *cevent.Accepted) string { return a.Data.Title }},
 	{"tenant", func(a *cevent.Accepted) string { return a.Tenant }},
-}
-
-var (
-	envOnce sync.Once
-	env     *cel.Env
-	envErr  error
-)
-
-func getEnv() (*cel.Env, error) {
-	envOnce.Do(func() {
-		opts := make([]cel.EnvOption, 0, len(filterBindings))
-		for _, b := range filterBindings {
-			opts = append(opts, cel.Variable(b.name, cel.StringType))
-		}
-		env, envErr = cel.NewEnv(opts...)
-	})
-	return env, envErr
 }
 
 func activation(accepted *cevent.Accepted) map[string]any {
@@ -65,7 +45,7 @@ func EvalFilter(filter string, accepted *cevent.Accepted) (bool, error) {
 	if filter == "" {
 		return false, fmt.Errorf("empty filter")
 	}
-	celEnv, err := getEnv()
+	celEnv, err := subscriptionwebhook.NewEnv()
 	if err != nil {
 		return false, err
 	}

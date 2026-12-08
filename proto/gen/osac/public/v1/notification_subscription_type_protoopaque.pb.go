@@ -279,8 +279,6 @@ func (b0 NotificationSubscriptionStatus_builder) Build() *NotificationSubscripti
 }
 
 // A Tenant Admin webhook subscription.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 type NotificationSubscription struct {
 	state               protoimpl.MessageState          `protogen:"opaque.v1"`
 	xxx_hidden_Id       string                          `protobuf:"bytes,1,opt,name=id,proto3"`
@@ -792,8 +790,6 @@ func (b0 NotificationSubscriptionDeliveryStatus_builder) Build() *NotificationSu
 }
 
 // A webhook delivery for one subscription match.
-//
-// buf:lint:ignore OSAC_OBJECT_SHAPE
 type NotificationSubscriptionDelivery struct {
 	state               protoimpl.MessageState                  `protogen:"opaque.v1"`
 	xxx_hidden_Id       string                                  `protobuf:"bytes,1,opt,name=id,proto3"`

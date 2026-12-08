@@ -19,15 +19,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
-)
 
-// ValidateURL enforces the design SSRF policy before each webhook POST.
-func ValidateURL(raw string) error {
-	_, err := publicIPsForURL(raw)
-	return err
-}
+	"github.com/osac-project/osac/pkg/subscriptionwebhook"
+)
 
 // NewHTTPClient returns a client that does not follow redirects, ignores HTTP
 // proxies, and dials only IPs that pass the SSRF policy (re-checked at dial time
@@ -61,14 +56,14 @@ func dialPublic(ctx context.Context, dialer *net.Dialer, network, addr string) (
 	if err != nil {
 		return nil, fmt.Errorf("webhook dial address: %w", err)
 	}
-	ips, err := lookupPublicIPs(host)
+	ips, err := subscriptionwebhook.LookupPublicIPs(host)
 	if err != nil {
 		return nil, err
 	}
 	var firstErr error
 	for _, ip := range ips {
 		// Re-validate immediately before connect (DNS rebinding defense).
-		if isBlockedIP(ip) {
+		if subscriptionwebhook.IsBlockedIP(ip) {
 			continue
 		}
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -83,68 +78,4 @@ func dialPublic(ctx context.Context, dialer *net.Dialer, network, addr string) (
 		return nil, firstErr
 	}
 	return nil, fmt.Errorf("webhook_url host has no public address to dial")
-}
-
-func publicIPsForURL(raw string) ([]net.IP, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, fmt.Errorf("webhook_url is required")
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("invalid webhook_url: %w", err)
-	}
-	if parsed.Scheme != "https" {
-		return nil, fmt.Errorf("webhook_url must use https")
-	}
-	if parsed.Host == "" || parsed.User != nil {
-		return nil, fmt.Errorf("webhook_url host is invalid")
-	}
-	host := parsed.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("webhook_url host is required")
-	}
-	return lookupPublicIPs(host)
-}
-
-func lookupPublicIPs(host string) ([]net.IP, error) {
-	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedIP(ip) {
-			return nil, fmt.Errorf("webhook_url host is not a public address")
-		}
-		return []net.IP{ip}, nil
-	}
-	addrs, err := net.LookupIP(host)
-	if err != nil {
-		return nil, fmt.Errorf("webhook_url host lookup failed: %w", err)
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("webhook_url host did not resolve")
-	}
-	out := make([]net.IP, 0, len(addrs))
-	for _, addr := range addrs {
-		if isBlockedIP(addr) {
-			return nil, fmt.Errorf("webhook_url host resolves to a non-public address")
-		}
-		out = append(out, addr)
-	}
-	return out, nil
-}
-
-func isBlockedIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsPrivate() {
-		return true
-	}
-	if v4 := ip.To4(); v4 != nil {
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			return true
-		}
-		if v4[0] == 169 && v4[1] == 254 && v4[2] == 169 && v4[3] == 254 {
-			return true
-		}
-	}
-	return false
 }

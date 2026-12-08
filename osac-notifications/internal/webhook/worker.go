@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
+	"github.com/osac-project/osac/pkg/subscriptionwebhook"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -66,13 +67,13 @@ type IntentLookup interface {
 
 // Worker sends pending webhook deliveries and promotes retained ones after unpause.
 type Worker struct {
-	logger     *slog.Logger
-	deliveries DeliveriesAPI
-	subs       SubscriptionsAPI
-	secrets    SecretsAPI
-	intents    IntentLookup
+	logger      *slog.Logger
+	deliveries  DeliveriesAPI
+	subs        SubscriptionsAPI
+	secrets     SecretsAPI
+	intents     IntentLookup
 	httpClient  *http.Client
-	validateURL func(string) error // nil → ValidateURL; tests may stub
+	validateURL func(string) error
 	batch       int32
 	interval    time.Duration
 	now         func() time.Time
@@ -291,7 +292,7 @@ func (w *Worker) checkURL(raw string) error {
 	if w.validateURL != nil {
 		return w.validateURL(raw)
 	}
-	return ValidateURL(raw)
+	return subscriptionwebhook.ValidateURL(raw)
 }
 
 func (w *Worker) signingSecret(ctx context.Context, sub *privatev1.NotificationSubscription) (string, error) {

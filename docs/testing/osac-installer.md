@@ -115,6 +115,9 @@ scripts under `scripts/` for fault, upgrade, rollback and packaging assertions.
 
 Coverage gaps:
 
+- Real image pulls through a mirror, `--wait` pull failures, and post-install
+  hooks on a disconnected installation are not covered by the offline render
+  tests. Owner: [OSAC-6561](https://redhat.atlassian.net/browse/OSAC-6561).
 - The OpenShift-only checks (`ocp-version`, `aap-operator-ready`,
   `aap-license-secret`) run against a real OpenShift API only in the deployed
   OpenShift lanes. Owner: [OSAC-6568](https://redhat.atlassian.net/browse/OSAC-6568).

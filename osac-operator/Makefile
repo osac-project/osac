@@ -72,8 +72,12 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
+.PHONY: helm-deps
+helm-deps: ## Build the operator chart's Helm dependencies.
+	helm dependency build --skip-refresh charts/operator
+
 .PHONY: test
-test: manifests generate fmt vet envtest ## Run tests.
+test: manifests generate fmt vet envtest helm-deps ## Run tests.
 	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
 
 .PHONY: helm-lint
@@ -90,7 +94,7 @@ helm-validate: helm-lint ## Lint and template-render Helm charts.
 # Run integration tests against a pre-existing Kind cluster deployed via
 # the root Makefile's `make dev-env` + `make integration-test-operator`.
 .PHONY: integration-tests
-integration-tests: manifests generate helm-crds ## Run integration tests against a Kind cluster.
+integration-tests: manifests generate helm-crds helm-deps ## Run integration tests against a Kind cluster.
 	ginkgo run --timeout 30m -v test/integration
 
 .PHONY: lint

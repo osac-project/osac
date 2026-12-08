@@ -1,7 +1,7 @@
 # Integration tests for osac.workflows collection
 # Note: Must be run from repository root directory
 
-.PHONY: test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
+.PHONY: helm-deps test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
 # Task and Python coverage of the network manager roles (netris, cudn_evpn).
 # `make test` measures it on every run and fails on a gap; see
@@ -12,7 +12,11 @@ ROLE_COVERAGE_ENV = OSAC_TASK_COVERAGE_DIR=$(ROLE_COVERAGE_DIR) \
 	ANSIBLE_CALLBACKS_ENABLED=osac_task_coverage
 ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report=json:$(ROLE_COVERAGE_DIR)/python.json
 
-test:
+helm-deps:
+	helm dependency build --skip-refresh charts/aap
+	helm dependency build --skip-refresh ../osac-csi-driver/charts/csi-driver
+
+test: helm-deps
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
 	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
 	@cd tests/integration && { \

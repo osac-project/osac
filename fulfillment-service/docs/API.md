@@ -645,6 +645,8 @@ message ThingsUpdateResponse {
     object has any. Send a mask when changing other fields. DiskImages, InstanceTypes, and
     BareMetalInstanceTypes merge a maskless request into the stored object instead, and
     ServiceAccounts update only `metadata.labels` and `metadata.name`.
+  - User updates preserve the stored username when a maskless request omits it. Usernames and
+    tenant assignments are fixed after creation.
   - The stale-finalizer check runs before validation, so an invalid stale request returns `Aborted`
     first.
   - Candidate preparation hooks may not change finalizers; doing so fails with `Internal`.

@@ -143,7 +143,7 @@ func (s *PrivateUsersServer) Create(ctx context.Context,
 	if err = validateDefaultProjectForCreate(request.GetObject().GetMetadata()); err != nil {
 		return
 	}
-	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, prepareUserAuthorization)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, prepareUserCreate)
 	if err != nil || isDryRun(ctx) {
 		return
 	}
@@ -155,14 +155,23 @@ func (s *PrivateUsersServer) Update(ctx context.Context,
 	request *privatev1.UsersUpdateRequest) (response *privatev1.UsersUpdateResponse, err error) {
 	// Note that credentials are not pruned here because controllers need them to sync users with the identity
 	// provider. The public server prunes credentials independently before returning them to clients.
-	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, prepareUserAuthorization)
+	prepare := func(ctx context.Context, current, candidate *privatev1.User) error {
+		return prepareUserUpdate(ctx, current, candidate, request)
+	}
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, prepare)
 	return
 }
 
 func (s *PrivateUsersServer) Delete(ctx context.Context,
 	request *privatev1.UsersDeleteRequest) (response *privatev1.UsersDeleteResponse, err error) {
-	err = s.generic.Delete(ctx, request, &response)
-	return
+	user, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if err := deleteUserDefaultBinding(ctx, s.defaultBindings, user); err != nil {
+		return nil, failWithRollback(ctx, err)
+	}
+	return &privatev1.UsersDeleteResponse{}, nil
 }
 
 func (s *PrivateUsersServer) Signal(ctx context.Context,

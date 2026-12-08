@@ -659,6 +659,7 @@ func createRoleBindingTestUser(
 	userResponse, err := usersClient.Create(fixtureCtx, privatev1.UsersCreateRequest_builder{
 		Object: privatev1.User_builder{
 			Metadata: metadata,
+			Spec:     privatev1.UserSpec_builder{Username: username}.Build(),
 			Status: privatev1.UserStatus_builder{
 				KeycloakUserId: keycloakUserID,
 			}.Build(),

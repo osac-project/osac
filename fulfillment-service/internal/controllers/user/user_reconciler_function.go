@@ -18,11 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -139,11 +141,6 @@ func (t *task) reconcile(ctx context.Context) error {
 		t.user.SetStatus(&privatev1.UserStatus{})
 	}
 
-	// If keycloak_user_id is already set, nothing to do
-	if t.user.GetStatus().GetKeycloakUserId() != "" {
-		return nil
-	}
-
 	// Look up the user in Keycloak by username
 	username := t.user.GetSpec().GetUsername()
 	if username == "" {
@@ -175,25 +172,13 @@ func (t *task) reconcile(ctx context.Context) error {
 		return err
 	}
 
-	// If user not found in IDP, nothing to do
-	// This is not an error - the user might be created in IDP later
-	if keycloakUser == nil {
-		t.r.logger.DebugContext(ctx, "User not found in IDP",
-			slog.String("user_id", t.user.GetId()),
-			slog.String("username", username),
-			slog.String("tenant", tenant),
-		)
-		return nil
+	var keycloakUserID string
+	if keycloakUser != nil {
+		keycloakUserID = keycloakUser.ID
 	}
-
-	// Set the keycloak_user_id in status
-	t.user.GetStatus().SetKeycloakUserId(keycloakUser.ID)
-
-	t.r.logger.InfoContext(ctx, "Set keycloak_user_id for user",
-		slog.String("user_id", t.user.GetId()),
-		slog.String("username", username),
-		slog.String("keycloak_user_id", keycloakUser.ID),
-	)
+	if t.user.GetStatus().GetKeycloakUserId() != keycloakUserID {
+		t.user.GetStatus().SetKeycloakUserId(keycloakUserID)
+	}
 
 	return nil
 }
@@ -205,11 +190,12 @@ func (t *task) delete(ctx context.Context) error {
 	username := t.user.GetSpec().GetUsername()
 
 	if tenant != "" {
-		if keycloakUserID == "" && username != "" {
+		if username != "" {
 			keycloakUser, err := t.r.idpClient.GetUserByUsername(ctx, tenant, username)
 			if err != nil {
 				return fmt.Errorf("failed to look up user in IDP for deletion: %w", err)
 			}
+			keycloakUserID = ""
 			if keycloakUser != nil {
 				keycloakUserID = keycloakUser.ID
 			}
@@ -217,7 +203,8 @@ func (t *task) delete(ctx context.Context) error {
 
 		if keycloakUserID != "" {
 			err := t.r.idpClient.DeleteUser(ctx, tenant, keycloakUserID)
-			if err != nil {
+			apiErr, isAPIError := errors.AsType[*apiclient.APIError](err)
+			if err != nil && (!isAPIError || apiErr.StatusCode != http.StatusNotFound) {
 				return fmt.Errorf("failed to delete user from IDP: %w", err)
 			}
 

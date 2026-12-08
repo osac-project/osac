@@ -45,6 +45,25 @@ func HasLiveUser(ctx context.Context, tenant, username string) (exists bool, err
 	return
 }
 
+// HasLegacyUser recognizes a live root-project User whose exact name matches the login
+// username and whose spec predates storing a username. It does not resolve grants.
+func HasLegacyUser(ctx context.Context, tenant, username string) (exists bool, err error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.ReportError(&err)
+	err = tx.QueryRow(ctx, `
+		select exists (
+			select 1 from users
+			where tenant = $1 and project = ''::ltree and name = $2
+			  and coalesce(data -> 'spec' ->> 'username', '') = ''
+			  and deletion_timestamp = 'epoch'
+		)
+	`, tenant, username).Scan(&exists)
+	return
+}
+
 // LockAndCheckUser serializes creates for the tenant and username until the transaction ends.
 // It reports whether any matching User exists and whether at least one is live.
 func LockAndCheckUser(ctx context.Context, tenant, username string) (exists, live bool, err error) {

@@ -580,7 +580,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("assigned to 2 user(s)"))
 		})
 
-		It("should assign tenant-admin role as realm-level role", func() {
+		It("retries until the realm user exists and assigns the role to the resolved ID", func() {
 			role := privatev1.Role_builder{
 				Id:       "role-admin",
 				Metadata: privatev1.Metadata_builder{Name: "tenant-admin"}.Build(),
@@ -591,14 +591,19 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}
 
 			usersClient := newMockUsersClient("user-1")
+			user := usersClient.users["user-1"]
+			user.SetSpec(privatev1.UserSpec_builder{Username: "testuser"}.Build())
+			user.SetMetadata(privatev1.Metadata_builder{Tenant: "test-org"}.Build())
+			user.GetStatus().SetKeycloakUserId("stale-id")
 
 			idpClient := idp.NewMockClientInterface(ctrl)
-			idpClient.EXPECT().
-				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Eq([]*idp.Role{{
-					Name:       "tenant-admin",
-					ClientRole: false,
-				}})).
-				Return(nil)
+			gomock.InOrder(
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "testuser").Return(nil, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "testuser").Return(&idp.User{ID: "realm-id"}, nil),
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "realm-id", gomock.Eq([]*idp.Role{{
+					Name: "tenant-admin",
+				}})).Return(nil),
+			)
 
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-sync-2",
@@ -622,9 +627,9 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}
 			t := &task{r: f, binding: binding}
 
-			err := t.syncRoleAssignments(ctx)
-
-			Expect(err).ToNot(HaveOccurred())
+			Expect(t.syncRoleAssignments(ctx)).To(MatchError(ContainSubstring("realm identity for User user-1 is unavailable")))
+			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING))
+			Expect(t.syncRoleAssignments(ctx)).To(Succeed())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
 			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1")))
 		})

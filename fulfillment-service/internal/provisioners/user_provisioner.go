@@ -20,6 +20,8 @@ import (
 	"log/slog"
 
 	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
@@ -116,12 +118,6 @@ func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string
 		}.Build(),
 	}.Build()
 
-	// Pre-link the verified identity from the token so first login cannot leave a User
-	// without its default grant.
-	if identityID, _ := claims["sub"].(string); identityID != "" {
-		user.SetStatus(privatev1.UserStatus_builder{KeycloakUserId: identityID}.Build())
-	}
-
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get transaction: %w", err)
@@ -134,6 +130,15 @@ func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string
 	})
 	if _, ok := errors.AsType[*auth.UsernameAlreadyExistsError](err); ok {
 		return nil
+	}
+	if status.Code(err) == codes.AlreadyExists && username == sanitizedName {
+		exists, lookupErr := dao.HasLegacyUser(ctx, tenant, username)
+		if lookupErr != nil {
+			return fmt.Errorf("failed to check for a legacy user: %w", lookupErr)
+		}
+		if exists {
+			return nil
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("failed to create user: %w", err)

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -267,13 +268,11 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 			continue
 		}
 
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
+		idpUserID, err := t.realmUserID(ctx, userResp.GetObject())
+		if err != nil {
+			return err
+		}
 		if idpUserID == "" {
-			removalErrors = append(removalErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
 			continue
 		}
 
@@ -320,14 +319,9 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 			continue
 		}
 
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
-		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
-			continue
+		idpUserID, err := t.assignmentUserID(ctx, userResp.GetObject())
+		if err != nil {
+			return err
 		}
 
 		if clientID != "" {
@@ -398,7 +392,13 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		return nil
 	}
 
-	// Assign the roles to each user in the binding
+	// Resolve identities before assigning any roles. A pending binding can be
+	// deleted without revoking roles, so a retry must precede the first assignment.
+	type assignment struct {
+		userID    string
+		idpUserID string
+	}
+	var assignments []assignment
 	var assignmentErrors []string
 	for _, userRef := range t.binding.GetSpec().GetUsers() {
 		userID := userRef.GetId()
@@ -416,16 +416,16 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 			continue
 		}
 
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
-		if idpUserID == "" {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: no IDP user ID", userID))
-			t.r.logger.ErrorContext(ctx, "User has no IDP user ID",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-			)
-			continue
+		idpUserID, err := t.assignmentUserID(ctx, userResp.GetObject())
+		if err != nil {
+			return err
 		}
+		assignments = append(assignments, assignment{userID: userID, idpUserID: idpUserID})
+	}
 
+	for _, assignment := range assignments {
+		userID, idpUserID := assignment.userID, assignment.idpUserID
+		var err error
 		if clientID != "" {
 			// Client-level role (e.g., realm-management)
 			err = t.r.idpClient.AssignClientRolesToUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
@@ -474,6 +474,33 @@ func (t *task) mapRoleToKeycloak(roleName string) ([]*idp.Role, string) {
 	return []*idp.Role{
 		{Name: roleName, ClientRole: false},
 	}, ""
+}
+
+func (t *task) realmUserID(ctx context.Context, user *privatev1.User) (string, error) {
+	username := user.GetSpec().GetUsername()
+	if username == "" {
+		// Existing private records can reference a realm account by ID alone.
+		return user.GetStatus().GetKeycloakUserId(), nil
+	}
+	realmUser, err := t.r.idpClient.GetUserByUsername(ctx, user.GetMetadata().GetTenant(), username)
+	if err != nil {
+		return "", fmt.Errorf("look up realm user for RoleBinding: %w", err)
+	}
+	if realmUser == nil {
+		return "", nil
+	}
+	return realmUser.ID, nil
+}
+
+func (t *task) assignmentUserID(ctx context.Context, user *privatev1.User) (string, error) {
+	id, err := t.realmUserID(ctx, user)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", controllers.RequeueAtInterval(fmt.Errorf("realm identity for User %s is unavailable", user.GetId()), 5*time.Second)
+	}
+	return id, nil
 }
 
 func (t *task) delete(ctx context.Context) error {
@@ -525,7 +552,10 @@ func (t *task) delete(ctx context.Context) error {
 			continue
 		}
 
-		idpUserID := userResp.GetObject().GetStatus().GetKeycloakUserId()
+		idpUserID, err := t.realmUserID(ctx, userResp.GetObject())
+		if err != nil {
+			return err
+		}
 		if idpUserID == "" {
 			t.r.logger.WarnContext(ctx, "User has no IDP user ID during delete",
 				slog.String("role_binding_id", t.binding.GetId()),

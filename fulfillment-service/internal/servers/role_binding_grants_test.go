@@ -371,6 +371,67 @@ var _ = Describe("RoleBinding grant resolution with PostgreSQL", func() {
 			Expect(status.Code(provisioner.Provision(ctx, "Collision", testTenant, jwt.MapClaims{}))).To(Equal(codes.AlreadyExists))
 		})
 
+		It("allows an exact legacy login without creating a User or assigning a grant", func() {
+			const username = "legacy-user"
+			legacy := createUser(userSeed{name: username})
+			Expect(provisioner.Provision(ctx, username, testTenant, jwt.MapClaims{})).To(Succeed())
+			Expect(defaultBindings(username)).To(BeEmpty())
+			response, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: legacy.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetUsername()).To(BeEmpty())
+		})
+
+		It("deletes the onboarding binding with the User and leaves other bindings in place", func() {
+			const username = "onboarding-delete"
+			Expect(provisioner.Provision(ctx, username, testTenant, jwt.MapClaims{})).To(Succeed())
+			response, err := users.List(ctx, privatev1.UsersListRequest_builder{
+				Filter: new("this.spec.username == 'onboarding-delete'"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetItems()).To(HaveLen(1))
+			userID := response.GetItems()[0].GetId()
+			bindings := defaultBindings(username)
+			Expect(bindings).To(HaveLen(1))
+			manual := createBinding(bindingSeed{name: "manual-binding", userID: userID})
+
+			_, err = users.Delete(ctx, privatev1.UsersDeleteRequest_builder{Id: userID}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			_, err = bindingsServer.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bindings[0].id}.Build())
+			Expect(status.Code(err)).To(Equal(codes.NotFound))
+			_, err = bindingsServer.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: manual.GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("lets the controller repair a stored realm ID", func() {
+			response, err := users.Create(ctx, privatev1.UsersCreateRequest_builder{
+				Object: privatev1.User_builder{
+					Metadata: privatev1.Metadata_builder{Name: "repair-realm-id", Tenant: testTenant}.Build(),
+					Spec:     privatev1.UserSpec_builder{Username: "repair-realm-id"}.Build(),
+					Status:   privatev1.UserStatus_builder{KeycloakUserId: "stale-id"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			request := privatev1.UsersUpdateRequest_builder{
+				Object: privatev1.User_builder{
+					Id:     response.GetObject().GetId(),
+					Status: privatev1.UserStatus_builder{KeycloakUserId: "realm-id"}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.keycloak_user_id"}},
+			}.Build()
+			tx, err := database.TxFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			err = tx.Savepoint(ctx, func(ctx context.Context) error {
+				_, err := users.Update(ctx, request)
+				return err
+			})
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+
+			controllerCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-controller"})
+			updated, err := users.Update(controllerCtx, request)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updated.GetObject().GetStatus().GetKeycloakUserId()).To(Equal("realm-id"))
+		})
+
 		It("accepts a concurrent first login after the winning User and grant commit", func(specCtx SpecContext) {
 			const username = "concurrent-onboarding"
 			Expect(suiteTx.End(ctx)).To(Succeed())

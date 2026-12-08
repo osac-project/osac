@@ -248,11 +248,15 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(user.GetSpec().GetEmail()).To(Equal(""))
 		})
 
-		DescribeTable("Handles create conflicts with one live-user lookup",
+		DescribeTable("Handles create conflicts",
 			func(createErr error, wantCode codes.Code) {
 				mockTx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), auth.SystemTenant, "concurrent").
 					Return(existenceRow{})
 				usersServer.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil, createErr)
+				if wantCode == codes.AlreadyExists {
+					mockTx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), auth.SystemTenant, "concurrent").
+						Return(existenceRow{})
+				}
 
 				err := prov.Provision(ctx, "concurrent", auth.SystemTenant, jwt.MapClaims{})
 				Expect(status.Code(err)).To(Equal(wantCode))
@@ -335,7 +339,7 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(user.GetSpec().GetUsername()).To(Equal("_user@domain_"))
 		})
 
-		It("Pre-links the verified identity from the sub claim", func() {
+		It("Leaves the realm identity for the User controller to resolve", func() {
 			claims := jwt.MapClaims{
 				"sub": "identity-123",
 			}
@@ -356,9 +360,8 @@ var _ = Describe("UserProvisioner", func() {
 			err := prov.Provision(ctx, "carol", auth.SystemTenant, claims)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Verify the created user is pre-linked to the verified identity:
 			Expect(capturedRequest).ToNot(BeNil())
-			Expect(capturedRequest.GetObject().GetStatus().GetKeycloakUserId()).To(Equal("identity-123"))
+			Expect(capturedRequest.GetObject().GetStatus().GetKeycloakUserId()).To(BeEmpty())
 		})
 
 	})

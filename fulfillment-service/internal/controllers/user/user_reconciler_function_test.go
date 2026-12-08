@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -162,7 +164,7 @@ var _ = Describe("User Reconciler", func() {
 		})
 
 		Context("when user already has keycloak_user_id", func() {
-			It("should not modify the keycloak_user_id", func() {
+			It("replaces a stale keycloak_user_id with the realm ID", func() {
 				user := privatev1.User_builder{
 					Id: "user-123",
 					Metadata: privatev1.Metadata_builder{
@@ -179,8 +181,8 @@ var _ = Describe("User Reconciler", func() {
 					}.Build(),
 				}.Build()
 
-				// Should not call GetUserByUsername since keycloak_user_id already exists
-				// No mock expectations set
+				mockClient.EXPECT().GetUserByUsername(ctx, "test-tenant", "testuser").
+					Return(&idp.User{ID: "realm-user-id"}, nil)
 
 				task := &task{
 					r:    function,
@@ -189,12 +191,12 @@ var _ = Describe("User Reconciler", func() {
 
 				err := task.reconcile(ctx)
 				Expect(err).ToNot(HaveOccurred())
-				Expect(user.GetStatus().GetKeycloakUserId()).To(Equal("existing-keycloak-id"))
+				Expect(user.GetStatus().GetKeycloakUserId()).To(Equal("realm-user-id"))
 			})
 		})
 
 		Context("when user is not found in IDP", func() {
-			It("should not set keycloak_user_id and not return error", func() {
+			It("clears a stale keycloak_user_id when no realm user exists", func() {
 				user := privatev1.User_builder{
 					Id: "user-123",
 					Metadata: privatev1.Metadata_builder{
@@ -206,7 +208,7 @@ var _ = Describe("User Reconciler", func() {
 						Username: "testuser",
 						Email:    "test@example.com",
 					}.Build(),
-					Status: privatev1.UserStatus_builder{}.Build(),
+					Status: privatev1.UserStatus_builder{KeycloakUserId: "stale-id"}.Build(),
 				}.Build()
 
 				// Mock the IDP client to return nil (user not found)
@@ -374,7 +376,7 @@ var _ = Describe("User Reconciler", func() {
 
 	Describe("Delete logic", func() {
 		Context("when user has keycloak_user_id", func() {
-			It("should delete user from IDP and remove finalizer", func() {
+			It("deletes the realm user resolved by name and removes the finalizer", func() {
 				now := timestamppb.New(time.Now())
 				user := privatev1.User_builder{
 					Id: "user-123",
@@ -393,9 +395,11 @@ var _ = Describe("User Reconciler", func() {
 					}.Build(),
 				}.Build()
 
-				mockClient.EXPECT().
-					DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
-					Return(nil)
+				gomock.InOrder(
+					mockClient.EXPECT().GetUserByUsername(ctx, "test-tenant", "testuser").
+						Return(&idp.User{ID: "realm-user-id"}, nil),
+					mockClient.EXPECT().DeleteUser(ctx, "test-tenant", "realm-user-id").Return(nil),
+				)
 
 				task := &task{
 					r:    function,
@@ -428,9 +432,12 @@ var _ = Describe("User Reconciler", func() {
 					}.Build(),
 				}.Build()
 
-				mockClient.EXPECT().
-					DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
-					Return(errors.New("IDP connection failed"))
+				gomock.InOrder(
+					mockClient.EXPECT().GetUserByUsername(ctx, "test-tenant", "testuser").
+						Return(&idp.User{ID: "keycloak-user-id-456"}, nil),
+					mockClient.EXPECT().DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
+						Return(errors.New("IDP connection failed")),
+				)
 
 				task := &task{
 					r:    function,
@@ -444,7 +451,7 @@ var _ = Describe("User Reconciler", func() {
 		})
 
 		Context("when user has no keycloak_user_id", func() {
-			It("should look up user by username and delete from IDP", func() {
+			It("removes the finalizer if the realm user disappears between lookup and delete", func() {
 				now := timestamppb.New(time.Now())
 				user := privatev1.User_builder{
 					Id: "user-123",
@@ -470,7 +477,7 @@ var _ = Describe("User Reconciler", func() {
 						}, nil),
 					mockClient.EXPECT().
 						DeleteUser(ctx, "test-tenant", "resolved-keycloak-id").
-						Return(nil),
+						Return(&apiclient.APIError{StatusCode: http.StatusNotFound}),
 				)
 
 				task := &task{

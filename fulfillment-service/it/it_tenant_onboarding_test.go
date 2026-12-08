@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -256,6 +255,20 @@ var _ = Describe("Tenant deletion", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(createdUser.GetObject().GetMetadata().GetProject()).To(BeEmpty())
 
+		By("Waiting for the onboarding RoleBinding to acquire its controller finalizer")
+		bindings := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
+		bindingFilter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q",
+			name, "onboarding-"+createdUser.GetObject().GetId())
+		var bindingID string
+		Eventually(func(g Gomega) {
+			response, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &bindingFilter}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetItems()).To(HaveLen(1))
+			binding := response.GetItems()[0]
+			g.Expect(binding.GetMetadata().GetFinalizers()).ToNot(BeEmpty())
+			bindingID = binding.GetId()
+		}, time.Minute, time.Second).Should(Succeed())
+
 		By("Deleting the tenant without first deleting its user")
 		_, err = tenantsClient.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: id,
@@ -270,6 +283,9 @@ var _ = Describe("Tenant deletion", func() {
 				}.Build())
 				g.Expect(err).ToNot(HaveOccurred())
 				g.Expect(usersResp.GetTotal()).To(BeZero())
+
+				_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bindingID}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 
 				projectsResp, err := projectsClient.List(ctx, privatev1.ProjectsListRequest_builder{
 					Filter: &listFilter,
@@ -353,7 +369,7 @@ var _ = Describe("Tenant deletion", func() {
 		By("Waiting for tenant to reach SYNCED state")
 		waitForTenantSynced(ctx, tenantsClient, id)
 
-		By("Creating a user in the tenant root project with a stale Keycloak ID")
+		By("Creating an ID-only user in the tenant root project with a stale Keycloak ID")
 		userName := fmt.Sprintf("user-%s", uuid.New())
 		staleKeycloakID := "00000000-0000-0000-0000-000000000001"
 		createdUser, err := usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
@@ -363,9 +379,8 @@ var _ = Describe("Tenant deletion", func() {
 					Tenant: name,
 				}.Build(),
 				Spec: privatev1.UserSpec_builder{
-					Username: userName,
-					Email:    userName + "@example.com",
-					Enabled:  true,
+					Email:   userName + "@example.com",
+					Enabled: true,
 				}.Build(),
 				Status: privatev1.UserStatus_builder{
 					KeycloakUserId: staleKeycloakID,
@@ -376,29 +391,7 @@ var _ = Describe("Tenant deletion", func() {
 		userID := createdUser.GetObject().GetId()
 
 		DeferCleanup(func(cleanupCtx context.Context) {
-			_, err := usersClient.Get(cleanupCtx, privatev1.UsersGetRequest_builder{
-				Id: userID,
-			}.Build())
-			if isGRPCCode(err, grpccodes.NotFound) {
-				return
-			}
-			Expect(err).ToNot(HaveOccurred())
-
-			// Reset the fixture's stale ID before cleanup so this membership
-			// regression does not depend on realm-user deletion behavior.
-			_, err = usersClient.Update(cleanupCtx, privatev1.UsersUpdateRequest_builder{
-				Object: privatev1.User_builder{
-					Id:     userID,
-					Status: privatev1.UserStatus_builder{}.Build(),
-				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{
-					Paths: []string{"status.keycloak_user_id"},
-				},
-			}.Build())
-			if !isGRPCCode(err, grpccodes.NotFound) {
-				Expect(err).ToNot(HaveOccurred())
-			}
-			_, err = usersClient.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{
+			_, err := usersClient.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{
 				Id: userID,
 			}.Build())
 			if !isGRPCCode(err, grpccodes.NotFound) {

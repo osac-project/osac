@@ -186,6 +186,7 @@ var _ = Describe("Public Users Server", func() {
 		updateResp, err := publicServer.Update(ctx, updateReq)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updateResp.Object.Spec.Email).To(Equal("updated@example.com"))
+		Expect(updateResp.Object.Spec.Username).To(Equal("testuser"))
 	})
 
 	It("Prunes credentials from listed users", func() {

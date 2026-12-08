@@ -59,6 +59,37 @@ app.kubernetes.io/component: console-proxy
 {{- end }}
 
 {{/*
+Rewrite an image reference for a mirror registry.
+
+Arguments:
+  image  - full image reference, tag, or digest
+  global - the chart's global values map
+
+When global.imageRegistry is empty the image is returned unchanged.
+Otherwise the original registry host is replaced, preserving the repository
+path, tag, and digest. Images without a registry host get the override
+prepended.
+*/}}
+{{- define "osac-operator.imageRef" -}}
+{{- $image := .image -}}
+{{- $registry := "" -}}
+{{- if .global -}}
+{{- $registry = .global.imageRegistry | default "" -}}
+{{- end -}}
+{{- if and $registry $image -}}
+{{- $parts := splitList "/" $image -}}
+{{- $first := first $parts -}}
+{{- if and (gt (len $parts) 1) (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) -}}
+{{- printf "%s/%s" (trimSuffix "/" $registry) (join "/" (rest $parts)) -}}
+{{- else -}}
+{{- printf "%s/%s" (trimSuffix "/" $registry) $image -}}
+{{- end -}}
+{{- else -}}
+{{- $image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Service account name
 */}}
 {{- define "osac-operator.serviceAccountName" -}}

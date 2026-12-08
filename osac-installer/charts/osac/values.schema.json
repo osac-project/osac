@@ -8,6 +8,10 @@
       "type": "object",
       "description": "Values propagated unchanged into every subchart, shared between the umbrella chart's own templates and its subcharts. Use global.networking as the primary networking configuration API.",
       "properties": {
+        "imageRegistry": {
+          "type": "string",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved. Set to the registry host and optional path, without a scheme, for example mirror.example.com:8443 or mirror.example.com:8443/osac."
+        },
         "clusterDomain": {
           "type": "string",
           "description": "OpenShift cluster ingress domain (e.g. apps.mycluster.example.com). Backs the tpl-templated defaults for service.auth.issuerUrl, service.idp.url, and service.vault.keycloakIssuerUrl. Set via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}'). Leave empty on platforms (e.g. kind) that set those three values explicitly instead."

@@ -21,17 +21,21 @@ in `osac-aap/Makefile`.
 ## Focused harness boundaries
 
 - `fulfillment_trust_sync` ([OSAC-7593](https://redhat.atlassian.net/browse/OSAC-7593))
-  uses a disposable Kind cluster to exercise exact ConfigMap data and annotation
-  checks, a hash-triggered rollout of the selected Deployment, repeat execution,
-  and rejection of an unapproved ConfigMap name before mutation. From
-  `tests/integration/`, point `KUBECONFIG` and `K8S_AUTH_KUBECONFIG` at the
-  same disposable cluster and run:
+  uses a fresh disposable Kind cluster for each invocation. It checks exact
+  ConfigMap data and annotations, a hash-triggered rollout of the selected
+  Deployment, repeat execution, and rejection of an unapproved ConfigMap name
+  before mutation. From `tests/integration/`, point `KUBECONFIG` and
+  `K8S_AUTH_KUBECONFIG` at the same disposable cluster and run:
 
   ```bash
   uv run --group development ansible-playbook \
     targets/fulfillment_trust_sync/tasks/baseline.yml -e '@common_vars.yml' \
     -e "ansible_python_interpreter=$(uv run python -c 'import sys; print(sys.executable)')"
   ```
+
+  Start the next invocation on a fresh cluster. The harness leaves the test
+  Deployment and its hash annotation in place, so a repeat invocation on the
+  same cluster can pass without triggering a new rollout.
 
   The Deployments use pause containers as fixtures. The credential prompt is
   checked in template source. Deployed AAP and CSI client trust consumption

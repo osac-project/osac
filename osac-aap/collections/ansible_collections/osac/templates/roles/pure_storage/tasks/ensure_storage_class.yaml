@@ -78,13 +78,13 @@
   kubernetes.core.k8s_info:
     api_version: storage.k8s.io/v1
     kind: CSIDriver
-    name: "{{ pure_storage_csi_provisioner }}"
+    name: "csi.osac.openshift.io"
   register: _pure_csi_driver_check
 
 - name: Fail when Pure CSI driver is not installed
   ansible.builtin.fail:
     msg: >-
-      Pure CSI driver ({{ pure_storage_csi_provisioner }}) is not installed on
+      OSAC CSI driver (csi.osac.openshift.io) is not installed on
       the target cluster. StorageClasses cannot be created without the driver.
       Install the Pure CSI driver before onboarding Pure Storage tenants; see
       osac-aap/tests/manual/pure/pure-csi-driver-installation.md.
@@ -102,7 +102,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
         namespace: "{{ pure_storage_config_namespace }}"
       module_defaults:
         kubernetes.core.k8s_info:
@@ -113,7 +113,7 @@
     - name: Fail when hub Secret is missing
       ansible.builtin.fail:
         msg: >-
-          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}'
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
           not found in {{ pure_storage_config_namespace }}. Run setup first.
       when: _pure_hub_secret.resources | length == 0
 

@@ -47,7 +47,7 @@
         csi_driver_install_vendor_node_socket_paths:
           vast: /var/lib/kubelet/plugins/csi.vast.vastdata.com
           netapp: /var/lib/kubelet/plugins/csi.trident.netapp.io
-          pure: /var/lib/kubelet/plugins/csi.pure.purestorage.com
+          pure: /var/lib/kubelet/plugins/pxd.portworx.com
     - name: Uninstall any pre-existing csi-driver release
       kubernetes.core.helm:
         name: csi-driver
@@ -104,19 +104,8 @@
               - port: 50051
                 targetPort: 50051
 
-    - name: Create pure-csi-controller Service fixture
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Service
-          metadata:
-            name: pure-csi-controller
-            namespace: "{{ csi_driver_install_test_backends_namespace }}"
-          spec:
-            ports:
-              - port: 50051
-                targetPort: 50051
+    # No pure-csi-controller Service fixture: Pure controllers are per-tenant,
+    # so the installer uses the no-attach sentinel instead of a shared Service.
 
 # ── Test 0: A fresh dispatch that hits a pre-existing, unannotated DaemonSet
 # proves Helm's own ownership-adoption pre-check rejects the install cleanly,
@@ -384,11 +373,10 @@
             ('vast=' in (_driver_release_after_pure.status['values'].controller.vendorControllers | default(''))) or
             ('vast=' in (_driver_release_after_pure.status['values'].controller.vendorSockets | default('')))
           - >-
-            ('pure=' in (_driver_release_after_pure.status['values'].controller.vendorControllers | default(''))) or
-            ('pure=' in (_driver_release_after_pure.status['values'].controller.vendorSockets | default('')))
+            'pure=none' in (_driver_release_after_pure.status['values'].controller.vendorControllers | default(''))
           - "'vast=/var/lib/kubelet/plugins/csi.vast.vastdata.com/csi.sock' in _driver_release_after_pure.status['values'].node.vendorSockets"
           - >-
-            'pure=/var/lib/kubelet/plugins/csi.pure.purestorage.com/csi.sock' in
+            'pure=/var/lib/kubelet/plugins/pxd.portworx.com/csi.sock' in
             _driver_release_after_pure.status['values'].node.vendorSockets
         fail_msg: "Dispatching a second provider did not retain the first provider's wiring in release values"
         success_msg: "vast wiring survived the pure dispatch; both vendors are enabled"

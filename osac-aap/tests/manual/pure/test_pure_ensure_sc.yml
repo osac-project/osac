@@ -17,7 +17,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_check
 
@@ -48,9 +48,8 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Check StorageClasses were created
       kubernetes.core.k8s_info:

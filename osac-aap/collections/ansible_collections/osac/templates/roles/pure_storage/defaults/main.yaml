@@ -39,6 +39,8 @@ pure_storage_controller_service_account: "pure-vendor-sa"
 pure_storage_controller_image: "docker.io/portworx/px-pure-csi-driver:26.3.0"
 pure_storage_controller_cpu_request: "100m"
 pure_storage_controller_memory_request: "128Mi"
+pure_storage_controller_cpu_limit: "500m"
+pure_storage_controller_memory_limit: "512Mi"
 
 # Legacy shared controller credential Secret (unused with per-tenant controllers)
 pure_storage_csi_backends_namespace: "osac-csi-backends"

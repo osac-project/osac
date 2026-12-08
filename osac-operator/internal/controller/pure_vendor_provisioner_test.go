@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
@@ -119,6 +120,18 @@ func TestPureCreateVolumeNFSSuccess(t *testing.T) {
 	}
 	if cap.GetAccessMode().GetMode() != csi.VolumeCapability_AccessMode_MULTI_NODE_MULTI_WRITER {
 		t.Errorf("access mode = %v, want MULTI_NODE_MULTI_WRITER", cap.GetAccessMode().GetMode())
+	}
+}
+
+func TestPureCreateVolumeRejectsOversized(t *testing.T) {
+	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	req := nfsCreateReq()
+	req.SizeGiB = math.MaxInt64/bytesPerGiB + 1
+	if _, err := p.CreateVolume(context.Background(), req); err == nil {
+		t.Fatalf("expected error for oversized volume, got nil")
+	}
+	if cli.createReq != nil {
+		t.Errorf("CreateVolume should not call the vendor for an oversized volume")
 	}
 }
 

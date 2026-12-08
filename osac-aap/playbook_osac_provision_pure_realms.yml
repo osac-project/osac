@@ -128,7 +128,7 @@
       ansible.builtin.set_fact:
         _merged_pool_entries: >-
           {{
-            (_existing_pool_entries + _new_pool_entries)
+            (_new_pool_entries + _existing_pool_entries)
             | unique(attribute='realm_name')
             | list
           }}

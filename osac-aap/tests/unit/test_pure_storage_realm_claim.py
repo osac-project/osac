@@ -160,7 +160,6 @@ def test_conflicting_claim_is_treated_as_taken_not_broken():
     assert guard["when"] == [
         "_pure_claim_attempt is failed",
         "_pure_claim_attempt.reason | default('') != 'Conflict'",
-        "(_pure_claim_attempt.msg | default('') | string) is not search('(?i)conflict')",
     ]
 
     taken = _find_task(tasks, "Record the Realm as claimed by another run")

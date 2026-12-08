@@ -57,9 +57,13 @@ and the watched copy must agree.
    - Namespace `osac-system` must exist
 
 3. **Pure CSI Driver:**
-   - Standalone Pure CSI driver installed (`pxd.portworx.com` provisioner)
-   - See [`pure-csi-driver-installation.md`](pure-csi-driver-installation.md) for installation steps
-   - Manifests are in `pure-csi-manifests/`
+   - For the role-driven tests below, install the OSAC CSI driver: the
+     StorageClasses they create use `provisioner: csi.osac.openshift.io`.
+   - A standalone, driver-only installation (manifests in `pure-csi-manifests/`,
+     provisioner `pxd.portworx.com`) is documented in
+     [`pure-csi-driver-installation.md`](pure-csi-driver-installation.md). It
+     does not serve the role-driven StorageClasses; use it only for direct
+     `pxd.portworx.com` PVC tests.
 
 4. **FlashBlade Access Tokens:**
    - **Storage Admin Token** - for Realm provisioning (array-wide admin with realm creation permissions)
@@ -139,7 +143,7 @@ ansible-playbook tests/manual/pure/test_pure_setup.yml
 - At least one Realm credential Secret exists
 
 **Output:**
-- Hub Secret: `pure-tenant-config-test-pure-tenant-be-pure-test`
+- Hub Secret: `pure-tenant-config-test-pure-tenant`
 - Lease: `pure-realm-claim-<realm>` holding the tenant-to-Realm claim
 - Labels: `osac.openshift.io/pure-realm`, `osac.openshift.io/tenant`
 
@@ -160,8 +164,8 @@ ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 **Tests:**
 - CSI Secret creation with FlashBlade credentials
 - StorageClass creation per tier (default, fast)
-- Correct provisioner (`pxd.portworx.com`)
-- Realm-scoped resource names (`<realm>::nfs-server`, `<realm>::export-policy`)
+- Correct provisioner (`csi.osac.openshift.io`)
+- OSAC routing tier plus tenant, provider, backend and tier labels
 
 **Prerequisites:**
 - `test_pure_setup.yml` completed successfully
@@ -245,7 +249,7 @@ ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
 - Idempotency
 
 **What it deletes:**
-- Hub Secret (`pure-tenant-config-<tenant>-<backend-id>`)
+- Hub Secret (`pure-tenant-config-<tenant>`)
 - Claim Lease (`pure-realm-claim-<realm>`), which returns the Realm to the pool
 
 **What it does NOT delete:**
@@ -342,7 +346,7 @@ kubectl get secret pure-realm-<realm-name> -n osac-system -o yaml
 
 ```bash
 # Hub Secret (after setup)
-kubectl get secret pure-tenant-config-test-pure-tenant-be-pure-test -n osac-system -o yaml
+kubectl get secret pure-tenant-config-test-pure-tenant -n osac-system -o yaml
 
 # StorageClasses (after ensure_sc)
 kubectl get storageclass -l osac.openshift.io/tenant=test-pure-tenant

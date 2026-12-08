@@ -86,6 +86,9 @@ spec:
         app.kubernetes.io/name: pure-csi-node
     spec:
       serviceAccountName: pure-csi-node-sa
+      # Host namespaces and privileged mode are required by this node plugin:
+      # it mounts host filesystems and enters the host mount namespace via
+      # nsenter. This is a manual test manifest, not a production workload.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       hostPID: true
@@ -115,9 +118,14 @@ spec:
               value: "osac-test-cluster"
             - name: PURE_DISCOVERY_CONF
               value: "/config/pure.json"
+          # The node plugin must run as root to perform host mount operations.
           securityContext:
             privileged: true
             runAsUser: 0
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
@@ -159,6 +167,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
           volumeMounts:
             - name: socket-dir
               mountPath: /csi

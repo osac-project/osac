@@ -2,7 +2,7 @@
 # Simple test to verify FlashBlade authentication and list filesystems
 # Usage:
 #   cd osac-aap
-#   ansible-playbook tests/manual/test_flashblade_auth.yml
+#   ansible-playbook tests/manual/pure/test_flashblade_auth.yml
 
 - name: Test FlashBlade Authentication
   hosts: localhost
@@ -11,6 +11,9 @@
   vars:
     test_namespace: osac-system
     test_realm_secret: pure-realm-danni-test-1
+    # Verification is on by default; a lab with an untrusted CA can set
+    # PURE_VALIDATE_CERTS=false explicitly.
+    fb_validate_certs: "{{ lookup('env', 'PURE_VALIDATE_CERTS') | default('true', true) | bool }}"
 
   tasks:
     - name: Read Realm credentials from Secret
@@ -39,7 +42,7 @@
         method: POST
         headers:
           api-token: "{{ fb_api_token }}"
-        validate_certs: false
+        validate_certs: "{{ fb_validate_certs | bool }}"
         status_code: 200
       register: _fb_login
       no_log: true
@@ -50,7 +53,7 @@
         method: GET
         headers:
           x-auth-token: "{{ _fb_login.x_auth_token }}"
-        validate_certs: false
+        validate_certs: "{{ fb_validate_certs | bool }}"
         status_code: 200
       register: _fb_filesystems
       no_log: true
@@ -65,7 +68,7 @@
         method: GET
         headers:
           x-auth-token: "{{ _fb_login.x_auth_token }}"
-        validate_certs: false
+        validate_certs: "{{ fb_validate_certs | bool }}"
         status_code: 200
       register: _realm_filesystems
       no_log: true
@@ -82,7 +85,7 @@
         method: GET
         headers:
           x-auth-token: "{{ _fb_login.x_auth_token }}"
-        validate_certs: false
+        validate_certs: "{{ fb_validate_certs | bool }}"
         status_code: 200
       register: _realm_info
       no_log: true

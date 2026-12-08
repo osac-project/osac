@@ -64,11 +64,11 @@
         name: "{{ item }}"
         namespace: osac-system
       loop:
-        - pure-tenant-config-ps-new-be-pure
-        - pure-tenant-config-ps-roll-be-pure
-        - pure-tenant-config-ps-existing-be-pure
-        - pure-tenant-config-ps-race-be-pure
-        - pure-tenant-config-ps-blocked-be-pure
+        - pure-tenant-config-ps-new
+        - pure-tenant-config-ps-roll
+        - pure-tenant-config-ps-existing
+        - pure-tenant-config-ps-race
+        - pure-tenant-config-ps-blocked
         - pure-realm-ps-realm
         - pure-realm-ps-roll-broken
       failed_when: false
@@ -108,6 +108,7 @@
             nfs_endpoint: "{{ pure_test_nfs_endpoint | default('192.0.2.20') }}"
             nfs_server: "ps-realm::nfs-server"
             nfs_policy: "ps-realm::nfs-export"
+      no_log: true
 
     - name: Create a second Realm credential Secret (also backend A, for backend scoping test)
       kubernetes.core.k8s:
@@ -128,6 +129,7 @@
             nfs_endpoint: "{{ pure_test_nfs_endpoint | default('192.0.2.20') }}"
             nfs_server: "ps-realm-a2::nfs-server"
             nfs_policy: "ps-realm-a2::nfs-export"
+      no_log: true
 
     - name: Create a third Realm credential Secret (backend B)
       kubernetes.core.k8s:
@@ -148,6 +150,7 @@
             nfs_endpoint: "192.0.2.101"
             nfs_server: "ps-realm-b::nfs-server"
             nfs_policy: "ps-realm-b::nfs-export"
+      no_log: true
 
     # setup.yaml reads the pool from this ConfigMap, so the target seeds it
     # rather than relying on a manually provisioned cluster.
@@ -232,7 +235,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            name: pure-tenant-config-ps-race-be-pure
+            name: pure-tenant-config-ps-race
             namespace: osac-system
           register: _ps_race_secret
 
@@ -271,8 +274,40 @@
 
         # Release the racing tenant so both backend-A Realms look free again,
         # then claim them from outside: the next setup must fail closed. The
-        # Lease goes too, otherwise the competing claim below conflicts with
-        # the tenant this case just onboarded.
+        # controller resources and Lease go too, otherwise the released Realm
+        # keeps serving a tenant whose allocation is gone.
+        - name: Remove the racing tenant's controller resources
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "{{ 'apps/v1' if _kind == 'Deployment' else 'v1' }}"
+            kind: "{{ _kind }}"
+            name: >-
+              {{ ('px-pure-secret-' if _kind == 'Secret' else 'pure-csi-')
+                 ~ (('ps-race' | hash('sha256'))[:16] | lower) }}
+            namespace: osac-csi-backends
+          loop:
+            - Deployment
+            - Service
+            - Secret
+          vars:
+            _kind: "{{ item }}"
+          loop_control:
+            label: "{{ item }}"
+          failed_when: false
+
+        - name: Wait for the racing tenant's controller Pod to stop
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Pod
+            namespace: osac-csi-backends
+            label_selectors:
+              - "osac.openshift.io/tenant=ps-race"
+          register: _ps_race_controller_pods
+          until: _ps_race_controller_pods.resources | length == 0
+          retries: 30
+          delay: 2
+          failed_when: false
+
         - name: Release the racing tenant's allocation
           kubernetes.core.k8s:
             state: absent
@@ -283,7 +318,7 @@
           loop:
             - api_version: v1
               kind: Secret
-              name: pure-tenant-config-ps-race-be-pure
+              name: pure-tenant-config-ps-race
             - api_version: coordination.k8s.io/v1
               kind: Lease
               name: pure-realm-claim-ps-realm-a2
@@ -344,7 +379,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            name: pure-tenant-config-ps-blocked-be-pure
+            name: pure-tenant-config-ps-blocked
             namespace: osac-system
           register: _ps_blocked_secret
 
@@ -366,7 +401,7 @@
           loop:
             - api_version: v1
               kind: Secret
-              name: pure-tenant-config-ps-race-be-pure
+              name: pure-tenant-config-ps-race
             - api_version: coordination.k8s.io/v1
               kind: Lease
               name: pure-realm-claim-ps-realm
@@ -418,7 +453,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-new-be-pure
+        name: pure-tenant-config-ps-new
         namespace: osac-system
       register: _ps_secret
 
@@ -438,11 +473,12 @@
       ansible.builtin.assert:
         that:
           - (_ps_secret.resources[0].data | list | sort) ==
-            ['api_token', 'mgmt_endpoint', 'nfs_endpoint', 'nfs_policy',
-             'nfs_server', 'realm_name', 'storage_provider_type', 'tenant_uid_hash']
+            ['api_token', 'csi_controller_endpoint', 'mgmt_endpoint',
+             'nfs_endpoint', 'nfs_policy', 'nfs_server', 'realm_name',
+             'storage_provider_type', 'tenant_uid_hash']
         fail_msg: >-
           Hub Secret fields are {{ _ps_secret.resources[0].data | list | sort }}
-        success_msg: "Hub Secret carries all eight fields"
+        success_msg: "Hub Secret carries all nine fields"
 
     - name: Assert the Realm-qualified resource names were recorded
       ansible.builtin.assert:
@@ -450,7 +486,11 @@
           - (_ps_secret.resources[0].data.realm_name | b64decode) == 'ps-realm'
           - (_ps_secret.resources[0].data.nfs_server | b64decode) == 'ps-realm::nfs-server'
           - (_ps_secret.resources[0].data.nfs_policy | b64decode) == 'ps-realm::nfs-export'
-        fail_msg: "Hub Secret does not record the Realm-qualified resource names"
+          - >-
+            (_ps_secret.resources[0].data.csi_controller_endpoint | b64decode) ==
+            'pure-csi-' ~ (('ps-new' | hash('sha256'))[:16] | lower) ~
+            '.osac-csi-backends.svc:50051'
+        fail_msg: "Hub Secret does not record the Realm-qualified names or controller endpoint"
         success_msg: "Hub Secret records the Realm-qualified resource names"
 
     - name: Assert the dispatcher received a populated tenant config
@@ -488,7 +528,7 @@
   tasks:
     - name: Get the mock FlashBlade call log
       ansible.builtin.uri:
-        url: "https://127.0.0.1:18444/_calls"
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_calls"
         validate_certs: false
         method: GET
         return_content: true
@@ -521,9 +561,9 @@
 
 # ── Re-onboarding an already-provisioned tenant (AC-2) ──
 #
-# Re-running setup is the design's sanctioned token-rotation path, so the
-# idempotency short-circuit must reuse the existing Realm without skipping the
-# hub Secret write -- a rotated Realm token has to reach the Secret.
+# Re-running setup must reuse the existing Realm without short-circuiting the
+# hub Secret write, so a changed tenant_uid still reaches the Secret. This case
+# does not rotate the array token: rewriting the Secret is not token rotation.
 - name: "Pure Storage Setup - Re-onboarding rewrites the Secret"
   hosts: localhost
   gather_facts: false
@@ -549,23 +589,28 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-new-be-pure
+        name: pure-tenant-config-ps-new
         namespace: osac-system
       register: _ps_secret_rerun
 
-    # The Secret write is what rotates the token, so it must still happen on a
-    # run that provisions nothing. Asserting the full field set catches a
-    # short-circuit that skips the write and leaves the first run's Secret.
+    # The Secret write must still happen on a run that provisions nothing.
+    # Asserting the full field set catches a short-circuit that skips the
+    # write and leaves the first run's Secret.
     - name: Assert the re-run rewrote a complete hub Secret
       ansible.builtin.assert:
         that:
           - (_ps_secret_rerun.resources[0].data | list | sort) ==
-            ['api_token', 'mgmt_endpoint', 'nfs_endpoint', 'nfs_policy',
-             'nfs_server', 'realm_name', 'storage_provider_type', 'tenant_uid_hash']
+            ['api_token', 'csi_controller_endpoint', 'mgmt_endpoint',
+             'nfs_endpoint', 'nfs_policy', 'nfs_server', 'realm_name',
+             'storage_provider_type', 'tenant_uid_hash']
           - (_ps_secret_rerun.resources[0].data.realm_name | b64decode) == 'ps-realm'
           - (_ps_secret_rerun.resources[0].data.nfs_server | b64decode) == 'ps-realm::nfs-server'
           - (_ps_secret_rerun.resources[0].data.nfs_policy | b64decode) == 'ps-realm::nfs-export'
           - (_ps_secret_rerun.resources[0].data.tenant_uid_hash | b64decode) == 'rerun-ui'
+          - >-
+            (_ps_secret_rerun.resources[0].data.csi_controller_endpoint | b64decode) ==
+            'pure-csi-' ~ (('ps-new' | hash('sha256'))[:16] | lower) ~
+            '.osac-csi-backends.svc:50051'
         fail_msg: >-
           Hub Secret after re-onboarding:
           {{ _ps_secret_rerun.resources[0].data | list | sort }}
@@ -582,20 +627,14 @@
           {{ storage_provider_tenant_configs['be-pure'] | default('absent') }}
         success_msg: "Re-onboarding returned the tenant config to the dispatcher"
 
-# ── Rollback before the Realm is selected must not touch the Secret (AC-11) ──
+# ── A post-classification failure must not touch the Secret (AC-11) ──
 #
-# The dangerous case is a failure before select_realm has read the tenant's
-# Secret -- a lease that times out, a mistyped PURE_REALM_POOL -- because the
-# rescue then runs with nothing recording that the tenant was already
-# onboarded. Deleting the Secret there would release the Realm to the next
-# tenant while this tenant's filesystems still exist on it. A pool entry
-# missing secret_name is used as the trigger: pool validation is the last step
-# before the Secret is read, so it fails on the far side of that boundary.
-#
-# An empty pool would not do: for an already-onboarded tenant the reuse branch
-# reads the Secret first and fails later, with _pure_secret_preexisting already
-# true -- the safe side of the same boundary.
-- name: "Pure Storage Setup - A failure before Realm selection keeps the Secret"
+# setup.yaml reads the tenant Secret and records _pure_secret_preexisting
+# before it validates the Realm pool, so a malformed pool exercises the
+# post-classification rollback boundary: ownership is known when rescue runs,
+# and deleting the Secret would release the Realm while this tenant's
+# filesystems still exist on it. The Lease must also keep its holder.
+- name: "Pure Storage Setup - A post-classification failure keeps the Secret"
   hosts: localhost
   gather_facts: false
 
@@ -661,11 +700,19 @@
                   [{"realm_name": "ps-realm",
                     "secret_name": "pure-realm-ps-realm"}]
 
+    - name: Read the onboarded tenant's Realm claim after the failed run
+      kubernetes.core.k8s_info:
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: pure-realm-claim-ps-realm
+        namespace: "{{ pure_storage_config_namespace }}"
+      register: _ps_untouched_lease
+
     - name: Read the onboarded tenant's hub Secret after the failed run
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-new-be-pure
+        name: pure-tenant-config-ps-new
         namespace: osac-system
       register: _ps_untouched
 
@@ -675,6 +722,8 @@
           - _ps_untouched.resources | length == 1
           - (_ps_untouched.resources[0].data.realm_name | b64decode) == 'ps-realm'
           - _ps_untouched.resources[0].metadata.labels['osac.openshift.io/pure-realm'] == 'ps-realm'
+          - _ps_untouched_lease.resources | length == 1
+          - _ps_untouched_lease.resources[0].spec.holderIdentity == 'ps-new/be-pure'
         fail_msg: >-
           Rollback deleted the hub Secret of an already-onboarded tenant after a
           failure that never reached Realm selection, releasing its Realm
@@ -704,8 +753,8 @@
         name: "{{ item }}"
         namespace: osac-system
       loop:
-        - pure-tenant-config-ps-roll-be-pure
-        - pure-tenant-config-ps-new-be-pure
+        - pure-tenant-config-ps-roll
+        - pure-tenant-config-ps-new
 
     # The Realm is claimable, so setup takes its claim Lease, and only then
     # discovers the pool entry is unusable (no api_token to extract).
@@ -794,7 +843,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-roll-be-pure
+        name: pure-tenant-config-ps-roll
         namespace: osac-system
       register: _ps_rolled_back
 
@@ -842,7 +891,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: pure-tenant-config-ps-existing-be-pure
+            name: pure-tenant-config-ps-existing
             namespace: osac-system
             labels:
               osac.openshift.io/tenant: ps-existing
@@ -879,7 +928,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-existing-be-pure
+        name: pure-tenant-config-ps-existing
         namespace: osac-system
       register: _ps_preexisting
 
@@ -897,7 +946,7 @@
     # shared by all tenants. Setup does not create or delete them.
     - name: Read the Realm's NFS server and export policy from the mock
       ansible.builtin.uri:
-        url: "https://127.0.0.1:18444/api/2.26/{{ item }}"
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/api/2.26/{{ item }}"
         validate_certs: false
         method: GET
         return_content: true
@@ -982,7 +1031,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-backend-b-be-pure-b
+        name: pure-tenant-config-ps-backend-b
         namespace: osac-system
       register: _ps_backend_b_secret
 
@@ -1002,8 +1051,13 @@
 
 # ── Test: Custom resource names (regression for PR review comment) ──
 # This test validates that custom resource names set during Realm provisioning
-# flow through to StorageClass creation without hardcoded derivation.
+# flow through to the tenant allocation without hardcoded derivation.
 # Addresses: https://github.com/osac-project/osac/pull/1531#discussion_r4689944922
+#
+# Mock only: the scenario creates a Realm and service account on the array. A
+# real-array run needs a separate, explicitly enabled procedure with
+# certificate verification and array cleanup, so skip it when mock calls are
+# disabled.
 - name: "Pure Storage Setup - Custom resource names"
   hosts: localhost
   gather_facts: false
@@ -1029,14 +1083,20 @@
           dns_domain: "custom.example.com"
           dns_nameservers:
             - "192.0.2.65"
-          admin_password: "{{ lookup('env', 'PURE_REALM_ADMIN_PASSWORD') | default('PlaceholderPass123!', true) }}"
+          admin_password: >-
+            {{ lookup('env', 'PURE_REALM_ADMIN_PASSWORD')
+               or lookup('password', '/dev/null length=24 chars=ascii_letters,digits') }}
         pure_realm_fb_url: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
-        pure_realm_api_token: "{{ lookup('env', 'PUREFB_API') | default('PLACEHOLDER_DO_NOT_USE_array_admin_token', true) }}"
+        pure_realm_api_token: >-
+          {{ lookup('env', 'PUREFB_API')
+             or lookup('password', '/dev/null length=40 chars=hexdigits') }}
         pure_realm_validate_certs: false
         pure_realm_config_namespace: osac-system
         pure_realm_secret_prefix: "pure-realm-"
         pure_realm_server_name: "{{ custom_server_name }}"
         pure_realm_export_policy_name: "{{ custom_policy_name }}"
+      no_log: true
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Verify Realm credential Secret contains custom names
       kubernetes.core.k8s_info:
@@ -1045,6 +1105,7 @@
         name: pure-realm-ps-realm-custom
         namespace: osac-system
       register: _ps_custom_realm_secret
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Assert custom names are recorded in Realm Secret
       vars:
@@ -1058,6 +1119,7 @@
           Realm Secret does not contain expected custom names.
           Got nfs_server={{ _nfs_server }}, nfs_policy={{ _nfs_policy }}.
           Expected ps-realm-custom::custom-nfs and ps-realm-custom::custom-export.
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Add custom Realm to pool ConfigMap
       kubernetes.core.k8s:
@@ -1075,6 +1137,7 @@
                   {'realm_name': 'ps-realm-custom', 'secret_name': 'pure-realm-ps-realm-custom'}
                 ] | to_json)
               }}
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Run tenant setup to allocate the custom-named Realm
       ansible.builtin.include_role:
@@ -1092,14 +1155,16 @@
         storage_provider_backend_connections:
           be-pure:
             endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Verify tenant allocation Secret contains custom names
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-tenant-config-ps-custom-be-pure
+        name: pure-tenant-config-ps-custom
         namespace: osac-system
       register: _ps_custom_tenant_secret
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Assert custom names flowed through to tenant Secret
       vars:
@@ -1112,6 +1177,7 @@
         fail_msg: >-
           Tenant Secret does not preserve custom names from Realm Secret.
           Got nfs_server={{ _nfs_server }}, nfs_policy={{ _nfs_policy }}.
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Create StorageClass using ensure_storage_class
       ansible.builtin.include_role:
@@ -1130,6 +1196,7 @@
         storage_provider_backend_connections:
           be-pure:
             endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
     - name: Read created StorageClass
       kubernetes.core.k8s_info:
@@ -1137,23 +1204,26 @@
         kind: StorageClass
         name: pure-nfs-ps-custom-default
       register: _ps_custom_sc
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
-    - name: Assert StorageClass uses custom names
+    - name: Assert StorageClass routes through the OSAC CSI datapath
       vars:
-        _sc_nfs_server: "{{ _ps_custom_sc.resources[0].parameters.pure_nfs_server }}"
-        _sc_nfs_policy: "{{ _ps_custom_sc.resources[0].parameters.pure_nfs_policy }}"
+        _params: "{{ _ps_custom_sc.resources[0].parameters }}"
+        _labels: "{{ _ps_custom_sc.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _sc_nfs_server == 'ps-realm-custom::custom-nfs'
-          - _sc_nfs_policy == 'ps-realm-custom::custom-export'
+          - _ps_custom_sc.resources[0].provisioner == 'csi.osac.openshift.io'
+          - _params.tier == 'default'
+          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _labels['osac.openshift.io/tenant'] == 'ps-custom'
         fail_msg: >-
-          StorageClass does not use custom resource names from Realm provisioning.
-          Got pure_nfs_server={{ _sc_nfs_server }}, pure_nfs_policy={{ _sc_nfs_policy }}.
-          Expected ps-realm-custom::custom-nfs and ps-realm-custom::custom-export.
-          This means the name-passing contract is broken.
+          Custom-named StorageClass is not routed through the OSAC datapath.
+          Got provisioner={{ _ps_custom_sc.resources[0].provisioner }},
+          parameters={{ _params }}.
         success_msg: >-
-          Custom resource names flow correctly from Realm provisioning through
-          tenant setup to StorageClass creation.
+          Custom-named tenant routes through the OSAC CSI datapath; the custom
+          Realm names remain recorded in the hub Secret.
+      when: not (pure_test_skip_mock_calls | default(false) | bool)
 
 
 # ── Cleanup ──
@@ -1161,7 +1231,52 @@
   hosts: localhost
   gather_facts: false
 
+  vars:
+    _pure_test_tenants:
+      - ps-new
+      - ps-roll
+      - ps-existing
+      - ps-backend-b
+      - ps-race
+      - ps-blocked
+      - ps-custom
+
   tasks:
+    # Controller resources must go before any Realm is released, and their Pods
+    # must be gone before the claim Leases are deleted, or the Realm returns to
+    # the pool while a controller still serves its filesystems.
+    - name: Remove the test tenants' controller resources
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ 'apps/v1' if _kind == 'Deployment' else 'v1' }}"
+        kind: "{{ _kind }}"
+        name: >-
+          {{ ('px-pure-secret-' if _kind == 'Secret' else 'pure-csi-')
+             ~ ((item.0 | hash('sha256'))[:16] | lower) }}
+        namespace: osac-csi-backends
+      loop: >-
+        {{ _pure_test_tenants
+           | product(['Deployment', 'Service', 'Secret'])
+           | list }}
+      vars:
+        _kind: "{{ item.1 }}"
+      loop_control:
+        label: "{{ item.0 }}/{{ item.1 }}"
+      failed_when: false
+
+    - name: Wait for the test tenants' controller Pods to stop
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: osac-csi-backends
+        label_selectors:
+          - "osac.openshift.io/tenant in ({{ _pure_test_tenants | join(',') }})"
+      register: _pure_test_controller_pods
+      until: _pure_test_controller_pods.resources | length == 0
+      retries: 30
+      delay: 2
+      failed_when: false
+
     - name: Delete the Secrets this target created
       kubernetes.core.k8s:
         state: absent
@@ -1170,13 +1285,13 @@
         name: "{{ item }}"
         namespace: osac-system
       loop:
-        - pure-tenant-config-ps-new-be-pure
-        - pure-tenant-config-ps-roll-be-pure
-        - pure-tenant-config-ps-existing-be-pure
-        - pure-tenant-config-ps-backend-b-be-pure-b
-        - pure-tenant-config-ps-race-be-pure
-        - pure-tenant-config-ps-blocked-be-pure
-        - pure-tenant-config-ps-custom-be-pure
+        - pure-tenant-config-ps-new
+        - pure-tenant-config-ps-roll
+        - pure-tenant-config-ps-existing
+        - pure-tenant-config-ps-backend-b
+        - pure-tenant-config-ps-race
+        - pure-tenant-config-ps-blocked
+        - pure-tenant-config-ps-custom
         - pure-realm-ps-realm
         - pure-realm-ps-realm-a2
         - pure-realm-ps-realm-b
@@ -1222,22 +1337,20 @@
 
     - name: Reset the mock FlashBlade for the next target
       ansible.builtin.uri:
-        url: "https://127.0.0.1:18444/_reset"
+        url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_reset"
         validate_certs: false
         method: GET
       failed_when: false
       when: not (pure_test_skip_mock_calls | default(false) | bool)
 
 
-    - name: Leave a valid Realm pool for the next run
+    - name: Delete the test-owned Realm pool ConfigMap
+      # It pointed at pure-realm-ps-realm, which the task above deletes. Leaving
+      # it behind advertises an unusable Realm to the next consumer.
       kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: pure-realm-pool
-            namespace: osac-system
-          data:
-            PURE_REALM_POOL: '[{"realm_name":"ps-realm","secret_name":"pure-realm-ps-realm"}]'
+        state: absent
+        api_version: v1
+        kind: ConfigMap
+        name: pure-realm-pool
+        namespace: osac-system
       failed_when: false

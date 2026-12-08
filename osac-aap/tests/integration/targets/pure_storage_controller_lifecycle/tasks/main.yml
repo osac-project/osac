@@ -98,6 +98,9 @@
 - name: "Pure Storage Controller Lifecycle - Verify controller creation"
   hosts: localhost
   gather_facts: false
+  # Run the cleanup handler even when a later assertion fails, so a retry
+  # starts without the previous run's controller resources.
+  force_handlers: true
 
   vars:
     pure_storage_config_namespace: osac-system
@@ -125,6 +128,8 @@
       ansible.builtin.set_fact:
         _expected_controller_name: "pure-csi-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
         _expected_secret_name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+      changed_when: true
+      notify: Delete controller lifecycle test resources
 
     - name: Check Deployment exists
       kubernetes.core.k8s_info:
@@ -237,6 +242,39 @@
           Expected: {{ _expected_endpoint }}
           Got: {{ (_hub_secret.resources[0].data.csi_controller_endpoint | default('') | b64decode) or 'missing' }}
         success_msg: "Hub Secret contains correct csi_controller_endpoint: {{ _expected_endpoint }}"
+
+  handlers:
+    - name: Delete controller lifecycle test resources
+      kubernetes.core.k8s:
+        state: absent
+        definition: "{{ item }}"
+      loop:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: "pure-csi-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
+        - apiVersion: v1
+          kind: Service
+          metadata:
+            name: "pure-csi-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: pure-tenant-config-ps-controller-test
+            namespace: osac-system
+        - apiVersion: coordination.k8s.io/v1
+          kind: Lease
+          metadata:
+            name: pure-realm-claim-ps-controller-test-realm
+            namespace: osac-system
+      failed_when: false
 
 
 # ── Test: Rescue block cleanup ──

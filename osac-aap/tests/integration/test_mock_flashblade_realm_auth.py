@@ -39,18 +39,26 @@ def test_realm_token_authorization(mock_fb_url):
     assert resp.status_code == 200, f"Failed to create realm2: {resp.text}"
 
     # Create admins for each realm (following AAP naming convention)
-    admin1_name = f"realm_{realm1}_admin"
-    admin2_name = f"realm_{realm2}_admin"
+    admin1_name = f"{realm1}-osac-admin"
+    admin2_name = f"{realm2}-osac-admin"
 
     resp = requests.post(
         f"{mock_fb_url}/api/2.26/admins?names={admin1_name}",
-        json={"name": admin1_name, "admin_type": "service-account"}
+        json={
+            "name": admin1_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm1}-mgmt-access"}],
+        }
     )
     assert resp.status_code == 200, f"Failed to create admin1: {resp.text}"
 
     resp = requests.post(
         f"{mock_fb_url}/api/2.26/admins?names={admin2_name}",
-        json={"name": admin2_name, "admin_type": "service-account"}
+        json={
+            "name": admin2_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm2}-mgmt-access"}],
+        }
     )
     assert resp.status_code == 200, f"Failed to create admin2: {resp.text}"
 
@@ -149,6 +157,14 @@ def test_realm_token_authorization(mock_fb_url):
     )
     assert resp.status_code == 403, f"Should deny update with wrong token: {resp.text}"
 
+    # The denied PATCH must not have changed the filesystem size.
+    resp = requests.get(
+        f"{mock_fb_url}/api/2.26/file-systems?names={fs1_name}",
+        headers={"x-auth-token": token1}
+    )
+    assert resp.status_code == 200, f"Should read fs1 with correct token: {resp.text}"
+    assert resp.json()["items"][0]["provisioned"] == 21474836480
+
 
 def test_delete_filesystem_by_name(mock_fb_url):
     """Test DELETE file-system by name with realm authorization."""
@@ -157,7 +173,7 @@ def test_delete_filesystem_by_name(mock_fb_url):
 
     # Create realm and admin
     realm_name = "test-realm"
-    admin_name = f"realm_{realm_name}_admin"
+    admin_name = f"{realm_name}-osac-admin"
 
     requests.post(
         f"{mock_fb_url}/api/2.26/realms?names={realm_name}",
@@ -165,7 +181,11 @@ def test_delete_filesystem_by_name(mock_fb_url):
     )
     requests.post(
         f"{mock_fb_url}/api/2.26/admins?names={admin_name}",
-        json={"name": admin_name, "admin_type": "service-account"}
+        json={
+            "name": admin_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm_name}-mgmt-access"}],
+        }
     )
 
     # Issue token

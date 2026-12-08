@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
@@ -102,6 +103,16 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	if req.Protocol != v1alpha1.VolumeProtocolNFS {
 		return VendorCreateVolumeResponse{}, fmt.Errorf(
 			"vendor provisioner supports only NFS volumes; protocol %q is not yet implemented", req.Protocol)
+	}
+
+	// Reject sizes whose byte count would overflow int64 before multiplying.
+	// The Volume CRD does not cap spec.sizeGiB, and a wrapped RequiredBytes
+	// would ask the backend for a much smaller volume than recorded.
+	const maxSizeGiB = math.MaxInt64 / bytesPerGiB
+	if req.SizeGiB > maxSizeGiB {
+		return VendorCreateVolumeResponse{}, fmt.Errorf(
+			"volume %q requests %d GiB, exceeding the CSI capacity limit of %d GiB",
+			req.Name, req.SizeGiB, int64(maxSizeGiB))
 	}
 
 	cfg, err := p.readTenantConfig(ctx, req.Tenant)

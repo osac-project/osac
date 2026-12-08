@@ -29,7 +29,7 @@ The installation manifests are in `pure-csi-manifests/`:
 ## Installation Steps
 
 ```bash
-cd tests/manual/pure-csi-manifests
+cd tests/manual/pure/pure-csi-manifests
 
 # 1. Create namespaces
 kubectl apply -f 00-namespaces.yaml
@@ -37,13 +37,25 @@ kubectl apply -f 00-namespaces.yaml
 # 2. Apply CRDs
 kubectl apply -f 05-purevolumes-crd.yaml -f 06-storagenodeinitiators-crd.yaml
 
-# 3. Deploy controller
+# 3. Create the FlashBlade credential Secret in both namespaces.
+#    The controller mounts the whole Secret; the node plugin mounts its
+#    pure.json key. Both workloads read the same Secret name.
+cat > /tmp/pure.json <<'EOF'
+{"FlashBlades":[{"MgmtEndPoint":"<mgmt-endpoint>","NFSEndPoint":"<nfs-endpoint>","APIToken":"<realm-token>","Realm":"<realm>"}]}
+EOF
+for ns in osac-csi osac-csi-backends; do
+  kubectl -n "$ns" create secret generic pure-csi-credentials \
+    --from-file=pure.json=/tmp/pure.json
+done
+rm -f /tmp/pure.json
+
+# 4. Deploy controller
 kubectl apply -f 20-controller.yaml
 
-# 4. Deploy node DaemonSet
+# 5. Deploy node DaemonSet
 kubectl apply -f 30-node.yaml
 
-# 5. Register CSIDriver
+# 6. Register CSIDriver
 kubectl apply -f 40-csidriver.yaml
 ```
 

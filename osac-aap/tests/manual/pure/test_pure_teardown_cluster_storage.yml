@@ -64,9 +64,8 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Verify StorageClasses were deleted
       kubernetes.core.k8s_info:
@@ -112,9 +111,8 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Verify resources still deleted after second run
       kubernetes.core.k8s_info:

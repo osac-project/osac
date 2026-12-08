@@ -30,12 +30,40 @@
       ansible.builtin.debug:
         msg: "Realm pool: {{ (_pool_check.resources[0].data.PURE_REALM_POOL | from_json) if _pool_check.resources | length > 0 else 'NOT FOUND' }}"
 
-    - name: Clean up from previous test run
+    - name: Read any leftover hub Secret from a previous run
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "pure-tenant-config-{{ test_tenant }}"
+        namespace: "{{ test_namespace }}"
+      register: _previous_hub_secret
+      no_log: true
+
+    - name: Derive the previous Realm claim Lease name
+      when: _previous_hub_secret.resources | length > 0
+      ansible.builtin.set_fact:
+        _previous_realm_lease_name: >-
+          {{ ('pure-realm-claim-' ~ _previous_hub_secret.resources[0].metadata.labels['osac.openshift.io/pure-realm'])
+             | lower | regex_replace('[^a-z0-9.-]', '-')
+             | regex_replace('^[.-]+', '') | regex_replace('[.-]+$', '') }}
+
+    # Release the Lease first: a leftover claim would keep the Realm
+    # unavailable to other tenants even after the hub Secret is gone.
+    - name: Clean up the previous Realm claim Lease
+      when: _previous_hub_secret.resources | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ _previous_realm_lease_name }}"
+        namespace: "{{ test_namespace }}"
+
+    - name: Clean up the previous hub Secret
       kubernetes.core.k8s:
         state: absent
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
 
     - name: Run Pure Storage setup through storage_provider dispatcher
@@ -58,9 +86,8 @@
                 protocol: nfs
                 provider: pure
                 backend_id: "{{ test_backend_id }}"
-            storage_provider_backend_connections:
-              "{{ test_backend_id }}":
-                endpoint: "10.3.11.50"
+            storage_provider_backend_connections: >-
+              {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
       rescue:
         - name: Show setup failure details
           ansible.builtin.debug:
@@ -77,9 +104,10 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret
+      no_log: true
 
     - name: Assert hub Secret was created
       ansible.builtin.assert:
@@ -152,17 +180,17 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Verify same Realm was reused
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_rerun
+      no_log: true
 
     - name: Assert reused same Realm
       vars:

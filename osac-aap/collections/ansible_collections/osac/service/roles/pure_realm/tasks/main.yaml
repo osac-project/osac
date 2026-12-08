@@ -46,6 +46,15 @@
       '{{ pure_realm_secret_prefix }}{{ realm.name | default('') }}'.
     quiet: true
 
+# Accept either a bare authority or a URL. The REST calls below add https://,
+# and the FlashBlade SDK does too, so normalize once to avoid https://https://.
+- name: "Normalize the FlashBlade management endpoint"
+  ansible.builtin.set_fact:
+    _pure_realm_fb_host: >-
+      {{ pure_realm_fb_url
+         | regex_replace('^https?://', '')
+         | regex_replace('/+$', '') }}
+
 - name: "Reset the per-Realm facts"
   ansible.builtin.set_fact:
     _pure_realm_dns_access_id: ""
@@ -53,7 +62,7 @@
 
 - name: "Open a session on the FlashBlade"
   ansible.builtin.uri:
-    url: "https://{{ pure_realm_fb_url }}/api/login"
+    url: "https://{{ _pure_realm_fb_host }}/api/login"
     method: POST
     headers:
       api-token: "{{ pure_realm_api_token }}"
@@ -81,7 +90,7 @@
 - name: "Create the Realm"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/realms?names={{ realm.name }}&without_default_access_list=true
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/realms?names={{ realm.name }}&without_default_access_list=true
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -177,7 +186,7 @@
 
 - name: "Make the global DNS accessible to the Realm"
   ansible.builtin.uri:
-    url: "https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
+    url: "https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -222,12 +231,12 @@
     mtu: "{{ pure_realm_subnet_mtu }}"
     lag: "{{ pure_realm_subnet_lag }}"
     state: present
-    fb_url: "{{ pure_realm_fb_url }}"
+    fb_url: "{{ _pure_realm_fb_host }}"
     api_token: "{{ pure_realm_api_token }}"
 
 - name: "Make the subnet accessible to the Realm"
   ansible.builtin.uri:
-    url: "https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
+    url: "https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -265,7 +274,7 @@
 - name: "Create the Realm's NFS server (without DNS initially)"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -291,7 +300,7 @@
 - name: "Attach the server to global DNS"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
     method: PATCH
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -320,7 +329,7 @@
 - name: "Attach a data VIP to the Realm's server"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/network-interfaces?names={{ realm.name }}::{{ pure_realm_interface_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/network-interfaces?names={{ realm.name }}::{{ pure_realm_interface_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -355,7 +364,7 @@
 - name: "Create the Realm-scoped DNS served from the VIP"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/dns?names={{ realm.name }}::{{ pure_realm_dns_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/dns?names={{ realm.name }}::{{ pure_realm_dns_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -387,7 +396,7 @@
 - name: "Switch the Realm's server onto the Realm-scoped DNS"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
     method: PATCH
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -417,7 +426,7 @@
 - name: "Revoke the Realm's access to the global DNS"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_access_id }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_access_id }}
     method: DELETE
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -444,7 +453,7 @@
 - name: "Create the Realm's NFS export policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -476,7 +485,7 @@
 - name: "Create the Realm's TLS-only NFS export policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_tls_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_tls_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -514,7 +523,7 @@
 #   everpure.flashblade.purefb_s3acc:
 #     name: "{{ realm.name }}::{{ pure_realm_s3_account_name }}"
 #     state: present
-#     fb_url: "{{ pure_realm_fb_url }}"
+#     fb_url: "{{ _pure_realm_fb_host }}"
 #     api_token: "{{ pure_realm_api_token }}"
 #
 # - name: "Export the object store account through the Realm's server"
@@ -525,7 +534,7 @@
 - name: "Create the Realm's management access policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/management-access-policies?names={{ realm.name }}-{{ pure_realm_admin_policy_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/management-access-policies?names={{ realm.name }}-{{ pure_realm_admin_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -559,7 +568,7 @@
 - name: "Create the Realm's service account"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/admins?names={{ realm.name }}-{{ pure_realm_admin_user }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/admins?names={{ realm.name }}-{{ pure_realm_admin_user }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -591,7 +600,7 @@
     common_name: "{{ realm.interface_address }}"
     generate: true
     state: present
-    fb_url: "{{ pure_realm_fb_url }}"
+    fb_url: "{{ _pure_realm_fb_host }}"
     api_token: "{{ pure_realm_api_token }}"
 
 # The policy and its interface binding are issued directly like the other
@@ -599,7 +608,7 @@
 - name: "Create the Realm's TLS policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/tls-policies?names={{ realm.name }}::{{ pure_realm_tls_policy_name }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/tls-policies?names={{ realm.name }}::{{ pure_realm_tls_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -634,7 +643,7 @@
       }}&member_names={{ realm.name }}::{{ pure_realm_interface_name }}
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/tls-policies/network-interfaces?{{ _tls_members_query }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/tls-policies/network-interfaces?{{ _tls_members_query }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -660,7 +669,7 @@
 - name: "Generate the Realm-scoped API token"
   ansible.builtin.uri:
     url: >-
-      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/admins/api-tokens?admin_names={{ realm.name }}-{{ pure_realm_admin_user }}
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/admins/api-tokens?admin_names={{ realm.name }}-{{ pure_realm_admin_user }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -705,6 +714,31 @@
 # Realm as claimed by a tenant, and osac.templates.pure_storage scans this
 # same namespace for it. Labelling the credential Secret with it would make
 # every Realm look permanently assigned.
+- name: "Read any existing Realm credential Secret"
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ pure_realm_secret_prefix }}{{ realm.name }}"
+    namespace: "{{ pure_realm_config_namespace }}"
+  register: _pure_realm_existing_secret
+  no_log: true
+
+# Realm names are array-scoped, but the hub Secret is not. Refuse to overwrite
+# a Secret that belongs to a different FlashBlade management endpoint.
+- name: "Reject a Realm name already registered to another array"
+  ansible.builtin.fail:
+    msg: >-
+      Realm '{{ realm.name }}' already has credentials for management endpoint
+      '{{ _pure_realm_existing_secret.resources[0].data.mgmt_endpoint | default('') | b64decode }}',
+      not '{{ _pure_realm_fb_host }}'.
+  when:
+    - _pure_realm_existing_secret.resources | length > 0
+    - >-
+      (_pure_realm_existing_secret.resources[0].data.mgmt_endpoint
+       | default('') | b64decode
+       | regex_replace('^https?://', '')
+       | regex_replace('/+$', '')) != _pure_realm_fb_host
+
 - name: "Record the Realm credentials on the hub"
   kubernetes.core.k8s:
     state: present
@@ -720,7 +754,7 @@
       stringData:
         realm_name: "{{ realm.name }}"
         api_token: "{{ _pure_realm_token }}"
-        mgmt_endpoint: "{{ pure_realm_fb_url }}"
+        mgmt_endpoint: "{{ _pure_realm_fb_host }}"
         nfs_endpoint: "{{ realm.interface_address }}"
         nfs_server: "{{ realm.name }}::{{ pure_realm_server_name }}"
         nfs_policy: "{{ realm.name }}::{{ pure_realm_export_policy_name }}"

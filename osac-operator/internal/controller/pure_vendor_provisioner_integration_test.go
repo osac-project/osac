@@ -30,6 +30,7 @@ import (
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
@@ -127,20 +128,33 @@ var _ = Describe("PureVendorProvisioner Integration", func() {
 	})
 
 	AfterEach(func() {
-		// Clean up Volume
+		// Clean up Volume. Re-read through RetryOnConflict so a stale copy
+		// cannot leave the retained test-pure-vol behind for the next spec.
 		volKey := types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}
-		existingVol := &osacv1alpha1.Volume{}
-		if err := k8sClient.Get(testCtx, volKey, existingVol); err == nil {
+		Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			existingVol := &osacv1alpha1.Volume{}
+			if err := k8sClient.Get(testCtx, volKey, existingVol); err != nil {
+				return client.IgnoreNotFound(err)
+			}
 			existingVol.Finalizers = nil
-			_ = k8sClient.Update(testCtx, existingVol)
-			_ = k8sClient.Delete(testCtx, existingVol)
+			return k8sClient.Update(testCtx, existingVol)
+		})).To(Succeed())
+		existingVol := &osacv1alpha1.Volume{}
+		err := k8sClient.Get(testCtx, volKey, existingVol)
+		if err == nil {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(testCtx, existingVol))).To(Succeed())
+		} else if !apierrors.IsNotFound(err) {
+			Expect(err).ToNot(HaveOccurred())
 		}
 
 		// Clean up Secret
 		secretKey := types.NamespacedName{Name: pureSecret.Name, Namespace: pureSecret.Namespace}
 		existingSecret := &corev1.Secret{}
-		if err := k8sClient.Get(testCtx, secretKey, existingSecret); err == nil {
-			_ = k8sClient.Delete(testCtx, existingSecret)
+		err = k8sClient.Get(testCtx, secretKey, existingSecret)
+		if err == nil {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(testCtx, existingSecret))).To(Succeed())
+		} else if !apierrors.IsNotFound(err) {
+			Expect(err).ToNot(HaveOccurred())
 		}
 		// Note: Don't delete osac-system namespace - it's shared across test suite
 	})
@@ -323,10 +337,16 @@ var _ = Describe("PureVendorProvisioner Integration", func() {
 			Expect(fakePureCSI.deleteReq.GetVolumeId()).To(Equal("pure-vol-123"))
 			Expect(fakePureCSI.deleteReq.GetSecrets()).To(BeEmpty())
 
-			// Verify Volume removed
+			// Third reconcile removes the finalizer from the Deleted volume
+			_, err = reconciler.Reconcile(testCtx, mcreconcile.Request{
+				Request: reconcile.Request{NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}},
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			// Verify the Volume is actually gone, not merely absent from output
 			deleted := &osacv1alpha1.Volume{}
 			err = k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, deleted)
-			Expect(client.IgnoreNotFound(err)).ToNot(HaveOccurred())
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected Volume to be deleted, got %v", err)
 		})
 
 		It("should treat NotFound delete errors as success", func() {
@@ -362,10 +382,16 @@ var _ = Describe("PureVendorProvisioner Integration", func() {
 			})
 			Expect(err).ToNot(HaveOccurred())
 
-			// Verify Volume removed
+			// Third reconcile removes the finalizer from the Deleted volume
+			_, err = reconciler.Reconcile(testCtx, mcreconcile.Request{
+				Request: reconcile.Request{NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}},
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			// Verify the Volume is actually gone, not merely absent from output
 			deleted := &osacv1alpha1.Volume{}
 			err = k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, deleted)
-			Expect(client.IgnoreNotFound(err)).ToNot(HaveOccurred())
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected Volume to be deleted, got %v", err)
 		})
 	})
 })

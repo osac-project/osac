@@ -30,20 +30,24 @@ def start_mock_server():
 
     # Wait for server to start
     base_url = "http://127.0.0.1:18444"
-    for i in range(50):  # Increase retries
+    for _ in range(50):
         try:
-            resp = requests.get(f"{base_url}/_reset", timeout=1)
+            # Use the read-only version probe so startup does not reset state
+            # owned by a concurrently running test.
+            resp = requests.get(f"{base_url}/api_version", timeout=1)
             if resp.status_code == 200:
                 print("✓ Mock FlashBlade server started")
                 return proc, base_url
-        except requests.exceptions.ConnectionError:
-            time.sleep(0.2)  # Longer sleep
-        except requests.exceptions.Timeout:
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout):
             time.sleep(0.2)
 
-    # If we get here, capture output for debugging
-    stdout, _ = proc.communicate(timeout=1)
+    # Reap the child before raising so a failed start leaves no zombie.
     proc.kill()
+    try:
+        stdout, _ = proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        stdout = b""
     error_msg = f"Failed to start mock FlashBlade server. Output:\n{stdout.decode() if stdout else 'No output'}"
     raise RuntimeError(error_msg)
 
@@ -74,18 +78,26 @@ def test_realm_token_authorization(base_url):
     print(f"✓ Created realm '{realm2}'")
 
     # Create admins for each realm (following AAP naming convention)
-    admin1_name = f"realm_{realm1}_admin"
-    admin2_name = f"realm_{realm2}_admin"
+    admin1_name = f"{realm1}-osac-admin"
+    admin2_name = f"{realm2}-osac-admin"
 
     resp = requests.post(
         f"{base_url}/api/2.26/admins?names={admin1_name}",
-        json={"name": admin1_name, "admin_type": "service-account"}
+        json={
+            "name": admin1_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm1}-mgmt-access"}],
+        }
     )
     assert resp.status_code == 200, f"Failed to create admin1: {resp.text}"
 
     resp = requests.post(
         f"{base_url}/api/2.26/admins?names={admin2_name}",
-        json={"name": admin2_name, "admin_type": "service-account"}
+        json={
+            "name": admin2_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm2}-mgmt-access"}],
+        }
     )
     assert resp.status_code == 200, f"Failed to create admin2: {resp.text}"
     print(f"✓ Created realm admins")
@@ -197,6 +209,15 @@ def test_realm_token_authorization(base_url):
     assert resp.status_code == 403, f"Should deny update with wrong token: {resp.text}"
     print(f"✓ Denied update to fs1 with wrong token (403)")
 
+    # The denied PATCH must not have changed the filesystem size.
+    resp = requests.get(
+        f"{base_url}/api/2.26/file-systems?names={fs1_name}",
+        headers={"x-auth-token": token1}
+    )
+    assert resp.status_code == 200, f"Should read fs1 with correct token: {resp.text}"
+    assert resp.json()["items"][0]["provisioned"] == 21474836480
+    print("✓ Denied PATCH left fs1 at 20 GiB")
+
     print("\n✓ All realm token authorization tests passed")
 
 
@@ -209,7 +230,7 @@ def test_delete_filesystem_by_name(base_url):
 
     # Create realm and admin
     realm_name = "test-realm"
-    admin_name = f"realm_{realm_name}_admin"
+    admin_name = f"{realm_name}-osac-admin"
 
     requests.post(
         f"{base_url}/api/2.26/realms?names={realm_name}",
@@ -217,7 +238,11 @@ def test_delete_filesystem_by_name(base_url):
     )
     requests.post(
         f"{base_url}/api/2.26/admins?names={admin_name}",
-        json={"name": admin_name, "admin_type": "service-account"}
+        json={
+            "name": admin_name,
+            "admin_type": "service-account",
+            "management_access_policies": [{"name": f"{realm_name}-mgmt-access"}],
+        }
     )
     print(f"✓ Created realm '{realm_name}' and admin")
 

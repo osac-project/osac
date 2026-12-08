@@ -6,11 +6,13 @@
 #
 # Format matches samples/pure_realms_extra_vars.yml
 
-# FlashBlade management endpoint (can be overridden by PUREFB_URL env var)
-fb_url: "https://10.3.11.50"
+# FlashBlade management endpoint, bare authority (can be overridden by
+# PUREFB_URL env var). Do not add a scheme: the role prepends https://.
+fb_url: "10.3.11.50"
 
-# Disable certificate validation for self-signed certs
-pure_realm_validate_certs: false
+# Certificate validation stays on by default. Only override this in an
+# isolated lab whose management certificate cannot be verified.
+pure_realm_validate_certs: true
 
 # List of Realms to provision
 realms:

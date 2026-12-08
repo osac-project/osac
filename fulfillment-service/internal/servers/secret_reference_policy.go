@@ -48,7 +48,8 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 		return filter, nil
 	}
 	ids := exactSecretReferenceIDFiltersInAST(parsed.NativeRep().Expr(), s.filterDesc)
-	if len(ids) == 0 {
+	hasEmptyIDEquality := hasEmptySecretReferenceIDEqualities(parsed.NativeRep().Expr(), s.filterDesc)
+	if len(ids) == 0 && !hasEmptyIDEquality {
 		return filter, nil
 	}
 
@@ -56,9 +57,13 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 	for _, id := range ids {
 		requests = append(requests, secretReferenceLookupRequest{id: id})
 	}
-	results, err := s.secretBatchLookup(ctx, requests)
-	if err != nil {
-		return "", err
+	results := make(map[secretReferenceLookupRequest]secretReferenceLookupResult, len(requests))
+	if len(requests) > 0 {
+		var err error
+		results, err = s.secretBatchLookup(ctx, requests)
+		if err != nil {
+			return "", err
+		}
 	}
 	protectedIDs := make(map[string]struct{})
 	for _, request := range requests {
@@ -83,7 +88,7 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 			protectedIDs[request.id] = struct{}{}
 		}
 	}
-	if len(protectedIDs) == 0 {
+	if len(protectedIDs) == 0 && !hasEmptyIDEquality {
 		return filter, nil
 	}
 
@@ -91,8 +96,27 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 	// equality against one of those IDs to false before the DAO evaluates the filter,
 	// preserving other OR branches without allowing a hidden ID to affect results or totals.
 	rewritten := ast.Copy(parsed.NativeRep())
+	redactProtectedSecretReferenceIDEqualities(rewritten.Expr(), s.filterDesc, protectedIDs)
+	// Unparsing prefers the original source form of CEL macros. Redact those source
+	// expressions too, or the expanded-tree change would be lost during serialization.
+	for id, macroCall := range rewritten.SourceInfo().MacroCalls() {
+		redactProtectedSecretReferenceIDEqualities(macroCall, s.filterDesc, protectedIDs)
+		rewritten.SourceInfo().SetMacroCall(id, macroCall)
+	}
+	redactedFilter, err := cel.ExprToString(rewritten.Expr(), rewritten.SourceInfo())
+	if err != nil {
+		return "", fmt.Errorf("failed to redact protected Secret ID filter: %w", err)
+	}
+	return redactedFilter, nil
+}
+
+func redactProtectedSecretReferenceIDEqualities(
+	root ast.Expr,
+	descriptor protoreflect.MessageDescriptor,
+	protectedIDs map[string]struct{},
+) {
 	factory := ast.NewExprFactory()
-	ast.PreOrderVisit(rewritten.Expr(), ast.NewExprVisitor(func(expression ast.Expr) {
+	ast.PreOrderVisit(root, ast.NewExprVisitor(func(expression ast.Expr) {
 		if expression.Kind() != ast.CallKind {
 			return
 		}
@@ -102,18 +126,35 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 		}
 		args := call.Args()
 		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
-			id, ok := secretReferenceIDLiteral(pair[0], pair[1], s.filterDesc)
-			if _, protected := protectedIDs[id]; ok && protected {
+			id, ok := secretReferenceIDStringLiteral(pair[0], pair[1], descriptor)
+			_, protected := protectedIDs[id]
+			if ok && (id == "" || protected) {
 				expression.SetKindCase(factory.NewLiteral(expression.ID(), celtypes.False))
 				return
 			}
 		}
 	}))
-	redactedFilter, err := cel.ExprToString(rewritten.Expr(), rewritten.SourceInfo())
-	if err != nil {
-		return "", fmt.Errorf("failed to redact protected Secret ID filter: %w", err)
-	}
-	return redactedFilter, nil
+}
+
+func hasEmptySecretReferenceIDEqualities(root ast.Expr, descriptor protoreflect.MessageDescriptor) bool {
+	found := false
+	ast.PreOrderVisit(root, ast.NewExprVisitor(func(current ast.Expr) {
+		if found || current.Kind() != ast.CallKind {
+			return
+		}
+		call := current.AsCall()
+		if call.FunctionName() != operators.Equals || len(call.Args()) != 2 {
+			return
+		}
+		args := call.Args()
+		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
+			if id, ok := secretReferenceIDStringLiteral(pair[0], pair[1], descriptor); ok && id == "" {
+				found = true
+				return
+			}
+		}
+	}))
+	return found
 }
 
 func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.MessageDescriptor) ([]string, bool) {
@@ -160,11 +201,20 @@ func secretReferenceIDLiteral(
 	valueExpr ast.Expr,
 	descriptor protoreflect.MessageDescriptor,
 ) (string, bool) {
+	id, ok := secretReferenceIDStringLiteral(fieldExpr, valueExpr, descriptor)
+	return id, ok && id != ""
+}
+
+func secretReferenceIDStringLiteral(
+	fieldExpr ast.Expr,
+	valueExpr ast.Expr,
+	descriptor protoreflect.MessageDescriptor,
+) (string, bool) {
 	if fieldExpr.Kind() != ast.SelectKind || valueExpr.Kind() != ast.LiteralKind {
 		return "", false
 	}
 	literal, ok := valueExpr.AsLiteral().Value().(string)
-	if !ok || literal == "" || !isSecretReferenceIDPath(resolveSelectPath(fieldExpr.AsSelect()), descriptor) {
+	if !ok || !isSecretReferenceIDPath(resolveSelectPath(fieldExpr.AsSelect()), descriptor) {
 		return "", false
 	}
 	return literal, true

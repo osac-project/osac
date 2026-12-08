@@ -1120,6 +1120,9 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Metadata: privatev1.Metadata_builder{
 				Name: "protected-secret-reference-filter", Tenant: testTenant,
 			}.Build(),
+			Parameters: []*privatev1.ClusterTemplateParameterDefinition{
+				privatev1.ClusterTemplateParameterDefinition_builder{Name: "macro-filter-control"}.Build(),
+			},
 			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{SshKey: protectedRef}.Build(),
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
@@ -1168,6 +1171,15 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(protectedOrVisibleResponse.GetItems()).To(HaveLen(1))
 		Expect(protectedOrVisibleResponse.GetItems()[0].GetMetadata().GetName()).To(Equal("protected-secret-reference-filter"))
 		Expect(protectedOrVisibleResponse.GetItems()[0].GetSpecDefaults().GetSshKey().GetId()).To(BeEmpty())
+
+		protectedMacroFilter := "this.parameters.exists(p, p.name == 'macro-filter-control' && this.spec_defaults.ssh_key.id == '" + protectedID + "')"
+		protectedMacroResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &protectedMacroFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(protectedMacroResponse.GetItems()).To(BeEmpty())
+		Expect(protectedMacroResponse.GetSize()).To(BeZero())
+		Expect(protectedMacroResponse.GetTotal()).To(BeZero())
 
 		repeatedProtectedFilter := "this.spec_defaults.ssh_key.id == '" + protectedID +
 			"' && this.spec_defaults.ssh_key.id == '" + protectedID + "'"

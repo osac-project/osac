@@ -183,8 +183,15 @@ func resolveVASTNFSVolumeConfig(
 		return backendID, VASTNFSConfig{}, status.Error(codes.Unavailable, "cannot resolve the registered VAST backend")
 	}
 	backend := backendResponse.GetObject()
-	if !isOSACManagedVASTNFSBackend(backend) {
-		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume requires an OSAC-managed VAST backend")
+	if backend.GetSpec().GetProvider() != storageProviderVAST {
+		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume tier references a non-VAST backend")
+	}
+	if backend.GetSpec().GetCspManaged() {
+		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS volume provisioning requires an OSAC-managed backend")
+	}
+	if hasBackendCredentialSource(backend.GetSpec().GetCredentials()) {
+		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition,
+			"VAST NFS volume provisioning does not support backend-wide credentials; use the tenant/backend preparation Secret")
 	}
 	config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 	if err != nil {
@@ -194,4 +201,21 @@ func resolveVASTNFSVolumeConfig(
 		return backendID, VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "VAST NFS preparation must provide endpoints.data as a DNS name; VIP pool names are not supported")
 	}
 	return backendID, config, nil
+}
+
+// isTerminalVASTNFSResolutionError identifies configuration and request errors
+// that cannot become valid through a timed retry. A missing preparation Secret
+// is different: tenant onboarding may add it later, so that case remains
+// retryable. Service availability and other transient lookup errors also retry.
+func isTerminalVASTNFSResolutionError(err error) bool {
+	if err == nil || isVASTNFSPreparationSecretNotFound(err) {
+		return false
+	}
+	switch status.Code(err) {
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.NotFound,
+		codes.PermissionDenied, codes.Unauthenticated, codes.Unimplemented:
+		return true
+	default:
+		return false
+	}
 }

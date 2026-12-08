@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -298,6 +299,56 @@ func TestResolveVASTNFSVolumeConfigRejectsVIPPoolNameOnly(t *testing.T) {
 	)
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("pool-name-only error code = %s, want FailedPrecondition", status.Code(err))
+	}
+}
+
+func TestResolveVASTNFSVolumeConfigRejectsBackendWideCredentials(t *testing.T) {
+	tier := privatev1.StorageTier_builder{
+		Metadata: privatev1.Metadata_builder{Name: "gold", Tenant: "shared"}.Build(),
+		Spec: privatev1.StorageTierSpec_builder{
+			Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
+			Backends: []*privatev1.BackendAssociation{
+				privatev1.BackendAssociation_builder{BackendId: "backend-a"}.Build(),
+			},
+		}.Build(),
+	}.Build()
+	backend := endpointOnlyVASTBackend("backend-a", "vast-east")
+	backend.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{Username: "legacy-admin"}.Build())
+	backends := &preparationTestBackends{
+		items: map[string]*privatev1.StorageBackend{"backend-a": backend},
+		calls: make(map[string]int),
+	}
+
+	_, _, err := resolveVASTNFSVolumeConfig(
+		context.Background(),
+		&preparationTestTiers{items: []*privatev1.StorageTier{tier}},
+		backends,
+		&preparationTestSecrets{},
+		"acme",
+		"gold",
+	)
+	if status.Code(err) != codes.FailedPrecondition ||
+		!strings.Contains(status.Convert(err).Message(), "backend-wide credentials") {
+		t.Fatalf("credentialed VAST NFS backend error = %v, want actionable FailedPrecondition", err)
+	}
+}
+
+func TestIsTerminalVASTNFSResolutionError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "invalid configuration", err: status.Error(codes.FailedPrecondition, "invalid"), want: true},
+		{name: "missing tier", err: status.Error(codes.NotFound, "tier was not found"), want: true},
+		{name: "missing preparation", err: status.Error(codes.NotFound, "VAST NFS preparation Secret is missing"), want: false},
+		{name: "transient lookup", err: status.Error(codes.Unavailable, "temporary"), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTerminalVASTNFSResolutionError(tc.err); got != tc.want {
+				t.Fatalf("isTerminalVASTNFSResolutionError(%v) = %t, want %t", tc.err, got, tc.want)
+			}
+		})
 	}
 }
 

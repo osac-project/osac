@@ -60,6 +60,8 @@ const (
 	vastNFSReasonCleanupBlocked                 = "CleanupBlocked"
 	vastNFSReasonCreateOutcomeUnknown           = "CreateOutcomeUnknown"
 	vastNFSReasonPreparationMissingDuringDelete = "PreparationMissingDuringDelete"
+	vastNFSReasonVendorControllerNotConfigured  = "VendorControllerNotConfigured"
+	vastNFSReasonDeletionConfigInvalid          = "VendorNFSDeletionConfigInvalid"
 )
 
 // statusStampPollInterval is the requeue delay when provider/protocol have not
@@ -391,7 +393,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				if !vastNFSCreateMayHaveReachedVendor(vol) {
 					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						"VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry.")
+						vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
 				}
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
@@ -406,6 +408,17 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			vol.Spec.StorageTier,
 		)
 		if resolveErr != nil {
+			if isTerminalVASTNFSResolutionError(resolveErr) {
+				message := grpcstatus.Convert(resolveErr).Message()
+				if vastNFSCreateMayHaveReachedVendor(vol) {
+					vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonCreateOutcomeUnknown,
+						fmt.Sprintf("VAST NFS create outcome remains unresolved; correct the configuration before retrying: %s. Keep the tier and preparation unchanged while unresolved.", message))
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
+				return r.failProvisioning(vol, message)
+			}
 			setVASTNFSPreparationNotReady(vol)
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
@@ -445,7 +458,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			}
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				"VendorControllerNotConfigured", "The vendor controller route is not configured; provisioning will retry.")
+				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 		if vastNFSConfig != nil {
@@ -592,9 +605,16 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 			if resolveErr != nil {
 				if isVASTNFSPreparationSecretNotFound(resolveErr) {
 					r.setVASTNFSPreparationMissingDuringDelete(vol)
+				} else if isTerminalVASTNFSResolutionError(resolveErr) {
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonDeletionConfigInvalid, grpcstatus.Convert(resolveErr).Message())
 				} else {
 					setVASTNFSPreparationNotReady(vol)
 				}
+				// Retain the finalizer and keep checking: the backend volume must
+				// not be treated as deleted until cleanup succeeds. The condition
+				// above distinguishes a permanent configuration problem from a
+				// missing preparation or transient lookup failure.
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			vastNFSConfig = &config
@@ -797,7 +817,7 @@ func (r *VolumeReconciler) mapLogicalVolumeToVolume(_ context.Context, obj clien
 // carry backend detail, so they stay in the operator log only.
 func deleteFailureCondition(err error) (reason, message string) {
 	if errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
-		return "VendorNFSDeletionConfigInvalid", vastNFSDeletionFallbackConfigMessage
+		return vastNFSReasonDeletionConfigInvalid, vastNFSDeletionFallbackConfigMessage
 	}
 	return "VendorDeleteFailed", "Vendor volume deletion failed; see operator logs"
 }

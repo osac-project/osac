@@ -1697,5 +1697,5 @@ network-class-step-test: ## Test the installer NetworkClass step against a fake 
 	python3 scripts/test-network-class-step.py
 
 .PHONY: input-validation-test
-input-validation-test: helm-component-deps helm-deps helm-infra-deps ## Test the upfront input-validation gate wiring and schema rejections
+input-validation-test: helm-deps helm-infra-deps ## Test the upfront input-validation gate wiring and schema rejections
 	./scripts/test-input-validation.sh

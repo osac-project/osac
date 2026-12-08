@@ -617,11 +617,18 @@ func TestReportWatcherReplacementMarksHubUnavailableOnlyWhenReplacingWatch(t *te
 func TestEnsureInformerReplacesWatcherWhenKubeconfigFingerprintChanges(t *testing.T) {
 	watchContext, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{
+		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
+			registrations: map[string]*privatev1.WorkloadCluster{},
+		},
 		watchContext: watchContext,
 		watchers:     make(map[string]maasHubWatcher),
 	}
@@ -644,11 +651,19 @@ func TestEnsureInformerReplacesWatcherWhenKubeconfigFingerprintChanges(t *testin
 
 func TestWatcherContextCancellationShutsDownItsQueue(t *testing.T) {
 	watchContext, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
 	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{
+		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
+			registrations: map[string]*privatev1.WorkloadCluster{},
+		},
 		watchContext: watchContext,
 		watchers:     make(map[string]maasHubWatcher),
 	}

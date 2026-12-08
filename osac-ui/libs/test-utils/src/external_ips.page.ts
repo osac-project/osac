@@ -467,11 +467,22 @@ const readResponseJson = async <T>(
   }
 };
 
+const ensureExternalIpNameAvailable = async (page: Page, name: string): Promise<void> => {
+  if (await readExternalIpId(page, name)) {
+    throw new Error(
+      `External IP "${name}" already exists before creation; this run cannot claim it.`,
+    );
+  }
+};
+
 export const createExternalIp = async (
   page: Page,
   params: ExternalIpCreateParams,
 ): Promise<string> => {
   logProgress('external-ip-create', `Creating external IP "${params.name}".`);
+  // Fail before filling the wizard if the ownership lookup is unavailable.
+  // Repeat the lookup immediately before submit to catch changes in between.
+  await ensureExternalIpNameAvailable(page, params.name);
   await submitGeneralStep(page, params);
   await submitConfigurationStep(page, params.poolName);
 
@@ -481,11 +492,7 @@ export const createExternalIp = async (
 
   // Never claim a resource this run did not create: if the name already exists,
   // the submit would fail and the post-submit lookup would return its id.
-  if (await readExternalIpId(page, params.name)) {
-    throw new Error(
-      `External IP "${params.name}" already exists before creation; this run cannot claim it.`,
-    );
-  }
+  await ensureExternalIpNameAvailable(page, params.name);
 
   // Bind the recorded id to the creation response, not to a name lookup: a
   // failed lookup must not be read as "the name is free".

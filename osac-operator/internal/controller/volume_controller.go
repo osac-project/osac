@@ -29,8 +29,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	cdiv1 "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
 	controllerutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -255,10 +257,44 @@ func (r *VolumeReconciler) volumeReader() client.Reader {
 	return r.Client
 }
 
-// handleUpdate runs on every non-deleted reconcile. It ensures the finalizer
-// is present, sets the initial phase to Progressing, and delegates to
-// handleProvisioning if the volume has not yet reached Ready.
+// volumeIsOwnedByComputeInstance reports whether a Volume carries a
+// ComputeInstance owner — the VMaaS flavor, whose storage is a DataVolume
+// rather than a vendor volume.
+func volumeIsOwnedByComputeInstance(vol *v1alpha1.Volume) bool {
+	return vol.Spec.ComputeInstance != nil
+}
+
+// handleUpdate dispatches a non-deleted Volume to the handler of its flavor.
+// Update and delete are the only lifecycle phases; owner kinds are the axis
+// that grows (ComputeInstance today, Cluster and BareMetalInstance later),
+// so the dispatch on the owner lives here rather than in Reconcile.
 func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+	switch {
+	case volumeIsOwnedByComputeInstance(vol):
+		// Owned VM disks follow the DataVolume lifecycle: their phase and
+		// failure reasons are derived from the DataVolume on the VM target
+		// cluster, never from the vendor provisioner.
+		return r.observeOwnedVolume(ctx, vol)
+	default:
+		return r.handleVendorUpdate(ctx, vol)
+	}
+}
+
+// handleDelete dispatches a deleting Volume to the handler of its flavor.
+// See handleUpdate for why the owner dispatch lives here.
+func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+	switch {
+	case volumeIsOwnedByComputeInstance(vol):
+		return r.markOwnedVolumeDeleting(ctx, vol)
+	default:
+		return r.handleVendorDelete(ctx, vol)
+	}
+}
+
+// handleVendorUpdate runs the ownerless (CaaS/CSI) lifecycle: it ensures the
+// finalizer is present, sets the initial phase to Progressing, and delegates
+// to vendor provisioning if the volume has not yet reached Ready.
+func (r *VolumeReconciler) handleVendorUpdate(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
 	if controllerutil.AddFinalizer(vol, osacVolumeFinalizer) {
@@ -390,11 +426,11 @@ func (r *VolumeReconciler) failProvisioning(vol *v1alpha1.Volume, message string
 	return ctrl.Result{}, nil
 }
 
-// handleDelete runs when the Volume CR has a deletion timestamp. It calls the
+// handleVendorDelete runs the ownerless (CaaS/CSI) deletion: it calls the
 // vendor to deprovision the volume from the backend array, then removes the
 // resource controller's finalizer. If deprovisioning fails the error is
 // returned so the reconciler retries on the next cycle.
-func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+func (r *VolumeReconciler) handleVendorDelete(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting volume")
 
@@ -509,7 +545,68 @@ func (r *VolumeReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		)
 	}
 
+	// Watch DataVolumes on the VM target cluster so import progress and
+	// failures reach the Volume CR without waiting for a periodic re-sync.
+	// The cluster filter keeps the watch on the configured target only; the
+	// engagement defaults resolve the local-cluster case (no remote
+	// kubeconfig configured) versus the provider-cluster case. Like the
+	// optional TopoLVM watch above, the registration is skipped when the
+	// watched cluster does not serve the CDI API: vendor-only installs run
+	// the Volume controller without CDI, and a watch on an absent CRD would
+	// fail operator startup.
+	if r.targetClusterServesDataVolumes() {
+		dataVolumeMetadata := &metav1.PartialObjectMetadata{}
+		dataVolumeMetadata.SetGroupVersionKind(cdiv1.SchemeGroupVersion.WithKind("DataVolume"))
+		builder = builder.WatchesMetadata(
+			dataVolumeMetadata,
+			mchandler.EnqueueRequestsFromMapFunc(r.mapDataVolumeToVolume),
+			mcbuilder.WithPredicates(dataVolumeOwnerPredicate()),
+			mcbuilder.WithClusterFilter(func(name mc.ClusterName, _ cluster.Cluster) bool {
+				return name == r.targetCluster
+			}),
+		)
+	}
+
 	return builder.Complete(r)
+}
+
+// targetClusterServesDataVolumes reports whether the configured VM target
+// cluster exposes the CDI DataVolume API. A target without the API (a
+// vendor-only install) disables the watch, not the controller; a target
+// that cannot be queried at startup also skips the watch but says so —
+// observation keeps converging on the requeue interval until the operator
+// restarts with the target reachable.
+func (r *VolumeReconciler) targetClusterServesDataVolumes() bool {
+	log := ctrllog.Log.WithName("volume-controller")
+	cluster, err := r.mgr.GetCluster(context.Background(), r.targetCluster)
+	if err != nil {
+		log.Error(err, "cannot resolve the VM target cluster; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	}
+	dataVolumeKind := cdiv1.SchemeGroupVersion.WithKind("DataVolume").GroupKind()
+	_, err = cluster.GetRESTMapper().RESTMapping(dataVolumeKind, cdiv1.SchemeGroupVersion.Version)
+	switch {
+	case err == nil:
+		return true
+	case apimeta.IsNoMatchError(err):
+		log.Info("VM target cluster does not serve the CDI API; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	default:
+		log.Error(err, "cannot query the VM target cluster for the CDI API; DataVolume watch disabled",
+			"cluster", r.targetCluster)
+		return false
+	}
+}
+
+// dataVolumeOwnerPredicate passes DataVolumes carrying the storage-volume-id
+// annotation — only disks the operator's create path manages can map back to
+// a Volume CR.
+func dataVolumeOwnerPredicate() predicate.Predicate {
+	return predicate.NewPredicateFuncs(func(obj client.Object) bool {
+		return obj.GetAnnotations()[dataVolumeStorageVolumeIDAnnotation] != ""
+	})
 }
 
 func (r *VolumeReconciler) hasLVMSProvisioner() bool {

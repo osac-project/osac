@@ -186,6 +186,7 @@ func syncVolumeStateTransitionTime(obj *v1alpha1.Volume, remote *privatev1.Volum
 // syncVolumePhase converts the CRD phase to the proto state enum.
 //
 // CRD Phase      -> Proto State
+// (empty)        -> PENDING    (record exists, operator has not picked up the CR)
 // Progressing    -> CREATING   (volume is being provisioned on vendor array)
 // Ready          -> AVAILABLE  (vendor provisioned, ready for use)
 // Failed         -> FAILED     (vendor provisioning failed)
@@ -193,10 +194,16 @@ func syncVolumeStateTransitionTime(obj *v1alpha1.Volume, remote *privatev1.Volum
 // Deleted        -> DELETED    (vendor cleanup completed)
 func syncVolumePhase(obj *v1alpha1.Volume, remote *privatev1.Volume) error {
 	switch obj.Status.Phase {
+	case "":
+		remote.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_PENDING)
 	case v1alpha1.VolumePhaseProgressing:
 		remote.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_CREATING)
 	case v1alpha1.VolumePhaseReady:
-		if obj.Status.VendorVolumeID == "" {
+		// A ComputeInstance-owned volume has no vendor storage array behind
+		// it — its storage is a DataVolume — so there is no vendor volume ID
+		// to require. Vendor volumes keep the guard: reporting AVAILABLE
+		// without the vendor's identifier would lose inventory data.
+		if obj.Status.VendorVolumeID == "" && !volumeIsOwnedByComputeInstance(obj) {
 			return fmt.Errorf("cannot report AVAILABLE without vendor volume ID")
 		}
 		remote.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_AVAILABLE)
@@ -212,18 +219,49 @@ func syncVolumePhase(obj *v1alpha1.Volume, remote *privatev1.Volume) error {
 	return nil
 }
 
-// syncVolumeStatusMessage copies the VendorProvisioned condition message to
-// the fulfillment API when the volume failed, so the provisioning failure
-// reason (for example an out-of-capacity vendor error) stays visible to volume
-// consumers. The condition message is copied as-is; the generic text is only
-// a fallback for a Failed volume without a usable condition. Clear stale
-// messages once a volume is no longer failed.
+// syncVolumeStatusMessage copies the volume's failure reason to the
+// fulfillment API. On Failed the DataVolumeProvisioned condition message is
+// authoritative (it carries the DataVolume condition's reason and message);
+// the VendorProvisioned condition serves vendor volumes, and the generic
+// text is the last resort. While Progressing the DataVolumeProvisioned
+// message is carried as informational context — it never drives a state
+// transition and the volume stays retryable. Stale messages are cleared
+// once the volume is no longer failed or in progress.
 func syncVolumeStatusMessage(obj *v1alpha1.Volume, remote *privatev1.Volume) {
-	if obj.Status.Phase == v1alpha1.VolumePhaseFailed {
-		remote.GetStatus().SetMessage(failedProvisioningMessage(obj.Status.Conditions))
-		return
+	switch obj.Status.Phase {
+	case v1alpha1.VolumePhaseFailed:
+		remote.GetStatus().SetMessage(volumeFailureMessage(obj.Status.Conditions))
+	case v1alpha1.VolumePhaseProgressing:
+		if message := dataVolumeProvisionedMessage(obj.Status.Conditions); message != "" {
+			remote.GetStatus().SetMessage(message)
+			return
+		}
+		fallthrough
+	default:
+		remote.GetStatus().ClearMessage()
 	}
-	remote.GetStatus().ClearMessage()
+}
+
+// volumeFailureMessage returns the failure reason for a Failed volume: the
+// DataVolumeProvisioned condition message first, then the VendorProvisioned
+// condition message, then a stable generic fallback.
+func volumeFailureMessage(conditions []metav1.Condition) string {
+	if message := dataVolumeProvisionedMessage(conditions); message != "" {
+		return message
+	}
+	return failedProvisioningMessage(conditions)
+}
+
+// dataVolumeProvisionedMessage returns the DataVolumeProvisioned condition's
+// message, which carries the DataVolume's current condition reason and
+// message (or the raw phase name for an unmapped phase).
+func dataVolumeProvisionedMessage(conditions []metav1.Condition) string {
+	for i := range conditions {
+		if conditions[i].Type == string(v1alpha1.VolumeConditionDataVolumeProvisioned) && conditions[i].Message != "" {
+			return conditions[i].Message
+		}
+	}
+	return ""
 }
 
 // failedProvisioningMessage returns the message of the VendorProvisioned

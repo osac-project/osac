@@ -32,10 +32,10 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if observed.listErr != nil {
-		// Registration expiry needs only its durable per-attempt clock, not
-		// the incomplete BMI index. Persist expired workers before continuing
-		// through lifecycle work; the status write is its own reconcile boundary.
+	if observed.networkAttachmentListErr != nil {
+		// Registration expiry needs only its saved deadline, not the incomplete
+		// attachment index. Persist expired workers before lifecycle work; the
+		// status write is its own reconcile boundary.
 		timedOut := r.checkAgentRegistrationTimeout(ctx, co, workers, observed, time.Now())
 		if !workerSlicesEqual(co.Status.Workers, timedOut) {
 			if err := r.updateWorkerStatusWithAgent(ctx, co, timedOut); err != nil {
@@ -75,11 +75,11 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	var created bool
 	var creationRes ctrl.Result
 	var creationErr error
-	if observed.listErr != nil {
-		// A failed inventory List cannot prove a reserved name is free or that
-		// capacity is available. Do not create from an incomplete snapshot; the
-		// deferred error is surfaced after independent convergence is attempted.
-		creationErr = observed.listErr
+	if observed.networkAttachmentListErr != nil {
+		// Creation may consume attachment-index evidence. Do not create from an
+		// incomplete snapshot; surface the deferred error after independent
+		// lifecycle work has had a chance to converge.
+		creationErr = observed.networkAttachmentListErr
 	} else {
 		created, creationRes, creationErr = r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
 	}

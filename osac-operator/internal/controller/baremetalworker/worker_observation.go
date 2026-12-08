@@ -33,12 +33,12 @@ type workerObservation struct {
 	byName map[string][]*privatev1.BareMetalInstance
 	gets   map[string]bmiGetResult
 	agents *unstructured.UnstructuredList
-	// listErr marks the invocation's BMI index as incomplete. Independent
-	// lifecycle work may still use recorded IDs and fresh reads, but callers
-	// must not use this snapshot for name recovery, creation, or Agent binding.
-	listErr                error
-	networkAttachments     map[string]*v1alpha1.NetworkAttachment
-	networkAttachmentsByID map[string][]*v1alpha1.NetworkAttachment
+	// networkAttachmentListErr means the attachment index is incomplete.
+	// Independent lifecycle work may proceed, but network correlation and
+	// approval must fail closed until a complete attachment index is observed.
+	networkAttachmentListErr error
+	networkAttachments       map[string]*v1alpha1.NetworkAttachment
+	networkAttachmentsByID   map[string][]*v1alpha1.NetworkAttachment
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
@@ -115,18 +115,16 @@ func (o *workerObservation) exactOwnedName(co *v1alpha1.ClusterOrder, tenant, na
 func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.ClusterOrder) (*workerObservation, ctrl.Result, error) {
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
 	bmis, err := r.fulfillment.ListBareMetalInstances(ctx, filter)
-	o := indexWorkerBMIs(bmis)
 	if err != nil {
-		// Do not mistake an incomplete List for an empty inventory. Keep the
-		// failure on this invocation so independent worker lifecycle and
-		// deadline work can proceed while index-dependent work fails closed.
-		o = indexWorkerBMIs(nil)
-		o.listErr = fmt.Errorf("observing worker BMIs: %w", err)
+		return nil, ctrl.Result{}, fmt.Errorf("observing worker BMIs: %w", err)
 	}
+	o := indexWorkerBMIs(bmis)
 	deleting := !co.DeletionTimestamp.IsZero()
 	if co.Spec.SupportsAutomaticCaaSEndpoints && !deleting && r.NetworkingProvisioningEnabled {
 		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
-			return nil, ctrl.Result{}, err
+			// Attachment observations are needed for correlation/approval, but
+			// not for the independent existing-worker lifecycle stages below.
+			o.networkAttachmentListErr = err
 		}
 	}
 	o.agents, err = r.listAgents(ctx, co)

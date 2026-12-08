@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ProgressStep,
   ProgressStepVariant,
@@ -13,17 +14,19 @@ import { TenantState } from '@osac/types/private';
 
 import { useTranslation } from '../../../hooks/useTranslation';
 import { Timestamp } from '../../Primitives/Timestamp';
+import { tenantBillingStepPath } from '../routes';
 import { tenantBillingStateLabel } from '../tenantBilling';
 import type { getTenantSetupSteps } from '../tenantSetupSteps';
 import { tenantSyncStateLabelText } from '../TenantStatusLabel';
 import type { TenantBilling } from '../useTenantBilling';
 
 interface TenantSetupProps {
+  tenantId: string;
   steps: ReturnType<typeof getTenantSetupSteps>;
   billing: TenantBilling;
 }
 
-const TenantSetup = ({ steps, billing }: TenantSetupProps) => {
+const TenantSetup = ({ tenantId, steps, billing }: TenantSetupProps) => {
   const { t } = useTranslation();
 
   return (
@@ -119,7 +122,11 @@ const TenantSetup = ({ steps, billing }: TenantSetupProps) => {
                   description={description}
                   icon={marker === ProgressStepVariant.pending ? <RhUiInProgressIcon /> : undefined}
                 >
-                  {title}
+                  {step.type === 'billing-account' ? (
+                    <Link to={tenantBillingStepPath(tenantId)}>{title}</Link>
+                  ) : (
+                    title
+                  )}
                   <span className="pf-v6-screen-reader">{statusText}</span>
                 </ProgressStep>
               );

@@ -1,5 +1,7 @@
+import { Link } from 'react-router-dom';
 import {
   Alert,
+  Button,
   Card,
   CardBody,
   CardHeader,
@@ -22,6 +24,7 @@ import BillingProviderUnavailableAlert from '../../Billing/BillingProviderUnavai
 import PendingBillingAssignmentPanel from '../../Billing/PendingBillingAssignmentPanel';
 import { useBillingAssignmentActions } from '../../Billing/useBillingAssignmentActions';
 import { Timestamp } from '../../Primitives/Timestamp';
+import { tenantBillingStepPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';
 import TenantBillingStatus from '../TenantBillingStatus';
 import type { TenantBilling } from '../useTenantBilling';
@@ -40,6 +43,7 @@ const TenantBillingCard = ({ tenant, billing }: TenantBillingCardProps) => {
   const { operationError, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
   const assignment = currentTenantAssignment(tenant.id, billing.assignments);
   const canResubmit = !billing.isLoading && !billing.listError;
+  const canCompleteBillingSetup = !assignment && !billing.isLoading && !billing.listError;
   const accounts = billing.accounts ?? [];
   const pendingAccount = accounts.find(
     (account) => account.id === assignment?.spec?.billingAccount?.id,
@@ -71,6 +75,17 @@ const TenantBillingCard = ({ tenant, billing }: TenantBillingCardProps) => {
               <TenantBillingStatus tenant={tenant} billing={billing} />
             </Content>
           </StackItem>
+          {canCompleteBillingSetup && (
+            <StackItem>
+              <Button
+                variant="link"
+                isInline
+                component={(props) => <Link {...props} to={tenantBillingStepPath(tenant.id)} />}
+              >
+                {t('Complete billing setup')}
+              </Button>
+            </StackItem>
+          )}
           {assignment && (
             <StackItem>
               <DescriptionList isCompact>

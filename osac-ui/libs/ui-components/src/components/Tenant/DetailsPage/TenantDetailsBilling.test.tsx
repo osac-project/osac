@@ -300,6 +300,7 @@ describe('TenantDetailsPage billing', () => {
     expect(screen.getByText('Effective interval')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('region', { name: 'Billing assignment remediation' }),
     ).not.toBeInTheDocument();
@@ -326,6 +327,25 @@ describe('TenantDetailsPage billing', () => {
     expect(screen.getByText(UNLINKED_ID)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
+  });
+
+  it('opens the billing flow from the details page of a tenant without an assignment', async () => {
+    const user = userEvent.setup();
+    renderDetails('tenant-none');
+
+    const overview = await screen.findByRole('region', { name: 'Overview' });
+    const completeSetup = within(overview).getByRole('link', { name: 'Complete billing setup' });
+    expect(completeSetup).toHaveAttribute('href', '/admin/tenants/tenant-none/edit?step=billing');
+
+    const setup = screen.getByRole('region', { name: 'Tenant setup' });
+    expect(within(setup).getByRole('link', { name: 'Billing account' })).toHaveAttribute(
+      'href',
+      '/admin/tenants/tenant-none/edit?step=billing',
+    );
+
+    await user.click(completeSetup);
+
+    expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
   });
 
   it('shows Pending activation consistently in the details header and Overview without an assignment', async () => {
@@ -441,6 +461,7 @@ describe('TenantDetailsPage billing', () => {
     expect(screen.getByText(LEGACY_ID)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();
     expect(screen.queryByText('Effective interval')).not.toBeInTheDocument();
     const setup = await screen.findByRole('region', { name: 'Tenant setup' });
     expect(within(setup).queryByText('Billing account')).not.toBeInTheDocument();
@@ -469,6 +490,7 @@ describe('TenantDetailsPage billing', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });
 });

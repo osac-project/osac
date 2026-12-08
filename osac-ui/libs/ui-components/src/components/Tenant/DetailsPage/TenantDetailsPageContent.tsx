@@ -174,7 +174,7 @@ const TenantDetailsPageContent = ({
             </section>
           </GridItem>
           <GridItem md={6}>
-            <TenantSetup steps={setupSteps} billing={billing} />
+            <TenantSetup tenantId={tenant.id} steps={setupSteps} billing={billing} />
           </GridItem>
         </Grid>
       </PageSection>

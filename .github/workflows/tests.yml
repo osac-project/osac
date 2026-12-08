@@ -200,7 +200,7 @@ jobs:
         if: inputs.kind == 'it-caas-networking-profiles'
       - name: Install YAML support for the networking profile runner
         if: inputs.kind == 'it-caas-networking-profiles'
-        run: uv pip install --python "$HOME/.setup-python-venv/bin/python" PyYAML==6.0.3
+        run: uv pip install --python "$(command -v python3)" PyYAML==6.0.3
       - name: Install Helm
         if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1

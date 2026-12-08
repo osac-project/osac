@@ -35,13 +35,20 @@ const override = (dimensionId: string, value: number): QuotaLimit =>
     spec: { dimension: dimensionId, value: BigInt(value), scope: QuotaScope.TENANT },
   });
 
-const usageDimensions = [dimension('compute.vcpus', 24, 8)];
-const limits = [override('compute.vcpus', 24)];
+const HOST_DIMENSION = 'bare_metal.instances.worker-x';
+
+const usageDimensions = [dimension('compute.vcpus', 24, 8), dimension(HOST_DIMENSION, 4, 1)];
+const limits = [override('compute.vcpus', 24), override(HOST_DIMENSION, 4)];
 const defaults = [
   create(QuotaDefaultLimitSchema, {
     id: 'default-vcpus',
     metadata: { name: 'compute-vcpus' },
     spec: { dimension: 'compute.vcpus', value: 10n },
+  }),
+  create(QuotaDefaultLimitSchema, {
+    id: 'default-hosts',
+    metadata: { name: 'bare-metal' },
+    spec: { dimension: HOST_DIMENSION, value: 2n },
   }),
 ];
 
@@ -89,7 +96,9 @@ describe('QuotaTenantOverridesTable', () => {
     expect(screen.getByText('10 cores')).toBeInTheDocument();
     expect(screen.getByText('24 cores')).toBeInTheDocument();
     expect(screen.getByText('8 / 24 cores')).toBeInTheDocument();
-    expect(screen.getByText('OK')).toBeInTheDocument();
+    expect(screen.getAllByText('OK').length).toBeGreaterThan(0);
+    expect(screen.getByText('Bare metal (Worker X)')).toBeInTheDocument();
+    expect(screen.getByText('1 / 4 hosts')).toBeInTheDocument();
   });
 
   it('hides overrides of a disabled service tier', () => {

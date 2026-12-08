@@ -79,8 +79,10 @@ describe('quotaDimensions', () => {
     expect(quotaTone(0n, 0n)).toBe('info');
   });
 
-  it('labels the status', () => {
+  it('labels the status with the same bands as the tone', () => {
     expect(quotaStatusLabel(tIdentity, 1n, 2n)).toBe('OK');
+    expect(quotaStatusLabel(tIdentity, 80n, 100n)).toBe('Near limit');
+    expect(quotaStatusLabel(tIdentity, 95n, 100n)).toBe('Critical');
     expect(quotaStatusLabel(tIdentity, 2n, 2n)).toBe('At limit');
     expect(quotaStatusLabel(tIdentity, 3n, 2n)).toBe('Over limit');
     expect(quotaStatusLabel(tIdentity, 0n, 0n)).toBe('Blocked');

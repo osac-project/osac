@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Content,
   Flex,
   FlexItem,
-  Label,
+  Pagination,
   Stack,
   StackItem,
   TextInput,
@@ -12,7 +13,6 @@ import {
 import MinusIcon from '@patternfly/react-icons/dist/esm/icons/minus-icon';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
-import type { TFunction } from 'i18next';
 
 import {
   type QuotaLimit,
@@ -25,6 +25,7 @@ import {
 import { useInvalidateServiceQueries } from '@osac/ui-components/api/use-resource';
 import {
   useCreateQuotaLimit,
+  useDeleteQuotaLimit,
   useEnabledQuotaServices,
   useQuotaLimits,
   useQuotaUsage,
@@ -34,19 +35,20 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import {
-  type QuotaDimensionCeiling,
   type QuotaDimensionInfo,
   describeQuotaDimension,
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
+  quotaLimitScope,
   quotaResourceName,
+  quotaStatus,
+  quotaStatusRank,
 } from './quotaDimensions';
+import QuotaStatusLabel from './QuotaStatusLabel';
 
 interface QuotaProjectsTableProps {
   tenant: string;
   projects: readonly QuotaUsageProject[];
-  /** Tenant and ancestor ceilings per project; computed from the usage report when omitted. */
-  ceilingsFor?: (project: string) => readonly QuotaDimensionCeiling[];
 }
 
 interface QuotaCellProps {
@@ -60,61 +62,32 @@ interface QuotaCellProps {
   isDisabled?: boolean;
 }
 
-type ProjectStatus = 'ok' | 'near' | 'critical' | 'over';
-
 const SAVE_DEBOUNCE_MS = 800;
 const VCPU_DIMENSION = 'compute.vcpus';
 const MEMORY_DIMENSION = 'compute.memory_gib';
 const IMAGES_DIMENSION = 'images.count';
 const GPU_DIMENSION_PREFIX = 'compute.gpu.';
 
-const STATUS_COLOR = {
-  ok: 'green',
-  near: 'orange',
-  critical: 'red',
-  over: 'red',
-} as const;
-
-const STATUS_RANK: Record<ProjectStatus, number> = {
-  ok: 0,
-  near: 1,
-  critical: 2,
-  over: 3,
-};
-
 /** One chip per row: the tightest of the project's dimensions decides. */
-const projectStatus = (dimensions: readonly QuotaUsageDimension[]): ProjectStatus => {
-  let worst: ProjectStatus = 'ok';
+const worstDimension = (
+  dimensions: readonly QuotaUsageDimension[],
+): QuotaUsageDimension | undefined => {
+  let worst: QuotaUsageDimension | undefined;
+  let worstRank = -1;
   for (const dimension of dimensions) {
-    let status: ProjectStatus = 'ok';
-    if (dimension.usage > dimension.limit) {
-      status = 'over';
-    } else if (dimension.limit > 0n) {
-      const percent = (Number(dimension.usage) / Number(dimension.limit)) * 100;
-      if (percent >= 90) {
-        status = 'critical';
-      } else if (percent >= 75) {
-        status = 'near';
-      }
+    const status = quotaStatus(dimension.usage, dimension.limit);
+    // A dimension blocked at 0 but never used says nothing about the project;
+    // the ceiling table still shows it as blocked for that dimension.
+    if (status === 'blocked') {
+      continue;
     }
-    if (STATUS_RANK[status] > STATUS_RANK[worst]) {
-      worst = status;
+    const rank = quotaStatusRank(status);
+    if (rank > worstRank) {
+      worst = dimension;
+      worstRank = rank;
     }
   }
   return worst;
-};
-
-const statusLabel = (t: TFunction, status: ProjectStatus): string => {
-  switch (status) {
-    case 'over':
-      return t('Over limit');
-    case 'critical':
-      return t('Critical');
-    case 'near':
-      return t('Near limit');
-    default:
-      return t('OK');
-  }
 };
 
 /** `compute.gpu.h100` reads as `H100` in the per-model summary. */
@@ -164,6 +137,7 @@ const QuotaCell = ({
   const { t } = useTranslation();
   const createLimit = useCreateQuotaLimit();
   const updateLimit = useUpdateQuotaLimit();
+  const deleteLimit = useDeleteQuotaLimit();
   const invalidate = useInvalidateServiceQueries();
   const savedValue = ownLimit?.spec?.value?.toString() ?? '';
   const [value, setValue] = useState(savedValue);
@@ -173,7 +147,7 @@ const QuotaCell = ({
   const latestLimit = useRef(ownLimit);
   const busy = useRef(false);
   const queued = useRef<string | undefined>(undefined);
-  const isSaving = createLimit.isPending || updateLimit.isPending;
+  const isSaving = createLimit.isPending || updateLimit.isPending || deleteLimit.isPending;
 
   useEffect(() => {
     latestLimit.current = ownLimit;
@@ -203,14 +177,6 @@ const QuotaCell = ({
   };
 
   const persist = async (next: string) => {
-    if (next === '') {
-      // There is no API to clear a limit, so an emptied field falls back to the saved value.
-      const limit = latestLimit.current;
-      if (limit) {
-        setValue(limit.spec?.value?.toString() ?? '');
-      }
-      return;
-    }
     if (busy.current) {
       queued.current = next;
       return;
@@ -218,8 +184,17 @@ const QuotaCell = ({
     busy.current = true;
     setSaveError(undefined);
     try {
-      const nextValue = BigInt(next);
       const limit = latestLimit.current;
+      if (next === '') {
+        // An empty input means the project inherits its ceiling, so clear the
+        // own limit instead of writing a value the user did not ask for.
+        if (limit) {
+          await deleteLimit.mutateAsync({ id: limit.id });
+          latestLimit.current = undefined;
+        }
+        return;
+      }
+      const nextValue = BigInt(next);
       if (limit?.spec?.value === nextValue) {
         return;
       }
@@ -324,7 +299,7 @@ const QuotaCell = ({
             <TextInput
               type="text"
               inputMode="numeric"
-              size={8}
+              size={10}
               value={value}
               placeholder={t('Inherit')}
               isDisabled={isDisabled}
@@ -340,14 +315,14 @@ const QuotaCell = ({
                 schedule(digits === '' ? '' : clamp(BigInt(digits)).toString());
               }}
               onBlur={() => {
-                if (isDisabled || value !== '' || !ownLimit) {
+                if (isDisabled || value !== '') {
                   return;
                 }
                 if (timer.current !== undefined) {
                   clearTimeout(timer.current);
+                  timer.current = undefined;
                 }
-                setValue(savedValue);
-                setSaveError(undefined);
+                void persist('');
               }}
             />
           </FlexItem>
@@ -390,9 +365,11 @@ const LEADING_DIMENSIONS = [VCPU_DIMENSION, MEMORY_DIMENSION];
  * One table for every project of a tenant. Each quota column is a stepper for
  * the project's own limit; blank means the project inherits its ceiling.
  */
-const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTableProps) => {
+const QuotaProjectsTable = ({ tenant, projects }: QuotaProjectsTableProps) => {
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
   const { data: limitsData, error: limitsError, isPlaceholderData } = useQuotaLimits(tenant);
   const { data: usage } = useQuotaUsage(tenant);
   // Editing before the limit list resolves would create duplicates of existing limits.
@@ -402,7 +379,7 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
     () =>
       (limitsData?.items ?? []).filter(
         (limit) =>
-          (limit.metadata?.project ?? '') !== '' && limit.spec?.scope === QuotaScope.PROJECT,
+          (limit.metadata?.project ?? '') !== '' && quotaLimitScope(limit) === QuotaScope.PROJECT,
       ),
     [limitsData?.items],
   );
@@ -430,13 +407,6 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
   const ceilingsByProject = useMemo(() => {
     const result = new Map<string, ReadonlyMap<string, bigint>>();
     for (const project of projects) {
-      if (ceilingsFor) {
-        result.set(
-          project.project,
-          new Map(ceilingsFor(project.project).map((entry) => [entry.dimension, entry.limit])),
-        );
-        continue;
-      }
       const ceilings = new Map(tenantCeilings);
       const segments = project.project.split('.');
       for (let index = 1; index < segments.length; index += 1) {
@@ -455,7 +425,7 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
       result.set(project.project, ceilings);
     }
     return result;
-  }, [ceilingsFor, projects, tenantCeilings, usageProjects]);
+  }, [projects, tenantCeilings, usageProjects]);
 
   const extraDimensions = useMemo(() => {
     const ids = new Set<string>();
@@ -483,6 +453,9 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
   const showComputeColumns = isQuotaDimensionEnabled(VCPU_DIMENSION, enabledServices);
 
   const orderedProjects = useMemo(() => treeOrder(projects), [projects]);
+  const lastPage = Math.max(1, Math.ceil(orderedProjects.length / perPage));
+  const currentPage = Math.min(page, lastPage);
+  const pagedProjects = orderedProjects.slice((currentPage - 1) * perPage, currentPage * perPage);
 
   const renderDimensionCell = (
     project: QuotaUsageProject,
@@ -588,11 +561,9 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
     <Stack hasGutter>
       {limitsError ? (
         <StackItem>
-          <Content component="p">
-            {t('Failed to load project quota limits: {{error}}', {
-              error: getErrorMessage(limitsError),
-            })}
-          </Content>
+          <Alert isInline variant="warning" title={t('Unable to load project quota limits')}>
+            {getErrorMessage(limitsError)}
+          </Alert>
         </StackItem>
       ) : null}
       <StackItem>
@@ -603,7 +574,12 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
           tabIndex={0}
           style={{ overflowX: 'auto' }}
         >
-          <Table aria-label={t('Project quotas')} variant="compact" borders>
+          <Table
+            aria-label={t('Project quotas')}
+            variant="compact"
+            borders
+            style={{ minWidth: '1200px' }}
+          >
             <Thead>
               <Tr>
                 <Th>{t('Project')}</Th>
@@ -618,8 +594,8 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
               </Tr>
             </Thead>
             <Tbody>
-              {orderedProjects.map((project) => {
-                const status = projectStatus(
+              {pagedProjects.map((project) => {
+                const statusDimension = worstDimension(
                   project.dimensions.filter((dimension) =>
                     isQuotaDimensionEnabled(dimension.dimension, enabledServices),
                   ),
@@ -646,9 +622,10 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
                       </Stack>
                     </Td>
                     <Td dataLabel={t('Status')}>
-                      <Label color={STATUS_COLOR[status]} isCompact>
-                        {statusLabel(t, status)}
-                      </Label>
+                      <QuotaStatusLabel
+                        usage={statusDimension?.usage ?? 0n}
+                        limit={statusDimension?.limit ?? 1n}
+                      />
                     </Td>
                     {showComputeColumns
                       ? renderDimensionCell(
@@ -678,6 +655,21 @@ const QuotaProjectsTable = ({ tenant, projects, ceilingsFor }: QuotaProjectsTabl
           </Table>
         </div>
       </StackItem>
+      {orderedProjects.length > perPage ? (
+        <StackItem>
+          <Pagination
+            itemCount={orderedProjects.length}
+            perPage={perPage}
+            page={currentPage}
+            onSetPage={(_event, next) => setPage(next)}
+            onPerPageSelect={(_event, next) => {
+              setPerPage(next);
+              setPage(1);
+            }}
+            isCompact
+          />
+        </StackItem>
+      ) : null}
     </Stack>
   );
 };

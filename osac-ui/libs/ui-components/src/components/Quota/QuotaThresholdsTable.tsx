@@ -23,11 +23,10 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import { QuotaScope, type QuotaThreshold } from '@osac/types';
 import {
-  useCreateQuotaThreshold,
   useDeleteQuotaThreshold,
   useEnabledQuotaServices,
   useQuotaThresholds,
-  useUpdateQuotaThreshold,
+  useSaveTenantThreshold,
 } from '@osac/ui-components/api/v1/quota';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -42,11 +41,12 @@ import {
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
-  quotaResourceName,
+  quotaDomainLabel,
 } from './quotaDimensions';
 import QuotaThresholdDialog from './QuotaThresholdDialog';
 
 const DEFAULT_PERCENT = 80;
+const APPLY_TITLE_ID = 'quota-thresholds-apply-title';
 const RESET_TITLE_ID = 'quota-thresholds-reset-title';
 
 interface QuotaThresholdsTableProps {
@@ -66,13 +66,14 @@ const QuotaThresholdsTable = ({
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
   const { data, isLoading, error } = useQuotaThresholds(tenant);
-  const createThreshold = useCreateQuotaThreshold();
-  const updateThreshold = useUpdateQuotaThreshold();
+  const { save: saveThreshold } = useSaveTenantThreshold();
   const deleteThreshold = useDeleteQuotaThreshold();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaThreshold>();
+  const [createDimension, setCreateDimension] = useState<string>();
   const [deleting, setDeleting] = useState<QuotaThreshold>();
   const [applyPercent, setApplyPercent] = useState(DEFAULT_PERCENT);
+  const [applyOpen, setApplyOpen] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -94,14 +95,6 @@ const QuotaThresholdsTable = ({
 
   const catalog = dimensions ?? quotaDimensionCatalog();
 
-  const rows = useMemo(
-    () =>
-      describeQuotaDimensions(thresholdsByDimension.keys())
-        .filter((info) => info.id !== '' && isQuotaDimensionEnabled(info.id, enabledServices))
-        .map((info) => ({ info, threshold: thresholdsByDimension.get(info.id) })),
-    [enabledServices, thresholdsByDimension],
-  );
-
   const visibleDimensions: QuotaDimensionInfo[] = useMemo(
     () =>
       describeQuotaDimensions([
@@ -110,6 +103,15 @@ const QuotaThresholdsTable = ({
         ...thresholdsByDimension.keys(),
       ]).filter((info) => isQuotaDimensionEnabled(info.id, enabledServices)),
     [catalog, enabledServices, suggestedDimensions, thresholdsByDimension],
+  );
+
+  const rows = useMemo(
+    () =>
+      visibleDimensions.map((info) => ({
+        info,
+        threshold: thresholdsByDimension.get(info.id),
+      })),
+    [thresholdsByDimension, visibleDimensions],
   );
 
   // A threshold needs a limit, so apply-to-all only targets dimensions the usage
@@ -122,40 +124,24 @@ const QuotaThresholdsTable = ({
     [enabledServices, suggestedDimensions, thresholdsByDimension],
   );
 
-  const openCreate = () => {
+  const openCreate = (dimension?: string) => {
     setEditing(undefined);
+    setCreateDimension(dimension);
     setDialogOpen(true);
   };
 
   const openEdit = (threshold: QuotaThreshold) => {
     setEditing(threshold);
+    setCreateDimension(undefined);
     setDialogOpen(true);
   };
 
   const savePercent = async (dimension: string, percent: number) => {
-    const existing = thresholdsByDimension.get(dimension);
-    if (existing) {
-      await updateThreshold.mutateAsync({
-        object: {
-          id: existing.id,
-          metadata: {
-            name: existing.metadata?.name ?? quotaResourceName(dimension),
-            tenant,
-            project: '',
-            version: existing.metadata?.version,
-          },
-          spec: { dimension, percent, scope: QuotaScope.TENANT },
-        },
-        updateMask: { paths: ['spec.percent'] },
-        lock: true,
-      });
-      return;
-    }
-    await createThreshold.mutateAsync({
-      object: {
-        metadata: { name: quotaResourceName(dimension), tenant, project: '' },
-        spec: { dimension, percent, scope: QuotaScope.TENANT },
-      },
+    await saveThreshold({
+      tenant,
+      dimension,
+      percent,
+      existing: thresholdsByDimension.get(dimension),
     });
   };
 
@@ -221,7 +207,7 @@ const QuotaThresholdsTable = ({
                   <FlexItem>
                     <Button
                       variant="secondary"
-                      onClick={() => void applyToAll()}
+                      onClick={() => setApplyOpen(true)}
                       isDisabled={isApplying || isResetting}
                       isLoading={isApplying}
                     >
@@ -259,7 +245,9 @@ const QuotaThresholdsTable = ({
       ) : null}
       <StackItem>
         <Content component="p">
-          {t('Trigger in-console alerts when usage crosses each threshold. The default is 80%.')}
+          {t(
+            'Set the usage percentage at which a warning is recorded for each dimension. The default is 80%.',
+          )}
         </Content>
       </StackItem>
       <StackItem>
@@ -275,6 +263,7 @@ const QuotaThresholdsTable = ({
               <Thead>
                 <Tr>
                   <Th>{t('Dimension')}</Th>
+                  <Th>{t('Service')}</Th>
                   <Th>{t('Warning at')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -287,7 +276,17 @@ const QuotaThresholdsTable = ({
                       <Td dataLabel={t('Dimension')}>
                         <QuotaDimensionName dimension={info.id} secondary="id" />
                       </Td>
-                      <Td dataLabel={t('Warning at')}>{t('{{percent}}% of limit', { percent })}</Td>
+                      <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
+                      <Td dataLabel={t('Warning at')}>
+                        <Stack>
+                          <StackItem>{t('{{percent}}% of limit', { percent })}</StackItem>
+                          {!threshold ? (
+                            <StackItem>
+                              <Content component="small">{t('Default')}</Content>
+                            </StackItem>
+                          ) : null}
+                        </Stack>
+                      </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <QuotaActionsMenu
                           ariaLabel={t('Actions for {{label}}', { label: info.label })}
@@ -301,7 +300,7 @@ const QuotaThresholdsTable = ({
                                     onClick: () => setDeleting(threshold),
                                   },
                                 ]
-                              : []
+                              : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
                           }
                         />
                       </Td>
@@ -318,6 +317,8 @@ const QuotaThresholdsTable = ({
         onClose={() => setDialogOpen(false)}
         tenant={tenant}
         existing={editing}
+        initialDimension={createDimension}
+        takenDimensions={[...thresholdsByDimension.keys()]}
         dimensions={visibleDimensions}
       />
       {deleting ? (
@@ -331,6 +332,37 @@ const QuotaThresholdsTable = ({
           onSuccess={() => setDeleting(undefined)}
         />
       ) : null}
+      <Modal
+        variant="small"
+        isOpen={applyOpen}
+        onClose={isApplying ? undefined : () => setApplyOpen(false)}
+        aria-labelledby={APPLY_TITLE_ID}
+      >
+        <ModalHeader
+          title={t('Apply {{percent}}% to all dimensions?', { percent: applyPercent })}
+          titleIconVariant="warning"
+          labelId={APPLY_TITLE_ID}
+        />
+        <ModalBody>
+          {t('This overwrites every custom threshold in the tenant with the same percentage.')}
+        </ModalBody>
+        <ModalFooter>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setApplyOpen(false);
+              void applyToAll();
+            }}
+            isDisabled={isApplying}
+            isLoading={isApplying}
+          >
+            {t('Apply to all')}
+          </Button>
+          <Button variant="link" onClick={() => setApplyOpen(false)} isDisabled={isApplying}>
+            {t('Cancel')}
+          </Button>
+        </ModalFooter>
+      </Modal>
       <Modal
         variant="small"
         isOpen={resetOpen}

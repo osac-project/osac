@@ -12,8 +12,8 @@ interface ProjectQuotaPanelProps {
 }
 
 /**
- * Tenant users get no dedicated quota page: the project overview shows the
- * consumption of the project they are working in.
+ * Read-only quota consumption for one project, used by the project details
+ * page and by the create wizards' review steps.
  */
 const ProjectQuotaPanel = ({ projectName }: ProjectQuotaPanelProps) => {
   const { t } = useTranslation();

@@ -4,7 +4,7 @@ import { describeQuotaDimension } from './quotaDimensions';
 
 interface QuotaDimensionNameProps {
   dimension: string;
-  secondary?: 'id' | 'domain' | 'none';
+  secondary?: 'id' | 'domain';
 }
 
 /** The dimension label with its id or domain underneath, shared by every quota table. */
@@ -15,11 +15,9 @@ const QuotaDimensionName = ({ dimension, secondary = 'domain' }: QuotaDimensionN
       <StackItem>
         <Content component="p">{info.label}</Content>
       </StackItem>
-      {secondary !== 'none' ? (
-        <StackItem>
-          <Content component="small">{secondary === 'id' ? info.id : info.domain}</Content>
-        </StackItem>
-      ) : null}
+      <StackItem>
+        <Content component="small">{secondary === 'id' ? info.id : info.domain}</Content>
+      </StackItem>
     </Stack>
   );
 };

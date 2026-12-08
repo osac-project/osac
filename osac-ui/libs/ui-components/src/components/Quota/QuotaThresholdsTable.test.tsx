@@ -10,8 +10,7 @@ import * as quotaApi from '../../api/v1/quota';
 
 vi.mock('../../api/v1/quota', () => ({
   useQuotaThresholds: vi.fn(),
-  useCreateQuotaThreshold: vi.fn(),
-  useUpdateQuotaThreshold: vi.fn(),
+  useSaveTenantThreshold: vi.fn(),
   useDeleteQuotaThreshold: vi.fn(),
   useEnabledQuotaServices: vi.fn(),
 }));
@@ -50,13 +49,9 @@ describe('QuotaThresholdsTable', () => {
       isLoading: false,
       error: undefined,
     } as never);
-    vi.mocked(quotaApi.useCreateQuotaThreshold).mockReturnValue({
-      mutateAsync: vi.fn(),
-      isPending: false,
-    } as never);
-    vi.mocked(quotaApi.useUpdateQuotaThreshold).mockReturnValue({
-      mutateAsync: vi.fn(),
-      isPending: false,
+    vi.mocked(quotaApi.useSaveTenantThreshold).mockReturnValue({
+      save: vi.fn(),
+      isSaving: false,
     } as never);
     vi.mocked(quotaApi.useDeleteQuotaThreshold).mockReturnValue({
       mutateAsync: vi.fn(),
@@ -87,11 +82,11 @@ describe('QuotaThresholdsTable', () => {
       isLoading: false,
       error: undefined,
     } as never);
-    renderTable([]);
+    renderTable([ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]);
 
-    expect(
-      screen.getByRole('heading', { name: 'No warning thresholds found' }),
-    ).toBeInTheDocument();
+    expect(screen.getByText('vCPUs')).toBeInTheDocument();
+    expect(screen.getAllByText('80% of limit').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Default').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Set warning threshold' })).toBeInTheDocument();
   });
 });

@@ -17,6 +17,7 @@ import {
 import type { QuotaDefaultLimit } from '@osac/types';
 import {
   useCreateQuotaDefaultLimit,
+  useDeleteQuotaDefaultLimit,
   useEnabledQuotaServices,
   useUpdateQuotaDefaultLimit,
 } from '@osac/ui-components/api/v1/quota';
@@ -57,6 +58,7 @@ const QuotaDefaultLimitDialog = ({
   const { addToast } = useToast();
   const createDefault = useCreateQuotaDefaultLimit();
   const updateDefault = useUpdateQuotaDefaultLimit();
+  const deleteDefault = useDeleteQuotaDefaultLimit();
   const [dimension, setDimension] = useState('');
   const [customDimension, setCustomDimension] = useState('');
   const [value, setValue] = useState('');
@@ -72,16 +74,13 @@ const QuotaDefaultLimitDialog = ({
     setError(undefined);
   }, [existing, initialDimension, isOpen]);
 
-  const options = useMemo(() => {
-    const taken = new Set(takenDimensions);
-    return (dimensions ?? quotaDimensionCatalog()).filter(
-      (entry) =>
-        isQuotaDimensionEnabled(entry.id, enabledServices) &&
-        (!taken.has(entry.id) ||
-          entry.id === existing?.spec?.dimension ||
-          entry.id === initialDimension),
-    );
-  }, [dimensions, enabledServices, existing, initialDimension, takenDimensions]);
+  const options = useMemo(
+    () =>
+      (dimensions ?? quotaDimensionCatalog()).filter((entry) =>
+        isQuotaDimensionEnabled(entry.id, enabledServices),
+      ),
+    [dimensions, enabledServices],
+  );
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
@@ -90,7 +89,7 @@ const QuotaDefaultLimitDialog = ({
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
-  const isSaving = createDefault.isPending || updateDefault.isPending;
+  const isSaving = createDefault.isPending || updateDefault.isPending || deleteDefault.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
       onClose();
@@ -103,6 +102,18 @@ const QuotaDefaultLimitDialog = ({
     }
     setError(undefined);
     try {
+      if (value === '0') {
+        // 0 means no default; clearing keeps one meaning instead of storing a
+        // zero default that reads differently from an absent one.
+        if (existing) {
+          await deleteDefault.mutateAsync({ id: existing.id });
+          addToast({ title: t('Default limit cleared'), variant: 'success' });
+        } else {
+          addToast({ title: t('No default limit set'), variant: 'info' });
+        }
+        onClose();
+        return;
+      }
       if (existing) {
         await updateDefault.mutateAsync({
           object: {
@@ -192,6 +203,11 @@ const QuotaDefaultLimitDialog = ({
                 {disabledDimension ? (
                   <Content component="p">
                     {t('This dimension belongs to a service that is not enabled on this server.')}
+                  </Content>
+                ) : null}
+                {value === '0' ? (
+                  <Content component="p">
+                    {t('A value of 0 clears the default, so the dimension has limit 0.')}
                   </Content>
                 ) : null}
               </FormGroup>

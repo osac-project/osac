@@ -6,7 +6,11 @@ import { useEnabledQuotaServices } from '@osac/ui-components/api/v1/quota';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaDimensionName from './QuotaDimensionName';
-import { describeQuotaDimension, isQuotaDimensionEnabled } from './quotaDimensions';
+import {
+  describeQuotaDimension,
+  describeQuotaDimensions,
+  isQuotaDimensionEnabled,
+} from './quotaDimensions';
 import QuotaStatusLabel from './QuotaStatusLabel';
 import QuotaUsageCell from './QuotaUsageCell';
 
@@ -23,9 +27,13 @@ interface QuotaUsageTableProps {
 const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTableProps) => {
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
-  const visibleDimensions = dimensions.filter((dimension) =>
+  const visible = dimensions.filter((dimension) =>
     isQuotaDimensionEnabled(dimension.dimension, enabledServices),
   );
+  const byId = new Map(visible.map((dimension) => [dimension.dimension, dimension]));
+  const visibleDimensions = describeQuotaDimensions(byId.keys())
+    .map((info) => byId.get(info.id))
+    .filter((dimension): dimension is QuotaUsageDimension => dimension !== undefined);
 
   if (visibleDimensions.length === 0) {
     return (

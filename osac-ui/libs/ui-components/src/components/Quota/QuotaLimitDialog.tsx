@@ -28,7 +28,6 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
-  type QuotaDimensionCeiling,
   describeQuotaDimension,
   isQuotaDimensionEnabled,
   isQuotaValue,
@@ -46,7 +45,6 @@ interface QuotaLimitDialogProps {
   suggestedDimensions: readonly string[];
   takenDimensions?: readonly string[];
   initialDimension?: string;
-  maxDimensions?: readonly QuotaDimensionCeiling[];
   catalog?: readonly QuotaDimensionInfo[];
 }
 
@@ -60,7 +58,6 @@ const QuotaLimitDialog = ({
   suggestedDimensions,
   takenDimensions = [],
   initialDimension,
-  maxDimensions,
   catalog,
 }: QuotaLimitDialogProps) => {
   const { t } = useTranslation();
@@ -84,35 +81,23 @@ const QuotaLimitDialog = ({
   }, [existing, initialDimension, isOpen]);
 
   const dimensionOptions = useMemo(() => {
-    const taken = new Set(takenDimensions);
-    return [
+    const ids = new Set([
       ...suggestedDimensions,
       ...(catalog ?? quotaDimensionCatalog()).map((entry) => entry.id),
-    ]
-      .filter(
-        (id) =>
-          isQuotaDimensionEnabled(id, enabledServices) &&
-          (!taken.has(id) || id === existing?.spec?.dimension || id === initialDimension),
-      )
+    ]);
+    return [...ids]
+      .filter((id) => isQuotaDimensionEnabled(id, enabledServices))
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [catalog, enabledServices, existing, initialDimension, suggestedDimensions, takenDimensions]);
+  }, [catalog, enabledServices, suggestedDimensions]);
 
   const dimensionId = customDimension.trim() || dimension;
   const selectedInfo = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
-  const maxValue = maxDimensions?.find((entry) => entry.dimension === dimensionId)?.limit;
-  const missingCeiling = scope === QuotaScope.PROJECT && maxValue === undefined;
   const duplicate =
     !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
-  const isValid =
-    dimensionId !== '' &&
-    !duplicate &&
-    !disabledDimension &&
-    !missingCeiling &&
-    isQuotaValue(value) &&
-    (maxValue === undefined || BigInt(value) <= maxValue);
+  const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
   const isSaving = createLimit.isPending || updateLimit.isPending;
   const projectScope = scope === QuotaScope.PROJECT && project !== '';
   const closeIfIdle = () => {
@@ -194,6 +179,11 @@ const QuotaLimitDialog = ({
               </Alert>
             </StackItem>
           ) : null}
+          {!projectScope ? (
+            <StackItem>
+              <Content component="p">{t('Tenant: {{tenant}}', { tenant })}</Content>
+            </StackItem>
+          ) : null}
           <StackItem>
             <OsacForm>
               <QuotaDimensionField
@@ -226,14 +216,6 @@ const QuotaLimitDialog = ({
                   aria-label={t('Quota limit value')}
                   placeholder="0"
                 />
-                {maxValue !== undefined && selectedInfo ? (
-                  <Content component="p">
-                    {t('Maximum {{max}} {{unit}} from the parent project or tenant ceiling.', {
-                      max: maxValue.toString(),
-                      unit: selectedInfo.unit,
-                    })}
-                  </Content>
-                ) : null}
                 {duplicate ? (
                   <Content component="p">
                     {t(
@@ -244,13 +226,6 @@ const QuotaLimitDialog = ({
                 {disabledDimension ? (
                   <Content component="p">
                     {t('This dimension belongs to a service that is not enabled on this server.')}
-                  </Content>
-                ) : null}
-                {missingCeiling ? (
-                  <Content component="p">
-                    {t(
-                      'The tenant has no limit for this dimension yet. The provider must set a default or override before this project limit can take effect.',
-                    )}
                   </Content>
                 ) : null}
               </FormGroup>

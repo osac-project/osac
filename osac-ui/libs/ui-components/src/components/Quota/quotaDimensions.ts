@@ -1,12 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { ServiceTier } from '@osac/types';
-
-/** The ceiling a project limit must respect: a dimension id and its effective limit. */
-export interface QuotaDimensionCeiling {
-  dimension: string;
-  limit: bigint;
-}
+import { type QuotaLimit, QuotaScope, ServiceTier } from '@osac/types';
 
 /** A quota dimension as the UI presents it. Dimension ids are backend-owned strings. */
 export interface QuotaDimensionInfo {
@@ -16,6 +10,11 @@ export interface QuotaDimensionInfo {
   domain: string;
   order: number;
 }
+
+/** The scope of a stored limit, tolerating records whose scope predates the field. */
+export const quotaLimitScope = (limit: QuotaLimit): QuotaScope =>
+  limit.spec?.scope ??
+  ((limit.metadata?.project ?? '') === '' ? QuotaScope.TENANT : QuotaScope.PROJECT);
 
 const DOMAIN_ORDER = [
   'Bare metal',
@@ -196,17 +195,76 @@ export const quotaTone = (usage: bigint, limit: bigint): QuotaTone => {
   return 'success';
 };
 
-export const quotaStatusLabel = (t: TFunction, usage: bigint, limit: bigint): string => {
+export type QuotaStatus = 'blocked' | 'over' | 'at' | 'critical' | 'near' | 'ok';
+
+/** The one status model every quota table uses; the tone bands agree with it. */
+export const quotaStatus = (usage: bigint, limit: bigint): QuotaStatus => {
   if (limit <= 0n) {
-    return t('Blocked');
+    return usage > 0n ? 'over' : 'blocked';
   }
   if (usage > limit) {
-    return t('Over limit');
+    return 'over';
   }
   if (usage === limit) {
-    return t('At limit');
+    return 'at';
   }
-  return t('OK');
+  const percent = (Number(usage) / Number(limit)) * 100;
+  if (percent >= 90) {
+    return 'critical';
+  }
+  if (percent >= 75) {
+    return 'near';
+  }
+  return 'ok';
+};
+
+const STATUS_RANK: Record<QuotaStatus, number> = {
+  over: 5,
+  at: 4,
+  critical: 3,
+  near: 2,
+  blocked: 1,
+  ok: 0,
+};
+
+/** Orders statuses so a rollup can pick the tightest dimension. */
+export const quotaStatusRank = (status: QuotaStatus): number => STATUS_RANK[status];
+
+/** The product-facing name of a dimension's service area. */
+export const quotaDomainLabel = (t: TFunction, domain: string): string => {
+  switch (domain) {
+    case 'Bare metal':
+      return t('Bare metal');
+    case 'Clusters':
+      return t('Clusters');
+    case 'Compute':
+      return t('Virtual machines');
+    case 'Storage':
+      return t('Block storage');
+    case 'Images':
+      return t('Images');
+    case 'Networking':
+      return t('Networking');
+    default:
+      return domain;
+  }
+};
+
+export const quotaStatusLabel = (t: TFunction, usage: bigint, limit: bigint): string => {
+  switch (quotaStatus(usage, limit)) {
+    case 'blocked':
+      return t('Blocked');
+    case 'over':
+      return t('Over limit');
+    case 'at':
+      return t('At limit');
+    case 'critical':
+      return t('Critical');
+    case 'near':
+      return t('Near limit');
+    default:
+      return t('OK');
+  }
 };
 
 /** PatternFly progress colour for a quota tone. Shared by every quota meter. */

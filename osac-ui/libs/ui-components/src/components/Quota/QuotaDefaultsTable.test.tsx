@@ -77,15 +77,16 @@ describe('QuotaDefaultsTable', () => {
     expect(screen.queryByText('Bare metal (Worker X)')).not.toBeInTheDocument();
   });
 
-  it('shows the standard empty state when no default is configured', () => {
+  it('shows the catalog rows as unset when no default is configured', () => {
     vi.mocked(quotaApi.useQuotaDefaults).mockReturnValue({
       data: { items: [] },
       isLoading: false,
       error: undefined,
     } as never);
-    renderTable([]);
+    renderTable([ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]);
 
-    expect(screen.getByRole('heading', { name: 'No default limits found' })).toBeInTheDocument();
+    expect(screen.getByText('vCPUs')).toBeInTheDocument();
+    expect(screen.getAllByText('Not set (0)').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Set default limit' })).toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ import {
   type QuotaLimitRequest,
   QuotaLimitRequests,
   QuotaLimits,
+  QuotaScope,
   type QuotaThreshold,
   QuotaThresholds,
   QuotaUsage,
@@ -13,6 +14,7 @@ import {
 import {
   filterQuotaDimensions,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 
@@ -127,6 +129,45 @@ export const useDeleteQuotaDefaultLimit = () => {
 
 export const useCreateQuotaThreshold = () => useCreateResource(QuotaThresholds);
 export const useUpdateQuotaThreshold = () => useUpdateResource(QuotaThresholds);
+
+interface SaveTenantThresholdInput {
+  tenant: string;
+  dimension: string;
+  percent: number;
+  existing?: QuotaThreshold;
+}
+
+/** One create/update path for tenant thresholds, shared by the dialog and bulk apply. */
+export const useSaveTenantThreshold = () => {
+  const create = useCreateQuotaThreshold();
+  const update = useUpdateQuotaThreshold();
+  const save = async ({ tenant, dimension, percent, existing }: SaveTenantThresholdInput) => {
+    if (existing) {
+      await update.mutateAsync({
+        object: {
+          id: existing.id,
+          metadata: {
+            name: existing.metadata?.name ?? quotaResourceName(dimension),
+            tenant,
+            project: '',
+            version: existing.metadata?.version,
+          },
+          spec: { dimension, percent, scope: QuotaScope.TENANT },
+        },
+        updateMask: { paths: ['spec.percent'] },
+        lock: true,
+      });
+      return;
+    }
+    await create.mutateAsync({
+      object: {
+        metadata: { name: quotaResourceName(dimension), tenant, project: '' },
+        spec: { dimension, percent, scope: QuotaScope.TENANT },
+      },
+    });
+  };
+  return { save, isSaving: create.isPending || update.isPending };
+};
 export const useDeleteQuotaThreshold = () => useDeleteResource(QuotaThresholds);
 
 export const useCreateQuotaLimitRequest = () => useCreateResource(QuotaLimitRequests);

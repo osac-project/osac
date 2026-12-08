@@ -14,12 +14,8 @@ import {
   TextInput,
 } from '@patternfly/react-core';
 
-import { QuotaScope, type QuotaThreshold } from '@osac/types';
-import {
-  useCreateQuotaThreshold,
-  useEnabledQuotaServices,
-  useUpdateQuotaThreshold,
-} from '@osac/ui-components/api/v1/quota';
+import type { QuotaThreshold } from '@osac/types';
+import { useEnabledQuotaServices, useSaveTenantThreshold } from '@osac/ui-components/api/v1/quota';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -31,7 +27,6 @@ import {
   describeQuotaDimension,
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
-  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaThresholdDialogProps {
@@ -39,6 +34,8 @@ interface QuotaThresholdDialogProps {
   onClose: () => void;
   tenant: string;
   existing?: QuotaThreshold;
+  initialDimension?: string;
+  takenDimensions?: readonly string[];
   dimensions?: readonly QuotaDimensionInfo[];
 }
 
@@ -48,13 +45,14 @@ const QuotaThresholdDialog = ({
   onClose,
   tenant,
   existing,
+  initialDimension,
+  takenDimensions = [],
   dimensions,
 }: QuotaThresholdDialogProps) => {
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
-  const createThreshold = useCreateQuotaThreshold();
-  const updateThreshold = useUpdateQuotaThreshold();
+  const { save: saveThreshold, isSaving } = useSaveTenantThreshold();
   const [dimension, setDimension] = useState('');
   const [customDimension, setCustomDimension] = useState('');
   const [percent, setPercent] = useState('');
@@ -64,11 +62,11 @@ const QuotaThresholdDialog = ({
     if (!isOpen) {
       return;
     }
-    setDimension(existing?.spec?.dimension ?? '');
+    setDimension(existing?.spec?.dimension ?? initialDimension ?? '');
     setCustomDimension('');
     setPercent(existing?.spec?.percent?.toString() ?? '');
     setError(undefined);
-  }, [existing, isOpen]);
+  }, [existing, initialDimension, isOpen]);
 
   const options = useMemo(() => {
     const ids = new Set((dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id));
@@ -86,13 +84,14 @@ const QuotaThresholdDialog = ({
   const percentNumber = Number(percent);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
+  const duplicate = !existing && dimensionId !== '' && takenDimensions.includes(dimensionId);
   const isValid =
     dimensionId !== '' &&
     !disabledDimension &&
+    !duplicate &&
     /^\d+$/.test(percent) &&
     percentNumber >= 1 &&
     percentNumber <= 100;
-  const isSaving = createThreshold.isPending || updateThreshold.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
       onClose();
@@ -105,29 +104,12 @@ const QuotaThresholdDialog = ({
     }
     setError(undefined);
     try {
-      if (existing) {
-        await updateThreshold.mutateAsync({
-          object: {
-            id: existing.id,
-            metadata: {
-              name: existing.metadata?.name ?? quotaResourceName(dimensionId),
-              tenant,
-              project: '',
-              version: existing.metadata?.version,
-            },
-            spec: { dimension: dimensionId, percent: percentNumber, scope: QuotaScope.TENANT },
-          },
-          updateMask: { paths: ['spec.percent'] },
-          lock: true,
-        });
-      } else {
-        await createThreshold.mutateAsync({
-          object: {
-            metadata: { name: quotaResourceName(dimensionId), tenant, project: '' },
-            spec: { dimension: dimensionId, percent: percentNumber, scope: QuotaScope.TENANT },
-          },
-        });
-      }
+      await saveThreshold({
+        tenant,
+        dimension: dimensionId,
+        percent: percentNumber,
+        existing,
+      });
       addToast({
         title: existing ? t('Warning threshold updated') : t('Warning threshold created'),
         variant: 'success',
@@ -189,6 +171,13 @@ const QuotaThresholdDialog = ({
                 {disabledDimension ? (
                   <Content component="p">
                     {t('This dimension belongs to a service that is not enabled on this server.')}
+                  </Content>
+                ) : null}
+                {duplicate ? (
+                  <Content component="p">
+                    {t(
+                      'This dimension already has a warning threshold. Edit that threshold instead of creating another.',
+                    )}
                   </Content>
                 ) : null}
               </FormGroup>

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Content,
   EmptyState,
   EmptyStateBody,
+  Flex,
+  FlexItem,
   FormSelect,
   FormSelectOption,
   Stack,
@@ -85,17 +88,27 @@ const ProviderQuotasPage = () => {
                     dimensions={dimensions}
                     canEdit
                     toolbarStart={
-                      <FormSelect
-                        id="provider-quota-tenant"
-                        value={selectedTenant}
-                        onChange={(_event, value) => setSelectedTenant(value)}
-                        aria-label={t('Select tenant')}
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        spaceItems={{ default: 'spaceItemsSm' }}
                       >
-                        {tenants.map((tenant) => {
-                          const name = tenant.metadata?.name ?? '';
-                          return <FormSelectOption key={name} value={name} label={name} />;
-                        })}
-                      </FormSelect>
+                        <FlexItem>
+                          <Content component="p">{t('Tenant')}</Content>
+                        </FlexItem>
+                        <FlexItem>
+                          <FormSelect
+                            id="provider-quota-tenant"
+                            value={selectedTenant}
+                            onChange={(_event, value) => setSelectedTenant(value)}
+                            aria-label={t('Select tenant')}
+                          >
+                            {tenants.map((tenant) => {
+                              const name = tenant.metadata?.name ?? '';
+                              return <FormSelectOption key={name} value={name} label={name} />;
+                            })}
+                          </FormSelect>
+                        </FlexItem>
+                      </Flex>
                     }
                   />
                 )}

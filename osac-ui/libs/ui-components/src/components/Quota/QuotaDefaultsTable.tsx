@@ -31,6 +31,8 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
+  quotaDimensionCatalog,
+  quotaDomainLabel,
 } from './quotaDimensions';
 
 interface QuotaDefaultsTableProps {
@@ -55,10 +57,13 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
 
   const rows = useMemo(
     () =>
-      describeQuotaDimensions(defaults.keys())
+      describeQuotaDimensions([
+        ...(dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id),
+        ...defaults.keys(),
+      ])
         .filter((info) => info.id !== '' && isQuotaDimensionEnabled(info.id, enabledServices))
-        .map((info) => ({ info, item: defaults.get(info.id) as QuotaDefaultLimit })),
-    [defaults, enabledServices],
+        .map((info) => ({ info, item: defaults.get(info.id) })),
+    [defaults, dimensions, enabledServices],
   );
 
   const takenDimensions = useMemo(
@@ -113,6 +118,7 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
               <Thead>
                 <Tr>
                   <Th>{t('Dimension')}</Th>
+                  <Th>{t('Service')}</Th>
                   <Th>{t('Default limit')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -123,22 +129,27 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
                     <Td dataLabel={t('Dimension')}>
                       <QuotaDimensionName dimension={info.id} secondary="id" />
                     </Td>
+                    <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
                     <Td dataLabel={t('Default limit')}>
-                      {item.spec?.value !== undefined
+                      {item?.spec?.value !== undefined
                         ? `${item.spec.value.toString()} ${info.unit}`
                         : t('Not set (0)')}
                     </Td>
                     <Td dataLabel={t('Actions')} isActionCell>
                       <QuotaActionsMenu
                         ariaLabel={t('Actions for {{label}}', { label: info.label })}
-                        actions={[
-                          { label: t('Edit'), onClick: () => openEdit(item) },
-                          {
-                            label: t('Clear'),
-                            isDanger: true,
-                            onClick: () => setDeleting(item),
-                          },
-                        ]}
+                        actions={
+                          item
+                            ? [
+                                { label: t('Edit'), onClick: () => openEdit(item) },
+                                {
+                                  label: t('Clear'),
+                                  isDanger: true,
+                                  onClick: () => setDeleting(item),
+                                },
+                              ]
+                            : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
+                        }
                       />
                     </Td>
                   </Tr>
@@ -159,6 +170,10 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}
+          title={t('Clear {{name}}?', {
+            name: describeQuotaDimension(deleting.spec?.dimension ?? '').label,
+          })}
+          confirmLabel={t('Clear')}
           label={t(
             'Clearing the default makes the dimension have limit 0 in every tenant without an override.',
           )}

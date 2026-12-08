@@ -94,15 +94,17 @@ const TenantQuotasPage = () => {
               </ListPageBody>
             </Tab>
             <Tab eventKey="projects" title={<TabTitleText>{t('Projects')}</TabTitleText>}>
-              {projects.length === 0 ? (
-                <EmptyState titleText={t('No projects found')} headingLevel="h2">
-                  <EmptyStateBody>
-                    {t('Create a project before dividing the tenant ceiling between projects.')}
-                  </EmptyStateBody>
-                </EmptyState>
-              ) : (
-                <QuotaProjectsTable projects={projects} tenant={tenantId} />
-              )}
+              <ListPageBody isLoading={isLoading} error={error}>
+                {projects.length === 0 ? (
+                  <EmptyState titleText={t('No projects found')} headingLevel="h2">
+                    <EmptyStateBody>
+                      {t('Create a project before dividing the tenant ceiling between projects.')}
+                    </EmptyStateBody>
+                  </EmptyState>
+                ) : (
+                  <QuotaProjectsTable projects={projects} tenant={tenantId} />
+                )}
+              </ListPageBody>
             </Tab>
             <Tab eventKey="thresholds" title={<TabTitleText>{t('Thresholds')}</TabTitleText>}>
               <QuotaThresholdsTable

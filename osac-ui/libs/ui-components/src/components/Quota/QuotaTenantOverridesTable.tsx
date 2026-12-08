@@ -1,8 +1,11 @@
 import { type ReactNode, useMemo, useState } from 'react';
 import {
+  Alert,
+  Bullseye,
   Button,
   EmptyState,
   EmptyStateBody,
+  Spinner,
   Stack,
   StackItem,
   Toolbar,
@@ -19,9 +22,9 @@ import {
   useQuotaDefaults,
   useQuotaLimits,
 } from '@osac/ui-components/api/v1/quota';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaActionsMenu from './QuotaActionsMenu';
 import QuotaDimensionName from './QuotaDimensionName';
@@ -31,6 +34,8 @@ import {
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
+  quotaDomainLabel,
+  quotaLimitScope,
 } from './quotaDimensions';
 import QuotaLimitDialog from './QuotaLimitDialog';
 import QuotaStatusLabel from './QuotaStatusLabel';
@@ -43,10 +48,6 @@ interface QuotaTenantOverridesTableProps {
   canEdit: boolean;
   toolbarStart?: ReactNode;
 }
-
-const scopeOf = (limit: QuotaLimit): QuotaScope =>
-  limit.spec?.scope ??
-  ((limit.metadata?.project ?? '') === '' ? QuotaScope.TENANT : QuotaScope.PROJECT);
 
 /**
  * Provider overrides for one tenant. The default, the override, the effective
@@ -75,7 +76,8 @@ const QuotaTenantOverridesTable = ({
   const ownLimits = useMemo(
     () =>
       (data?.items ?? []).filter(
-        (limit) => (limit.metadata?.project ?? '') === '' && scopeOf(limit) === QuotaScope.TENANT,
+        (limit) =>
+          (limit.metadata?.project ?? '') === '' && quotaLimitScope(limit) === QuotaScope.TENANT,
       ),
     [data?.items],
   );
@@ -134,7 +136,11 @@ const QuotaTenantOverridesTable = ({
       <StackItem>
         <Toolbar>
           <ToolbarContent>
-            {toolbarStart ? <ToolbarGroup>{toolbarStart}</ToolbarGroup> : null}
+            {toolbarStart ? (
+              <ToolbarGroup>
+                <ToolbarItem>{toolbarStart}</ToolbarItem>
+              </ToolbarGroup>
+            ) : null}
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               {canEdit ? (
                 <ToolbarItem>
@@ -148,79 +154,87 @@ const QuotaTenantOverridesTable = ({
         </Toolbar>
       </StackItem>
       <StackItem>
-        <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
-          {rows.length === 0 ? (
-            <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
-              <EmptyStateBody>{t('No quota limits are set for this tenant yet.')}</EmptyStateBody>
-            </EmptyState>
-          ) : (
-            <Table aria-label={t('Tenant quota overrides')} variant="compact" borders>
-              <Thead>
-                <Tr>
-                  <Th>{t('Dimension')}</Th>
-                  <Th>{t('Default')}</Th>
-                  <Th>{t('Override')}</Th>
-                  <Th>{t('Usage')}</Th>
-                  <Th>{t('Status')}</Th>
-                  {canEdit ? <Th aria-label={t('Actions')} /> : null}
-                </Tr>
-              </Thead>
-              <Tbody>
-                {rows.map(({ info, limit, usage, defaultValue }) => {
-                  const effective = usage?.limit ?? limit?.spec?.value ?? defaultValue ?? 0n;
-                  const used = usage?.usage ?? 0n;
-                  return (
-                    <Tr key={info.id}>
-                      <Td dataLabel={t('Dimension')}>
-                        <QuotaDimensionName dimension={info.id} secondary="id" />
-                      </Td>
-                      <Td dataLabel={t('Default')}>
-                        {defaultValue !== undefined
-                          ? `${defaultValue.toString()} ${info.unit}`
-                          : t('Not set (0)')}
-                      </Td>
-                      <Td dataLabel={t('Override')}>
-                        {limit?.spec?.value !== undefined
-                          ? `${limit.spec.value.toString()} ${info.unit}`
-                          : t('Inherited')}
-                      </Td>
-                      <Td dataLabel={t('Usage')}>
-                        <QuotaUsageCell
-                          usage={used}
-                          limit={effective}
-                          unit={info.unit}
-                          label={info.label}
+        {isLoading || isPlaceholderData ? (
+          <Bullseye>
+            <Spinner />
+          </Bullseye>
+        ) : error ? (
+          <Alert isInline variant="danger" title={t('Failed to load quota limits')}>
+            {getErrorMessage(error)}
+          </Alert>
+        ) : rows.length === 0 ? (
+          <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
+            <EmptyStateBody>{t('No quota limits are set for this tenant yet.')}</EmptyStateBody>
+          </EmptyState>
+        ) : (
+          <Table aria-label={t('Tenant quota overrides')} variant="compact" borders>
+            <Thead>
+              <Tr>
+                <Th>{t('Dimension')}</Th>
+                <Th>{t('Service')}</Th>
+                <Th>{t('Default')}</Th>
+                <Th>{t('Override')}</Th>
+                <Th>{t('Usage')}</Th>
+                <Th>{t('Status')}</Th>
+                {canEdit ? <Th aria-label={t('Actions')} /> : null}
+              </Tr>
+            </Thead>
+            <Tbody>
+              {rows.map(({ info, limit, usage, defaultValue }) => {
+                const effective = usage?.limit ?? limit?.spec?.value ?? defaultValue ?? 0n;
+                const used = usage?.usage ?? 0n;
+                return (
+                  <Tr key={info.id}>
+                    <Td dataLabel={t('Dimension')}>
+                      <QuotaDimensionName dimension={info.id} secondary="id" />
+                    </Td>
+                    <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
+                    <Td dataLabel={t('Default')}>
+                      {defaultValue !== undefined
+                        ? `${defaultValue.toString()} ${info.unit}`
+                        : t('Not set (0)')}
+                    </Td>
+                    <Td dataLabel={t('Override')}>
+                      {limit?.spec?.value !== undefined
+                        ? `${limit.spec.value.toString()} ${info.unit}`
+                        : t('Inherited')}
+                    </Td>
+                    <Td dataLabel={t('Usage')}>
+                      <QuotaUsageCell
+                        usage={used}
+                        limit={effective}
+                        unit={info.unit}
+                        label={info.label}
+                      />
+                    </Td>
+                    <Td dataLabel={t('Status')}>
+                      <QuotaStatusLabel usage={used} limit={effective} />
+                    </Td>
+                    {canEdit ? (
+                      <Td dataLabel={t('Actions')} isActionCell>
+                        <QuotaActionsMenu
+                          ariaLabel={t('Actions for {{label}}', { label: info.label })}
+                          actions={
+                            limit
+                              ? [
+                                  { label: t('Edit'), onClick: () => openEdit(limit) },
+                                  {
+                                    label: t('Clear'),
+                                    isDanger: true,
+                                    onClick: () => setDeleting(limit),
+                                  },
+                                ]
+                              : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
+                          }
                         />
                       </Td>
-                      <Td dataLabel={t('Status')}>
-                        <QuotaStatusLabel usage={used} limit={effective} />
-                      </Td>
-                      {canEdit ? (
-                        <Td dataLabel={t('Actions')} isActionCell>
-                          <QuotaActionsMenu
-                            ariaLabel={t('Actions for {{label}}', { label: info.label })}
-                            actions={
-                              limit
-                                ? [
-                                    { label: t('Edit'), onClick: () => openEdit(limit) },
-                                    {
-                                      label: t('Clear'),
-                                      isDanger: true,
-                                      onClick: () => setDeleting(limit),
-                                    },
-                                  ]
-                                : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
-                            }
-                          />
-                        </Td>
-                      ) : null}
-                    </Tr>
-                  );
-                })}
-              </Tbody>
-            </Table>
-          )}
-        </ListPageBody>
+                    ) : null}
+                  </Tr>
+                );
+              })}
+            </Tbody>
+          </Table>
+        )}
       </StackItem>
       <QuotaLimitDialog
         isOpen={dialogOpen}
@@ -237,6 +251,10 @@ const QuotaTenantOverridesTable = ({
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}
+          title={t('Clear {{name}}?', {
+            name: describeQuotaDimension(deleting.spec?.dimension ?? '').label,
+          })}
+          confirmLabel={t('Clear')}
           label={t('Clearing this override makes the dimension fall back to the platform default.')}
           errorLabel={t('Failed to clear the quota limit')}
           mutation={deleteLimit}

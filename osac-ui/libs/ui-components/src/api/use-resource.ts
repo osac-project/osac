@@ -22,6 +22,12 @@ export type ResourceService<
 
 type ResourceQueryOptions<Data extends DescMessage, SelectedData = MessageShape<Data>> = Omit<
   UseQueryOptions<MessageShape<Data>, unknown, SelectedData>,
+  'queryFn' | 'queryKey' | 'placeholderData' | 'select'
+>;
+
+/** Only single-object reads expose `select`; list hooks keep the server page intact. */
+type GetResourceQueryOptions<Data extends DescMessage, SelectedData = MessageShape<Data>> = Omit<
+  UseQueryOptions<MessageShape<Data>, unknown, SelectedData>,
   'queryFn' | 'queryKey' | 'placeholderData'
 >;
 
@@ -92,14 +98,10 @@ const explicitUpdateMaskPaths = (updateMask: unknown): string[] | undefined => {
   return paths.length > 0 ? paths : undefined;
 };
 
-export const useListResource = <
-  Input extends DescMessage,
-  Output extends DescMessage,
-  SelectedData = MessageShape<Output>,
->(
+export const useListResource = <Input extends DescMessage, Output extends DescMessage>(
   service: ResourceService<'list', Input, Output>,
   request: MessageInitShape<Input> = create(service.method.list.input),
-  options: ResourceQueryOptions<Output, SelectedData> = {},
+  options: ResourceQueryOptions<Output> = {},
 ) => {
   const client = useApiFetch(service);
   const listRequest = create(service.method.list.input, request);
@@ -113,19 +115,15 @@ export const useListResource = <
 };
 
 /** Loads every item matching the filter, managing offset and limit internally. */
-export const useListAllResources = <
-  Input extends DescMessage,
-  Output extends DescMessage,
-  SelectedData = MessageShape<Output>,
->(
+export const useListAllResources = <Input extends DescMessage, Output extends DescMessage>(
   service: PaginatedListService<Input, Output>,
   filter?: string,
-  options: ResourceQueryOptions<Output, SelectedData> = {},
+  options: ResourceQueryOptions<Output> = {},
 ) => {
   const client = useApiFetch<ResourceService<'list', Input, Output>>(service);
   const listRequest = create(service.method.list.input);
 
-  return useQuery<MessageShape<Output>, unknown, SelectedData>({
+  return useQuery<MessageShape<Output>, unknown, MessageShape<Output>>({
     ...options,
     queryKey: [service.typeName, 'list', { filter }, 'all'],
     queryFn: async ({ signal }) => {
@@ -153,7 +151,7 @@ export const useGetResource = <
 >(
   service: ResourceService<'get', Input, Output>,
   request: MessageInitShape<Input>,
-  options: ResourceQueryOptions<Output, SelectedData> = {},
+  options: GetResourceQueryOptions<Output, SelectedData> = {},
 ) => {
   const client = useApiFetch(service);
 

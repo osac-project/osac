@@ -23,6 +23,7 @@ vi.mock('../../api/v1/quota', () => ({
   useQuotaUsage: vi.fn(),
   useCreateQuotaLimit: vi.fn(),
   useUpdateQuotaLimit: vi.fn(),
+  useDeleteQuotaLimit: vi.fn(),
   useEnabledQuotaServices: vi.fn(() => [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]),
 }));
 
@@ -95,6 +96,7 @@ const renderTable = () =>
 describe('QuotaProjectsTable', () => {
   const createLimit = { mutateAsync: vi.fn(), isPending: false };
   const updateLimit = { mutateAsync: vi.fn(), isPending: false };
+  const deleteLimit = { mutateAsync: vi.fn(), isPending: false };
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -110,6 +112,9 @@ describe('QuotaProjectsTable', () => {
     );
     vi.mocked(quotaApi.useUpdateQuotaLimit).mockReturnValue(
       updateLimit as unknown as ReturnType<typeof quotaApi.useUpdateQuotaLimit>,
+    );
+    vi.mocked(quotaApi.useDeleteQuotaLimit).mockReturnValue(
+      deleteLimit as unknown as ReturnType<typeof quotaApi.useDeleteQuotaLimit>,
     );
   });
 
@@ -197,6 +202,41 @@ describe('QuotaProjectsTable', () => {
       },
     });
     expect(updateLimit.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('clears an own limit so the project inherits its ceiling', async () => {
+    deleteLimit.mutateAsync.mockResolvedValue({});
+    renderTable();
+
+    fireEvent.change(screen.getByLabelText('vCPUs limit for ml-project'), {
+      target: { value: '' },
+    });
+    await vi.advanceTimersByTimeAsync(800);
+
+    expect(deleteLimit.mutateAsync).toHaveBeenCalledWith({
+      id: 'limit-ml-project-compute.vcpus',
+    });
+  });
+
+  it('clamps an edit to the parent project ceiling', async () => {
+    createLimit.mutateAsync.mockResolvedValue({ object: undefined });
+    renderTable();
+
+    fireEvent.change(screen.getByLabelText('vCPUs limit for ml-project.edge'), {
+      target: { value: '999' },
+    });
+    await vi.advanceTimersByTimeAsync(800);
+
+    expect(createLimit.mutateAsync).toHaveBeenCalledWith({
+      object: {
+        metadata: {
+          name: quotaResourceName('compute.vcpus'),
+          tenant: 'test-tenant',
+          project: 'ml-project.edge',
+        },
+        spec: { dimension: 'compute.vcpus', value: 24n, scope: QuotaScope.PROJECT },
+      },
+    });
   });
 
   it('shows the server rejection under the cell', async () => {

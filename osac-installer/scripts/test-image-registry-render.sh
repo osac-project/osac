@@ -90,6 +90,10 @@ render operator-path "${repo_dir}/osac-operator/charts/operator" --set "global.i
 assert_contains operator-path "image: \"${mirror}/osac/osac-project/osac-operator:latest\""
 assert_all_images_mirrored operator-path "${mirror}/osac"
 
+# Numeric image tags stay valid through the string conversion.
+render operator-numeric "${repo_dir}/osac-operator/charts/operator" --set image.tag=123
+assert_contains operator-numeric 'image: "ghcr.io/osac-project/osac-operator:123"'
+
 # A packaged standalone chart must include the osac-common library chart.
 package_dir="${tmp_dir}/packages"
 mkdir -p "${package_dir}"
@@ -126,6 +130,12 @@ assert_contains aap-mirror "image: \"${mirror}/osac-project/osac-aap:latest\""
 assert_contains aap-mirror "image: \"${mirror}/openshift/origin-cli:4.20.0\""
 assert_contains aap-mirror "AAP_EE_IMAGE: \"${mirror}/osac-project/custom-ee:latest\""
 assert_all_images_mirrored aap-mirror "${mirror}"
+
+# The default AAP execution environment is only rendered when a registry is set.
+render aap-default-ee "${repo_dir}/osac-aap/charts/aap" --set "global.imageRegistry=${mirror}"
+assert_contains aap-default-ee "AAP_EE_IMAGE: \"${mirror}/osac-project/osac-aap:latest\""
+render aap-no-ee "${repo_dir}/osac-aap/charts/aap"
+assert_not_contains aap-no-ee "AAP_EE_IMAGE:"
 
 # osac-metering
 render metering "${repo_dir}/osac-metering/charts/osac-metering"
@@ -327,10 +337,18 @@ assert_contains csi-backends-mirror "image: \"${mirror}/vastdataorg/csi:v2.6.8\"
 assert_contains csi-backends-mirror "image: \"${mirror}/portworx/px-pure-csi-driver:26.2.2\""
 assert_all_images_mirrored csi-backends-mirror "${mirror}"
 
-# An invalid registry value (scheme) must fail schema validation.
-if helm template osac "${installer_dir}/charts/osac" "${umbrella_args[@]}" \
-  --set global.imageRegistry=https://mirror.example.com >/dev/null 2>&1; then
-  fail "invalid global.imageRegistry value with a scheme was accepted"
-fi
+render csi-backends-numeric "${repo_dir}/osac-csi-driver/charts/csi-backends" --set trident.enabled=true --set trident.image.tag=123
+assert_contains csi-backends-numeric 'image: "registry.connect.redhat.com/netapp/trident:123"'
+
+# Invalid registry values must fail schema validation.
+for invalid_registry in \
+  https://mirror.example.com \
+  mirror \
+  mirror.example.com/OSAC; do
+  if helm template osac "${installer_dir}/charts/osac" "${umbrella_args[@]}" \
+    --set "global.imageRegistry=${invalid_registry}" >/dev/null 2>&1; then
+    fail "invalid global.imageRegistry value '${invalid_registry}' was accepted"
+  fi
+done
 
 echo "image registry render test: OK"

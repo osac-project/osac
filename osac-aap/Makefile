@@ -1,6 +1,8 @@
 # Integration tests for osac.workflows collection
 # Note: Must be run from repository root directory
 
+.DEFAULT_GOAL := test
+
 .PHONY: helm-deps test lint role-coverage role-coverage-report vendor-collections execution-environment-build execution-environment-push kind-load-image
 
 # Task and Python coverage of the network manager roles (netris, cudn_evpn).

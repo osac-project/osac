@@ -23,7 +23,7 @@ spec:
       serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
       containers:
         - name: vast-csi-node
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.vendors.vast.image.repository .Values.vendors.vast.image.tag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.vendors.vast.image.repository .Values.vendors.vast.image.tag) "global" .Values.global) }}"
           args: ["serve", "--plugin", {{ .Values.vendors.vast.config.plugin | quote }}]
           env:
             - name: CSI_ENDPOINT

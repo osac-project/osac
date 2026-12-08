@@ -368,7 +368,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: trust-admission
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" $trust.admission.image.repository $admissionImageTag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" $trust.admission.image.repository $admissionImageTag) "global" .Values.global) }}"
           imagePullPolicy: {{ $trust.admission.image.pullPolicy }}
           command: ["/usr/local/bin/trust-admission"]
           args:

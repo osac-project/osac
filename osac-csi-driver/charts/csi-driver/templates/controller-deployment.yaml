@@ -61,7 +61,7 @@ spec:
       serviceAccountName: {{ include "csi-driver.controllerServiceAccountName" . }}
       containers:
         - name: osac-csi-driver
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.image.repository .Values.image.tag) "global" .Values.global) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - "--csi-endpoint=unix:///csi/osac/csi.sock"
@@ -140,7 +140,7 @@ spec:
               drop: ["ALL"]
 
         - name: csi-provisioner
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.sidecars.provisioner.image.repository .Values.sidecars.provisioner.image.tag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.sidecars.provisioner.image.repository .Values.sidecars.provisioner.image.tag) "global" .Values.global) }}"
           args:
             - "--csi-address=/csi/osac/csi.sock"
             - "--leader-election={{ .Values.controller.leaderElection }}"
@@ -157,7 +157,7 @@ spec:
               drop: ["ALL"]
 
         - name: csi-attacher
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.sidecars.attacher.image.repository .Values.sidecars.attacher.image.tag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.sidecars.attacher.image.repository .Values.sidecars.attacher.image.tag) "global" .Values.global) }}"
           args:
             - "--csi-address=/csi/osac/csi.sock"
             - "--leader-election={{ .Values.controller.leaderElection }}"

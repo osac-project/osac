@@ -23,7 +23,7 @@ spec:
       serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
       containers:
         - name: pure-csi-node
-          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.vendors.pure.image.repository .Values.vendors.pure.image.tag) "global" .Values.global) }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.vendors.pure.image.repository .Values.vendors.pure.image.tag) "global" .Values.global) }}"
           args:
             - "--plugin=node"
             - "--endpoint=$(CSI_ENDPOINT)"

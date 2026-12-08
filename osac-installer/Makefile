@@ -338,6 +338,7 @@ endef
 INFRA_DEP_ARCHIVES := $(call dep_archives,$(INFRA_CHART))
 INFRA_DEP_REPOS := $(call dep_repos,$(INFRA_CHART))
 DEVSTACK_DEP_REPOS := $(call dep_repos,$(CHARTS)/osac-devstack)
+DEVSTACK_DEP_ARCHIVES := $(call dep_archives,$(CHARTS)/osac-devstack)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
 
@@ -1451,6 +1452,8 @@ helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
 
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
+	rm -f $(INFRA_CHART)/charts/osac-common-*.tgz $(INFRA_CHART)/Chart.lock
+	helm package $(CHARTS)/osac-common --destination $(INFRA_CHART)/charts
 	rm -f $(DEPS_CHART)/Chart.lock
 	helm dependency build --skip-refresh $(DEPS_CHART)
 
@@ -1475,14 +1478,18 @@ helm-devstack-deps: ## Build osac-devstack Helm dependencies
 	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
 	rm -f $(CHARTS)/osac-devstack/charts/osac-common-*.tgz
 	helm package $(CHARTS)/osac-common --destination $(CHARTS)/osac-devstack/charts
-	@if ls $(CHARTS)/osac-devstack/charts/awx-operator-*.tgz >/dev/null 2>&1; then \
+	@missing=""; \
+	for archive in $(DEVSTACK_DEP_ARCHIVES); do \
+		[ -f "$$archive" ] || missing="$$missing $$archive"; \
+	done; \
+	if [ -z "$$missing" ]; then \
 		echo "Using cached AWX chart; skipping dependency download"; \
 		rm -f $(CHARTS)/osac-devstack/Chart.lock; \
 	else \
 		for repo in $(DEVSTACK_DEP_REPOS); do \
 			helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 		done; \
-		rm -f $(CHARTS)/osac-devstack/Chart.lock; \
+		rm -f $(CHARTS)/osac-devstack/charts/awx-operator-*.tgz $(CHARTS)/osac-devstack/Chart.lock; \
 		helm dependency build $(CHARTS)/osac-devstack; \
 	fi
 

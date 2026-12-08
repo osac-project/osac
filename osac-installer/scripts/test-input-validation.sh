@@ -124,6 +124,7 @@ assert_prevalidation_commands() {
       'helm --repository-config /dev/null dependency build --skip-refresh charts/osac') ;;
       'helm repo add topolvm https://topolvm.github.io/topolvm/ --force-update') ;;
       'helm repo add netbox https://netbox-community.github.io/netbox-chart/ --force-update') ;;
+      'helm package charts/osac-common --destination charts/osac-infra/charts') ;;
       'helm repo add awx-operator https://ansible-community.github.io/awx-operator-helm/ --force-update') ;;
       'oc get clusterversion version -o jsonpath={.status.desired.version}') ;;
       'oc get ingresses.config/cluster -o jsonpath={.spec.domain}') ;;

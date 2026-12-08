@@ -244,9 +244,11 @@ quay.io/sclorg/postgresql-18-c10s@sha256:...
 ```
 
 The value is a registry host with an optional path and no scheme, for example
-`mirror.example.com:8443` or `mirror.example.com:8443/osac`. Keep individual
-image values at their original upstream references and let the chart apply the
-prefix; pre-applying it would double the prefix or break the repository path.
+`mirror.example.com:8443` or `mirror.example.com:8443/osac`. Single-label
+hosts require an explicit port (for example `registry:5000`), and repository
+path segments must be lowercase. Keep individual image values at their
+original upstream references and let the chart apply the prefix; pre-applying
+it would double the prefix or break the repository path.
 
 Set it in both installer values files so it reaches every release:
 
@@ -279,8 +281,9 @@ Known limitations:
   `netbox.global.security.allowInsecureImages=true`. That opt-in disables
   Bitnami's image-source validation for the whole NetBox release, including
   its PostgreSQL/Valkey subcharts, so keep the mirror mapping exact and
-  digest-pinned, and revert the flag once those images are mirrored and
-  verified. NetBox's Helm test pod bypasses the
+  digest-pinned. Keep the flag enabled for as long as the mirrored references
+  are in use; reverting it makes the next NetBox install fail the same
+  image-source validation. NetBox's Helm test pod bypasses the
   shared image helper; set
   `netbox.test.image.repository=<registry>/busybox` as well. For example:
 

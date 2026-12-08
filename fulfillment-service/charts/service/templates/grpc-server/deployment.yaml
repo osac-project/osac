@@ -168,7 +168,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: grpc-server
-        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%s:%s" .Values.images.service.repository .Values.images.service.tag) "global" .Values.global) }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.images.service.repository .Values.images.service.tag) "global" .Values.global) }}"
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         securityContext:
           allowPrivilegeEscalation: false

@@ -14,8 +14,8 @@
       "properties": {
         "imageRegistry": {
           "type": "string",
-          "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)*/?)?$",
-          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved. Set to the registry host and optional path, without a scheme, for example mirror.example.com:8443 or mirror.example.com:8443/osac."
+          "pattern": "^((localhost(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*\\.[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+([._-][a-z0-9]+)*)*/?)?$",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved. Set to the registry host and optional path, without a scheme, for example mirror.example.com:8443 or mirror.example.com:8443/osac. Single-label hosts require an explicit port; path segments must be lowercase."
         },
         "clusterDomain": {
           "type": "string",

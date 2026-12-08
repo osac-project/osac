@@ -8,12 +8,15 @@ This Helm chart deploys the complete fulfillment service.
 - _cert-manager_ operator installed.
 - _trust-manager_ operator installed (optional, but highly recommended).
 
+The chart depends on the shared `osac-common` library chart. The
+`--dependency-update` flag in the commands below prepares it automatically.
+
 ## Installation
 
 To install the chart with the release name `fulfillment-service`:
 
 ```bash
-$ helm install fulfillment-service ./charts/service -n osac --create-namespace -f values.yaml
+$ helm install fulfillment-service ./charts/service -n osac --create-namespace --dependency-update -f values.yaml
 ```
 
 ## Configuration
@@ -149,7 +152,7 @@ kafka:
 Then install with:
 
 ```bash
-$ helm install fulfillment-service ./charts/service -n osac -f values.yaml
+$ helm install fulfillment-service ./charts/service -n osac --dependency-update -f values.yaml
 ```
 
 ## Variants

@@ -146,8 +146,8 @@ func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *pri
 			return err
 		}
 		initialStatus := initialWorkloadClusterStatus()
-		if condition := initialMaaSSpokeStatusCondition(candidate.GetSpec()); condition != nil {
-			initialStatus.SetConditions(append(initialStatus.GetConditions(), condition))
+		if err := initializeMaaSSpokeStatus(ctx, candidate, initialStatus); err != nil {
+			return err
 		}
 		candidate.SetStatus(initialStatus)
 		return nil
@@ -167,6 +167,16 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			!slices.Equal(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
 			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
 			return status.Error(codes.InvalidArgument, "WorkloadCluster name, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
+		}
+		if identity := current.GetStatus().GetManagedClusterIdentity(); identity != "" {
+			if supplied := candidate.GetStatus().GetManagedClusterIdentity(); supplied != "" && supplied != identity {
+				return status.Error(codes.InvalidArgument, "a bound ManagedCluster identity cannot change")
+			}
+			if !candidate.HasStatus() {
+				candidate.SetStatus(current.GetStatus())
+			} else {
+				candidate.GetStatus().SetManagedClusterIdentity(identity)
+			}
 		}
 		candidate.GetSpec().SetSourceHub(current.GetSpec().GetSourceHub())
 		candidate.GetSpec().SetSecret(current.GetSpec().GetSecret())

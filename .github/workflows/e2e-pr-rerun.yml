@@ -22,6 +22,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"
       - "E2E VMaaS Netris PR suite"
+      - "E2E VMaaS Netris VAST PR suite"
     types: [in_progress]
 
 permissions: {}

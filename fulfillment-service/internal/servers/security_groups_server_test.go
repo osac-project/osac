@@ -226,6 +226,159 @@ var _ = Describe("SecurityGroups server", func() {
 			Expect(object.GetSpec().GetEgress()[0].GetPortFrom()).To(Equal(int32(443)))
 		})
 
+		It("returns the conditions written through the private status update", func() {
+			created, err := server.Create(ctx, publicv1.SecurityGroupsCreateRequest_builder{
+				Object: publicv1.SecurityGroup_builder{
+					Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("conditions-%s", uuid.NewString()[:8])}.Build(),
+					Spec: publicv1.SecurityGroupSpec_builder{
+						VirtualNetwork: publicv1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			privateServer, err := NewPrivateSecurityGroupsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			_, err = privateServer.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
+				Object: privatev1.SecurityGroup_builder{
+					Id: id,
+					Status: privatev1.SecurityGroupStatus_builder{
+						Conditions: []*privatev1.SecurityGroupCondition{
+							privatev1.SecurityGroupCondition_builder{
+								Type:    privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+								Status:  privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+								Reason:  new("Updating"),
+								Message: new("Updating"),
+							}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Get(ctx, publicv1.SecurityGroupsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			conditions := response.GetObject().GetStatus().GetConditions()
+			Expect(conditions).To(HaveLen(1))
+			Expect(conditions[0].GetType()).To(Equal(
+				publicv1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY))
+			Expect(conditions[0].GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_TRUE))
+			Expect(conditions[0].GetReason()).To(Equal("Updating"))
+			Expect(conditions[0].GetMessage()).To(Equal("Updating"))
+		})
+
+		It("clears the previous READY condition when a rule update is accepted", func() {
+			created, err := server.Create(ctx, publicv1.SecurityGroupsCreateRequest_builder{
+				Object: publicv1.SecurityGroup_builder{
+					Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("clear-%s", uuid.NewString()[:8])}.Build(),
+					Spec: publicv1.SecurityGroupSpec_builder{
+						VirtualNetwork: publicv1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+						Ingress: []*publicv1.SecurityRule{{
+							Protocol: publicv1.Protocol_PROTOCOL_ALL,
+							Ipv4Cidr: new("0.0.0.0/0"),
+						}},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+			markSecurityGroupReady(id)
+
+			groups := fixtureDAO[*privatev1.SecurityGroup]()
+			response, err := groups.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			object := response.GetObject()
+			object.GetStatus().SetConditions([]*privatev1.SecurityGroupCondition{
+				privatev1.SecurityGroupCondition_builder{
+					Type:   privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("Succeeded"),
+				}.Build(),
+			})
+			_, err = groups.Update().SetObject(object).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Update(ctx, publicv1.SecurityGroupsUpdateRequest_builder{
+				Object: publicv1.SecurityGroup_builder{
+					Id: id,
+					Spec: publicv1.SecurityGroupSpec_builder{
+						Ingress: []*publicv1.SecurityRule{{
+							Protocol: publicv1.Protocol_PROTOCOL_TCP,
+							PortFrom: new(int32(22)),
+							PortTo:   new(int32(22)),
+							Ipv4Cidr: new("10.0.0.0/8"),
+						}},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err = groups.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			stored := response.GetObject()
+			Expect(stored.GetStatus().GetConditions()).To(BeEmpty())
+			Expect(stored.GetStatus().GetMessage()).To(Equal(securityGroupUpdatingMessage))
+		})
+
+		It("keeps the READY condition when a rule update does not change the rules", func() {
+			created, err := server.Create(ctx, publicv1.SecurityGroupsCreateRequest_builder{
+				Object: publicv1.SecurityGroup_builder{
+					Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("noop-%s", uuid.NewString()[:8])}.Build(),
+					Spec: publicv1.SecurityGroupSpec_builder{
+						VirtualNetwork: publicv1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+						Ingress: []*publicv1.SecurityRule{{
+							Protocol: publicv1.Protocol_PROTOCOL_ALL,
+							Ipv4Cidr: new("0.0.0.0/0"),
+						}},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+			markSecurityGroupReady(id)
+
+			groups := fixtureDAO[*privatev1.SecurityGroup]()
+			response, err := groups.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			object := response.GetObject()
+			object.GetStatus().SetConditions([]*privatev1.SecurityGroupCondition{
+				privatev1.SecurityGroupCondition_builder{
+					Type:   privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+					Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+					Reason: new("Succeeded"),
+				}.Build(),
+			})
+			_, err = groups.Update().SetObject(object).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Update(ctx, publicv1.SecurityGroupsUpdateRequest_builder{
+				Object: publicv1.SecurityGroup_builder{
+					Id: id,
+					Spec: publicv1.SecurityGroupSpec_builder{
+						Ingress: []*publicv1.SecurityRule{{
+							Protocol: publicv1.Protocol_PROTOCOL_ALL,
+							Ipv4Cidr: new("0.0.0.0/0"),
+						}},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err = groups.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			stored := response.GetObject()
+			conditions := stored.GetStatus().GetConditions()
+			Expect(conditions).To(HaveLen(1))
+			Expect(conditions[0].GetReason()).To(Equal("Succeeded"))
+			Expect(stored.GetStatus().GetMessage()).To(BeEmpty())
+		})
+
 		It("rejects reserved metadata on update without changing the stored security group", func() {
 			created, err := server.Create(ctx, publicv1.SecurityGroupsCreateRequest_builder{
 				Object: publicv1.SecurityGroup_builder{

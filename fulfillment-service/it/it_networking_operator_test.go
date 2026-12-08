@@ -260,6 +260,19 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel), fun
 					"no Updating with provider networking disabled: %s", ndText(response.GetObject()))
 			}, opTimeout, time.Second).Should(Succeed())
 
+			By("waiting for the READY condition mirrored into the fulfillment record")
+			Eventually(func(g Gomega) {
+				response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{
+					Id: groupID,
+				}.Build())
+				g.Expect(err).ToNot(HaveOccurred())
+				ready := ndSecurityGroupReadyCondition(response.GetObject().GetStatus())
+				g.Expect(ready).ToNot(BeNil(), "no READY condition: %s", ndText(response.GetObject()))
+				g.Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
+				g.Expect(ready.GetReason()).To(Equal("ProvisioningDisabled"),
+					"provider networking disabled: %s", ndText(response.GetObject()))
+			}, opTimeout, time.Second).Should(Succeed())
+
 			deleteAndWait := func(kind, id string, deleteFn func() error, getFn func() error,
 				crCount func() (int, error)) {
 				By(fmt.Sprintf("deleting the %s %s; it completes without a task", kind, id))

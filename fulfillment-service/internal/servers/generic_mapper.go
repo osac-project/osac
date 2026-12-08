@@ -298,7 +298,7 @@ func (c *secretReferenceLookupCache) wrap(lookup references.ReferenceLookupFunc)
 		}]
 		if !ok {
 			if lookup == nil {
-				return nil, errors.New("Secret reference metadata lookup is not configured")
+				return nil, errors.New("secret reference metadata lookup is not configured")
 			}
 			return lookup(ctx, tenant, project, id, name)
 		}

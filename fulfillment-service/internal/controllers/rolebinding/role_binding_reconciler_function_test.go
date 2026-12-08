@@ -15,9 +15,15 @@ package rolebinding
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"slices"
+	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -26,6 +32,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -580,7 +588,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("assigned to 2 user(s)"))
 		})
 
-		It("retries until the realm user exists and assigns the role to the resolved ID", func() {
+		DescribeTable("retries the realm lookup and assigns the role to the resolved ID", func(lookupErr error, backoff bool) {
 			role := privatev1.Role_builder{
 				Id:       "role-admin",
 				Metadata: privatev1.Metadata_builder{Name: "tenant-admin"}.Build(),
@@ -598,7 +606,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 			idpClient := idp.NewMockClientInterface(ctrl)
 			gomock.InOrder(
-				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "testuser").Return(nil, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "testuser").Return(nil, lookupErr),
 				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "testuser").Return(&idp.User{ID: "realm-id"}, nil),
 				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "realm-id", gomock.Eq([]*idp.Role{{
 					Name: "tenant-admin",
@@ -627,12 +635,27 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}
 			t := &task{r: f, binding: binding}
 
-			Expect(t.syncRoleAssignments(ctx)).To(MatchError(ContainSubstring("realm identity for User user-1 is unavailable")))
+			err := t.syncRoleAssignments(ctx)
+			var retry interface {
+				RequeueAfter() time.Duration
+				UseExponentialBackoff() bool
+			}
+			Expect(errors.As(err, &retry)).To(BeTrue())
+			Expect(retry.RequeueAfter()).To(Equal(5 * time.Second))
+			Expect(retry.UseExponentialBackoff()).To(Equal(backoff))
+			if lookupErr != nil {
+				Expect(errors.Is(err, lookupErr)).To(BeTrue())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("realm identity for User user-1 is unavailable")))
+			}
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_PENDING))
 			Expect(t.syncRoleAssignments(ctx)).To(Succeed())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
 			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1")))
-		})
+		},
+			Entry("when the user is missing", nil, false),
+			Entry("when Keycloak is unavailable", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}, true),
+		)
 
 		It("should set FAILED state when role assignment fails", func() {
 			role := privatev1.Role_builder{
@@ -711,6 +734,42 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("Failed to fetch role"))
 		})
 	})
+
+	DescribeTable("classifies realm lookup errors", func(cause error, canceled, retryable bool) {
+		lookupCtx := ctx
+		if canceled {
+			var cancel context.CancelFunc
+			lookupCtx, cancel = context.WithCancel(ctx)
+			cancel()
+		}
+		user := privatev1.User_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: "test-org"}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: "testuser"}.Build(),
+		}.Build()
+		idpClient := idp.NewMockClientInterface(ctrl)
+		idpClient.EXPECT().GetUserByUsername(lookupCtx, "test-org", "testuser").
+			Return(nil, fmt.Errorf("query failed: %w", cause))
+		t := &task{r: &function{idpClient: idpClient}}
+
+		id, err := t.realmUserID(lookupCtx, user)
+
+		Expect(id).To(BeEmpty())
+		Expect(errors.Is(err, cause)).To(BeTrue())
+		Expect(controllers.IsRequeueable(err)).To(Equal(retryable))
+	},
+		Entry("HTTP 408", &apiclient.APIError{StatusCode: http.StatusRequestTimeout}, false, true),
+		Entry("HTTP 429", &apiclient.APIError{StatusCode: http.StatusTooManyRequests}, false, true),
+		Entry("HTTP 500", &apiclient.APIError{StatusCode: http.StatusInternalServerError}, false, true),
+		Entry("temporary DNS failure", &net.DNSError{IsTemporary: true}, false, true),
+		Entry("transport timeout", &net.DNSError{IsTimeout: true}, false, true),
+		Entry("connection refused", &apiclient.RequestError{Cause: syscall.ECONNREFUSED}, false, true),
+		Entry("connection closed prematurely", &apiclient.RequestError{Cause: io.EOF}, false, true),
+		Entry("HTTP 403", &apiclient.APIError{StatusCode: http.StatusForbidden}, false, false),
+		Entry("permanent DNS failure", &net.DNSError{IsNotFound: true}, false, false),
+		Entry("empty response body", io.EOF, false, false),
+		Entry("canceled request", context.Canceled, false, false),
+		Entry("HTTP 503 in a canceled context", &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}, true, false),
+	)
 
 	Describe("handleUserListChange", func() {
 		It("should add new users when users are added to spec", func() {
@@ -810,7 +869,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			Expect(binding.GetStatus().GetMessage()).To(ContainSubstring("removed 1 user(s)"))
 		})
 
-		It("should handle both additions and removals", func() {
+		It("resolves all users before applying a mixed membership change", func() {
 			role := privatev1.Role_builder{
 				Id:       "role-both",
 				Metadata: privatev1.Metadata_builder{Name: "tenant-admin"}.Build(),
@@ -820,15 +879,20 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				getResponse: &privatev1.RolesGetResponse{Object: role},
 			}
 
-			usersClient := newMockUsersClient("user-1", "user-2", "user-3")
+			usersClient := newMockUsersClient("user-1", "user-2", "user-3", "user-4")
+			for _, userID := range []string{"user-2", "user-3", "user-4"} {
+				user := usersClient.users[userID]
+				user.SetMetadata(privatev1.Metadata_builder{Tenant: "test-org"}.Build())
+				user.SetSpec(privatev1.UserSpec_builder{Username: userID}.Build())
+			}
 
 			idpClient := idp.NewMockClientInterface(ctrl)
-			idpClient.EXPECT().
-				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Any()).
-				Return(nil)
-			idpClient.EXPECT().
-				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-3", gomock.Any()).
-				Return(nil)
+			lookupErr := &apiclient.APIError{StatusCode: http.StatusServiceUnavailable}
+			gomock.InOrder(
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-2").Return(&idp.User{ID: "realm-2"}, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-3").Return(&idp.User{ID: "realm-3"}, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-4").Return(nil, lookupErr),
+			)
 
 			binding := privatev1.RoleBinding_builder{
 				Id: "rb-both",
@@ -837,11 +901,11 @@ var _ = Describe("RoleBinding Reconciler", func() {
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
 					Role:  privatev1.RoleReference_builder{Name: "tenant-admin"}.Build(),
-					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-3"}.Build()},
+					Users: userRefs("user-1", "user-3", "user-4"),
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
 					State: privatev1.RoleBindingState_ROLE_BINDING_STATE_READY,
-					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
+					Users: userRefs("user-1", "user-2"),
 				}.Build(),
 			}.Build()
 
@@ -853,11 +917,21 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			}
 			t := &task{r: f, binding: binding}
 
-			err := t.handleUserListChange(ctx)
-
-			Expect(err).ToNot(HaveOccurred())
+			Expect(errors.Is(t.handleUserListChange(ctx), lookupErr)).To(BeTrue())
 			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
-			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-3")))
+			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-2")))
+
+			gomock.InOrder(
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-2").Return(&idp.User{ID: "realm-2"}, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-3").Return(&idp.User{ID: "realm-3"}, nil),
+				idpClient.EXPECT().GetUserByUsername(ctx, "test-org", "user-4").Return(&idp.User{ID: "realm-4"}, nil),
+				idpClient.EXPECT().RemoveTenantRolesFromUser(ctx, "test-org", "realm-2", gomock.Any()).Return(nil),
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "realm-3", gomock.Any()).Return(nil),
+				idpClient.EXPECT().AssignTenantRolesToUser(ctx, "test-org", "realm-4", gomock.Any()).Return(nil),
+			)
+			Expect(t.handleUserListChange(ctx)).To(Succeed())
+			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
+			Expect(binding.GetStatus().GetUsers()).To(Equal(userRefs("user-1", "user-3", "user-4")))
 		})
 
 		It("should do nothing when user list unchanged", func() {

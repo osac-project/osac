@@ -17,13 +17,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"slices"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
@@ -135,6 +140,11 @@ type task struct {
 	binding *privatev1.RoleBinding
 }
 
+type roleTarget struct {
+	userID    string
+	idpUserID string
+}
+
 func (t *task) update(ctx context.Context) error {
 	if t.addFinalizer() {
 		return nil
@@ -194,7 +204,7 @@ func (t *task) getRoleByNameOrID(ctx context.Context, nameOrID string) (*private
 }
 
 // handleUserListChange reconciles a READY binding when the user list changes.
-// It computes the difference between desired users (spec.users) and synced users (status.synced_users),
+// It computes the difference between desired users (spec.users) and synced users (status.users),
 // then adds roles to new users and removes roles from removed users.
 func (t *task) handleUserListChange(ctx context.Context) error {
 	desiredUsers := t.binding.GetSpec().GetUsers()
@@ -250,7 +260,9 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		return nil
 	}
 
-	// Remove roles from users that were removed from the binding
+	// Resolve both sets of users before changing any roles. A failed lookup
+	// leaves the realm membership in sync with status.users for the next pass.
+	var removals, assignments []roleTarget
 	var removalErrors []string
 	for _, userRef := range usersToRemove {
 		userID := userRef.GetId()
@@ -275,7 +287,36 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		if idpUserID == "" {
 			continue
 		}
+		removals = append(removals, roleTarget{userID: userID, idpUserID: idpUserID})
+	}
 
+	var assignmentErrors []string
+	for _, userRef := range usersToAdd {
+		userID := userRef.GetId()
+		// Fetch the user to get their Keycloak ID
+		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
+			Id: userID,
+		}.Build())
+		if err != nil {
+			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
+			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
+				slog.String("role_binding_id", t.binding.GetId()),
+				slog.String("user_id", userID),
+				slog.Any("error", err),
+			)
+			continue
+		}
+
+		idpUserID, err := t.assignmentUserID(ctx, userResp.GetObject())
+		if err != nil {
+			return err
+		}
+		assignments = append(assignments, roleTarget{userID: userID, idpUserID: idpUserID})
+	}
+
+	for _, removal := range removals {
+		userID, idpUserID := removal.userID, removal.idpUserID
+		var err error
 		if clientID != "" {
 			err = t.r.idpClient.RemoveClientRolesFromUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
 		} else {
@@ -301,29 +342,9 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 	}
 
-	// Assign roles to users that were added to the binding
-	var assignmentErrors []string
-	for _, userRef := range usersToAdd {
-		userID := userRef.GetId()
-		// Fetch the user to get their Keycloak ID
-		userResp, err := t.r.usersClient.Get(ctx, privatev1.UsersGetRequest_builder{
-			Id: userID,
-		}.Build())
-		if err != nil {
-			assignmentErrors = append(assignmentErrors, fmt.Sprintf("user %s: failed to fetch user: %v", userID, err))
-			t.r.logger.ErrorContext(ctx, "Failed to fetch user for role assignment",
-				slog.String("role_binding_id", t.binding.GetId()),
-				slog.String("user_id", userID),
-				slog.Any("error", err),
-			)
-			continue
-		}
-
-		idpUserID, err := t.assignmentUserID(ctx, userResp.GetObject())
-		if err != nil {
-			return err
-		}
-
+	for _, assignment := range assignments {
+		userID, idpUserID := assignment.userID, assignment.idpUserID
+		var err error
 		if clientID != "" {
 			err = t.r.idpClient.AssignClientRolesToUser(ctx, tenantName, idpUserID, clientID, keycloakRoles)
 		} else {
@@ -354,7 +375,6 @@ func (t *task) handleUserListChange(ctx context.Context) error {
 		}
 		t.binding.GetStatus().SetMessage(errorMsg)
 	} else {
-		// Update synced_users to reflect current desired state
 		t.binding.GetStatus().SetUsers(desiredUsers)
 		t.binding.GetStatus().SetMessage(fmt.Sprintf("Role %s synced: added %d user(s), removed %d user(s)", roleName, len(usersToAdd), len(usersToRemove)))
 	}
@@ -394,11 +414,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 
 	// Resolve identities before assigning any roles. A pending binding can be
 	// deleted without revoking roles, so a retry must precede the first assignment.
-	type assignment struct {
-		userID    string
-		idpUserID string
-	}
-	var assignments []assignment
+	var assignments []roleTarget
 	var assignmentErrors []string
 	for _, userRef := range t.binding.GetSpec().GetUsers() {
 		userID := userRef.GetId()
@@ -420,7 +436,7 @@ func (t *task) syncRoleAssignments(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		assignments = append(assignments, assignment{userID: userID, idpUserID: idpUserID})
+		assignments = append(assignments, roleTarget{userID: userID, idpUserID: idpUserID})
 	}
 
 	for _, assignment := range assignments {
@@ -484,12 +500,39 @@ func (t *task) realmUserID(ctx context.Context, user *privatev1.User) (string, e
 	}
 	realmUser, err := t.r.idpClient.GetUserByUsername(ctx, user.GetMetadata().GetTenant(), username)
 	if err != nil {
-		return "", fmt.Errorf("look up realm user for RoleBinding: %w", err)
+		lookupErr := fmt.Errorf("look up realm user for RoleBinding: %w", err)
+		if ctx.Err() == nil && isTransientLookupError(err) {
+			return "", controllers.RequeueAfter(lookupErr, 5*time.Second)
+		}
+		return "", lookupErr
 	}
 	if realmUser == nil {
 		return "", nil
 	}
 	return realmUser.ID, nil
+}
+
+func isTransientLookupError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if apiErr, ok := errors.AsType[*apiclient.APIError](err); ok {
+		code := apiErr.StatusCode
+		return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests ||
+			(code >= 500 && code < 600)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
+		return dnsErr.IsTemporary
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var requestErr *apiclient.RequestError
+	return errors.As(err, &requestErr) && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF))
 }
 
 func (t *task) assignmentUserID(ctx context.Context, user *privatev1.User) (string, error) {

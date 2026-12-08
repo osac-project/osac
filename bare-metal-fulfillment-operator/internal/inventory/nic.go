@@ -22,9 +22,10 @@ import (
 )
 
 var (
-	// ErrNICDiscoveryUnsupported indicates that the backend does not support
-	// NIC discovery for this host class. Callers may treat this as "not
-	// applicable" rather than a failure.
+	// ErrNICDiscoveryUnsupported indicates that NIC discovery is not available
+	// for this host. Callers may treat this as "not applicable" rather than a
+	// failure. BCM returns it when the BMH has no hardware inspection data, to
+	// preserve the existing empty-NIC flow.
 	ErrNICDiscoveryUnsupported = errors.New("NIC discovery is not supported")
 
 	// ErrNICInventoryUnavailable indicates that the backend supports NIC
@@ -33,14 +34,17 @@ var (
 	ErrNICInventoryUnavailable = errors.New("NIC inventory is unavailable")
 )
 
-// ValidateHostNICs returns ErrNICInventoryUnavailable when an allocated host
-// has no NIC inventory. Backends that require NIC data for allocated hosts
-// call this after reading their inventory; backends that intentionally allow
-// an empty result do not.
-func ValidateHostNICs(inventoryHostID string, nics []HostNIC) error {
+// ValidateHostNICs returns an error wrapping emptyErr when an allocated host
+// has no NIC inventory. Backends choose whether an empty result is fatal
+// (ErrNICInventoryUnavailable) or a non-fatal unsupported case
+// (ErrNICDiscoveryUnsupported).
+func ValidateHostNICs(inventoryHostID string, nics []HostNIC, emptyErr error) error {
 	if len(nics) > 0 {
 		return nil
 	}
+	if emptyErr == nil {
+		emptyErr = ErrNICInventoryUnavailable
+	}
 	return fmt.Errorf("%w: host %s has no NIC inventory despite being allocated",
-		ErrNICInventoryUnavailable, inventoryHostID)
+		emptyErr, inventoryHostID)
 }

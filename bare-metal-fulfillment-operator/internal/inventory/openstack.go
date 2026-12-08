@@ -369,7 +369,7 @@ func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID strin
 	for _, p := range portList {
 		nics = append(nics, HostNIC{MAC: strings.ToLower(p.Address)})
 	}
-	if err := ValidateHostNICs(inventoryHostID, nics); err != nil {
+	if err := ValidateHostNICs(inventoryHostID, nics, ErrNICInventoryUnavailable); err != nil {
 		return nil, err
 	}
 	return nics, nil

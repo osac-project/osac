@@ -1741,7 +1741,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
 			})
 
-			It("reaches Ready with empty hardware when GetHostNICs returns no NICs (BCM flow)", func() {
+			It("reaches Ready with empty hardware when a backend returns an empty NIC result as success", func() {
 				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, nil
 				}
@@ -1755,7 +1755,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(bareMetalInstance.Status.Hardware.NICs).To(BeEmpty())
 			})
 
-			It("reaches Ready with empty hardware when NIC discovery is unsupported", func() {
+			It("reaches Ready with empty hardware when NIC discovery is unsupported (BCM flow)", func() {
 				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, fmt.Errorf("%w: test backend", inventory.ErrNICDiscoveryUnsupported)
 				}
@@ -2713,7 +2713,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 			})
 		})
 
-		Context("when GetHostNICs returns no NICs", func() {
+		Context("when a backend returns an empty NIC result as success", func() {
 			DescribeTable("keeps the existing empty-NIC success flow",
 				func(nics []inventory.HostNIC) {
 					invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
@@ -2731,7 +2731,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 			)
 		})
 
-		Context("when GetHostNICs reports NIC discovery as unsupported", func() {
+		Context("when GetHostNICs reports NIC discovery as unsupported (BCM flow)", func() {
 			It("keeps the existing empty-NIC success flow", func() {
 				invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, fmt.Errorf("%w: test backend", inventory.ErrNICDiscoveryUnsupported)

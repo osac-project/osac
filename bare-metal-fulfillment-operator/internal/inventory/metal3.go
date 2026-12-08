@@ -355,7 +355,7 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, bmh))
-	if err := ValidateHostNICs(inventoryHostID, nics); err != nil {
+	if err := ValidateHostNICs(inventoryHostID, nics, ErrNICInventoryUnavailable); err != nil {
 		return nil, err
 	}
 	return nics, nil

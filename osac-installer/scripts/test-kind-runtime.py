@@ -219,6 +219,11 @@ elif [[ "${1:-}" == create ]]; then
     echo 'Kind create failed' >&2
     exit 1
   fi
+  if [[ "${MOCK_KIND_CREATE_FAILURE:-0}" == exists ]]; then
+    printf 'ERROR: failed to create cluster: node(s) already exist for a cluster with the name "%s"\n' \
+      "$cluster_name" >&2
+    exit 1
+  fi
   printf '%s\n' "$cluster_name" > "$MOCK_KIND_CREATED"
   output="${kubeconfig:-${MOCK_KIND_AMBIENT_CONFIG:-}}"
   if [[ "$output" == "$MOCK_PID_DIR/"* ]]; then printf 'stub kubeconfig\n' > "$output"; fi
@@ -786,6 +791,9 @@ if [[ "${1:-}" == version ]]; then echo v3.0.0; else printf 'helm %s\\n' "$*" >>
         output = self.directory / "cluster.kubeconfig"
         output.write_text("existing context\n")
         self.env["MOCK_KIND_NODES"] = ""
+        # Pin the kind create retry budget to a single attempt so the failure
+        # cases fail fast instead of spending the CI retry budget.
+        self.env["OSAC_KIND_CREATE_RETRY_TIMEOUT"] = "0"
         cases = (("MOCK_KIND_CREATE_FAILURE", "1", "Kind create failed"),
                  ("MOCK_KIND_NODES_FAILURE", "1", "Could not list Podman Kind nodes"),
                  ("MOCK_PID_INSPECT_FAILURE", "1", "inspect"),
@@ -1029,6 +1037,16 @@ printf 'new Kind credentials and unrelated context\\n'
         self.assertEqual(ambient.read_text(), "unrelated context\n")
         self.assertEqual(output.read_text(), "stub kubeconfig\n")
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
+    def test_create_returns_kind_refusal_without_deleting_existing_cluster(self):
+        """A cluster that exists on entry must fail the create, never be deleted."""
+        self.env["MOCK_KIND_CREATE_FAILURE"] = "exists"
+        result = self.run_shell(
+            'source "${SCRIPT_DIR}/../lib.sh"; create_kind_cluster kind osac-dev config.yaml')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("node(s) already exist", result.stderr)
+        self.assertEqual(sum(cmd.startswith("kind 0 create cluster") for cmd in self.commands()), 1)
+        self.assertFalse(any("delete cluster" in cmd for cmd in self.commands()))
 
     def test_uninstall_deletes_cluster_before_storage_cleanup(self):
         self.assert_success(self.run_shell("delete_cluster osac-dev"))

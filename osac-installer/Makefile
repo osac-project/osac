@@ -591,16 +591,22 @@ endif
 ifeq ($(HOST_IS_MAC_ARM),true)
 	@$(KIND_RUNTIME_ENV) $(KIND_ARM64_CLI_IMAGE_SCRIPT) $(KIND_CLUSTER_NAME) $(KIND_ARM64_CLI_IMAGE)
 endif
-	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+	# Public OCI chart installs occasionally fail to fetch or settle in CI.
+	# Each is an idempotent upgrade --install, so retry transient failures.
+	@source scripts/lib.sh; \
+	retry_command 600 10 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager --create-namespace \
 		--set crds.enabled=true $(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
+	@source scripts/lib.sh; \
+	retry_command 600 10 helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
 		--version v0.22.0 --namespace cert-manager \
 		--set defaultPackage.enabled=false $(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
+	@source scripts/lib.sh; \
+	retry_command 600 10 helm upgrade --install envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
 		--version v1.6.5 --namespace envoy-gateway --create-namespace \
 		$(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install strimzi-cluster-operator oci://quay.io/strimzi-helm/strimzi-kafka-operator \
+	@source scripts/lib.sh; \
+	retry_command 600 10 helm upgrade --install strimzi-cluster-operator oci://quay.io/strimzi-helm/strimzi-kafka-operator \
 		--version 1.1.0 --namespace osac-kafka --create-namespace \
 		$(INSTALL_HELM_TARGET) --wait --timeout 5m
 	helm upgrade --install osac-infra $(INFRA_CHART) \

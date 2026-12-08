@@ -60,6 +60,28 @@ spec:
             secretKeyRef:
               name: {{ include "osac-aap.instanceName" . }}-admin-password
               key: password
+        # The aap role's validations demand the same inputs the
+        # bootstrap job provides -- without the bearer token the
+        # deprovision dies at "Require the vcluster bearer token" before
+        # any API call, the pre-delete hook fails and helm refuses the
+        # whole uninstall (live-verified). Env parity with the
+        # bootstrap Job, optional references included: a missing Secret
+        # surfaces as the playbook's own named validation failure
+        # instead of a CreateContainerConfigError.
+        - name: OSAC_AAP_SECRET_READER_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: aap-fulfillment-secret-reader
+              key: client-secret
+              optional: true
+        {{- with .Values.configAsCode.vclusterCredential.secretName }}
+        - name: AAP_VCLUSTER_BEARER_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ . }}
+              key: token
+              optional: true
+        {{- end }}
         - name: NAMESPACE
           valueFrom:
             fieldRef:

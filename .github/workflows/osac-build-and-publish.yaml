@@ -553,9 +553,6 @@ jobs:
 
         for overlay in "${NIGHTLY_CI_OVERLAY_VALUES[@]}"; do
           [[ -f "${overlay}" ]] || continue
-          if [[ "${overlay}" == "osac-installer/values/caas-ci/instance.yaml" && "${{ inputs.mode != 'nightly' }}" == "true" ]]; then
-            continue
-          fi
           if [[ -n "${OPERATOR_VER}" ]]; then
             NB=$(needs_build_for osac-operator)
             if [[ "${NB}" == "true" ]]; then

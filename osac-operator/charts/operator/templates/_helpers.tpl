@@ -60,6 +60,7 @@ app.kubernetes.io/component: console-proxy
 
 {{/*
 Rewrite an image reference for a mirror registry.
+Keep this helper in sync with the other OSAC charts.
 
 Arguments:
   image  - full image reference, tag, or digest

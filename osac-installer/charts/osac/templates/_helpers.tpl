@@ -222,7 +222,7 @@ sys.stdout.write(token)
 {{- define "osac.waitForFulfillment" -}}
 {{- $url := "https://fulfillment-rest-gateway:8000/healthz" -}}
 - name: wait-for-fulfillment
-  image: {{ .Values.cliImage }}
+  image: "{{ include "osac.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
   command:
     - /bin/bash
     - -euo
@@ -285,3 +285,35 @@ ConfigMap, so validation and protection must use the same name.
 {{- index $config "NETRIS_CA_CONFIGMAP" | toString -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Rewrite an image reference for a mirror registry.
+Keep this helper in sync with the other OSAC charts.
+
+Arguments:
+  image  - full image reference, tag, or digest
+  global - the chart's global values map
+
+When global.imageRegistry is empty the image is returned unchanged.
+Otherwise the original registry host is replaced, preserving the repository
+path, tag, and digest. Images without a registry host get the override
+prepended.
+*/}}
+{{- define "osac.imageRef" -}}
+{{- $image := .image -}}
+{{- $registry := "" -}}
+{{- if .global -}}
+{{- $registry = .global.imageRegistry | default "" -}}
+{{- end -}}
+{{- if and $registry $image -}}
+{{- $parts := splitList "/" $image -}}
+{{- $first := first $parts -}}
+{{- if and (gt (len $parts) 1) (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) -}}
+{{- printf "%s/%s" (trimSuffix "/" $registry) (join "/" (rest $parts)) -}}
+{{- else -}}
+{{- printf "%s/%s" (trimSuffix "/" $registry) $image -}}
+{{- end -}}
+{{- else -}}
+{{- $image -}}
+{{- end -}}
+{{- end }}

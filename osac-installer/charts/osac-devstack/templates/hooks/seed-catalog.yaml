@@ -24,7 +24,7 @@ spec:
       restartPolicy: OnFailure
       initContainers:
       - name: wait-fulfillment
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-devstack.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command: ["/bin/bash", "-c"]
         args:
           - |
@@ -44,7 +44,7 @@ spec:
             exit 1
       containers:
       - name: seed-catalog
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-devstack.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command: ["/bin/bash", "/scripts/seed-catalog-simple.sh"]
         args: ["{{ .Values.osacNamespace }}"]
         env:

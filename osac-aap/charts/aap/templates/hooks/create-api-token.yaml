@@ -29,7 +29,7 @@ spec:
         runAsUser: 1000
       initContainers:
       - name: wait-for-admin-secret
-        image: {{ .Values.bootstrap.cliImage }}
+        image: "{{ include "osac-aap.imageRef" (dict "image" .Values.bootstrap.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -c
@@ -37,7 +37,7 @@ spec:
             {{- include "osac-aap.waitForAdminSecretScript" . | nindent 12 }}
         {{- include "osac-aap.waitForAdminSecretContainerSpec" . | nindent 8 }}
       - name: wait-for-aap
-        image: {{ .Values.bootstrap.cliImage }}
+        image: "{{ include "osac-aap.imageRef" (dict "image" .Values.bootstrap.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -c
@@ -46,7 +46,7 @@ spec:
         {{- include "osac-aap.waitForAapContainerSpec" . | nindent 8 }}
       containers:
       - name: create-token
-        image: {{ .Values.bootstrap.cliImage }}
+        image: "{{ include "osac-aap.imageRef" (dict "image" .Values.bootstrap.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -c

@@ -88,7 +88,7 @@ spec:
             name: osac-deps-hook-scripts
       containers:
         - name: wait-cert-manager
-          image: {{ .Values.cliImage }}
+          image: "{{ include "osac-deps.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
           env:
             - name: HOME
               value: /tmp

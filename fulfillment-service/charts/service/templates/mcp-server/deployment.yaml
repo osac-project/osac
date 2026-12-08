@@ -51,7 +51,7 @@ spec:
           secretName: {{ $exchangeSecret }}
       containers:
       - name: mcp-server
-        image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
+        image: "{{ include "fulfillment-service.imageRef" (dict "image" (printf "%s:%s" .Values.images.service.repository .Values.images.service.tag) "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         securityContext:
           allowPrivilegeEscalation: false

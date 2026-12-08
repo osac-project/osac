@@ -23,7 +23,7 @@ spec:
       serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
       containers:
         - name: trident-main
-          image: "{{ .Values.vendors.trident.image.repository }}:{{ .Values.vendors.trident.image.tag }}"
+          image: "{{ include "osac-csi-driver.imageRef" (dict "image" (printf "%s:%s" .Values.vendors.trident.image.repository .Values.vendors.trident.image.tag) "global" (.Values.global | default (dict))) }}"
           command: ["/trident_orchestrator"]
           args:
             - "--crd_persistence"

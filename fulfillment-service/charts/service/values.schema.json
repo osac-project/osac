@@ -5,6 +5,10 @@
     "global": {
       "type": "object",
       "properties": {
+        "imageRegistry": {
+          "type": "string",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved."
+        },
         "quota": {
           "type": "object",
           "properties": {

@@ -32,7 +32,7 @@ spec:
       {{- include "osac.waitForFulfillment" . | nindent 6 }}
       containers:
       - name: seed-versions
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command:
           - /bin/bash
           - -euo

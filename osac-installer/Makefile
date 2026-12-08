@@ -1432,17 +1432,8 @@ $(DEVSTACK_DEP_ARCHIVES):
 	helm dependency build $(CHARTS)/osac-devstack
 
 .PHONY: image-registry-render-test
-image-registry-render-test: ## Verify global.imageRegistry rewrites OSAC component images
-	@set -euo pipefail; \
-	default_render="$$(helm template osac-operator ../osac-operator/charts/operator)"; \
-	rewritten_render="$$(helm template osac-operator ../osac-operator/charts/operator --set global.imageRegistry=mirror.example.com:8443)"; \
-	printf '%s\n' "$$default_render" | grep -q 'image: "ghcr.io/osac-project/osac-operator:latest"'; \
-	printf '%s\n' "$$rewritten_render" | grep -q 'image: "mirror.example.com:8443/osac-project/osac-operator:latest"'; \
-	if printf '%s\n' "$$rewritten_render" | grep -E 'image: "(ghcr.io|quay.io|registry.redhat.io|docker.io)/'; then \
-		echo "public registry leaked into rewritten render" >&2; \
-		exit 1; \
-	fi; \
-	echo "image registry render test: OK"
+image-registry-render-test: helm-deps helm-infra-deps ## Verify global.imageRegistry rewrites OSAC component images
+	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
 helm-lint: helm-deps helm-infra-deps image-registry-render-test ## Lint all charts

@@ -315,7 +315,7 @@ spec:
           claimName: keycloak-database
       initContainers:
       - name: password-generator
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command:
         - /bin/bash
         - -c
@@ -329,7 +329,7 @@ spec:
           fi
       containers:
       - name: server
-        image: {{ .Values.keycloak.images.postgres }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.keycloak.images.postgres "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: IfNotPresent
         env:
         - name: POSTGRESQL_USER
@@ -399,7 +399,7 @@ spec:
       {{- end }}
       initContainers:
       - name: wait-for-database
-        image: {{ .Values.keycloak.images.postgres }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.keycloak.images.postgres "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: IfNotPresent
         command:
         - /bin/bash
@@ -410,7 +410,7 @@ spec:
             sleep 1
           done
       - name: resolve-realm-secrets
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: IfNotPresent
         command: ["/bin/bash", "/scripts/resolve-realm-secrets.sh"]
         env:
@@ -443,7 +443,7 @@ spec:
           mountPath: /realm
       containers:
       - name: keycloak
-        image: {{ .Values.keycloak.images.keycloak }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.keycloak.images.keycloak "global" (.Values.global | default (dict))) }}"
         imagePullPolicy: IfNotPresent
         volumeMounts:
         - name: realm
@@ -947,7 +947,7 @@ spec:
         {{- include "osac-infra.cliJobPodSecurityContext" . | nindent 8 }}
       containers:
       - name: set-passwords
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-infra.imageRef" (dict "image" .Values.cliImage "global" (.Values.global | default (dict))) }}"
         command:
         - /bin/bash
         - /scripts/set-passwords.sh

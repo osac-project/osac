@@ -62,7 +62,7 @@ spec:
         {{- include "osac-metering.kafkaSecretsInitContainer" (list . (include "osac-metering.kafkaSaslSecretName" .)) | nindent 8 }}
       containers:
         - name: {{ include "osac-metering.name" . }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "osac-metering.imageRef" (dict "image" (printf "%s:%s" .Values.image.repository .Values.image.tag) "global" (.Values.global | default (dict))) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - name: METERING_DEPLOYMENT_ID

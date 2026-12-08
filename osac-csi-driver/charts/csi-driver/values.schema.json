@@ -2,6 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "global": {
+      "type": "object",
+      "properties": {
+        "imageRegistry": {
+          "type": "string",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved."
+        }
+      }
+    },
     "namespace": {
       "type": "string",
       "description": "CSI resource namespace. Empty uses the Helm release namespace; osac-csi is the fixed hub namespace.",

@@ -35,7 +35,7 @@ spec:
       {{- end }}
       containers:
         - name: pure-csi
-          image: "{{ .Values.pure.image.repository }}:{{ .Values.pure.image.tag }}"
+          image: "{{ include "osac-csi-backends.imageRef" (dict "image" (printf "%s:%s" .Values.pure.image.repository .Values.pure.image.tag) "global" (.Values.global | default (dict))) }}"
           args:
             - "--endpoint=tcp://0.0.0.0:{{ .Values.pure.service.port }}"
             - "--plugin=controller"

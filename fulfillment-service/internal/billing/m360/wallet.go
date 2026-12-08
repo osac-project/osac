@@ -16,6 +16,8 @@ package m360
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -148,6 +150,16 @@ func (a *adapter) GetSpendStatus(ctx context.Context, ref billing.AccountRef) (b
 	}
 	wallets, err := getAllPages[wallet](ctx, a.client.getDiscovery, op, "/wallets", nil)
 	if err != nil {
+		var berr *billing.Error
+		if errors.As(err, &berr) &&
+			(berr.HTTPStatus() == http.StatusNotFound || berr.HTTPStatus() == http.StatusMethodNotAllowed) {
+			// The provider answered the wallet collection itself with an absent-endpoint status. The
+			// spend-status capability is missing, not the wallet: an M360 version without the wallet
+			// read reports it this way, and the exact status is not documented, so both the not-found
+			// and the not-allowed forms of a missing route read as UNSUPPORTED. A wallet that exists
+			// but does not match the account is NOT_FOUND below, from an answered collection.
+			return billing.SpendStatus{}, billing.NewError(billing.ReasonUnsupported, op, false, berr.HTTPStatus())
+		}
 		return billing.SpendStatus{}, err
 	}
 	var match *wallet

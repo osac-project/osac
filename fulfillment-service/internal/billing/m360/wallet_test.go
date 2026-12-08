@@ -145,6 +145,7 @@ var _ = Describe("M360 spend status", func() {
 				if currency != "" {
 					row += `,"CurrencyId__r":{"Name":"` + currency + `"}`
 				}
+				row += `}`
 				_, _ = w.Write([]byte(listBody(0, true, `[`+row+`]`)))
 			})
 			DeferCleanup(build.expectOnlyGET)

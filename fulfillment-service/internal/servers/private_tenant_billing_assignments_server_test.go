@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -362,6 +363,19 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(readTenant(server, testTenant).GetSpec().GetExternalBillingId()).To(Equal("external-token"))
+	})
+
+	It("rejects a provider external id that does not fit the tenant field", func() {
+		var accounts []billingfake.AccountSpec
+		accountID := newAccount(&accounts, strings.Repeat("a", 257), "", "ACTIVE")
+		server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+		_, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "tenant-too-long"))
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		Expect(reason(err)).To(Equal("MALFORMED"))
+		Expect(readTenant(server, testTenant).GetSpec().HasExternalBillingId()).To(BeFalse())
+		var count int
+		Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments where tenant = $1`, testTenant).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
 	})
 
 	It("clears a manual external_billing_account_id when a pending assignment is created", func() {

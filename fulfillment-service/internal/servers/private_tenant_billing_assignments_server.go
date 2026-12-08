@@ -647,6 +647,11 @@ func persistTenantExternalBillingID(ctx context.Context, tenants *dao.GenericDAO
 	} else {
 		updated.GetSpec().SetExternalBillingId(externalBillingAccountID)
 	}
+	// The tenant field is bounded, the provider token is not, and this direct DAO write
+	// bypasses request validation: reject a token the tenant cannot hold.
+	if err := protovalidate.Validate(updated); err != nil {
+		return billing.NewError(billing.ReasonMalformed, "PersistTenantExternalBillingID", false, 0)
+	}
 	_, err := tenants.Update().SetObject(updated).Do(ctx)
 	return err
 }

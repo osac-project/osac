@@ -1096,6 +1096,7 @@ func (s *GenericServer[O]) updateWithCandidatePreparation(
 		return err
 	}
 	if isPublicAPIView(ctx) {
+		ctx = trackPublicSecretReferenceInputs(ctx, requestObject, requestMsg.GetUpdateMask())
 		if err = s.validatePublicSecretReferences(ctx, currentObject, tmpObject); err != nil {
 			return err
 		}

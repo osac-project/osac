@@ -1305,6 +1305,40 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(preservedRef.GetName()).To(Equal(protectedName))
 		Expect(preservedRef.GetProject()).To(Equal("system"))
 
+		labelRequest := publicv1.ClusterTemplate_builder{
+			Id: created.GetObject().GetId(),
+			Metadata: publicv1.Metadata_builder{
+				Name:   created.GetObject().GetMetadata().GetName(),
+				Labels: map[string]string{"owner": "public-update"},
+			}.Build(),
+		}.Build()
+		labelContext := trackPublicSecretReferenceInputs(withPublicAPIView(ctx), labelRequest, nil)
+		mergedLabelUpdate := proto.Clone(created.GetObject()).(*privatev1.ClusterTemplate)
+		mergedLabelUpdate.GetMetadata().SetLabels(map[string]string{"owner": "public-update"})
+		labelUpdate := &privatev1.ClusterTemplatesUpdateResponse{}
+		err = server.Update(labelContext, privatev1.ClusterTemplatesUpdateRequest_builder{
+			Object: mergedLabelUpdate,
+		}.Build(), &labelUpdate)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labelUpdate.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("owner", "public-update"))
+
+		sameReferenceRequest := publicv1.ClusterTemplate_builder{
+			Id: created.GetObject().GetId(),
+			SpecDefaults: publicv1.ClusterTemplateSpecDefaults_builder{
+				SshKey: publicv1.SecretReference_builder{Id: protectedID}.Build(),
+			}.Build(),
+		}.Build()
+		sameReferenceContext := trackPublicSecretReferenceInputs(withPublicAPIView(ctx), sameReferenceRequest, nil)
+		mergedSameReference := proto.Clone(labelUpdate.GetObject()).(*privatev1.ClusterTemplate)
+		var sameReferenceResponse *privatev1.ClusterTemplatesUpdateResponse
+		err = server.Update(sameReferenceContext, privatev1.ClusterTemplatesUpdateRequest_builder{
+			Object: mergedSameReference,
+		}.Build(), &sameReferenceResponse)
+		Expect(err).To(HaveOccurred())
+		Expect(sameReferenceResponse).To(BeNil())
+		Expect(status.Code(err)).To(Equal(codes.NotFound))
+		Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
+
 		for _, testCase := range []struct {
 			name string
 			ref  *privatev1.SecretReference

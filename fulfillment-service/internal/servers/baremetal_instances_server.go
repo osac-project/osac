@@ -289,6 +289,7 @@ func (s *BareMetalInstancesServer) Update(ctx context.Context,
 	var privateBMI *privatev1.BareMetalInstance
 	var preservedStatus *privatev1.BareMetalInstanceStatus
 	updateMask := request.GetUpdateMask()
+	ctx = trackPublicSecretReferenceInputs(ctx, publicBMI, updateMask)
 	if len(updateMask.GetPaths()) > 0 {
 		privateBMI = &privatev1.BareMetalInstance{}
 		privateBMI.SetId(id)

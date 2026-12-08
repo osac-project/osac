@@ -299,6 +299,7 @@ func (s *InstanceTypesServer) Update(ctx context.Context,
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
 		return
 	}
+	ctx = trackPublicSecretReferenceInputs(ctx, publicInstanceType, nil)
 
 	// Get the existing object from the private server:
 	getRequest := &privatev1.InstanceTypesGetRequest{}

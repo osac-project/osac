@@ -330,6 +330,7 @@ func (s *ClustersServer) Update(ctx context.Context,
 	// database object, which correctly applies field mask semantics.
 	var privateCluster *privatev1.Cluster
 	updateMask := request.GetUpdateMask()
+	ctx = trackPublicSecretReferenceInputs(ctx, publicCluster, updateMask)
 	if len(updateMask.GetPaths()) > 0 {
 		privateCluster = &privatev1.Cluster{}
 		privateCluster.SetId(id)

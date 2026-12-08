@@ -286,6 +286,7 @@ func (s *ClusterTemplatesServer) Update(ctx context.Context,
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object identifier is mandatory")
 		return
 	}
+	ctx = trackPublicSecretReferenceInputs(ctx, publicClusterTemplate, nil)
 
 	// Get the existing object from the private server:
 	getRequest := &privatev1.ClusterTemplatesGetRequest{}

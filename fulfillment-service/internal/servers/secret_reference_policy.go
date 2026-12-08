@@ -28,6 +28,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
@@ -184,6 +185,125 @@ func (s *GenericServer[O]) validatePublicSecretReferences(ctx context.Context, c
 	return err
 }
 
+type publicSecretReferenceInputPathsKey struct{}
+
+// trackPublicSecretReferenceInputs records the Secret-reference paths supplied by the public
+// request before an adapter merges that request into the stored private object. That distinction
+// lets update validation preserve omitted, redacted references while rejecting a caller-supplied
+// protected reference even when it equals the stored value.
+func trackPublicSecretReferenceInputs(
+	ctx context.Context,
+	message proto.Message,
+	mask *fieldmaskpb.FieldMask,
+) context.Context {
+	if _, tracked := ctx.Value(publicSecretReferenceInputPathsKey{}).(map[string]struct{}); tracked {
+		return ctx
+	}
+	paths := make(map[string]struct{})
+	if message != nil {
+		reflect := message.ProtoReflect()
+		collectPublicSecretReferenceInputPaths(reflect, reflect.Descriptor(), "", mask, paths)
+	}
+	return context.WithValue(ctx, publicSecretReferenceInputPathsKey{}, paths)
+}
+
+func collectPublicSecretReferenceInputPaths(
+	message protoreflect.Message,
+	rootDescriptor protoreflect.MessageDescriptor,
+	fieldPath string,
+	mask *fieldmaskpb.FieldMask,
+	paths map[string]struct{},
+) {
+	if !message.IsValid() {
+		return
+	}
+	if message.Descriptor().Name() == "SecretReference" {
+		if !emptySecretReference(message) && fieldMaskIncludesPath(mask, fieldPath, rootDescriptor) {
+			paths[fieldPath] = struct{}{}
+		}
+		return
+	}
+
+	fields := message.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		if field.IsMap() {
+			if field.MapValue().Message() == nil || !message.Has(field) {
+				continue
+			}
+			childPath := joinFieldPath(fieldPath, string(field.Name()))
+			message.Get(field).Map().Range(func(_ protoreflect.MapKey, value protoreflect.Value) bool {
+				collectPublicSecretReferenceInputPaths(value.Message(), rootDescriptor, childPath, mask, paths)
+				return true
+			})
+			continue
+		}
+		if field.Message() == nil || !message.Has(field) {
+			continue
+		}
+		childPath := joinFieldPath(fieldPath, string(field.Name()))
+		if field.IsList() {
+			list := message.Get(field).List()
+			for index := 0; index < list.Len(); index++ {
+				collectPublicSecretReferenceInputPaths(list.Get(index).Message(), rootDescriptor, childPath, mask, paths)
+			}
+			continue
+		}
+		collectPublicSecretReferenceInputPaths(message.Get(field).Message(), rootDescriptor, childPath, mask, paths)
+	}
+}
+
+func joinFieldPath(parent, field string) string {
+	if parent == "" {
+		return field
+	}
+	return parent + "." + field
+}
+
+func fieldMaskIncludesPath(mask *fieldmaskpb.FieldMask, fieldPath string, descriptor protoreflect.MessageDescriptor) bool {
+	if mask == nil {
+		return true
+	}
+	for _, rawMaskPath := range mask.GetPaths() {
+		maskPath := canonicalFieldMaskPath(rawMaskPath, descriptor)
+		if maskPath == fieldPath || strings.HasPrefix(fieldPath, maskPath+".") || strings.HasPrefix(maskPath, fieldPath+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalFieldMaskPath(path string, descriptor protoreflect.MessageDescriptor) string {
+	parts := strings.Split(normalizeFieldMaskPath(path), ".")
+	current := descriptor
+	for i, part := range parts {
+		if current == nil {
+			return strings.Join(parts, ".")
+		}
+		field := current.Fields().ByName(protoreflect.Name(part))
+		if field == nil {
+			field = current.Fields().ByJSONName(part)
+		}
+		if field == nil {
+			return strings.Join(parts, ".")
+		}
+		parts[i] = string(field.Name())
+		if i < len(parts)-1 {
+			current = field.Message()
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+func publicSecretReferenceInputWasSupplied(ctx context.Context, fieldPath string) bool {
+	paths, tracked := ctx.Value(publicSecretReferenceInputPathsKey{}).(map[string]struct{})
+	if !tracked {
+		return true
+	}
+	_, supplied := paths[fieldPath]
+	return supplied
+}
+
 func messageOrInvalid(message proto.Message) protoreflect.Message {
 	if message == nil {
 		return nil
@@ -217,7 +337,7 @@ func reconcilePublicSecretReferencesAtPath(
 		return reconcileSecretReferenceWithNotFoundMessage(
 			ctx, current, candidate,
 			currentTenant, candidateTenant,
-			lookup, publicSecretReferenceNotFoundMessageForPath(fieldPath),
+			fieldPath, lookup, publicSecretReferenceNotFoundMessageForPath(fieldPath),
 		)
 	}
 
@@ -403,6 +523,7 @@ func reconcileSecretReferenceWithNotFoundMessage(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	currentTenant, candidateTenant string,
+	fieldPath string,
 	lookup references.ReferenceLookupFunc,
 	notFoundMessage string,
 ) (bool, error) {
@@ -425,7 +546,9 @@ func reconcileSecretReferenceWithNotFoundMessage(
 			return true, nil
 		}
 		if proto.Equal(current.Interface(), candidate.Interface()) {
-			return false, nil
+			if !publicSecretReferenceInputWasSupplied(ctx, fieldPath) {
+				return false, nil
+			}
 		}
 		return false, grpcstatus.Error(grpccodes.NotFound, notFoundMessage)
 	}

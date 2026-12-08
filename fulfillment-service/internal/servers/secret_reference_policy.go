@@ -22,8 +22,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/operators"
+	celtypes "github.com/google/cel-go/common/types"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -36,10 +38,18 @@ import (
 
 const publicSecretReferenceNotFoundMessage = "Secret was not found or is not visible in the selected project."
 
-func (s *GenericServer[O]) filtersProtectedSecretReference(ctx context.Context, filter string) (bool, error) {
-	ids, ok := exactSecretReferenceIDFilters(filter, s.filterDesc)
-	if !ok {
-		return false, nil
+func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.Context, filter string) (string, error) {
+	if filter == "" || s.filterDesc == nil {
+		return filter, nil
+	}
+
+	parsed, issues := celSyntaxEnv.Parse(filter)
+	if issues != nil && issues.Err() != nil {
+		return filter, nil
+	}
+	ids := exactSecretReferenceIDFiltersInAST(parsed.NativeRep().Expr(), s.filterDesc)
+	if len(ids) == 0 {
+		return filter, nil
 	}
 
 	requests := make([]secretReferenceLookupRequest, 0, len(ids))
@@ -48,30 +58,62 @@ func (s *GenericServer[O]) filtersProtectedSecretReference(ctx context.Context, 
 	}
 	results, err := s.secretBatchLookup(ctx, requests)
 	if err != nil {
-		return false, err
+		return "", err
 	}
+	protectedIDs := make(map[string]struct{})
 	for _, request := range requests {
 		result, ok := results[request]
 		if !ok {
-			return false, errors.New("failed to resolve Secret reference metadata for public filter")
+			return "", errors.New("failed to resolve Secret reference metadata for public filter")
 		}
 		if errors.Is(result.err, errSecretReferenceMetadataNotFound) ||
 			errors.Is(result.err, errSecretReferenceMetadataAmbiguous) ||
 			errors.Is(result.err, errSecretReferenceOutsideVisibility) {
-			return true, nil
+			protectedIDs[request.id] = struct{}{}
+			continue
 		}
 		if result.err != nil {
-			return false, result.err
+			return "", result.err
 		}
 		if result.resolved == nil {
-			return false, errors.New("failed to resolve Secret reference metadata for public filter")
+			return "", errors.New("failed to resolve Secret reference metadata for public filter")
 		}
 		if result.resolved.Tenant == auth.SystemTenant ||
 			auth.IsInReservedSystemProjectScope(result.resolved.Tenant, result.resolved.Project) {
-			return true, nil
+			protectedIDs[request.id] = struct{}{}
 		}
 	}
-	return false, nil
+	if len(protectedIDs) == 0 {
+		return filter, nil
+	}
+
+	// Public projections redact protected reference IDs to empty strings. Rewrite each
+	// equality against one of those IDs to false before the DAO evaluates the filter,
+	// preserving other OR branches without allowing a hidden ID to affect results or totals.
+	rewritten := ast.Copy(parsed.NativeRep())
+	factory := ast.NewExprFactory()
+	ast.PreOrderVisit(rewritten.Expr(), ast.NewExprVisitor(func(expression ast.Expr) {
+		if expression.Kind() != ast.CallKind {
+			return
+		}
+		call := expression.AsCall()
+		if call.FunctionName() != operators.Equals || len(call.Args()) != 2 {
+			return
+		}
+		args := call.Args()
+		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
+			id, ok := secretReferenceIDLiteral(pair[0], pair[1], s.filterDesc)
+			if _, protected := protectedIDs[id]; ok && protected {
+				expression.SetKindCase(factory.NewLiteral(expression.ID(), celtypes.False))
+				return
+			}
+		}
+	}))
+	redactedFilter, err := cel.ExprToString(rewritten.Expr(), rewritten.SourceInfo())
+	if err != nil {
+		return "", fmt.Errorf("failed to redact protected Secret ID filter: %w", err)
+	}
+	return redactedFilter, nil
 }
 
 func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.MessageDescriptor) ([]string, bool) {
@@ -84,30 +126,22 @@ func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.Messag
 		return nil, false
 	}
 
-	// A protected ID equality in a top-level conjunction makes the whole filter
-	// unsatisfiable after redaction. Do not descend into OR expressions, whose
-	// other branches may still match visible resources.
-	pending := []ast.Expr{ast.NavigateAST(parsed.NativeRep())}
+	ids := exactSecretReferenceIDFiltersInAST(parsed.NativeRep().Expr(), descriptor)
+	return ids, len(ids) > 0
+}
+
+func exactSecretReferenceIDFiltersInAST(root ast.Expr, descriptor protoreflect.MessageDescriptor) []string {
 	seenIDs := make(map[string]struct{})
 	var ids []string
-	for len(pending) > 0 {
-		current := pending[0]
-		pending = pending[1:]
+	ast.PreOrderVisit(root, ast.NewExprVisitor(func(current ast.Expr) {
 		if current.Kind() != ast.CallKind {
-			continue
+			return
 		}
 		call := current.AsCall()
-		if call.FunctionName() == operators.LogicalAnd {
-			pending = append(pending, call.Args()...)
-			continue
-		}
-		if call.FunctionName() != operators.Equals {
-			continue
+		if call.FunctionName() != operators.Equals || len(call.Args()) != 2 {
+			return
 		}
 		args := call.Args()
-		if len(args) != 2 {
-			continue
-		}
 		for _, pair := range [][2]ast.Expr{{args[0], args[1]}, {args[1], args[0]}} {
 			if id, ok := secretReferenceIDLiteral(pair[0], pair[1], descriptor); ok {
 				if _, seen := seenIDs[id]; !seen {
@@ -117,8 +151,8 @@ func exactSecretReferenceIDFilters(filter string, descriptor protoreflect.Messag
 				break
 			}
 		}
-	}
-	return ids, len(ids) > 0
+	}))
+	return ids
 }
 
 func secretReferenceIDLiteral(

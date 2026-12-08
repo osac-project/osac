@@ -461,30 +461,19 @@ func (s *GenericServer[O]) List(ctx context.Context, request any, response any) 
 		GetFilter() string
 	}
 	requestMsg := request.(requestIface)
+	filter := requestMsg.GetFilter()
 	if isPublicAPIView(ctx) {
-		protected, err := s.filtersProtectedSecretReference(ctx, requestMsg.GetFilter())
+		var err error
+		filter, err = s.redactProtectedSecretReferenceIDFilters(ctx, filter)
 		if err != nil {
-			s.logger.ErrorContext(ctx, "Failed to inspect public Secret reference filter", slog.Any("error", err))
+			s.logger.ErrorContext(ctx, "Failed to redact public Secret reference filter", slog.Any("error", err))
 			return grpcstatus.Error(grpccodes.Internal, "failed to list")
-		}
-		if protected {
-			type responseIface interface {
-				SetSize(int32)
-				SetTotal(int32)
-				SetItems([]O)
-			}
-			responseMsg := proto.Clone(s.listResponse).(responseIface)
-			responseMsg.SetSize(0)
-			responseMsg.SetTotal(0)
-			responseMsg.SetItems([]O{})
-			s.setPointer(response, responseMsg)
-			return nil
 		}
 	}
 
 	// List the objects:
 	listRequest := s.dao.List().
-		SetFilter(requestMsg.GetFilter()).
+		SetFilter(filter).
 		SetOffset(requestMsg.GetOffset())
 	if requestMsg.HasLimit() {
 		listRequest.SetLimit(requestMsg.GetLimit())

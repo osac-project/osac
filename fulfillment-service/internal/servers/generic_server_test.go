@@ -1151,6 +1151,24 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(conjunctionResponse.GetSize()).To(Equal(int32(0)))
 		Expect(conjunctionResponse.GetTotal()).To(Equal(int32(0)))
 
+		protectedOrMissingFilter := protectedFilter + " || this.metadata.name == 'missing-public-resource'"
+		protectedOrMissingResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &protectedOrMissingFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(protectedOrMissingResponse.GetItems()).To(BeEmpty())
+		Expect(protectedOrMissingResponse.GetSize()).To(BeZero())
+		Expect(protectedOrMissingResponse.GetTotal()).To(BeZero())
+
+		protectedOrVisibleFilter := protectedFilter + " || this.metadata.name == 'protected-secret-reference-filter'"
+		protectedOrVisibleResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &protectedOrVisibleFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(protectedOrVisibleResponse.GetItems()).To(HaveLen(1))
+		Expect(protectedOrVisibleResponse.GetItems()[0].GetMetadata().GetName()).To(Equal("protected-secret-reference-filter"))
+		Expect(protectedOrVisibleResponse.GetItems()[0].GetSpecDefaults().GetSshKey().GetId()).To(BeEmpty())
+
 		repeatedProtectedFilter := "this.spec_defaults.ssh_key.id == '" + protectedID +
 			"' && this.spec_defaults.ssh_key.id == '" + protectedID + "'"
 		filterIDs, isExactFilter := exactSecretReferenceIDFilters(repeatedProtectedFilter, server.filterDesc)

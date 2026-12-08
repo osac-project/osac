@@ -420,7 +420,7 @@ describe('TenantListPage external billing ID', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('button', { name: 'Add external billing ID for globex' }),
+        screen.getByRole('button', { name: 'Billing pending for globex' }),
       ).toBeInTheDocument();
     });
   });

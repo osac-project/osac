@@ -57,7 +57,7 @@ describe('TenantBillingField', () => {
     );
 
     expect(
-      screen.getByRole('button', { name: 'Add external billing ID for tenant-a' }),
+      screen.getByRole('button', { name: 'Billing pending for tenant-a' }),
     ).toBeInTheDocument();
   });
 

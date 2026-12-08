@@ -92,7 +92,7 @@ describe('TenantExternalBillingId', () => {
   it('offers to add an id when the tenant has none', async () => {
     const { user } = renderBillingId(tenantWithoutBillingId);
 
-    await user.click(screen.getByRole('button', { name: 'Add external billing ID for shared' }));
+    await user.click(screen.getByRole('button', { name: 'Billing pending for shared' }));
 
     expect(await screen.findByText('Edit route')).toBeInTheDocument();
     expect(screen.getByText('id: tenant-2')).toBeInTheDocument();

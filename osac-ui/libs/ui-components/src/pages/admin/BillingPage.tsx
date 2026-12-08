@@ -7,7 +7,7 @@ import {
   Tenants,
 } from '@osac/types/private';
 
-import { useListResource } from '../../api/use-resource';
+import { useListAllResources } from '../../api/use-resource';
 import {
   useBillingAccounts,
   useBillingProviderStatus,
@@ -41,11 +41,10 @@ export const BillingPage = () => {
     providerStatus !== undefined && providerStatus.state !== BillingProviderState.NOT_CONFIGURED;
   const accounts = useBillingAccounts({}, { enabled: billingConfigured });
   const assignments = useTenantBillingAssignments({}, { enabled: billingConfigured });
-  const tenants = useListResource(
-    Tenants,
-    {},
-    { enabled: billingConfigured, refetchInterval: false },
-  );
+  const tenants = useListAllResources(Tenants, undefined, {
+    enabled: billingConfigured,
+    refetchInterval: false,
+  });
   const actions = useBillingAssignmentActions({
     refetchAccounts: accounts.refetch,
     refetchAssignments: assignments.refetch,

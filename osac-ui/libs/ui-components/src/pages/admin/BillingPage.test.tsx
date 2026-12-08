@@ -652,6 +652,49 @@ describe('BillingPage', () => {
     expect(within(table).queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
   });
 
+  it('shows the name of a linked tenant on the second page', async () => {
+    const tenantOffsets: number[] = [];
+    const firstPageTenants = Array.from({ length: 100 }, (_, index) => ({
+      id: `tenant-${index}`,
+      metadata: { name: `Tenant ${index}` },
+    }));
+    renderBillingPage({
+      onTenantList: (request) => {
+        const offset = request.offset ?? 0;
+        tenantOffsets.push(offset);
+        const items =
+          offset === 0
+            ? firstPageTenants
+            : [
+                {
+                  id: 'tenant-past-100',
+                  metadata: { name: 'Tenant past 100' },
+                },
+              ];
+        return { items, size: items.length, total: 101 };
+      },
+      onTenantBillingAssignmentsList: () => ({
+        items: [
+          create(TenantBillingAssignmentSchema, {
+            id: 'assignment-past-100',
+            metadata: { name: 'tenant-past-100-billing', tenant: 'tenant-past-100' },
+            spec: { billingAccount: { id: 'acct-linked' } },
+            status: {
+              connectionState: TenantBillingAssignmentConnectionState.CONNECTED,
+              effectiveFromTimestamp: assignedFrom,
+            },
+          }),
+        ],
+      }),
+    });
+
+    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const linkedTenant = await within(table).findByRole('link', { name: 'Tenant past 100' });
+    expect(linkedTenant).toHaveAttribute('href', '/admin/tenants/tenant-past-100');
+    expect(within(table).queryByRole('link', { name: 'tenant-past-100' })).not.toBeInTheDocument();
+    expect(tenantOffsets).toEqual([0, 100]);
+  });
+
   it('shows only the PENDING reason prefix and its remediation ID, then re-submits the same assignment', async () => {
     const user = userEvent.setup();
     const pending = pendingAssignment();

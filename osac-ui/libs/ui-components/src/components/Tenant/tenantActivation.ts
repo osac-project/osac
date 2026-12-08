@@ -4,7 +4,7 @@ import { currentTenantAssignment, tenantBillingState } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
 import { isBillingProviderConfigured } from '../../api/v1/billing-provider';
 
-export type TenantActivationStatus = 'active' | 'pending' | 'failed' | 'loading';
+export type TenantActivationStatus = 'active' | 'pending' | 'failed' | 'loading' | 'error';
 
 export type TenantActivationBilling = Pick<
   TenantBilling,
@@ -32,7 +32,11 @@ export const deriveTenantActivationStatus = (
     return 'pending';
   }
 
-  if (billing.providerStatusIsLoading || billing.providerStatusError) {
+  if (billing.providerStatusError || billing.accountsError || billing.assignmentsError) {
+    return 'error';
+  }
+
+  if (billing.providerStatusIsLoading) {
     return 'loading';
   }
 
@@ -44,7 +48,7 @@ export const deriveTenantActivationStatus = (
     return 'loading';
   }
 
-  if (billing.assignmentsIsLoading || billing.assignmentsError || !billing.assignments) {
+  if (billing.assignmentsIsLoading || !billing.assignments) {
     return 'loading';
   }
 
@@ -52,7 +56,7 @@ export const deriveTenantActivationStatus = (
     return 'pending';
   }
 
-  if (billing.accountsIsLoading || billing.accountsError || !billing.accounts) {
+  if (billing.accountsIsLoading || !billing.accounts) {
     return 'loading';
   }
 

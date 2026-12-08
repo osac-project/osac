@@ -385,7 +385,7 @@ describe('TenantDetailsPage billing', () => {
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
     expect(
-      within(overview).getByText('Unspecified', { selector: '.pf-v6-c-label__text' }),
+      within(overview).getByText('Billing unavailable', { selector: '.pf-v6-c-label__text' }),
     ).toBeInTheDocument();
     expect(within(overview).getByText('Billing status unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Checking setup status…')).not.toBeInTheDocument();

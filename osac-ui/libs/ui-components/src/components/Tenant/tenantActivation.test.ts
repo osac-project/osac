@@ -119,7 +119,7 @@ describe('deriveTenantActivationStatus', () => {
       'provider status error',
       TenantState.SYNCED,
       billing({ providerState: undefined, providerStatusError: new Error('failed') }),
-      'loading',
+      'error',
     ],
     [
       'provider status unavailable without an in-flight request',
@@ -131,7 +131,7 @@ describe('deriveTenantActivationStatus', () => {
       'assignment list error',
       TenantState.SYNCED,
       billing({ assignments: undefined, assignmentsError: new Error('failed') }),
-      'loading',
+      'error',
     ],
     [
       'assignment list error while the provider is unavailable',
@@ -141,13 +141,13 @@ describe('deriveTenantActivationStatus', () => {
         assignments: undefined,
         assignmentsError: new Error('failed'),
       }),
-      'loading',
+      'error',
     ],
     [
       'account list error with a connected assignment',
       TenantState.SYNCED,
       billing({ accounts: undefined, accountsError: new Error('failed') }),
-      'loading',
+      'error',
     ],
     [
       'account list error with no current assignment',
@@ -157,7 +157,7 @@ describe('deriveTenantActivationStatus', () => {
         accountsError: new Error('failed'),
         assignments: [],
       }),
-      'pending',
+      'error',
     ],
     [
       'account list error while the provider is unavailable with no current assignment',
@@ -168,7 +168,7 @@ describe('deriveTenantActivationStatus', () => {
         accountsError: new Error('failed'),
         assignments: [],
       }),
-      'pending',
+      'error',
     ],
     [
       'provider state still loading',

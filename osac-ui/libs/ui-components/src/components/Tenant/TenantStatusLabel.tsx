@@ -38,6 +38,10 @@ const tenantActivationStatusMap = (
     status: 'unspecified',
     text: t('Unspecified'),
   },
+  error: {
+    status: 'failed',
+    text: t('Billing unavailable'),
+  },
 });
 
 export const tenantSyncStateLabelText = (state: TenantState | undefined, t: TFunction): string => {

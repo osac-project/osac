@@ -1512,7 +1512,7 @@ mce-render-test: helm-infra-deps ## Check disabled MCE defaults, explicit enable
 	uv run --project .. python scripts/test-mce-render.py
 
 .PHONY: lvms-optional-path-render-test
-lvms-optional-path-render-test: ## Check the OSAC-managed LVMS worker allowlist renders
+lvms-optional-path-render-test: helm-infra-deps ## Check required and optional LVMS worker device paths
 	uv run --project .. python scripts/test-lvms-optional-path-render.py
 
 .PHONY: evpn-render-test

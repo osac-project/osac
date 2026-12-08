@@ -176,7 +176,7 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. python scripts/test-networking-values.py
 
-    - name: Check out osac-test-infra for the networking provisioning producer
+    - name: Check out osac-test-infra for cross-repository contract tests
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       with:
         repository: osac-project/osac-test-infra
@@ -214,9 +214,14 @@ jobs:
       working-directory: osac-installer
       run: uv run --project .. make billing-render-test
 
-    - name: Test LVMS optional-path rendering
+    - name: Test LVMS device path rendering
       working-directory: osac-installer
       run: uv run --project .. make lvms-optional-path-render-test
+
+    - name: Test CaaS LVMS workflow contract
+      env:
+        OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
+      run: uv run pytest -o addopts= -n 0 tests/workflow_policy/test_caas_lvms_disk.py
 
     - name: Test BMF NetBox rendering
       working-directory: osac-installer

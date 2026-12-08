@@ -649,9 +649,10 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `cnv.enabled` | Creates the OpenShift Virtualization `Subscription` and the `HyperConverged` custom resource when this release manages CNV. For VMaaS, leave it `false` when administrators manage CNV separately. | `false` |
 | `cnv.channel` | Update channel for OpenShift Virtualization. | `stable` |
 | `evpn.enabled` | Configures OpenShift host networking for VMaaS CUDN EVPN; requires OpenShift 4.22 or later. Leave disabled on Kind. | `false` |
-| `lvms.enabled` | Creates the LVM Storage `Subscription` and worker-scoped `LVMCluster`, using the configured `optionalPaths`. It does not create those devices. | `false` |
+| `lvms.enabled` | Creates the LVM Storage `Subscription` and worker-scoped `LVMCluster` using the configured device selector. It does not create those devices. | `false` |
 | `lvms.channel` | Update channel for LVM Storage. Set it to `stable-<cluster_minor>` at installation. | `stable-4.22` |
 | `lvms.deviceSelector.optionalPaths` | Explicit worker-device allowlist. The chart default is a development placeholder; `vmaas-ci` and `bmaas-ci` allowlist `/dev/sdb` and `/dev/vdb` for their standard and Netris SNO environments. `caas-ci` uses `/dev/sdb`; Netris `full-ci` uses `/dev/vdb`. Every listed path that exists may be used. | `[/dev/sample-osac-disk]` |
+| `lvms.deviceSelector.paths` | Required persistent `/dev/disk/by-id/` paths for `vg1`. Set `optionalPaths: []` in the same values overlay to clear the profile's optional paths. | Unset |
 | `metallb.enabled` | Creates the MetalLB `Subscription`, the `caas-address-pool` `IPAddressPool`, and the `L2Advertisement`. | `false` |
 | `metallb.channel` | Update channel for MetalLB. | `stable` |
 | `mce.enabled` | Creates the standalone multicluster engine `Subscription`, agent configuration, and temporary Assisted image bridge. Enable it for CaaS unless RHACM or an existing MCE installation provides it. | `false` |
@@ -1522,8 +1523,9 @@ mce:          { enabled: false }
 - Disabling `cnv.enabled` skips the `HyperConverged` custom resource.
   Disabling `lvms.enabled` skips an `LVMCluster` custom resource that uses
   device class `vg1`, thin pool size 90 percent, and overprovision ratio 10.
-  The chart-managed `vg1` uses worker-node selection and the configured
-  `optionalPaths`; no device setup is included. The default is a placeholder.
+  The chart-managed `vg1` uses worker-node selection and the configured device
+  selector. The chart does not prepare disks. The default optional path is a
+  placeholder.
   `vmaas-ci` and `bmaas-ci` list both `/dev/sdb` and `/dev/vdb` to support their
   standard and Netris SNO environments; `caas-ci` sets `/dev/sdb`, and Netris
   `full-ci` sets `/dev/vdb` for its OCP VM. LVMS may use every listed path that
@@ -1531,6 +1533,8 @@ mce:          { enabled: false }
   exclusive in those environments. If no listed path exists, LVMS may remain
   degraded and storage provisioning unavailable rather than discover other
   disks.
+  To require particular devices, supply their persistent by-id paths in
+  `lvms.deviceSelector.paths` and set `optionalPaths: []` in the same overlay.
   Disabling `metallb.enabled` skips an `IPAddressPool` custom resource named
   `caas-address-pool` with the fixed range `192.168.100.240` to
   `192.168.100.250`. If you already run the Operator, keep the toggle `false`

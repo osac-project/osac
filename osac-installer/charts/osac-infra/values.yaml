@@ -97,6 +97,7 @@ lvms:
   # The chart never creates these devices. Development/CI profiles should
   # override this allowlist with paths provisioned by their environment.
   deviceSelector:
+    # A values overlay can set required by-id paths and clear optionalPaths.
     optionalPaths:
       - /dev/sample-osac-disk
 

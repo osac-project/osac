@@ -132,6 +132,22 @@ assert_contains infra-mirror \
   "image: \"${mirror}/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2\""
 assert_no_public_registry infra-mirror
 
+# Third-party charts in osac-infra. NetBox and its Bitnami subcharts honor
+# global.imageRegistry; NetBox's test pod and TopoLVM need explicit overrides.
+render infra-third "${installer_dir}/charts/osac-infra" \
+  --set netbox.enabled=true \
+  --set topolvm.enabled=true \
+  --set "global.imageRegistry=${mirror}" \
+  --set netbox.global.security.allowInsecureImages=true \
+  --set "netbox.test.image.repository=${mirror}/busybox" \
+  --set "topolvm.image.repository=${mirror}/topolvm/topolvm-with-sidecar"
+assert_contains infra-third "image: \"${mirror}/netbox-community/netbox:v4.7.2\""
+assert_contains infra-third "image: ${mirror}/bitnami/postgresql:latest"
+assert_contains infra-third "image: \"${mirror}/busybox:1.38.0\""
+assert_contains infra-third \
+  "image: \"${mirror}/topolvm/topolvm-with-sidecar:0.41.1@sha256:70548dbe0c6addcccf79a557f29e95db2e6dc2cba2102988c91f30086004d0fc\""
+assert_no_public_registry infra-third
+
 # osac-deps
 render deps "${installer_dir}/charts/osac-deps"
 render deps-mirror "${installer_dir}/charts/osac-deps" --set "global.imageRegistry=${mirror}"

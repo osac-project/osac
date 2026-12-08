@@ -273,14 +273,24 @@ The charts do not create registry credentials.
 Known limitations:
 
 - NetBox (an `osac-infra` dependency) honors `global.imageRegistry`, but its
-  Bitnami subcharts refuse substituted images unless you also set
+  Bitnami subcharts refuse substituted images unless you explicitly opt in to
   `netbox.global.security.allowInsecureImages=true`. NetBox's Helm test pod
-  (`helm test`) hardcodes `busybox:1.38.0` and is not rewritten; mirror that
-  tag if you run the test hook.
-- TopoLVM does not. When enabling it, set
-  `topolvm.image.repository` explicitly to
-  `<registry>/topolvm/topolvm-with-sidecar` (and any `topolvm.image.csi.*`
-  sidecar images you override).
+  bypasses the shared image helper; set
+  `netbox.test.image.repository=<registry>/busybox` as well. For example:
+
+  ```yaml
+  netbox:
+    global:
+      security:
+        allowInsecureImages: true
+    test:
+      image:
+        repository: mirror.example.com:8443/busybox
+  ```
+
+- TopoLVM does not honor `global.imageRegistry`. When enabling it, set
+  `topolvm.image.repository=<registry>/topolvm/topolvm-with-sidecar` (and any
+  `topolvm.image.csi.*` sidecar images you override).
 - The AWX operator subchart used by `osac-devstack` hardcodes
   `quay.io/ansible/awx-operator` and `gcr.io/kubebuilder/kube-rbac-proxy`.
   Mirror those two images and rewrite the subchart, or install it from a

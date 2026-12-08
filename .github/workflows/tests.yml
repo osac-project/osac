@@ -556,6 +556,11 @@ jobs:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 
+      - name: Build component chart dependencies
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator'
+        working-directory: osac-installer
+        run: make helm-component-deps
+
       - name: Test BMF NetBox Secret lookup
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         run: |

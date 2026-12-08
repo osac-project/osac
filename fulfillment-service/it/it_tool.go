@@ -549,6 +549,7 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 		if !create {
 			return fmt.Errorf("shared integration credentials have not been prepared")
 		}
+		provided := t.secret
 		if t.secret == "" {
 			t.secret = uuid.New()
 		}
@@ -562,13 +563,26 @@ func (t *Tool) resolveRandomSecret(ctx context.Context, create bool) error {
 			},
 		}
 		err = t.kubeClient.Create(ctx, secretObject)
-		if err != nil {
+		if err == nil {
+			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf(
 				"failed to create random secret '%s/%s': %w",
 				randomSecretNamespace, randomSecretName, err,
 			)
 		}
-		return nil
+		// A parallel suite process created the secret first: load its value below so
+		// every process shares the same credentials, dropping the locally generated
+		// one when the caller did not provide a secret.
+		t.secret = provided
+		err = t.kubeClient.Get(ctx, secretKey, secretObject)
+		if err != nil {
+			return fmt.Errorf(
+				"failed to get random secret '%s/%s': %w",
+				randomSecretNamespace, randomSecretName, err,
+			)
+		}
 	}
 
 	// Make sure that the secret loaded from the cluster does contain the expected key and that it matches the one
@@ -864,6 +878,29 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 	return nil
 }
 
+// keycloakAdminPut sends a Keycloak admin PUT, retrying server errors: parallel suite
+// processes can update the same shared user simultaneously, and Keycloak answers 500 to
+// those concurrent writes.
+func (t *Tool) keycloakAdminPut(ctx context.Context, path string, payload any) error {
+	const attempts = 5
+	for attempt := 1; ; attempt++ {
+		code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPut, path, payload)
+		if err != nil {
+			return err
+		}
+		if code == http.StatusOK || code == http.StatusNoContent {
+			return nil
+		}
+		if code < 500 || attempt == attempts {
+			return fmt.Errorf("status=%d body=%s", code, string(body))
+		}
+		t.logger.WarnContext(ctx, "Retrying Keycloak admin PUT after a server error",
+			"path", path, "status", code, "attempt", attempt,
+		)
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // keycloakEnsureUserReady updates a Keycloak user to have email, emailVerified, and resets
 // their password. Needed because POST /users with 409 Conflict doesn't update attributes.
 func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (string, error) {
@@ -877,13 +914,8 @@ func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (st
 		"emailVerified": true,
 		"enabled":       true,
 	}
-	code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s", userId), updatePayload)
-	if err != nil {
+	if err := t.keycloakAdminPut(ctx, fmt.Sprintf("/users/%s", userId), updatePayload); err != nil {
 		return "", fmt.Errorf("failed to update user '%s': %w", username, err)
-	}
-	if code != http.StatusOK && code != http.StatusNoContent {
-		return "", fmt.Errorf("failed to update user '%s': status=%d body=%s", username, code, string(body))
 	}
 
 	credPayload := map[string]any{
@@ -891,13 +923,8 @@ func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (st
 		"value":     usersPassword,
 		"temporary": false,
 	}
-	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
-		fmt.Sprintf("/users/%s/reset-password", userId), credPayload)
-	if err != nil {
+	if err := t.keycloakAdminPut(ctx, fmt.Sprintf("/users/%s/reset-password", userId), credPayload); err != nil {
 		return "", fmt.Errorf("failed to reset password for '%s': %w", username, err)
-	}
-	if code != http.StatusOK && code != http.StatusNoContent {
-		return "", fmt.Errorf("failed to reset password for '%s': status=%d body=%s", username, code, string(body))
 	}
 
 	return userId, nil
@@ -944,6 +971,13 @@ func (t *Tool) ensureUsersInKeycloakOrganizations(ctx context.Context) error {
 	return nil
 }
 
+// keycloakDuplicateMember reports whether a Keycloak organizations API response is the
+// duplicate-resource error it answers instead of a conflict when a parallel suite process
+// added the same member first.
+func keycloakDuplicateMember(code int, body []byte) bool {
+	return code == http.StatusBadRequest && strings.Contains(string(body), "Duplicate resource error")
+}
+
 func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) error {
 	orgPayload := map[string]any{"name": orgName, "enabled": true}
 	code, body, err := t.KeycloakAdminRequest(ctx, http.MethodPost, "/organizations", orgPayload)
@@ -972,13 +1006,14 @@ func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) er
 		return err
 	}
 
-	code, _, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
+	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPost,
 		fmt.Sprintf("/organizations/%s/members", orgId), userId)
 	if err != nil {
 		return fmt.Errorf("failed to add '%s' to org '%s': %w", username, orgName, err)
 	}
-	if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
-		return fmt.Errorf("failed to add '%s' to org '%s': status=%d", username, orgName, code)
+	if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+		!keycloakDuplicateMember(code, body) {
+		return fmt.Errorf("failed to add '%s' to org '%s': status=%d body=%s", username, orgName, code, string(body))
 	}
 
 	groupPayload := map[string]any{"name": "/members"}
@@ -1015,13 +1050,14 @@ func (t *Tool) ensureUserInOrg(ctx context.Context, username, orgName string) er
 		return fmt.Errorf("failed to find /members group in org '%s'", orgName)
 	}
 
-	code, _, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
+	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut,
 		fmt.Sprintf("/organizations/%s/groups/%s/members/%s", orgId, groupId, userId), nil)
 	if err != nil {
 		return fmt.Errorf("failed to add '%s' to members group: %w", username, err)
 	}
-	if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
-		return fmt.Errorf("failed to add '%s' to members group: status=%d", username, code)
+	if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+		!keycloakDuplicateMember(code, body) {
+		return fmt.Errorf("failed to add '%s' to members group: status=%d body=%s", username, code, string(body))
 	}
 
 	t.logger.InfoContext(ctx, "User added to organization", "!user", username, "!org", orgName)
@@ -1120,7 +1156,8 @@ func (t *Tool) addUsersToKeycloakOrganizations(ctx context.Context) error {
 				return fmt.Errorf("failed to add user '%s' to tenant '%s': %w", username, tenantName, err)
 			}
 			// 201 Created, 204 No Content, or 409 Conflict (already a member) are all acceptable
-			if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
+			if code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+				!keycloakDuplicateMember(code, body) {
 				return fmt.Errorf("failed to add user '%s' to organization '%s': status=%d body=%s",
 					username, tenantName, code, string(body))
 			}
@@ -1226,7 +1263,8 @@ func (t *Tool) addUsersToKeycloakOrganizations(ctx context.Context) error {
 					username, defaultGroupName, tenantName, err)
 			}
 			// 200 OK, 201 Created, 204 No Content, or 409 Conflict (already a member) are all acceptable
-			if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict {
+			if code != http.StatusOK && code != http.StatusCreated && code != http.StatusNoContent && code != http.StatusConflict &&
+				!keycloakDuplicateMember(code, body) {
 				return fmt.Errorf("failed to add user '%s' to group '%s' in tenant '%s': status=%d body=%s",
 					username, defaultGroupName, tenantName, code, string(body))
 			}

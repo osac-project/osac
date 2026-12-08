@@ -22,6 +22,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -31,7 +32,10 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Project membership authorization", func() {
+// This spec asserts the shared test user's restricted project visibility while the MCP
+// specs temporarily grant that user Keycloak's tenant-admin realm role, so it must not
+// overlap them.
+var _ = Describe("Project membership authorization", Serial, func() {
 	It("hides a same-tenant project from a user without membership", func(ctx context.Context) {
 		adminConn := tool.InternalView().AdminConn()
 		projectsAdmin := privatev1.NewProjectsClient(adminConn)

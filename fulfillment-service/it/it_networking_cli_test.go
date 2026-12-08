@@ -105,7 +105,9 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli"), func() {
 		return object
 	}
 
-	It("creates and describes a VirtualNetwork, Subnet and SecurityGroup with the IPv4-only flags",
+	// This spec and the SecurityGroup design specs flip the shared NetworkClass
+	// singleton's security_group_icmp capability to different values, so they run serially.
+	It("creates and describes a VirtualNetwork, Subnet and SecurityGroup with the IPv4-only flags", Serial,
 		func(ctx context.Context) {
 			ndSetSecurityGroupICMP(ctx, c, new(true))
 			cidr := ndVirtualNetworkCIDR()
@@ -179,7 +181,7 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli"), func() {
 			Expect(strings.ToLower(stdout)).ToNot(ContainSubstring("ipv6"))
 		})
 
-	It("rejects an icmp rule from the API and hides icmp in the help", func(ctx context.Context) {
+	It("rejects an icmp rule from the API and hides icmp in the help", Serial, func(ctx context.Context) {
 		ndSetSecurityGroupICMP(ctx, c, new(false))
 		vn := ndReadyVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
 

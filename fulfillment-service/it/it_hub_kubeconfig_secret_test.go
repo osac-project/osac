@@ -48,7 +48,9 @@ users:
     token: fake-token
 `
 
-var _ = Describe("Hub kubeconfig_secret", Label("secrets", "hub"), func() {
+// The specs create transient Hubs, and NetworkClass reconciliation requires exactly one
+// active hub, so they must not overlap specs that depend on hub resolution.
+var _ = Describe("Hub kubeconfig_secret", Label("secrets", "hub"), Serial, func() {
 	var (
 		ctx           context.Context
 		hubsClient    privatev1.HubsClient

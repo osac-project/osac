@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -36,7 +37,10 @@ type readerTestAssets struct {
 	templateID     string
 }
 
-var _ = Describe("Reader API access", func() {
+// These specs assert the shared test user's reader-only authorization denials. Other
+// specs concurrently churn the same Keycloak realm: realm roles, role mappings and org
+// memberships, which can flip that evaluation in tokens issued mid-churn.
+var _ = Describe("Reader API access", Serial, func() {
 	var (
 		assets readerTestAssets
 	)

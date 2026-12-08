@@ -105,7 +105,15 @@ var _ = BeforeSuite(func() {
 	err = tool.Setup(ctx)
 	Expect(err).ToNot(HaveOccurred())
 	DeferCleanup(func() {
-		err := tool.Cleanup(ctx)
+		// The Kind log export writes to a directory shared by all suite processes,
+		// so with parallel processes only the first one exports them; the rest
+		// just release their own clients and temporary files.
+		var err error
+		if GinkgoParallelProcess() == 1 {
+			err = tool.Cleanup(ctx)
+		} else {
+			err = tool.Close(ctx)
+		}
 		Expect(err).ToNot(HaveOccurred())
 	})
 

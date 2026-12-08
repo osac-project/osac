@@ -77,3 +77,84 @@ create trigger materialize_active_objects
 create trigger enqueue_change
   after insert or update or delete on workload_clusters
   for each row execute function enqueue_change();
+
+create index workload_clusters_by_source_hub
+  on workload_clusters ((data->'spec'->'source_hub'->>'id'))
+  where deletion_timestamp = 'epoch'
+    and data->'spec'->'source_hub'->>'id' is not null;
+
+-- Lock the referenced Hub while accepting an active WorkloadCluster registration. This serializes registration
+-- creation or reassignment against a concurrent Hub soft-delete.
+create function check_workload_cluster_source_hub_ref() returns trigger as $$
+declare
+  hub_id text;
+  old_hub_id text;
+  found_id text;
+begin
+  if new.deletion_timestamp <> 'epoch' then
+    return new;
+  end if;
+
+  hub_id := new.data->'spec'->'source_hub'->>'id';
+  if tg_op = 'UPDATE' and old.deletion_timestamp = 'epoch' then
+    old_hub_id := old.data->'spec'->'source_hub'->>'id';
+    if hub_id is not distinct from old_hub_id then
+      return new;
+    end if;
+  end if;
+
+  if coalesce(hub_id, '') = '' then
+    return new;
+  end if;
+
+  select id into found_id
+  from hubs
+  where id = hub_id
+    and deletion_timestamp = 'epoch'
+  for share;
+
+  if found_id is null then
+    raise exception using
+      errcode = 'Z0002',
+      message = 'source Hub does not exist or has been deleted';
+  end if;
+
+  return new;
+end;
+$$ language plpgsql;
+
+create trigger check_workload_cluster_source_hub_ref
+  before insert or update of data, deletion_timestamp on workload_clusters
+  for each row
+  when (new.deletion_timestamp = 'epoch')
+  execute function check_workload_cluster_source_hub_ref();
+
+-- Do not let a Hub be soft-deleted or physically removed while active WorkloadClusters still project from it.
+create function check_hub_not_referenced_by_workload_clusters() returns trigger as $$
+begin
+  if tg_op = 'UPDATE' and not (old.deletion_timestamp = 'epoch' and new.deletion_timestamp <> 'epoch') then
+    return new;
+  end if;
+
+  if exists (
+    select 1
+    from workload_clusters
+    where deletion_timestamp = 'epoch'
+      and data->'spec'->'source_hub'->>'id' = old.id
+  ) then
+    raise exception using
+      errcode = 'Z0003',
+      message = 'Hub is referenced by an active WorkloadCluster';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$ language plpgsql;
+
+create trigger check_hub_not_referenced_by_workload_clusters
+  before delete or update of deletion_timestamp on hubs
+  for each row
+  execute function check_hub_not_referenced_by_workload_clusters();

@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/external_ip_type.proto.
  */
 export const file_osac_public_v1_external_ip_type: GenFile = /*@__PURE__*/
-  fileDesc("CiVvc2FjL3B1YmxpYy92MS9leHRlcm5hbF9pcF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKqAQoKRXh0ZXJuYWxJUBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3BlYxI2CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdHVzQgTiQQEDIk4KDkV4dGVybmFsSVBTcGVjEjwKBHBvb2wYASABKAsyJy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQUG9vbFJlZmVyZW5jZUIF4kECAgUilQEKEEV4dGVybmFsSVBTdGF0dXMSLgoFc3RhdGUYASABKA4yHy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEg8KB2FkZHJlc3MYAyABKAkSDAoEcG9vbBgEIAEoCRIQCghhdHRhY2hlZBgFIAEoCEIKCghfbWVzc2FnZSI0ChhFeHRlcm5hbElQTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqyAQoPRXh0ZXJuYWxJUFN0YXRlEiEKHUVYVEVSTkFMX0lQX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZRVhURVJOQUxfSVBfU1RBVEVfUEVORElORxABEh8KG0VYVEVSTkFMX0lQX1NUQVRFX0FMTE9DQVRFRBACEhwKGEVYVEVSTkFMX0lQX1NUQVRFX0ZBSUxFRBADEh4KGkVYVEVSTkFMX0lQX1NUQVRFX0RFTEVUSU5HEARiBnByb3RvMw", [file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_external_ip_pool_type]);
+  fileDesc("CiVvc2FjL3B1YmxpYy92MS9leHRlcm5hbF9pcF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKqAQoKRXh0ZXJuYWxJUBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3BlYxI2CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdHVzQgTiQQEDIk4KDkV4dGVybmFsSVBTcGVjEjwKBHBvb2wYASABKAsyJy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQUG9vbFJlZmVyZW5jZUIF4kECAgUilQEKEEV4dGVybmFsSVBTdGF0dXMSLgoFc3RhdGUYASABKA4yHy5vc2FjLnB1YmxpYy52MS5FeHRlcm5hbElQU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEg8KB2FkZHJlc3MYAyABKAkSDAoEcG9vbBgEIAEoCRIQCghhdHRhY2hlZBgFIAEoCEIKCghfbWVzc2FnZSJQChNFeHRlcm5hbElQUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZ0ZW5hbnQYBCABKAkiNAoYRXh0ZXJuYWxJUExvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqsgEKD0V4dGVybmFsSVBTdGF0ZRIhCh1FWFRFUk5BTF9JUF9TVEFURV9VTlNQRUNJRklFRBAAEh0KGUVYVEVSTkFMX0lQX1NUQVRFX1BFTkRJTkcQARIfChtFWFRFUk5BTF9JUF9TVEFURV9BTExPQ0FURUQQAhIcChhFWFRFUk5BTF9JUF9TVEFURV9GQUlMRUQQAxIeChpFWFRFUk5BTF9JUF9TVEFURV9ERUxFVElORxAEYgZwcm90bzM", [file_google_api_field_behavior, file_osac_public_v1_metadata_type, file_osac_public_v1_external_ip_pool_type]);
 
 /**
  * Represents an external IP address allocated from an ExternalIPPool.
@@ -176,6 +176,42 @@ export const ExternalIPStatusSchema: GenMessage<ExternalIPStatus> = /*@__PURE__*
   messageDesc(file_osac_public_v1_external_ip_type, 2);
 
 /**
+ * Reference to an ExternalIP resource.
+ *
+ * @generated from message osac.public.v1.ExternalIPReference
+ */
+export type ExternalIPReference = Message<"osac.public.v1.ExternalIPReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used.
+   *
+   * @generated from field: string tenant = 4;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ExternalIPReference.
+ * Use `create(ExternalIPReferenceSchema)` to create a new message.
+ */
+export const ExternalIPReferenceSchema: GenMessage<ExternalIPReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_external_ip_type, 3);
+
+/**
  * Local reference to an ExternalIP resource.
  *
  * @generated from message osac.public.v1.ExternalIPLocalReference
@@ -197,7 +233,7 @@ export type ExternalIPLocalReference = Message<"osac.public.v1.ExternalIPLocalRe
  * Use `create(ExternalIPLocalReferenceSchema)` to create a new message.
  */
 export const ExternalIPLocalReferenceSchema: GenMessage<ExternalIPLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_external_ip_type, 3);
+  messageDesc(file_osac_public_v1_external_ip_type, 4);
 
 /**
  * Lifecycle states for ExternalIP resources.

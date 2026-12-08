@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/virtual_network_type.proto.
  */
 export const file_osac_public_v1_virtual_network_type: GenFile = /*@__PURE__*/
-  fileDesc("Cilvc2FjL3B1YmxpYy92MS92aXJ0dWFsX25ldHdvcmtfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEitgEKDlZpcnR1YWxOZXR3b3JrEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMAoEc3BlYxgDIAEoCzIiLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3BlYxI6CgZzdGF0dXMYBCABKAsyJC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1N0YXR1c0IE4kEBAyLPAQoSVmlydHVhbE5ldHdvcmtTcGVjEncKCWlwdjRfY2lkchgBIAEoCUJf4kEBBbpIWLoBTgoTY2Fub25pY2FsX2lwdjRfY2lkchIdbXVzdCBiZSBhIGNhbm9uaWNhbCBJUHY0IENJRFIaGHRoaXMuaXNJcFByZWZpeCg0LCB0cnVlKcgBAXICEAFIAIgBAUIMCgpfaXB2NF9jaWRySgQIAhADSgQIAxAESgQIBBAFUglpcHY2X2NpZHJSBnJlZ2lvblINbmV0d29ya19jbGFzcyJsChRWaXJ0dWFsTmV0d29ya1N0YXR1cxIyCgVzdGF0ZRgBIAEoDjIjLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIjgKHFZpcnR1YWxOZXR3b3JrTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrMAQoTVmlydHVhbE5ldHdvcmtTdGF0ZRIlCiFWSVJUVUFMX05FVFdPUktfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1WSVJUVUFMX05FVFdPUktfU1RBVEVfUEVORElORxABEh8KG1ZJUlRVQUxfTkVUV09SS19TVEFURV9SRUFEWRACEiAKHFZJUlRVQUxfTkVUV09SS19TVEFURV9GQUlMRUQQAxIiCh5WSVJUVUFMX05FVFdPUktfU1RBVEVfREVMRVRJTkcQBCIECAUQBWIGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("Cilvc2FjL3B1YmxpYy92MS92aXJ0dWFsX25ldHdvcmtfdHlwZS5wcm90bxIOb3NhYy5wdWJsaWMudjEitgEKDlZpcnR1YWxOZXR3b3JrEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESMAoEc3BlYxgDIAEoCzIiLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3BlYxI6CgZzdGF0dXMYBCABKAsyJC5vc2FjLnB1YmxpYy52MS5WaXJ0dWFsTmV0d29ya1N0YXR1c0IE4kEBAyLPAQoSVmlydHVhbE5ldHdvcmtTcGVjEncKCWlwdjRfY2lkchgBIAEoCUJf4kEBBbpIWLoBTgoTY2Fub25pY2FsX2lwdjRfY2lkchIdbXVzdCBiZSBhIGNhbm9uaWNhbCBJUHY0IENJRFIaGHRoaXMuaXNJcFByZWZpeCg0LCB0cnVlKcgBAXICEAFIAIgBAUIMCgpfaXB2NF9jaWRySgQIAhADSgQIAxAESgQIBBAFUglpcHY2X2NpZHJSBnJlZ2lvblINbmV0d29ya19jbGFzcyJsChRWaXJ0dWFsTmV0d29ya1N0YXR1cxIyCgVzdGF0ZRgBIAEoDjIjLm9zYWMucHVibGljLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIlQKF1ZpcnR1YWxOZXR3b3JrUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZ0ZW5hbnQYBCABKAkiOAocVmlydHVhbE5ldHdvcmtMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKswBChNWaXJ0dWFsTmV0d29ya1N0YXRlEiUKIVZJUlRVQUxfTkVUV09SS19TVEFURV9VTlNQRUNJRklFRBAAEiEKHVZJUlRVQUxfTkVUV09SS19TVEFURV9QRU5ESU5HEAESHwobVklSVFVBTF9ORVRXT1JLX1NUQVRFX1JFQURZEAISIAocVklSVFVBTF9ORVRXT1JLX1NUQVRFX0ZBSUxFRBADEiIKHlZJUlRVQUxfTkVUV09SS19TVEFURV9ERUxFVElORxAEIgQIBRAFYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a tenant-isolated virtual network.
@@ -146,6 +146,42 @@ export const VirtualNetworkStatusSchema: GenMessage<VirtualNetworkStatus> = /*@_
   messageDesc(file_osac_public_v1_virtual_network_type, 2);
 
 /**
+ * Reference to a VirtualNetwork resource.
+ *
+ * @generated from message osac.public.v1.VirtualNetworkReference
+ */
+export type VirtualNetworkReference = Message<"osac.public.v1.VirtualNetworkReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used.
+   *
+   * @generated from field: string tenant = 4;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.VirtualNetworkReference.
+ * Use `create(VirtualNetworkReferenceSchema)` to create a new message.
+ */
+export const VirtualNetworkReferenceSchema: GenMessage<VirtualNetworkReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_virtual_network_type, 3);
+
+/**
  * Local reference to a VirtualNetwork resource.
  *
  * @generated from message osac.public.v1.VirtualNetworkLocalReference
@@ -167,7 +203,7 @@ export type VirtualNetworkLocalReference = Message<"osac.public.v1.VirtualNetwor
  * Use `create(VirtualNetworkLocalReferenceSchema)` to create a new message.
  */
 export const VirtualNetworkLocalReferenceSchema: GenMessage<VirtualNetworkLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_virtual_network_type, 3);
+  messageDesc(file_osac_public_v1_virtual_network_type, 4);
 
 /**
  * Lifecycle states for VirtualNetwork resources.

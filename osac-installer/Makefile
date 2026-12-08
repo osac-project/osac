@@ -1491,7 +1491,7 @@ image-registry-render-test: helm-component-deps helm-deps helm-infra-deps ## Ver
 	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
-helm-lint: image-registry-render-test ## Lint all charts
+helm-lint: helm-deps helm-infra-deps ## Lint all charts
 	helm lint $(DEPS_CHART)
 	helm lint $(INFRA_CHART)
 	helm lint $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)

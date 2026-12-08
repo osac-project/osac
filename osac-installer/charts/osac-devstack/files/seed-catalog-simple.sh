@@ -213,7 +213,7 @@ print(json.dumps({
     "template": {"id": "osac.templates.ocp_virt_vm"},
     "published": True,
     "fields": {"disk_image": {"editable": {"default_value": {
-        "name": os.environ["DEV_FEDORA_IMAGE_NAME"], "shared": True,
+        "name": os.environ["DEV_FEDORA_IMAGE_NAME"], "tenant": "shared",
     }}}},
 }))
 PY

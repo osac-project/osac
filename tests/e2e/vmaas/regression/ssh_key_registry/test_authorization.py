@@ -521,7 +521,7 @@ def test_project_key_access_controls(
         )
         control = jwt_grpc_tenant1.get_compute_instance(ci_id=control_id)["object"]
         control_spec = {
-            "template": {"name": vm_template, "shared": True},
+            "template": {"name": vm_template, "tenant": "shared"},
             "instance_type": {"name": cli.default_instance_type},
             "disk_image": {"name": image_name},
             "boot_disk": {"size_gib": 20, "storage_tier": {"name": cli.default_storage_tier}},

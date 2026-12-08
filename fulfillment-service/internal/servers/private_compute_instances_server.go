@@ -991,7 +991,7 @@ func validateComputeTemplateImmutability(
 	if updatingSshKey {
 		existingKey := existingSpec.GetSshKey()
 		newKey := newSpec.GetSshKey()
-		if !sameImmutableSSHKeyReference(existingKey, newKey) {
+		if !sameImmutableSSHKeyReference(existingKey, newKey, current.GetMetadata().GetTenant()) {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"cannot change spec.ssh_key: ssh_key is immutable after creation")
 		}
@@ -1041,14 +1041,23 @@ func validateComputeUserDataImmutability(
 
 func sameImmutableSSHKeyReference(
 	existing, candidate *privatev1.SecretReference,
+	ownerTenant string,
 ) bool {
 	if proto.Equal(existing, candidate) {
 		return true
 	}
-	if existing == nil || candidate == nil || candidate.GetShared() {
+	if existing == nil || candidate == nil {
 		return false
 	}
-	if existing.GetProject() != candidate.GetProject() {
+	existingTenant := existing.GetTenant()
+	if existingTenant == "" {
+		existingTenant = ownerTenant
+	}
+	candidateTenant := candidate.GetTenant()
+	if candidateTenant == "" {
+		candidateTenant = ownerTenant
+	}
+	if existing.GetProject() != candidate.GetProject() || existingTenant != candidateTenant {
 		return false
 	}
 	if candidate.GetId() != "" {

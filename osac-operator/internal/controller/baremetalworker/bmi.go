@@ -159,7 +159,7 @@ func (r *Reconciler) buildBMICreateRequest(
 
 	specBuilder := privatev1.BareMetalInstanceSpec_builder{
 		Template: privatev1.BareMetalInstanceTemplateReference_builder{
-			Id: aap.BareMetalHostProvisioningTemplateID, Tenant: "shared", Shared: true,
+			Id: aap.BareMetalHostProvisioningTemplateID, Tenant: "shared",
 		}.Build(),
 		DiskImage:          image,
 		UserDataSource:     privatev1.UserDataSource_builder{Inline: &ignitionRaw}.Build(),

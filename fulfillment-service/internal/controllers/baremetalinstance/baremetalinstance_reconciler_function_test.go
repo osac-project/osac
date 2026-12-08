@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	bmfov1alpha1 "github.com/osac-project/osac/bare-metal-fulfillment-operator/api/v1alpha1"
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
@@ -270,7 +271,9 @@ var _ = Describe("run user-data failure handling", func() {
 			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
 			Spec: privatev1.BareMetalInstanceSpec_builder{
 				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+					Id: "default-type", Tenant: auth.SharedTenant,
+				}.Build(),
 				UserDataSource: privatev1.UserDataSource_builder{
 					Secret: privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
 				}.Build(),

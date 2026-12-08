@@ -4667,6 +4667,52 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(response.GetWarnings()).To(BeEmpty())
 			})
 
+			It("uses a shared ID-only image default from a shared template", func() {
+				const imageID = "shared-template-default-image"
+				const templateID = "shared-template-with-id-only-image-default"
+				createDiskImageWithLifecycle(imageID,
+					privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, nil)
+
+				_, err := server.templatesDao.Create().SetObject(privatev1.ComputeInstanceTemplate_builder{
+					Id:    templateID,
+					Title: "Shared template",
+					Metadata: privatev1.Metadata_builder{
+						Name:   templateID,
+						Tenant: auth.SharedTenant,
+					}.Build(),
+					SpecDefaults: privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+						DiskImage: &privatev1.DiskImageReference{Id: imageID},
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "vm-from-shared-image-template"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							Template: privatev1.ComputeInstanceTemplateReference_builder{
+								Id: templateID, Tenant: auth.SharedTenant,
+							}.Build(),
+							InstanceType: privatev1.InstanceTypeReference_builder{Id: "standard-4-16"}.Build(),
+							BootDisk: privatev1.ComputeInstanceDisk_builder{
+								SizeGib:     proto.Int32(20),
+								StorageTier: privatev1.StorageTierReference_builder{Name: "standard"}.Build(),
+							}.Build(),
+							RunStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
+				Expect(response.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+				Expect(response.GetObject().GetSpec().GetDiskImage().GetTenant()).To(Equal(auth.SharedTenant))
+			})
+
 			It("Resolves disk_image by name and backfills id+name", func() {
 				createDiskImageWithLifecycle("di-by-name",
 					privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, nil)

@@ -113,3 +113,14 @@ func (f *fakeAdapter) GetServiceRateCard(_ context.Context, svc billing.ServiceR
 
 // HealthCheck implements billing.Adapter.
 func (f *fakeAdapter) HealthCheck(context.Context) error { return nil }
+
+// GetSpendStatus implements billing.Adapter. The fake models a provider without wallet reads, so it fails with
+// the classified UNSUPPORTED error rather than synthesizing a balance.
+func (f *fakeAdapter) GetSpendStatus(context.Context, billing.AccountRef) (billing.SpendStatus, error) {
+	return billing.SpendStatus{}, &billing.Error{Reason: billing.ReasonUnsupported, Op: "GetSpendStatus"}
+}
+
+// Capabilities implements billing.Adapter. The fake implements pricing only.
+func (f *fakeAdapter) Capabilities() []billing.Capability {
+	return []billing.Capability{billing.CapabilityPricing}
+}

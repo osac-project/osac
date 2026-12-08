@@ -108,7 +108,22 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 	// Register before the first write: a failed request may have been accepted by the API server.
 	var attemptedSecrets []*corev1.Secret
 	DeferCleanup(func(ctx context.Context) error {
-		return patch.cleanup(ctx, kube, attemptedSecrets)
+		if err := patch.cleanup(ctx, kube, attemptedSecrets); err != nil {
+			return err
+		}
+		if patch.deploymentUID == "" {
+			return nil
+		}
+		// The next spec starts as soon as this cleanup returns, so wait for the ingress to stop routing to the pod
+		// this restore replaced before letting it in.
+		waitBillingAPIsReady(ctx)
+		// Deployment availability doesn't guarantee the ingress has refreshed the headless-service endpoints.
+		return wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+			ctx, cancel := context.WithTimeout(ctx, billingStubRequestTimeout)
+			defer cancel()
+			object, err := billingStubStatus(ctx)
+			return err == nil && object.GetState() == privatev1.BillingProviderState_BILLING_PROVIDER_STATE_NOT_CONFIGURED, nil
+		})
 	}, NodeTimeout(6*time.Minute))
 
 	current := &appsv1.Deployment{}

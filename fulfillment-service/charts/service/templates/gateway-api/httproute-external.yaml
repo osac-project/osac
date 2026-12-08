@@ -70,6 +70,15 @@ spec:
       port: 8000
     timeouts:
       request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+  # Events Watch stream -> grpc-server (Exact; beats the broad gRPC rule,
+  # which the spec leaves implementation-specific for RegEx vs RegEx)
+  - matches:
+    - path: { type: Exact, value: /osac.public.v1.Events/Watch }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
   # gRPC unary/reflection/health catch-all -> grpc-server
   - matches:
     - path: { type: RegularExpression, value: '/(osac\.public\.|grpc\.(reflection|health)\.).*' }

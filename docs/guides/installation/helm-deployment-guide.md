@@ -637,15 +637,18 @@ Installation is two steps, one per release:
 
 ```bash
 # Phase 1b: enable the Gateway API machinery in osac-infra
-make install-infra ... INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
+make install-infra ... INFRA_VALUES=my-infra-values.yaml \
+  INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
 
 # Phase 2: select the driver
-make install-osac ... INGRESS_DRIVER=gatewayapi
+make install-osac ... INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
 ```
 
-(`gatewayapi.enabled: true` in `my-infra-values.yaml` works too; the
-`--set` form is what the preflight error suggests when the GatewayClass is
-missing.)
+(Make selects profile values files by default, so pass
+`INFRA_VALUES`/`INSTANCE_VALUES` explicitly when your prepared
+`my-infra-values.yaml`/`my-values.yaml` carries settings such as
+`gatewayapi.enabled: true` — the `--set` form alone is what the preflight
+error suggests when the GatewayClass is missing.)
 
 The Gateway identity comes from installer variables, not the values file:
 

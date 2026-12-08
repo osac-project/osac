@@ -38,6 +38,7 @@ from __future__ import annotations
 import csv
 import glob
 import os
+import re
 import sys
 from typing import Iterator
 
@@ -84,7 +85,10 @@ def values_pieces() -> Iterator[str]:
     combined = " ".join(
         [os.environ.get("INSTANCE_VALUES", ""), os.environ.get("INSTANCE_VALUES_EXTRA", "")]
     )
-    words = combined.split()
+    # Split on the shell's IFS whitespace only (space, tab, newline);
+    # str.split() would also split Unicode whitespace (e.g. U+00A0)
+    # that Bash passes through to Helm inside a filename.
+    words = [w for w in re.split(r"[ \t\n]+", combined) if w]
     for word in words:
         if word in ("-f", "--values"):
             continue

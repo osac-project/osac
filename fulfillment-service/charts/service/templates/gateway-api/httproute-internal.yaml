@@ -67,6 +67,21 @@ spec:
       port: 8000
     timeouts:
       request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+  # Events Watch streams -> grpc-server (Exact; beats the broad catch-all)
+  - matches:
+    - path: { type: Exact, value: /osac.public.v1.Events/Watch }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
+  - matches:
+    - path: { type: Exact, value: /osac.private.v1.Events/Watch }
+    backendRefs:
+    - name: fulfillment-grpc-server
+      port: 8000
+    timeouts:
+      request: {{ .Values.ingress.gatewayapi.grpcRequestTimeout | quote }}
   # gRPC catch-all (unary; all services) -> grpc-server
   - matches:
     - path: { type: PathPrefix, value: / }

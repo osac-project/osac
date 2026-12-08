@@ -5,6 +5,8 @@ global:
     provisioningEnabled: true
     fabricManager: agentless_net
     k8sManager: ""
+    agentlessNet:
+      transitPoolCidr: 100.64.0.0/16
 
 aap:
   instanceGroups:

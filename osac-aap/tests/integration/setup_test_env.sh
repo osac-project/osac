@@ -327,6 +327,83 @@ PURECSIEOF
   kubectl create namespace osac-csi-backends || true
   kubectl -n osac-csi-backends create serviceaccount pure-vendor-sa || true
 
+  # The driver's controller-runtime cache watches PersistentVolumes and other
+  # cluster-scoped resources at startup. The csi-backends chart normally owns
+  # this RBAC, but this fixture installs no chart, so mirror its ClusterRole
+  # (osac-csi-driver/charts/csi-backends/templates/pure-controller.yaml) and the
+  # namespace-scoped Secret role here. Without it the controller never starts.
+  kubectl apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: osac-tests-pure-vendor
+rules:
+  - apiGroups: ["purestorage.com"]
+    resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments/status"]
+    verbs: ["patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: osac-tests-pure-vendor
+subjects:
+  - kind: ServiceAccount
+    name: pure-vendor-sa
+    namespace: osac-csi-backends
+roleRef:
+  kind: ClusterRole
+  name: osac-tests-pure-vendor
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-tests-pure-vendor-secrets
+  namespace: osac-csi-backends
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: osac-tests-pure-vendor-secrets
+  namespace: osac-csi-backends
+subjects:
+  - kind: ServiceAccount
+    name: pure-vendor-sa
+    namespace: osac-csi-backends
+roleRef:
+  kind: Role
+  name: osac-tests-pure-vendor-secrets
+  apiGroup: rbac.authorization.k8s.io
+EOF
+
 # Write storage-test environment values for run_tests.sh (Make runs each recipe line
 # in a separate shell). Test credentials are generated per setup run so integration
 # fixtures retain placeholder-password behavior without committing credential-shaped

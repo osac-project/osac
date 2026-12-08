@@ -460,6 +460,11 @@
                     env:
                       - name: PURE_DISCOVERY_CONF
                         value: /config/pure.json
+                      # The driver's Secret watcher defaults to the shared
+                      # px-pure-secret name. Point it at this tenant's Secret so
+                      # it never picks up another tenant's credentials.
+                      - name: PURE_SECRET_NAME
+                        value: "px-pure-secret-{{ _pure_tenant_hash }}"
                       - name: CLUSTER_UUID
                         value: "{{ tenant_uid }}"
                       - name: NAMESPACE

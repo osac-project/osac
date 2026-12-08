@@ -49,7 +49,10 @@ type ProviderRateCardItemsListRequest struct {
 	// Sort order. Accepted but not yet implemented, as with other list requests.
 	Order *string `protobuf:"bytes,4,opt,name=order,proto3,oneof" json:"order,omitempty"`
 	// OSAC tenant whose billing account gates the rows. The tenant needs one current CONNECTED assignment to an ACTIVE
-	// billing account, or the call fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE before any provider call.
+	// billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
+	// A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
+	// fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
+	// occur before any provider call.
 	// The rows are the provider's globally configured rates for each service; OSAC applies no tenant override tier.
 	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string `protobuf:"bytes,5,opt,name=tenant_id,json=tenantId,proto3,oneof" json:"tenant_id,omitempty"`
@@ -254,7 +257,10 @@ type ProviderRateCardItemsListRequest_builder struct {
 	// Sort order. Accepted but not yet implemented, as with other list requests.
 	Order *string
 	// OSAC tenant whose billing account gates the rows. The tenant needs one current CONNECTED assignment to an ACTIVE
-	// billing account, or the call fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE before any provider call.
+	// billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
+	// A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
+	// fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
+	// occur before any provider call.
 	// The rows are the provider's globally configured rates for each service; OSAC applies no tenant override tier.
 	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string

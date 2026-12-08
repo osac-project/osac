@@ -9,6 +9,7 @@
       "properties": {
         "imageRegistry": {
           "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)*/?)?$",
           "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved."
         }
       }

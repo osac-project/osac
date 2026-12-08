@@ -274,8 +274,11 @@ Known limitations:
 
 - NetBox (an `osac-infra` dependency) honors `global.imageRegistry`, but its
   Bitnami subcharts refuse substituted images unless you explicitly opt in to
-  `netbox.global.security.allowInsecureImages=true`. NetBox's Helm test pod
-  bypasses the shared image helper; set
+  `netbox.global.security.allowInsecureImages=true`. That opt-in disables
+  Bitnami's image-source validation for the whole NetBox release, including
+  its PostgreSQL/Valkey subcharts, so keep the mirror mapping exact and revert
+  the flag once those images are mirrored. NetBox's Helm test pod bypasses the
+  shared image helper; set
   `netbox.test.image.repository=<registry>/busybox` as well. For example:
 
   ```yaml

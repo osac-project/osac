@@ -791,7 +791,7 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 		prepared[i] = p.prepareChange(ctx, tx, &changes[i])
 	}
 
-	// Collect tenant names before either billing query so each uses one batch lookup.
+	// Collect tenant names before the billing query so it uses one batch lookup.
 	seenTenants := make(map[string]struct{}, len(prepared))
 	tenants := make([]string, 0, len(prepared))
 	for _, item := range prepared {
@@ -808,15 +808,11 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 		seenTenants[tenant] = struct{}{}
 		tenants = append(tenants, tenant)
 	}
-	billingIDs, err := p.billingIDsByTenant(ctx, tx, tenants)
+	billingIDs, billingStates, err := p.billingAttributesByTenant(ctx, tx, tenants)
 	if err != nil {
 		return false, err
 	}
 	addDeletedTenantBillingIDs(prepared, billingIDs)
-	billingStates, err := p.billingStatesByTenant(ctx, tx, tenants)
-	if err != nil {
-		return false, err
-	}
 
 	// Process the changes:
 	for _, item := range prepared {
@@ -1342,38 +1338,48 @@ func (p *EventPublisher) payloadIdentity(event *privatev1.Event) (objectTenant, 
 	return
 }
 
-func (p *EventPublisher) billingStatesByTenant(
+// billingAttributesByTenant reads attribution tokens and assignment states in one statement.
+func (p *EventPublisher) billingAttributesByTenant(
 	ctx context.Context, tx pgx.Tx, tenants []string,
-) (map[string]privatev1.TenantBillingState, error) {
+) (map[string]string, map[string]privatev1.TenantBillingState, error) {
+	ids := make(map[string]string, len(tenants))
 	states := make(map[string]privatev1.TenantBillingState, len(tenants))
 	for _, tenant := range tenants {
 		states[tenant] = billingStateForAssignment(p.billingConfigured, false, "", "")
 	}
 	if len(tenants) == 0 {
-		return states, nil
+		return ids, states, nil
 	}
 	rows, err := tx.Query(ctx, `
-		select a.tenant, coalesce(a.data->'status'->>'connection_state', ''),
+		select requested.tenant, t.data #>> '{spec,external_billing_id}',
+			a.id is not null, coalesce(a.data->'status'->>'connection_state', ''),
 			coalesce(b.data->'status'->>'state', '')
-		from tenant_billing_assignments a
+		from unnest($1::text[]) as requested(tenant)
+		left join tenants t on t.name = requested.tenant
+		left join tenant_billing_assignments a on a.tenant = requested.tenant
+			and a.data->'status'->>'effective_to_timestamp' is null
 		left join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
-		where a.tenant = any($1::text[]) and a.data->'status'->>'effective_to_timestamp' is null
 	`, tenants)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read tenant billing states: %w", err)
+		return nil, nil, fmt.Errorf("failed to read tenant billing attributes: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var tenant, connectionState, accountState string
-		if err := rows.Scan(&tenant, &connectionState, &accountState); err != nil {
-			return nil, fmt.Errorf("failed to scan tenant billing state: %w", err)
+		var id *string
+		var hasAssignment bool
+		if err := rows.Scan(&tenant, &id, &hasAssignment, &connectionState, &accountState); err != nil {
+			return nil, nil, fmt.Errorf("failed to scan tenant billing attributes: %w", err)
 		}
-		states[tenant] = billingStateForAssignment(p.billingConfigured, true, connectionState, accountState)
+		if id != nil && *id != "" {
+			ids[tenant] = *id
+		}
+		states[tenant] = billingStateForAssignment(p.billingConfigured, hasAssignment, connectionState, accountState)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read tenant billing states: %w", err)
+		return nil, nil, fmt.Errorf("failed to read tenant billing attributes: %w", err)
 	}
-	return states, nil
+	return ids, states, nil
 }
 
 func billingStateForAssignment(
@@ -1399,40 +1405,6 @@ func billingStateForAssignment(
 	default:
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_UNSPECIFIED
 	}
-}
-
-// billingIDsByTenant returns the stored spec.external_billing_id for each tenant name. Tenants with no row or no id
-// are absent from the map.
-func (p *EventPublisher) billingIDsByTenant(
-	ctx context.Context, tx pgx.Tx, tenants []string,
-) (map[string]string, error) {
-	ids := make(map[string]string, len(tenants))
-	if len(tenants) == 0 {
-		return ids, nil
-	}
-	rows, err := tx.Query(ctx, `
-		select name, data #>> '{spec,external_billing_id}'
-		from tenants
-		where name = any($1)
-	`, tenants)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read tenant billing ids: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		var id *string
-		if err := rows.Scan(&name, &id); err != nil {
-			return nil, fmt.Errorf("failed to scan tenant billing id: %w", err)
-		}
-		if id != nil && *id != "" {
-			ids[name] = *id
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read tenant billing ids: %w", err)
-	}
-	return ids, nil
 }
 
 // addDeletedTenantBillingIDs keeps the tenant's attribution token for delete events after its row is removed.

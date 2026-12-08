@@ -45,18 +45,4 @@ var _ = Describe("NIC inventory helpers", func() {
 			Expect(ValidateHostNICs([]HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}})).To(Succeed())
 		})
 	})
-
-	Describe("BuildHostNICs", func() {
-		It("returns NICs when data exists", func() {
-			got, err := BuildHostNICs([]string{"AA:BB:CC:DD:EE:01"})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got).To(Equal([]HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}))
-		})
-
-		It("returns ErrNoNICInventory when data is empty", func() {
-			_, err := BuildHostNICs(nil)
-			Expect(errors.Is(err, ErrNoNICInventory)).To(BeTrue())
-			Expect(err).To(MatchError(noNICInventoryMessage))
-		})
-	})
 })

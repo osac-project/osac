@@ -369,11 +369,7 @@ func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID strin
 	for _, p := range portList {
 		macs = append(macs, p.Address)
 	}
-	nics, err := BuildHostNICs(macs)
-	if err != nil {
-		return nil, fmt.Errorf("host %s: %w", inventoryHostID, err)
-	}
-	return nics, nil
+	return HostNICsFromMACs(macs), nil
 }
 
 // listNodePorts fetches and extracts the Ironic ports for the given node UUID.

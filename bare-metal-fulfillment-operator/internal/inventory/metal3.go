@@ -355,11 +355,7 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	macs := baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, bmh))
-	nics, err := BuildHostNICs(macs)
-	if err != nil {
-		return nil, fmt.Errorf("host %s: %w", inventoryHostID, err)
-	}
-	return nics, nil
+	return HostNICsFromMACs(macs), nil
 }
 
 // GetHostLogicalPortMACs reads the logical port mapping used for DHCP lease matching.

@@ -46,18 +46,8 @@ func HostNICsFromMACs(macs []string) []HostNIC {
 	return nics
 }
 
-// BuildHostNICs converts MAC addresses and returns ErrNoNICInventory when the
-// result is empty. Callers add their own host/backend context around the error.
-func BuildHostNICs(macs []string) ([]HostNIC, error) {
-	nics := HostNICsFromMACs(macs)
-	if err := ValidateHostNICs(nics); err != nil {
-		return nil, err
-	}
-	return nics, nil
-}
-
 // ValidateHostNICs returns ErrNoNICInventory when an allocated host has no NIC
-// inventory. Callers add their own host/backend context around the error.
+// inventory. The orchestration layer adds host/backend context around the error.
 func ValidateHostNICs(nics []HostNIC) error {
 	if len(nics) > 0 {
 		return nil

@@ -79,7 +79,7 @@ func (m *mockInventoryClient) GetHostNICs(ctx context.Context, inventoryHostID s
 	if m.getHostNICsFunc != nil {
 		return m.getHostNICsFunc(ctx, inventoryHostID)
 	}
-	return nil, nil
+	return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
 }
 
 func (m *mockInventoryClient) GetHostLogicalPortMACs(ctx context.Context, inventoryHostID string) (map[string]string, error) {
@@ -1741,18 +1741,18 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
 			})
 
-			It("reaches Ready with empty hardware when a backend returns an empty NIC result as success", func() {
+			It("returns error and keeps Phase=Progressing when GetHostNICs returns no NICs", func() {
 				mockInvClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 					return nil, nil
 				}
 
 				result, err := reconciler.reconcileManagement(ctx, bareMetalInstance)
 
-				Expect(err).NotTo(HaveOccurred())
+				Expect(err).To(MatchError(ContainSubstring("no NIC inventory")))
+				Expect(errors.Is(err, inventory.ErrNoNICInventory)).To(BeTrue())
 				Expect(result).To(Equal(ctrl.Result{}))
-				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseReady))
-				Expect(bareMetalInstance.Status.Hardware).NotTo(BeNil())
-				Expect(bareMetalInstance.Status.Hardware.NICs).To(BeEmpty())
+				Expect(bareMetalInstance.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseProgressing))
+				Expect(bareMetalInstance.Status.Hardware).To(BeNil())
 			})
 
 			It("reaches Ready with empty hardware when NIC discovery is unsupported (BCM flow)", func() {
@@ -2713,8 +2713,8 @@ var _ = Describe("BareMetalInstance Controller", func() {
 			})
 		})
 
-		Context("when a backend returns an empty NIC result as success", func() {
-			DescribeTable("keeps the existing empty-NIC success flow",
+		Context("when GetHostNICs returns no NICs", func() {
+			DescribeTable("returns ErrNoNICInventory and leaves Hardware nil",
 				func(nics []inventory.HostNIC) {
 					invClient.getHostNICsFunc = func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
 						return nics, nil
@@ -2722,9 +2722,9 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 					err := reconcilerForNICs.reconcileNICMetadata(ctx, bmi)
 
-					Expect(err).NotTo(HaveOccurred())
-					Expect(bmi.Status.Hardware).NotTo(BeNil())
-					Expect(bmi.Status.Hardware.NICs).To(BeEmpty())
+					Expect(err).To(MatchError(ContainSubstring("no NIC inventory")))
+					Expect(errors.Is(err, inventory.ErrNoNICInventory)).To(BeTrue())
+					Expect(bmi.Status.Hardware).To(BeNil())
 				},
 				Entry("nil slice", nil),
 				Entry("empty non-nil slice", []inventory.HostNIC{}),
@@ -3328,7 +3328,7 @@ var _ = Describe("BareMetalInstance network handoff reboot (OSAC-1448)", func() 
 			reconciler.NetworkingEnabled = true
 			reconciler.InventoryClient = &mockInventoryClient{
 				getHostNICsFunc: func(_ context.Context, _ string) ([]inventory.HostNIC, error) {
-					return nil, nil
+					return []inventory.HostNIC{{MAC: "aa:bb:cc:dd:ee:01"}}, nil
 				},
 			}
 			attachment := newTestNetworkAttachment(bareMetalInstance.Namespace, "power-recover-bmi", "eth0")

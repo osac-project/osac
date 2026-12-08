@@ -656,6 +656,9 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 		// "NIC inventory unavailable" wrapper. The wrap adds context only.
 		return fmt.Errorf("failed to get host nics: %w", err)
 	}
+	if err := inventory.ValidateHostNICs(nics); err != nil {
+		return fmt.Errorf("host %s: %w", bmi.Spec.ExternalHostID, err)
+	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {
 		hw.NICs = append(hw.NICs, v1alpha1.BareMetalNICStatus{MAC: n.MAC})

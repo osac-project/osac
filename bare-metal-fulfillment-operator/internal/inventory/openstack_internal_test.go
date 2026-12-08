@@ -18,7 +18,6 @@ package inventory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -110,7 +109,7 @@ func TestGetHostNICs_OpenStack(t *testing.T) {
 		}
 	})
 
-	t.Run("returns error when port list is empty", func(t *testing.T) {
+	t.Run("returns an empty list when port list is empty", func(t *testing.T) {
 		fakeServer := th.SetupHTTP()
 		defer fakeServer.Teardown()
 
@@ -123,12 +122,12 @@ func TestGetHostNICs_OpenStack(t *testing.T) {
 		sc := fakeclient.ServiceClient(fakeServer)
 		c := &OpenStackClient{client: sc}
 
-		_, err := c.GetHostNICs(context.Background(), "test-node-uuid")
-		if err == nil {
-			t.Fatal("expected error for empty port list, got nil")
+		nics, err := c.GetHostNICs(context.Background(), "test-node-uuid")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
-		if !errors.Is(err, ErrNoNICInventory) {
-			t.Fatalf("expected ErrNoNICInventory, got %v", err)
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 

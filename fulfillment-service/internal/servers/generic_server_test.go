@@ -1209,11 +1209,12 @@ var _ = Describe("Generic server protected Secret references", func() {
 		}{
 			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build()},
 			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build()},
+			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build()},
 		} {
 			By(testCase.name)
 			var reference *publicv1.SecretReference
 			switch testCase.name {
-			case "ID":
+			case "ID", "missing ID":
 				reference = publicv1.SecretReference_builder{Id: testCase.ref.GetId()}.Build()
 			case "name":
 				reference = publicv1.SecretReference_builder{Name: testCase.ref.GetName(), Project: testCase.ref.GetProject()}.Build()
@@ -1232,6 +1233,9 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Expect(status.Code(err)).To(Equal(codes.NotFound))
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedID))
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
+			if referenceID := testCase.ref.GetId(); referenceID != "" {
+				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceID))
+			}
 		}
 
 		ordinaryResponse := &privatev1.ClusterTemplatesCreateResponse{}

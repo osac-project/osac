@@ -402,7 +402,7 @@ func reconcileSecretReference(
 	if err != nil {
 		switch {
 		case errors.Is(err, errSecretReferenceMetadataNotFound):
-			return false, nil
+			return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
 		case errors.Is(err, errSecretReferenceMetadataAmbiguous), errors.Is(err, errSecretReferenceOutsideVisibility):
 			return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
 		default:

@@ -135,7 +135,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
 	})
 
-	It("manually imports a MaaS spoke by linking it to a MaaS Hub", func() {
+	createMaaSHub := func() (*PrivateWorkloadClustersServer, *privatev1.WorkloadCluster) {
 		hubs, err := NewPrivateHubsServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
@@ -186,7 +186,63 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(hubWorkloadCluster.GetObject().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
+		return server, hubWorkloadCluster.GetObject()
+	}
+
+	It("persists the discovery identity with the labels only for the observer", func() {
+		server, hub := createMaaSHub()
+		operatorCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "osac-operator"})
+		operatorCtx = auth.ContextWithAuthenticationMethod(operatorCtx, "serviceaccount")
+		spoke := privatev1.WorkloadCluster_builder{
+			Metadata: privatev1.Metadata_builder{Name: "discovered-spoke", Tenant: auth.SharedTenant}.Build(),
+			Spec: privatev1.WorkloadClusterSpec_builder{
+				SourceHub:    hub.GetSpec().GetSourceHub(),
+				ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
+				MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+					MaasHub:              privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
+					Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+					AutoDiscovered:       true,
+					ManagedClusterLabels: map[string]string{"location": "west"},
+				}.Build(),
+			}.Build(),
+			Status: privatev1.WorkloadClusterStatus_builder{
+				ManagedClusterIdentity: "original",
+				Conditions:             []*privatev1.WorkloadClusterCondition{{Type: "Available", Status: "True"}},
+			}.Build(),
+		}.Build()
+		request := privatev1.WorkloadClustersCreateRequest_builder{Object: spoke}.Build()
+		_, err := server.Create(ctx, request)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		spoke.GetStatus().SetManagedClusterIdentity("")
+		_, err = server.Create(operatorCtx, request)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		spoke.GetStatus().SetManagedClusterIdentity("original")
+		created, err := server.Create(operatorCtx, request)
+		Expect(err).ToNot(HaveOccurred())
+		fetched, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		obj := fetched.GetObject()
+		Expect(obj.GetStatus().GetManagedClusterIdentity()).To(Equal("original"))
+		Expect(obj.GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{"location": "west"}))
+		for _, condition := range obj.GetStatus().GetConditions() {
+			Expect(condition.GetStatus()).To(Equal("Unknown"))
+		}
+		update := privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: obj, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.managed_cluster_identity"}},
+		}.Build()
+		obj.GetStatus().SetManagedClusterIdentity("replacement")
+		_, err = server.Update(operatorCtx, update)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		obj.GetStatus().SetManagedClusterIdentity("")
+		updated, err := server.Update(operatorCtx, update)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("original"))
+	})
+
+	It("manually imports a MaaS spoke by linking it to a MaaS Hub", func() {
+		server, hub := createMaaSHub()
+		source := hub.GetSpec().GetSourceHub()
+		Expect(hub.GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
 
 		spokeResponse, err := server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{
 			Object: privatev1.WorkloadCluster_builder{
@@ -194,10 +250,10 @@ var _ = Describe("Private WorkloadClusters server", func() {
 					Name: fmt.Sprintf("manual-spoke-%s", uuid.NewString()[:8]), Tenant: auth.SharedTenant,
 				}.Build(),
 				Spec: privatev1.WorkloadClusterSpec_builder{
-					SourceHub:    privatev1.HubLocalReference_builder{Id: hubResponse.GetObject().GetId()}.Build(),
+					SourceHub:    privatev1.HubLocalReference_builder{Id: source.GetId()}.Build(),
 					ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
 					MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-						MaasHub:            privatev1.WorkloadClusterLocalReference_builder{Id: hubWorkloadCluster.GetObject().GetId()}.Build(),
+						MaasHub:            privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
 						Role:               privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
 						ManagedClusterName: ptr.To("existing-managed-cluster"),
 						ManagedClusterLabels: map[string]string{
@@ -254,15 +310,15 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(labelsReconciledFound).To(BeTrue(), "persisted status must retain LabelsReconciled")
 		spokeResponse = privatev1.WorkloadClustersCreateResponse_builder{Object: identityFetched.GetObject()}.Build()
 		Expect(spokeResponse.GetObject().GetSpec().GetSecret()).To(BeNil(), "spokes use their selected MaaS Hub's credentials")
-		Expect(spokeResponse.GetObject().GetSpec().GetSourceHub().GetId()).To(Equal(hubResponse.GetObject().GetId()))
-		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId()).To(Equal(hubWorkloadCluster.GetObject().GetId()))
+		Expect(spokeResponse.GetObject().GetSpec().GetSourceHub().GetId()).To(Equal(source.GetId()))
+		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId()).To(Equal(hub.GetId()))
 		Expect(spokeResponse.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
 			"ai-grid/enabled": "true", "location": "west",
 		}))
 		roleUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
-		roleUpdate.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: hubResponse.GetObject().GetId()}.Build())
+		roleUpdate.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{Id: source.GetId()}.Build())
 		roleUpdate.GetSpec().GetMaasSpokeConfig().SetMaasHub(
-			privatev1.WorkloadClusterLocalReference_builder{Id: hubWorkloadCluster.GetObject().GetId()}.Build(),
+			privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
 		)
 		roleUpdate.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
 		roleUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: roleUpdate}.Build())
@@ -270,19 +326,19 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(
 			Equal(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS),
 		)
-		Expect(roleUpdated.GetObject().GetSpec().GetSourceHub().GetName()).To(Equal(hubResponse.GetObject().GetMetadata().GetName()))
+		Expect(roleUpdated.GetObject().GetSpec().GetSourceHub().GetName()).To(Equal(source.GetName()))
 		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetName()).To(
-			Equal(hubWorkloadCluster.GetObject().GetMetadata().GetName()),
+			Equal(hub.GetMetadata().GetName()),
 		)
 		conflictingSourceHub := proto.Clone(roleUpdated.GetObject()).(*privatev1.WorkloadCluster)
 		conflictingSourceHub.GetSpec().SetSourceHub(privatev1.HubLocalReference_builder{
-			Id: hubResponse.GetObject().GetId(), Name: "different-hub-name",
+			Id: source.GetId(), Name: "different-hub-name",
 		}.Build())
 		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: conflictingSourceHub}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		conflictingMaasHub := proto.Clone(roleUpdated.GetObject()).(*privatev1.WorkloadCluster)
 		conflictingMaasHub.GetSpec().GetMaasSpokeConfig().SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{
-			Id: hubWorkloadCluster.GetObject().GetId(), Name: "different-maas-hub-name",
+			Id: hub.GetId(), Name: "different-maas-hub-name",
 		}.Build())
 		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: conflictingMaasHub}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
@@ -319,7 +375,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		filter := fmt.Sprintf(
 			`has(this.spec.maas_spoke_config) && this.spec.maas_spoke_config.maas_hub.id == %q`,
-			hubWorkloadCluster.GetObject().GetId(),
+			hub.GetId(),
 		)
 		filtered, err := server.List(ctx, privatev1.WorkloadClustersListRequest_builder{Filter: &filter}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -333,10 +389,10 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		duplicateByFallbackName := privatev1.WorkloadCluster_builder{
 			Metadata: privatev1.Metadata_builder{Name: "existing-managed-cluster", Tenant: auth.SharedTenant}.Build(),
 			Spec: privatev1.WorkloadClusterSpec_builder{
-				SourceHub:    privatev1.HubLocalReference_builder{Id: hubResponse.GetObject().GetId()}.Build(),
+				SourceHub:    privatev1.HubLocalReference_builder{Id: source.GetId()}.Build(),
 				ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
 				MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-					MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: hubWorkloadCluster.GetObject().GetId()}.Build(),
+					MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
 					Role:    privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
 				}.Build(),
 			}.Build(),

@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -134,14 +135,26 @@ func copyMaaSWorkloadClusterIdentity(candidate, current *privatev1.WorkloadClust
 	}
 }
 
-func initialMaaSSpokeStatusCondition(spec *privatev1.WorkloadClusterSpec) *privatev1.WorkloadClusterCondition {
-	if !hasMaaSWorkloadClusterType(spec, privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE) {
+func initializeMaaSSpokeStatus(ctx context.Context, candidate *privatev1.WorkloadCluster, initial *privatev1.WorkloadClusterStatus) error {
+	spoke := candidate.GetSpec().GetMaasSpokeConfig()
+	if spoke == nil {
 		return nil
 	}
-	return &privatev1.WorkloadClusterCondition{
+	if spoke.GetAutoDiscovered() {
+		if !auth.IsControllerServiceAccount(ctx) && !auth.IsServiceAccount(ctx, "osac-operator") {
+			return status.Error(codes.PermissionDenied, "only the MaaS observer can register a discovered spoke")
+		}
+		identity := candidate.GetStatus().GetManagedClusterIdentity()
+		if identity == "" {
+			return status.Error(codes.InvalidArgument, "discovered spokes require the observed ManagedCluster identity")
+		}
+		initial.SetManagedClusterIdentity(identity)
+	}
+	initial.SetConditions(append(initial.GetConditions(), &privatev1.WorkloadClusterCondition{
 		Type: "LabelsReconciled", Status: "Unknown", Reason: "ObservationPending",
 		Message: "ManagedCluster label reconciliation has not completed.", LastTransitionTime: timestamppb.New(time.Now().UTC()),
-	}
+	}))
+	return nil
 }
 
 func hasMaaSWorkloadClusterType(spec *privatev1.WorkloadClusterSpec, wanted privatev1.ClusterType) bool {

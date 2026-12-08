@@ -15,6 +15,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -91,8 +92,12 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub 
 			insert into workload_clusters (id, name, tenant, data)
 			values
 			  ('wc-1', 'registration-one', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"}}}}'),
-			  ('wc-2', 'registration-two', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"},"managed_cluster_name":"registration-one"}}}')`)
-		Expect(err).To(HaveOccurred(), "explicit names must conflict with another spoke's metadata.name fallback")
+			  ('wc-2', 'registration-two', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"},"managed_cluster_name":"distinct-cluster"}}}')`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `
+			insert into workload_clusters (id, name, tenant, data)
+			values ('wc-3', 'registration-three', 'shared', '{"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_SPOKE"],"maas_spoke_config":{"maas_hub":{"id":"hub-1"},"managed_cluster_name":"registration-one"}}}')`)
+		expectPgCode(err, "23505")
 	})
 
 	It("rejects missing or deleted source Hubs", func(ctx context.Context) {
@@ -141,70 +146,60 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub 
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	It("serializes a source Hub deletion that starts before WorkloadCluster creation", func(ctx context.Context) {
-		insertHub(ctx, "delete-first-hub")
-		deleteConn, err := db.Connection(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(deleteConn.Close)
-		createConn, err := db.Connection(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(createConn.Close)
+	const insertRegistration = `insert into workload_clusters (id, tenant, data)
+		values ('wc', 'shared', '{"spec":{"source_hub":{"id":"source-hub"}}}')`
+	const deleteHub = `update hubs set deletion_timestamp = now() where id = 'source-hub'`
 
-		deleteTx, err := deleteConn.Begin(ctx)
+	checkConcurrentStatements := func(ctx context.Context, firstSQL, secondSQL, expectedCode string) {
+		insertHub(ctx, "source-hub")
+		first, err := db.Connection(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(func(ctx context.Context) { _ = deleteTx.Rollback(ctx) })
-		_, err = deleteTx.Exec(ctx, `update hubs set deletion_timestamp = now() where id = 'delete-first-hub'`)
+		DeferCleanup(first.Close)
+		second, err := db.Connection(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(second.Close)
+		firstPID, secondPID := first.PgConn().PID(), second.PgConn().PID()
+
+		tx, err := first.Begin(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) error {
+			err := tx.Rollback(ctx)
+			if errors.Is(err, pgx.ErrTxClosed) {
+				return nil
+			}
+			return err
+		})
+		_, err = tx.Exec(ctx, firstSQL)
 		Expect(err).ToNot(HaveOccurred())
 
-		createResult := make(chan error, 1)
+		workerCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		done := make(chan struct{})
+		var secondErr error
 		go func() {
-			createCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, createErr := createConn.Exec(createCtx, `
-				insert into workload_clusters (id, tenant, data)
-				values ('delete-first-wc', 'shared', '{"spec":{"source_hub":{"id":"delete-first-hub"}}}')`)
-			createResult <- createErr
+			defer close(done)
+			_, secondErr = second.Exec(workerCtx, secondSQL)
 		}()
+		DeferCleanup(func() {
+			cancel()
+			<-done
+		})
+		Eventually(ctx, func(ctx context.Context) (bool, error) {
+			var blocked bool
+			err := conn.QueryRow(ctx, `select $1::int = any(pg_blocking_pids($2::int))`,
+				int64(firstPID), int64(secondPID)).Scan(&blocked)
+			return blocked, err
+		}, 5*time.Second).Should(BeTrue(), "the first transaction must block the second statement")
+		Expect(tx.Commit(ctx)).To(Succeed())
+		Eventually(done, 5*time.Second).Should(BeClosed())
+		expectPgCode(secondErr, expectedCode)
+	}
 
-		Consistently(createResult, 200*time.Millisecond).ShouldNot(Receive())
-		Expect(deleteTx.Commit(ctx)).To(Succeed())
-		Eventually(createResult, 5*time.Second).Should(Receive(MatchError(func(err error) bool {
-			var pgErr *pgconn.PgError
-			return errors.As(err, &pgErr) && pgErr.Code == "Z0002"
-		}, "a missing-or-deleted source Hub database error")))
+	It("serializes a source Hub deletion that starts before WorkloadCluster creation", func(ctx context.Context) {
+		checkConcurrentStatements(ctx, deleteHub, insertRegistration, "Z0002")
 	})
 
 	It("serializes WorkloadCluster creation that starts before source Hub deletion", func(ctx context.Context) {
-		insertHub(ctx, "create-first-hub")
-		createConn, err := db.Connection(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(createConn.Close)
-		deleteConn, err := db.Connection(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(deleteConn.Close)
-
-		createTx, err := createConn.Begin(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(func(ctx context.Context) { _ = createTx.Rollback(ctx) })
-		_, err = createTx.Exec(ctx, `
-			insert into workload_clusters (id, tenant, data)
-			values ('create-first-wc', 'shared', '{"spec":{"source_hub":{"id":"create-first-hub"}}}')`)
-		Expect(err).ToNot(HaveOccurred())
-
-		deleteResult := make(chan error, 1)
-		go func() {
-			deleteCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, deleteErr := deleteConn.Exec(deleteCtx, `update hubs set deletion_timestamp = now() where id = 'create-first-hub'`)
-			deleteResult <- deleteErr
-		}()
-
-		Consistently(deleteResult, 200*time.Millisecond).ShouldNot(Receive())
-		Expect(createTx.Commit(ctx)).To(Succeed())
-		Eventually(deleteResult, 5*time.Second).Should(Receive(MatchError(func(err error) bool {
-			var pgErr *pgconn.PgError
-			return errors.As(err, &pgErr) && pgErr.Code == "Z0003"
-		}, "an in-use source Hub database error")))
+		checkConcurrentStatements(ctx, insertRegistration, deleteHub, "Z0003")
 	})
 
 	It("indexes active WorkloadClusters by source Hub", func(ctx context.Context) {

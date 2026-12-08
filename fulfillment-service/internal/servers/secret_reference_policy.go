@@ -198,14 +198,26 @@ func reconcilePublicSecretReferences(
 	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
+	return reconcilePublicSecretReferencesAtPath(
+		ctx, current, candidate, currentTenant, candidateTenant, "", lookup,
+	)
+}
+
+func reconcilePublicSecretReferencesAtPath(
+	ctx context.Context,
+	current protoreflect.Message,
+	candidate protoreflect.Message,
+	currentTenant, candidateTenant, fieldPath string,
+	lookup references.ReferenceLookupFunc,
+) (bool, error) {
 	if !candidate.IsValid() {
 		return false, nil
 	}
 	if candidate.Descriptor().Name() == "SecretReference" {
-		return reconcileSecretReference(
+		return reconcileSecretReferenceWithNotFoundMessage(
 			ctx, current, candidate,
 			currentTenant, candidateTenant,
-			lookup,
+			lookup, publicSecretReferenceNotFoundMessageForPath(fieldPath),
 		)
 	}
 
@@ -216,9 +228,13 @@ func reconcilePublicSecretReferences(
 		if (field.IsMap() && field.MapValue().Message() == nil) || (!field.IsMap() && field.Message() == nil) {
 			continue
 		}
+		childPath := string(field.Name())
+		if fieldPath != "" {
+			childPath = fieldPath + "." + childPath
+		}
 		wasChanged, err := reconcileSecretReferenceField(
 			ctx, current, candidate, field,
-			currentTenant, candidateTenant, lookup,
+			currentTenant, candidateTenant, childPath, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -233,19 +249,19 @@ func reconcileSecretReferenceField(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, candidateTenant string,
+	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	if field.IsList() {
 		return reconcileSecretReferenceList(
 			ctx, current, candidate, field,
-			currentTenant, candidateTenant, lookup,
+			currentTenant, candidateTenant, fieldPath, lookup,
 		)
 	}
 	if field.IsMap() {
 		return reconcileSecretReferenceMap(
 			ctx, current, candidate, field,
-			currentTenant, candidateTenant, lookup,
+			currentTenant, candidateTenant, fieldPath, lookup,
 		)
 	}
 	currentHas := current != nil && current.IsValid() && current.Has(field)
@@ -263,9 +279,9 @@ func reconcileSecretReferenceField(
 	} else {
 		candidateChild = candidate.NewField(field).Message()
 	}
-	changed, err := reconcilePublicSecretReferences(
+	changed, err := reconcilePublicSecretReferencesAtPath(
 		ctx, currentChild, candidateChild,
-		currentTenant, candidateTenant, lookup,
+		currentTenant, candidateTenant, fieldPath, lookup,
 	)
 	if err == nil && changed && !candidateHas {
 		candidate.Set(field, protoreflect.ValueOfMessage(candidateChild))
@@ -278,7 +294,7 @@ func reconcileSecretReferenceList(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, candidateTenant string,
+	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	candidateList := candidate.Mutable(field).List()
@@ -299,9 +315,9 @@ func reconcileSecretReferenceList(
 		}
 		if index < initialCandidateLength {
 			candidateValue := candidateList.Get(index)
-			wasChanged, err := reconcilePublicSecretReferences(
+			wasChanged, err := reconcilePublicSecretReferencesAtPath(
 				ctx, currentChild, candidateValue.Message(),
-				currentTenant, candidateTenant, lookup,
+				currentTenant, candidateTenant, fieldPath, lookup,
 			)
 			if err != nil {
 				return false, err
@@ -311,9 +327,9 @@ func reconcileSecretReferenceList(
 			continue
 		}
 		candidateValue := candidateList.NewElement()
-		wasChanged, err := reconcilePublicSecretReferences(
+		wasChanged, err := reconcilePublicSecretReferencesAtPath(
 			ctx, currentChild, candidateValue.Message(),
-			currentTenant, candidateTenant, lookup,
+			currentTenant, candidateTenant, fieldPath, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -331,7 +347,7 @@ func reconcileSecretReferenceMap(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, candidateTenant string,
+	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	candidateMap := candidate.Mutable(field).Map()
@@ -365,9 +381,9 @@ func reconcileSecretReferenceMap(
 		} else {
 			candidateChild = candidateMap.NewValue().Message()
 		}
-		wasChanged, err := reconcilePublicSecretReferences(
+		wasChanged, err := reconcilePublicSecretReferencesAtPath(
 			ctx, currentChild, candidateChild,
-			currentTenant, candidateTenant, lookup,
+			currentTenant, candidateTenant, fieldPath, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -382,12 +398,13 @@ func reconcileSecretReferenceMap(
 	return changed, nil
 }
 
-func reconcileSecretReference(
+func reconcileSecretReferenceWithNotFoundMessage(
 	ctx context.Context,
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
+	notFoundMessage string,
 ) (bool, error) {
 	currentHas := current != nil && current.IsValid() && !emptySecretReference(current)
 	candidateEmpty := emptySecretReference(candidate)
@@ -410,7 +427,7 @@ func reconcileSecretReference(
 		if proto.Equal(current.Interface(), candidate.Interface()) {
 			return false, nil
 		}
-		return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
+		return false, grpcstatus.Error(grpccodes.NotFound, notFoundMessage)
 	}
 	if candidateEmpty {
 		return false, nil
@@ -420,9 +437,9 @@ func reconcileSecretReference(
 	if err != nil {
 		switch {
 		case errors.Is(err, errSecretReferenceMetadataNotFound):
-			return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
+			return false, grpcstatus.Error(grpccodes.NotFound, notFoundMessage)
 		case errors.Is(err, errSecretReferenceMetadataAmbiguous), errors.Is(err, errSecretReferenceOutsideVisibility):
-			return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
+			return false, grpcstatus.Error(grpccodes.NotFound, notFoundMessage)
 		default:
 			return false, fmt.Errorf("failed to validate public Secret reference: %w", err)
 		}
@@ -431,9 +448,18 @@ func reconcileSecretReference(
 		if currentHas && proto.Equal(current.Interface(), candidate.Interface()) {
 			return false, nil
 		}
-		return false, grpcstatus.Error(grpccodes.NotFound, publicSecretReferenceNotFoundMessage)
+		return false, grpcstatus.Error(grpccodes.NotFound, notFoundMessage)
 	}
 	return false, nil
+}
+
+func publicSecretReferenceNotFoundMessageForPath(path string) string {
+	for _, field := range strings.Split(path, ".") {
+		if field == "ssh_key" {
+			return sshKeyReferenceNotFoundMessage
+		}
+	}
+	return publicSecretReferenceNotFoundMessage
 }
 
 func emptySecretReference(reference protoreflect.Message) bool {

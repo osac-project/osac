@@ -184,18 +184,15 @@ func (t *task) update(ctx context.Context) error {
 	return t.syncProjectMembership(ctx, existingProject)
 }
 
-// getProjectByNameOrID fetches a project by ID or name, applying the respective tenant scopes.
-// Legacy revocation can leave both scopes empty to resolve references accepted before tenant scoping.
-func (t *task) getProjectByNameOrID(
-	ctx context.Context, nameOrID, idTenant, nameTenant string,
-) (*privatev1.Project, error) {
+// getProjectByNameOrID fetches a project by ID or name, scoped to tenant when provided.
+func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID, tenant string) (*privatev1.Project, error) {
 	// Try fetching by ID first
 	projectResponse, err := t.r.projectsClient.Get(ctx, privatev1.ProjectsGetRequest_builder{
 		Id: nameOrID,
 	}.Build())
 	project := projectResponse.GetObject()
 	if err == nil {
-		if idTenant != "" && project.GetMetadata().GetTenant() != idTenant {
+		if tenant != "" && project.GetMetadata().GetTenant() != tenant {
 			return nil, status.Errorf(codes.NotFound, "project with name or ID '%s' not found", nameOrID)
 		}
 		return project, nil
@@ -212,8 +209,8 @@ func (t *task) getProjectByNameOrID(
 	)
 
 	filter := fmt.Sprintf("this.metadata.name == %q", nameOrID)
-	if nameTenant != "" {
-		filter += fmt.Sprintf(" && this.metadata.tenant == %q", nameTenant)
+	if tenant != "" {
+		filter += fmt.Sprintf(" && this.metadata.tenant == %q", tenant)
 	}
 	listResponse, err := t.r.projectsClient.List(ctx, privatev1.ProjectsListRequest_builder{
 		Filter: &filter,
@@ -235,7 +232,7 @@ func (t *task) getProjectByNameOrID(
 
 func (t *task) getProjectForGrant(ctx context.Context, nameOrID string) (*privatev1.Project, error) {
 	tenant := t.membership.GetMetadata().GetTenant()
-	project, err := t.getProjectByNameOrID(ctx, nameOrID, tenant, tenant)
+	project, err := t.getProjectByNameOrID(ctx, nameOrID, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -287,13 +284,6 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 	if err != nil {
 		code := status.Code(err)
 		if code == codes.NotFound || code == codes.FailedPrecondition {
-			if t.hasPendingUserRemovals() {
-				_, legacyErr := t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
-				if legacyErr == nil || (status.Code(legacyErr) != codes.NotFound &&
-					status.Code(legacyErr) != codes.FailedPrecondition) {
-					return false, "", nil
-				}
-			}
 			return true, fmt.Sprintf("Project '%s' no longer exists", projectNameOrID), nil
 		}
 		return false, "", nil
@@ -308,19 +298,6 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 	}
 
 	return false, "", project
-}
-
-func (t *task) hasPendingUserRemovals() bool {
-	desiredUsers := make(map[string]struct{}, len(t.membership.GetSpec().GetUsers()))
-	for _, user := range t.membership.GetSpec().GetUsers() {
-		desiredUsers[controllers.RefKeyStr(user)] = struct{}{}
-	}
-	for _, user := range t.membership.GetStatus().GetUsers() {
-		if _, desired := desiredUsers[controllers.RefKeyStr(user)]; !desired {
-			return true
-		}
-	}
-	return false
 }
 
 func (t *task) syncProjectMembership(ctx context.Context, existingProject *privatev1.Project) error {
@@ -469,11 +446,11 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 // resolveProjectGroup resolves the project, organization, and group ID for the membership.
 // On failure, it sets the membership status to FAILED and returns a non-nil error.
 func (t *task) resolveProjectGroup(
-	ctx context.Context, existingProject *privatev1.Project, allowLegacyProject bool,
+	ctx context.Context, existingProject *privatev1.Project, allowReservedProject bool,
 ) (
 	project *privatev1.Project, organizationName string, groupID string, err error,
 ) {
-	if existingProject != nil && !allowLegacyProject {
+	if existingProject != nil {
 		project = existingProject
 	} else {
 		projectNameOrID := t.membership.GetMetadata().GetProject()
@@ -484,10 +461,10 @@ func (t *task) resolveProjectGroup(
 			return
 		}
 
-		if allowLegacyProject {
-			// Resolve the legacy target globally so a same-tenant name match cannot
-			// hide another tenant's project with the same name.
-			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
+		if allowReservedProject {
+			// Removals may target the reserved project, but stay within the membership tenant.
+			tenant := t.membership.GetMetadata().GetTenant()
+			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, tenant)
 		} else {
 			project, err = t.getProjectForGrant(ctx, projectNameOrID)
 		}
@@ -522,7 +499,7 @@ func (t *task) resolveProjectGroup(
 		err = pathErr
 		return
 	}
-	if !allowLegacyProject && auth.IsReservedSystemProject(organizationName, auth.SystemProjectName, "") &&
+	if !allowReservedProject && auth.IsReservedSystemProject(organizationName, auth.SystemProjectName, "") &&
 		strings.HasPrefix(groupPath, "/"+auth.SystemProjectName+"/") {
 		err = status.Error(codes.NotFound, "project is unavailable")
 		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
@@ -630,7 +607,7 @@ func (t *task) buildProjectGroupPath(ctx context.Context, project *privatev1.Pro
 		parentNameOrID := currentProject.GetMetadata().GetProject()
 		var err error
 		parentTenant := currentProject.GetMetadata().GetTenant()
-		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID, parentTenant, parentTenant)
+		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID, parentTenant)
 		if err != nil {
 			return "", fmt.Errorf("failed to fetch parent project %s: %w", parentNameOrID, err)
 		}
@@ -703,7 +680,8 @@ func (t *task) cleanupProjectMembership(ctx context.Context) error {
 		return nil
 	}
 
-	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
+	tenant := t.membership.GetMetadata().GetTenant()
+	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, tenant)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			t.r.logger.DebugContext(ctx, "Project not found during cleanup, skipping")
@@ -754,7 +732,7 @@ func (t *task) signalProject(ctx context.Context) {
 		return
 	}
 	tenant := t.membership.GetMetadata().GetTenant()
-	project, err := t.getProjectByNameOrID(ctx, projectName, "", tenant)
+	project, err := t.getProjectByNameOrID(ctx, projectName, tenant)
 	if err != nil {
 		t.r.logger.WarnContext(ctx, "Failed to look up project for signaling",
 			slog.String("project_name", projectName),

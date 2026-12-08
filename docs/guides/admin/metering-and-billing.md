@@ -209,6 +209,12 @@ replaced or closed.
 The value is the assignment's provider-agnostic attribution token, not the
 tenant id or a provider-native account id.
 
+The token is limited to 256 characters. An assignment create or update with a
+longer token fails with gRPC `INVALID_ARGUMENT`, and the error names the tenant
+external billing ID field and its limit. During billing account discovery, a tenant whose stored token fails this check is skipped with
+a warning, so one bad token does not stop discovery for other accounts or count
+as a provider outage.
+
 Any reader granted the heartbeat topics can read the copied value. Treat it as
 a routing label the billing system uses to route the charge. Reassignment
 affects only heartbeats produced afterward; already published events keep the

@@ -377,6 +377,19 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             resource_id=discovered_spoke_name,
         )
 
+        poll_until(
+            fn=lambda: _get_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name),
+            until=lambda item: (
+                item.get("metadata", {}).get("labels", {}).get("ai-grid/enabled") == "true"
+                and item.get("metadata", {}).get("labels", {}).get("ai-grid/role") == "inference"
+            ),
+            retries=60,
+            delay=3,
+            description="remote ManagedCluster labels restored before feedback assertions",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.WORKLOAD_CLUSTER,
+            resource_id=discovered_spoke_name,
+        )
         observed_after_change = _get_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name)
         assert observed_after_change["metadata"]["labels"]["ai-grid/role"] == "inference"
         assert observed_after_change["metadata"]["labels"]["ai-grid/enabled"] == "true"

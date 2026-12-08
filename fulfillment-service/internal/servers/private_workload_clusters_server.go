@@ -161,11 +161,12 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 		if err := validateMaaSWorkloadCluster(candidate); err != nil {
 			return err
 		}
-		if !sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
+		if candidate.GetMetadata().GetName() != current.GetMetadata().GetName() ||
+			!sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
 			!slices.Equal(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
 			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
-			return status.Error(codes.InvalidArgument, "WorkloadCluster source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
+			return status.Error(codes.InvalidArgument, "WorkloadCluster name, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
 		}
 		candidate.GetSpec().SetSourceHub(current.GetSpec().GetSourceHub())
 		candidate.GetSpec().SetSecret(current.GetSpec().GetSecret())

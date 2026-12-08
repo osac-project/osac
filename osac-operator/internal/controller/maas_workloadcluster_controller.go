@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/workqueue"
@@ -210,6 +211,9 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 		statusErr := r.reportHubObservation(ctx, registration, false, "MaaSHubUnreachable", maasHubUnavailableMessage)
 		spokesErr := r.markSpokesUnreachable(ctx, registration.Name, "MaaSHubUnreachable", "selected MaaS Hub is unreachable")
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, spokesErr)
+	}
+	if err := r.reportWatcherReplacement(ctx, registration, secretVersion); err != nil {
+		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
 	if err := r.ensureInformer(registration, secretVersion, remote); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
@@ -387,11 +391,43 @@ func (r *MaaSWorkloadClusterReconciler) remoteClient(ctx context.Context, hub *v
 	if err != nil {
 		return 0, nil, fmt.Errorf("parse MaaS Hub kubeconfig: %w", err)
 	}
+	if err := validateMaaSKubeconfigCredentials(config); err != nil {
+		return 0, nil, err
+	}
 	remote, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return 0, nil, fmt.Errorf("create MaaS Hub client: %w", err)
 	}
 	return secret.GetMetadata().GetVersion(), remote, nil
+}
+
+func (r *MaaSWorkloadClusterReconciler) reportWatcherReplacement(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, secretVersion int32,
+) error {
+	current, exists := r.watchers[hub.Name]
+	if !exists || current.secretVersion == secretVersion {
+		return nil
+	}
+	return r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage)
+}
+
+func validateMaaSKubeconfigCredentials(config *rest.Config) error {
+	switch {
+	case config.ExecProvider != nil:
+		return errors.New("MaaS Hub kubeconfig cannot use an exec credential plugin")
+	case config.AuthProvider != nil:
+		return errors.New("MaaS Hub kubeconfig cannot use an auth provider")
+	case config.BearerTokenFile != "":
+		return errors.New("MaaS Hub kubeconfig cannot reference a bearer token file")
+	case config.TLSClientConfig.CertFile != "":
+		return errors.New("MaaS Hub kubeconfig cannot reference a client certificate file")
+	case config.TLSClientConfig.KeyFile != "":
+		return errors.New("MaaS Hub kubeconfig cannot reference a client key file")
+	case config.TLSClientConfig.CAFile != "":
+		return errors.New("MaaS Hub kubeconfig cannot reference a CA file")
+	default:
+		return nil
+	}
 }
 
 func (r *MaaSWorkloadClusterReconciler) ensureInformer(
@@ -828,7 +864,17 @@ func setManagedClusterIdentityFailure(
 func (r *MaaSWorkloadClusterReconciler) updateSpokeFailure(
 	ctx context.Context, id, reason, message string, unreachable bool,
 ) error {
-	return r.updateWorkloadClusterStatus(ctx, id, func(statusObject *privatev1.WorkloadClusterStatus) {
+	object := &v1alpha1.WorkloadCluster{}
+	if err := r.Client.Get(ctx, types.NamespacedName{Name: id, Namespace: r.namespace}, object); err != nil {
+		return fmt.Errorf("get projected WorkloadCluster %q for failure status update: %w", id, err)
+	}
+	if object.Annotations[osacManagementStateAnnotation] == ManagementStateUnmanaged {
+		return nil
+	}
+	if hasSpokeFailureConditions(privateWorkloadClusterStatus(object.Status), reason, unreachable) {
+		return nil
+	}
+	return r.updateWorkloadClusterStatusObject(ctx, object, func(statusObject *privatev1.WorkloadClusterStatus) {
 		setFailureConditions(statusObject, reason, message, unreachable, "Capability checks are not implemented.")
 		if reason == "ManagedClusterNotFound" {
 			setCondition(statusObject, "LabelsReconciled", workloadClusterStatusFalse, reason,
@@ -919,6 +965,12 @@ func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatus(
 	if err := r.Client.Get(ctx, types.NamespacedName{Name: id, Namespace: r.namespace}, object); err != nil {
 		return fmt.Errorf("get projected WorkloadCluster %q for status update: %w", id, err)
 	}
+	return r.updateWorkloadClusterStatusObject(ctx, object, update)
+}
+
+func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatusObject(
+	ctx context.Context, object *v1alpha1.WorkloadCluster, update func(*privatev1.WorkloadClusterStatus),
+) error {
 	base := object.DeepCopy()
 	before := object.Status
 	statusObject := privateWorkloadClusterStatus(object.Status)
@@ -928,7 +980,7 @@ func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatus(
 		return nil
 	}
 	if err := r.Client.Status().Patch(ctx, object, clnt.MergeFrom(base)); err != nil {
-		return fmt.Errorf("update projected WorkloadCluster %q status: %w", id, err)
+		return fmt.Errorf("update projected WorkloadCluster %q status: %w", object.Name, err)
 	}
 	return nil
 }
@@ -993,6 +1045,22 @@ func hasFailureConditions(statusObject *privatev1.WorkloadClusterStatus, reason 
 	return availableFound && unreachableFound
 }
 
+func hasSpokeFailureConditions(statusObject *privatev1.WorkloadClusterStatus, reason string, unreachable bool) bool {
+	if !hasFailureConditions(statusObject, reason, unreachable) {
+		return false
+	}
+	labelsStatus := workloadClusterStatusFalse
+	if unreachable {
+		labelsStatus = string(metav1.ConditionUnknown)
+	}
+	for _, condition := range statusObject.GetConditions() {
+		if condition.GetType() == "LabelsReconciled" {
+			return condition.GetStatus() == labelsStatus && condition.GetReason() == reason
+		}
+	}
+	return false
+}
+
 func (r *MaaSWorkloadClusterReconciler) reportHubObservation(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, reachable bool, reason, message string,
 ) error {
@@ -1025,6 +1093,9 @@ func (r *MaaSWorkloadClusterReconciler) markSpokesUnreachable(ctx context.Contex
 		for _, registration := range response.GetItems() {
 			spoke := registration.GetSpec().GetMaasSpokeConfig()
 			if spoke != nil && spoke.GetMaasHub().GetId() == hubID {
+				// The Fulfillment database can lag the projected CR status. The CR
+				// is the progress record for this outage sweep; updateSpokeFailure
+				// skips a spoke only after its projected conditions are complete.
 				if err := r.updateSpokeFailure(ctx, registration.GetId(), reason, message, true); err != nil {
 					failures = append(failures, fmt.Errorf("mark spoke %q unreachable: %w", registration.GetId(), err))
 				}

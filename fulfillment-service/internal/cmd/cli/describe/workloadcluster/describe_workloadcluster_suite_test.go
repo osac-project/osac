@@ -12,6 +12,7 @@ package workloadcluster
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -27,6 +28,14 @@ func TestDescribeWorkloadCluster(t *testing.T) {
 }
 
 var _ = Describe("WorkloadCluster description", func() {
+	It("returns output writer errors", func() {
+		writeErr := errors.New("stdout is closed")
+		cluster := privatev1.WorkloadCluster_builder{
+			Metadata: privatev1.Metadata_builder{Name: "cluster"}.Build(),
+		}.Build()
+		Expect(RenderWorkloadCluster(errorWriter{err: writeErr}, cluster)).To(MatchError(writeErr))
+	})
+
 	It("renders a generic non-MaaS WorkloadCluster", func() {
 		cluster := privatev1.WorkloadCluster_builder{
 			Id:       "wc-id",
@@ -37,7 +46,7 @@ var _ = Describe("WorkloadCluster description", func() {
 			}.Build(),
 		}.Build()
 		var output bytes.Buffer
-		RenderWorkloadCluster(&output, cluster)
+		Expect(RenderWorkloadCluster(&output, cluster)).To(Succeed())
 		Expect(output.String()).To(MatchRegexp(`(?m)^Types:\s+VMaaS$`))
 		Expect(output.String()).To(MatchRegexp(`(?m)^Name:\s+compute-one$`))
 		Expect(output.String()).NotTo(ContainSubstring("MaaS Hub:"))
@@ -64,7 +73,7 @@ var _ = Describe("WorkloadCluster description", func() {
 			}}}.Build(),
 		}.Build()
 		var output bytes.Buffer
-		RenderWorkloadCluster(&output, cluster)
+		Expect(RenderWorkloadCluster(&output, cluster)).To(Succeed())
 		Expect(output.String()).To(MatchRegexp(`(?m)^Types:\s+MaaS Spoke$`))
 		Expect(output.String()).To(MatchRegexp(`(?m)^Role:\s+Inference$`))
 		Expect(output.String()).To(ContainSubstring("Desired labels:"))
@@ -72,3 +81,11 @@ var _ = Describe("WorkloadCluster description", func() {
 		Expect(output.String()).To(ContainSubstring("Available: True (ManagedClusterAvailable) Cluster is reachable."))
 	})
 })
+
+type errorWriter struct {
+	err error
+}
+
+func (w errorWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}

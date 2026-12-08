@@ -297,6 +297,11 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(labelsUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
 			"ai-grid/enabled": "true", "ai-grid/site": "dc2", "location": "east",
 		}))
+
+		renamedExplicitSpoke := proto.Clone(labelsUpdated.GetObject()).(*privatev1.WorkloadCluster)
+		renamedExplicitSpoke.GetMetadata().SetName("renamed-explicit-spoke")
+		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: renamedExplicitSpoke}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "registration names are immutable even with an explicit ManagedCluster name")
 		for _, invalid := range []map[string]string{
 			{"vendor/owned": "x"},
 			{"ai-grid/role": "ingress"},
@@ -341,6 +346,10 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		createdWithUnusedName, err := server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{Object: unusedName}.Build())
 		Expect(err).ToNot(HaveOccurred(), "the same request should succeed with an unused effective ManagedCluster name")
 		Expect(createdWithUnusedName.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterName()).To(BeEmpty())
+		renamedFallbackSpoke := proto.Clone(createdWithUnusedName.GetObject()).(*privatev1.WorkloadCluster)
+		renamedFallbackSpoke.GetMetadata().SetName("renamed-fallback-spoke")
+		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: renamedFallbackSpoke}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument), "registration names are immutable when they supply the ManagedCluster name")
 
 		_, err = server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{Object: duplicateByFallbackName}.Build())
 		Expect(status.Code(err)).To(Equal(codes.AlreadyExists), "effective ManagedCluster names must be unique within a MaaS Hub")

@@ -11,6 +11,7 @@ You may obtain a copy of the License at
 package workloadcluster
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -41,7 +42,7 @@ func Cmd() *cobra.Command {
 
 type runnerContext struct{}
 
-func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
+func (c *runnerContext) run(cmd *cobra.Command, args []string) (runErr error) {
 	ctx := cmd.Context()
 	console := terminal.ConsoleFromContext(ctx)
 	cfg := config.SettingsFromContext(ctx)
@@ -52,7 +53,11 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create gRPC connection: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("close gRPC connection: %w", closeErr))
+		}
+	}()
 	client := privatev1.NewWorkloadClustersClient(conn)
 	matched, err := lookup.Find(args[0], "WorkloadCluster", func(filter string, limit int32) ([]*privatev1.WorkloadCluster, error) {
 		response, err := client.List(ctx, privatev1.WorkloadClustersListRequest_builder{
@@ -66,31 +71,49 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	RenderWorkloadCluster(console, matched)
-	return nil
+	return RenderWorkloadCluster(console, matched)
 }
 
-func RenderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) {
+func RenderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(writer, "ID:\t%s\n", cluster.GetId())
-	fmt.Fprintf(writer, "Name:\t%s\n", display(cluster.GetMetadata().GetName()))
-	fmt.Fprintf(writer, "Types:\t%s\n", strings.Join(formatTypes(cluster.GetSpec().GetClusterTypes()), ", "))
-	fmt.Fprintf(writer, "Source Hub:\t%s\n", display(cluster.GetSpec().GetSourceHub().GetName()))
-	renderMaaSConfig(writer, cluster)
-	writer.Flush()
-	if len(cluster.GetStatus().GetConditions()) == 0 && cluster.GetStatus().GetManagedClusterIdentity() == "" {
-		fmt.Fprintln(w, "Status:  (not observed)")
-		return
+	if _, err := fmt.Fprintf(writer, "ID:\t%s\n", cluster.GetId()); err != nil {
+		return err
 	}
-	fmt.Fprintln(w, "\nStatus:")
+	if _, err := fmt.Fprintf(writer, "Name:\t%s\n", display(cluster.GetMetadata().GetName())); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(writer, "Types:\t%s\n", strings.Join(formatTypes(cluster.GetSpec().GetClusterTypes()), ", ")); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(writer, "Source Hub:\t%s\n", display(cluster.GetSpec().GetSourceHub().GetName())); err != nil {
+		return err
+	}
+	if err := renderMaaSConfig(writer, cluster); err != nil {
+		return err
+	}
+	if err := writer.Flush(); err != nil {
+		return err
+	}
+	if len(cluster.GetStatus().GetConditions()) == 0 && cluster.GetStatus().GetManagedClusterIdentity() == "" {
+		_, err := fmt.Fprintln(w, "Status:  (not observed)")
+		return err
+	}
+	if _, err := fmt.Fprintln(w, "\nStatus:"); err != nil {
+		return err
+	}
 	if identity := cluster.GetStatus().GetManagedClusterIdentity(); identity != "" {
-		fmt.Fprintf(w, "  ManagedCluster identity: %s\n", identity)
+		if _, err := fmt.Fprintf(w, "  ManagedCluster identity: %s\n", identity); err != nil {
+			return err
+		}
 	}
 	conditions := append([]*privatev1.WorkloadClusterCondition(nil), cluster.GetStatus().GetConditions()...)
 	sort.Slice(conditions, func(i, j int) bool { return conditions[i].GetType() < conditions[j].GetType() })
 	for _, condition := range conditions {
-		fmt.Fprintf(w, "  %s: %s (%s) %s\n", condition.GetType(), condition.GetStatus(), condition.GetReason(), condition.GetMessage())
+		if _, err := fmt.Fprintf(w, "  %s: %s (%s) %s\n", condition.GetType(), condition.GetStatus(), condition.GetReason(), condition.GetMessage()); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func formatTypes(types []privatev1.ClusterType) []string {

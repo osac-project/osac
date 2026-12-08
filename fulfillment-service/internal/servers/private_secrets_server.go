@@ -445,6 +445,11 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 	obj := getResponse.GetObject()
+	lockedSecret, err := getLockedReferenceResource(ctx, s.generic.dao, obj.GetId())
+	if err != nil {
+		return
+	}
+	obj = lockedSecret
 	if err = s.authorizePlatformSecretManagement(ctx, obj); err != nil {
 		return
 	}

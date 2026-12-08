@@ -2392,9 +2392,9 @@ var _ = Describe("Private clusters server", func() {
 		})
 
 		DescribeTable("checks CaaS NodeSet hardware lifecycle without rewriting resolved references",
-			func(path string, shared bool, project string) {
+			func(path string, tenant string, project string) {
 				ref := privatev1.BareMetalInstanceTypeReference_builder{
-					Id: "acme-bmit-id", Name: "acme-bmit-name", Project: project, Tenant: map[bool]string{true: "shared"}[shared],
+					Id: "acme-bmit-id", Name: "acme-bmit-name", Project: project, Tenant: tenant,
 				}.Build()
 				original := proto.Clone(ref)
 				cluster := newCaaSNodeSetCreateRequest("reference-selectors", map[string]*privatev1.ClusterNodeSet{
@@ -2419,12 +2419,12 @@ var _ = Describe("Private clusters server", func() {
 				}
 				Expect(proto.Equal(ref, original)).To(BeTrue())
 			},
-			Entry("create with omitted tenant", "create", false, ""),
-			Entry("update with omitted tenant", "update", false, ""),
-			Entry("fabric with omitted tenant", "fabric", false, ""),
-			Entry("create with a project", "create", true, "other"),
-			Entry("update with a project", "update", true, "other"),
-			Entry("fabric with a project", "fabric", true, "other"),
+			Entry("create with omitted tenant", "create", "", ""),
+			Entry("update with omitted tenant", "update", "", ""),
+			Entry("fabric with omitted tenant", "fabric", "", ""),
+			Entry("create with a project", "create", auth.SharedTenant, "other"),
+			Entry("update with a project", "update", auth.SharedTenant, "other"),
+			Entry("fabric with a project", "fabric", auth.SharedTenant, "other"),
 		)
 
 		It("resolves an explicitly shared name-only CaaS NodeSet reference without mutating the request", func() {

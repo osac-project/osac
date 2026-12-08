@@ -12,6 +12,7 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -472,36 +473,247 @@ func TestValidateMaaSKubeconfigCredentials(t *testing.T) {
 	}))
 }
 
+func TestRejectMaaSKubeconfigFileReferences(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		config *clientcmdapi.Config
+		want   string
+	}{
+		{
+			name: "CA file",
+			config: &clientcmdapi.Config{Clusters: map[string]*clientcmdapi.Cluster{
+				"hub": {CertificateAuthority: "/missing/ca.pem"},
+			}},
+			want: "CA file",
+		},
+		{
+			name: "client certificate file",
+			config: &clientcmdapi.Config{AuthInfos: map[string]*clientcmdapi.AuthInfo{
+				"hub": {ClientCertificate: "/missing/client.pem"},
+			}},
+			want: "client certificate file",
+		},
+		{
+			name: "client key file",
+			config: &clientcmdapi.Config{AuthInfos: map[string]*clientcmdapi.AuthInfo{
+				"hub": {ClientKey: "/missing/client.key"},
+			}},
+			want: "client key file",
+		},
+		{
+			name: "bearer token file",
+			config: &clientcmdapi.Config{AuthInfos: map[string]*clientcmdapi.AuthInfo{
+				"hub": {TokenFile: "/missing/token"},
+			}},
+			want: "bearer token file",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := rejectMaaSKubeconfigFileReferences(test.config)
+			require.ErrorContains(t, err, test.want)
+			require.NotContains(t, err.Error(), "/missing/")
+		})
+	}
+}
+
+func TestRemoteClientFingerprintTracksKubeconfigData(t *testing.T) {
+	writeKubeconfig := func(token string) []byte {
+		kubeconfig, err := clientcmd.Write(clientcmdapi.Config{
+			Clusters:       map[string]*clientcmdapi.Cluster{"hub": {Server: "https://127.0.0.1:6443"}},
+			AuthInfos:      map[string]*clientcmdapi.AuthInfo{"hub": {Token: token}},
+			Contexts:       map[string]*clientcmdapi.Context{"hub": {Cluster: "hub", AuthInfo: "hub"}},
+			CurrentContext: "hub",
+		})
+		require.NoError(t, err)
+		return kubeconfig
+	}
+
+	firstKubeconfig := writeKubeconfig("first-token")
+	secret := privatev1.Secret_builder{
+		Metadata: privatev1.Metadata_builder{Version: 7}.Build(),
+		Data:     map[string][]byte{"kubeconfig": firstKubeconfig},
+	}.Build()
+	reconciler := &MaaSWorkloadClusterReconciler{SecretsClient: &maasTestSecretsClient{secret: secret}}
+	hub := &v1alpha1.WorkloadCluster{Spec: v1alpha1.WorkloadClusterSpec{Secret: "secret-id"}}
+
+	version, firstDigest, remote, err := reconciler.remoteClient(context.Background(), hub)
+	require.NoError(t, err)
+	require.NotNil(t, remote)
+	require.EqualValues(t, 7, version)
+	require.Equal(t, sha256.Sum256(firstKubeconfig), firstDigest)
+
+	secondKubeconfig := writeKubeconfig("second-token")
+	secret.Data["kubeconfig"] = secondKubeconfig
+	version, secondDigest, _, err := reconciler.remoteClient(context.Background(), hub)
+	require.NoError(t, err)
+	require.EqualValues(t, 7, version, "the referenced HUB-backed Secret can keep its metadata version")
+	require.NotEqual(t, firstDigest, secondDigest, "changed kubeconfig bytes must replace the watch")
+}
+
+func TestRemoteClientRejectsFileReferencesBeforeClientGoLoadsThem(t *testing.T) {
+	kubeconfig, err := clientcmd.Write(clientcmdapi.Config{
+		Clusters: map[string]*clientcmdapi.Cluster{
+			"hub": {Server: "https://127.0.0.1:6443", CertificateAuthority: "/missing/ca.pem"},
+		},
+		AuthInfos:      map[string]*clientcmdapi.AuthInfo{"hub": {}},
+		Contexts:       map[string]*clientcmdapi.Context{"hub": {Cluster: "hub", AuthInfo: "hub"}},
+		CurrentContext: "hub",
+	})
+	require.NoError(t, err)
+	reconciler := &MaaSWorkloadClusterReconciler{SecretsClient: &maasTestSecretsClient{secret: privatev1.Secret_builder{
+		Metadata: privatev1.Metadata_builder{Version: 1}.Build(), Data: map[string][]byte{"kubeconfig": kubeconfig},
+	}.Build()}}
+	hub := &v1alpha1.WorkloadCluster{Spec: v1alpha1.WorkloadClusterSpec{Secret: "secret-id"}}
+
+	_, _, _, err = reconciler.remoteClient(context.Background(), hub)
+	require.ErrorContains(t, err, "CA file")
+	require.NotContains(t, err.Error(), "no such file")
+	require.NotContains(t, err.Error(), "/missing/ca.pem")
+}
+
 func TestReportWatcherReplacementMarksHubUnavailableOnlyWhenReplacingWatch(t *testing.T) {
+	oldDigest := sha256.Sum256([]byte("old kubeconfig"))
+	newDigest := sha256.Sum256([]byte("new kubeconfig"))
+	for _, test := range []struct {
+		name           string
+		currentVersion int32
+		currentDigest  [sha256.Size]byte
+		newVersion     int32
+		newDigest      [sha256.Size]byte
+		wantAvailable  string
+	}{
+		{name: "data changed without version change", currentVersion: 1, currentDigest: oldDigest, newVersion: 1, newDigest: newDigest, wantAvailable: workloadClusterStatusFalse},
+		{name: "version changed", currentVersion: 1, currentDigest: oldDigest, newVersion: 2, newDigest: oldDigest, wantAvailable: workloadClusterStatusFalse},
+		{name: "unchanged version and data", currentVersion: 1, currentDigest: oldDigest, newVersion: 1, newDigest: oldDigest, wantAvailable: workloadClusterStatusTrue},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, v1alpha1.AddToScheme(scheme))
+			statusObject := &privatev1.WorkloadClusterStatus{}
+			setCondition(statusObject, "Available", workloadClusterStatusTrue, "Reachable", "MaaS Hub is reachable.")
+			setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
+			hub := &v1alpha1.WorkloadCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"},
+				Status:     kubernetesWorkloadClusterStatus(statusObject),
+			}
+			client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
+			reconciler := &MaaSWorkloadClusterReconciler{
+				Client: client, namespace: "osac",
+				watchers: map[string]maasHubWatcher{"hub-id": {
+					secretVersion: test.currentVersion, kubeconfigDigest: test.currentDigest,
+				}},
+			}
+
+			require.NoError(t, reconciler.reportWatcherReplacement(context.Background(), hub,
+				test.newVersion, test.newDigest))
+			require.Equal(t, test.wantAvailable, projectedMaaSTestConditionStatus(t, client, "osac", hub.Name, "Available"))
+			if test.wantAvailable == workloadClusterStatusFalse {
+				require.Equal(t, maasHubWatchUnavailableReason, projectedMaaSTestCondition(t, client, "osac", hub.Name, "Available").Reason)
+			}
+		})
+	}
+}
+
+func TestEnsureInformerReplacesWatcherWhenKubeconfigFingerprintChanges(t *testing.T) {
+	watchContext, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	})
+	reconciler := &MaaSWorkloadClusterReconciler{
+		watchContext: watchContext,
+		watchers:     make(map[string]maasHubWatcher),
+	}
+	firstDigest := sha256.Sum256([]byte("first kubeconfig"))
+	secondDigest := sha256.Sum256([]byte("rotated kubeconfig"))
+
+	require.NoError(t, reconciler.ensureInformer(hub, 4, firstDigest, remote))
+	firstWatcher := reconciler.watchers[hub.Name]
+	require.NoError(t, reconciler.ensureInformer(hub, 4, firstDigest, remote))
+	require.Same(t, firstWatcher.queue, reconciler.watchers[hub.Name].queue,
+		"same secret version and kubeconfig bytes should reuse the watcher")
+
+	require.NoError(t, reconciler.ensureInformer(hub, 4, secondDigest, remote))
+	secondWatcher := reconciler.watchers[hub.Name]
+	require.NotSame(t, firstWatcher.queue, secondWatcher.queue,
+		"changed kubeconfig bytes must replace the watcher even if Secret version is unchanged")
+	require.True(t, firstWatcher.queue.ShuttingDown(), "replaced watcher queue must stop")
+	reconciler.stopWatcher(hub.Name)
+}
+
+func TestWatcherContextCancellationShutsDownItsQueue(t *testing.T) {
+	watchContext, cancel := context.WithCancel(context.Background())
+	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	})
+	reconciler := &MaaSWorkloadClusterReconciler{
+		watchContext: watchContext,
+		watchers:     make(map[string]maasHubWatcher),
+	}
+	require.NoError(t, reconciler.ensureInformer(hub, 1, sha256.Sum256([]byte("config")), remote))
+	queue := reconciler.watchers[hub.Name].queue
+	cancel()
+
+	require.Eventually(t, queue.ShuttingDown, time.Second, time.Millisecond,
+		"a canceled watcher must shut down its workqueue so the worker exits")
+}
+
+func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
-	statusObject := &privatev1.WorkloadClusterStatus{}
-	setCondition(statusObject, "Available", workloadClusterStatusTrue, "Reachable", "MaaS Hub is reachable.")
-	setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
+	initialStatus := &privatev1.WorkloadClusterStatus{}
+	setCondition(initialStatus, "Available", workloadClusterStatusFalse, maasHubWatchUnavailableReason, "watch is unavailable")
 	hub := &v1alpha1.WorkloadCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"},
-		Status:     kubernetesWorkloadClusterStatus(statusObject),
+		ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"},
+		Status:     kubernetesWorkloadClusterStatus(initialStatus),
 	}
-	client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
+	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managedClusterGVR: "ManagedClusterList",
+	})
+	listStarted := make(chan struct{})
+	finishList := make(chan struct{})
+	remote.PrependReactor("list", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+		close(listStarted)
+		<-finishList
+		return true, &unstructured.UnstructuredList{}, nil
+	})
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	generation := &atomic.Uint64{}
+	generation.Store(1)
 	reconciler := &MaaSWorkloadClusterReconciler{
-		Client: client, namespace: "osac",
-		watchers: map[string]maasHubWatcher{"hub-id": {secretVersion: 1}},
+		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{}},
+		namespace: "osac",
+	}
+	queue.Add(watchQueueKey(maasHubWatchReadyQueueKey, 1))
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		reconciler.runManagedClusterQueue(context.Background(), "osac", hub, remote, queue, generation)
+	}()
+
+	select {
+	case <-listStarted:
+	case <-time.After(time.Second):
+		queue.ShutDown()
+		t.Fatal("recovery snapshot did not start")
+	}
+	generation.Store(2)
+	close(finishList)
+	queue.ShutDown()
+	select {
+	case <-workerDone:
+	case <-time.After(time.Second):
+		t.Fatal("watch queue worker did not stop")
 	}
 
-	require.NoError(t, reconciler.reportWatcherReplacement(context.Background(), hub, 2))
-	require.Equal(t, workloadClusterStatusFalse, projectedMaaSTestConditionStatus(t, client, "osac", hub.Name, "Available"))
-	require.Equal(t, maasHubWatchUnavailableReason, projectedMaaSTestCondition(t, client, "osac", hub.Name, "Available").Reason)
-
-	stored := &v1alpha1.WorkloadCluster{}
-	require.NoError(t, client.Get(context.Background(), types.NamespacedName{Name: hub.Name, Namespace: hub.Namespace}, stored))
-	recovered := privateWorkloadClusterStatus(stored.Status)
-	setCondition(recovered, "Available", workloadClusterStatusTrue, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")
-	setCondition(recovered, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
-	stored.Status = kubernetesWorkloadClusterStatus(recovered)
-	require.NoError(t, client.Status().Update(context.Background(), stored))
-	reconciler.watchers[hub.Name] = maasHubWatcher{secretVersion: 2}
-	require.NoError(t, reconciler.reportWatcherReplacement(context.Background(), stored, 2))
-	require.Equal(t, workloadClusterStatusTrue, projectedMaaSTestConditionStatus(t, client, "osac", hub.Name, "Available"))
+	available := projectedMaaSTestCondition(t, kubeClient, "osac", hub.Name, "Available")
+	require.Equal(t, workloadClusterStatusFalse, string(available.Status))
+	require.Equal(t, maasHubWatchUnavailableReason, available.Reason,
+		"the stale generation must not overwrite the watch failure with readiness")
 }
 
 func findWorkloadClusterCondition(

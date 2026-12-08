@@ -40,6 +40,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -99,9 +100,10 @@ type MaaSWorkloadClusterReconciler struct {
 }
 
 type maasHubWatcher struct {
-	cancel        context.CancelFunc
-	secretVersion int32
-	queue         workqueue.TypedRateLimitingInterface[string]
+	cancel           context.CancelFunc
+	secretVersion    int32
+	kubeconfigDigest [sha256.Size]byte
+	queue            workqueue.TypedRateLimitingInterface[string]
 }
 
 func NewMaaSWorkloadClusterReconciler(
@@ -196,7 +198,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 	}
 
 	probeCtx, cancelProbe := context.WithTimeout(ctx, maasHubProbeTimeout)
-	secretVersion, remote, err := r.remoteClient(probeCtx, registration)
+	secretVersion, kubeconfigDigest, remote, err := r.remoteClient(probeCtx, registration)
 	if err != nil {
 		cancelProbe()
 		r.stopWatcher(registration.Name)
@@ -212,10 +214,10 @@ func (r *MaaSWorkloadClusterReconciler) reconcileRegistration(
 		spokesErr := r.markSpokesUnreachable(ctx, registration.Name, "MaaSHubUnreachable", "selected MaaS Hub is unreachable")
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, errors.Join(statusErr, spokesErr)
 	}
-	if err := r.reportWatcherReplacement(ctx, registration, secretVersion); err != nil {
+	if err := r.reportWatcherReplacement(ctx, registration, secretVersion, kubeconfigDigest); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
-	if err := r.ensureInformer(registration, secretVersion, remote); err != nil {
+	if err := r.ensureInformer(registration, secretVersion, kubeconfigDigest, remote); err != nil {
 		return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, err
 	}
 	return ctrl.Result{RequeueAfter: maasHubHealthCheckInterval}, nil
@@ -374,41 +376,69 @@ func hasWorkloadClusterType(object *v1alpha1.WorkloadCluster, wanted v1alpha1.Wo
 	return false
 }
 
-func (r *MaaSWorkloadClusterReconciler) remoteClient(ctx context.Context, hub *v1alpha1.WorkloadCluster) (int32, dynamic.Interface, error) {
+func (r *MaaSWorkloadClusterReconciler) remoteClient(
+	ctx context.Context, hub *v1alpha1.WorkloadCluster,
+) (int32, [sha256.Size]byte, dynamic.Interface, error) {
 	if hub.Spec.Secret == "" {
-		return 0, nil, errors.New("MaaS Hub has no kubeconfig Secret reference")
+		return 0, [sha256.Size]byte{}, nil, errors.New("MaaS Hub has no kubeconfig Secret reference")
 	}
 	response, err := r.SecretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: hub.Spec.Secret}.Build())
 	if err != nil {
-		return 0, nil, fmt.Errorf("read MaaS Hub kubeconfig Secret: %w", err)
+		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("read MaaS Hub kubeconfig Secret: %w", err)
 	}
 	secret := response.GetObject()
 	if secret == nil || len(secret.GetData()["kubeconfig"]) == 0 {
-		return 0, nil, errors.New("MaaS Hub kubeconfig Secret has no kubeconfig data")
+		return 0, [sha256.Size]byte{}, nil, errors.New("MaaS Hub kubeconfig Secret has no kubeconfig data")
 	}
 	kubeconfig := secret.GetData()["kubeconfig"]
+	decoded, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("decode MaaS Hub kubeconfig: %w", err)
+	}
+	if err := rejectMaaSKubeconfigFileReferences(decoded); err != nil {
+		return 0, [sha256.Size]byte{}, nil, err
+	}
 	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
 	if err != nil {
-		return 0, nil, fmt.Errorf("parse MaaS Hub kubeconfig: %w", err)
+		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("parse MaaS Hub kubeconfig: %w", err)
 	}
 	if err := validateMaaSKubeconfigCredentials(config); err != nil {
-		return 0, nil, err
+		return 0, [sha256.Size]byte{}, nil, err
 	}
 	remote, err := dynamic.NewForConfig(config)
 	if err != nil {
-		return 0, nil, fmt.Errorf("create MaaS Hub client: %w", err)
+		return 0, [sha256.Size]byte{}, nil, fmt.Errorf("create MaaS Hub client: %w", err)
 	}
-	return secret.GetMetadata().GetVersion(), remote, nil
+	return secret.GetMetadata().GetVersion(), sha256.Sum256(kubeconfig), remote, nil
 }
 
 func (r *MaaSWorkloadClusterReconciler) reportWatcherReplacement(
-	ctx context.Context, hub *v1alpha1.WorkloadCluster, secretVersion int32,
+	ctx context.Context, hub *v1alpha1.WorkloadCluster, secretVersion int32, kubeconfigDigest [sha256.Size]byte,
 ) error {
 	current, exists := r.watchers[hub.Name]
-	if !exists || current.secretVersion == secretVersion {
+	if !exists || (current.secretVersion == secretVersion && current.kubeconfigDigest == kubeconfigDigest) {
 		return nil
 	}
 	return r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage)
+}
+
+func rejectMaaSKubeconfigFileReferences(config *clientcmdapi.Config) error {
+	for _, cluster := range config.Clusters {
+		if cluster.CertificateAuthority != "" {
+			return errors.New("MaaS Hub kubeconfig cannot reference a CA file")
+		}
+	}
+	for _, authInfo := range config.AuthInfos {
+		switch {
+		case authInfo.ClientCertificate != "":
+			return errors.New("MaaS Hub kubeconfig cannot reference a client certificate file")
+		case authInfo.ClientKey != "":
+			return errors.New("MaaS Hub kubeconfig cannot reference a client key file")
+		case authInfo.TokenFile != "":
+			return errors.New("MaaS Hub kubeconfig cannot reference a bearer token file")
+		}
+	}
+	return nil
 }
 
 func validateMaaSKubeconfigCredentials(config *rest.Config) error {
@@ -431,12 +461,12 @@ func validateMaaSKubeconfigCredentials(config *rest.Config) error {
 }
 
 func (r *MaaSWorkloadClusterReconciler) ensureInformer(
-	hub *v1alpha1.WorkloadCluster, secretVersion int32, remote dynamic.Interface,
+	hub *v1alpha1.WorkloadCluster, secretVersion int32, kubeconfigDigest [sha256.Size]byte, remote dynamic.Interface,
 ) error {
 	if r.watchContext == nil {
 		return errors.New("MaaS Hub watcher context is not initialized")
 	}
-	if current, ok := r.watchers[hub.Name]; ok && current.secretVersion == secretVersion {
+	if current, ok := r.watchers[hub.Name]; ok && current.secretVersion == secretVersion && current.kubeconfigDigest == kubeconfigDigest {
 		return nil
 	}
 	r.stopWatcher(hub.Name)
@@ -480,7 +510,13 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		queue.ShutDown()
 		return fmt.Errorf("watch MaaS ManagedClusters: %w", err)
 	}
-	r.watchers[hub.Name] = maasHubWatcher{cancel: cancel, secretVersion: secretVersion, queue: queue}
+	r.watchers[hub.Name] = maasHubWatcher{
+		cancel: cancel, secretVersion: secretVersion, kubeconfigDigest: kubeconfigDigest, queue: queue,
+	}
+	go func() {
+		<-watchCtx.Done()
+		queue.ShutDown()
+	}()
 	go informer.Run(watchCtx.Done())
 	go r.runManagedClusterQueue(watchCtx, hub.Namespace, hub, remote, queue, generation)
 	return nil
@@ -547,6 +583,11 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 			snapshot, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
 			if err == nil {
 				err = r.reconcileSpokeSnapshot(ctx, hub, remote, snapshot.Items, queue)
+			}
+			if err == nil && generation.Load() != eventGeneration {
+				// A newer watch owns readiness now; its queued event will report its state.
+				watchHealthy = false
+				break
 			}
 			if err == nil {
 				err = r.reportHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")

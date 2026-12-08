@@ -251,6 +251,7 @@ func validateOwnerIsSystemManaged(volume *publicv1.Volume,
 // to private format, delegates to the private server, and maps the response back to public.
 func (s *VolumesServer) Create(ctx context.Context,
 	request *publicv1.VolumesCreateRequest) (response *publicv1.VolumesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Validate the request:
 	publicVolume := request.GetObject()
 	if publicVolume == nil {

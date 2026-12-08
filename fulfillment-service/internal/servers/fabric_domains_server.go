@@ -143,6 +143,7 @@ func (s *FabricDomainsServer) Get(ctx context.Context, request *publicv1.FabricD
 }
 
 func (s *FabricDomainsServer) Create(ctx context.Context, request *publicv1.FabricDomainsCreateRequest) (*publicv1.FabricDomainsCreateResponse, error) {
+	ctx = withPublicAPIView(ctx)
 	if request.GetObject() == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}

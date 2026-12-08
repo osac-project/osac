@@ -172,6 +172,7 @@ func (s *ComputeInstanceCatalogItemsServer) Get(ctx context.Context,
 
 func (s *ComputeInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstanceCatalogItemsCreateRequest) (response *publicv1.ComputeInstanceCatalogItemsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicCatalogItem := request.GetObject()
 	if publicCatalogItem == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

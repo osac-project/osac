@@ -194,6 +194,7 @@ func (s *ExternalIPsServer) Get(ctx context.Context,
 
 func (s *ExternalIPsServer) Create(ctx context.Context,
 	request *publicv1.ExternalIPsCreateRequest) (response *publicv1.ExternalIPsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicExternalIP := request.GetObject()
 	if publicExternalIP == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

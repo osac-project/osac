@@ -1233,7 +1233,7 @@ func (s *GenericServer[O]) validatePublicProject(
 	}
 
 	project := metadata.GetProject()
-	if s.service == privatev1.Projects_ServiceDesc.ServiceName {
+	if s.service == privatev1.Projects_ServiceDesc.ServiceName && validateProjectIdentity {
 		// Project rows are filtered by metadata.name; metadata.project is the
 		// parent placement and must be checked separately when it changes.
 		project = metadata.GetName()

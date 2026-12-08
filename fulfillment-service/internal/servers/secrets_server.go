@@ -135,6 +135,7 @@ func (s *SecretsServer) redactPublicSecret(secret *publicv1.Secret) {
 
 func (s *SecretsServer) Create(ctx context.Context,
 	request *publicv1.SecretsCreateRequest) (response *publicv1.SecretsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateObject := &privatev1.Secret{}
 	err = s.inMapper.Copy(ctx, request.GetObject(), privateObject)
 	if err != nil {

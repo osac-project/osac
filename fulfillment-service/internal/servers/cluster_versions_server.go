@@ -208,6 +208,7 @@ func (s *ClusterVersionsServer) Get(ctx context.Context,
 
 func (s *ClusterVersionsServer) Create(ctx context.Context,
 	request *publicv1.ClusterVersionsCreateRequest) (*publicv1.ClusterVersionsCreateResponse, error) {
+	ctx = withPublicAPIView(ctx)
 	publicClusterVersion := request.GetObject()
 	if publicClusterVersion == nil {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

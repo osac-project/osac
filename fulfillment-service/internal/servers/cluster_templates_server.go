@@ -206,6 +206,7 @@ func (s *ClusterTemplatesServer) Get(ctx context.Context,
 
 func (s *ClusterTemplatesServer) Create(ctx context.Context,
 	request *publicv1.ClusterTemplatesCreateRequest) (response *publicv1.ClusterTemplatesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public cluster template to private format:
 	publicClusterTemplate := request.GetObject()
 	if publicClusterTemplate == nil {

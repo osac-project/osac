@@ -197,6 +197,7 @@ func (s *DiskImagesServer) Get(ctx context.Context,
 
 func (s *DiskImagesServer) Create(ctx context.Context,
 	request *publicv1.DiskImagesCreateRequest) (response *publicv1.DiskImagesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicDiskImage := request.GetObject()
 	if publicDiskImage == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

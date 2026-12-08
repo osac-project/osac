@@ -210,6 +210,7 @@ func (s *RolesServer) Get(ctx context.Context,
 
 func (s *RolesServer) Create(ctx context.Context,
 	request *publicv1.RolesCreateRequest) (response *publicv1.RolesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicRole := request.GetObject()
 	if publicRole == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

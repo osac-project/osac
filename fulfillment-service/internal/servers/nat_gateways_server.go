@@ -185,6 +185,7 @@ func (s *NATGatewaysServer) Get(ctx context.Context,
 
 func (s *NATGatewaysServer) Create(ctx context.Context,
 	request *publicv1.NATGatewaysCreateRequest) (response *publicv1.NATGatewaysCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicNATGateway := request.GetObject()
 	if publicNATGateway == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

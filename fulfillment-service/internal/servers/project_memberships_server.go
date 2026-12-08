@@ -201,6 +201,7 @@ func (s *ProjectMembershipsServer) Get(ctx context.Context,
 
 func (s *ProjectMembershipsServer) Create(ctx context.Context,
 	request *publicv1.ProjectMembershipsCreateRequest) (response *publicv1.ProjectMembershipsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicProjectMembership := request.GetObject()
 	if publicProjectMembership == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

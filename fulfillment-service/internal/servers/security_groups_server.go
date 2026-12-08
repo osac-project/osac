@@ -208,6 +208,7 @@ func (s *SecurityGroupsServer) Get(ctx context.Context,
 
 func (s *SecurityGroupsServer) Create(ctx context.Context,
 	request *publicv1.SecurityGroupsCreateRequest) (response *publicv1.SecurityGroupsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public security group to private format:
 	publicSecurityGroup := request.GetObject()
 	if publicSecurityGroup == nil {

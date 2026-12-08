@@ -221,6 +221,7 @@ func (s *ComputeInstancesServer) Get(ctx context.Context,
 
 func (s *ComputeInstancesServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstancesCreateRequest) (response *publicv1.ComputeInstancesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public compute instance to private format:
 	publicComputeInstance := request.GetObject()
 	if publicComputeInstance == nil {

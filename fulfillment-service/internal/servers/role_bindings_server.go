@@ -210,6 +210,7 @@ func (s *RoleBindingsServer) Get(ctx context.Context,
 
 func (s *RoleBindingsServer) Create(ctx context.Context,
 	request *publicv1.RoleBindingsCreateRequest) (response *publicv1.RoleBindingsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicRoleBinding := request.GetObject()
 	if publicRoleBinding == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

@@ -194,6 +194,7 @@ func (s *ServiceAccountsServer) Get(ctx context.Context,
 
 func (s *ServiceAccountsServer) Create(ctx context.Context,
 	request *publicv1.ServiceAccountsCreateRequest) (response *publicv1.ServiceAccountsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicServiceAccount := request.GetObject()
 	if publicServiceAccount == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

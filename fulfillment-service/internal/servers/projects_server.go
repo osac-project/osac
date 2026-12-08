@@ -183,6 +183,7 @@ func (s *ProjectsServer) Get(ctx context.Context,
 
 func (s *ProjectsServer) Create(ctx context.Context,
 	request *publicv1.ProjectsCreateRequest) (response *publicv1.ProjectsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	privateObject := &privatev1.Project{}
 	err = s.inMapper.Copy(ctx, request.GetObject(), privateObject)
 	if err != nil {

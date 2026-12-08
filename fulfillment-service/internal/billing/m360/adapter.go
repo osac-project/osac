@@ -14,7 +14,6 @@ specific language governing permissions and limitations under the License.
 package m360
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
@@ -53,14 +52,7 @@ type adapter struct {
 	client *client
 }
 
-// GetSpendStatus implements billing.Adapter. The Dynamic Consumption Wallet read lands with tenant spend status
-// (OSAC-8095); until then M360 reports no spend-status capability and fails with the classified UNSUPPORTED error
-// rather than synthesizing a balance.
-func (a *adapter) GetSpendStatus(context.Context, billing.AccountRef) (billing.SpendStatus, error) {
-	return billing.SpendStatus{}, billing.NewError(billing.ReasonUnsupported, "GetSpendStatus", false, 0)
-}
-
-// Capabilities implements billing.Adapter. Pricing only until the wallet read lands.
+// Capabilities implements billing.Adapter. M360 reads rate cards and the Dynamic Consumption Wallet.
 func (a *adapter) Capabilities() []billing.Capability {
-	return []billing.Capability{billing.CapabilityPricing}
+	return []billing.Capability{billing.CapabilityPricing, billing.CapabilitySpendStatus}
 }

@@ -319,7 +319,9 @@ var _ = Describe("Billing fake spend status", func() {
 		status, err := billingfake.New(scenario).GetSpendStatus(ctx, billing.NewAccountRef("postpaid"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(status.FundingMode).To(Equal(billing.FundingModePostpaidBudget))
-		Expect(status.DerivePercentage()).To(Equal("25.00"))
+		percentage, derived := status.DerivePercentage()
+		Expect(derived).To(BeTrue())
+		Expect(percentage).To(Equal("25"))
 	})
 
 	DescribeTable("returns each scripted state",

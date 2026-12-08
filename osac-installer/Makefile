@@ -311,8 +311,8 @@ HELM_VALIDATION_VALUES := $(OSAC_CHART)/ci/default-values.yaml
 # both.
 unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # One archive and repository per external subchart declared in the chart's
-# Chart.yaml; both lists are derived, so adding a dependency to osac-infra or
-# osac-devstack requires no Makefile change.
+# Chart.yaml; both lists are derived, so adding a dependency to osac-infra
+# requires no Makefile change.
 define dep_archives
 $(shell awk '\
 	/^dependencies:/ {deps = 1; next} \
@@ -1427,7 +1427,7 @@ helm-component-deps: ## Build component chart dependencies
 		fi; \
 		if grep -q '^dependencies:' "$$chart/Chart.yaml"; then \
 			rm -f "$$chart/Chart.lock"; \
-			helm dependency build "$$chart" || exit 1; \
+			helm dependency build --skip-refresh "$$chart" || exit 1; \
 		fi; \
 	done
 	@for chart in ../osac-csi-driver/charts/csi-driver ../osac-csi-driver/charts/csi-backends; do \
@@ -1436,14 +1436,14 @@ helm-component-deps: ## Build component chart dependencies
 			exit 1; \
 		fi; \
 		rm -f "$$chart/Chart.lock"; \
-		helm dependency build "$$chart" || exit 1; \
+		helm dependency build --skip-refresh "$$chart" || exit 1; \
 	done
 
 .PHONY: helm-osac-deps
-helm-osac-deps: helm-component-deps ## Build just charts/osac's own dependencies (no devstack)
+helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
 	rm -rf $(OSAC_CHART)/charts
 	rm -f $(OSAC_CHART)/Chart.lock
-	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build $(OSAC_CHART)
+	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build --skip-refresh $(OSAC_CHART)
 
 .PHONY: helm-deps
 helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
@@ -1452,7 +1452,7 @@ helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
 	rm -f $(DEPS_CHART)/Chart.lock
-	helm dependency build $(DEPS_CHART)
+	helm dependency build --skip-refresh $(DEPS_CHART)
 
 # One rule for every archive: `helm dependency build` vendors all declared
 # dependencies in a single pass, so any missing archive triggers a full build.
@@ -1469,21 +1469,28 @@ endif
 
 .PHONY: helm-devstack-deps
 helm-devstack-deps: ## Build osac-devstack Helm dependencies
-	@for repo in $(DEVSTACK_DEP_REPOS); do \
-		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
-	done
 	rm -f ../osac-ui/charts/ui/Chart.lock
-	helm dependency build ../osac-ui/charts/ui
-	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz $(CHARTS)/osac-devstack/Chart.lock
+	helm dependency build --skip-refresh ../osac-ui/charts/ui
+	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
 	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
-	helm dependency build $(CHARTS)/osac-devstack
+	helm package $(CHARTS)/osac-common --destination $(CHARTS)/osac-devstack/charts
+	@if ls $(CHARTS)/osac-devstack/charts/awx-operator-*.tgz >/dev/null 2>&1; then \
+		echo "Using cached AWX chart; skipping dependency download"; \
+		rm -f $(CHARTS)/osac-devstack/Chart.lock; \
+	else \
+		for repo in $(DEVSTACK_DEP_REPOS); do \
+			helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
+		done; \
+		rm -f $(CHARTS)/osac-devstack/Chart.lock; \
+		helm dependency build $(CHARTS)/osac-devstack; \
+	fi
 
 .PHONY: image-registry-render-test
 image-registry-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify global.imageRegistry rewrites OSAC component images
 	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
-helm-lint: helm-deps helm-infra-deps image-registry-render-test ## Lint all charts
+helm-lint: image-registry-render-test ## Lint all charts
 	helm lint $(DEPS_CHART)
 	helm lint $(INFRA_CHART)
 	helm lint $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)

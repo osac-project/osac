@@ -11,6 +11,7 @@
 all: test lint
 
 helm-deps:
+	rm -f charts/osac-metering/Chart.lock
 	helm dependency build charts/osac-metering/
 
 helm-lint: helm-deps

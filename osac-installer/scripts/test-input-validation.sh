@@ -121,6 +121,7 @@ assert_prevalidation_commands() {
     case "${command}" in
       'helm version '*|'helm dependency build '*|'helm template '*) ;;
       'helm --repository-config /dev/null dependency build charts/osac') ;;
+      'helm --repository-config /dev/null dependency build --skip-refresh charts/osac') ;;
       'helm repo add topolvm https://topolvm.github.io/topolvm/ --force-update') ;;
       'helm repo add netbox https://netbox-community.github.io/netbox-chart/ --force-update') ;;
       'helm repo add awx-operator https://ansible-community.github.io/awx-operator-helm/ --force-update') ;;

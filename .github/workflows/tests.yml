@@ -931,14 +931,14 @@ jobs:
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make kind-runtime-test
-      - name: Build chart dependencies
-        if: inputs.kind == 'helm-unit'
-        working-directory: osac-installer
-        run: helm dependency build charts/osac/
       - name: Build component chart dependencies
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer
         run: make helm-component-deps
+      - name: Build chart dependencies
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: helm dependency build charts/osac/
       - name: Test metering reader rendering
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

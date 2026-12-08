@@ -260,8 +260,12 @@ describe('BillingPage', () => {
 
     const activeCard = screen.getByRole('article', { name: 'Active M360 accounts' });
     expect(within(activeCard).getByText('3')).toBeInTheDocument();
+    expect(within(activeCard).getByText('Accounts with Active status in M360')).toBeInTheDocument();
     const linkedCard = screen.getByRole('article', { name: 'Linked OSAC tenants' });
     expect(within(linkedCard).getByText('2')).toBeInTheDocument();
+    expect(
+      within(linkedCard).getByText('OSAC tenants linked to M360 accounts'),
+    ).toBeInTheDocument();
   });
 
   it('shows a decorative icon before the name of each summary card', async () => {

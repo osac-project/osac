@@ -281,8 +281,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.templatesClient = publicv1.NewComputeInstanceTemplatesClient(conn)
 	c.catalogItemsClient = publicv1.NewComputeInstanceCatalogItemsClient(conn)
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
+	instanceTypesClient := publicv1.NewInstanceTypesClient(conn)
 	if c.args.instanceType != "" {
-		instanceType, err := publicv1.NewInstanceTypesClient(conn).Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+		instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: c.args.instanceType,
 		}.Build())
 		if err != nil {
@@ -318,6 +319,21 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		}
 		if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
 			return err
+		}
+		if fieldutil.WasFieldSet(c.args.setFields, "instance_type.id") &&
+			!fieldutil.WasFieldSet(c.args.setFields, "instance_type.tenant") && specResult.GetInstanceType() != nil {
+			instanceTypeRef := specResult.GetInstanceType()
+			if instanceTypeRef.GetId() == "" {
+				instanceTypeRef.SetTenant("")
+			} else {
+				instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+					Id: instanceTypeRef.GetId(),
+				}.Build())
+				if err != nil {
+					return fmt.Errorf("failed to get overridden instance type: %w", err)
+				}
+				instanceTypeRef.SetTenant(instanceType.GetObject().GetMetadata().GetTenant())
+			}
 		}
 
 		computeInstance := publicv1.ComputeInstance_builder{

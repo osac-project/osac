@@ -93,6 +93,17 @@ func ApplyFields(spec proto.Message, fields []string) error {
 	return nil
 }
 
+// WasFieldSet reports whether --set explicitly assigns the given protobuf path.
+func WasFieldSet(fields []string, path string) bool {
+	for _, field := range fields {
+		key, _, err := parseField(field)
+		if err == nil && key == path {
+			return true
+		}
+	}
+	return false
+}
+
 func parseField(field string) (key, value string, err error) {
 	parts := strings.SplitN(field, "=", 2)
 	if len(parts) != 2 {

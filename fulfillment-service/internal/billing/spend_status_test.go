@@ -36,20 +36,20 @@ var _ = Describe("SpendStatus derivations", func() {
 			Expect(percentage).To(Equal(expected))
 		},
 		Entry("half of the ceiling", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "50", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "100", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "50", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "100", Currency: "USD"},
 		}, "50", true),
 		Entry("rounds a repeating quotient to two decimals", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "30", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "70", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "30", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "70", Currency: "USD"},
 		}, "42.86", true),
 		Entry("decimal amounts as received", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "12.505", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "25.01", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "12.505", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "25.01", Currency: "USD"},
 		}, "50", true),
 		Entry("a depleted wallet is zero percent", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "0", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "100", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "0", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "100", Currency: "USD"},
 		}, "0", true),
 		Entry("no ceiling", billing.SpendStatus{
 			Balance: billing.SpendAmount{Amount: "50", Currency: "USD"},
@@ -58,16 +58,16 @@ var _ = Describe("SpendStatus derivations", func() {
 			Ceiling: billing.SpendAmount{Amount: "100", Currency: "USD"},
 		}, "", false),
 		Entry("a zero ceiling", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "50", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "0", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "50", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "0", Currency: "USD"},
 		}, "", false),
 		Entry("a ceiling in another currency", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "50", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "100", Currency: "EUR"},
+			Balance: billing.SpendAmount{Amount: "50", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "100", Currency: "EUR"},
 		}, "", false),
 		Entry("an unparsable amount", billing.SpendStatus{
-			Balance:  billing.SpendAmount{Amount: "fifty", Currency: "USD"},
-			Ceiling:  billing.SpendAmount{Amount: "100", Currency: "USD"},
+			Balance: billing.SpendAmount{Amount: "fifty", Currency: "USD"},
+			Ceiling: billing.SpendAmount{Amount: "100", Currency: "USD"},
 		}, "", false),
 	)
 

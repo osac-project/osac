@@ -58,8 +58,8 @@ const BareMetalCatalogConfigurationStep = () => {
                 autoSelectSingleOption={false}
                 placeholder={t('Select an instance type')}
                 loadErrorTitle={t('Could not load instance types')}
-                onSelectResource={(_value, instanceType) => {
-                  void setFieldValue(
+                onSelectResource={async (_value, instanceType) => {
+                  await setFieldValue(
                     'instanceTypeArchitecture',
                     instanceType?.spec?.hardware?.cpu?.architecture ?? '',
                     false,
@@ -79,8 +79,8 @@ const BareMetalCatalogConfigurationStep = () => {
                 labelInfo={labelInfo}
                 autoSelectSingleOption={false}
                 instanceTypeCpuArchitecture={values.instanceTypeArchitecture}
-                onSelectDiskImage={(diskImage) => {
-                  void setFieldValue(
+                onSelectDiskImage={async (diskImage) => {
+                  await setFieldValue(
                     'diskImageArchitectures',
                     diskImage?.spec?.architecture ?? [],
                     false,

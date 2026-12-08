@@ -23,7 +23,7 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   /** When set, incompatible images stay listed but disabled with an architecture reason. */
   instanceTypeCpuArchitecture?: string;
   /** Called when the user selects a disk image from the list (not on clear). */
-  onSelectDiskImage?: (diskImage: DiskImage | undefined) => void;
+  onSelectDiskImage?: (diskImage: DiskImage | undefined) => void | Promise<void>;
 }
 
 const DiskImageField = ({
@@ -157,8 +157,8 @@ const DiskImageField = ({
           guestOsFamily: guestOsFamilyLabel,
         })}
         getItemDisabledReason={getDiskImageDisabledReason}
-        onSelectResource={(_value, diskImage) => {
-          onSelectDiskImage?.(diskImage);
+        onSelectResource={async (_value, diskImage) => {
+          await onSelectDiskImage?.(diskImage);
         }}
       />
     </ProvisioningFieldGroup>

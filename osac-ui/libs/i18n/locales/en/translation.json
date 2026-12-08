@@ -318,6 +318,7 @@
   "Could not load cluster version details": "Could not load cluster version details",
   "Could not load cluster version filter options": "Could not load cluster version filter options",
   "Could not load cluster versions": "Could not load cluster versions",
+  "Could not load configuration details": "Could not load configuration details",
   "Could not load disk image": "Could not load disk image",
   "Could not load disk images": "Could not load disk images",
   "Could not load host types": "Could not load host types",

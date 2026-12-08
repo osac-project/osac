@@ -1,8 +1,15 @@
-import { type ReactElement, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Alert, Content, FormGroup } from '@patternfly/react-core';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { TypeaheadSelect, type TypeaheadSelectOption } from '@patternfly/react-templates';
-import { useField } from 'formik';
+import { useField, useFormikContext } from 'formik';
 
 import type { ListParams } from '@osac/ui-components/api/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
@@ -86,6 +93,7 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
   getOptionDescription,
   getItemDisabledReason,
 }: ResourceSelectFieldProps<TResource>) => {
+  const { validateForm } = useFormikContext();
   const [field, meta, helpers] = useField<ResourceSelectValue>(name);
   const [typeaheadKey, setTypeaheadKey] = useState(0);
   const showValidationErrors = useShowFieldValidationErrors();
@@ -133,6 +141,17 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     selectedId,
   ]);
 
+  const commitSelection = useCallback(
+    async (item: TResource) => {
+      const resourceValue = resourceFromItem(item);
+      await helpers.setValue(resourceValue, false);
+      void helpers.setTouched(true, false);
+      await onSelectResource?.(resourceValue, item);
+      await validateForm();
+    },
+    [helpers, onSelectResource, validateForm],
+  );
+
   useEffect(() => {
     if (
       !autoSelectSingleOption ||
@@ -144,25 +163,24 @@ export const ResourceSelectField = <TResource extends ResourceListItem = Resourc
     ) {
       return;
     }
-    const resourceValue = resourceFromItem(items[0]);
-    void helpers.setValue(resourceValue, false);
-    onSelectResource?.(resourceValue, items[0]);
+    const soleItem = items[0];
+    if (getItemDisabledReason?.(soleItem)) {
+      return;
+    }
+    void commitSelection(soleItem);
   }, [
     autoSelectSingleOption,
+    commitSelection,
     controlDisabled,
-    helpers,
+    getItemDisabledReason,
     isFetching,
     isLoading,
     items,
-    onSelectResource,
     selectedId,
   ]);
 
   const applySelection = (item: TResource) => {
-    const resourceValue = resourceFromItem(item);
-    void helpers.setValue(resourceValue, true);
-    void helpers.setTouched(true, false);
-    onSelectResource?.(resourceValue, item);
+    void commitSelection(item);
   };
 
   return (

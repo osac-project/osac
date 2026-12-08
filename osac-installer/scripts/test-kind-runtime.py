@@ -1099,6 +1099,7 @@ printf 'new Kind credentials and unrelated context\\n'
         (module / "it").mkdir(parents=True)
         shutil.copy(INSTALLER / "Makefile", installer / "Makefile")
         (installer / "scripts").mkdir()
+        shutil.copy(INSTALLER / "integration-tests.mk", installer / "integration-tests.mk")
         shutil.copy(INSTALLER / "scripts/kind-images.mk", installer / "scripts/kind-images.mk")
         env = {key: value for key, value in self.env.items() if key != "FULFILLMENT_IT_REPORT_DIR"}
         phases = ["service-only", "networking-operator", "bmaas-disabled", "compute-storage"]
@@ -1115,21 +1116,25 @@ printf 'new Kind credentials and unrelated context\\n'
                     args.append(f"FULFILLMENT_IT_REPORT_DIR={directory}")
                 result = subprocess.run(args, env=case_env, text=True, capture_output=True, timeout=15)
                 self.assert_success(result)
-                commands = [shlex.split(line) for line in result.stdout.splitlines() if "ginkgo run " in line]
+                commands = [shlex.split(line) for line in result.stdout.splitlines()
+                            if "../fulfillment-service" in line and "it-" in line]
                 self.assertEqual(len(commands), len(phases))
-                reports = [[word.split("=", 1)[1] for word in command
-                            if word.startswith("--json-report=")] for command in commands]
+                targets = [next(word for word in command if word.startswith("it-"))
+                           for command in commands]
+                self.assertEqual(targets, [f"it-{phase}" for phase in phases])
+                report_dirs = [next(word.split("=", 1)[1] for word in command
+                                    if word.startswith("FULFILLMENT_IT_REPORT_DIR="))
+                               for command in commands]
                 cleanup = [word for line in result.stdout.splitlines() if line.startswith("rm -f ")
                            for word in shlex.split(line)[2:] if word.endswith(".json")]
                 if not directory:
-                    self.assertEqual(reports, [[] for _ in phases])
+                    self.assertEqual(report_dirs, [""] * len(phases))
                     self.assertEqual(cleanup, [])
                     continue
                 report_dir = (installer / directory).resolve()
                 expected = [report_dir / f"{phase}.json" for phase in phases]
-                self.assertTrue(all(Path(path).is_absolute() for paths in reports for path in paths))
-                self.assertEqual([[Path(path).resolve() for path in paths] for paths in reports],
-                                 [[path] for path in expected])
+                self.assertEqual([Path(path).resolve() for path in report_dirs],
+                                 [path.parent for path in expected])
                 self.assertEqual([Path(path).resolve() for path in cleanup], expected)
 
     def test_fulfillment_service_only_phase_runs_without_the_operator(self):
@@ -1143,6 +1148,7 @@ printf 'new Kind credentials and unrelated context\\n'
         (checkout / "fulfillment-service" / "it").mkdir(parents=True)
         shutil.copy(INSTALLER / "Makefile", installer / "Makefile")
         (installer / "scripts").mkdir()
+        shutil.copy(INSTALLER / "integration-tests.mk", installer / "integration-tests.mk")
         shutil.copy(INSTALLER / "scripts/kind-images.mk", installer / "scripts/kind-images.mk")
         result = subprocess.run(
             ["make", "--no-print-directory", "-n", "-C", str(installer), "test",
@@ -1235,9 +1241,8 @@ printf 'new Kind credentials and unrelated context\\n'
         self.assertIn("operator.controllers.volume=false", result.stdout)
         self.assertIn("operator.controllers.tenant=false", result.stdout)
         self.assertIn("operator.aap.url=http://compute-storage-aap.osac.svc.cluster.local:8080/api", result.stdout)
-        self.assertIn("IT_TEST_SUITE=compute-storage", result.stdout)
         self.assertIn("-p test_compute_storage_aap.py", result.stdout)
-        self.assertIn("--label-filter 'compute-storage'", result.stdout)
+        self.assertIn("it-compute-storage", result.stdout)
         self.assertNotIn("service.enabled=false", result.stdout)
 
     def test_bmf_phase_runs_combined_controllers_with_controlled_aap(self):
@@ -1290,8 +1295,9 @@ printf 'new Kind credentials and unrelated context\\n'
             env=self.env, text=True, capture_output=True, timeout=15,
         )
         self.assert_success(result)
-        service_only = next(line for line in result.stdout.splitlines() if "--skip " in line)
-        self.assertIn("ComputeInstance storage handoff", service_only)
+        service_only = next(line for line in result.stdout.splitlines() if "it-service-only" in line)
+        self.assertIn("it-service-only", service_only)
+        self.assertNotIn("it-compute-storage", service_only)
 
     def prepare_helm_dependencies(self):
         installer = self.directory / "installer"
@@ -1303,6 +1309,7 @@ printf 'new Kind credentials and unrelated context\\n'
         # the Makefile sources for that check (lib.sh also sources oc.sh).
         scripts = installer / "scripts"
         scripts.mkdir()
+        shutil.copy(INSTALLER / "integration-tests.mk", installer / "integration-tests.mk")
         shutil.copy(INSTALLER / "scripts/lib.sh", scripts / "lib.sh")
         shutil.copy(INSTALLER / "scripts/oc.sh", scripts / "oc.sh")
         shutil.copy(INSTALLER / "scripts/kind-images.mk", scripts / "kind-images.mk")

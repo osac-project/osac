@@ -9,12 +9,8 @@ project:
 bootstrap:
   enabled: false
 networking:
-  # Include the production network task templates and execution group in AWX.
-  enabled: false
-  # Profile expectations are written to caas-it-configuration for suite checks.
-  profileName: custom
-  services: ""
-  expectedFabricManager: ""
-  expectedK8sManager: ""
+  # Always load the production networking task templates in the test AWX.
+  # OSAC provider provisioning is selected by its Helm values, independently.
+  enabled: true
   # Kind-node path of the OSAC-6195 AgentlessNet fixture workspace (hostPath).
   agentlessFixtureNodePath: ""

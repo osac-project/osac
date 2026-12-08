@@ -70,19 +70,6 @@
         "enabled": {
           "type": "boolean"
         },
-        "profileName": {
-          "type": "string",
-          "minLength": 1
-        },
-        "services": {
-          "type": "string"
-        },
-        "expectedFabricManager": {
-          "type": "string"
-        },
-        "expectedK8sManager": {
-          "type": "string"
-        },
         "agentlessFixtureNodePath": {
           "type": "string"
         }

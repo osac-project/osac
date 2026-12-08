@@ -64,7 +64,7 @@ def _generate_tls_material(name: str, namespace: str) -> tuple[str, str]:
                     "-out",
                     str(certificate_path),
                     "-subj",
-                    f"/CN={name}.{namespace}.svc.cluster.local",
+                    "/CN=netris-fixture",
                     "-addext",
                     f"subjectAltName=DNS:{name}.{namespace}.svc.cluster.local,IP:127.0.0.1",
                 ],

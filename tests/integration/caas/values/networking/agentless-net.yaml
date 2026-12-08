@@ -1,0 +1,12 @@
+global:
+  services:
+    vmaas: {enabled: false}
+  networking:
+    provisioningEnabled: true
+    fabricManager: agentless_net
+    k8sManager: ""
+
+aap:
+  instanceGroups:
+    networkFulfillment:
+      enabled: true

@@ -50,62 +50,51 @@ include $(INSTALLER_DIR)/scripts/kind-images.mk
 
 SIMULATOR_IMAGE := localhost/osac-caas-simulator:it
 EE_IMAGE := localhost/osac-aap:it
-networkProfileComma := ,
-NETWORK_PROFILE_SERVICES_HELM = $(subst $(networkProfileComma),\\$(networkProfileComma),$(NETWORK_PROFILE_SERVICES))
 KIND_CONFIG ?= $(INSTALLER_DIR)/kind-config-dev-caas.yaml
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
-NETWORK_PROFILE_VALUES ?=
+
+# Extra OSAC Helm values are a space-separated list of ordinary values files.
+EXTRA_VALUES ?=
+EXTRA_VALUE_FILES := $(strip $(EXTRA_VALUES))
+$(foreach values_file,$(EXTRA_VALUE_FILES),$(if $(wildcard $(values_file)),,$(error EXTRA_VALUES file does not exist: $(values_file))))
+EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)")
+
+# Profile metadata is passed to the integration suite as test expectations only.
 NETWORK_PROFILE_NAME ?= custom
 NETWORK_PROFILE_SERVICES ?=
 EXPECTED_FABRIC_MANAGER ?=
 EXPECTED_K8S_MANAGER ?=
-NETWORKING_ENABLED ?= $(if $(strip $(NETWORK_PROFILE_VALUES)),true,false)
+EXPECTED_NETWORKING_ENABLED ?=
+export NETWORK_PROFILE_NAME NETWORK_PROFILE_SERVICES EXPECTED_FABRIC_MANAGER EXPECTED_K8S_MANAGER EXPECTED_NETWORKING_ENABLED
+
+# Per-run fixture inputs that cannot live in checked-in values files.
 NETRIS_CONTROLLER_URL ?=
-NETRIS_USERNAME ?=
 NETRIS_PASSWORD_FILE ?=
 AGENTLESS_ENV_DIR ?=
-AGENTLESS_FIXTURE_NODE_PATH ?=
 AGENTLESS_FAKE_WORKSPACE ?=
 export AGENTLESS_FAKE_WORKSPACE
-# A networking profile enables the production AWX group and supplies manager settings.
+BOOTSTRAP_AGENTLESS_ARGS :=
+ifneq ($(strip $(AGENTLESS_ENV_DIR)),)
+# Only AgentlessNet profiles mount this path into AWX networking workers.
+BOOTSTRAP_AGENTLESS_ARGS := --set-string networking.agentlessFixtureNodePath=/osac-agentless-fixture
+endif
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
-  --set networking.enabled=$(NETWORKING_ENABLED) \
-  --set-string "networking.profileName=$(NETWORK_PROFILE_NAME)" \
-  --set-string "networking.services=$(NETWORK_PROFILE_SERVICES_HELM)" \
-  --set-string "networking.expectedFabricManager=$(EXPECTED_FABRIC_MANAGER)" \
-  --set-string "networking.expectedK8sManager=$(EXPECTED_K8S_MANAGER)" \
-  --set-string "networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH)" \
+  $(BOOTSTRAP_AGENTLESS_ARGS) \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
-OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml \
+OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) \
   --set-string global.osacDeploymentId=$(NS)/osac
-ifneq ($(strip $(NETWORK_PROFILE_VALUES)),)
-ifeq ($(wildcard $(NETWORK_PROFILE_VALUES)),)
-$(error NETWORK_PROFILE_VALUES does not name an existing profile values file)
-endif
-OSAC_VALUES += -f "$(NETWORK_PROFILE_VALUES)"
-endif
-OSAC_NETWORK_PROFILE_ARGS :=
-ifeq ($(NETWORKING_ENABLED),true)
-ifeq ($(EXPECTED_FABRIC_MANAGER),agentless_net)
-OSAC_NETWORK_PROFILE_ARGS += --set aap.instanceGroups.networkFulfillment.enabled=true
-else
-OSAC_VALUES += -f values/networking/network-fulfillment-test.yaml
-endif
-endif
+OSAC_RUNTIME_ARGS :=
 ifneq ($(strip $(NETRIS_CONTROLLER_URL)),)
-OSAC_NETWORK_PROFILE_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL=$(NETRIS_CONTROLLER_URL)"
-endif
-ifneq ($(strip $(NETRIS_USERNAME)),)
-OSAC_NETWORK_PROFILE_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_USERNAME=$(NETRIS_USERNAME)"
+OSAC_RUNTIME_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL=$(NETRIS_CONTROLLER_URL)"
 endif
 ifneq ($(strip $(NETRIS_PASSWORD_FILE)),)
-OSAC_NETWORK_PROFILE_ARGS += --set-file "aap.instanceGroups.networkFulfillment.secret.NETRIS_PASSWORD=$(NETRIS_PASSWORD_FILE)"
+OSAC_RUNTIME_ARGS += --set-file "aap.instanceGroups.networkFulfillment.secret.NETRIS_PASSWORD=$(NETRIS_PASSWORD_FILE)"
 endif
 ifneq ($(strip $(AGENTLESS_ENV_DIR)),)
-OSAC_NETWORK_PROFILE_ARGS += $(foreach f,$(wildcard $(AGENTLESS_ENV_DIR)/*),--set-file "aap.instanceGroups.networkFulfillment.config.$(notdir $(f))=$(f)")
+OSAC_RUNTIME_ARGS += $(foreach f,$(wildcard $(AGENTLESS_ENV_DIR)/*),--set-file "aap.instanceGroups.networkFulfillment.config.$(notdir $(f))=$(f)")
 endif
-OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_NETWORK_PROFILE_ARGS) \
+OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) \
   --namespace $(NS) --create-namespace --wait --timeout 40m
 
 ifneq ($(filter prepare test _deploy,$(MAKECMDGOALS)),)
@@ -131,8 +120,7 @@ help:
 	  '' \
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
-	  '  NETWORK_PROFILE_VALUES=<file> Supply a networking-profile values overlay' \
-	  '  NETWORKING_ENABLED=true|false Set provider-networking mode explicitly' \
+	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \
@@ -289,19 +277,17 @@ _deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check
 	  --set-string logLevel=$(LOG_LEVEL) --wait --timeout 10m
 	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
 
-# The pinned CUDN schema and VTEP fixture API are installed before OSAC starts.
+# The local CUDN, VTEP and VM API schemas are installed before OSAC starts.
 .PHONY: _networking-fixture-apis
 _networking-fixture-apis: prepare-crds
 	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
 	kubectl apply -f fixtures/ovn/vtep-crd.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
-	@if [[ ",$(NETWORK_PROFILE_SERVICES)," == *,vmaas,* ]]; then \
-	  kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml; \
-	  kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io; \
-	  kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml; \
-	  kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io; \
-	fi
+	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
+	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io
 	kubectl apply -f fixtures/ovn/vtep.yaml
 
 # Simulator-only rebuild/load operations use the common Kind loader.
@@ -330,12 +316,7 @@ _mod-check:
 	go mod tidy -diff
 	go mod verify
 
-_chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) \
-  --set networking.enabled=$(NETWORKING_ENABLED) \
-  --set-string networking.profileName=$(NETWORK_PROFILE_NAME) \
-  --set-string networking.services=$(NETWORK_PROFILE_SERVICES_HELM) \
-  --set-string networking.expectedFabricManager=$(EXPECTED_FABRIC_MANAGER) \
-  --set-string networking.expectedK8sManager=$(EXPECTED_K8S_MANAGER) \
+_chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) $(BOOTSTRAP_AGENTLESS_ARGS) \
   --set-string project.commit=0000000000000000000000000000000000000000 --set bootstrap.enabled=true
 _chart-check: _helm-check prepare-crds
 	helm lint charts/bootstrap --strict $(BOOTSTRAP_CHECK_ARGS)
@@ -343,16 +324,16 @@ _chart-check: _helm-check prepare-crds
 	helm lint charts/providers --strict
 	helm template osac-providers charts/providers --namespace $(NS) --include-crds >/dev/null
 	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
-	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) --namespace $(NS) \
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) --namespace $(NS) \
 	  --set operator.enabled=false,bmf.replicaCount=0 >/dev/null
-	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) --namespace $(NS) \
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) --namespace $(NS) \
 	  --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=1 >/dev/null
 
 # Render a selected profile without creating a cluster. Negative installer
 # profiles use this to prove the chart rejects an invalid service/manager pair.
 _profile-render: _helm-check prepare-crds
 	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
-	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_NETWORK_PROFILE_ARGS) \
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) \
 	  --namespace $(NS) --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=0 >/dev/null
 
 _helm-check:

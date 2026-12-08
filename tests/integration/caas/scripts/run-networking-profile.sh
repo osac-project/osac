@@ -12,6 +12,7 @@ profile="${1:-}"
 # The installer registers the CaaS Hub in the OSAC release namespace.
 hub_namespace="${NS:-osac}"
 password_file=""
+agentless_host_root=""
 agentless_workspace=""
 agentless_kind_config=""
 agentless_env_dir=""
@@ -40,6 +41,30 @@ cleanup_agentless_fixture() {
 	if [[ -n "$agentless_env_dir" ]]; then
 		rm -rf -- "$agentless_env_dir"
 	fi
+}
+
+capture_profile_diagnostics() {
+	local result="$1"
+	local profile_log_dir="${PROFILE_LOG_DIR:-}"
+	local clusters
+	(( result == 0 )) && return 0
+	[[ -n "$profile_log_dir" ]] || return 0
+
+	profile_log_dir="$profile_log_dir/$cluster_name"
+	mkdir -p -- "$profile_log_dir"
+	if ! clusters="$(kind get clusters 2>/dev/null)"; then
+		printf 'WARNING: unable to inspect Kind clusters for failure diagnostics\n' >&2
+		return 0
+	fi
+	if ! grep -Fqx -- "$cluster_name" <<<"$clusters"; then
+		return 0
+	fi
+
+	kind export logs "$profile_log_dir/kind" --name "$cluster_name" || true
+	kubectl --kubeconfig "$KUBECONFIG" get pods -A -o wide \
+		>"$profile_log_dir/pods.txt" 2>&1 || true
+	kubectl --kubeconfig "$KUBECONFIG" get events -A --sort-by=.lastTimestamp \
+		>"$profile_log_dir/events.txt" 2>&1 || true
 }
 
 run_deployed_profile() {
@@ -74,7 +99,8 @@ prepare_agentless_fixture_env() {
 		fail "AgentlessNet fixture helper is missing from this checkout"
 	[[ -f "$kind_config_helper" ]] || fail "Kind config helper is missing: $kind_config_helper"
 
-	host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
+	agentless_host_root="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless.XXXXXX")"
+	host_root="$agentless_host_root"
 	node_path="/osac-agentless-fixture"
 	job_workspace="/osac-agentless-fixture"
 	write_agentless_kind_config "$host_root" "$node_path"
@@ -92,30 +118,11 @@ prepare_agentless_fixture_env() {
 	agentless_env_dir="$(mktemp -d "${TMPDIR:-/tmp}/osac-7925-agentless-env.XXXXXX")"
 	agentless_seed_file="$agentless_workspace/seed-switch.json"
 	cp -- "$agentless_workspace/switch.json" "$agentless_seed_file"
-	# The AWX execution image runs as UID 1000, while rootless Kind exposes the
-	# mounted hostPath as root-owned. Grant this isolated fixture workspace the
-	# access the worker needs to update switch state.
-	chmod 0711 "$host_root"
+	# The host-side parent stays private; the mounted workspace grants the worker
+	# access without exposing fixture state to other local users.
+	chmod 0700 "$host_root"
 	find "$agentless_workspace" -type d -exec chmod 0777 {} +
 	find "$agentless_workspace" -type f -exec chmod 0666 {} +
-	# StateStore requires the database and any pre-seeded lock files to be owned
-	# by the worker and private. Map their owners through Podman's rootless UID
-	# map, matching the UID mapping used by the Kind node and its AWX worker.
-	if [[ "${CONTAINER_TOOL:-podman}" != podman ]]; then
-		fail "AgentlessNet profile fixture ownership requires the Podman runtime"
-	fi
-	local state_file state_metadata
-	while IFS= read -r -d '' state_file; do
-		podman unshare chown 1000:1000 "$state_file"
-		podman unshare chmod 0600 "$state_file"
-		if ! state_metadata="$(podman unshare stat -c '%u:%g:%a' -- "$state_file")"; then
-			fail "could not verify AgentlessNet SQLite fixture ownership"
-		fi
-		if [[ "$state_metadata" != 1000:1000:600 ]]; then
-			fail "AgentlessNet SQLite fixture has unexpected worker ownership or mode: $state_metadata"
-		fi
-	done < <(find "$agentless_workspace" -maxdepth 1 -type f -name 'network.sqlite3*' -print0)
-
 	# Export selected fixture settings into Helm values for network-fulfillment-ig.
 	local key value file_path
 	while IFS= read -r key; do
@@ -151,10 +158,59 @@ prepare_agentless_fixture_env() {
 	_make_args+=(
 		"KIND_CONFIG=$agentless_kind_config"
 		"AGENTLESS_ENV_DIR=$agentless_env_dir"
-		"AGENTLESS_FIXTURE_NODE_PATH=$node_path"
 		"AGENTLESS_FAKE_WORKSPACE=$agentless_workspace"
 	)
 	export AGENTLESS_FAKE_WORKSPACE="$agentless_workspace"
+}
+
+set_agentless_fixture_ownership() {
+	[[ -n "$agentless_workspace" ]] || return 0
+
+	# StateStore requires worker UID 1000 and private 0600 database files. Use
+	# each runtime's host ownership mapping for this temporary fixture only.
+	local container_tool="${CONTAINER_TOOL:-podman}"
+	local runtime
+	local state_file state_metadata
+	local -a state_files=()
+	runtime="$(basename -- "$container_tool")"
+	while IFS= read -r -d '' state_file; do
+		state_files+=("$state_file")
+	done < <(find "$agentless_workspace" -maxdepth 1 -type f -name 'network.sqlite3*' -print0)
+	((${#state_files[@]} > 0)) || fail "AgentlessNet fixture did not create SQLite state files"
+
+	case "$runtime" in
+		podman)
+			for state_file in "${state_files[@]}"; do
+				podman unshare chown 1000:1000 "$state_file"
+				podman unshare chmod 0600 "$state_file"
+				if ! state_metadata="$(podman unshare stat -c '%u:%g:%a' -- "$state_file")"; then
+					fail "could not verify AgentlessNet SQLite fixture ownership"
+				fi
+				[[ "$state_metadata" == 1000:1000:600 ]] ||
+					fail "AgentlessNet SQLite fixture has unexpected worker ownership or mode: $state_metadata"
+			done
+			;;
+		docker)
+			local -a container_state_files=()
+			for state_file in "${state_files[@]}"; do
+				container_state_files+=("/fixture/$(basename -- "$state_file")")
+			done
+			if ! "$container_tool" run --rm --user 0:0 --volume "$agentless_workspace:/fixture" \
+				--entrypoint /bin/sh localhost/osac-aap:it -ec '
+					for state_file do
+						chown 1000:1000 "$state_file"
+						chmod 0600 "$state_file"
+						state_metadata="$(stat -c "%u:%g:%a" -- "$state_file")"
+						[ "$state_metadata" = 1000:1000:600 ] || exit 1
+					done
+				' sh "${container_state_files[@]}"; then
+				fail "could not set or verify AgentlessNet SQLite ownership with Docker"
+			fi
+			;;
+		*)
+			fail "AgentlessNet profile does not support container runtime '$runtime'"
+			;;
+	esac
 }
 
 if [[ "$profile" == "__run-deployed" ]]; then
@@ -192,9 +248,17 @@ case "$status" in
 	*) fail "profile '$profile' has unsupported status '$status'" ;;
 esac
 
-overlay="$(jq -er '.overlay' <<<"$profile_json")" || fail "profile '$profile' has no values overlay"
-overlay_path="$module_dir/$overlay"
-[[ -f "$overlay_path" ]] || fail "profile overlay is missing: $overlay_path"
+jq -e '.overlays | type == "array"' <<<"$profile_json" >/dev/null ||
+	fail "profile '$profile' has no values overlay list"
+mapfile -t overlay_paths < <(jq -r '.overlays[]' <<<"$profile_json")
+
+extra_values=()
+for overlay in "${overlay_paths[@]}"; do
+	overlay_path="$module_dir/$overlay"
+	[[ -f "$overlay_path" ]] || fail "profile overlay is missing: $overlay_path"
+	extra_values+=("$overlay_path")
+done
+extra_values_arg="${extra_values[*]}"
 
 networking_enabled="$(jq -r '.networkingEnabled' <<<"$profile_json")"
 services="$(jq -r '.services | join(",")' <<<"$profile_json")"
@@ -206,12 +270,12 @@ rejection_message="$(jq -r '.expectedRejection.messageContains // empty' <<<"$pr
 
 profile_make_args=(
 	"NS=$hub_namespace"
-	"NETWORK_PROFILE_VALUES=$overlay_path"
+	"EXTRA_VALUES=$extra_values_arg"
 	"NETWORK_PROFILE_NAME=$profile"
 	"NETWORK_PROFILE_SERVICES=$services"
 	"EXPECTED_FABRIC_MANAGER=$fabric_manager"
 	"EXPECTED_K8S_MANAGER=$k8s_manager"
-	"NETWORKING_ENABLED=$networking_enabled"
+	"EXPECTED_NETWORKING_ENABLED=$networking_enabled"
 )
 
 if [[ "$status" == "contract-rejected" && "$rejection_boundary" == "installer-render" ]]; then
@@ -244,18 +308,50 @@ fi
 
 cleanup_cluster() {
 	local result=$?
+	local clusters
+	local retain_cluster_state=0
 	trap - EXIT INT TERM
-	cleanup_agentless_fixture
-	if (( agentless_cleanup_failed )); then
+	capture_profile_diagnostics "$result"
+	if ! clusters="$(kind get clusters 2>/dev/null)"; then
+		printf 'ERROR: unable to inspect Kind clusters during cleanup; keeping recovery files\n' >&2
 		result=1
-	fi
-	if kind get clusters 2>/dev/null | grep -Fqx -- "$cluster_name"; then
+		retain_cluster_state=1
+	elif grep -Fqx -- "$cluster_name" <<<"$clusters"; then
 		if ! kind delete cluster --name "$cluster_name"; then
-			printf 'ERROR: failed to remove profile-created Kind cluster %s\n' "$cluster_name" >&2
+			printf 'WARNING: Kind reported an error deleting profile cluster %s; checking whether it remains\n' "$cluster_name" >&2
+		fi
+		if ! clusters="$(kind get clusters 2>/dev/null)"; then
+			printf 'ERROR: unable to confirm removal of Kind cluster %s; keeping recovery files\n' "$cluster_name" >&2
 			result=1
+			retain_cluster_state=1
+		elif grep -Fqx -- "$cluster_name" <<<"$clusters"; then
+			printf 'ERROR: profile-created Kind cluster %s still exists; keeping recovery files\n' "$cluster_name" >&2
+			result=1
+			retain_cluster_state=1
 		fi
 	fi
-	rm -f -- "$KUBECONFIG"
+
+	if (( retain_cluster_state )); then
+		if [[ -n "$agentless_kind_config" ]]; then
+			rm -f -- "$agentless_kind_config" || result=1
+		fi
+		if [[ -n "$agentless_env_dir" ]]; then
+			rm -rf -- "$agentless_env_dir" || result=1
+		fi
+		printf 'Recovery kubeconfig retained at %s\n' "$KUBECONFIG" >&2
+		if [[ -n "$agentless_host_root" ]]; then
+			printf 'AgentlessNet fixture state retained at %s\n' "$agentless_host_root" >&2
+		fi
+	else
+		cleanup_agentless_fixture
+		if (( agentless_cleanup_failed )); then
+			result=1
+		fi
+		if [[ -n "$agentless_host_root" ]]; then
+			rm -rf -- "$agentless_host_root" || result=1
+		fi
+		rm -f -- "$KUBECONFIG" || result=1
+	fi
 	exit "$result"
 }
 trap cleanup_cluster EXIT
@@ -277,6 +373,7 @@ if [[ "$fixture" == "agentless-net" ]]; then
 fi
 
 make -C "$module_dir" _prepare-platform _ee-image-build "${make_args[@]}"
+set_agentless_fixture_ownership
 make -C "$module_dir" _ee-image-load "${make_args[@]}"
 
 if [[ "$status" == "contract-rejected" && "$rejection_boundary" == "network-class" ]]; then

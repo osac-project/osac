@@ -1370,6 +1370,7 @@ ifneq ($(filter $(SUITE),fulfillment compute-storage),)
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
 endif
 ifeq ($(SUITE),operator)
+	$(MAKE) -C ../osac-operator helm-deps
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 # A reused local output directory must not retain old reports for phases a failed run never reaches.
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/operator.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networkclass.xml)"
@@ -1392,6 +1393,7 @@ endif
 	cd ../osac-operator && ginkgo run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
 endif
 ifeq ($(SUITE),bmf)
+	$(MAKE) -C ../bare-metal-fulfillment-operator helm-deps
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/bmf.xml)" \
 		"$(abspath $(JUNIT_REPORT_DIR)/bmaas-networking-enabled.xml)" \

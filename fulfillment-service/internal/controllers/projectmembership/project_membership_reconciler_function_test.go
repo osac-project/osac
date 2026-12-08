@@ -201,14 +201,72 @@ var _ = Describe("Update with FAILED state", func() {
 			}.Build(),
 		}.Build()
 
-		// Grant validation rejects the foreign project; the retry and removal
-		// lookups still need to resolve it to revoke the existing assignment.
+		// Grant validation rejects the foreign project; removal falls back to the
+		// legacy lookup to revoke the existing assignment.
 		mockProjectsClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).
 			Return(&privatev1.ProjectsGetResponse{Object: project}, nil).
-			Times(3)
+			Times(4)
 		mockIdpClient.EXPECT().
 			GetGroupIDByPath(gomock.Any(), "tenant-b", "/foreign-project/system:managers").
+			Return("foreign-group-id", nil)
+		mockUsersClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(&privatev1.UsersGetResponse{Object: user}, nil)
+		mockIdpClient.EXPECT().
+			RemoveUserFromGroup(gomock.Any(), "tenant-b", "keycloak-user-id", "foreign-group-id").
+			Return(nil)
+
+		task := &task{r: functionObj, membership: membership}
+		Expect(task.update(ctx)).To(Succeed())
+		Expect(membership.GetStatus().GetState()).To(Equal(
+			privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY,
+		))
+		Expect(membership.GetStatus().GetUsers()).To(BeEmpty())
+	})
+
+	It("retries pending removals for a failed legacy cross-tenant name reference", func() {
+		user := privatev1.User_builder{
+			Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-user-id"}.Build(),
+		}.Build()
+		project := privatev1.Project_builder{
+			Id: "foreign-project-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "legacy-project", Tenant: "tenant-b",
+			}.Build(),
+		}.Build()
+		membership := privatev1.ProjectMembership_builder{
+			Metadata: privatev1.Metadata_builder{
+				Tenant: "tenant-a", Project: "legacy-project",
+				Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+			}.Build(),
+			Spec: privatev1.ProjectMembershipSpec_builder{
+				Role: privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_MANAGER,
+			}.Build(),
+			Status: privatev1.ProjectMembershipStatus_builder{
+				State: privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
+				Users: userRefs("user-to-remove"),
+			}.Build(),
+		}.Build()
+
+		mockProjectsClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.NotFound, "project ID not found")).
+			Times(4)
+		listCalls := 0
+		mockProjectsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...interface{}) (*privatev1.ProjectsListResponse, error) {
+				listCalls++
+				if listCalls == 1 || listCalls == 3 {
+					Expect(request.GetFilter()).To(Equal(`this.metadata.name == "legacy-project" && this.metadata.tenant == "tenant-a"`))
+					return &privatev1.ProjectsListResponse{}, nil
+				}
+				Expect(request.GetFilter()).To(Equal(`this.metadata.name == "legacy-project"`))
+				return &privatev1.ProjectsListResponse{Items: []*privatev1.Project{project}}, nil
+			}).Times(4)
+		mockIdpClient.EXPECT().
+			GetGroupIDByPath(gomock.Any(), "tenant-b", "/legacy-project/system:managers").
 			Return("foreign-group-id", nil)
 		mockUsersClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).

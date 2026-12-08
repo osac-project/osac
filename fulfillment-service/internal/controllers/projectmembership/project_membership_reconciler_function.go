@@ -185,7 +185,7 @@ func (t *task) update(ctx context.Context) error {
 }
 
 // getProjectByNameOrID fetches a project by ID or name, applying the respective tenant scopes.
-// Cleanup can leave the ID scope empty to remove assignments from legacy cross-tenant references.
+// Legacy revocation can leave both scopes empty to resolve references accepted before tenant scoping.
 func (t *task) getProjectByNameOrID(
 	ctx context.Context, nameOrID, idTenant, nameTenant string,
 ) (*privatev1.Project, error) {
@@ -484,11 +484,10 @@ func (t *task) resolveProjectGroup(
 			return
 		}
 
-		if allowLegacyProject {
-			tenant := t.membership.GetMetadata().GetTenant()
-			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, "", tenant)
-		} else {
-			project, err = t.getProjectForGrant(ctx, projectNameOrID)
+		project, err = t.getProjectForGrant(ctx, projectNameOrID)
+		if allowLegacyProject && err != nil &&
+			(status.Code(err) == codes.NotFound || status.Code(err) == codes.FailedPrecondition) {
+			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, "", "")
 		}
 		if err != nil {
 			t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)

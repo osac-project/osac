@@ -175,12 +175,12 @@ describe('TenantListPage', () => {
   it.each([
     ['cards', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Active'],
     ['list', BillingProviderState.NOT_CONFIGURED, undefined, undefined, 'Active'],
-    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [], 'Pending activation'],
-    ['list', BillingProviderState.AVAILABLE, [activeAccount], [], 'Pending activation'],
+    ['cards', BillingProviderState.AVAILABLE, [activeAccount], [], 'Billing setup needed'],
+    ['list', BillingProviderState.AVAILABLE, [activeAccount], [], 'Billing setup needed'],
     ['cards', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
     ['list', BillingProviderState.AVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
-    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Pending activation'],
-    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Pending activation'],
+    ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Billing setup needed'],
+    ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [], 'Billing setup needed'],
     ['cards', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
     ['list', BillingProviderState.UNAVAILABLE, [activeAccount], [connectedAssignment], 'Active'],
   ])(

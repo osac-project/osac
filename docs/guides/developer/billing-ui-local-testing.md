@@ -199,7 +199,7 @@ The defaults are `admin` / `admin`. Then open **Administration → Billing**.
   banner. If it is unreachable, a banner explains that the provider is
   unavailable but the page still loads.
 - **Tenant list** — `tenant1` exists from the dev stack and has no billing
-  assignment yet. It shows **Pending activation** and a billing setup action.
+  assignment yet. It shows **Billing setup needed** and a billing setup action.
   The setup filter offers **Needs billing setup**.
 - **Tenant details** — `tenant1` shows **Billing not linked yet** and a
   **Complete billing setup** button.

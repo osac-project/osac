@@ -104,13 +104,19 @@ export const buildTenantListFilter = ({
         if (syncedActivationWithoutAssignment === 'active') {
           return synced;
         }
-        if (syncedActivationWithoutAssignment === 'pending') {
+        if (
+          syncedActivationWithoutAssignment === 'pending' ||
+          syncedActivationWithoutAssignment === 'billing-setup'
+        ) {
           return b.and(synced, b.field('id').isIn(activeTenantIds));
         }
         return b.or();
       }
 
-      if (syncedActivationWithoutAssignment === 'pending') {
+      if (
+        syncedActivationWithoutAssignment === 'pending' ||
+        syncedActivationWithoutAssignment === 'billing-setup'
+      ) {
         const syncedWithoutConnectedAssignment = b.and(
           synced,
           ...activeTenantIds.map((tenantId) => b.field('id').notEquals(tenantId)),

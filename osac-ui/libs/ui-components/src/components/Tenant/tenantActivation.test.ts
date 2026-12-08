@@ -55,7 +55,7 @@ describe('deriveTenantActivationStatus', () => {
       'active',
     ],
     ['connected current assignment', TenantState.SYNCED, billing(), 'active'],
-    ['no current assignment', TenantState.SYNCED, billing({ assignments: [] }), 'pending'],
+    ['no current assignment', TenantState.SYNCED, billing({ assignments: [] }), 'billing-setup'],
     [
       'pending assignment',
       TenantState.SYNCED,
@@ -103,7 +103,7 @@ describe('deriveTenantActivationStatus', () => {
       'billing provider unavailable with no current assignment',
       TenantState.SYNCED,
       billing({ providerState: BillingProviderState.UNAVAILABLE, assignments: [] }),
-      'pending',
+      'billing-setup',
     ],
     [
       'unknown provider state',
@@ -192,7 +192,7 @@ describe('deriveTenantActivationStatus', () => {
       'account list still loading with no current assignment',
       TenantState.SYNCED,
       billing({ accountsIsLoading: true, accounts: undefined, assignments: [] }),
-      'pending',
+      'billing-setup',
     ],
     [
       'configured billing lists have no data and are not loading',

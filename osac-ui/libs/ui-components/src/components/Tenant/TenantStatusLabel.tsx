@@ -34,6 +34,10 @@ const tenantActivationStatusMap = (
     status: 'progressing',
     text: t('Pending activation'),
   },
+  'billing-setup': {
+    status: 'progressing',
+    text: t('Billing setup needed'),
+  },
   loading: {
     status: 'unspecified',
     text: t('Unspecified'),

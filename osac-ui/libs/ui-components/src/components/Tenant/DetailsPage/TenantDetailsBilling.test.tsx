@@ -348,13 +348,13 @@ describe('TenantDetailsPage billing', () => {
     expect(await screen.findByRole('heading', { name: 'Edit tenant route' })).toBeInTheDocument();
   });
 
-  it('shows Pending activation consistently in the details header and Overview without an assignment', async () => {
+  it('shows Billing setup needed consistently in the details header and Overview without an assignment', async () => {
     renderDetails('tenant-unlinked-synced');
 
     const overview = await screen.findByRole('region', { name: 'Overview' });
-    expect(within(overview).getByText('Pending activation')).toBeInTheDocument();
+    expect(within(overview).getByText('Billing setup needed')).toBeInTheDocument();
     expect(within(overview).getByText('Needs billing setup')).toBeInTheDocument();
-    expect(screen.getAllByText('Pending activation')).toHaveLength(2);
+    expect(screen.getAllByText('Billing setup needed')).toHaveLength(2);
     const setup = screen.getByRole('region', { name: 'Tenant setup' });
     expect(within(setup).getByText('Billing not linked yet')).toBeInTheDocument();
     expect(

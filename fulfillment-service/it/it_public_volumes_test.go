@@ -180,11 +180,11 @@ var _ = Describe("Public volumes API", func() {
 	// the test user's tenant.
 	createVolumeOwnerInstances := func(ctx context.Context, count int) []*publicv1.ComputeInstance {
 		GinkgoHelper()
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
-		diskImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+		network := createNetworkFixture(ctx, usersGroup, "")
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
+		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 		storageTierID := createCatalogItemStorageTierFixture(ctx)
-		templateID := createCatalogItemComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+		templateID := createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 			InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceTypeID}.Build(),
 			DiskImage:    privatev1.DiskImageReference_builder{Id: diskImage.GetId()}.Build(),
 			BootDisk: privatev1.ComputeInstanceDisk_builder{

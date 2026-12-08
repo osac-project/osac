@@ -710,6 +710,13 @@ var _ = Describe("Generic mapper", func() {
 
 		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
 			SetLogger(logger).
+			SetSecretReferenceLookup(func(
+				_ context.Context, tenant, project, id, name string,
+			) (*references.ResolvedRef, error) {
+				return &references.ResolvedRef{
+					ID: id, Name: name, Tenant: tenant, Project: project,
+				}, nil
+			}).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 
@@ -899,6 +906,60 @@ var _ = Describe("Generic mapper", func() {
 		Expect(publicObject.GetSpec().GetSshKey()).ToNot(BeNil())
 		Expect(publicObject.GetSpec().GetSshKey().GetId()).To(BeEmpty())
 		Expect(proto.Equal(privateObject, original)).To(BeTrue())
+	})
+
+	It("resolves ID-based Secret references without inheriting or trusting a project", func() {
+		testCases := []struct {
+			name           string
+			referenceScope string
+			lookupProject  string
+		}{
+			{
+				name:          "empty reference project uses the tenant default",
+				lookupProject: "",
+			},
+			{
+				name:           "explicit reference project still resolves ID metadata",
+				referenceScope: "apps",
+				lookupProject:  "apps",
+			},
+		}
+
+		for _, testCase := range testCases {
+			By(testCase.name)
+			privateObject := privatev1.Cluster_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: "acme", Project: "apps"}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SshKey: privatev1.SecretReference_builder{
+						Id: "secret-id", Project: testCase.referenceScope,
+					}.Build(),
+				}.Build(),
+			}.Build()
+			original := proto.Clone(privateObject)
+			lookupCalls := 0
+			lookup := func(
+				_ context.Context, tenant, project, id, name string,
+			) (*references.ResolvedRef, error) {
+				lookupCalls++
+				Expect(tenant).To(Equal("acme"))
+				Expect(project).To(Equal(testCase.lookupProject))
+				Expect(id).To(Equal("secret-id"))
+				Expect(name).To(BeEmpty())
+				return &references.ResolvedRef{ID: id, Tenant: tenant, Project: "system"}, nil
+			}
+			mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
+				SetLogger(logger).
+				SetSecretReferenceLookup(lookup).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			publicObject := &publicv1.Cluster{}
+			Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
+			Expect(lookupCalls).To(Equal(1))
+			Expect(publicObject.GetSpec().GetSshKey()).ToNot(BeNil())
+			Expect(publicObject.GetSpec().GetSshKey().GetId()).To(BeEmpty())
+			Expect(proto.Equal(privateObject, original)).To(BeTrue())
+		}
 	})
 
 	It("withholds a Secret reference when metadata lookup fails", func() {

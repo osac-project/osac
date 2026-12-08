@@ -42,7 +42,7 @@ func (s *GenericServer[O]) filtersProtectedSecretReference(ctx context.Context, 
 	}
 
 	reference := privatev1.SecretReference_builder{Id: id}.Build()
-	protected, err := secretReferenceIsProtected(ctx, reference.ProtoReflect(), "", "", s.secretLookup)
+	protected, err := secretReferenceIsProtected(ctx, reference.ProtoReflect(), "", s.secretLookup)
 	if errors.Is(err, errSecretReferenceMetadataNotFound) ||
 		errors.Is(err, errSecretReferenceMetadataAmbiguous) ||
 		errors.Is(err, errSecretReferenceOutsideVisibility) {
@@ -122,27 +122,20 @@ func (s *GenericServer[O]) validatePublicSecretReferences(ctx context.Context, c
 	if candidate == nil {
 		return nil
 	}
-	currentTenant, currentProject := "", ""
+	currentTenant := ""
 	if current != nil {
 		currentTenant = ownerTenant(current.ProtoReflect())
-		currentProject = ownerProject(current.ProtoReflect())
 	}
 	candidateTenant := ownerTenant(candidate.ProtoReflect())
-	candidateProject := ownerProject(candidate.ProtoReflect())
 	if candidateTenant == "" {
 		candidateTenant = currentTenant
-	}
-	if candidateProject == "" {
-		candidateProject = currentProject
 	}
 	_, err := reconcilePublicSecretReferences(
 		ctx,
 		messageOrInvalid(current),
 		candidate.ProtoReflect(),
 		currentTenant,
-		currentProject,
 		candidateTenant,
-		candidateProject,
 		s.secretLookup,
 	)
 	return err
@@ -159,8 +152,7 @@ func reconcilePublicSecretReferences(
 	ctx context.Context,
 	current protoreflect.Message,
 	candidate protoreflect.Message,
-	currentTenant, currentProject string,
-	candidateTenant, candidateProject string,
+	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	if !candidate.IsValid() {
@@ -169,8 +161,7 @@ func reconcilePublicSecretReferences(
 	if candidate.Descriptor().Name() == "SecretReference" {
 		return reconcileSecretReference(
 			ctx, current, candidate,
-			currentTenant, currentProject,
-			candidateTenant, candidateProject,
+			currentTenant, candidateTenant,
 			lookup,
 		)
 	}
@@ -184,7 +175,7 @@ func reconcilePublicSecretReferences(
 		}
 		wasChanged, err := reconcileSecretReferenceField(
 			ctx, current, candidate, field,
-			currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+			currentTenant, candidateTenant, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -199,20 +190,19 @@ func reconcileSecretReferenceField(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, currentProject string,
-	candidateTenant, candidateProject string,
+	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	if field.IsList() {
 		return reconcileSecretReferenceList(
 			ctx, current, candidate, field,
-			currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+			currentTenant, candidateTenant, lookup,
 		)
 	}
 	if field.IsMap() {
 		return reconcileSecretReferenceMap(
 			ctx, current, candidate, field,
-			currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+			currentTenant, candidateTenant, lookup,
 		)
 	}
 	currentHas := current != nil && current.IsValid() && current.Has(field)
@@ -232,7 +222,7 @@ func reconcileSecretReferenceField(
 	}
 	changed, err := reconcilePublicSecretReferences(
 		ctx, currentChild, candidateChild,
-		currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+		currentTenant, candidateTenant, lookup,
 	)
 	if err == nil && changed && !candidateHas {
 		candidate.Set(field, protoreflect.ValueOfMessage(candidateChild))
@@ -245,8 +235,7 @@ func reconcileSecretReferenceList(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, currentProject string,
-	candidateTenant, candidateProject string,
+	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	candidateList := candidate.Mutable(field).List()
@@ -269,7 +258,7 @@ func reconcileSecretReferenceList(
 			candidateValue := candidateList.Get(index)
 			wasChanged, err := reconcilePublicSecretReferences(
 				ctx, currentChild, candidateValue.Message(),
-				currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+				currentTenant, candidateTenant, lookup,
 			)
 			if err != nil {
 				return false, err
@@ -281,7 +270,7 @@ func reconcileSecretReferenceList(
 		candidateValue := candidateList.NewElement()
 		wasChanged, err := reconcilePublicSecretReferences(
 			ctx, currentChild, candidateValue.Message(),
-			currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+			currentTenant, candidateTenant, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -299,8 +288,7 @@ func reconcileSecretReferenceMap(
 	current protoreflect.Message,
 	candidate protoreflect.Message,
 	field protoreflect.FieldDescriptor,
-	currentTenant, currentProject string,
-	candidateTenant, candidateProject string,
+	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	candidateMap := candidate.Mutable(field).Map()
@@ -336,7 +324,7 @@ func reconcileSecretReferenceMap(
 		}
 		wasChanged, err := reconcilePublicSecretReferences(
 			ctx, currentChild, candidateChild,
-			currentTenant, currentProject, candidateTenant, candidateProject, lookup,
+			currentTenant, candidateTenant, lookup,
 		)
 		if err != nil {
 			return false, err
@@ -355,8 +343,7 @@ func reconcileSecretReference(
 	ctx context.Context,
 	current protoreflect.Message,
 	candidate protoreflect.Message,
-	currentTenant, currentProject string,
-	candidateTenant, candidateProject string,
+	currentTenant, candidateTenant string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	currentHas := current != nil && current.IsValid() && !emptySecretReference(current)
@@ -365,7 +352,7 @@ func reconcileSecretReference(
 	if currentHas {
 		var err error
 		currentProtected, err = secretReferenceIsProtected(
-			ctx, current, currentTenant, currentProject, lookup,
+			ctx, current, currentTenant, lookup,
 		)
 		if err != nil {
 			return false, grpcstatus.Error(grpccodes.Internal, "failed to validate stored Secret reference")
@@ -386,7 +373,7 @@ func reconcileSecretReference(
 		return false, nil
 	}
 
-	protected, err := secretReferenceIsProtected(ctx, candidate, candidateTenant, candidateProject, lookup)
+	protected, err := secretReferenceIsProtected(ctx, candidate, candidateTenant, lookup)
 	if err != nil {
 		switch {
 		case errors.Is(err, errSecretReferenceMetadataNotFound):

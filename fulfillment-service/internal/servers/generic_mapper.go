@@ -392,7 +392,7 @@ func filterSystemTenantReferences(
 		}
 		if message.Descriptor().Name() == "SecretReference" {
 			protected, err := secretReferenceIsProtected(
-				ctx, message, scopeTenant, scopeProject, secretReferenceLookup,
+				ctx, message, scopeTenant, secretReferenceLookup,
 			)
 			if err != nil {
 				clearFullResourceReference(message)
@@ -469,7 +469,6 @@ func secretReferenceIsProtected(
 	ctx context.Context,
 	reference protoreflect.Message,
 	ownerTenant string,
-	ownerProject string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
 	fields := reference.Descriptor().Fields()
@@ -486,9 +485,6 @@ func secretReferenceIsProtected(
 	}
 
 	project := reference.Get(fields.ByName("project")).String()
-	if project == "" {
-		project = ownerProject
-	}
 	if tenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(tenant, project) {
 		return true, nil
 	}
@@ -498,7 +494,10 @@ func secretReferenceIsProtected(
 	if id == "" && name == "" {
 		return false, nil
 	}
-	if tenant != "" && project != "" {
+	// Full references use their project directly. An ID lookup is still needed
+	// even when both scope fields are set because ID-based lookups are tenant-
+	// scoped and the resolved metadata determines whether the target is protected.
+	if id == "" && tenant != "" && project != "" {
 		return false, nil
 	}
 	if lookup == nil {

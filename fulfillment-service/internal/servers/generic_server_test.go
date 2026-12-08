@@ -1288,6 +1288,49 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Expect(storedRef.GetProject()).To(Equal("system"))
 		}
 	})
+
+	It("preserves an ID-only protected reference when its owner has a project", func() {
+		created, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "id-only-protected-secret-reference-update",
+			Metadata: privatev1.Metadata_builder{
+				Name:   "id-only-protected-secret-reference-update",
+				Tenant: testTenant, Project: "apps",
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+				SshKey: privatev1.SecretReference_builder{Id: protectedID}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		preserved := &privatev1.ClusterTemplatesUpdateResponse{}
+		err = server.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+			Object: privatev1.ClusterTemplate_builder{
+				Id: created.GetObject().GetId(),
+				Metadata: privatev1.Metadata_builder{
+					Labels: map[string]string{"owner": "updated"},
+				}.Build(),
+				SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+					SshKey: privatev1.SecretReference_builder{}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels", "spec_defaults.ssh_key"}},
+		}.Build(), &preserved)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(preserved.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("owner", "updated"))
+		Expect(preserved.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(protectedID))
+		Expect(preserved.GetObject().GetSpecDefaults().GetSshKey().GetName()).To(BeEmpty())
+		Expect(preserved.GetObject().GetSpecDefaults().GetSshKey().GetProject()).To(BeEmpty())
+
+		publicResponse, err := publicServer.Get(ctx, publicv1.ClusterTemplatesGetRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		publicRef := publicResponse.GetObject().GetSpecDefaults().GetSshKey()
+		Expect(publicRef).ToNot(BeNil())
+		Expect(publicRef.GetId()).To(BeEmpty())
+		Expect(publicRef.GetName()).To(BeEmpty())
+		Expect(publicRef.GetProject()).To(BeEmpty())
+	})
 })
 
 var _ = Describe("Generic server filtering", func() {

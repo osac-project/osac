@@ -29,8 +29,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
-	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const publicSecretReferenceNotFoundMessage = "Secret was not found or is not visible in the selected project."

@@ -1,14 +1,17 @@
 import { Content, Stack, StackItem } from '@patternfly/react-core';
 
-import { describeQuotaDimension } from './quotaDimensions';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+
+import { describeQuotaDimension, quotaDomainLabel } from './quotaDimensions';
 
 interface QuotaDimensionNameProps {
   dimension: string;
   secondary?: 'id' | 'domain';
 }
 
-/** The dimension label with its id or domain underneath, shared by every quota table. */
+/** The dimension label with its id or service area underneath, shared by every quota table. */
 const QuotaDimensionName = ({ dimension, secondary = 'domain' }: QuotaDimensionNameProps) => {
+  const { t } = useTranslation();
   const info = describeQuotaDimension(dimension);
   return (
     <Stack>
@@ -16,7 +19,9 @@ const QuotaDimensionName = ({ dimension, secondary = 'domain' }: QuotaDimensionN
         <Content component="p">{info.label}</Content>
       </StackItem>
       <StackItem>
-        <Content component="small">{secondary === 'id' ? info.id : info.domain}</Content>
+        <Content component="small">
+          {secondary === 'id' ? info.id : quotaDomainLabel(t, info.domain)}
+        </Content>
       </StackItem>
     </Stack>
   );

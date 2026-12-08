@@ -1157,6 +1157,28 @@ class GRPCClient:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.NetworkClasses/List")
         return response.get("items", [])
 
+    # StorageBackend operations (private API)
+
+    def create_storage_backend(
+        self, *, name: str, provider: str, csp_managed: bool, endpoint: str = "", username: str = "", password: str = ""
+    ) -> str:
+        spec: dict[str, Any] = {
+            "description": "E2E test storage backend",
+            "provider": provider,
+            "csp_managed": csp_managed,
+        }
+        if endpoint:
+            spec["endpoint"] = endpoint
+        if username or password:
+            spec["credentials"] = {"username": username, "password": password}
+        response: dict[str, Any] = self.call(
+            service=f"{PRIVATE_API}.StorageBackends/Create", data={"object": {"metadata": {"name": name}, "spec": spec}}
+        )
+        return response["object"]["id"]
+
+    def delete_storage_backend(self, *, backend_id: str) -> None:
+        self.call(service=f"{PRIVATE_API}.StorageBackends/Delete", data={"id": backend_id})
+
     # StorageTier operations (private API)
 
     def get_storage_tier(self, *, name: str) -> dict[str, Any]:

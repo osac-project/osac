@@ -48,6 +48,7 @@ class WaitResourceKind(StrEnum):
     CONFIG_MAP = "ConfigMap"
     DEPLOYMENT = "Deployment"
     VOLUME = "Volume"
+    STORAGE_TIER = "StorageTier"
     AAP_JOB = "AAPJob"
     KEYCLOAK_REALM = "KeycloakRealm"
     KEYCLOAK_ORGANIZATION = "KeycloakOrganization"

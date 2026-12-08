@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -90,16 +91,17 @@ func (c *runnerContext) watch(ctx context.Context, keys []string) error {
 }
 
 func (c *runnerContext) createEventStream(ctx context.Context, filter string) (*eventStream, error) {
+	tenant := config.TenantFromContext(ctx)
 	if c.isPrivateObject() {
 		client := privatev1.NewEventsClient(c.conn)
-		stream, err := client.Watch(ctx, &privatev1.EventsWatchRequest{Filter: &filter})
+		stream, err := client.Watch(ctx, &privatev1.EventsWatchRequest{Filter: &filter, Tenant: &tenant})
 		if err != nil {
 			return nil, err
 		}
 		return &eventStream{stream: stream, newResp: func() proto.Message { return &privatev1.EventsWatchResponse{} }}, nil
 	}
 	client := publicv1.NewEventsClient(c.conn)
-	stream, err := client.Watch(ctx, &publicv1.EventsWatchRequest{Filter: &filter})
+	stream, err := client.Watch(ctx, &publicv1.EventsWatchRequest{Filter: &filter, Tenant: &tenant})
 	if err != nil {
 		return nil, err
 	}

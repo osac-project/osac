@@ -149,6 +149,18 @@ func decodeRootOutputValues(stdout, format string, count int) []any {
 	return values
 }
 
+var _ = Describe("Effective tenant selection", func() {
+	DescribeTable("resolves explicit and saved selections",
+		func(flagChanged bool, flagTenant, savedTenant, expected string) {
+			Expect(resolveEffectiveTenant(flagChanged, flagTenant, savedTenant)).To(Equal(expected))
+		},
+		Entry("explicit tenant overrides saved value", true, "explicit", "saved", "explicit"),
+		Entry("explicit empty tenant clears saved value", true, "", "saved", ""),
+		Entry("omitted flag uses saved value", false, "", "saved", "saved"),
+		Entry("no selection remains empty", false, "", "", ""),
+	)
+})
+
 func rootBillingHeaders(kind string) []string {
 	if kind == "billingproviderstatus" {
 		return []string{"STATE", "PROVIDER", "MESSAGE", "CAPABILITIES", "LAST-SUCCESSFUL-CHECK", "USAGE-DELIVERY"}

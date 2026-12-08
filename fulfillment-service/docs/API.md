@@ -542,6 +542,20 @@ deletion boundary: the object had no remaining finalizers when the event was gen
 distinct from `Metadata.deletion_timestamp`, which records when deletion was requested. Clients
 must preserve the event timestamp when forwarding or storing events.
 
+The optional `tenant` selector scopes a watch without replacing the existing authorization rules.
+For the public stream, a non-empty tenant selects that tenant and retains shared events the caller
+can see; selecting `shared` watches only the shared tenant. Events from unrelated non-shared tenants
+are not delivered. A tenant the caller cannot see is rejected, and project visibility continues to
+filter events within visible tenants. If `tenant` is omitted or empty, the public stream keeps its
+existing default-tenant-plus-shared behavior. The private stream uses a non-empty selector to scope
+its topic subscription; an omitted or empty selector preserves the private endpoint's existing
+no-selector behavior.
+
+The CLI resolves the effective selection before opening a watch: an explicit `--tenant NAME`
+overrides the saved tenant, an omitted flag uses the saved tenant, and `--tenant=` clears the saved
+selection for that invocation. An empty effective selection asks the endpoint to use its
+no-selector behavior; it is not an empty tenant and does not broaden authorization.
+
 ## Request and response messages
 
 Request and response messages are named after the service, following the pattern

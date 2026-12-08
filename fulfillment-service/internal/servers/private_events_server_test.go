@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -206,6 +207,77 @@ var _ = Describe("Private events server", Ordered, func() {
 
 		cancel()
 		Eventually(receiveErrors).Should(Receive())
+	})
+
+	It("scopes a selected tenant to its topic and shared events", func() {
+		client := newClient()
+		eventsClient := startServer()
+		producer, err := sarama.NewSyncProducerFromClient(client)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(producer.Close)
+
+		tenantA := "private-watch-tenant-a-" + uuid.New()
+		tenantB := "private-watch-tenant-b-" + uuid.New()
+		tenantTopic := servers.DefaultEventTopicPrefix + tenantA
+		otherTopic := servers.DefaultEventTopicPrefix + tenantB
+		sharedTopic := servers.DefaultEventTopicPrefix + auth.SharedTenant
+		createTopic(client, tenantTopic)
+		createTopic(client, otherTopic)
+		createTopic(client, sharedTopic)
+
+		watchCtx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		stream, err := eventsClient.Watch(watchCtx, &privatev1.EventsWatchRequest{Tenant: &tenantA})
+		Expect(err).ToNot(HaveOccurred())
+		responses := make(chan *privatev1.EventsWatchResponse, 100)
+		go func() {
+			for {
+				response, receiveErr := stream.Recv()
+				if receiveErr != nil {
+					return
+				}
+				responses <- response
+			}
+		}()
+
+		receivedTenants := map[string]bool{}
+		publish := func(topic, tenant string) {
+			sendEvent(producer, topic, privatev1.Event_builder{
+				Id: uuid.New(),
+				Cluster: privatev1.Cluster_builder{
+					Id:       uuid.New(),
+					Metadata: privatev1.Metadata_builder{Tenant: tenant}.Build(),
+				}.Build(),
+			}.Build())
+		}
+		collect := func() {
+			for {
+				select {
+				case response := <-responses:
+					receivedTenants[response.GetEvent().GetCluster().GetMetadata().GetTenant()] = true
+				default:
+					return
+				}
+			}
+		}
+		Eventually(func() bool {
+			publish(tenantTopic, tenantA)
+			publish(otherTopic, tenantB)
+			publish(sharedTopic, auth.SharedTenant)
+			select {
+			case response := <-responses:
+				receivedTenants[response.GetEvent().GetCluster().GetMetadata().GetTenant()] = true
+			case <-time.After(100 * time.Millisecond):
+			}
+			collect()
+			return receivedTenants[tenantA] && receivedTenants[auth.SharedTenant]
+		}, 10*time.Second, 200*time.Millisecond).Should(BeTrue())
+		Consistently(func() map[string]bool {
+			collect()
+			return receivedTenants
+		}, time.Second).Should(HaveKey(tenantA))
+		Expect(receivedTenants).To(HaveKey(auth.SharedTenant))
+		Expect(receivedTenants).ToNot(HaveKey(tenantB))
 	})
 
 	It("discovers an events topic created after Watch starts", func() {

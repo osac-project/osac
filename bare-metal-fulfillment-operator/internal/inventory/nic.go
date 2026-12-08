@@ -19,6 +19,7 @@ package inventory
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
@@ -34,6 +35,31 @@ var (
 	ErrNICInventoryUnavailable = errors.New("NIC inventory is unavailable")
 )
 
+const noNICInventoryMessage = "host %s has no NIC inventory despite being allocated"
+
+// HostNICsFromMACs converts MAC addresses to inventory NIC entries. It
+// lowercases each MAC and preserves the input order; backends remain
+// responsible for their own filtering, deduplication, and sorting.
+func HostNICsFromMACs(macs []string) []HostNIC {
+	nics := make([]HostNIC, 0, len(macs))
+	for _, mac := range macs {
+		nics = append(nics, HostNIC{MAC: strings.ToLower(mac)})
+	}
+	return nics
+}
+
+// BuildHostNICs converts MAC addresses and validates that an allocated host
+// has at least one NIC. Backends choose whether an empty result is fatal
+// (ErrNICInventoryUnavailable) or a non-fatal unsupported case
+// (ErrNICDiscoveryUnsupported).
+func BuildHostNICs(inventoryHostID string, macs []string, emptyErr error) ([]HostNIC, error) {
+	nics := HostNICsFromMACs(macs)
+	if err := ValidateHostNICs(inventoryHostID, nics, emptyErr); err != nil {
+		return nil, err
+	}
+	return nics, nil
+}
+
 // ValidateHostNICs returns an error wrapping emptyErr when an allocated host
 // has no NIC inventory. Backends choose whether an empty result is fatal
 // (ErrNICInventoryUnavailable) or a non-fatal unsupported case
@@ -45,6 +71,5 @@ func ValidateHostNICs(inventoryHostID string, nics []HostNIC, emptyErr error) er
 	if emptyErr == nil {
 		emptyErr = ErrNICInventoryUnavailable
 	}
-	return fmt.Errorf("%w: host %s has no NIC inventory despite being allocated",
-		emptyErr, inventoryHostID)
+	return fmt.Errorf("%w: "+noNICInventoryMessage, emptyErr, inventoryHostID)
 }

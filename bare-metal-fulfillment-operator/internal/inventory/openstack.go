@@ -365,14 +365,11 @@ func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID strin
 	if err != nil {
 		return nil, fmt.Errorf("getting node ports for node %s: %w", inventoryHostID, err)
 	}
-	nics := make([]HostNIC, 0, len(portList))
+	macs := make([]string, 0, len(portList))
 	for _, p := range portList {
-		nics = append(nics, HostNIC{MAC: strings.ToLower(p.Address)})
+		macs = append(macs, p.Address)
 	}
-	if err := ValidateHostNICs(inventoryHostID, nics, ErrNICInventoryUnavailable); err != nil {
-		return nil, err
-	}
-	return nics, nil
+	return BuildHostNICs(inventoryHostID, macs, ErrNICInventoryUnavailable)
 }
 
 // listNodePorts fetches and extracts the Ironic ports for the given node UUID.

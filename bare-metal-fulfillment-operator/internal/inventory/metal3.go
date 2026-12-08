@@ -344,7 +344,7 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	if hd != nil {
-		if nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, nil)); len(nics) > 0 {
+		if nics := HostNICsFromMACs(baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, nil))); len(nics) > 0 {
 			return nics, nil
 		}
 	}
@@ -354,11 +354,8 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 		return nil, fmt.Errorf("failed to get BareMetalHost %s: %w", inventoryHostID, err)
 	}
 
-	nics := metal3HostNICs(baremetalhost.ResolveHardwareDetails(hd, bmh))
-	if err := ValidateHostNICs(inventoryHostID, nics, ErrNICInventoryUnavailable); err != nil {
-		return nil, err
-	}
-	return nics, nil
+	macs := baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, bmh))
+	return BuildHostNICs(inventoryHostID, macs, ErrNICInventoryUnavailable)
 }
 
 // GetHostLogicalPortMACs reads the logical port mapping used for DHCP lease matching.
@@ -385,18 +382,6 @@ func (m *Metal3Client) GetHostLogicalPortMACs(ctx context.Context, inventoryHost
 	}
 
 	return macs, nil
-}
-
-func metal3HostNICs(details *metal3api.HardwareDetails) []HostNIC {
-	macs := baremetalhost.HardwareMACs(details)
-	if len(macs) == 0 {
-		return nil
-	}
-	nics := make([]HostNIC, 0, len(macs))
-	for _, mac := range macs {
-		nics = append(nics, HostNIC{MAC: mac})
-	}
-	return nics
 }
 
 func (m *Metal3Client) UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error {

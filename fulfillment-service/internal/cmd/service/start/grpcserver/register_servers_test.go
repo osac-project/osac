@@ -1053,6 +1053,16 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.StorageBackends",
 		"osac.private.v1.Secrets",
 		"osac.private.v1.StorageTiers",
+		"osac.public.v1.QuotaLimits",
+		"osac.public.v1.QuotaThresholds",
+		"osac.public.v1.QuotaLimitRequests",
+		"osac.public.v1.QuotaUsage",
+		"osac.public.v1.QuotaDefaultLimits",
+		"osac.private.v1.QuotaLimits",
+		"osac.private.v1.QuotaThresholds",
+		"osac.private.v1.QuotaLimitRequests",
+		"osac.private.v1.QuotaUsage",
+		"osac.private.v1.QuotaDefaultLimits",
 	}
 
 	It("registers all services when all flags are enabled", func() {

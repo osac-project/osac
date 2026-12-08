@@ -1194,6 +1194,22 @@ func TestControllerPublishVolume_VastBlockForwards(t *testing.T) {
 	}
 }
 
+// A vendor controller key with a mixed-case protocol routes like its lowercase
+// form, as vendor socket keys do.
+func TestControllerPublishVolume_MixedCaseProtocolKey(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": socket, "vast/NFS": "none"})
+
+	if _, err := publishVast(t, cs, "nfs"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vendor.lastPublish() != nil {
+		t.Error("vendor must not receive a publish request for NFS")
+	}
+}
+
 // When publish resolves the target from the fulfillment record (no volume
 // context), the protocol comes from the record too; an empty recorded protocol
 // uses the bare backend key.

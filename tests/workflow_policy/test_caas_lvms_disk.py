@@ -1,4 +1,10 @@
-"""Exercise the companion CaaS workflow with offline guest and runner fixtures."""
+r"""Exercise the companion CaaS workflow with offline guest and runner fixtures.
+
+Run from the OSAC repository root with the companion change checked out:
+
+    OSAC_TEST_INFRA_DIR=/path/to/osac-test-infra \
+        uv run pytest -o addopts= -n 0 tests/workflow_policy/test_caas_lvms_disk.py
+"""
 
 import json
 import os

@@ -1191,10 +1191,7 @@ jobs:
           fi
 
           echo "Packaging ${CHART_NAME} ${CHART_VERSION}..."
-          if grep -q '^dependencies:' "${CHART_DIR}/Chart.yaml"; then
-            helm dependency build "${CHART_DIR}"
-          fi
-          helm package "${CHART_DIR}" --destination ./packaged-charts
+          helm package "${CHART_DIR}" --dependency-update --destination ./packaged-charts
           push_and_sign_chart "./packaged-charts/${CHART_NAME}-${CHART_VERSION}.tgz" "${CHART_NAME}" "${REGISTRY}/${CHARTS_REPO}"
           append_chart_source chart-source.txt "${CHART_NAME}" "${CHART_VERSION}"
         done

@@ -327,9 +327,16 @@ define dep_repos
 $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(1)/Chart.yaml)
 endef
 
+define dep_chart_dirs
+$(shell awk '\
+	/^dependencies:/ {deps = 1; next} \
+	deps && /^    repository:/ {gsub(/"/, "", $$2); if ($$2 ~ /^file:\/\//) {sub(/^file:\/\//, "", $$2); print $$2}; next} \
+	deps && /^[^ ]/ {deps = 0} \
+' $(1)/Chart.yaml)
+endef
+
 INFRA_DEP_ARCHIVES := $(call dep_archives,$(INFRA_CHART))
 INFRA_DEP_REPOS := $(call dep_repos,$(INFRA_CHART))
-DEVSTACK_DEP_ARCHIVES := $(call dep_archives,$(CHARTS)/osac-devstack)
 DEVSTACK_DEP_REPOS := $(call dep_repos,$(CHARTS)/osac-devstack)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
@@ -1410,31 +1417,33 @@ endif
 .PHONY: sync-charts
 sync-charts: helm-deps ## Rebuild chart dependencies (alias for helm-deps)
 
+.PHONY: helm-component-deps
+helm-component-deps: ## Build component chart dependencies
+	@for dep in $(call dep_chart_dirs,$(OSAC_CHART)); do \
+		chart="$(abspath $(OSAC_CHART))/$$dep"; \
+		if grep -q '^dependencies:' "$$chart/Chart.yaml"; then \
+			rm -f "$$chart/Chart.lock"; \
+			helm dependency build "$$chart" || exit 1; \
+		fi; \
+	done
+	@for chart in ../osac-csi-driver/charts/csi-driver ../osac-csi-driver/charts/csi-backends; do \
+		rm -f "$$chart/Chart.lock"; \
+		helm dependency build "$$chart" || exit 1; \
+	done
+
 .PHONY: helm-osac-deps
-helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
+helm-osac-deps: helm-component-deps ## Build just charts/osac's own dependencies (no devstack)
 	rm -rf $(OSAC_CHART)/charts
+	rm -f $(OSAC_CHART)/Chart.lock
 	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build $(OSAC_CHART)
 
 .PHONY: helm-deps
 helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
 	$(MAKE) helm-devstack-deps
 
-.PHONY: helm-component-deps
-helm-component-deps: ## Build component chart dependencies
-	@for chart in \
-		../osac-operator/charts/operator \
-		../fulfillment-service/charts/service \
-		../osac-aap/charts/aap \
-		../bare-metal-fulfillment-operator/charts/operator \
-		../osac-metering/charts/osac-metering \
-		../osac-csi-driver/charts/csi-driver \
-		../osac-csi-driver/charts/csi-backends \
-		../osac-ui/charts/ui; do \
-		helm dependency build "$$chart" || exit 1; \
-	done
-
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
+	rm -f $(DEPS_CHART)/Chart.lock
 	helm dependency build $(DEPS_CHART)
 
 # One rule for every archive: `helm dependency build` vendors all declared
@@ -1446,21 +1455,20 @@ $(INFRA_DEP_ARCHIVES):
 	@for repo in $(INFRA_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done
+	rm -f $(INFRA_CHART)/Chart.lock
 	helm dependency build $(INFRA_CHART)
 endif
 
 .PHONY: helm-devstack-deps
-helm-devstack-deps: $(DEVSTACK_DEP_ARCHIVES) ## Build osac-devstack Helm dependencies
+helm-devstack-deps: ## Build osac-devstack Helm dependencies
 	@for repo in $(DEVSTACK_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done
+	rm -f ../osac-ui/charts/ui/Chart.lock
 	helm dependency build ../osac-ui/charts/ui
-	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
+	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz $(CHARTS)/osac-devstack/Chart.lock
 	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
 	helm dependency build $(CHARTS)/osac-devstack
-
-$(DEVSTACK_DEP_ARCHIVES):
-	@:
 
 .PHONY: image-registry-render-test
 image-registry-render-test: helm-deps helm-infra-deps helm-component-deps ## Verify global.imageRegistry rewrites OSAC component images

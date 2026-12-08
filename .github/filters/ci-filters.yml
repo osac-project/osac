@@ -271,21 +271,21 @@ ui:
   - '{osac-ui/**,.github/workflows/tests.yml,.github/ci-tests.yml,.github/workflows/osac-ui-generated-types.yaml,.github/workflows/osac-ui-lint.yaml,.github/workflows/osac-ui-typecheck.yaml}'
 
 helm-osac-operator:
-  - '{osac-operator/api/**,osac-operator/charts/**,osac-operator/config/crd/bases/**,osac-operator/hack/sync-helm-crds.py,osac-operator/Makefile,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,osac-operator/api/**,osac-operator/charts/**,osac-operator/config/crd/bases/**,osac-operator/hack/sync-helm-crds.py,osac-operator/Makefile,.github/workflows/helm-lint.yaml}'
 helm-bare-metal-fulfillment-operator:
-  - '{bare-metal-fulfillment-operator/api/**,bare-metal-fulfillment-operator/charts/**,bare-metal-fulfillment-operator/config/crd/bases/**,bare-metal-fulfillment-operator/hack/sync-helm-crds.py,bare-metal-fulfillment-operator/Makefile,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,bare-metal-fulfillment-operator/api/**,bare-metal-fulfillment-operator/charts/**,bare-metal-fulfillment-operator/config/crd/bases/**,bare-metal-fulfillment-operator/hack/sync-helm-crds.py,bare-metal-fulfillment-operator/Makefile,.github/workflows/helm-lint.yaml}'
 helm-fulfillment-service:
-  - '{fulfillment-service/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,fulfillment-service/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-aap:
-  - '{osac-aap/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,osac-aap/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-csi-driver:
-  - '{osac-csi-driver/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,osac-csi-driver/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-metering:
-  - '{osac-metering/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,osac-metering/charts/**,.github/workflows/helm-lint.yaml}'
 # osac-ui's chart has no lint of its own; the filter runs the installer umbrella
 # lint, which merges the chart's defaults into charts/osac/ and checks its schema.
 helm-osac-ui:
-  - '{osac-ui/charts/**,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/osac-common/**,osac-ui/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-installer:
   - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-image-registry-render.sh,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-netbox-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,.github/workflows/helm-lint.yaml}'
 

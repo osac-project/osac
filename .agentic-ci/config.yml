@@ -244,6 +244,7 @@ sandbox:
           if changed "$chart"; then
             values=()
             if [ -f "$chart/ci-values.yaml" ]; then values=(-f "$chart/ci-values.yaml"); fi
+            if grep -q '^dependencies:' "$chart/Chart.yaml"; then helm dependency build "$chart"; fi
             helm lint "$chart" "${values[@]}"
             helm template test "$chart" "${values[@]}" >/dev/null
           fi

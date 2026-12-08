@@ -46,6 +46,7 @@ export interface SelectFieldProps {
   asFormGroup?: boolean;
   labelInfo?: ReactNode;
   popperProps?: SelectProps['popperProps'];
+  maxMenuHeight?: SelectProps['maxMenuHeight'];
 }
 
 export const SelectField = ({
@@ -64,6 +65,7 @@ export const SelectField = ({
   asFormGroup = true,
   labelInfo,
   popperProps,
+  maxMenuHeight,
 }: SelectFieldProps) => {
   const [field, meta, helpers] = useField<string | number>(name);
   const [isOpen, setIsOpen] = useState(false);
@@ -137,6 +139,8 @@ export const SelectField = ({
         toggle={toggle}
         shouldFocusToggleOnSelect
         popperProps={popperProps}
+        maxMenuHeight={maxMenuHeight}
+        isScrollable={maxMenuHeight ? true : undefined}
         onKeyDownCapture={onEscapeCapture}
         aria-label={label}
       >

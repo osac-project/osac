@@ -1,25 +1,11 @@
-import {
-  Card,
-  CardBody,
-  CardTitle,
-  Flex,
-  FlexItem,
-  FormGroup,
-  Gallery,
-  GalleryItem,
-  HelperText,
-  HelperTextItem,
-  Label,
-} from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 import type { TFunction } from 'i18next';
 
 import { SecretType } from '@osac/types';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
+import { SelectField } from '../../../Form/SelectField';
 import { type SecretValues, defaultDataForType } from '../values';
-
-import './SecretTypeField.css';
 
 interface SecretTypeOption {
   title: string;
@@ -33,6 +19,7 @@ const SECRET_TYPES = [
   SecretType.SSH_PUBLIC_KEY,
   SecretType.USER_DATA,
   SecretType.VALUE,
+  SecretType.WINDOWS_USER_DATA,
 ] as const;
 
 const getSecretTypeOptions = (
@@ -58,6 +45,10 @@ const getSecretTypeOptions = (
     title: t('SSH public key'),
     description: t('OpenSSH public key for VM access'),
   },
+  [SecretType.WINDOWS_USER_DATA]: {
+    title: t('Windows user data'),
+    description: t('Unattend.xml answer file for Windows'),
+  },
   [SecretType.USER_DATA]: {
     title: t('User data'),
     description: t('Cloud-init script or config at launch'),
@@ -70,65 +61,33 @@ interface SecretTypeFieldProps {
 
 const SecretTypeField = ({ isEdit }: SecretTypeFieldProps) => {
   const { t } = useTranslation();
-  const { values, setValues } = useFormikContext<SecretValues>();
+  const { values, setFieldValue } = useFormikContext<SecretValues>();
   const options = getSecretTypeOptions(t);
 
-  const handleSelectType = (type: SecretType, isSelected: boolean) => {
-    if (isEdit || isSelected) {
+  const handleSelectType = (value: string | number) => {
+    const type = SECRET_TYPES.find((type) => type === value);
+    if (isEdit || type === undefined || values.type === type) {
       return;
     }
-    void setValues({
-      ...values,
-      type,
-      data: defaultDataForType(type),
-    });
+    void setFieldValue('data', defaultDataForType(type));
   };
 
   return (
-    <FormGroup label={t('Secret type')} fieldId="secret-type" isRequired>
-      <Gallery hasGutter minWidths={{ default: '30%' }}>
-        {SECRET_TYPES.map((type) => {
-          const isSelected = values.type === type;
-          const cardId = `secret-type-${type}`;
-          const option = options[type];
-
-          return (
-            <GalleryItem key={type}>
-              <Card
-                className="secret-type-card"
-                id={cardId}
-                isCompact
-                isFullHeight
-                isSelectable
-                isSelected={isSelected}
-                isDisabled={isEdit}
-                onClick={() => handleSelectType(type, isSelected)}
-              >
-                <CardTitle>
-                  <Flex
-                    justifyContent={{ default: 'justifyContentSpaceBetween' }}
-                    alignItems={{ default: 'alignItemsCenter' }}
-                  >
-                    <FlexItem>{option.title}</FlexItem>
-                    {isSelected && (
-                      <FlexItem>
-                        <Label color="blue">{t('Selected')}</Label>
-                      </FlexItem>
-                    )}
-                  </Flex>
-                </CardTitle>
-                <CardBody>{option.description}</CardBody>
-              </Card>
-            </GalleryItem>
-          );
-        })}
-      </Gallery>
-      {(values.type === SecretType.UNSPECIFIED || !values.type) && (
-        <HelperText>
-          <HelperTextItem>{t('Select a secret type to continue.')}</HelperTextItem>
-        </HelperText>
-      )}
-    </FormGroup>
+    <SelectField
+      name="type"
+      label={t('Secret type')}
+      fieldId="secret-type"
+      isRequired
+      isDisabled={isEdit}
+      placeholder={t('Select a secret type to continue.')}
+      maxMenuHeight="20rem"
+      options={SECRET_TYPES.map((type) => ({
+        value: type,
+        label: options[type].title,
+        description: options[type].description,
+      }))}
+      onSelect={handleSelectType}
+    />
   );
 };
 

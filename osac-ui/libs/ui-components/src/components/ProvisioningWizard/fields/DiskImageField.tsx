@@ -19,6 +19,7 @@ interface DiskImageFieldProps extends ProvisioningFieldControlProps {
   fieldId?: string;
   guestOsFamilyName: string;
   autoSelectSingleOption?: boolean;
+  onGuestOsFamilySelect?: (value: GuestOSFamily) => void;
 }
 
 const DiskImageField = ({
@@ -29,6 +30,7 @@ const DiskImageField = ({
   isRequired = true,
   labelInfo,
   autoSelectSingleOption = true,
+  onGuestOsFamilySelect,
 }: DiskImageFieldProps) => {
   const { t } = useTranslation();
   const [diskImageField] = useField<ResourceSelectValue>(name);
@@ -99,6 +101,7 @@ const DiskImageField = ({
     if (guestOsFamily !== selectedGuestOsFamily) {
       void setFieldValue(name, emptyResourceSelectValue(), false);
     }
+    onGuestOsFamilySelect?.(selectedGuestOsFamily);
   };
 
   return (

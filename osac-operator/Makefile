@@ -202,7 +202,7 @@ docker-buildx: ## Build and push container image for cross-platform support
 	rm $(CONTAINERFILE).cross
 
 .PHONY: build-installer
-build-installer: manifests generate ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate helm-deps ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	helm template osac-operator-crds charts/operator-crds/ > dist/install.yaml
 	echo "---" >> dist/install.yaml
@@ -223,7 +223,7 @@ uninstall: ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config.
 	helm uninstall osac-operator-crds --ignore-not-found
 
 .PHONY: deploy
-deploy: manifests helm-crds ## Deploy controller to the K8s cluster specified in ~/.kube/config.
+deploy: manifests helm-crds helm-deps ## Deploy controller to the K8s cluster specified in ~/.kube/config.
 	helm upgrade --install osac-operator charts/operator/ --set image.repository=$(firstword $(subst :, ,${IMG})) --set image.tag=$(lastword $(subst :, ,${IMG}))
 
 .PHONY: undeploy

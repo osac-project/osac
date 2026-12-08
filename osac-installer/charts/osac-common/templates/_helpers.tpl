@@ -16,7 +16,7 @@ prepended.
 {{- with .global -}}
 {{- $registry = .imageRegistry | default "" -}}
 {{- end -}}
-{{- if and $registry (not (regexMatch "^((localhost(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*\\.[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+([._-][a-z0-9]+)*)*/?)?$" $registry)) -}}
+{{- if and $registry (not (regexMatch "^((localhost(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*\\.[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*/?)?$" $registry)) -}}
 {{- fail "global.imageRegistry must be a registry host with an optional lowercase path, without a scheme or whitespace" -}}
 {{- end -}}
 {{- if and $registry $image -}}

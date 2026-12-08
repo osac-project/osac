@@ -340,11 +340,22 @@ assert_all_images_mirrored csi-backends-mirror "${mirror}"
 render csi-backends-numeric "${repo_dir}/osac-csi-driver/charts/csi-backends" --set trident.enabled=true --set trident.image.tag=123
 assert_contains csi-backends-numeric 'image: "registry.connect.redhat.com/netapp/trident:123"'
 
+# Repeated hyphens and double underscores are valid repository separators.
+for valid_registry in \
+  mirror.example.com:8443/team--prod \
+  mirror.example.com:8443/team__prod; do
+  if ! helm template osac "${installer_dir}/charts/osac" "${umbrella_args[@]}" \
+    --set "global.imageRegistry=${valid_registry}" >/dev/null 2>&1; then
+    fail "valid global.imageRegistry value '${valid_registry}' was rejected"
+  fi
+done
+
 # Invalid registry values must fail schema validation.
 for invalid_registry in \
   https://mirror.example.com \
   mirror \
-  mirror.example.com/OSAC; do
+  mirror.example.com/OSAC \
+  mirror.example.com:8443/team..prod; do
   if helm template osac "${installer_dir}/charts/osac" "${umbrella_args[@]}" \
     --set "global.imageRegistry=${invalid_registry}" >/dev/null 2>&1; then
     fail "invalid global.imageRegistry value '${invalid_registry}' was accepted"

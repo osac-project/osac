@@ -32,16 +32,9 @@ template ``enabled`` flag — the deployed AAP must support it.
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
-import select
 import subprocess
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -50,13 +43,18 @@ from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import unique_name, wait_for_cr, wait_for_deletion, wait_for_provision, wait_for_running
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import env, managed_process, poll_until
+from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.aap_controller import (
+    aap_api_token,
+    controller_api_proxy,
+    provision_template_name,
+    set_job_template_enabled,
+)
 
 pytestmark = [pytest.mark.regression, pytest.mark.requires_vmaas]
 
 _LOGGER = logging.getLogger(__name__)
-_CONTROLLER_API_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # The DataVolume phases that mean "the PVC waits for its consumer" on the
 # legacy and populator import paths respectively.
@@ -70,96 +68,14 @@ _VOLUME_STATE_RETRIES = 120
 _VOLUME_STATE_DELAY = 5
 
 
-@contextmanager
-def _controller_api_proxy(k8s: K8sClient) -> Iterator[str]:
-    """Provide AAP access through kubectl's authenticated local port-forward
-    (the pattern of test_native_csi_driver_install.py)."""
-    with managed_process(
-        *k8s._base(),
-        "port-forward",
-        "--address=127.0.0.1",
-        "-n",
-        k8s.namespace,
-        "service/osac-aap",
-        ":80",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ) as port_forward:
-        output_buffer = bytearray()
-
-        def _read_local_port() -> int | None:
-            if select.select([port_forward.stdout], [], [], 0)[0]:
-                chunk = port_forward.stdout.read1(4096)
-                if chunk:
-                    output_buffer.extend(chunk)
-            for line in output_buffer.decode("utf-8", errors="replace").splitlines():
-                # Forwarding from 127.0.0.1:43123 -> 80
-                if "Forwarding from 127.0.0.1:" in line:
-                    return int(line.split("127.0.0.1:")[1].split(" ")[0])
-            return None
-
-        local_port = poll_until(
-            fn=_read_local_port,
-            until=lambda port: port is not None,
-            retries=30,
-            delay=1,
-            description="AAP Controller port-forward",
-            resource_kind=WaitResourceKind.SERVICE,
-            resource_id=f"{k8s.namespace}/osac-aap",
-        )
-        yield f"http://127.0.0.1:{local_port}/api/controller/v2"
-
-
-def _controller_request(
-    *, controller_url: str, token: str, path: str, payload: dict[str, Any] | None = None, method: str | None = None
-) -> dict[str, Any]:
-    body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(
-        f"{controller_url}/{path}",
-        data=body,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        method=method or ("POST" if body is not None else "GET"),
-    )
-    with _CONTROLLER_API_OPENER.open(request, timeout=30) as response:
-        response_body = response.read()
-        return json.loads(response_body) if response_body else {}
-
-
-def _aap_api_token(k8s_hub_client: K8sClient) -> str:
-    secret = k8s_hub_client.get_json(resource="secret", name="osac-aap-api-token")
-    encoded_token = secret.get("data", {}).get("token", "")
-    assert encoded_token, "AAP API token Secret has no token key"
-    return base64.b64decode(encoded_token).decode("utf-8")
-
-
-def _set_provision_template_enabled(*, controller_url: str, token: str, enabled: bool) -> None:
-    """Suspend (enabled=False) or resume (enabled=True) the AAP provision job
-    template — a disabled template cannot be launched, so the operator's job
-    launch retries with backoff while the volumes keep provisioning."""
-    prefix = env("OSAC_AAP_TEMPLATE_PREFIX", "osac")
-    template_name = f"{prefix}-create-compute-instance"
-    templates = _controller_request(
-        controller_url=controller_url,
-        token=token,
-        path=f"job_templates/?{urllib.parse.urlencode({'name': template_name})}",
-    ).get("results", [])
-    matching = [item for item in templates if item.get("name") == template_name]
-    assert len(matching) == 1, f"Expected exactly one AAP template named {template_name}"
-    _controller_request(
-        controller_url=controller_url,
-        token=token,
-        path=f"job_templates/{matching[0]['id']}/",
-        payload={"enabled": enabled},
-        method="PATCH",
-    )
-
-
 def _resume_provision_template(k8s_hub_client: K8sClient, token: str) -> None:
     """Best-effort cleanup-path resume: the original test failure (if any)
     is the one the test reports, but the template must not stay disabled."""
     try:
-        with _controller_api_proxy(k8s_hub_client) as controller_url:
-            _set_provision_template_enabled(controller_url=controller_url, token=token, enabled=True)
+        with controller_api_proxy(k8s_hub_client) as controller_url:
+            set_job_template_enabled(
+                controller_url=controller_url, token=token, template_name=provision_template_name(), enabled=True
+            )
     except Exception as exc:
         _LOGGER.warning("Could not resume the AAP provision template during cleanup: %s", exc)
 
@@ -222,13 +138,15 @@ def test_wffc_storage_creating_while_pvc_waits_then_available(
     ci_name: str | None = None
     ci_id = ""
     template_suspended = False
-    token = _aap_api_token(k8s_hub_client)
+    token = aap_api_token(k8s_hub_client)
     boot_volume_id = ""
     try:
-        with _controller_api_proxy(k8s_hub_client) as controller_url:
+        with controller_api_proxy(k8s_hub_client) as controller_url:
             # 1. Suspend the provision template: the job will not execute,
             #    the VM is not created, and the PVC is not consumed.
-            _set_provision_template_enabled(controller_url=controller_url, token=token, enabled=False)
+            set_job_template_enabled(
+                controller_url=controller_url, token=token, template_name=provision_template_name(), enabled=False
+            )
             template_suspended = True
 
             name = unique_name("e2e-ci-wffc")
@@ -294,7 +212,9 @@ def test_wffc_storage_creating_while_pvc_waits_then_available(
             #    launch retry creates the VM, the virt-launcher pod consumes
             #    and binds the PVC, the import runs, and the DataVolume
             #    reaches Succeeded.
-            _set_provision_template_enabled(controller_url=controller_url, token=token, enabled=True)
+            set_job_template_enabled(
+                controller_url=controller_url, token=token, template_name=provision_template_name(), enabled=True
+            )
             template_suspended = False
 
         wait_for_provision(k8s=k8s_hub_client, name=ci_name)

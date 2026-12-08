@@ -12,11 +12,11 @@
 // (matchingHardware, to preselect the entry it runs on) match against the list, and an image the
 // list doesn't have shows as the model has it. Selecting another entry in the edit wizard
 // applies that entry as the Deploy wizard does.
+import { type AcceleratorRequest, type ModelView } from './modelView';
 import { type ModelHardware } from '../../api/types';
 import { type ClusterView } from '../clusters/clusterView';
 import { roleOf } from '../clusters/roles';
 import { type EnvVar, RUNTIME_ARGS_ENV } from './fields/runtimeArgs';
-import { type AcceleratorRequest, type ModelView } from './modelView';
 
 /** The extended resources of NVIDIA and AMD GPUs; the clusters' GPU counts are NVIDIA's only. */
 export const NVIDIA_GPU = 'nvidia.com/gpu';

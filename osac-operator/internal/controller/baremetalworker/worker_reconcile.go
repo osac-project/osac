@@ -36,7 +36,7 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 		// Registration expiry needs only its durable per-attempt clock, not
 		// the incomplete BMI index. Persist expired workers before continuing
 		// through lifecycle work; the status write is its own reconcile boundary.
-		timedOut := r.checkAgentRegistrationTimeout(ctx, co, workers, time.Now())
+		timedOut := r.checkAgentRegistrationTimeout(ctx, co, workers, observed, time.Now())
 		if !workerSlicesEqual(co.Status.Workers, timedOut) {
 			if err := r.updateWorkerStatusWithAgent(ctx, co, timedOut); err != nil {
 				return ctrl.Result{}, err

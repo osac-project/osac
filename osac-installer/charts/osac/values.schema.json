@@ -1801,6 +1801,36 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "plugins": {
+          "type": "array",
+          "description": "UI plugin base URLs; an optional plugin backend is served at /api/plugin/<id>",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": ["id", "url"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique plugin ID; the backend path derives from it"
+              },
+              "url": {
+                "type": "string",
+                "description": "Plugin base URL (HTTPS)"
+              },
+              "backend": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "Plugin backend upstream URL (HTTPS)"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

@@ -552,6 +552,20 @@ class ValidationDiagnosticsTests(unittest.TestCase):
             (
                 "Error: values don't meet the specifications of the schema(s)"
                 " in the following chart(s):\n"
+                "osac:\n- ui.aiGrid.relay.modelHardware.2.env."
+                f"{self.hostname}: Invalid type. Expected: string\n",
+                "ui.aiGrid.relay.modelHardware.<item>.env: violates the values schema",
+            ),
+            (
+                "Error: values don't meet the specifications of the schema(s)"
+                " in the following chart(s):\n"
+                "osac:\n- at '/ui/aiGrid/relay/modelHardware/2/env/"
+                f"{self.hostname}': got number, want string\n",
+                "ui.aiGrid.relay.modelHardware.<item>.env: violates the values schema",
+            ),
+            (
+                "Error: values don't meet the specifications of the schema(s)"
+                " in the following chart(s):\n"
                 "osac:\n- at '/metering/serviceMonitor/labels/"
                 f"{self.hostname}': got number, want string\n",
                 "metering.serviceMonitor.labels: violates the values schema",

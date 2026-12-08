@@ -196,7 +196,7 @@ func TestRelayForwardsTheCallersTokenAndNothingElseOfTheirs(t *testing.T) {
 		_, _ = w.Write([]byte(`[{"kind":"Dashboard"}]`))
 	}, calls, 0)
 
-	req := httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards?metadata_only=true", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards?metadata_only=true", nil)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer client-sent")
 	req.Header.Set("Cookie", "_oauth_proxy=console-session")
@@ -234,7 +234,7 @@ func TestRelayPassesPersesErrorsThrough(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"forbidden"}`))
 	}, nil, 0)
-	rec := serve(relay, httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "t")
+	rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "t")
 	if rec.Code != http.StatusForbidden || rec.Body.String() != `{"message":"forbidden"}` {
 		t.Fatalf("got %d %q, want Perses's 403 as it sent it", rec.Code, rec.Body)
 	}
@@ -249,7 +249,7 @@ func TestRelayAnswersCannotRunAsAPage(t *testing.T) {
 		w.Header().Set("Content-Security-Policy", "script-src *")
 		_, _ = w.Write([]byte(`<script>alert(document.cookie)</script>`))
 	}, nil, 0)
-	rec := serve(relay, httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards/d", nil), "t")
+	rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards/d", nil), "t")
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
 	}
@@ -277,7 +277,7 @@ func TestRelayPassesOnlyTheHeadersAnAnswerNeeds(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"status":"error"}`))
 	}, nil, 0)
-	rec := serve(relay, httptest.NewRequest(http.MethodGet, Prefix+"/proxy/globaldatasources/thanos/api/v1/query", nil), "t")
+	rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/proxy/globaldatasources/thanos/api/v1/query", nil), "t")
 	if rec.Code != http.StatusUnauthorized || rec.Body.String() != `{"status":"error"}` {
 		t.Fatalf("got %d %q, want the datasource's 401 as it sent it", rec.Code, rec.Body)
 	}
@@ -304,7 +304,7 @@ func TestRelayKeepsTheAgeOfACachedAnswer(t *testing.T) {
 		w.Header().Set("Expires", "Mon, 26 Oct 2026 12:00:01 GMT")
 		_, _ = w.Write([]byte(`{}`))
 	}, nil, 0)
-	rec := serve(relay, httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "t")
+	rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "t")
 	for h, want := range map[string]string{"Age": "59", "Date": "Mon, 26 Oct 2026 12:00:00 GMT", "Expires": "Mon, 26 Oct 2026 12:00:01 GMT"} {
 		if got := rec.Header().Get(h); got != want {
 			t.Errorf("%s = %q, want %q", h, got, want)
@@ -372,7 +372,7 @@ func TestRelayRefusesRedirects(t *testing.T) {
 			w.Header().Set("Refresh", "0; url=https://attacker.example/")
 			w.WriteHeader(code)
 		}, nil, 0)
-		rec := serve(relay, httptest.NewRequest(http.MethodGet, Prefix+"/proxy/globaldatasources/thanos/api/v1/query", nil), "t")
+		rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/proxy/globaldatasources/thanos/api/v1/query", nil), "t")
 		if rec.Code != http.StatusBadGateway {
 			t.Errorf("%d: got %d, want 502", code, rec.Code)
 		}
@@ -409,7 +409,7 @@ func TestRelayPassesCompressedAnswersThrough(t *testing.T) {
 	}, calls, 0)
 	path := Prefix + "/proxy/projects/ai-grid-monitoring/datasources/thanos/api/v1/query_range"
 
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	rec := serve(relay, req, "t")
 	if got := (<-calls).header.Get("Accept-Encoding"); got != "gzip, deflate, br" {
@@ -420,7 +420,7 @@ func TestRelayPassesCompressedAnswersThrough(t *testing.T) {
 			rec.Code, rec.Header().Get("Content-Encoding"), rec.Body.Len(), compressed.Len())
 	}
 
-	rec = serve(relay, httptest.NewRequest(http.MethodGet, path, nil), "t")
+	rec = serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil), "t")
 	<-calls
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != plain {
 		t.Errorf("no Accept-Encoding: got %d, Content-Encoding %q, %q; want the plain answer",
@@ -437,7 +437,7 @@ func TestRelayQueriesWithTheFormThePrometheusPluginSends(t *testing.T) {
 	path := Prefix + "/proxy/projects/ai-grid-monitoring/datasources/thanos/api/v1/query_range"
 	form := "query=up&start=1&end=2&step=15"
 
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if rec := serve(relay, req, "t"); rec.Code != http.StatusOK {
 		t.Fatalf("query: got %d %q", rec.Code, rec.Body)
@@ -447,13 +447,13 @@ func TestRelayQueriesWithTheFormThePrometheusPluginSends(t *testing.T) {
 		t.Errorf("upstream got %s %q (%s), want the form unchanged", got.method, got.body, got.header.Get("Content-Type"))
 	}
 
-	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query":"up"}`))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(`{"query":"up"}`))
 	req.Header.Set("Content-Type", "application/json")
 	if rec := serve(relay, req, "t"); rec.Code != http.StatusUnsupportedMediaType {
 		t.Errorf("JSON query: got %d, want 415", rec.Code)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader("query="+strings.Repeat("a", MaxBodyBytes)))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader("query="+strings.Repeat("a", MaxBodyBytes)))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if rec := serve(relay, req, "t"); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized query: got %d %q, want 413", rec.Code, rec.Body)
@@ -470,13 +470,13 @@ func TestRelayRefuses(t *testing.T) {
 		token string
 		want  int
 	}{
-		{"no token", httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "", http.StatusUnauthorized},
-		{"a write", httptest.NewRequest(http.MethodDelete, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards/d", nil), "t", http.StatusMethodNotAllowed},
-		{"another project", httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/projects/other/dashboards", nil), "t", http.StatusNotFound},
-		{"every project's dashboards", httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/dashboards", nil), "t", http.StatusNotFound},
-		{"a dashboard's own datasource", httptest.NewRequest(http.MethodGet, Prefix+"/proxy/projects/ai-grid-monitoring/dashboards/d/datasources/x/api/v1/query", nil), "t", http.StatusNotFound},
-		{"a path outside the allowlist", httptest.NewRequest(http.MethodGet, Prefix+"/api/v1/users", nil), "t", http.StatusNotFound},
-		{"outside the prefix", httptest.NewRequest(http.MethodGet, "/other/api/v1/dashboards", nil), "t", http.StatusNotFound},
+		{"no token", httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards", nil), "", http.StatusUnauthorized},
+		{"a write", httptest.NewRequestWithContext(t.Context(), http.MethodDelete, Prefix+"/api/v1/projects/ai-grid-monitoring/dashboards/d", nil), "t", http.StatusMethodNotAllowed},
+		{"another project", httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/projects/other/dashboards", nil), "t", http.StatusNotFound},
+		{"every project's dashboards", httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/dashboards", nil), "t", http.StatusNotFound},
+		{"a dashboard's own datasource", httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/proxy/projects/ai-grid-monitoring/dashboards/d/datasources/x/api/v1/query", nil), "t", http.StatusNotFound},
+		{"a path outside the allowlist", httptest.NewRequestWithContext(t.Context(), http.MethodGet, Prefix+"/api/v1/users", nil), "t", http.StatusNotFound},
+		{"outside the prefix", httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/other/api/v1/dashboards", nil), "t", http.StatusNotFound},
 	} {
 		rec := serve(relay, tc.req, tc.token)
 		if rec.Code != tc.want {
@@ -495,7 +495,7 @@ func TestRelayRefuses(t *testing.T) {
 // relying on a port staying unbound while other test binaries run.
 func hangUpListener(t *testing.T) string {
 	t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestRelayWhenPersesFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec := serve(relay, httptest.NewRequest(http.MethodGet, dashboards, nil), "t")
+		rec := serve(relay, httptest.NewRequestWithContext(t.Context(), http.MethodGet, dashboards, nil), "t")
 		if msg := errorMessage(t, rec); rec.Code != http.StatusBadGateway || !strings.Contains(msg, "could not be reached") {
 			t.Errorf("got %d %q, want 502 could not be reached", rec.Code, msg)
 		}
@@ -537,7 +537,7 @@ func TestRelayWhenPersesFails(t *testing.T) {
 			}
 		}, nil, 50*time.Millisecond)
 		t.Cleanup(func() { close(release) })
-		rec := serve(slow, httptest.NewRequest(http.MethodGet, dashboards, nil), "t")
+		rec := serve(slow, httptest.NewRequestWithContext(t.Context(), http.MethodGet, dashboards, nil), "t")
 		if msg := errorMessage(t, rec); rec.Code != http.StatusGatewayTimeout || msg != "the hub's Perses did not answer in time" {
 			t.Errorf("got %d %q, want 504 the hub's Perses did not answer in time", rec.Code, msg)
 		}
@@ -557,7 +557,9 @@ func TestRelayWhenPersesFails(t *testing.T) {
 		}, nil, 50*time.Millisecond)
 		t.Cleanup(func() { close(stall) })
 		done := make(chan *httptest.ResponseRecorder, 1)
-		go func() { done <- serve(stalls, httptest.NewRequest(http.MethodGet, dashboards, nil), "t") }()
+		go func() {
+			done <- serve(stalls, httptest.NewRequestWithContext(t.Context(), http.MethodGet, dashboards, nil), "t")
+		}()
 		select {
 		case rec := <-done:
 			if rec.Body.String() != `{"partial":` {
@@ -576,7 +578,7 @@ func TestRelayWhenPersesFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec := serve(untrusted, httptest.NewRequest(http.MethodGet, dashboards, nil), "t"); rec.Code != http.StatusBadGateway {
+		if rec := serve(untrusted, httptest.NewRequestWithContext(t.Context(), http.MethodGet, dashboards, nil), "t"); rec.Code != http.StatusBadGateway {
 			t.Errorf("got %d, want 502", rec.Code)
 		}
 	})

@@ -31,7 +31,7 @@ func registerAIGridRoutes(router chi.Router, relayURL, caFile string, onError fu
 		}{Enabled: relayURL != ""})
 	})
 
-	var handler http.Handler = http.NotFoundHandler()
+	handler := http.NotFoundHandler()
 	if relayURL != "" {
 		upstream, err := newAIGridProxy(relayURL, caFile, onError)
 		if err != nil {

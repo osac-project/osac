@@ -496,6 +496,11 @@ _LIB_OPEN_SCHEMA_MAPS=(
     operator.stall.workersJoiningByInstanceType
     operator.vendorControllers
     preflight.skip
+    ui.aiGrid.backend.resources.limits
+    ui.aiGrid.backend.resources.requests
+    'ui.aiGrid.relay.modelHardware.<item>.env'
+    ui.aiGrid.relay.resources.limits
+    ui.aiGrid.relay.resources.requests
 )
 
 # Constraints the installer's own schemas add, so a rejected value names the
@@ -652,12 +657,23 @@ offline_render_error() {
                 # enters, or "" when it enters none. The segment after the
                 # map name is a caller-supplied key; Helm 4 separates
                 # path segments with a slash and Helm 3 with a dot.
-                function open_map(path,    slash, i) {
-                    slash = path
-                    gsub(/\//, ".", slash)
-                    for (i = 1; i <= n_maps; i++)
-                        if (index(slash, map_path[i] ".") == 1)
+                function open_map(path,    dot, i, j, n, m, parts, root) {
+                    dot = path
+                    gsub(/\//, ".", dot)
+                    n = split(dot, parts, /\./)
+                    for (i = 1; i <= n_maps; i++) {
+                        m = split(map_path[i], root, /\./)
+                        if (n <= m)
+                            continue
+                        for (j = 1; j <= m; j++) {
+                            if (root[j] == "<item>" && parts[j] ~ /^[0-9]+$/)
+                                continue
+                            if (root[j] != parts[j])
+                                break
+                        }
+                        if (j > m)
                             return map_path[i]
+                    }
                     return ""
                 }
                 !seen && /^Error: / {

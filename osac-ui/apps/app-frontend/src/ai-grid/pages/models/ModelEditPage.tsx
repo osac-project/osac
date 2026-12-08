@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem } from '@patternfly/react-core';
 
-import type { ModelView } from './modelView';
 import { PageStateSection } from '../../components/states/PageStateSection';
 import { useCatalogPages } from '../catalogPages';
 import { modelNotFound, modelPath } from './modelUtils';
+import { type ModelView } from './modelView';
 import { ModelWizard } from './ModelWizard';
 import { useModel } from './useModels';
 

@@ -21,11 +21,11 @@ func TestAIGridDisabledLeavesOnlyDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	discovery := httptest.NewRecorder()
-	router.ServeHTTP(discovery, httptest.NewRequest(http.MethodGet, "/api/ai-grid/enabled", nil))
+	router.ServeHTTP(discovery, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ai-grid/enabled", nil))
 	if discovery.Code != http.StatusOK || discovery.Body.String() != "{\"enabled\":false}\n" {
 		t.Fatalf("unexpected discovery response: %d %s", discovery.Code, discovery.Body.String())
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/ai-grid/api/v1/user", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ai-grid/api/v1/user", nil)
 	request.AddCookie(&http.Cookie{Name: "osac-access", Value: "session-token"})
 	disabled := httptest.NewRecorder()
 	router.ServeHTTP(disabled, request)
@@ -79,7 +79,7 @@ func TestAIGridRewritesWithSessionAndVerifiesRelayTLS(t *testing.T) {
 			if err := registerAIGridRoutes(router, relay.URL, tc.caFile, nil); err != nil {
 				t.Fatal(err)
 			}
-			request := httptest.NewRequest(http.MethodPost, "/api/ai-grid/ai_grid.v1.ModelsService/ListModels?page=2", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/ai-grid/ai_grid.v1.ModelsService/ListModels?page=2", nil)
 			if tc.session {
 				request.AddCookie(&http.Cookie{Name: "osac-access", Value: "session-token"})
 			}
@@ -122,7 +122,7 @@ func TestAIGridWaitsForInjectedTrustWithoutBlockingOtherRoutes(t *testing.T) {
 	}
 	serve := func(path string, want int) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: "osac-access", Value: "session-token"})
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)

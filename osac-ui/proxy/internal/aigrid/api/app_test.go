@@ -66,7 +66,7 @@ func TestRelayRequiresVerifiedProviderAdminForDeploymentConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
 			request.Header.Set("Authorization", "Bearer "+raw)
 			request.Header.Set("X-Forwarded-User", "forged-provider")
 			response := httptest.NewRecorder()

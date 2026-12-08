@@ -1,8 +1,9 @@
 package api
 
 import (
-	"github.com/osac/proxy/internal/aigrid/identity"
 	"net/http"
+
+	"github.com/osac/proxy/internal/aigrid/identity"
 )
 
 // User is the signed-in caller as the UI shows it.

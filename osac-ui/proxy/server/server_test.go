@@ -63,7 +63,7 @@ func TestNativeAIGridDeepLinkServesFreshStyleNonce(t *testing.T) {
 	previous := ""
 	for range 2 {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/extensions/ai-grid/monitoring", nil))
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/extensions/ai-grid/monitoring", nil))
 		if response.Code != http.StatusOK {
 			t.Fatalf("deep link returned %d", response.Code)
 		}

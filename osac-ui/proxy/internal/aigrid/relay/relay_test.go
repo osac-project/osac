@@ -105,7 +105,7 @@ func relayTo(t *testing.T, srv *httptest.Server) *relay.Relay {
 // the identity read from them on the context.
 func asCaller(t *testing.T, method, target string, body io.Reader, h http.Header) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(method, target, body)
+	req := httptest.NewRequestWithContext(t.Context(), method, target, body)
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -262,7 +262,7 @@ func TestIdentityEncodingAndMissingFields(t *testing.T) {
 	srv, got := connectBackend(t)
 	r := relayTo(t, srv)
 
-	req := httptest.NewRequest(http.MethodPost, list, strings.NewReader(`{}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, list, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(headers.Token, "sha256~caller")
 	req.Header.Set(headers.User, "équipe-admin")
@@ -276,7 +276,7 @@ func TestIdentityEncodingAndMissingFields(t *testing.T) {
 		t.Errorf("user %q groups %q", u, g)
 	}
 
-	bare := httptest.NewRequest(http.MethodPost, list, strings.NewReader(`{}`))
+	bare := httptest.NewRequestWithContext(t.Context(), http.MethodPost, list, strings.NewReader(`{}`))
 	bare.Header.Set("Content-Type", "application/json")
 	bare.Header.Set(headers.Token, "sha256~caller")
 	id = testIdentity(bare.Header)
@@ -295,7 +295,7 @@ func TestIdentityEncodingAndMissingFields(t *testing.T) {
 func TestNoIdentityIsRefused(t *testing.T) {
 	t.Parallel()
 	srv, got := connectBackend(t)
-	req := httptest.NewRequest(http.MethodPost, list, strings.NewReader(`{}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, list, strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer sha256~forged")
 	rec := serve(relayTo(t, srv), req)
 	if code, _ := connectError(t, rec); rec.Code != http.StatusUnauthorized || code != "unauthenticated" {
@@ -741,7 +741,7 @@ func TestStreamsFlushAsTheyCome(t *testing.T) {
 // relying on a closed port staying free while other test binaries run.
 func hangUpListener(t *testing.T) string {
 	t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

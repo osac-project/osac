@@ -294,3 +294,14 @@ func (f *Fake) GetServiceRateCard(_ context.Context, svc billing.ServiceRef, cur
 func (f *Fake) HealthCheck(context.Context) error {
 	return f.run("HealthCheck", "", "", func() error { return nil })
 }
+
+// GetSpendStatus implements billing.Adapter. Wallet scenario data lands with tenant spend status (OSAC-8095);
+// until then the fake reports no spend-status capability and fails with the classified UNSUPPORTED error.
+func (f *Fake) GetSpendStatus(context.Context, billing.AccountRef) (billing.SpendStatus, error) {
+	return billing.SpendStatus{}, billing.NewError(billing.ReasonUnsupported, "GetSpendStatus", false, 0)
+}
+
+// Capabilities implements billing.Adapter. Pricing only until wallet scenario data lands.
+func (f *Fake) Capabilities() []billing.Capability {
+	return []billing.Capability{billing.CapabilityPricing}
+}

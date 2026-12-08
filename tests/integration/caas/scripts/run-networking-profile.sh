@@ -51,7 +51,11 @@ capture_profile_diagnostics() {
 	[[ -n "$profile_log_dir" ]] || return 0
 
 	profile_log_dir="$profile_log_dir/$cluster_name"
-	mkdir -p -- "$profile_log_dir"
+	if ! mkdir -p -- "$profile_log_dir"; then
+		printf 'WARNING: unable to create profile log directory %s; skipping failure diagnostics\n' \
+			"$profile_log_dir" >&2
+		return 0
+	fi
 	if ! clusters="$(kind get clusters 2>/dev/null)"; then
 		printf 'WARNING: unable to inspect Kind clusters for failure diagnostics\n' >&2
 		return 0

@@ -126,7 +126,9 @@ kubectl -n "${NS}" create secret generic billing-credentials \
 
 ## 5. Install OSAC with the M360 provider
 
-Export the billing values once so later upgrades use the same settings:
+Billing is off by default: `global.billing.provider` is `null` in
+`osac-installer/charts/osac/values.yaml`. The Helm values below switch it on
+for this install. Export them once so later upgrades use the same settings:
 
 ```bash
 export EXTRA_HELM_ARGS="\

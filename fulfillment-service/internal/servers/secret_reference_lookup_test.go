@@ -118,9 +118,9 @@ var _ = Describe("Secret reference metadata lookup", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(tx.queries).To(Equal(1))
 		Expect(strings.ToLower(tx.query)).To(ContainSubstring("select id, name, tenant, project::text from secrets"))
-		Expect(strings.ToLower(tx.query)).To(ContainSubstring("where id in ($1, $2)"))
+		Expect(strings.ToLower(tx.query)).To(ContainSubstring("where tenant = $1 and id in ($2, $3)"))
 		Expect(strings.ToLower(tx.query)).ToNot(ContainSubstring("data"))
-		Expect(tx.args).To(Equal([]any{"secret-a", "secret-b"}))
+		Expect(tx.args).To(Equal([]any{"acme", "secret-a", "secret-b"}))
 		Expect(results[firstRequest]).To(Equal(secretReferenceLookupResult{
 			resolved: &references.ResolvedRef{
 				ID: "secret-a", Name: "system-secret", Tenant: "acme", Project: "system",

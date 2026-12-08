@@ -117,13 +117,17 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 		requests []secretReferenceLookupRequest,
 	) (results map[secretReferenceLookupRequest]secretReferenceLookupResult, err error) {
 		results = make(map[secretReferenceLookupRequest]secretReferenceLookupResult, len(requests))
-		idSet := make(map[string]struct{}, len(requests))
+		idsByTenant := make(map[string]map[string]struct{}, len(requests))
 		for _, request := range requests {
-			if request.id != "" {
-				idSet[request.id] = struct{}{}
+			if request.id == "" {
+				continue
 			}
+			if idsByTenant[request.tenant] == nil {
+				idsByTenant[request.tenant] = make(map[string]struct{})
+			}
+			idsByTenant[request.tenant][request.id] = struct{}{}
 		}
-		if len(idSet) == 0 {
+		if len(idsByTenant) == 0 {
 			return results, nil
 		}
 
@@ -138,33 +142,44 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 		}
 		defer tx.ReportError(&err)
 
-		ids := make([]string, 0, len(idSet))
-		for id := range idSet {
-			ids = append(ids, id)
+		tenantNames := make([]string, 0, len(idsByTenant))
+		for tenant := range idsByTenant {
+			tenantNames = append(tenantNames, tenant)
 		}
-		sort.Strings(ids)
-		query, args := secretReferenceMetadataBatchQuery(ids)
-		rows, err := tx.Query(ctx, query, args...)
-		if err != nil {
-			return nil, fmt.Errorf("query Secret reference metadata: %w", err)
-		}
-		defer rows.Close()
-
-		resolvedByID := make(map[string][]*references.ResolvedRef, len(ids))
-		for rows.Next() {
-			resolved := &references.ResolvedRef{}
-			if err = rows.Scan(&resolved.ID, &resolved.Name, &resolved.Tenant, &resolved.Project); err != nil {
-				return nil, fmt.Errorf("scan Secret reference metadata: %w", err)
+		sort.Strings(tenantNames)
+		resolvedByTenantAndID := make(map[string]map[string][]*references.ResolvedRef, len(idsByTenant))
+		for _, tenant := range tenantNames {
+			ids := make([]string, 0, len(idsByTenant[tenant]))
+			for id := range idsByTenant[tenant] {
+				ids = append(ids, id)
 			}
-			resolvedByID[resolved.ID] = append(resolvedByID[resolved.ID], resolved)
-		}
-		if err = rows.Err(); err != nil {
-			return nil, fmt.Errorf("read Secret reference metadata: %w", err)
+			sort.Strings(ids)
+			query, args := secretReferenceMetadataBatchQuery(tenant, ids)
+			rows, queryErr := tx.Query(ctx, query, args...)
+			if queryErr != nil {
+				err = fmt.Errorf("query Secret reference metadata: %w", queryErr)
+				return nil, err
+			}
+			resolvedByID := make(map[string][]*references.ResolvedRef, len(ids))
+			for rows.Next() {
+				resolved := &references.ResolvedRef{}
+				if err = rows.Scan(&resolved.ID, &resolved.Name, &resolved.Tenant, &resolved.Project); err != nil {
+					rows.Close()
+					return nil, fmt.Errorf("scan Secret reference metadata: %w", err)
+				}
+				resolvedByID[resolved.ID] = append(resolvedByID[resolved.ID], resolved)
+			}
+			if err = rows.Err(); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("read Secret reference metadata: %w", err)
+			}
+			rows.Close()
+			resolvedByTenantAndID[tenant] = resolvedByID
 		}
 
 		for _, request := range requests {
 			var matches []*references.ResolvedRef
-			for _, resolved := range resolvedByID[request.id] {
+			for _, resolved := range resolvedByTenantAndID[request.tenant][request.id] {
 				if request.tenant != "" && resolved.Tenant != request.tenant {
 					continue
 				}
@@ -194,15 +209,23 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 	}, nil
 }
 
-func secretReferenceMetadataBatchQuery(ids []string) (string, []any) {
-	args := make([]any, len(ids))
+func secretReferenceMetadataBatchQuery(tenant string, ids []string) (string, []any) {
+	args := make([]any, 0, len(ids)+1)
 	placeholders := make([]string, len(ids))
-	for index, id := range ids {
-		args[index] = id
-		placeholders[index] = fmt.Sprintf("$%d", index+1)
+	parameterIndex := 1
+	if tenant != "" {
+		args = append(args, tenant)
+		parameterIndex++
 	}
-	return "select id, name, tenant, project::text from secrets where id in (" +
-		strings.Join(placeholders, ", ") + ") order by id", args
+	for index, id := range ids {
+		args = append(args, id)
+		placeholders[index] = fmt.Sprintf("$%d", parameterIndex+index)
+	}
+	where := "id in (" + strings.Join(placeholders, ", ") + ")"
+	if tenant != "" {
+		where = "tenant = $1 and " + where
+	}
+	return "select id, name, tenant, project::text from secrets where " + where + " order by id", args
 }
 
 func secretReferenceMetadataQuery(tenant, project, id, name string) (string, []any) {

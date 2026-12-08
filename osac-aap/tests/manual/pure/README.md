@@ -75,24 +75,6 @@ and the watched copy must agree.
 
 These tests require a **storage admin token** with array-wide permissions to create Realms.
 
-#### `test_flashblade_auth.yml`
-Tests FlashBlade API authentication and basic connectivity.
-
-```bash
-# Set storage admin token for Realm provisioning
-export PUREFB_API="T-your-storage-admin-token"
-export PUREFB_URL="https://10.3.11.50"
-
-ansible-playbook tests/manual/pure/test_flashblade_auth.yml
-```
-
-**Tests:**
-- FlashBlade API authentication
-- Token validation
-- Network connectivity
-
----
-
 #### `test_pure_realm_role.yml`
 Tests the `osac.service.pure_realm` role for Realm provisioning.
 
@@ -111,12 +93,16 @@ ansible-playbook tests/manual/pure/test_pure_realm_role.yml
 - Realm provisioning on FlashBlade (requires storage admin permissions)
 - NFS server and export policy creation
 - Kubernetes Secret creation with realm-scoped token
-- ConfigMap `pure-realm-pool` creation
 - Idempotency
 
 **Output:**
 - Realm credential Secret: `pure-realm-<realm-name>` (contains realm admin token)
-- ConfigMap: `pure-realm-pool` (Realm pool registry)
+
+This playbook calls the role directly and does **not** publish
+`pure-realm-pool`. Publish the pool with
+`playbook_osac_provision_pure_realms.yml` (see the setup flow below) before any
+tenant test runs, or `pure_storage/tasks/setup.yaml` fails on a missing pool
+ConfigMap.
 
 ---
 
@@ -260,13 +246,42 @@ ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
 
 ---
 
+### 4. Post-Provisioning Realm Authentication Check
+
+#### `test_flashblade_auth.yml`
+Verifies that the Realm-scoped token written by Realm provisioning still
+authenticates and can list filesystems. It reads the token from the Realm
+credential Secret, not from `PUREFB_API`/`PUREFB_URL`, so it only works after
+the Realm exists - on a clean cluster the Secret lookup fails.
+
+```bash
+ansible-playbook tests/manual/pure/test_flashblade_auth.yml
+```
+
+**Playbook variables:**
+- `test_namespace` (default `osac-system`) - namespace holding the Secret
+- `test_realm_secret` (default `pure-realm-danni-test-1`) - Realm credential
+  Secret to read
+
+**Tests:**
+- Reads `mgmt_endpoint`, `api_token` and `realm_name` from the Secret
+- FlashBlade API authentication with the Realm-scoped token
+- Filesystem listing inside the Realm
+- Certificate verification stays on unless `PURE_VALIDATE_CERTS=false`
+
+---
+
 ## Complete Test Workflow
 
 ### Setup Flow
 
 ```bash
-# 1. Provision Realm (one-time setup)
-ansible-playbook tests/manual/pure/test_pure_realm_role.yml
+# 1. Provision Realms and publish the Realm pool (one-time setup).
+#    Only this playbook writes the pure-realm-pool ConfigMap that tenant
+#    setup checks out from; the role-only test above does not.
+export PUREFB_API="T-your-storage-admin-token"
+ansible-playbook playbook_osac_provision_pure_realms.yml \
+  -e pure_realms_config_path="${PWD}/tests/manual/pure/realms.yaml"
 
 # 2. Tenant onboarding
 ansible-playbook tests/manual/pure/test_pure_setup.yml

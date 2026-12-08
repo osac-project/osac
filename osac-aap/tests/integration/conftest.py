@@ -43,3 +43,9 @@ def mock_flashblade_server():
     finally:
         proc.kill()
         proc.wait(timeout=5)
+
+
+@pytest.fixture
+def base_url(mock_flashblade_server):
+    """Base URL of the shared mock server for tests that take one as a param."""
+    return mock_flashblade_server

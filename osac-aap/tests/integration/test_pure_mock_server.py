@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standalone test for mock FlashBlade server realm token authorization and DELETE by name.
 
-Starts a mock FlashBlade server on localhost:18444 and tests:
+Starts a mock FlashBlade server on an OS-assigned localhost port and tests:
 1. Realm token authorization for file-systems
 2. DELETE by name support for file-systems and other resources
 
@@ -10,7 +10,9 @@ Usage:
 """
 
 import json
+import re
 import requests
+import select
 import subprocess
 import sys
 import time
@@ -23,14 +25,37 @@ def start_mock_server():
     server_script = script_dir / "mock_flashblade_server.py"
 
     proc = subprocess.Popen(
-        [sys.executable, str(server_script), "--port", "18444"],
+        [sys.executable, str(server_script), "--port", "0"],
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT
+        stderr=subprocess.STDOUT,
+        text=True,
     )
 
-    # Wait for server to start
-    base_url = "http://127.0.0.1:18444"
+    # Read the port the child actually bound instead of assuming a shared one.
+    port = None
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and proc.poll() is None:
+        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if not ready:
+            continue
+        line = proc.stdout.readline()
+        match = re.search(r"MOCK_PORT=(\d+)", line)
+        if match:
+            port = int(match.group(1))
+            break
+
+    if port is None:
+        proc.kill()
+        stdout, _ = proc.communicate(timeout=5)
+        raise RuntimeError(
+            "Failed to start mock FlashBlade server. Output:\n"
+            f"{stdout or 'No output'}"
+        )
+
+    base_url = f"http://127.0.0.1:{port}"
     for _ in range(50):
+        if proc.poll() is not None:
+            break
         try:
             # Use the read-only version probe so startup does not reset state
             # owned by a concurrently running test.

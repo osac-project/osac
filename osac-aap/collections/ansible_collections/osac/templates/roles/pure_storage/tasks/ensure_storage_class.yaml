@@ -195,6 +195,7 @@
           parameters:
             # OSAC CSI routing parameters
             tier: "{{ item.name }}"
+            tenant: "{{ tenant_name }}"
             csi.storage.k8s.io/provisioner-secret-name: ""
             csi.storage.k8s.io/provisioner-secret-namespace: ""
             csi.storage.k8s.io/controller-publish-secret-name: ""

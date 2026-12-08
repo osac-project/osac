@@ -427,6 +427,7 @@
                 serviceAccountName: "{{ pure_storage_controller_service_account }}"
                 securityContext:
                   runAsNonRoot: true
+                  runAsUser: 65534
                   fsGroup: 65534
                 containers:
                   - name: pure-csi-controller
@@ -495,6 +496,46 @@
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
 
+    # Restrict the controller's gRPC port to the OSAC control-plane namespaces
+    # that call it. Egress is intentionally unrestricted: the management
+    # endpoint differs per deployment and may be an IP, hostname or proxy.
+    - name: Create a NetworkPolicy for the tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: "{{ _pure_controller_name }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+          spec:
+            podSelector:
+              matchLabels:
+                app: "{{ _pure_controller_name }}"
+            policyTypes:
+              - Ingress
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: osac-csi
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: osac-operator
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: osac-system
+                ports:
+                  - protocol: TCP
+                    port: 50051
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
     - name: Create Service for Portworx controller
       kubernetes.core.k8s:
         state: present
@@ -534,6 +575,7 @@
         _pure_controller_status.resources | length > 0 and
         (_pure_controller_status.resources[0].status.observedGeneration | default(0)) >=
         (_pure_controller_status.resources[0].metadata.generation | default(0)) and
+        (_pure_controller_status.resources[0].status.replicas | default(0)) == 1 and
         (_pure_controller_status.resources[0].status.updatedReplicas | default(0)) == 1 and
         (_pure_controller_status.resources[0].status.availableReplicas | default(0)) == 1 and
         (_pure_controller_status.resources[0].status.conditions |
@@ -613,6 +655,22 @@
         state: absent
         api_version: v1
         kind: Service
+        name: "{{ _pure_controller_name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Rollback - delete Portworx controller NetworkPolicy
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_controller_name is defined
+        - _pure_controller_name | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: networking.k8s.io/v1
+        kind: NetworkPolicy
         name: "{{ _pure_controller_name }}"
         namespace: "{{ pure_storage_backends_namespace }}"
       module_defaults:

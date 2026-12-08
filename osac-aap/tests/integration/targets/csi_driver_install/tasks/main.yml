@@ -78,6 +78,16 @@
         label: "{{ item.item }}"
       when: "'Timed out waiting' in (item.msg | default(''))"
 
+    # Earlier storage targets need this fixture to skip the real driver
+    # install, but Helm cannot adopt an existing CSIDriver during Test 1.
+    - name: Remove the fake OSAC CSIDriver before the Helm install test
+      kubernetes.core.k8s:
+        state: absent
+        api_version: storage.k8s.io/v1
+        kind: CSIDriver
+        name: csi.osac.openshift.io
+      failed_when: false
+
     # These are deliberately fake fixtures -- no real controller pod behind them.
     # This role only needs the Service to exist and report a port; it never
     # talks to the vendor's control plane.

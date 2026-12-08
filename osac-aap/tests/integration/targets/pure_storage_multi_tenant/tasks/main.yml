@@ -176,6 +176,7 @@
         that:
           - _sc_a.resources[0].provisioner == 'csi.osac.openshift.io'
           - _params.tier == 'default'
+          - _params.tenant == 'tenant-a'
           - _labels['osac.openshift.io/storage-tier'] == 'default'
           - _labels['osac.openshift.io/tenant'] == 'tenant-a'
         fail_msg: "Tenant-a StorageClass is not routed through the OSAC datapath"
@@ -254,6 +255,7 @@
         that:
           - _sc_b.resources[0].provisioner == 'csi.osac.openshift.io'
           - _params.tier == 'default'
+          - _params.tenant == 'tenant-b'
           - _labels['osac.openshift.io/storage-tier'] == 'default'
           - _labels['osac.openshift.io/tenant'] == 'tenant-b'
         fail_msg: "Tenant-b StorageClass is not routed through the OSAC datapath"

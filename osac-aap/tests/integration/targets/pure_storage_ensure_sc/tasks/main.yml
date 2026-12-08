@@ -199,6 +199,7 @@
       ansible.builtin.assert:
         that:
           - _params.tier == 'default'
+          - _params.tenant == 'ps-esc'
           - _params['csi.storage.k8s.io/provisioner-secret-name'] == ''
           - _params['csi.storage.k8s.io/provisioner-secret-namespace'] == ''
           - _params['csi.storage.k8s.io/node-publish-secret-name'] == ''
@@ -245,6 +246,7 @@
         that:
           - _sc_fast.resources[0].provisioner == 'csi.osac.openshift.io'
           - _params.tier == 'fast'
+          - _params.tenant == 'ps-esc'
         fail_msg: "Fast StorageClass parameters incorrect: {{ _params }}"
         success_msg: "Fast StorageClass routes through the OSAC CSI datapath by tier"
 

@@ -531,7 +531,8 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                                 denied = (name, realm_name)
                                 break
                         del _STORE[resource][name]
-                        _FILESYSTEM_REALMS.pop(name, None)
+                        if resource == "file-systems":
+                            _FILESYSTEM_REALMS.pop(name, None)
                         break
             if denied:
                 self._send_json(
@@ -563,7 +564,8 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                 if not missing and not denied:
                     for name in names:
                         del _STORE[resource][name]
-                        _FILESYSTEM_REALMS.pop(name, None)
+                        if resource == "file-systems":
+                            _FILESYSTEM_REALMS.pop(name, None)
 
             if denied:
                 self._send_json(
@@ -597,15 +599,17 @@ def main():
 
     server_address = ("127.0.0.1", args.port)
     httpd = ThreadedHTTPServer(server_address, MockFlashBladeHandler)
+    bound_port = httpd.server_address[1]
+    print(f"MOCK_PORT={bound_port}", flush=True)
 
     if args.tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.key)
         httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
-        print(f"Mock FlashBlade API server running on https://127.0.0.1:{args.port}")
+        print(f"Mock FlashBlade API server running on https://127.0.0.1:{bound_port}", flush=True)
     else:
-        print(f"Mock FlashBlade API server running on http://127.0.0.1:{args.port}")
+        print(f"Mock FlashBlade API server running on http://127.0.0.1:{bound_port}", flush=True)
 
     try:
         httpd.serve_forever()

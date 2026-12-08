@@ -521,6 +521,43 @@ func LatestFactValue(
 	return value, true, nil
 }
 
+// LatestFactValues returns the latest history value per field, as LatestFactValue
+// does, in a single statement so the requested fields come from one snapshot.
+func LatestFactValues(
+	ctx context.Context, q Querier, tenant, resourceType, resourceID string, fields ...string,
+) (map[string]string, error) {
+	rows, err := q.Query(
+		ctx,
+		`SELECT DISTINCT ON (field) field, value
+		 FROM history
+		 WHERE tenant = $1 AND resource_type = $2 AND resource_id = $3 AND field = ANY($4)
+		 ORDER BY field, topic_generation DESC, event_offset DESC, since DESC`,
+		tenant, resourceType, resourceID, fields,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+		)
+	}
+	defer rows.Close()
+	values := make(map[string]string, len(fields))
+	for rows.Next() {
+		var field, value string
+		if err := rows.Scan(&field, &value); err != nil {
+			return nil, fmt.Errorf(
+				"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+			)
+		}
+		values[field] = value
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf(
+			"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+		)
+	}
+	return values, nil
+}
+
 // ResourceFacts returns one resource's facts ordered by field and time.
 func ResourceFacts(
 	ctx context.Context, q Querier, tenant, resourceType, resourceID string,

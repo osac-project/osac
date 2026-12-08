@@ -240,19 +240,15 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		return nil
 	}
 
-	billingID, _, err := database.LatestFactValue(
-		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingField,
+	billing, err := database.LatestFactValues(
+		ctx, tx, tenant, database.BillingResourceType, tenant,
+		database.BillingField, database.BillingStateField,
 	)
 	if err != nil {
 		return err
 	}
-	billingState, _, err := database.LatestFactValue(
-		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingStateField,
-	)
-	if err != nil {
-		return err
-	}
-	if billingState != privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String() {
+	billingID := billing[database.BillingField]
+	if billing[database.BillingStateField] != privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String() {
 		// Heartbeats name the account only while the tenant is connected to it.
 		billingID = ""
 	}

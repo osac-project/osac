@@ -425,3 +425,116 @@ var _ = Describe("Billing stub", func() {
 		}
 	})
 })
+
+var _ = Describe("Billing stub wallets", func() {
+	// walletScenario scripts the four normalized states plus an account without a wallet.
+	walletScenario := func() billingfake.Scenario {
+		return billingfake.Scenario{Accounts: []billingfake.AccountSpec{
+			{ID: "funded", Name: "Funded", Wallet: &billingfake.WalletSpec{
+				ID: "w-funded", FundingMode: billing.FundingModePrepaidWallet, Balance: "1250.00",
+				Currency: "USD", State: billing.SpendStateFunded}},
+			{ID: "low", Name: "Low", Wallet: &billingfake.WalletSpec{
+				ID: "w-low", FundingMode: billing.FundingModePrepaidWallet, Balance: "42.50",
+				Currency: "USD", State: billing.SpendStateLow}},
+			{ID: "depleted", Name: "Depleted", Wallet: &billingfake.WalletSpec{
+				ID: "w-depleted", FundingMode: billing.FundingModePrepaidWallet, Balance: "0",
+				Currency: "USD", State: billing.SpendStateDepleted}},
+			{ID: "unknown", Name: "Unknown", Wallet: &billingfake.WalletSpec{
+				ID: "w-unknown", FundingMode: billing.FundingModePrepaidWallet, Balance: "700.00",
+				Currency: "USD", State: billing.SpendStateUnknown}},
+			{ID: "walletless", Name: "No wallet"},
+		}}
+	}
+
+	It("serves every wallet state to the real M360 adapter", func() {
+		stub, adapter := start(walletScenario())
+
+		funded, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(funded.FundingMode).To(Equal(billing.FundingModePrepaidWallet))
+		Expect(funded.Balance).To(Equal(billing.SpendAmount{Amount: "1250.00", Currency: "USD"}))
+		Expect(funded.State).To(Equal(billing.SpendStateFunded))
+
+		depleted, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("depleted"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(depleted.Balance.Amount).To(Equal("0"))
+		Expect(depleted.State).To(Equal(billing.SpendStateDepleted),
+			"a provider-reported zero is DEPLETED, not unknown")
+
+		unknown, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("unknown"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(unknown.State).To(Equal(billing.SpendStateUnknown))
+		Expect(unknown.Balance.Amount).To(Equal("700.00"))
+
+		_, err = adapter.GetSpendStatus(ctx, billing.NewAccountRef("walletless"))
+		Expect(reasonOf(err)).To(Equal(billing.ReasonNotFound))
+		Expect(stub.Writes()).To(BeEmpty())
+	})
+
+	It("serves the M360 wallet envelope and both balance fields", func() {
+		stub, _ := start(walletScenario())
+		_, body := requestJSON(stub, http.MethodGet, "/wallets", "")
+		data, ok := body["data"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		content, ok := data["content"].([]any)
+		Expect(ok).To(BeTrue())
+		Expect(content).To(HaveLen(4), "the account without a wallet is not in the collection")
+		first := content[0].(map[string]any)
+		Expect(first).To(HaveKeyWithValue("AccountId", "funded"))
+		Expect(first).To(HaveKeyWithValue("Balance", float64(1250)))
+		Expect(first).To(HaveKeyWithValue("AvailableBalance", float64(1250)))
+		Expect(first).To(HaveKeyWithValue("Classification", "Funded"))
+		Expect(first).To(HaveKeyWithValue("CurrencyId__r", map[string]any{"Name": "USD"}))
+
+		_, single := requestJSON(stub, http.MethodGet, "/wallets/w-low", "")
+		Expect(single["data"]).To(HaveKeyWithValue("AccountId", "low"))
+		status, _ := requestJSON(stub, http.MethodGet, "/wallets/nope", "")
+		Expect(status).To(Equal(http.StatusNotFound))
+	})
+
+	It("scripts a provider without wallet reads", func() {
+		scenario := walletScenario()
+		scenario.SpendStatusUnsupported = true
+		stub, adapter := start(scenario)
+
+		_, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(reasonOf(err)).To(Equal(billing.ReasonUnsupported))
+		status, _ := requestJSON(stub, http.MethodGet, "/wallets", "")
+		Expect(status).To(Equal(http.StatusMethodNotAllowed))
+	})
+
+	It("rejects and records wallet writes", func() {
+		stub, _ := start(walletScenario())
+		request, err := http.NewRequest(http.MethodPost, stub.URL()+"/api/v2/external/wallets",
+			strings.NewReader(`{"title":"forged"}`))
+		Expect(err).ToNot(HaveOccurred())
+		response, err := http.DefaultClient.Do(request)
+		Expect(err).ToNot(HaveOccurred())
+		_ = response.Body.Close()
+		Expect(response.StatusCode).To(Equal(http.StatusMethodNotAllowed))
+		Expect(stub.Writes()).To(HaveLen(1))
+	})
+
+	It("scripts a wallet read failure by the adapter op name", func() {
+		scenario := walletScenario()
+		scenario.Failures = map[string]billingfake.Failure{
+			"GetSpendStatus": {Reason: billing.ReasonUnavailable, Status: 503, Times: 2}}
+		stub, adapter := start(scenario)
+
+		status, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.State).To(Equal(billing.SpendStateFunded))
+		Expect(stub.Count("GetSpendStatus")).To(Equal(3))
+		Expect(stub.Succeeded("GetSpendStatus")).To(Equal(1))
+	})
+
+	It("copies wallets so a later scenario change does not reach the stub", func() {
+		scenario := walletScenario()
+		stub, adapter := start(scenario)
+		scenario.Accounts[0].Wallet.Balance = "caller changed scenario"
+		status, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("funded"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(status.Balance.Amount).To(Equal("1250.00"))
+		Expect(stub.Writes()).To(BeEmpty())
+	})
+})

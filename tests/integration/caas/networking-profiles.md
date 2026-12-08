@@ -120,8 +120,8 @@ and fixture state; a Ready resource or successful job alone is insufficient.
 ## Design references
 
 - [Networking decisions](../../../docs/agent-context/networking-decisions.md)
-- [Network Manager integration contract](../../../enhancement-proposals/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)
-- [Unified networking deployment profiles and integration tests](../../../enhancement-proposals/enhancements/OSAC-1433-unified-networking/design.md#deployment-profiles)
-- [VMaaS networking](../../../enhancement-proposals/enhancements/OSAC-1435-vmaas-networking/design.md#integration-tests)
-- [CaaS networking](../../../enhancement-proposals/enhancements/OSAC-1436-caas-networking/design.md#integration-tests)
-- [BMaaS networking](../../../enhancement-proposals/enhancements/OSAC-1437-bmaas-networking/design.md#integration-tests)
+- [Network Manager integration contract](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)
+- [Unified networking deployment profiles and integration tests](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1433-unified-networking/design.md#deployment-profiles)
+- [VMaaS networking](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1435-vmaas-networking/design.md#integration-tests)
+- [CaaS networking](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1436-caas-networking/design.md#integration-tests)
+- [BMaaS networking](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1437-bmaas-networking/design.md#integration-tests)

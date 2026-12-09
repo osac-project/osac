@@ -607,7 +607,7 @@ spec:
         {{- include "osac-infra.cliJobPodSecurityContext" . | nindent 8 }}
       containers:
       - name: reconcile-mcp-scope
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["python3", "/mcp-reconciler/reconcile_mcp_exchange_client.py"]
         env:
         - name: PYTHONDONTWRITEBYTECODE

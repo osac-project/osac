@@ -52,13 +52,23 @@ type spendStatusAdapter struct {
 	// refs records the account reference of every provider read, so a spec can assert which key the server used
 	// to address the wallet.
 	refs []billing.AccountRef
+	// duringRead runs inside the provider read, before the answer, so a spec can change the world while the
+	// provider is answering.
+	duringRead func()
 }
 
 // GetSpendStatus returns the scripted answer and records the call and its account reference, so a spec can assert
 // that a declared gap stops the read before the provider is asked and that the read names the provider's account.
-func (a *spendStatusAdapter) GetSpendStatus(_ context.Context, ref billing.AccountRef) (billing.SpendStatus, error) {
+// It respects the caller's deadline, the way a real provider client does.
+func (a *spendStatusAdapter) GetSpendStatus(ctx context.Context, ref billing.AccountRef) (billing.SpendStatus, error) {
 	a.calls++
 	a.refs = append(a.refs, ref)
+	if a.duringRead != nil {
+		a.duringRead()
+	}
+	if err := ctx.Err(); err != nil {
+		return billing.SpendStatus{}, err
+	}
 	return a.status, a.err
 }
 
@@ -705,6 +715,73 @@ var _ = Describe("Spend status", func() {
 			}.Build())
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 			Expect(reason(err)).To(Equal(spendStatusProjectScopeUnsupportedReason))
+		})
+	})
+
+	Describe("post-read recheck", func() {
+		// duringReadAdapter answers the wallet read after running duringRead, so a spec can change the
+		// world while the provider is answering: the interleaving a reassignment or a tenant deletion
+		// produces, and the one the recheck guards.
+		duringReadAdapter := func(duringRead func()) billing.Adapter {
+			return &spendStatusAdapter{
+				capabilities: []billing.Capability{billing.CapabilityPricing, billing.CapabilitySpendStatus},
+				status: billing.SpendStatus{
+					FundingMode: billing.FundingModePrepaidWallet,
+					Balance:     billing.SpendAmount{Amount: "10", Currency: "USD"},
+					State:       billing.SpendStateFunded,
+					RetrievedAt: time.Now().UTC(),
+				},
+				duringRead: duringRead,
+			}
+		}
+
+		It("aborts with the retry reason when the active assignment closes while the provider answers",
+			func() {
+				tenantID := tenantWithAccount()
+				var assignmentID string
+				Expect(testPool.QueryRow(ctx,
+					`select id from tenant_billing_assignments where tenant = $1`,
+					tenantID).Scan(&assignmentID)).To(Succeed())
+
+				adapter := duringReadAdapter(func() {
+					// A second client closes the interval on its own connection while this read's
+					// provider call is in flight.
+					closed, err := testPool.Exec(ctx,
+						`update tenant_billing_assignments
+						set data = jsonb_set(data, '{status,effective_to_timestamp}',
+							to_jsonb(to_char(now() + interval '1 hour', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))
+						where id = $1`, assignmentID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(closed.RowsAffected()).To(Equal(int64(1)))
+				})
+				_, err := billingRPC(rpcContext(), build(configured(adapter), nil).Get,
+					privatev1.SpendStatusesGetRequest_builder{Tenant: tenantID}.Build())
+				Expect(status.Code(err)).To(Equal(codes.Aborted))
+				Expect(reason(err)).To(Equal(billingOperationRetryReason))
+			})
+
+		It("answers when the assignment is unchanged after the provider read", func() {
+			tenantID := tenantWithAccount()
+			response, err := billingRPC(rpcContext(), build(configured(duringReadAdapter(func() {})), nil).Get,
+				privatev1.SpendStatusesGetRequest_builder{Tenant: tenantID}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(response.GetStatus().GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_FUNDED))
+		})
+
+		It("bounds the provider read, reporting an unanswering provider as unknown", func() {
+			tenantID := tenantWithAccount()
+			adapter := duringReadAdapter(func() { time.Sleep(50 * time.Millisecond) })
+
+			original := spendStatusReadTimeout
+			spendStatusReadTimeout = 5 * time.Millisecond
+			DeferCleanup(func() { spendStatusReadTimeout = original })
+
+			response, err := billingRPC(rpcContext(), build(configured(adapter), nil).Get,
+				privatev1.SpendStatusesGetRequest_builder{Tenant: tenantID}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(response.GetStatus().GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
+			Expect(response.GetStatus().GetUnknownReason()).To(
+				Equal(privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE))
 		})
 	})
 })

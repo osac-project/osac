@@ -69,8 +69,11 @@ remaining percentage and may be empty; `state` is `FUNDED`, `LOW`, `DEPLETED` or
 ### Scripted failures
 
 `failures` scripts a classified failure per adapter method name, for example
-`{"GetSpendStatus": {"reason": "UNAVAILABLE", "times": 2}}`. `times` is the number of calls that fail
-first; `0` means every call fails.
+`{"GetSpendStatus": {"reason": "UNAVAILABLE", "times": 2}}`. `times` counts HTTP attempts at the
+stub, not adapter calls: the M360 client retries a retryable failure, so one scripted failure is
+absorbed and never surfaces through the adapter. Script `times` above the client's retry count, or
+a non-retryable reason such as `UNAUTHORIZED`, to surface a single failure. `0` means every
+attempt fails.
 
 ## Limits of the M360 wire shape
 

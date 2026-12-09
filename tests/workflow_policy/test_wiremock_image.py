@@ -4,7 +4,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -158,3 +160,48 @@ def test_only_a_miss_on_trusted_main_may_publish(repo, ref, event, commit, miss,
     assert publisher["environment"] == "wiremock-test-image"
     assert publisher["concurrency"]["cancel-in-progress"] is False
     assert publisher["concurrency"]["queue"] == "max"
+
+
+@pytest.mark.parametrize(("job", "trusted", "lookup", "outputs"), [
+    ("prepare", "false", f"quay.io/osac-project/wiremock@{DIGEST}", {"image": f"quay.io/osac-project/wiremock@{DIGEST}"}),
+    ("prepare", "false", "miss", {"miss": "true"}),
+    ("prepare", "true", "miss", {"publish": "true"}),
+    ("publish", "true", f"quay.io/osac-project/wiremock@{DIGEST}", {"image": f"quay.io/osac-project/wiremock@{DIGEST}"}),
+    ("publish", "true", "miss", {"miss": "true"}),
+    ("prepare", "false", "error", None),
+    ("publish", "true", "error", None),
+])
+def test_workflow_lookup_routes_hits_misses_and_errors(job, trusted, lookup, outputs, tmp_path):
+    workflow = yaml.safe_load((WORKFLOWS / "wiremock-image.yml").read_text())
+    step = next(step for step in workflow["jobs"][job]["steps"] if step.get("id") == "lookup")
+    python = tmp_path / "python3"
+    python.write_text(
+        '#!/bin/bash\n'
+        'case "$2" in\n'
+        '    key) echo "$EXPECTED_KEY";;\n'
+        '    lookup) [[ "$LOOKUP" != error ]] && echo "$LOOKUP";;\n'
+        '    *) exit 2;;\n'
+        'esac\n'
+    )
+    python.chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], env={
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_REF": "refs/heads/main",
+        "HISTORICAL": "false",
+        "TRUSTED": trusted,
+        "EXPECTED_KEY": KEY,
+        "LOOKUP": lookup,
+    }, check=False, capture_output=True, text=True)
+    if outputs is None:
+        assert result.returncode != 0
+        assert output.read_text() == ""
+    else:
+        assert result.returncode == 0, result.stderr
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        if job == "prepare":
+            assert values.pop("key") == KEY
+        assert values == outputs

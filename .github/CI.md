@@ -43,8 +43,10 @@ and full-install E2E use their own infrastructure. Pull request and merge queue
 CI select the BMF job through the integration matrix. The scheduled and
 manually dispatched Integration Tests workflow and the nightly/release
 integration calls use the same preparation. Flake detection prepares the
-image once before dispatching the repetitions. Select a ref containing the
-WireMock resolver when manually testing a historical commit.
+image once before dispatching the repetitions. When a manually selected
+commit predates the resolver, the BMF job uses that commit's original
+fixture setup. The Metal3 job in PR and merge queue CI can start as soon as
+its component images are ready.
 
 The tag in `quay.io/osac-project/wiremock` is the full SHA-256 of the
 `bare-metal-fulfillment-operator/Containerfile.wiremock` bytes and the Buildx
@@ -56,7 +58,7 @@ available for reruns. Update the recipe in a PR to change the image inputs.
 
 A hit supplies a validated Quay digest. On a confirmed manifest 404, a PR,
 merge queue entry or run testing a different ref builds locally, uploads a
-one-day artifact and passes its ID and image tag to the tests. Envtest loads
+30-day artifact and passes its ID and image tag to the tests. Envtest loads
 the archive into Docker and Kind loads the same archive into its nodes.
 Authentication failures, timeouts and other registry errors fail preparation.
 
@@ -68,7 +70,9 @@ public Quay repository, grant a dedicated robot account write access only to
 `osac-project/wiremock`. Add its username and token as environment secrets
 `WIREMOCK_QUAY_USERNAME` and `WIREMOCK_QUAY_TOKEN`. Restrict other writers so
 the full-hash tags remain immutable. The publication job requires the upstream
-`main` event SHA and an eligible push, schedule or manual dispatch.
+`main` event SHA and an eligible push, schedule or manual dispatch. Every
+upstream `main` push runs the lookup so the first run and rollbacks can
+populate a missing key.
 
 After merging the workflow, check **WireMock test image** for the main push.
 For a new key, the publication job should report `Published WireMock` with the
@@ -85,9 +89,10 @@ Retry a failed or cancelled main publication by rerunning it or dispatching
 **WireMock test image** from the desired current `main` revision. A push that
 completed before a later failure will be picked up by the next lookup.
 
-Use **Re-run all jobs** if a retry references an expired WireMock artifact.
-This repeats preparation for the run's original commit and selects a fresh
-archive if the image is still absent. To roll back an image change, revert the
+**Re-run failed jobs** reuses the original artifact ID when preparation passed.
+If that artifact expired or was deleted, use **Re-run all jobs**. This repeats
+preparation for the run's original commit and selects a fresh archive if the
+registry image is still absent. To roll back an image change, revert the
 build-input change on `main` to restore the previous content key. For local
 diagnosis, set `WIREMOCK_IMAGE` to the known-good digest explicitly.
 [Local BMF commands](../docs/testing/bare-metal-fulfillment-operator.md#wiremock-image-for-local-tests).

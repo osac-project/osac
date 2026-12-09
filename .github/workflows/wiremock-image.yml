@@ -4,10 +4,6 @@ name: WireMock test image
 on:  # yamllint disable-line rule:truthy
   push:
     branches: [main]
-    paths:
-      - bare-metal-fulfillment-operator/Containerfile.wiremock
-      - bare-metal-fulfillment-operator/test/wiremock/image.py
-      - .github/workflows/wiremock-image.yml
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -22,6 +18,9 @@ on:  # yamllint disable-line rule:truthy
       artifact:
         description: Same-run artifact ID, set only for a local build
         value: ${{ jobs.prepare.outputs.artifact }}
+      legacy:
+        description: The explicitly selected test commit predates the resolver
+        value: ${{ jobs.prepare.outputs.legacy }}
 
 permissions:
   contents: read
@@ -29,7 +28,7 @@ permissions:
 jobs:
   prepare:
     name: Resolve WireMock test image
-    # On a direct dispatch, a fork or a topic branch can use the read-only path.
+    if: github.event_name != 'push' || github.repository == 'osac-project/osac'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -37,6 +36,7 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       key: ${{ steps.lookup.outputs.key }}
       publish: ${{ steps.lookup.outputs.publish }}
+      legacy: ${{ steps.lookup.outputs.legacy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -45,6 +45,7 @@ jobs:
       - name: Look up the build key on Quay
         id: lookup
         env:
+          HISTORICAL: ${{ inputs.commit != '' && inputs.commit != github.sha }}
           TRUSTED: >-
             ${{ github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main' &&
                 (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
@@ -52,6 +53,14 @@ jobs:
         run: |
           set -euo pipefail
           resolver=bare-metal-fulfillment-operator/test/wiremock/image.py
+          if [[ "$HISTORICAL" == true ]]; then
+            entry=$(git ls-tree HEAD -- "$resolver")
+            if [[ -z "$entry" ]]; then
+              echo "The selected commit predates WireMock image preparation"
+              echo "legacy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           key=$(python3 "$resolver" key)
           image=$(python3 "$resolver" lookup)
           echo "key=$key" >> "$GITHUB_OUTPUT"
@@ -78,7 +87,7 @@ jobs:
         with:
           name: wiremock-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/wiremock.tar
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   publish:
@@ -109,6 +118,7 @@ jobs:
           EXPECTED_KEY: ${{ needs.prepare.outputs.key }}
         run: |
           set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
           resolver=bare-metal-fulfillment-operator/test/wiremock/image.py
           test "$(python3 "$resolver" key)" = "$EXPECTED_KEY"
           image=$(python3 "$resolver" lookup)

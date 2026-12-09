@@ -14,14 +14,15 @@ import {
   Tabs,
 } from '@patternfly/react-core';
 
+import { QuotaScope } from '@osac/types';
 import { Tenants } from '@osac/types/private';
 import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { useQuotaDimensions, useQuotaUsage } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import QuotaDefaultsTable from '@osac/ui-components/components/Quota/QuotaDefaultsTable';
+import QuotaLimitsTable from '@osac/ui-components/components/Quota/QuotaLimitsTable';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
-import QuotaTenantOverridesTable from '@osac/ui-components/components/Quota/QuotaTenantOverridesTable';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 type QuotasTabId = 'defaults' | 'tenants' | 'requests';
@@ -82,8 +83,10 @@ const ProviderQuotasPage = () => {
                     <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
                   </EmptyState>
                 ) : (
-                  <QuotaTenantOverridesTable
+                  <QuotaLimitsTable
                     tenant={selectedTenant}
+                    project=""
+                    scope={QuotaScope.TENANT}
                     usageDimensions={usage?.dimensions ?? []}
                     dimensions={dimensions}
                     canEdit

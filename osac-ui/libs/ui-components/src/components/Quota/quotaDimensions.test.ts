@@ -1,6 +1,12 @@
+import { create } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 
-import { ServiceTier } from '@osac/types';
+import {
+  QuotaUsageDimensionSchema,
+  QuotaUsageProjectSchema,
+  QuotaUsageReportSchema,
+  ServiceTier,
+} from '@osac/types';
 import { tIdentity } from '@osac/ui-components/test-utils/i18n';
 
 import {
@@ -9,6 +15,7 @@ import {
   filterQuotaDimensions,
   isQuotaDimensionEnabled,
   isQuotaValue,
+  projectQuotaCeilings,
   quotaDimensionServiceTier,
   quotaPercent,
   quotaResourceName,
@@ -137,5 +144,66 @@ describe('quotaResourceName', () => {
     expect(isQuotaValue('9223372036854775807')).toBe(true);
     expect(isQuotaValue('9223372036854775808')).toBe(false);
     expect(isQuotaValue('12x')).toBe(false);
+  });
+});
+
+describe('projectQuotaCeilings', () => {
+  const usage = create(QuotaUsageReportSchema, {
+    tenant: 'tenant1',
+    dimensions: [
+      create(QuotaUsageDimensionSchema, {
+        dimension: 'compute.vcpus',
+        limit: 20n,
+        usage: 0n,
+      }),
+      create(QuotaUsageDimensionSchema, {
+        dimension: 'compute.memory_gib',
+        limit: 100n,
+        usage: 0n,
+      }),
+    ],
+    projects: [
+      create(QuotaUsageProjectSchema, {
+        project: 'storefront',
+        dimensions: [
+          create(QuotaUsageDimensionSchema, {
+            dimension: 'compute.vcpus',
+            limit: 10n,
+            usage: 0n,
+          }),
+        ],
+      }),
+      create(QuotaUsageProjectSchema, {
+        project: 'storefront.orders',
+        dimensions: [
+          create(QuotaUsageDimensionSchema, {
+            dimension: 'compute.vcpus',
+            limit: 5n,
+            usage: 0n,
+          }),
+        ],
+      }),
+    ],
+  });
+
+  it('starts from the tenant ceiling for a top-level project', () => {
+    const ceilings = projectQuotaCeilings(usage, 'storefront');
+    expect(ceilings.get('compute.vcpus')).toBe(20n);
+    expect(ceilings.get('compute.memory_gib')).toBe(100n);
+  });
+
+  it('tightens the ceiling with the limits of every ancestor', () => {
+    const ceilings = projectQuotaCeilings(usage, 'storefront.orders');
+    expect(ceilings.get('compute.vcpus')).toBe(10n);
+    expect(ceilings.get('compute.memory_gib')).toBe(100n);
+  });
+
+  it('ignores the project own limit so it can be raised back to the ceiling', () => {
+    const ceilings = projectQuotaCeilings(usage, 'storefront');
+    expect(ceilings.get('compute.vcpus')).not.toBe(10n);
+  });
+
+  it('returns an empty map when the tenant has no usage report', () => {
+    expect(projectQuotaCeilings(undefined, 'storefront').size).toBe(0);
   });
 });

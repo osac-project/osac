@@ -28,7 +28,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaActionsMenu from './QuotaActionsMenu';
 import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaDimensionInfo } from './quotaDimensions';
+import type { QuotaDimensionCeiling, QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
@@ -41,31 +41,45 @@ import QuotaLimitDialog from './QuotaLimitDialog';
 import QuotaStatusLabel from './QuotaStatusLabel';
 import QuotaUsageCell from './QuotaUsageCell';
 
-interface QuotaTenantOverridesTableProps {
+interface QuotaLimitsTableProps {
   tenant: string;
+  /** Empty for a tenant override, the project path for a project limit. */
+  project: string;
+  scope: QuotaScope;
   usageDimensions: readonly QuotaUsageDimension[];
   dimensions?: readonly QuotaDimensionInfo[];
   canEdit: boolean;
+  /**
+   * The limits above the editable scope: the platform defaults for a tenant
+   * override, or the tenant and ancestor ceilings for a project limit.
+   */
+  baselineLimits?: ReadonlyMap<string, bigint>;
+  /** The maximum each project limit may reach; omitted for tenant overrides. */
+  maxLimits?: ReadonlyMap<string, bigint>;
   toolbarStart?: ReactNode;
 }
 
 /**
- * Provider overrides for one tenant. The default, the override, the effective
- * limit and the usage live in one row, so the page needs no second measures
- * table that repeats the same numbers.
+ * One limits table for both scopes. The provider tenant view shows Default,
+ * Override and usage; a project view shows Tenant ceiling, Project limit and
+ * the project's usage. Every dimension with a baseline or state is a row, so
+ * the table never hides a quota the tenant has.
  */
-const QuotaTenantOverridesTable = ({
+const QuotaLimitsTable = ({
   tenant,
+  project,
+  scope,
   usageDimensions,
   dimensions,
   canEdit,
+  baselineLimits,
+  maxLimits,
   toolbarStart,
-}: QuotaTenantOverridesTableProps) => {
+}: QuotaLimitsTableProps) => {
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
-  // Tenant overrides keep the empty project name; loading only those avoids
-  // draining every project's limits just to show the tenant-wide ones.
-  const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, '');
+  const projectScope = scope === QuotaScope.PROJECT;
+  const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, project);
   const { data: defaultsData } = useQuotaDefaults();
   const deleteLimit = useDeleteQuotaLimit();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -76,10 +90,9 @@ const QuotaTenantOverridesTable = ({
   const ownLimits = useMemo(
     () =>
       (data?.items ?? []).filter(
-        (limit) =>
-          (limit.metadata?.project ?? '') === '' && quotaLimitScope(limit) === QuotaScope.TENANT,
+        (limit) => (limit.metadata?.project ?? '') === project && quotaLimitScope(limit) === scope,
       ),
-    [data?.items],
+    [data?.items, project, scope],
   );
 
   const limitsByDimension = useMemo(
@@ -87,13 +100,14 @@ const QuotaTenantOverridesTable = ({
     [ownLimits],
   );
 
-  const defaultsByDimension = useMemo(
-    () =>
-      new Map(
-        (defaultsData?.items ?? []).map((item) => [item.spec?.dimension ?? '', item.spec?.value]),
-      ),
-    [defaultsData?.items],
-  );
+  const baselineByDimension = useMemo(() => {
+    if (baselineLimits) {
+      return baselineLimits;
+    }
+    return new Map(
+      (defaultsData?.items ?? []).map((item) => [item.spec?.dimension ?? '', item.spec?.value]),
+    );
+  }, [baselineLimits, defaultsData?.items]);
 
   const usageByDimension = useMemo(
     () => new Map(usageDimensions.map((dimension) => [dimension.dimension, dimension])),
@@ -101,11 +115,16 @@ const QuotaTenantOverridesTable = ({
   );
 
   const rows = useMemo(() => {
+    // A project page lists the tenant ceiling dimensions and the project state.
+    // Only the provider tenant view falls back to the full presentation catalog.
+    const catalogIds = (dimensions ?? (projectScope ? [] : quotaDimensionCatalog())).map(
+      (entry) => entry.id,
+    );
     const ids = new Set<string>([
-      ...(dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id),
+      ...catalogIds,
       ...usageByDimension.keys(),
       ...limitsByDimension.keys(),
-      ...defaultsByDimension.keys(),
+      ...baselineByDimension.keys(),
     ]);
     return describeQuotaDimensions(ids)
       .filter((info) => info.id !== '' && isQuotaDimensionEnabled(info.id, enabledServices))
@@ -113,9 +132,16 @@ const QuotaTenantOverridesTable = ({
         info,
         limit: limitsByDimension.get(info.id),
         usage: usageByDimension.get(info.id),
-        defaultValue: defaultsByDimension.get(info.id),
+        baseline: baselineByDimension.get(info.id),
       }));
-  }, [defaultsByDimension, dimensions, enabledServices, limitsByDimension, usageByDimension]);
+  }, [
+    baselineByDimension,
+    dimensions,
+    enabledServices,
+    limitsByDimension,
+    projectScope,
+    usageByDimension,
+  ]);
 
   const openCreate = (dimension?: string) => {
     setEditing(undefined);
@@ -130,6 +156,17 @@ const QuotaTenantOverridesTable = ({
   };
 
   const takenDimensions = ownLimits.map((limit) => limit.spec?.dimension ?? '').filter(Boolean);
+  const maxDimensions = useMemo<QuotaDimensionCeiling[] | undefined>(
+    () =>
+      maxLimits ? [...maxLimits].map(([dimension, limit]) => ({ dimension, limit })) : undefined,
+    [maxLimits],
+  );
+
+  const baselineLabel = projectScope ? t('Tenant ceiling') : t('Default');
+  const limitLabel = projectScope ? t('Project limit') : t('Override');
+  const emptyMessage = projectScope
+    ? t('No quota dimensions are configured for this project yet.')
+    : t('No quota limits are set for this tenant yet.');
 
   return (
     <Stack hasGutter>
@@ -145,7 +182,7 @@ const QuotaTenantOverridesTable = ({
               {canEdit ? (
                 <ToolbarItem>
                   <Button variant="primary" onClick={() => openCreate()}>
-                    {t('Set override')}
+                    {projectScope ? t('Set project limit') : t('Set override')}
                   </Button>
                 </ToolbarItem>
               ) : null}
@@ -164,24 +201,28 @@ const QuotaTenantOverridesTable = ({
           </Alert>
         ) : rows.length === 0 ? (
           <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
-            <EmptyStateBody>{t('No quota limits are set for this tenant yet.')}</EmptyStateBody>
+            <EmptyStateBody>{emptyMessage}</EmptyStateBody>
           </EmptyState>
         ) : (
-          <Table aria-label={t('Tenant quota overrides')} variant="compact" borders>
+          <Table
+            aria-label={projectScope ? t('Project quota limits') : t('Tenant quota overrides')}
+            variant="compact"
+            borders
+          >
             <Thead>
               <Tr>
                 <Th>{t('Dimension')}</Th>
                 <Th>{t('Service')}</Th>
-                <Th>{t('Default')}</Th>
-                <Th>{t('Override')}</Th>
+                <Th>{baselineLabel}</Th>
+                <Th>{limitLabel}</Th>
                 <Th>{t('Usage')}</Th>
                 <Th>{t('Status')}</Th>
                 {canEdit ? <Th aria-label={t('Actions')} /> : null}
               </Tr>
             </Thead>
             <Tbody>
-              {rows.map(({ info, limit, usage, defaultValue }) => {
-                const effective = usage?.limit ?? limit?.spec?.value ?? defaultValue ?? 0n;
+              {rows.map(({ info, limit, usage, baseline }) => {
+                const effective = usage?.limit ?? limit?.spec?.value ?? baseline ?? 0n;
                 const used = usage?.usage ?? 0n;
                 return (
                   <Tr key={info.id}>
@@ -189,15 +230,15 @@ const QuotaTenantOverridesTable = ({
                       <QuotaDimensionName dimension={info.id} secondary="id" />
                     </Td>
                     <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
-                    <Td dataLabel={t('Default')}>
-                      {defaultValue !== undefined
-                        ? `${defaultValue.toString()} ${info.unit}`
+                    <Td dataLabel={baselineLabel}>
+                      {baseline !== undefined
+                        ? `${baseline.toString()} ${info.unit}`
                         : t('Not set (0)')}
                     </Td>
-                    <Td dataLabel={t('Override')}>
+                    <Td dataLabel={limitLabel}>
                       {limit?.spec?.value !== undefined
                         ? `${limit.spec.value.toString()} ${info.unit}`
-                        : t('Inherited')}
+                        : t('Inherit')}
                     </Td>
                     <Td dataLabel={t('Usage')}>
                       <QuotaUsageCell
@@ -240,13 +281,14 @@ const QuotaTenantOverridesTable = ({
         isOpen={dialogOpen}
         onClose={() => setDialogOpen(false)}
         tenant={tenant}
-        project=""
-        scope={QuotaScope.TENANT}
+        project={projectScope ? project : ''}
+        scope={scope}
         existing={editing}
         suggestedDimensions={rows.map((row) => row.info.id)}
         takenDimensions={takenDimensions}
         initialDimension={createDimension}
         catalog={dimensions}
+        maxDimensions={maxDimensions}
       />
       {deleting ? (
         <DeleteResourceModal
@@ -255,7 +297,11 @@ const QuotaTenantOverridesTable = ({
             name: describeQuotaDimension(deleting.spec?.dimension ?? '').label,
           })}
           confirmLabel={t('Clear')}
-          label={t('Clearing this override makes the dimension fall back to the platform default.')}
+          label={
+            projectScope
+              ? t('Clearing this limit makes the project inherit its tenant ceiling.')
+              : t('Clearing this override makes the dimension fall back to the platform default.')
+          }
           errorLabel={t('Failed to clear the quota limit')}
           mutation={deleteLimit}
           variables={{ id: deleting.id }}
@@ -267,4 +313,4 @@ const QuotaTenantOverridesTable = ({
   );
 };
 
-export default QuotaTenantOverridesTable;
+export default QuotaLimitsTable;

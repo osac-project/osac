@@ -1,9 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   Button,
+  Content,
   EmptyState,
   EmptyStateBody,
+  Flex,
+  FlexItem,
+  FormSelect,
+  FormSelectOption,
   Stack,
   StackItem,
   Tab,
@@ -11,6 +16,7 @@ import {
   Tabs,
 } from '@patternfly/react-core';
 
+import { QuotaScope } from '@osac/types';
 import {
   useEnabledQuotaServices,
   usePendingQuotaLimitRequests,
@@ -22,8 +28,9 @@ import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import {
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
+  projectQuotaCeilings,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
-import QuotaProjectsTable from '@osac/ui-components/components/Quota/QuotaProjectsTable';
+import QuotaLimitsTable from '@osac/ui-components/components/Quota/QuotaLimitsTable';
 import QuotaRequestDialog from '@osac/ui-components/components/Quota/QuotaRequestDialog';
 import QuotaRequestsTable from '@osac/ui-components/components/Quota/QuotaRequestsTable';
 import QuotaThresholdsTable from '@osac/ui-components/components/Quota/QuotaThresholdsTable';
@@ -40,6 +47,7 @@ const TenantQuotasPage = () => {
   const dimensions = useQuotaDimensions();
   const [activeTab, setActiveTab] = useState<QuotasTabId>('ceiling');
   const [requestOpen, setRequestOpen] = useState(false);
+  const [selectedProject, setSelectedProject] = useState('');
   const { data: usage, isLoading, error } = useQuotaUsage(tenantId);
   const { data: pending } = usePendingQuotaLimitRequests(tenantId);
   const pendingRequests = pending?.items ?? [];
@@ -48,6 +56,22 @@ const TenantQuotasPage = () => {
   const projects = useMemo(
     () => (usage?.projects ?? []).filter((project) => project.project !== ''),
     [usage?.projects],
+  );
+
+  useEffect(() => {
+    if (projects.length === 0) {
+      setSelectedProject('');
+      return;
+    }
+    if (!projects.some((project) => project.project === selectedProject)) {
+      setSelectedProject(projects[0].project);
+    }
+  }, [projects, selectedProject]);
+
+  const projectUsage = projects.find((project) => project.project === selectedProject);
+  const ceilings = useMemo(
+    () => projectQuotaCeilings(usage, selectedProject),
+    [selectedProject, usage],
   );
 
   const dimensionSuggestions = useMemo(
@@ -99,7 +123,41 @@ const TenantQuotasPage = () => {
                     </EmptyStateBody>
                   </EmptyState>
                 ) : (
-                  <QuotaProjectsTable projects={projects} tenant={tenantId} />
+                  <QuotaLimitsTable
+                    tenant={tenantId}
+                    project={selectedProject}
+                    scope={QuotaScope.PROJECT}
+                    usageDimensions={projectUsage?.dimensions ?? []}
+                    canEdit
+                    baselineLimits={ceilings}
+                    maxLimits={ceilings}
+                    toolbarStart={
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        spaceItems={{ default: 'spaceItemsSm' }}
+                      >
+                        <FlexItem>
+                          <Content component="p">{t('Project')}</Content>
+                        </FlexItem>
+                        <FlexItem>
+                          <FormSelect
+                            id="tenant-quota-project"
+                            value={selectedProject}
+                            onChange={(_event, value) => setSelectedProject(value)}
+                            aria-label={t('Select project')}
+                          >
+                            {projects.map((project) => (
+                              <FormSelectOption
+                                key={project.project}
+                                value={project.project}
+                                label={project.project}
+                              />
+                            ))}
+                          </FormSelect>
+                        </FlexItem>
+                      </Flex>
+                    }
+                  />
                 )}
               </ListPageBody>
             </Tab>

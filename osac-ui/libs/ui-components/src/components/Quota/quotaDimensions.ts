@@ -1,6 +1,12 @@
 import type { TFunction } from 'i18next';
 
-import { type QuotaLimit, QuotaScope, ServiceTier } from '@osac/types';
+import { type QuotaLimit, QuotaScope, type QuotaUsageReport, ServiceTier } from '@osac/types';
+
+/** The ceiling a project limit must respect: a dimension id and its effective limit. */
+export interface QuotaDimensionCeiling {
+  dimension: string;
+  limit: bigint;
+}
 
 /** A quota dimension as the UI presents it. Dimension ids are backend-owned strings. */
 export interface QuotaDimensionInfo {
@@ -232,6 +238,33 @@ const STATUS_RANK: Record<QuotaStatus, number> = {
 
 /** Orders statuses so a rollup can pick the tightest dimension. */
 export const quotaStatusRank = (status: QuotaStatus): number => STATUS_RANK[status];
+
+/**
+ * The tenant and ancestor ceilings for one project: the tenant's effective
+ * limits, tightened by each project above the selected one. A project limit
+ * can inherit or be set below this, never above it.
+ */
+export const projectQuotaCeilings = (
+  usage: QuotaUsageReport | undefined,
+  project: string,
+): Map<string, bigint> => {
+  const ceilings = new Map(
+    (usage?.dimensions ?? []).map((dimension) => [dimension.dimension, dimension.limit]),
+  );
+  const projects = usage?.projects ?? [];
+  const segments = project.split('.');
+  for (let index = 1; index < segments.length; index += 1) {
+    const ancestorName = segments.slice(0, index).join('.');
+    const ancestor = projects.find((candidate) => candidate.project === ancestorName);
+    for (const dimension of ancestor?.dimensions ?? []) {
+      const current = ceilings.get(dimension.dimension);
+      if (current !== undefined && dimension.limit < current) {
+        ceilings.set(dimension.dimension, dimension.limit);
+      }
+    }
+  }
+  return ceilings;
+};
 
 /** The product-facing name of a dimension's service area. */
 export const quotaDomainLabel = (t: TFunction, domain: string): string => {

@@ -88,10 +88,16 @@ and [cluster filter builder](libs/ui-components/src/components/Cluster/ListPage/
 
 ## Generated API types
 
-Buf generates the UI's TypeScript bindings from the public and private API
-modules at the version pinned in `libs/types/.buf-api-version`. To use a
-service, RPC or field introduced in a newer API version, update the pin to
-that published version, then run `pnpm gen-types` from `osac-ui/`. Submit the
+Set `libs/types/.buf-api-version` to one line in either format.
+
+- `release: v0.5.0-rc.1` selects a label shared by the public and private
+  modules on the Buf Schema Registry.
+- `commit: b074ee625a6c188b1d98741157721be9b35b2f92` selects the public and
+  private schemas at that full 40-character Git SHA in `osac-project/osac`.
+
+The nightly updater advances stable `release: vX.Y.Z` pins.
+
+Run `pnpm gen-types` from `osac-ui/` to regenerate the bindings. Submit the
 updated pin and regenerated bindings in `libs/types/src/` together in a dedicated
 types-update PR. Put the UI changes that use the new API in a separate feature PR.
 See the [version pin](libs/types/.buf-api-version) and [binding update rules](AGENTS.md#generated-api-bindings).

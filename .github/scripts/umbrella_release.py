@@ -76,11 +76,11 @@ def pin_image_digests(references: list[str], resolve: Callable[[str], str] = res
         if DIGEST_REF.search(reference):
             pinned.add(reference)
             continue
-        repository = image_repository(reference)
+        image_repository(reference)
         digest = resolve(reference)
         if not DIGEST.fullmatch(digest):
             raise ValueError(f"resolver returned an invalid digest for {reference}: {digest!r}")
-        pinned.add(f"{repository}@{digest}")
+        pinned.add(f"{reference}@{digest}")
     return sorted(pinned)
 
 

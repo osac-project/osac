@@ -66,6 +66,11 @@ and `components/Form` in `libs/ui-components/src`. See the
 
 ### Actions and confirmation dialogs
 
+Keep modal visibility in the parent. Render the modal component only while it
+is open and unmount it on close. Follow `DeleteResourceModal` by omitting
+`isOpen` from the component's props and always setting it to `true` on the
+underlying PatternFly `Modal` (`<Modal isOpen>`).
+
 The disk image actions menu owns the dropdown and confirmation-dialog state.
 Choosing Delete closes the menu and opens a feature dialog. The dialog supplies
 the resource name, translated copy, `useDeleteResource` mutation and
@@ -159,12 +164,72 @@ Build validation schemas beside the form and reuse shared validators such as
 `resourceNameSchema(t)`. See the [disk image schema](libs/ui-components/src/components/DiskImage/validation.ts)
 and [shared validators](libs/ui-components/src/validation).
 
+### Updating an existing resource
+
+For ordinary edit forms, omit `lock` and `object.metadata.version`. Pass the
+resource ID and only the fields the user intends to change to `useUpdateResource`.
+By default the hook builds the update mask from those fields. For example, a
+tenant billing edit preserves a concurrent domain change.
+
+Concurrent edits to the same field use last-save-wins. The default mask treats
+a list or map as one field, so send its complete edited value. If two users
+change different entries in the same list or map, the last successful save
+replaces the entire collection. See the
+[tenant update payload](libs/ui-components/src/components/Tenant/CreateWizard/payload.ts).
+
 ### Submit errors
 
-Render every submit error in an inline alert immediately above the form or wizard
-footer. Display the backend message verbatim, without parsing, translating or
+When using `useCreateResource`, `useUpdateResource` or `useDeleteResource`, make
+Formik's `onSubmit` async and await `mutateAsync` inside a `try` block. Leave
+the `catch` block empty and read the error directly from the hook's `error`
+property. Formik keeps `isSubmitting` true until the handler's promise settles,
+so omit manual `setSubmitting` calls. See the
+[tenant wizard submit handler](libs/ui-components/src/components/Tenant/CreateWizard/TenantWizard.tsx).
+
+Render every submit error in an inline alert between the form and its footer.
+Display the backend message verbatim, without parsing, translating or
 assigning it to a field, even when it names one. Keep the user's entered values
 after a failed submission. Reserve field-level messages for client-side validation.
+
+For example, the [project create form](libs/ui-components/src/components/Project/CreatePage/ProjectCreatePage.tsx)
+uses the mutation error directly in its alert.
+
+```tsx
+const { mutateAsync, error } = useCreateResource(Projects);
+
+return (
+  <Formik
+    initialValues={initialValues}
+    validationSchema={getProjectValidationSchema(t)}
+    onSubmit={async (values) => {
+      try {
+        const { object } = await mutateAsync({ object: getCreateProjectPayload(values) });
+        navigate(object?.id ? `/projects/${object.id}` : '/projects');
+      } catch {
+        // The inline alert displays the mutation error.
+      }
+    }}
+  >
+    {({ submitForm, isSubmitting }) => (
+      <Stack hasGutter>
+        <OsacForm>
+          <NameField />
+        </OsacForm>
+        {error && (
+          <Alert isInline variant="danger" title={t('Failed to create project')}>
+            {getErrorMessage(error)}
+          </Alert>
+        )}
+        <footer>
+          <Button type="button" onClick={submitForm} isDisabled={isSubmitting}>
+            {t('Create')}
+          </Button>
+        </footer>
+      </Stack>
+    )}
+  </Formik>
+);
+```
 
 ### Wizard steps and submission
 

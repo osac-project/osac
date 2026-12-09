@@ -1434,10 +1434,14 @@ jobs:
     # create-umbrella-release also attaches it durably to the GitHub Release;
     # nightly mode intentionally keeps only the workflow artifact.
     - uses: ./.github/actions/setup-python
+    - name: Install skopeo
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
     - name: Generate images.txt
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
-        BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
       run: |
         set -euo pipefail
         # grep's own no-match exit code (1) must not poison the pipeline under
@@ -1460,6 +1464,22 @@ jobs:
           exit 1
         fi
 
+        echo "--- generated image references ---"
+        cat images.txt
+
+    - name: Pin images to digests
+      env:
+        IMAGES: images.txt
+      run: |
+        set -euo pipefail
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --pin-digests
+
+    - name: Add image inventory header
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+        BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
+      run: |
+        set -euo pipefail
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \

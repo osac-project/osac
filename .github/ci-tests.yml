@@ -69,6 +69,14 @@
   kind: python-unit
   timeout: 10
   filters: [code, unit-tests-conformance]
+# Release automation helpers (umbrella release notes and durable image
+# inventory). Pure Python and mocked GitHub calls, so this has no cluster or
+# registry dependency.
+- id: Unit tests (release scripts)
+  group: unit
+  kind: release-scripts
+  timeout: 10
+  filters: [unit-tests-release-scripts]
 - id: Integration test (CaaS)
   group: integration
   kind: it-caas

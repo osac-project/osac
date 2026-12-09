@@ -1430,6 +1430,9 @@ jobs:
         source osac-installer/scripts/nightly-charts.sh
         append_chart_source chart-sources.txt osac "${VERSION}"
 
+    # Uploaded as a 14-day workflow artifact. In release mode,
+    # create-umbrella-release also attaches it durably to the GitHub Release;
+    # nightly mode intentionally keeps only the workflow artifact.
     - name: Generate images.txt
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
@@ -1458,7 +1461,7 @@ jobs:
 
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
-        echo "# osac: source=v${BASE_VERSION} (${GITHUB_SHA:0:7}), chart=oci://${REGISTRY}/${CHARTS_REPO}/osac:${VERSION}" >> images.txt
+        echo "# osac: source=v${BASE_VERSION} (${GITHUB_SHA:0:7}), values=${VALUES_FILE}, chart=oci://${REGISTRY}/${CHARTS_REPO}/osac:${VERSION}" >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
@@ -1923,6 +1926,7 @@ jobs:
     - name: Create or update umbrella chart release
       env:
         PACKAGE: umbrella-artifacts/osac-installer/osac-${{ env.VERSION }}.tgz
+        IMAGES: umbrella-artifacts/images.txt
       run: |
         set -euo pipefail
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py

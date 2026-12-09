@@ -19,8 +19,8 @@ on:  # yamllint disable-line rule:truthy
       kind:
         description: >-
           Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
-          it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
+          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit,
+          release-scripts or it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
       dir:
@@ -958,6 +958,17 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      # --- unit tests of the release automation helpers (mocked GitHub CLI)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'release-scripts'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'release-scripts'
+      - name: Run umbrella release tests
+        if: inputs.kind == 'release-scripts'
+        run: uv run --no-project --with pyyaml==6.0.3 python -m unittest discover -s .github/scripts -p 'test_umbrella_release.py' -v
       - name: Test MCP Keycloak reconciliation
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

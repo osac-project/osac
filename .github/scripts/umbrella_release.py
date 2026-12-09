@@ -1,4 +1,4 @@
-"""Publish package-derived platform notes without changing immutable tags."""
+"""Publish package-derived platform notes and image inventory without changing immutable tags."""
 
 import argparse
 import html
@@ -14,6 +14,12 @@ from typing import Any
 import yaml
 
 STABLE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z.-]+)?$")
+IMAGE_HEADER = re.compile(
+    r"^# osac: source=v(?P<source>\S+) \((?P<commit>[0-9a-f]{7,40})\), "
+    r"values=(?P<values>\S+), "
+    r"chart=oci://(?P<chart>\S+)/osac:(?P<version>\S+)\s*$",
+    re.MULTILINE,
+)
 PACKAGE_URL = "https://github.com/orgs/osac-project/packages/container/package/charts%2Fosac"
 GUIDE = "docs/guides/installation/customer-install-guide.md"
 
@@ -27,6 +33,24 @@ def stable_key(version: str) -> tuple[int, ...] | None:
     """Order stable SemVer cores numerically while excluding evaluation versions."""
     match = STABLE.fullmatch(version)
     return tuple(map(int, match.groups())) if match else None
+
+
+def read_image_inventory(images: Path, version: str) -> str:
+    """Validate that the generated inventory belongs to this exact chart version."""
+    try:
+        inventory = images.read_text()
+    except OSError as error:
+        raise ValueError(f"image inventory is not readable: {images}") from error
+    references = [line.strip() for line in inventory.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if not references:
+        raise ValueError(f"image inventory contains no image references: {images}")
+    headers = list(IMAGE_HEADER.finditer(inventory))
+    if len(headers) != 1:
+        raise ValueError("image inventory must contain exactly one '# osac:' chart source header")
+    inventory_version = headers[0].group("version")
+    if inventory_version != version:
+        raise ValueError(f"image inventory chart version {inventory_version!r} does not match release {version!r}")
+    return inventory
 
 
 def package_manifest(package: Path, version: str) -> dict[str, Any]:
@@ -122,6 +146,21 @@ helm install osac oci://ghcr.io/osac-project/charts/osac --version '{version}' \
   --wait --timeout 40m
 ```
 
+### Disconnected image inventory
+
+This release attaches `images.txt`, generated from the same packaged chart and
+the release job's delivery values. Download the exact inventory for this version:
+
+```sh
+gh release download osac/v{version} --repo {repo} --pattern images.txt
+```
+
+The inventory lists image references only. Coverage follows the release job's
+dev instance values; optional images not enabled there, such as the M360
+metering adapter, are not listed. The inventory does not by itself establish
+disconnected-installation support; follow the customer installation guide's
+mirroring and IDMS/ITMS steps.
+
 ### Upgrade notes
 
 This manifest is a version inventory, not a compatibility or migration guarantee.
@@ -162,11 +201,13 @@ def slack_chart_summary(package: Path, version: str, component_versions: dict[st
     return summary
 
 
-def publish(package: Path, version: str, component_versions: dict[str, str], repo: str) -> None:
-    """Publish the inventory and notes while preserving any newer stable Latest."""
+def publish(package: Path, images: Path, version: str, component_versions: dict[str, str], repo: str) -> None:
+    """Publish the chart inventory, notes, and image list while preserving Latest."""
+    inventory = read_image_inventory(images, version)
     manifest = package_manifest(package, version)
     notes = release_notes(manifest, component_versions, repo)
     Path("umbrella-dependencies.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    Path("images.txt").write_text(inventory)
     Path("umbrella-release-notes.md").write_text(notes)
     pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"))
     releases = [release for page in pages for release in page]
@@ -194,7 +235,7 @@ def publish(package: Path, version: str, component_versions: dict[str, str], rep
         f"--prerelease={'false' if current else 'true'}",
         "--draft=false",
     )
-    gh("release", "upload", tag, "umbrella-dependencies.json", "--repo", repo, "--clobber")
+    gh("release", "upload", tag, "umbrella-dependencies.json", "images.txt", "--repo", repo, "--clobber")
 
 
 if __name__ == "__main__":
@@ -202,9 +243,10 @@ if __name__ == "__main__":
     parser.add_argument("--slack-summary", action="store_true", help="Print the chart inventory without publishing")
     arguments = parser.parse_args()
     package = Path(os.environ["PACKAGE"])
+    images = Path(os.environ.get("IMAGES", "images.txt"))
     version = os.environ["VERSION"]
     component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
     if arguments.slack_summary:
         print(slack_chart_summary(package, version, component_versions))
     else:
-        publish(package, version, component_versions, os.environ["REPO"])
+        publish(package, images, version, component_versions, os.environ["REPO"])

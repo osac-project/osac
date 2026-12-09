@@ -200,7 +200,8 @@ for validating the release *mechanism* itself (e.g. after a change to
   metadata and `Chart.lock`, including reused versions and both operator CRD
   charts. A local dependency fallback or missing lock entry is explicitly
   labeled, not silently omitted or described as a published OCI dependency.
-  The inventory is also attached as `umbrella-dependencies.json`.
+  The chart inventory is attached as `umbrella-dependencies.json`, and the
+  exact image inventory as `images.txt`.
   Separately published `csi-driver` and `csi-backends` charts are listed in
   their own section: neither is installed by the umbrella chart.
   Notes include an exact version-pinned install command and a link to the
@@ -226,6 +227,34 @@ for validating the release *mechanism* itself (e.g. after a change to
   registry.
 - A real **staging release** to Red Hat's registry — see "Staging release
   (Konflux)" below.
+
+### Downloading the released image inventory
+
+Every umbrella release created by this workflow, including developer-preview
+prereleases, attaches `images.txt` alongside `umbrella-dependencies.json`. It is
+generated from the exact packaged chart and the release job's delivery values
+(the dev instance overlay), and its `# osac:` header records the source,
+commit, values/delivery variant, chart reference, and version. Download it by
+exact tag:
+
+```bash
+export VERSION=0.6.0
+gh release download "osac/v${VERSION}" --repo osac-project/osac --pattern images.txt
+```
+
+A developer-preview prerelease uses its exact tag too:
+
+```bash
+export VERSION=0.6.0-rc.1
+gh release download "osac/v${VERSION}" --repo osac-project/osac --pattern images.txt
+```
+
+Nightly builds do not create a GitHub Release; their `images.txt` remains a
+14-day workflow artifact and is not a durable release asset. Coverage follows
+the release job's dev instance values; optional images not enabled there, such
+as the M360 metering adapter, are not listed. The inventory is a mirroring
+input, not a claim of disconnected-installation support: follow the customer
+installation guide and the mirroring/IDMS/ITMS steps.
 
 ## Release branches and code freeze
 

@@ -1,16 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert,
-  Button,
   Content,
   EmptyState,
   EmptyStateBody,
-  Label,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  ModalVariant,
   Pagination,
   Stack,
   StackItem,
@@ -18,26 +10,20 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
-import {
-  type QuotaLimitRequest,
-  QuotaLimitRequestState,
-  QuotaLimitRequests,
-  QuotaLimits,
-  QuotaUsage,
-} from '@osac/types';
-import {
-  useDeleteResource,
-  useListResource,
-  useUpdateResource,
-} from '@osac/ui-components/api/use-resource';
+import { type QuotaLimitRequest, QuotaLimitRequestState, QuotaLimitRequests } from '@osac/types';
+import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { enabledQuotaLimitRequestsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import {
+  ResourceStatusLabel,
+  type StatusKind,
+} from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
-import { getErrorMessage } from '@osac/ui-components/utils/error';
 
+import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
 import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
@@ -54,14 +40,6 @@ interface PendingReview {
 }
 
 const PAGE_SIZE = 10;
-const CONFIRM_TITLE_ID = 'quota-request-confirm-title';
-
-const stateColor = {
-  [QuotaLimitRequestState.PENDING]: 'orange',
-  [QuotaLimitRequestState.APPROVED]: 'green',
-  [QuotaLimitRequestState.DENIED]: 'red',
-  [QuotaLimitRequestState.UNSPECIFIED]: 'grey',
-} as const;
 
 const stateLabel = (state: QuotaLimitRequestState | undefined, t: TFunction) => {
   switch (state) {
@@ -76,12 +54,18 @@ const stateLabel = (state: QuotaLimitRequestState | undefined, t: TFunction) => 
   }
 };
 
+const statusKind: Record<QuotaLimitRequestState, StatusKind> = {
+  [QuotaLimitRequestState.PENDING]: 'progressing',
+  [QuotaLimitRequestState.APPROVED]: 'ready',
+  [QuotaLimitRequestState.DENIED]: 'failed',
+  [QuotaLimitRequestState.UNSPECIFIED]: 'unspecified',
+};
+
 const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTableProps) => {
   const { t } = useTranslation();
   const { enabledServices } = useSession();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
-  const [actionError, setActionError] = useState<string>();
   const [pendingReview, setPendingReview] = useState<PendingReview>();
   const [withdrawing, setWithdrawing] = useState<QuotaLimitRequest>();
 
@@ -89,9 +73,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     filter: enabledQuotaLimitRequestsFilter(tenant, enabledServices),
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
-  });
-  const updateRequest = useUpdateResource(QuotaLimitRequests, {
-    invalidate: [QuotaLimits, QuotaUsage],
   });
   const deleteRequest = useDeleteResource(QuotaLimitRequests);
 
@@ -110,38 +91,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     }
   }, [lastPage, page]);
 
-  const review = async (request: QuotaLimitRequest, state: PendingReview['state']) => {
-    setActionError(undefined);
-    try {
-      await updateRequest.mutateAsync({
-        object: {
-          id: request.id,
-          metadata: {
-            name: request.metadata?.name,
-            tenant: request.metadata?.tenant,
-            version: request.metadata?.version,
-          },
-          status: { state },
-        },
-        updateMask: { paths: ['status.state'] },
-        lock: true,
-      });
-      addToast({
-        title:
-          state === QuotaLimitRequestState.APPROVED ? t('Request approved') : t('Request denied'),
-        variant: 'success',
-      });
-      setPendingReview(undefined);
-    } catch (caught) {
-      setActionError(getErrorMessage(caught));
-    }
-  };
-
-  const confirming = pendingReview?.request;
-  const confirmingInfo = confirming?.spec?.dimension
-    ? describeQuotaDimension(confirming.spec.dimension)
-    : undefined;
-
   return (
     <Stack hasGutter>
       <StackItem>
@@ -153,13 +102,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
             : t('Requests for this tenant. A Cloud Provider Admin approves or denies them.')}
         </Content>
       </StackItem>
-      {actionError ? (
-        <StackItem>
-          <Alert variant="danger" isInline title={t('Quota request action failed')}>
-            {actionError}
-          </Alert>
-        </StackItem>
-      ) : null}
       <StackItem>
         <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
           {requests.length === 0 ? (
@@ -187,9 +129,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                     if (canReview) {
                       actions.push({
                         label: t('Approve'),
-                        isDisabled: updateRequest.isPending || deleteRequest.isPending,
+                        isDisabled: deleteRequest.isPending,
                         onClick: () => {
-                          setActionError(undefined);
                           setPendingReview({
                             request,
                             state: QuotaLimitRequestState.APPROVED,
@@ -199,9 +140,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       actions.push({
                         label: t('Deny'),
                         isDanger: true,
-                        isDisabled: updateRequest.isPending || deleteRequest.isPending,
+                        isDisabled: deleteRequest.isPending,
                         onClick: () => {
-                          setActionError(undefined);
                           setPendingReview({
                             request,
                             state: QuotaLimitRequestState.DENIED,
@@ -213,9 +153,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       actions.push({
                         label: t('Withdraw'),
                         isDanger: true,
-                        isDisabled: updateRequest.isPending || deleteRequest.isPending,
+                        isDisabled: deleteRequest.isPending,
                         onClick: () => {
-                          setActionError(undefined);
                           setWithdrawing(request);
                         },
                       });
@@ -234,12 +173,11 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                           : '—'}
                       </Td>
                       <Td dataLabel={t('Status')}>
-                        <Label
-                          color={stateColor[state ?? QuotaLimitRequestState.UNSPECIFIED]}
-                          isCompact
-                        >
-                          {stateLabel(state, t)}
-                        </Label>
+                        <ResourceStatusLabel
+                          status={statusKind[state ?? QuotaLimitRequestState.UNSPECIFIED]}
+                          text={stateLabel(state, t)}
+                          noIcon
+                        />
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <QuotaActionsMenu
@@ -269,69 +207,13 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
           />
         </StackItem>
       ) : null}
-      <Modal
-        variant={ModalVariant.small}
-        isOpen={pendingReview !== undefined}
-        onClose={updateRequest.isPending ? undefined : () => setPendingReview(undefined)}
-        aria-labelledby={CONFIRM_TITLE_ID}
-      >
-        <ModalHeader
-          title={
-            pendingReview?.state === QuotaLimitRequestState.APPROVED
-              ? t('Approve quota request?')
-              : t('Deny quota request?')
-          }
-          titleIconVariant={
-            pendingReview?.state === QuotaLimitRequestState.DENIED ? 'warning' : undefined
-          }
-          labelId={CONFIRM_TITLE_ID}
+      {pendingReview ? (
+        <QuotaRequestReviewDialog
+          request={pendingReview.request}
+          state={pendingReview.state}
+          onClose={() => setPendingReview(undefined)}
         />
-        <ModalBody>
-          {actionError ? (
-            <Alert variant="danger" isInline title={t('Quota request action failed')}>
-              {actionError}
-            </Alert>
-          ) : null}
-          {confirming && confirmingInfo ? (
-            <Stack hasGutter>
-              <StackItem>
-                {t('{{tenant}} asked for {{value}} {{unit}} of {{dimension}}.', {
-                  tenant: confirming.metadata?.tenant ?? '',
-                  value: confirming.spec?.requestedValue?.toString() ?? '0',
-                  unit: confirmingInfo.unit,
-                  dimension: confirmingInfo.label,
-                })}
-              </StackItem>
-              <StackItem>
-                {pendingReview?.state === QuotaLimitRequestState.APPROVED
-                  ? t('Approving sets this as the tenant override.')
-                  : t('Denying changes no limit. The request becomes final.')}
-              </StackItem>
-            </Stack>
-          ) : null}
-        </ModalBody>
-        <ModalFooter>
-          <Button
-            variant={pendingReview?.state === QuotaLimitRequestState.DENIED ? 'danger' : 'primary'}
-            isDisabled={updateRequest.isPending}
-            isLoading={updateRequest.isPending}
-            onClick={() => {
-              if (pendingReview) {
-                void review(pendingReview.request, pendingReview.state);
-              }
-            }}
-          >
-            {pendingReview?.state === QuotaLimitRequestState.APPROVED ? t('Approve') : t('Deny')}
-          </Button>
-          <Button
-            variant="link"
-            onClick={() => setPendingReview(undefined)}
-            isDisabled={updateRequest.isPending}
-          >
-            {t('Cancel')}
-          </Button>
-        </ModalFooter>
-      </Modal>
+      ) : null}
       {withdrawing ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(withdrawing.spec?.dimension ?? '').label}

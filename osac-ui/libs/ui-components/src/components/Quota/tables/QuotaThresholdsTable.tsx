@@ -75,7 +75,8 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
   const [isApplying, setIsApplying] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [actionError, setActionError] = useState<string>();
+  const [applyError, setApplyError] = useState<string>();
+  const [resetError, setResetError] = useState<string>();
 
   const thresholds = useMemo(
     () =>
@@ -93,22 +94,18 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
 
   // A threshold needs a limit to watch, so only dimensions the usage report
   // prices are offered. The backend rejects a threshold without a limit.
-  const visibleDimensions: QuotaDimensionInfo[] = useMemo(
-    () =>
-      filterQuotaDimensions(
-        describeQuotaDimensions([...suggestedDimensions, ...thresholdsByDimension.keys()]),
-        enabledServices,
-      ),
-    [enabledServices, suggestedDimensions, thresholdsByDimension],
-  );
-
+  // Do not reintroduce thresholds whose limit is zero: TenantQuotasPage removes
+  // limit-0 dimensions from suggestedDimensions; row construction must come only
+  // from positive-limit suggestedDimensions, not from existing threshold keys.
   const rows = useMemo(
     () =>
-      visibleDimensions.map((info) => ({
-        info,
-        threshold: thresholdsByDimension.get(info.id),
-      })),
-    [thresholdsByDimension, visibleDimensions],
+      filterQuotaDimensions(describeQuotaDimensions(suggestedDimensions), enabledServices).map(
+        (info) => ({
+          info,
+          threshold: thresholdsByDimension.get(info.id),
+        }),
+      ),
+    [enabledServices, suggestedDimensions, thresholdsByDimension],
   );
 
   // A threshold needs a limit, so apply-to-all only targets dimensions the
@@ -141,7 +138,7 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
   };
 
   const applyToAll = async () => {
-    setActionError(undefined);
+    setApplyError(undefined);
     setIsApplying(true);
     const percent = clampPercent(applyPercent);
     try {
@@ -149,15 +146,16 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
         await savePercent(dimension.id, percent);
       }
       addToast({ title: t('Warning thresholds updated'), variant: 'success' });
+      setApplyOpen(false);
     } catch (caught) {
-      setActionError(getErrorMessage(caught));
+      setApplyError(getErrorMessage(caught));
     } finally {
       setIsApplying(false);
     }
   };
 
   const resetDefaults = async () => {
-    setActionError(undefined);
+    setResetError(undefined);
     setIsResetting(true);
     try {
       for (const threshold of thresholds) {
@@ -166,7 +164,7 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
       addToast({ title: t('Warning thresholds reset'), variant: 'success' });
       setResetOpen(false);
     } catch (caught) {
-      setActionError(getErrorMessage(caught));
+      setResetError(getErrorMessage(caught));
     } finally {
       setIsResetting(false);
     }
@@ -204,7 +202,10 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
                   <FlexItem>
                     <Button
                       variant="secondary"
-                      onClick={() => setApplyOpen(true)}
+                      onClick={() => {
+                        setApplyError(undefined);
+                        setApplyOpen(true);
+                      }}
                       isDisabled={isApplying || isResetting || applyTargets.length === 0}
                       isLoading={isApplying}
                     >
@@ -214,7 +215,10 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
                   <FlexItem>
                     <Button
                       variant="link"
-                      onClick={() => setResetOpen(true)}
+                      onClick={() => {
+                        setResetError(undefined);
+                        setResetOpen(true);
+                      }}
                       isDisabled={isApplying || isResetting || thresholds.length === 0}
                     >
                       {t('Reset defaults')}
@@ -237,13 +241,6 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           </ToolbarContent>
         </Toolbar>
       </StackItem>
-      {actionError ? (
-        <StackItem>
-          <Alert variant="danger" isInline title={t('Failed to save the warning threshold')}>
-            {actionError}
-          </Alert>
-        </StackItem>
-      ) : null}
       <StackItem>
         <Content component="p">
           {t(
@@ -313,15 +310,16 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           )}
         </ListPageBody>
       </StackItem>
-      <QuotaThresholdDialog
-        isOpen={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        tenant={tenant}
-        existing={editing}
-        initialDimension={createDimension}
-        takenDimensions={[...thresholdsByDimension.keys()]}
-        suggestedDimensions={suggestedDimensions}
-      />
+      {dialogOpen ? (
+        <QuotaThresholdDialog
+          onClose={() => setDialogOpen(false)}
+          tenant={tenant}
+          existing={editing}
+          initialDimension={createDimension}
+          takenDimensions={[...thresholdsByDimension.keys()]}
+          suggestedDimensions={suggestedDimensions}
+        />
+      ) : null}
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}
@@ -352,15 +350,23 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           labelId={APPLY_TITLE_ID}
         />
         <ModalBody>
-          {t('This overwrites every custom threshold in the tenant with the same percentage.')}
+          <Stack hasGutter>
+            {applyError ? (
+              <StackItem>
+                <Alert variant="danger" isInline title={t('Failed to save the warning threshold')}>
+                  {applyError}
+                </Alert>
+              </StackItem>
+            ) : null}
+            <StackItem>
+              {t('This overwrites every custom threshold in the tenant with the same percentage.')}
+            </StackItem>
+          </Stack>
         </ModalBody>
         <ModalFooter>
           <Button
             variant="primary"
-            onClick={() => {
-              setApplyOpen(false);
-              void applyToAll();
-            }}
+            onClick={() => void applyToAll()}
             isDisabled={isApplying}
             isLoading={isApplying}
           >
@@ -383,9 +389,20 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           labelId={RESET_TITLE_ID}
         />
         <ModalBody>
-          {t(
-            'This deletes every tenant-level warning threshold and returns all dimensions to the 80% default.',
-          )}
+          <Stack hasGutter>
+            {resetError ? (
+              <StackItem>
+                <Alert variant="danger" isInline title={t('Failed to save the warning threshold')}>
+                  {resetError}
+                </Alert>
+              </StackItem>
+            ) : null}
+            <StackItem>
+              {t(
+                'This deletes every tenant-level warning threshold and returns all dimensions to the 80% default.',
+              )}
+            </StackItem>
+          </Stack>
         </ModalBody>
         <ModalFooter>
           <Button

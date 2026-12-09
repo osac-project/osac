@@ -34,7 +34,6 @@ import {
 } from '../utils/quotaDimensions';
 
 interface QuotaLimitDialogProps {
-  isOpen: boolean;
   onClose: () => void;
   tenant: string;
   project: string;
@@ -53,7 +52,6 @@ interface QuotaLimitValues {
 }
 
 const QuotaLimitDialog = ({
-  isOpen,
   onClose,
   tenant,
   project,
@@ -71,6 +69,7 @@ const QuotaLimitDialog = ({
   const createLimit = useCreateResource(QuotaLimits, { invalidate: [QuotaUsage] });
   const updateLimit = useUpdateResource(QuotaLimits, { invalidate: [QuotaUsage] });
   const projectScope = scope === QuotaScope.PROJECT && project !== '';
+  const saveError = createLimit.error ?? updateLimit.error;
 
   const options = useMemo(() => {
     const ids = new Set([
@@ -128,12 +127,6 @@ const QuotaLimitDialog = ({
     [enabledServices, existing, maxDimensions, projectScope, t, takenDimensions],
   );
 
-  const closeIfIdle = (isSubmitting: boolean) => {
-    if (!isSubmitting) {
-      onClose();
-    }
-  };
-
   const dimensionOptions = useMemo(
     () =>
       options.map((option) => ({ value: option.id, label: `${option.label} (${option.unit})` })),
@@ -143,33 +136,23 @@ const QuotaLimitDialog = ({
   return (
     <Modal
       variant={ModalVariant.small}
-      isOpen={isOpen}
-      onClose={() => onClose()}
+      isOpen={true}
+      onClose={onClose}
       aria-labelledby="quota-limit-dialog-title"
     >
       <Formik
-        key={`${isOpen ? 'open' : 'closed'}-${existing?.id ?? 'new'}-${initialDimension ?? ''}`}
         initialValues={initialValues}
         validationSchema={validationSchema}
         validateOnMount
         enableReinitialize
-        onSubmit={async (values, helpers) => {
-          helpers.setStatus(undefined);
+        onSubmit={async (values) => {
           try {
             if (existing) {
               await updateLimit.mutateAsync({
                 object: {
                   id: existing.id,
-                  metadata: {
-                    name: existing.metadata?.name ?? quotaResourceName(values.dimension),
-                    tenant,
-                    project,
-                    version: existing.metadata?.version,
-                  },
-                  spec: { dimension: values.dimension, value: values.value ?? 0n },
+                  spec: { value: values.value ?? 0n },
                 },
-                updateMask: { paths: ['spec.value'] },
-                lock: true,
               });
             } else {
               await createLimit.mutateAsync({
@@ -194,14 +177,10 @@ const QuotaLimitDialog = ({
               variant: 'success',
             });
             onClose();
-          } catch (caught) {
-            helpers.setStatus(getErrorMessage(caught));
-          } finally {
-            helpers.setSubmitting(false);
-          }
+          } catch {}
         }}
       >
-        {({ values, status, isSubmitting, isValid, submitForm }) => {
+        {({ values, isSubmitting, isValid, submitForm }) => {
           const selectedInfo = values.dimension
             ? describeQuotaDimension(values.dimension)
             : undefined;
@@ -224,13 +203,6 @@ const QuotaLimitDialog = ({
               />
               <ModalBody>
                 <Stack hasGutter>
-                  {status ? (
-                    <StackItem>
-                      <Alert variant="danger" isInline title={t('Failed to save the quota limit')}>
-                        {status}
-                      </Alert>
-                    </StackItem>
-                  ) : null}
                   <StackItem>
                     <OsacForm>
                       <TypeaheadField
@@ -265,6 +237,13 @@ const QuotaLimitDialog = ({
                       />
                     </OsacForm>
                   </StackItem>
+                  {saveError ? (
+                    <StackItem>
+                      <Alert variant="danger" isInline title={t('Failed to save the quota limit')}>
+                        {getErrorMessage(saveError)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>
@@ -276,11 +255,7 @@ const QuotaLimitDialog = ({
                 >
                   {existing ? t('Save') : t('Create')}
                 </Button>
-                <Button
-                  variant="link"
-                  onClick={() => closeIfIdle(isSubmitting)}
-                  isDisabled={isSubmitting}
-                >
+                <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
                   {t('Cancel')}
                 </Button>
               </ModalFooter>

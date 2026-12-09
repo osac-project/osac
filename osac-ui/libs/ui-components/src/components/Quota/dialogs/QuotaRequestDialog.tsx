@@ -39,7 +39,6 @@ import {
 import { pendingQuotaLimitRequestsFilter } from '../utils/quotaFilters';
 
 interface QuotaRequestDialogProps {
-  isOpen: boolean;
   onClose: () => void;
   tenant: string;
 }
@@ -49,23 +48,19 @@ interface QuotaRequestValues {
   requestedValue?: bigint;
 }
 
-const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps) => {
+const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
   const { t } = useTranslation();
   const { enabledServices } = useSession();
   const { addToast } = useToast();
-  const createRequest = useCreateResource(QuotaLimitRequests);
-  const { data: usageReply } = useGetResource(
-    QuotaUsage,
-    { tenant },
-    { enabled: isOpen && tenant !== '' },
-  );
+  const createRequest = useCreateResource(QuotaLimitRequests, { invalidate: [QuotaUsage] });
+  const { data: usageReply } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
   const { data: pendingReply } = useListResource(
     QuotaLimitRequests,
     {
       filter: pendingQuotaLimitRequestsFilter(tenant, enabledServices),
       limit: 100,
     },
-    { enabled: isOpen && tenant !== '' },
+    { enabled: tenant !== '' },
   );
   const pendingDimensions = useMemo(
     () => (pendingReply?.items ?? []).map((request) => request.spec?.dimension ?? ''),
@@ -125,17 +120,15 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
   return (
     <Modal
       variant={ModalVariant.small}
-      isOpen={isOpen}
+      isOpen={true}
       onClose={onClose}
       aria-labelledby="quota-request-dialog-title"
     >
       <Formik<QuotaRequestValues>
-        key={isOpen ? 'open' : 'closed'}
         initialValues={{ dimension: '', requestedValue: undefined }}
         validationSchema={validationSchema}
         validateOnMount
-        onSubmit={async (values, helpers) => {
-          helpers.setStatus(undefined);
+        onSubmit={async (values) => {
           try {
             await createRequest.mutateAsync({
               object: {
@@ -151,14 +144,10 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
             });
             addToast({ title: t('Quota increase requested'), variant: 'success' });
             onClose();
-          } catch (caught) {
-            helpers.setStatus(getErrorMessage(caught));
-          } finally {
-            helpers.setSubmitting(false);
-          }
+          } catch {}
         }}
       >
-        {({ values, status, isSubmitting, isValid, submitForm }) => {
+        {({ values, isSubmitting, isValid, submitForm }) => {
           const info = values.dimension ? describeQuotaDimension(values.dimension) : undefined;
           return (
             <>
@@ -168,13 +157,6 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
               />
               <ModalBody>
                 <Stack hasGutter>
-                  {status ? (
-                    <StackItem>
-                      <Alert variant="danger" isInline title={t('Failed to request the increase')}>
-                        {status}
-                      </Alert>
-                    </StackItem>
-                  ) : null}
                   <StackItem>
                     <OsacForm>
                       <TypeaheadField
@@ -196,6 +178,13 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
                       />
                     </OsacForm>
                   </StackItem>
+                  {createRequest.error ? (
+                    <StackItem>
+                      <Alert variant="danger" isInline title={t('Failed to request the increase')}>
+                        {getErrorMessage(createRequest.error)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>

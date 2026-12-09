@@ -28,11 +28,7 @@ const TenantProjectsTab = () => {
   );
 
   useEffect(() => {
-    if (projects.length === 0) {
-      setSelectedProject('');
-      return;
-    }
-    if (!projects.some((project) => project.project === selectedProject)) {
+    if (!selectedProject && projects.length > 0) {
       setSelectedProject(projects[0].project);
     }
   }, [projects, selectedProject]);
@@ -60,7 +56,6 @@ const TenantProjectsTab = () => {
           project={selectedProject}
           scope={QuotaScope.PROJECT}
           usageDimensions={projectRows}
-          canEdit
           baselineLimits={ceilings}
           maxLimits={ceilings}
           toolbarStart={

@@ -161,14 +161,15 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
           )}
         </ListPageBody>
       </StackItem>
-      <QuotaDefaultLimitDialog
-        isOpen={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        existing={editing}
-        takenDimensions={takenDimensions}
-        initialDimension={createDimension}
-        dimensions={dimensions}
-      />
+      {dialogOpen ? (
+        <QuotaDefaultLimitDialog
+          onClose={() => setDialogOpen(false)}
+          existing={editing}
+          takenDimensions={takenDimensions}
+          initialDimension={createDimension}
+          dimensions={dimensions}
+        />
+      ) : null}
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}

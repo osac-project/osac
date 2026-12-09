@@ -6,6 +6,8 @@ import {
   Select,
   SelectList,
   SelectOption,
+  Stack,
+  StackItem,
 } from '@patternfly/react-core';
 import BuildingIcon from '@patternfly/react-icons/dist/esm/icons/building-icon';
 
@@ -60,63 +62,76 @@ const ProviderTenantsTab = () => {
     [enabledServices],
   );
 
-  return (
-    <ListPageBody isLoading={tenantsLoading || usageLoading} error={tenantsError ?? usageError}>
-      {tenants.length === 0 ? (
-        <EmptyState titleText={t('No tenants found')} headingLevel="h2">
-          <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
-        </EmptyState>
-      ) : (
-        <QuotaLimitsTable
-          tenant={selectedTenant}
-          project=""
-          scope={QuotaScope.TENANT}
-          usageDimensions={usageReply?.report?.dimensions ?? []}
-          dimensions={dimensions}
-          canEdit
-          externalLoading={usageLoading}
-          externalError={usageError}
-          toolbarStart={
-            <Select
-              isOpen={tenantMenuOpen}
-              selected={selectedTenant}
-              onOpenChange={setTenantMenuOpen}
-              onSelect={(_event, value) => {
-                setSelectedTenant(String(value));
-                setTenantMenuOpen(false);
-              }}
-              shouldFocusToggleOnSelect
-              toggle={(ref) => (
-                <MenuToggle
-                  ref={ref}
-                  id="provider-quota-tenant"
-                  onClick={() => setTenantMenuOpen((open) => !open)}
-                  isExpanded={tenantMenuOpen}
-                  isFullWidth
-                  icon={<BuildingIcon />}
-                  aria-label={t('Select tenant')}
-                >
-                  {selectedTenant
-                    ? t('Tenant: {{tenant}}', { tenant: selectedTenant })
-                    : t('Select tenant')}
-                </MenuToggle>
-              )}
-            >
-              <SelectList>
-                {tenants.map((tenant) => {
-                  const name = tenant.metadata?.name ?? '';
-                  return (
-                    <SelectOption key={name} value={name} isSelected={name === selectedTenant}>
-                      {name}
-                    </SelectOption>
-                  );
-                })}
-              </SelectList>
-            </Select>
-          }
-        />
+  if (tenantsLoading) {
+    return <ListPageBody isLoading error={undefined} />;
+  }
+
+  if (tenantsError) {
+    return <ListPageBody isLoading={false} error={tenantsError} />;
+  }
+
+  if (tenants.length === 0) {
+    return (
+      <EmptyState titleText={t('No tenants found')} headingLevel="h2">
+        <EmptyStateBody>{t('No tenants are available yet.')}</EmptyStateBody>
+      </EmptyState>
+    );
+  }
+
+  const tenantSelector = (
+    <Select
+      isOpen={tenantMenuOpen}
+      selected={selectedTenant}
+      onOpenChange={setTenantMenuOpen}
+      onSelect={(_event, value) => {
+        setSelectedTenant(String(value));
+        setTenantMenuOpen(false);
+      }}
+      shouldFocusToggleOnSelect
+      toggle={(ref) => (
+        <MenuToggle
+          ref={ref}
+          id="provider-quota-tenant"
+          onClick={() => setTenantMenuOpen((open) => !open)}
+          isExpanded={tenantMenuOpen}
+          isFullWidth
+          icon={<BuildingIcon />}
+          aria-label={t('Select tenant')}
+        >
+          {selectedTenant
+            ? t('Tenant: {{tenant}}', { tenant: selectedTenant })
+            : t('Select tenant')}
+        </MenuToggle>
       )}
-    </ListPageBody>
+    >
+      <SelectList>
+        {tenants.map((tenant) => {
+          const name = tenant.metadata?.name ?? '';
+          return (
+            <SelectOption key={name} value={name} isSelected={name === selectedTenant}>
+              {name}
+            </SelectOption>
+          );
+        })}
+      </SelectList>
+    </Select>
+  );
+
+  return (
+    <Stack hasGutter>
+      <StackItem>{tenantSelector}</StackItem>
+      <StackItem>
+        <ListPageBody isLoading={usageLoading} error={usageError}>
+          <QuotaLimitsTable
+            tenant={selectedTenant}
+            project=""
+            scope={QuotaScope.TENANT}
+            usageDimensions={usageReply?.report?.dimensions ?? []}
+            dimensions={dimensions}
+          />
+        </ListPageBody>
+      </StackItem>
+    </Stack>
   );
 };
 

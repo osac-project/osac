@@ -106,7 +106,6 @@ const renderTenant = (enabledServices = [ServiceTier.CAAS, ServiceTier.VMAAS, Se
         project=""
         scope={QuotaScope.TENANT}
         usageDimensions={tenantUsage}
-        canEdit
       />
     </TestProviders>,
   );
@@ -122,7 +121,6 @@ const renderProject = (items: QuotaLimit[] = [], usage = projectUsage) => {
         project="storefront"
         scope={QuotaScope.PROJECT}
         usageDimensions={usage}
-        canEdit
         baselineLimits={ceilings}
         maxLimits={ceilings}
       />
@@ -226,15 +224,8 @@ describe('QuotaLimitsTable', () => {
       expect(updateLimit.mutateAsync).toHaveBeenCalledWith({
         object: expect.objectContaining({
           id: 'limit-storefront-compute.vcpus',
-          metadata: expect.objectContaining({
-            name: 'compute.vcpus',
-            tenant: 'tenant1',
-            project: 'storefront',
-          }),
-          spec: expect.objectContaining({ dimension: 'compute.vcpus', value: 8n }),
+          spec: expect.objectContaining({ value: 8n }),
         }),
-        updateMask: { paths: ['spec.value'] },
-        lock: true,
       }),
     );
   });

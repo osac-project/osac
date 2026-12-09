@@ -71,11 +71,8 @@ describe('QuotaRequestsTable', () => {
     expect(updateRequest.mutateAsync).toHaveBeenCalledWith({
       object: {
         id: 'request-vcpus',
-        metadata: { name: 'compute-vcpus', tenant: 'tenant1', version: 2 },
         status: { state: QuotaLimitRequestState.APPROVED },
       },
-      updateMask: { paths: ['status.state'] },
-      lock: true,
     });
   });
 
@@ -96,11 +93,8 @@ describe('QuotaRequestsTable', () => {
     expect(updateRequest.mutateAsync).toHaveBeenCalledWith({
       object: {
         id: 'request-vcpus',
-        metadata: { name: 'compute-vcpus', tenant: 'tenant1', version: 2 },
         status: { state: QuotaLimitRequestState.DENIED },
       },
-      updateMask: { paths: ['status.state'] },
-      lock: true,
     });
   });
 

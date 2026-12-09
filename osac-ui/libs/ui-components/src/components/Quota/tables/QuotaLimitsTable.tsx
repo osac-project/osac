@@ -53,7 +53,6 @@ interface QuotaLimitsTableProps {
   scope: QuotaScope;
   usageDimensions: readonly QuotaUsageRow[];
   dimensions?: readonly QuotaDimensionInfo[];
-  canEdit: boolean;
   /**
    * The limits above the editable scope: the platform defaults for a tenant
    * override, or the tenant and ancestor ceilings for a project limit.
@@ -61,10 +60,6 @@ interface QuotaLimitsTableProps {
   baselineLimits?: ReadonlyMap<string, bigint>;
   /** The maximum each project limit may reach; omitted for tenant overrides. */
   maxLimits?: ReadonlyMap<string, bigint>;
-  /** Loading from the scope the table belongs to, such as the tenant usage report. */
-  externalLoading?: boolean;
-  /** Error from the scope the table belongs to, kept out of the toolbar. */
-  externalError?: unknown;
   toolbarStart?: ReactNode;
 }
 
@@ -80,11 +75,8 @@ const QuotaLimitsTable = ({
   scope,
   usageDimensions,
   dimensions,
-  canEdit,
   baselineLimits,
   maxLimits,
-  externalLoading = false,
-  externalError,
   toolbarStart,
 }: QuotaLimitsTableProps) => {
   const { t } = useTranslation();
@@ -183,14 +175,10 @@ const QuotaLimitsTable = ({
     [maxLimits],
   );
 
-  const tableError = error ?? (projectScope ? undefined : defaultsError) ?? externalError;
+  const tableError = error ?? (projectScope ? undefined : defaultsError);
   const tableReady =
-    !isLoading &&
-    !isPlaceholderData &&
-    !externalLoading &&
-    !tableError &&
-    (projectScope || !defaultsLoading);
-  const editable = canEdit && tableReady;
+    !isLoading && !isPlaceholderData && !tableError && (projectScope || !defaultsLoading);
+  const editable = tableReady;
   const baselineLabel = projectScope ? t('Ceiling') : t('Default');
   const limitLabel = projectScope ? t('Project limit') : t('Override');
   const emptyMessage = projectScope
@@ -225,9 +213,7 @@ const QuotaLimitsTable = ({
       </StackItem>
       <StackItem>
         <ListPageBody
-          isLoading={
-            isLoading || isPlaceholderData || externalLoading || (!projectScope && defaultsLoading)
-          }
+          isLoading={isLoading || isPlaceholderData || (!projectScope && defaultsLoading)}
           error={tableError}
         >
           {rows.length === 0 ? (
@@ -248,7 +234,7 @@ const QuotaLimitsTable = ({
                   <Th>{limitLabel}</Th>
                   <Th>{t('Usage')}</Th>
                   <Th>{t('Status')}</Th>
-                  {canEdit ? <Th aria-label={t('Actions')} /> : null}
+                  <Th aria-label={t('Actions')} />
                 </Tr>
               </Thead>
               <Tbody>
@@ -282,27 +268,25 @@ const QuotaLimitsTable = ({
                       <Td dataLabel={t('Status')}>
                         <QuotaStatusLabel usage={used} limit={effective} />
                       </Td>
-                      {canEdit ? (
-                        <Td dataLabel={t('Actions')} isActionCell>
-                          {editable ? (
-                            <QuotaActionsMenu
-                              ariaLabel={t('Actions for {{label}}', { label: info.label })}
-                              actions={
-                                limit
-                                  ? [
-                                      { label: t('Edit'), onClick: () => openEdit(limit) },
-                                      {
-                                        label: t('Clear'),
-                                        isDanger: true,
-                                        onClick: () => setDeleting(limit),
-                                      },
-                                    ]
-                                  : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
-                              }
-                            />
-                          ) : null}
-                        </Td>
-                      ) : null}
+                      <Td dataLabel={t('Actions')} isActionCell>
+                        {editable ? (
+                          <QuotaActionsMenu
+                            ariaLabel={t('Actions for {{label}}', { label: info.label })}
+                            actions={
+                              limit
+                                ? [
+                                    { label: t('Edit'), onClick: () => openEdit(limit) },
+                                    {
+                                      label: t('Clear'),
+                                      isDanger: true,
+                                      onClick: () => setDeleting(limit),
+                                    },
+                                  ]
+                                : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
+                            }
+                          />
+                        ) : null}
+                      </Td>
                     </Tr>
                   );
                 })}
@@ -311,19 +295,20 @@ const QuotaLimitsTable = ({
           )}
         </ListPageBody>
       </StackItem>
-      <QuotaLimitDialog
-        isOpen={dialogOpen}
-        onClose={() => setDialogOpen(false)}
-        tenant={tenant}
-        project={projectScope ? project : ''}
-        scope={scope}
-        existing={editing}
-        suggestedDimensions={rows.map((row) => row.info.id)}
-        takenDimensions={takenDimensions}
-        initialDimension={createDimension}
-        catalog={dimensions}
-        maxDimensions={maxDimensions}
-      />
+      {dialogOpen ? (
+        <QuotaLimitDialog
+          onClose={() => setDialogOpen(false)}
+          tenant={tenant}
+          project={projectScope ? project : ''}
+          scope={scope}
+          existing={editing}
+          suggestedDimensions={rows.map((row) => row.info.id)}
+          takenDimensions={takenDimensions}
+          initialDimension={createDimension}
+          catalog={dimensions}
+          maxDimensions={maxDimensions}
+        />
+      ) : null}
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}

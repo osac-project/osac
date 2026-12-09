@@ -13,7 +13,8 @@ import {
 import { Formik } from 'formik';
 import * as Yup from 'yup';
 
-import type { QuotaThreshold } from '@osac/types';
+import { QuotaScope, type QuotaThreshold, QuotaThresholds } from '@osac/types';
+import { useCreateResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import IntegerField from '@osac/ui-components/components/Form/base/IntegerField';
 import TypeaheadField from '@osac/ui-components/components/Form/base/TypeaheadField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
@@ -28,10 +29,9 @@ import {
   filterQuotaDimensions,
   isQuotaDimensionEnabled,
 } from '../utils/quotaDimensions';
-import { useSaveTenantThreshold } from '../utils/useSaveTenantThreshold';
+import { quotaResourceName } from '../utils/quotaDimensions';
 
 interface QuotaThresholdDialogProps {
-  isOpen: boolean;
   onClose: () => void;
   tenant: string;
   existing?: QuotaThreshold;
@@ -46,7 +46,6 @@ interface QuotaThresholdValues {
 }
 
 const QuotaThresholdDialog = ({
-  isOpen,
   onClose,
   tenant,
   existing,
@@ -57,7 +56,9 @@ const QuotaThresholdDialog = ({
   const { t } = useTranslation();
   const { enabledServices } = useSession();
   const { addToast } = useToast();
-  const { save: saveThreshold, isSaving } = useSaveTenantThreshold();
+  const createThreshold = useCreateResource(QuotaThresholds);
+  const updateThreshold = useUpdateResource(QuotaThresholds);
+  const saveError = createThreshold.error ?? updateThreshold.error;
 
   const options = useMemo(() => {
     const ids = new Set(suggestedDimensions);
@@ -107,12 +108,11 @@ const QuotaThresholdDialog = ({
   return (
     <Modal
       variant={ModalVariant.small}
-      isOpen={isOpen}
+      isOpen={true}
       onClose={onClose}
       aria-labelledby="quota-threshold-dialog-title"
     >
       <Formik<QuotaThresholdValues>
-        key={`${isOpen ? 'open' : 'closed'}-${existing?.id ?? 'new'}-${initialDimension ?? ''}`}
         initialValues={{
           dimension: existing?.spec?.dimension ?? initialDimension ?? '',
           percent: existing?.spec?.percent,
@@ -120,28 +120,36 @@ const QuotaThresholdDialog = ({
         validationSchema={validationSchema}
         validateOnMount
         enableReinitialize
-        onSubmit={async (values, helpers) => {
-          helpers.setStatus(undefined);
+        onSubmit={async (values) => {
           try {
-            await saveThreshold({
-              tenant,
-              dimension: values.dimension,
-              percent: values.percent ?? 0,
-              existing,
-            });
+            if (existing) {
+              await updateThreshold.mutateAsync({
+                object: {
+                  id: existing.id,
+                  spec: { percent: values.percent ?? 0 },
+                },
+              });
+            } else {
+              await createThreshold.mutateAsync({
+                object: {
+                  metadata: { name: quotaResourceName(values.dimension), tenant, project: '' },
+                  spec: {
+                    dimension: values.dimension,
+                    percent: values.percent ?? 0,
+                    scope: QuotaScope.TENANT,
+                  },
+                },
+              });
+            }
             addToast({
               title: existing ? t('Warning threshold updated') : t('Warning threshold created'),
               variant: 'success',
             });
             onClose();
-          } catch (caught) {
-            helpers.setStatus(getErrorMessage(caught));
-          } finally {
-            helpers.setSubmitting(false);
-          }
+          } catch {}
         }}
       >
-        {({ values, status, isSubmitting, isValid, submitForm }) => {
+        {({ values, isSubmitting, isValid, submitForm }) => {
           const info = values.dimension ? describeQuotaDimension(values.dimension) : undefined;
           return (
             <>
@@ -151,13 +159,6 @@ const QuotaThresholdDialog = ({
               />
               <ModalBody>
                 <Stack hasGutter>
-                  {status ? (
-                    <StackItem>
-                      <Alert variant="danger" isInline title={t('Failed to save the threshold')}>
-                        {status}
-                      </Alert>
-                    </StackItem>
-                  ) : null}
                   <StackItem>
                     <OsacForm>
                       <TypeaheadField
@@ -176,18 +177,25 @@ const QuotaThresholdDialog = ({
                       />
                     </OsacForm>
                   </StackItem>
+                  {saveError ? (
+                    <StackItem>
+                      <Alert variant="danger" isInline title={t('Failed to save the threshold')}>
+                        {getErrorMessage(saveError)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>
                 <Button
                   variant="primary"
                   onClick={() => void submitForm()}
-                  isDisabled={!isValid || isSubmitting || isSaving}
-                  isLoading={isSubmitting || isSaving}
+                  isDisabled={!isValid || isSubmitting}
+                  isLoading={isSubmitting}
                 >
                   {existing ? t('Save') : t('Create')}
                 </Button>
-                <Button variant="link" onClick={onClose} isDisabled={isSubmitting || isSaving}>
+                <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
                   {t('Cancel')}
                 </Button>
               </ModalFooter>

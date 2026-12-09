@@ -62,7 +62,6 @@ describe('QuotaThresholdsTable', () => {
     } as never);
     vi.mocked(quotaApi.useSaveTenantThreshold).mockReturnValue({
       save: vi.fn(),
-      isSaving: false,
     } as never);
     vi.mocked(useDeleteResource).mockReturnValue({
       mutate: vi.fn(),

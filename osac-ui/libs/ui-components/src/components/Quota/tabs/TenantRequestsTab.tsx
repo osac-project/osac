@@ -22,11 +22,9 @@ const TenantRequestsTab = () => {
       <StackItem>
         <QuotaRequestsTable tenant={tenantId} canReview={false} canWithdraw />
       </StackItem>
-      <QuotaRequestDialog
-        isOpen={requestOpen}
-        onClose={() => setRequestOpen(false)}
-        tenant={tenantId}
-      />
+      {requestOpen ? (
+        <QuotaRequestDialog onClose={() => setRequestOpen(false)} tenant={tenantId} />
+      ) : null}
     </Stack>
   );
 };

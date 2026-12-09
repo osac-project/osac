@@ -19,16 +19,8 @@ export const useSaveTenantThreshold = () => {
       await update.mutateAsync({
         object: {
           id: existing.id,
-          metadata: {
-            name: existing.metadata?.name ?? quotaResourceName(dimension),
-            tenant,
-            project: '',
-            version: existing.metadata?.version,
-          },
-          spec: { dimension, percent, scope: QuotaScope.TENANT },
+          spec: { percent },
         },
-        updateMask: { paths: ['spec.percent'] },
-        lock: true,
       });
       return;
     }
@@ -39,5 +31,5 @@ export const useSaveTenantThreshold = () => {
       },
     });
   };
-  return { save, isSaving: create.isPending || update.isPending };
+  return { save };
 };

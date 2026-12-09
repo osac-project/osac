@@ -7,6 +7,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getVisibleFieldError } from '../fieldError';
 import { useShowFieldValidationErrors } from '../FieldValidationContext';
 import { FormFieldHelper, getFormFieldHelperDescribedBy } from '../FormFieldHelper';
+import { useTrimmedInput } from '../useTrimmedInput';
 
 export interface TypeaheadFieldOption {
   value: string;
@@ -42,6 +43,9 @@ const TypeaheadField = ({
   const showValidationErrors = useShowFieldValidationErrors();
   const error = getVisibleFieldError(meta, showValidationErrors);
   const describedBy = getFormFieldHelperDescribedBy(fieldId, error, helperText);
+  const trimmedInput = useTrimmedInput(field.value, (value) => {
+    void helpers.setValue(value, true);
+  });
 
   const typeaheadOptions: TypeaheadSelectOption[] = options.map((option) => ({
     value: option.value,
@@ -59,9 +63,10 @@ const TypeaheadField = ({
         placeholder={placeholder ?? t('Select or type a value')}
         isDisabled={isDisabled}
         onSelect={(_event, value) => {
-          void helpers.setValue(String(value), true);
+          trimmedInput.onChange(String(value));
           void helpers.setTouched(true, false);
         }}
+        onInputChange={(value) => trimmedInput.onChange(value)}
         onClearSelection={() => {
           void helpers.setValue('', true);
           void helpers.setTouched(true, false);

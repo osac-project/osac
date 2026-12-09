@@ -39,7 +39,6 @@ import {
 } from '../utils/quotaDimensions';
 
 interface QuotaDefaultLimitDialogProps {
-  isOpen: boolean;
   onClose: () => void;
   existing?: QuotaDefaultLimit;
   takenDimensions?: readonly string[];
@@ -53,7 +52,6 @@ interface QuotaDefaultLimitValues {
 }
 
 const QuotaDefaultLimitDialog = ({
-  isOpen,
   onClose,
   existing,
   takenDimensions = [],
@@ -66,6 +64,7 @@ const QuotaDefaultLimitDialog = ({
   const createDefault = useCreateResource(QuotaDefaultLimits, { invalidate: [QuotaUsage] });
   const updateDefault = useUpdateResource(QuotaDefaultLimits, { invalidate: [QuotaUsage] });
   const deleteDefault = useDeleteResource(QuotaDefaultLimits, { invalidate: [QuotaUsage] });
+  const saveError = createDefault.error ?? updateDefault.error ?? deleteDefault.error;
 
   const options = useMemo(() => {
     const ids = new Set((dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id));
@@ -75,7 +74,12 @@ const QuotaDefaultLimitDialog = ({
     if (initialDimension) {
       ids.add(initialDimension);
     }
-    return filterQuotaDimensions(describeQuotaDimensions([...ids]), enabledServices);
+    return filterQuotaDimensions(
+      describeQuotaDimensions([...ids]).filter(
+        (dimension) => !!existing || !takenDimensions.includes(dimension.id),
+      ),
+      enabledServices,
+    );
   }, [dimensions, enabledServices, existing, initialDimension]);
 
   const validationSchema = useMemo(
@@ -109,12 +113,11 @@ const QuotaDefaultLimitDialog = ({
   return (
     <Modal
       variant={ModalVariant.small}
-      isOpen={isOpen}
+      isOpen={true}
       onClose={onClose}
       aria-labelledby="quota-default-dialog-title"
     >
       <Formik<QuotaDefaultLimitValues>
-        key={`${isOpen ? 'open' : 'closed'}-${existing?.id ?? 'new'}-${initialDimension ?? ''}`}
         initialValues={{
           dimension: existing?.spec?.dimension ?? initialDimension ?? '',
           value: existing?.spec?.value,
@@ -122,8 +125,7 @@ const QuotaDefaultLimitDialog = ({
         validationSchema={validationSchema}
         validateOnMount
         enableReinitialize
-        onSubmit={async (values, helpers) => {
-          helpers.setStatus(undefined);
+        onSubmit={async (values) => {
           try {
             if (values.value === 0n) {
               // 0 means no default; clearing keeps one meaning instead of
@@ -141,11 +143,8 @@ const QuotaDefaultLimitDialog = ({
               await updateDefault.mutateAsync({
                 object: {
                   id: existing.id,
-                  metadata: { version: existing.metadata?.version },
-                  spec: { dimension: values.dimension, value: values.value ?? 0n },
+                  spec: { value: values.value ?? 0n },
                 },
-                updateMask: { paths: ['spec.value'] },
-                lock: true,
               });
             } else {
               await createDefault.mutateAsync({
@@ -160,14 +159,10 @@ const QuotaDefaultLimitDialog = ({
               variant: 'success',
             });
             onClose();
-          } catch (caught) {
-            helpers.setStatus(getErrorMessage(caught));
-          } finally {
-            helpers.setSubmitting(false);
-          }
+          } catch {}
         }}
       >
-        {({ values, status, isSubmitting, isValid, submitForm }) => {
+        {({ values, isSubmitting, isValid, submitForm }) => {
           const info = values.dimension ? describeQuotaDimension(values.dimension) : undefined;
           return (
             <>
@@ -177,17 +172,6 @@ const QuotaDefaultLimitDialog = ({
               />
               <ModalBody>
                 <Stack hasGutter>
-                  {status ? (
-                    <StackItem>
-                      <Alert
-                        variant="danger"
-                        isInline
-                        title={t('Failed to save the default limit')}
-                      >
-                        {status}
-                      </Alert>
-                    </StackItem>
-                  ) : null}
                   <StackItem>
                     <OsacForm>
                       <TypeaheadField
@@ -215,6 +199,17 @@ const QuotaDefaultLimitDialog = ({
                       />
                     </OsacForm>
                   </StackItem>
+                  {saveError ? (
+                    <StackItem>
+                      <Alert
+                        variant="danger"
+                        isInline
+                        title={t('Failed to save the default limit')}
+                      >
+                        {getErrorMessage(saveError)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>

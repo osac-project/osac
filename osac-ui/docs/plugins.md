@@ -44,6 +44,12 @@ origins.
 
 ## Build a remote and define its descriptor
 
+Plugins under `osac-ui/plugins/` use the same runtime extension contract as
+externally hosted plugins. To reuse an OSAC package, declare it in the plugin's
+`package.json`, make it available to the plugin build, and import through its
+public exports. Avoid relative imports into `apps/app-frontend/src`, where
+files can move as the host changes.
+
 Build a frontend as a Module Federation remote and serve these files from its
 configured base URL:
 
@@ -182,7 +188,7 @@ The demo uses HTTP locally, so set the unified HTTP opt-in:
 
 ```bash
 # From osac-ui/
-PLUGINS_CONFIG=apps/federation-demo-remote/plugins.dev.yaml \
+PLUGINS_CONFIG=plugins/federation-demo-remote/plugins.dev.yaml \
 PLUGINS_INSECURE=1 \
 FULFILLMENT_API_URL=https://fulfillment.your-env.example.com \
   pnpm dev
@@ -207,7 +213,7 @@ If a local plugin frontend or plugin backend serves HTTP, set
 
 ```bash
 PLUGINS_INSECURE=1 \
-PLUGINS_CONFIG=apps/federation-demo-remote/plugins.dev.yaml \
+PLUGINS_CONFIG=plugins/federation-demo-remote/plugins.dev.yaml \
 FULFILLMENT_API_URL=https://fulfillment.your-env.example.com \
   pnpm dev
 ```

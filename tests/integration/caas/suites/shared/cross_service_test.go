@@ -25,6 +25,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.SkipUnlessScenario(executions, "cross-service-isolation")
 		Expect(executions.NetworkingEnabled).To(BeTrue())
 

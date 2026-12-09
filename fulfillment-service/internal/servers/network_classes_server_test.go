@@ -16,6 +16,7 @@ package servers
 import (
 	"net/netip"
 
+	"buf.build/go/protovalidate"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -41,6 +42,15 @@ var _ = Describe("Network classes server", func() {
 	}
 
 	// installerObject is the object the installer sends.
+	defaultProtocolPorts := func() []*privatev1.ExternalIPProtocolPort {
+		return []*privatev1.ExternalIPProtocolPort{
+			privatev1.ExternalIPProtocolPort_builder{
+				Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+				Port:     22,
+			}.Build(),
+		}
+	}
+
 	installerObject := func() *privatev1.NetworkClass {
 		return privatev1.NetworkClass_builder{
 			Title:         "OSAC NetworkClass",
@@ -55,7 +65,8 @@ var _ = Describe("Network classes server", func() {
 				EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 					SupportsEastWestEthernet: true,
 				}.Build(),
-				AddressPlan: fixtureAddressPlan(),
+				AddressPlan:             fixtureAddressPlan(),
+				ExternalIpProtocolPorts: defaultProtocolPorts(),
 			}.Build(),
 		}.Build()
 	}
@@ -84,6 +95,30 @@ var _ = Describe("Network classes server", func() {
 			_, err = create(installerObject())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 			Expect(err.Error()).To(ContainSubstring("only one NetworkClass per deployment is allowed"))
+		})
+
+		It("preserves the ExternalIP protocol and port pairs", func() {
+			object := installerObject()
+			object.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+				privatev1.ExternalIPProtocolPort_builder{
+					Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+					Port:     22,
+				}.Build(),
+				privatev1.ExternalIPProtocolPort_builder{
+					Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP,
+					Port:     53,
+				}.Build(),
+			})
+			created, err := create(object)
+			Expect(err).ToNot(HaveOccurred())
+			ports := created.GetSpec().GetExternalIpProtocolPorts()
+			Expect(ports).To(HaveLen(2))
+			Expect(ports[0].GetProtocol()).
+				To(Equal(privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP))
+			Expect(ports[0].GetPort()).To(BeNumerically("==", 22))
+			Expect(ports[1].GetProtocol()).
+				To(Equal(privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP))
+			Expect(ports[1].GetPort()).To(BeNumerically("==", 53))
 		})
 
 		It("rejects status on create", func() {
@@ -123,7 +158,67 @@ var _ = Describe("Network classes server", func() {
 			Entry("default Subnet beyond the prefix limit", func(o *privatev1.NetworkClass) {
 				o.GetSpec().GetDefaults().SetSubnetIpv4Cidr("10.0.0.0/27")
 			}, "prefix limit"),
+			Entry("duplicate ExternalIP protocol and port pair", func(o *privatev1.NetworkClass) {
+				o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     22,
+					}.Build(),
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     22,
+					}.Build(),
+				})
+			}, "unique"),
+			Entry("unsupported ExternalIP protocol", func(o *privatev1.NetworkClass) {
+				o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{Port: 22}.Build(),
+				})
+			}, "protocol"),
+			Entry("ExternalIP port zero", func(o *privatev1.NetworkClass) {
+				o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     0,
+					}.Build(),
+				})
+			}, "port"),
+			Entry("ExternalIP port above the valid range", func(o *privatev1.NetworkClass) {
+				o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+					privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     65536,
+					}.Build(),
+				})
+			}, "port"),
+			Entry("more ExternalIP protocol and port pairs than the CRD allows", func(o *privatev1.NetworkClass) {
+				ports := make([]*privatev1.ExternalIPProtocolPort, 65)
+				for i := range ports {
+					ports[i] = privatev1.ExternalIPProtocolPort_builder{
+						Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+						Port:     uint32(i + 1),
+					}.Build()
+				}
+				o.GetSpec().SetExternalIpProtocolPorts(ports)
+			}, "at most 64 pairs"),
 		)
+
+		It("keeps a NetworkClass that predates spec.external_ip_protocol_ports writable", func() {
+			// A record written before the field existed carries no list, and the
+			// controller clears its finalizer through a private Update. A field
+			// rule that required pairs would leave the record undeletable, so the
+			// spec keeps the list optional.
+			legacy := installerObject()
+			legacy.SetId("legacy")
+			legacy.GetSpec().SetExternalIpProtocolPorts(nil)
+			validator, err := protovalidate.New()
+			Expect(err).ToNot(HaveOccurred())
+			request := privatev1.NetworkClassesUpdateRequest_builder{
+				Object:     legacy,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+			}.Build()
+			Expect(validator.Validate(request)).To(Succeed())
+		})
 
 		It("rejects a default range that overlaps an excluded range", func() {
 			server = newServer(NetworkingSettings{
@@ -185,6 +280,25 @@ var _ = Describe("Network classes server", func() {
 					FabricManager: "other",
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"fabric_manager"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("spec is immutable"))
+		})
+
+		It("rejects an ExternalIP protocol and port pair change", func() {
+			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
+				Object: privatev1.NetworkClass_builder{
+					Id: object.GetId(),
+					Spec: privatev1.NetworkClassSpec_builder{
+						ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+							privatev1.ExternalIPProtocolPort_builder{
+								Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+								Port:     2222,
+							}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.external_ip_protocol_ports"}},
 			}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(err.Error()).To(ContainSubstring("spec is immutable"))

@@ -40,6 +40,10 @@ type PrivateNetworkClassesServerBuilder struct {
 
 var _ privatev1.NetworkClassesServer = (*PrivateNetworkClassesServer)(nil)
 
+// maxExternalIPProtocolPorts bounds the installation-wide inbound pair list. The NetworkClass CRD carries the same
+// bound, so a longer list cannot reach the operator.
+const maxExternalIPProtocolPorts = 64
+
 type PrivateNetworkClassesServer struct {
 	privatev1.UnimplementedNetworkClassesServer
 
@@ -255,10 +259,50 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 	if defaults == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.defaults' is required")
 	}
+	if err := validateExternalIPProtocolPorts(nc.GetSpec().GetExternalIpProtocolPorts()); err != nil {
+		return err
+	}
 	if err := validateNetworkDefaults(defaults); err != nil {
 		return err
 	}
 	return s.validateAddressPlanAndDefaults(nc)
+}
+
+// validateExternalIPProtocolPorts checks the inbound pairs when a record carries them: at most 64 pairs, TCP or UDP
+// only, ports 1..65535, and no duplicated protocol and port combination. The list is optional: a Fabric-backed
+// NetworkClass carries none, and a record written before the field existed must stay writable. The one-pair minimum
+// belongs to a Kubernetes-only class, whose empty fabric_manager is accepted only from OSAC-7848 onward.
+func validateExternalIPProtocolPorts(ports []*privatev1.ExternalIPProtocolPort) error {
+	if len(ports) > maxExternalIPProtocolPorts {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"field 'spec.external_ip_protocol_ports' must contain at most %d pairs (got %d)",
+			maxExternalIPProtocolPorts, len(ports))
+	}
+	type pair struct {
+		protocol privatev1.ExternalIPServiceProtocol
+		port     uint32
+	}
+	seen := make(map[pair]struct{}, len(ports))
+	for i, item := range ports {
+		protocol := item.GetProtocol()
+		if protocol != privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP &&
+			protocol != privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d].protocol: only TCP and UDP are supported", i)
+		}
+		port := item.GetPort()
+		if port == 0 || port > 65535 {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d].port: %d is outside the valid range 1..65535", i, port)
+		}
+		key := pair{protocol: protocol, port: port}
+		if _, ok := seen[key]; ok {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.external_ip_protocol_ports[%d]: protocol and port pairs must be unique", i)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 // validateAddressPlanAndDefaults checks the address plan and the defaults that depend on it or on the installation

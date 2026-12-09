@@ -81,6 +81,8 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 		Expect(defaults.GetEgressRules()[0].GetIpv4Cidr()).To(Equal("0.0.0.0/0"))
 		Expect(nc.GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet()).To(BeFalse(),
 			"the dev profile doesn't enable east-west Ethernet: %s", ndText(nc))
+		Expect(nc.GetSpec().GetExternalIpProtocolPorts()).To(BeEmpty(),
+			"a Fabric-backed installation carries no inbound pairs: %s", ndText(nc))
 
 		By("checking the derived address plan against the plan validation rules")
 		plan := nc.GetSpec().GetAddressPlan()
@@ -109,6 +111,12 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 						VirtualNetworkIpv4Cidr: "10.201.0.0/16",
 						SubnetIpv4Cidr:         "10.201.0.0/24",
 					}.Build(),
+					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     22,
+						}.Build(),
+					},
 					AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
 				}.Build(),
 			}.Build(),
@@ -136,6 +144,14 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 					o.GetSpec().SetEastWestCapabilities(privatev1.NetworkClassEastWestCapabilities_builder{
 						SupportsEastWestEthernet: true,
 					}.Build())
+				}},
+				{"spec.external_ip_protocol_ports", func(o *privatev1.NetworkClass) {
+					o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     2222,
+						}.Build(),
+					})
 				}},
 				{"metadata.labels", func(o *privatev1.NetworkClass) {
 					o.GetMetadata().SetLabels(map[string]string{"it.osac.openshift.io/changed": "true"})

@@ -49,6 +49,15 @@ aap:
   There is no default. With `netris`, the installer chart renders the
   registration `osac-network-fabric-manager-netris`, which declares
   `eastWestEthernet` and `security_group_icmp`.
+- `kubernetesOnly`: settings for a Kubernetes-only installation, an empty
+  `fabricManager` with `k8sManager: k8s_only`. It is not available yet:
+  standalone manager resolution (OSAC-7848) and standalone provisioning
+  (OSAC-7849) are pending, and the chart rejects the section. A Kubernetes-only
+  ExternalIP is a MetalLB Service, so the installation-wide inbound surface is
+  `externalIPProtocolPorts`, one Service per protocol, with one to 64 distinct
+  TCP or UDP pairs on ports 1-65535. A Netris ExternalIP is instead an address
+  mapping that forwards every port its SecurityGroups allow, so the list does
+  not apply to a Fabric-backed installation, which carries no list at all.
 - `k8sManager`: the OSAC Kubernetes Manager. With `cudn_evpn`, the installer
   chart renders its registration `osac-network-k8s-manager-cudn-evpn`.
   `cudn_evpn` declares no capability, so with provider networking enabled
@@ -344,6 +353,7 @@ the schema or these rules, naming the field:
 
 - `fabricManager` is set; VMaaS needs `k8sManager`;
   `provisioningEnabled` needs `aap.instanceGroups.networkFulfillment.enabled`;
+- `kubernetesOnly` is absent until standalone provisioning is available;
 - the address plan in force: shares, sum, `overlay` > 0 exactly with
   `k8sManager`, `fabric` > 0 with BMaaS or CaaS, `lbVip` > 0 with CaaS;
 - canonical default CIDRs, the Subnet inside the VirtualNetwork, the prefix
@@ -357,9 +367,11 @@ plan, the default CIDRs and the rules, and then:
 - creates the NetworkClass when none exists;
 - otherwise fails with "NetworkClass <field>[, <field>] cannot change after
   installation; see Replacing the NetworkClass" when `fabric_manager`,
-  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities` or the address
-  plan in force (`spec.address_plan`) differ. The NetworkClass spec is
-  immutable after creation.
+  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities`,
+  `spec.external_ip_protocol_ports` or the address plan in force
+  (`spec.address_plan`) differ. The NetworkClass spec is immutable after
+  creation. A Fabric-backed installation sends no pairs, so a class created
+  before the field existed still matches and needs no replacement.
 
 ## Admission policy
 

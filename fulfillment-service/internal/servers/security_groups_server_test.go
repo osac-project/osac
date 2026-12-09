@@ -964,7 +964,8 @@ var _ = Describe("SecurityGroups server", func() {
 				FabricManager: "netris",
 				Metadata:      privatev1.Metadata_builder{Name: "round-trip", Tenant: testTenant}.Build(),
 				Spec: privatev1.NetworkClassSpec_builder{
-					AddressPlan: fixtureAddressPlan(),
+					AddressPlan:             fixtureAddressPlan(),
+					ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 					Defaults: privatev1.NetworkDefaults_builder{
 						VirtualNetworkIpv4Cidr: "10.0.0.0/16", SubnetIpv4Cidr: "10.0.0.0/24",
 					}.Build(),

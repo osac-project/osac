@@ -153,6 +153,7 @@ class RemovedKeysTest(RenderFailureCase):
             },
             "defaults.enableNatGateway": networking(networkClass={"defaults": {"enableNatGateway": True}}),
             "k8sManager k8s_only": networking(k8sManager="k8s_only"),
+            "global.networking.profile": networking(profile="kubernetesOnly"),
         }
         for name, override in cases.items():
             with self.subTest(name):
@@ -184,6 +185,73 @@ class ManagerRulesTest(RenderFailureCase):
             networking(provisioningEnabled=False),
             {"aap": {"instanceGroups": {"networkFulfillment": {"enabled": False}}}},
         )
+
+
+class ManagerPairAndPortPairsTest(RenderFailureCase):
+    def test_defaults_use_a_fabric_manager_and_carry_no_pairs(self):
+        inp = step_input(render())
+        self.assertEqual(inp["fabric_manager"], "netris")
+        self.assertEqual(inp["k8s_manager"], "cudn_evpn")
+        self.assertEqual(inp["external_ip_protocol_ports"], [])
+
+    def test_a_fabric_manager_is_required(self):
+        self.assert_fails(
+            "/global/networking/fabricManager",
+            networking(fabricManager=""),
+            services(True, False, False),
+        )
+
+    def test_k8s_only_is_not_an_allowed_manager(self):
+        # The standalone manager is unavailable until OSAC-7848 resolves it.
+        self.assert_fails(
+            "/global/networking/k8sManager",
+            networking(k8sManager="k8s_only"),
+            services(True, False, False),
+        )
+
+    def test_the_kubernetes_only_section_is_rejected(self):
+        # A fresh k8s_only install cannot complete: Fulfillment still requires
+        # fabric_manager and the operator resolves the Fabric Manager first.
+        self.assert_fails(
+            "global.networking.kubernetesOnly is not available yet",
+            networking(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "TCP", "port": 22}]}),
+            services(True, False, False),
+        )
+
+    def test_kubernetes_only_pairs_must_not_be_empty(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts",
+            networking(kubernetesOnly={"externalIPProtocolPorts": []}),
+        )
+
+    def test_kubernetes_only_pairs_must_be_unique(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts",
+            networking(
+                kubernetesOnly={
+                    "externalIPProtocolPorts": [
+                        {"protocol": "TCP", "port": 22},
+                        {"protocol": "TCP", "port": 22},
+                    ]
+                }
+            ),
+        )
+
+    def test_kubernetes_only_pairs_reject_unsupported_protocols(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts/0/protocol",
+            networking(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "SCTP", "port": 22}]}),
+        )
+
+    def test_kubernetes_only_pairs_reject_ports_outside_the_range(self):
+        for port in (0, 65536):
+            with self.subTest(port=port):
+                self.assert_fails(
+                    "/global/networking/kubernetesOnly/externalIPProtocolPorts/0/port",
+                    networking(
+                        kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "TCP", "port": port}]}
+                    ),
+                )
 
 
 class AddressPlanTest(RenderFailureCase):
@@ -372,6 +440,7 @@ class DefaultsTest(RenderFailureCase):
             {
                 "fabric_manager": "netris",
                 "k8s_manager": "cudn_evpn",
+                "external_ip_protocol_ports": [],
                 "defaults": {
                     "virtual_network_ipv4_cidr": "10.200.0.0/16",
                     "subnet_ipv4_cidr": "10.200.0.0/20",

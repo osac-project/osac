@@ -76,6 +76,37 @@ message NetworkClassSpec {
   // How each Subnet's addresses are split between the overlay, fabric and load balancer VIP ranges. Set by the
   // installer; required on create; immutable.
   AddressPlan address_plan = 6;
+
+  // Inbound ExternalIP protocol/port pairs offered to tenant VMs by a Kubernetes-only installation. A Fabric-backed
+  // install carries none: its ExternalIP is an address mapping, not a port surface. At most 64 unique pairs; immutable.
+  // The field is optional so that a record written before it existed stays writable: the controller must clear its
+  // finalizer to delete it. A Kubernetes-only class needs at least one pair; the server enforces that when it accepts
+  // an empty fabric_manager (OSAC-7848).
+  repeated ExternalIPProtocolPort external_ip_protocol_ports = 7 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).repeated.max_items = 64,
+    (buf.validate.field).cel = {
+      id: "external_ip_protocol_ports_unique"
+      message: "protocol/port pairs must be unique"
+      expression: "this.all(p, this.filter(q, q.protocol == p.protocol && q.port == p.port).size() == 1)"
+    }
+  ];
+}
+
+// One inbound ExternalIP protocol/port pair.
+message ExternalIPProtocolPort {
+  // Protocol of the advertised Service port.
+  ExternalIPServiceProtocol protocol = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+
+  // Port number in the range 1..65535.
+  uint32 port = 2 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
+}
+
+// Protocol of an inbound ExternalIP Service port.
+enum ExternalIPServiceProtocol {
+  EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED = 0;
+  EXTERNAL_IP_SERVICE_PROTOCOL_TCP = 1;
+  EXTERNAL_IP_SERVICE_PROTOCOL_UDP = 2;
 }
 
 // Shares of each Subnet's address space. Each share is a multiple of 1/16 from 0 to 1, and the shares sum to 1.

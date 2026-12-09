@@ -81,6 +81,17 @@ global:
   # has no default. The installer's NetworkClass step creates the NetworkClass
   # from these values; none of them can change after installation.
   networking:
+    # Kubernetes-only installation settings: an empty fabricManager with
+    # k8sManager: k8s_only. Not available yet - standalone manager resolution
+    # (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the
+    # chart rejects this section. A Kubernetes-only ExternalIP is a MetalLB
+    # Service, so the exposed surface is protocol and port pairs, not an
+    # address mapping; a Netris ExternalIP forwards every port its
+    # SecurityGroups allow.
+    # kubernetesOnly:
+    #   externalIPProtocolPorts:
+    #     - protocol: TCP
+    #       port: 22
     # Run networking jobs through the network managers. false: VirtualNetworks,
     # Subnets, SecurityGroups, ExternalIPPools and FabricDomains become READY
     # without provider work (reason ProvisioningDisabled); ExternalIPs,

@@ -2646,6 +2646,29 @@
           ],
           "default": ""
         },
+        "kubernetesOnly": {
+          "type": "object",
+          "description": "Settings for a Kubernetes-only installation (empty fabricManager with k8sManager k8s_only). Not available yet: standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849) are pending, so the chart rejects this section.",
+          "properties": {
+            "externalIPProtocolPorts": {
+              "type": "array",
+              "description": "Inbound TCP/UDP ports the Kubernetes-only MetalLB path advertises through ExternalIPs, one Service per protocol. A Netris ExternalIP is an address mapping that forwards every port its SecurityGroups allow, so this list does not apply to it. One to 64 distinct pairs; fixed at installation.",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "default": [
+                {
+                  "protocol": "TCP",
+                  "port": 22
+                }
+              ],
+              "items": {
+                "$ref": "#/$defs/externalIPProtocolPort"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "agentlessNet": {
           "type": "object",
           "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
@@ -2742,6 +2765,31 @@
             "defaults"
           ],
           "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "externalIPProtocolPort": {
+      "type": "object",
+      "description": "One inbound protocol and port pair advertised through ExternalIPs.",
+      "required": [
+        "protocol",
+        "port"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "description": "IP protocol of the Service port.",
+          "enum": [
+            "TCP",
+            "UDP"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "description": "Port advertised for the protocol.",
+          "minimum": 1,
+          "maximum": 65535
         }
       },
       "additionalProperties": false

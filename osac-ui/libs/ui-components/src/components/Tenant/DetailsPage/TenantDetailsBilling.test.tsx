@@ -35,7 +35,7 @@ const UNLINKED_ID = 'UNLINKED-ID-789';
 const RAW_PROVIDER_TEXT = 'raw provider body token-9d2e';
 const CONNECTED_LABEL = 'Linked M360 billing account: Production account';
 const CONFLICT_COPY =
-  'The External ID set in the billing provider differs from the one OSAC stored; neither side was changed. The value in the provider must equal the one shown for this account; OSAC offers no way to clear it.';
+  'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.';
 
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 

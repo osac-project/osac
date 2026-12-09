@@ -27,12 +27,12 @@ export const assignmentErrorExplanation = (error: SafeBillingError, t: TFunction
     case 'BILLING_CORRELATION_ID_CONFLICT':
     case 'ACCOUNT_CORRELATION_CONFLICT':
       return t(
-        'The External ID set in the billing provider differs from the one OSAC stored; neither side was changed. The value in the provider must equal the one shown for this account; OSAC offers no way to clear it.',
+        'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.',
       );
     case 'ACCOUNT_AMBIGUOUS':
     case 'AMBIGUOUS':
       return t(
-        'More than one billing account in the billing provider carries this External ID, or the number found was unexpected, so OSAC could not verify the link. Make sure the External ID is unique in the provider, then re-submit.',
+        'More than one billing account in the billing provider carries this External ID, or the number found was unexpected, so the link could not be verified. Make sure the External ID is unique in the provider, then re-submit.',
       );
     case 'ACCOUNT_ALREADY_BOUND':
       return t(

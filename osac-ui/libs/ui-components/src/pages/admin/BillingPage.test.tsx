@@ -27,7 +27,7 @@ const EXTERNAL_ID = 'ext-id-7f3a9c21';
 const RAW_PROVIDER_TEXT = 'raw provider body token-9d2e';
 const PENDING_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
 const CONFLICT_COPY =
-  'The External ID set in the billing provider differs from the one OSAC stored; neither side was changed. The value in the provider must equal the one shown for this account; OSAC offers no way to clear it.';
+  'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.';
 const observed = timestampFromDate(new Date('2026-11-01T10:00:00Z'));
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 const assignedTo = timestampFromDate(new Date('2026-10-15T00:00:00Z'));
@@ -229,7 +229,7 @@ const expectExternalIdOnlyIn = (...scopes: HTMLElement[]) => {
 };
 
 const accountsTable = () => screen.getByRole('grid', { name: 'Billing accounts', hidden: true });
-const linkedTenantsTable = () => screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+const linkedTenantsTable = () => screen.getByRole('grid', { name: 'Linked tenants' });
 
 const expandAccountsSection = async (user: UserEvent) => {
   await user.click(await screen.findByRole('button', { name: /^Billing accounts/ }));
@@ -250,28 +250,26 @@ describe('BillingPage', () => {
     expect(await screen.findByRole('heading', { name: 'Billing', level: 1 })).toBeInTheDocument();
     expect(
       await screen.findByText(
-        'Account status comes from M360. Linked tenants are M360 accounts with an External ID set for OSAC.',
+        'Account status comes from M360. Linked tenants are M360 accounts with an External ID set for this platform.',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Account balances are not shown in OSAC')).toBeInTheDocument();
+    expect(screen.getByText('Account balances are not shown in this console')).toBeInTheDocument();
     expect(
-      screen.getByText('OSAC uses M360 for account status and tenant linking only.'),
+      screen.getByText('M360 is used for account status and tenant linking only.'),
     ).toBeInTheDocument();
 
     const activeCard = screen.getByRole('article', { name: 'Active M360 accounts' });
     expect(within(activeCard).getByText('3')).toBeInTheDocument();
     expect(within(activeCard).getByText('Accounts with Active status in M360')).toBeInTheDocument();
-    const linkedCard = screen.getByRole('article', { name: 'Linked OSAC tenants' });
+    const linkedCard = screen.getByRole('article', { name: 'Linked tenants' });
     expect(within(linkedCard).getByText('2')).toBeInTheDocument();
-    expect(
-      within(linkedCard).getByText('OSAC tenants linked to M360 accounts'),
-    ).toBeInTheDocument();
+    expect(within(linkedCard).getByText('M360 accounts linked to a tenant')).toBeInTheDocument();
   });
 
   it('shows a decorative icon before the name of each summary card', async () => {
     renderBillingPage();
 
-    for (const name of ['Active M360 accounts', 'Linked OSAC tenants']) {
+    for (const name of ['Active M360 accounts', 'Linked tenants']) {
       const card = await screen.findByRole('article', { name });
       const icon = card.querySelector('svg');
       expect(icon).toHaveAttribute('aria-hidden', 'true');
@@ -288,7 +286,7 @@ describe('BillingPage', () => {
       await screen.findByRole('article', { name: 'Active M360 accounts' })
     ).closest('.pf-v6-l-grid__item');
     const linkedItem = screen
-      .getByRole('article', { name: 'Linked OSAC tenants' })
+      .getByRole('article', { name: 'Linked tenants' })
       .closest('.pf-v6-l-grid__item');
     expect(activeItem).toHaveClass('pf-m-6-col-on-md');
     expect(linkedItem).toHaveClass('pf-m-6-col-on-md');
@@ -372,7 +370,7 @@ describe('BillingPage', () => {
         .map((header) => header.textContent),
     ).toEqual(['Billing account', 'External ID', 'Status', 'Base currency']);
 
-    const linkedTenants = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const linkedTenants = await screen.findByRole('grid', { name: 'Linked tenants' });
     expect(
       within(linkedTenants)
         .getAllByRole('columnheader')
@@ -434,7 +432,7 @@ describe('BillingPage', () => {
       }),
     });
 
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
     expect(cells[1]).toHaveTextContent('Unnamed billing account (acct-linked)');
     expect(cells[2]).toHaveTextContent('Active');
@@ -448,7 +446,7 @@ describe('BillingPage', () => {
       }),
     });
 
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
     expect(cells[1]).toHaveTextContent('—');
     expect(cells[2]).toHaveTextContent('Unknown');
@@ -458,7 +456,7 @@ describe('BillingPage', () => {
   it('shows only current linked assignments with account state words', async () => {
     renderBillingPage();
 
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(within(rows[1]).getByRole('cell', { name: 'Alpha tenant' })).toBeInTheDocument();
@@ -482,7 +480,7 @@ describe('BillingPage', () => {
   it('refreshes accounts and linked tenants when Refresh is pressed', async () => {
     const calls = renderBillingPage();
     const user = userEvent.setup();
-    await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    await screen.findByRole('grid', { name: 'Linked tenants' });
     expect(calls.accounts).toBe(1);
     expect(calls.assignments).toBe(1);
 
@@ -494,14 +492,14 @@ describe('BillingPage', () => {
     });
   });
 
-  it('places Refresh below the Linked OSAC tenants heading with no page-level assignment action', async () => {
+  it('places Refresh below the Linked tenants heading with no page-level assignment action', async () => {
     renderBillingPage();
 
-    const heading = await screen.findByRole('heading', { name: 'Linked OSAC tenants', level: 2 });
+    const heading = await screen.findByRole('heading', { name: 'Linked tenants', level: 2 });
     const refresh = screen.getByRole('button', { name: 'Refresh' });
     expect(heading.compareDocumentPosition(refresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByRole('button', { name: 'Assign tenant' })).not.toBeInTheDocument();
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     expect(refresh.compareDocumentPosition(table)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
@@ -642,7 +640,7 @@ describe('BillingPage', () => {
   it('links current tenant names to details and omits historical assignments and actions', async () => {
     renderBillingPage();
 
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(within(rows[1]).getByRole('link', { name: 'Alpha tenant' })).toHaveAttribute(
@@ -693,7 +691,7 @@ describe('BillingPage', () => {
       }),
     });
 
-    const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
     const linkedTenant = await within(table).findByRole('link', { name: 'Tenant past 100' });
     expect(linkedTenant).toHaveAttribute('href', '/admin/tenants/tenant-past-100');
     expect(within(table).queryByRole('link', { name: 'tenant-past-100' })).not.toBeInTheDocument();
@@ -824,7 +822,7 @@ describe('BillingPage', () => {
 
   it('never sends BillingAccounts or TenantBillingAssignments Get/Delete RPCs', async () => {
     const calls = renderBillingPage();
-    await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
+    await screen.findByRole('grid', { name: 'Linked tenants' });
 
     const forbiddenCalls = calls.rpcSpy.mock.calls
       .map(([method]) => `${method.parent.typeName}.${method.name.toLowerCase()}`)

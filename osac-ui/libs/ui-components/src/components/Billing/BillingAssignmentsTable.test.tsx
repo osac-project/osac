@@ -72,7 +72,7 @@ describe('BillingAssignmentsTable', () => {
       ]),
     );
 
-    const table = screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = screen.getByRole('grid', { name: 'Linked tenants' });
     expect(
       within(table)
         .getAllByRole('columnheader')
@@ -109,7 +109,7 @@ describe('BillingAssignmentsTable', () => {
   it('renders a dash and no tenant link when the assignment has no tenant', () => {
     renderTable([assignment('a1', undefined)]);
 
-    const table = screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = screen.getByRole('grid', { name: 'Linked tenants' });
     const [tenantCell] = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
     expect(tenantCell).toHaveTextContent('—');
     expect(within(table).queryByRole('link')).not.toBeInTheDocument();
@@ -122,7 +122,7 @@ describe('BillingAssignmentsTable', () => {
       new Map([['acct-1', linkedAccount]]),
     );
 
-    const table = screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = screen.getByRole('grid', { name: 'Linked tenants' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(within(rows[0]).getAllByRole('cell')[1]).toHaveTextContent('Production account');
     expect(within(rows[1]).getAllByRole('cell')[1]).toHaveTextContent('—');
@@ -141,7 +141,7 @@ describe('BillingAssignmentsTable', () => {
       new Map([[unnamedAccount.id, unnamedAccount]]),
     );
 
-    const table = screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+    const table = screen.getByRole('grid', { name: 'Linked tenants' });
     expect(
       within(table).getByRole('cell', { name: 'Unnamed billing account (account-full-id)' }),
     ).toBeInTheDocument();

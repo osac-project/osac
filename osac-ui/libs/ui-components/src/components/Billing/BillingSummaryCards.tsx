@@ -36,9 +36,9 @@ const BillingSummaryCards = ({
       Icon: CheckCircleIcon,
     },
     {
-      label: t('Linked OSAC tenants'),
+      label: t('Linked tenants'),
       value: formatCount(linkedTenantCount),
-      hint: t('OSAC tenants linked to {{provider}} accounts', { provider: providerName }),
+      hint: t('{{provider}} accounts linked to a tenant', { provider: providerName }),
       Icon: UsersIcon,
     },
   ];

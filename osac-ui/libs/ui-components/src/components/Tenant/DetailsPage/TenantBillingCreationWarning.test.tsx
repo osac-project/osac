@@ -71,7 +71,7 @@ describe('TenantBillingCreationWarning', () => {
     expect(screen.getByText('Billing account not linked')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'The External ID set in the billing provider differs from the one OSAC stored; neither side was changed. The value in the provider must equal the one shown for this account; OSAC offers no way to clear it.',
+        'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/private provider body|external-id-secret/)).not.toBeInTheDocument();

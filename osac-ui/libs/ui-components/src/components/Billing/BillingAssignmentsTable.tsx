@@ -29,7 +29,7 @@ const BillingAssignmentsTable = ({
   };
 
   return (
-    <Table aria-label={t('Linked OSAC tenants')} variant="compact">
+    <Table aria-label={t('Linked tenants')} variant="compact">
       <Thead>
         <Tr>
           <Th>{columns.tenant}</Th>

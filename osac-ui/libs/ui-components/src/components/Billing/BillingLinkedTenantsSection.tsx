@@ -44,10 +44,7 @@ const BillingLinkedTenantsSection = ({
   const renderContent = () => {
     if (assignmentsError) {
       return (
-        <BillingErrorState
-          title={t('Could not load linked OSAC tenants')}
-          error={assignmentsError}
-        />
+        <BillingErrorState title={t('Could not load linked tenants')} error={assignmentsError} />
       );
     }
     if (assignmentsLoading) {
@@ -55,8 +52,12 @@ const BillingLinkedTenantsSection = ({
     }
     if (assignments.length === 0) {
       return (
-        <EmptyState titleText={t('No OSAC tenants are linked')} headingLevel="h3">
-          <EmptyStateBody>{t('No tenant has a billing account assigned yet.')}</EmptyStateBody>
+        <EmptyState titleText={t('No tenants are linked')} headingLevel="h3">
+          <EmptyStateBody>
+            {t(
+              'No billing accounts are linked to a tenant yet. Link an account during tenant onboarding, or open a billing platform to manage linking.',
+            )}
+          </EmptyStateBody>
         </EmptyState>
       );
     }
@@ -87,7 +88,7 @@ const BillingLinkedTenantsSection = ({
     <Stack hasGutter>
       <StackItem>
         <Title headingLevel="h2" size="xl">
-          {t('Linked OSAC tenants')}
+          {t('Linked tenants')}
         </Title>
       </StackItem>
       <StackItem>

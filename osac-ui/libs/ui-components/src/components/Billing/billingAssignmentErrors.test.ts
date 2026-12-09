@@ -7,9 +7,9 @@ import type { BillingReasonCode, SafeBillingError } from '../../api/v1/billing-e
 const t = ((key: string) => key) as TFunction;
 
 const CONFLICT_COPY =
-  'The External ID set in the billing provider differs from the one OSAC stored; neither side was changed. The value in the provider must equal the one shown for this account; OSAC offers no way to clear it.';
+  'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.';
 const AMBIGUOUS_COPY =
-  'More than one billing account in the billing provider carries this External ID, or the number found was unexpected, so OSAC could not verify the link. Make sure the External ID is unique in the provider, then re-submit.';
+  'More than one billing account in the billing provider carries this External ID, or the number found was unexpected, so the link could not be verified. Make sure the External ID is unique in the provider, then re-submit.';
 const GENERIC_COPY = 'Billing assignment could not be saved. Try again later.';
 
 const explicitCopy: Array<[BillingReasonCode, string]> = [

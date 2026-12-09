@@ -12,7 +12,7 @@ describe('BillingSummaryCards', () => {
 
     expect(screen.getByText('Active M360 accounts')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('Linked OSAC tenants')).toBeInTheDocument();
+    expect(screen.getByText('Linked tenants')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
   });
 
@@ -22,7 +22,7 @@ describe('BillingSummaryCards', () => {
     );
 
     expect(screen.getByText('Accounts with Active status in M360')).toBeInTheDocument();
-    expect(screen.getByText('OSAC tenants linked to M360 accounts')).toBeInTheDocument();
+    expect(screen.getByText('M360 accounts linked to a tenant')).toBeInTheDocument();
   });
 
   it('uses the configured provider name in the explanatory text', () => {
@@ -35,7 +35,7 @@ describe('BillingSummaryCards', () => {
     );
 
     expect(screen.getByText('Accounts with Active status in Acme Billing')).toBeInTheDocument();
-    expect(screen.getByText('OSAC tenants linked to Acme Billing accounts')).toBeInTheDocument();
+    expect(screen.getByText('Acme Billing accounts linked to a tenant')).toBeInTheDocument();
   });
 
   it('shows a placeholder while a count is still unknown', () => {

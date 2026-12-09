@@ -95,7 +95,7 @@ export const BillingPage = () => {
         <EmptyState titleText={t('Billing is not configured')} headingLevel="h2">
           <EmptyStateBody>
             {t(
-              'Billing is off for this deployment, so OSAC does not show billing accounts or tenant assignments.',
+              'Billing is off for this deployment, so billing accounts and tenant assignments are not shown.',
             )}
           </EmptyStateBody>
         </EmptyState>
@@ -109,8 +109,12 @@ export const BillingPage = () => {
           </StackItem>
         )}
         <StackItem>
-          <Alert variant="info" isInline title={t('Account balances are not shown in OSAC')}>
-            {t('OSAC uses {{provider}} for account status and tenant linking only.', {
+          <Alert
+            variant="info"
+            isInline
+            title={t('Account balances are not shown in this console')}
+          >
+            {t('{{provider}} is used for account status and tenant linking only.', {
               provider: providerName,
             })}
           </Alert>
@@ -159,7 +163,7 @@ export const BillingPage = () => {
       description={
         billingConfigured
           ? t(
-              'Account status comes from {{provider}}. Linked tenants are {{provider}} accounts with an External ID set for OSAC.',
+              'Account status comes from {{provider}}. Linked tenants are {{provider}} accounts with an External ID set for this platform.',
               { provider: providerName },
             )
           : undefined

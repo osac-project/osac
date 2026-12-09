@@ -257,9 +257,15 @@ jobs:
       # The repetitions of one leg upload the same artifact name; name them apart so none overwrites another.
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
 
+  wiremock:
+    name: WireMock
+    needs: plan
+    if: needs.plan.outputs.bmf_tests != '[]'
+    uses: ./.github/workflows/wiremock-image.yml
+
   bmf-tests:
     name: ${{ matrix.id }}
-    needs: plan
+    needs: [plan, wiremock]
     if: needs.plan.outputs.bmf_tests != '[]'
     strategy:
       fail-fast: false
@@ -271,6 +277,8 @@ jobs:
     with:
       timeout: ${{ matrix.timeout || 360 }}
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
+      wiremock_image: ${{ needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
 
   # The one required check. It also runs when a check failed, and fails then;
   # a check that was skipped because it did not apply does not count against it.
@@ -292,6 +300,7 @@ jobs:
       - osac-ui-lint
       - osac-ui-typecheck
       - tests
+      - wiremock
       - bmf-tests
     runs-on: ubuntu-latest
     permissions: {}

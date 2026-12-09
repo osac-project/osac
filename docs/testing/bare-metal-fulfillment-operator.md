@@ -21,12 +21,15 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 | Component integration (Kind) | Installer BMF NetBox test target | Deployed BMF controller, Kubernetes API, Metal3 CRDs | NetBox, the Secret API and OAuth token issuance are mocked in-cluster; Metal3/Ironic/BMC hardware remains absent. See [OSAC-7519](https://redhat.atlassian.net/browse/OSAC-7519). |
 | E2E | Cross-component suites | Fulfillment-to-operator journeys where available | Real hardware and providers remain environment-dependent. |
 
-Run the NetBox component suite from the repository root on a dedicated Kind cluster:
+Run the NetBox component suite from the repository root on a dedicated
+Docker-backed Kind cluster:
 
 ```bash
 make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox \
+  CONTAINER_TOOL=docker \
   INFRA_VALUES_EXTRA='-f ../bare-metal-fulfillment-operator/test/integration/testdata/netbox-infra-values.yaml'
-make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox SUITE=bmf-netbox
+make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox \
+  SUITE=bmf-netbox CONTAINER_TOOL=docker
 ```
 
 The infrastructure overlay disables Keycloak and its OpenBao integration.
@@ -47,10 +50,39 @@ interface MAC from a second page with an in-process reconciler. The Kind
 cases reuse the NetBox WireMock mappings and exercise the production Secret
 API client against the fixture.
 
-Envtest and Kind pull the same digest-pinned Linux AMD64 WireMock image
-from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.
-To use Podman, configure its API socket and set `CONTAINER_TOOL=podman`.
+## WireMock image for local tests
+
+The Envtest and Kind Make targets resolve the Linux AMD64 image from Quay.
+Testcontainers starts a fresh container for each NetBox Envtest spec. Run from
+the repository root with Python 3 and a running container runtime:
+
+```bash
+make -C bare-metal-fulfillment-operator test
+```
+
+To test an unpublished recipe, build with Docker Buildx and reuse the printed
+tag for both suites. Run the Kind example after installing infrastructure as
+shown above:
+
+```bash
+wiremock_image=$(python3 bare-metal-fulfillment-operator/test/wiremock/image.py build)
+WIREMOCK_IMAGE="$wiremock_image" make -C bare-metal-fulfillment-operator test CONTAINER_TOOL=docker
+kind load docker-image "$wiremock_image" --name bmf-netbox
+WIREMOCK_IMAGE="$wiremock_image" make -C osac-installer test \
+  PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME=bmf-netbox SUITE=bmf-netbox CONTAINER_TOOL=docker
+```
+
+For Podman, configure its API socket and load the locally built image with
+`docker save "$wiremock_image" | podman load` before running Envtest.
+To use that image with a Podman-backed Kind cluster, export it with
+`podman save -o wiremock.tar "$wiremock_image"` and use
+`KIND_EXPERIMENTAL_PROVIDER=podman kind load image-archive wiremock.tar --name bmf-netbox`.
+Use `CONTAINER_TOOL=podman` with the Make targets. Direct Envtest invocations
+such as `go test ./internal/controller` also accept `WIREMOCK_IMAGE`.
 [Testcontainers Podman setup](https://golang.testcontainers.org/system_requirements/using_podman/#podman-socket-activation).
+
+See the [CI guide](../../.github/CI.md#bmf-wiremock-test-image) for inputs and
+publication.
 
 ## Coverage notes
 

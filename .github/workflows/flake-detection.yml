@@ -124,10 +124,18 @@ jobs:
       # Identify the group, repetition and rerun attempt in saved log names.
       artifact_suffix: -unit-${{ matrix.iteration }}-attempt-${{ github.run_attempt }}
 
+  wiremock:
+    name: WireMock
+    needs: plan
+    uses: ./.github/workflows/wiremock-image.yml
+    with:
+      commit: ${{ needs.plan.outputs.test_sha }}
+
   integration:
     # Reports identify the test group and repetition from this name.
     name: Integration repetition ${{ matrix.iteration }}
-    needs: plan
+    needs: [plan, wiremock]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     strategy:
       # Keep the remaining repetitions running after a failure.
       fail-fast: false
@@ -137,5 +145,8 @@ jobs:
     uses: ./.github/workflows/integration-tests.yml
     with:
       commit: ${{ needs.plan.outputs.test_sha }}
+      wiremock_prepared: true
+      wiremock_image: ${{ needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
       # Identify the group, repetition and rerun attempt in saved log names.
       artifact_suffix: -integration-${{ matrix.iteration }}-attempt-${{ github.run_attempt }}

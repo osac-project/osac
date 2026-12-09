@@ -47,6 +47,14 @@ on:  # yamllint disable-line rule:truthy
         description: ID of the shared image archive for the selected BMF suite
         type: string
         default: ""
+      wiremock_image:
+        description: Prepared WireMock digest or local archive tag for BMF NetBox
+        type: string
+        default: ""
+      wiremock_artifact_id:
+        description: Same-run WireMock archive ID on a cache miss
+        type: string
+        default: ""
       timeout:
         description: Minutes before the job is cancelled
         required: false
@@ -91,7 +99,7 @@ jobs:
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy/test_caas_full_variant.py tests/workflow_policy/test_caas_ci_suite_policy.py
+        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -536,6 +544,38 @@ jobs:
         with:
           go-version-file: 'bare-metal-fulfillment-operator/go.mod'
 
+      - name: Download the WireMock image
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_artifact_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          artifact-ids: ${{ inputs.wiremock_artifact_id }}
+          path: ${{ runner.temp }}
+          merge-multiple: true
+
+      - name: Run BMF envtest
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf'
+        working-directory: bare-metal-fulfillment-operator
+        env:
+          WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
+          WIREMOCK_ARTIFACT_ID: ${{ inputs.wiremock_artifact_id }}
+        run: |
+          set -euo pipefail
+          case "$WIREMOCK_IMAGE" in
+            localhost/wiremock:*)
+              test -n "$WIREMOCK_ARTIFACT_ID"
+              docker load -i "$RUNNER_TEMP/wiremock.tar"
+              docker image inspect --format '{{.Id}}' "$WIREMOCK_IMAGE"
+              ;;
+            quay.io/osac-project/wiremock@sha256:*)
+              test -z "$WIREMOCK_ARTIFACT_ID"
+              ;;
+            *)
+              echo "::error::No prepared WireMock image"
+              exit 1
+              ;;
+          esac
+          make test CONTAINER_TOOL=docker
+
       - name: Install Kind
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
@@ -606,6 +646,10 @@ jobs:
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != ''
         run: kind load image-archive "$RUNNER_TEMP/bmf-integration-images.tar" --name osac-dev
 
+      - name: Load the WireMock image into Kind
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_artifact_id != ''
+        run: kind load image-archive "$RUNNER_TEMP/wiremock.tar" --name osac-dev
+
       - name: Run integration tests
         if: inputs.kind == 'it-bare-metal-fulfillment-operator'
         env:
@@ -614,6 +658,7 @@ jobs:
           BMF_SUITE: ${{ inputs.bmf_suite || 'bmf' }}
           BMF_NETBOX_TEST: ${{ inputs.bmf_suite == '' }}
           BMF_TEST_IMAGES_PRELOADED: ${{ inputs.bmf_suite != '' }}
+          WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE="$BMF_SUITE"
 
       - name: Collect diagnostic logs

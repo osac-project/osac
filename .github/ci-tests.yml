@@ -97,7 +97,7 @@
 - id: Integration test (bare-metal-fulfillment-operator)
   group: integration
   kind: it-bare-metal-fulfillment-operator
-  timeout: 45  # ginkgo --timeout 30m (Makefile) + ~15m for install, setup and log collection
+  timeout: 60  # Envtest, Kind install, Ginkgo and log collection
   filters: [code, integration-tests-bare-metal-fulfillment-operator]
 - id: Integration test (osac-aap)
   group: integration

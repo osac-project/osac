@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-const noNICInventoryMessage = "no NIC inventory"
+const noNICInventoryMessage = "no NIC inventory found"
 
 var (
 	// ErrNoNICInventory indicates that an allocated host has no NIC inventory.

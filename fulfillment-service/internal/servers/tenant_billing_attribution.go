@@ -16,7 +16,6 @@ package servers
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"buf.build/go/protovalidate"
 	"google.golang.org/protobuf/proto"
@@ -97,17 +96,17 @@ func connectedToActiveAccount(connectionState, accountState string) bool {
 		accountState == privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String()
 }
 
-// ActiveAssignments reads the tenant's zero or one active assignment across all scopes.
+// ActiveAssignments reads the tenant's zero or one active assignment across all scopes. It shares
+// listActiveBillingAssignments with the spend-status server so the definition of an active
+// interval cannot drift.
 func (a *TenantBillingAttribution) ActiveAssignments(ctx context.Context, tenantID string,
 ) ([]*privatev1.TenantBillingAssignment, error) {
-	page, err := a.bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
-		"this.metadata.tenant == %q && !has(this.status.effective_to_timestamp)", tenantID)).Do(ctx)
+	items, consistent, err := listActiveBillingAssignments(ctx, a.bindings, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	items := page.GetItems()
-	// Refuse an incomplete page or more than one active assignment.
-	if int(page.GetTotal()) != len(items) {
+	// The count and page are separate statements. Do not proceed on conflicting evidence.
+	if !consistent {
 		return nil, errAssignChanged
 	}
 	return items, nil

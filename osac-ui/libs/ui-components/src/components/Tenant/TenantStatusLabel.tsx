@@ -1,7 +1,12 @@
 import type { TFunction } from 'i18next';
 
-import { type Tenant, TenantState } from '@osac/types/private';
+import { TenantState } from '@osac/types/private';
 
+import {
+  type TenantActivationBilling,
+  type TenantActivationStatus,
+  deriveTenantActivationStatus,
+} from './tenantActivation';
 import {
   ResourceStatusLabel,
   StatusLabelProps,
@@ -9,38 +14,72 @@ import {
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface TenantStatusLabelProps {
-  tenant: Pick<Tenant, 'metadata' | 'status'>;
+  tenantId: string;
+  state?: TenantState;
+  billing: TenantActivationBilling;
+  /** Deletion is asynchronous; the tenant keeps its record until finalizers finish. */
+  deleting?: boolean;
 }
 
-const tenantStatusMap = (t: TFunction): Record<TenantState, StatusLabelProps> => ({
-  [TenantState.SYNCED]: {
+const tenantActivationStatusMap = (
+  t: TFunction,
+): Record<TenantActivationStatus, StatusLabelProps> => ({
+  active: {
     status: 'ready',
-    text: t('Synced'),
+    text: t('Active'),
   },
-  [TenantState.FAILED]: {
+  failed: {
     status: 'failed',
     text: t('Failed'),
   },
-  [TenantState.PENDING]: {
+  pending: {
     status: 'progressing',
-    text: t('Pending'),
+    text: t('Pending activation'),
   },
-  [TenantState.UNSPECIFIED]: {
+  'billing-setup': {
+    status: 'progressing',
+    text: t('Billing setup needed'),
+  },
+  loading: {
     status: 'unspecified',
     text: t('Unspecified'),
   },
+  error: {
+    status: 'failed',
+    text: t('Billing unavailable'),
+  },
 });
 
-const TenantStatusLabel = ({ tenant }: TenantStatusLabelProps) => {
+export const tenantSyncStateLabelText = (state: TenantState | undefined, t: TFunction): string => {
+  switch (state) {
+    case TenantState.SYNCED:
+      return t('Synced');
+    case TenantState.PENDING:
+      return t('Pending');
+    case TenantState.FAILED:
+      return t('Failed');
+    default:
+      return t('Unspecified');
+  }
+};
+
+const TenantStatusLabel = ({
+  tenantId,
+  state,
+  billing,
+  deleting = false,
+}: TenantStatusLabelProps) => {
   const { t } = useTranslation();
 
-  const statusMap = tenantStatusMap(t);
+  const statusMap = tenantActivationStatusMap(t);
 
-  const status: StatusLabelProps = tenant.metadata?.deletionTimestamp
-    ? { status: 'progressing', text: t('Deleting') }
-    : statusMap[tenant.status?.state ?? TenantState.UNSPECIFIED];
+  if (deleting) {
+    return <ResourceStatusLabel status="progressing" text={t('Deleting')} />;
+  }
 
-  return <ResourceStatusLabel {...status} />;
+  const activationStatus = deriveTenantActivationStatus(tenantId, state, billing);
+
+  return <ResourceStatusLabel {...statusMap[activationStatus]} />;
 };
 
 export default TenantStatusLabel;

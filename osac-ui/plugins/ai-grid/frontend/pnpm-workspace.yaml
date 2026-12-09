@@ -4,6 +4,8 @@ allowBuilds:
   esbuild: true
 
 overrides:
+  # GHSA-w3gc-668g-rf8f: keep ESLint's cross-spawn dependency on a patched 7.x release.
+  'cross-spawn@>=7.0.0 <7.1.2': 7.1.2
   # GHSA-w74x-v6f9-j3xg (URI scheme spoofing): @perses-dev/plugin-system 0.56.0-beta.1 pins
   # fast-uri 3.1.8. Drop this once the Perses release in use depends on fast-uri 3.1.9 or later.
   'fast-uri@<3.1.9': 3.1.9

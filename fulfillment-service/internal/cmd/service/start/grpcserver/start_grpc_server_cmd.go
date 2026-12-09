@@ -274,6 +274,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
 		ExcludedIPv4CIDRs:   excludedIPv4CIDRs,
 		BareMetalEnabled:    c.args.services.BMaaS,
+		QuotaEnabled:        c.args.services.Quota,
 	}
 
 	// Publish the installation's networking settings before building any server. The quota
@@ -289,6 +290,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.logger = logging.LoggerFromContext(ctx)
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Configure the Kubernetes libraries to use the logger:
@@ -546,7 +548,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
-		SetHumanRolePermissions(dao.GrantStore{}.LoadHumanRolePermissions, permissionCatalog).
+		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
 	if err != nil {
@@ -784,8 +786,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// GenericServer.List(), so it doesn't fit RegisterResourceServers's shared code path.
 	privatev1.RegisterCatalogPricingInputsServer(grpcServer, privateCatalogPricingInputsServer)
 
-	// Create the provider rate card items servers. Admin-only: no rego rule grants ProviderRateCardItems/List to
-	// client or tenant-admin subjects, so the default-deny policy keeps it Cloud-Provider-Admin-only.
+	// Create the provider rate card items servers
 	c.logger.InfoContext(ctx, "Creating provider rate card items servers")
 	privateProviderRateCardItemsServer, err := servers.NewPrivateProviderRateCardItemsServer().
 		SetLogger(c.logger).
@@ -852,9 +853,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	tierResolver := newDAOTierResolver(storageTiersDAO, storageBackendsDAO)
 
-	// Create the worker that writes the warnings of default limit changes. Both default limits
-	// servers share it, so one serialized worker scans every change, and it stops with the
-	// process:
+	// Create the worker that writes default-limit warnings. It runs with enforcement on or off.
 	c.logger.InfoContext(ctx, "Creating quota default limit scanner")
 	quotaDefaultLimitScanner, err := servers.NewQuotaDefaultLimitScanner().
 		SetLogger(c.logger).
@@ -1073,10 +1072,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	return shutdown.Wait()
 }
 
-// anonymousMethodsRegex is regular expression for the methods that are considered public, including the capabilities,
-// JWKS, and health methods. These will skip authentication and authorization. gRPC reflection requires a valid JWT
-// and is authorized separately in authz.rego.
-const anonymousMethodsRegex = `^/(osac\.public\.v1\.(Capabilities/|JsonWebKeySet/)|grpc\.health\.).*$`
+var anonymousMethodsRegex = catalog.AnonymousMethodRegex()
 
 const shortHelp = `Starts the gRPC server`
 
@@ -1086,7 +1082,7 @@ Starts the gRPC server.
 
 const grpcAuthnTypeFlagHelp = `
 _TYPE_ - **Deprecated and ignored.** The service now always uses
-the built-in JWKS authentication and Rego authorization. This flag
+the built-in JWKS authentication and Role authorization. This flag
 is accepted for backward compatibility but has no effect.
  auth service.`
 

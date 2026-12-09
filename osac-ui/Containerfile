@@ -56,6 +56,7 @@ COPY osac-ui/package.json osac-ui/pnpm-workspace.yaml osac-ui/pnpm-lock.yaml* os
 COPY osac-ui/libs/i18n/package.json ./libs/i18n/
 COPY osac-ui/libs/types/package.json ./libs/types/
 COPY osac-ui/libs/ui-components/package.json ./libs/ui-components/
+COPY osac-ui/libs/extensions/package.json ./libs/extensions/
 COPY osac-ui/apps/app-frontend/package.json ./apps/app-frontend/
 
 # [ -f /cachi2/cachi2.env ] && . ... sources Hermeto/Cachi2's generated env

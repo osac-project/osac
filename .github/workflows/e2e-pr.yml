@@ -48,7 +48,7 @@ permissions: {}
 
 jobs:
   decide:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-decide.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     with:
       lines-kind: statuses
       # An approval turns on auto-merge, which queues the pull request. Set the repository variable OSAC_AUTO_MERGE to
@@ -65,7 +65,7 @@ jobs:
   track:
     needs: decide
     if: needs.decide.outputs.start == 'true'
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-track.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-track.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       contents: read
     with:
@@ -81,7 +81,7 @@ jobs:
   finish:
     needs: [decide, track]
     if: always() && needs.decide.outputs.start == 'true'
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-finish.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-finish.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       contents: read
       pull-requests: write

@@ -270,6 +270,31 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 		return ctrl.Result{}, nil
 	}
 
+	if bareMetalInstance.Spec.SecureBoot != v1alpha1.SecureBootUnspecified &&
+		bareMetalInstance.Status.SecureBootRequested == nil {
+		decision, rejection := resolveSecureBoot(
+			bareMetalInstance.Spec.SecureBoot,
+			r.ManagementClient.Capabilities().SecureBoot,
+		)
+		if rejection != nil {
+			log.Error(nil, "Rejecting Secure Boot request before backend reconciliation",
+				"secureBoot", bareMetalInstance.Spec.SecureBoot,
+				"reason", rejection.Reason)
+			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+			bareMetalInstance.SetStatusCondition(
+				v1alpha1.HostConditionAllocated,
+				metav1.ConditionFalse,
+				rejection.Reason,
+				rejection.Message,
+			)
+			return ctrl.Result{}, nil
+		}
+
+		bareMetalInstance.Status.SecureBootRequested = decision
+		log.Info("Resolved Secure Boot provider request", "secureBootRequested", *decision)
+		return ctrl.Result{}, nil
+	}
+
 	if bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && r.ProvisioningProvider == nil {
 		log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
@@ -865,6 +890,13 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 	}
 	bareMetalInstance.Status.DesiredConfigVersion = desiredVersion
 	previousJobs := slices.Clone(bareMetalInstance.Status.ProvisioningJobs)
+	secureBootRequested := false
+	if bareMetalInstance.Status.SecureBootRequested != nil {
+		secureBootRequested = *bareMetalInstance.Status.SecureBootRequested
+	}
+	ctx = provisioning.WithAAPExtraVars(ctx, map[string]any{
+		"secure_boot_requested": secureBootRequested,
+	})
 
 	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},

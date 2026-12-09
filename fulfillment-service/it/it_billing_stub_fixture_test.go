@@ -358,12 +358,16 @@ func waitBillingAPIsReady(ctx context.Context) {
 		return err
 	}
 	started := time.Now()
+	stamp := func(t time.Time) string { return t.UTC().Format("15:04:05.000") }
+	fmt.Fprintf(os.Stdout, "billing-stub-gate-start t=%s\n", stamp(started))
+	deployment := &appsv1.Deployment{}
+	Expect(tool.KubeClient().Get(ctx, billingDeploymentKey(), deployment)).To(Succeed())
 	endpoints := ""
 	logEndpoints := func(now time.Time) {
 		current := &discoveryv1.EndpointSliceList{}
 		if err := tool.KubeClient().List(readyCtx, current, crclient.InNamespace(billingStubNamespace),
 			crclient.MatchingLabels{discoveryv1.LabelServiceName: billingStubDeployment}); err != nil {
-			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s error=%v\n", now.Format("15:04:05.000"), err)
+			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s error=%v\n", stamp(now), err)
 			return
 		}
 		var addresses []string
@@ -378,25 +382,54 @@ func waitBillingAPIsReady(ctx context.Context) {
 		}
 		if signature := fmt.Sprintf("%v", addresses); signature != endpoints {
 			endpoints = signature
-			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s %s\n", now.Format("15:04:05.000"), signature)
+			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s %s\n", stamp(now), signature)
+		}
+	}
+	pods := ""
+	logPods := func(now time.Time) {
+		current := &corev1.PodList{}
+		if err := tool.KubeClient().List(readyCtx, current, crclient.InNamespace(billingStubNamespace),
+			crclient.MatchingLabels(deployment.Spec.Selector.MatchLabels)); err != nil {
+			fmt.Fprintf(os.Stdout, "billing-stub-pods t=%s error=%v\n", stamp(now), err)
+			return
+		}
+		var entries []string
+		for _, pod := range current.Items {
+			ready := "unknown"
+			for _, condition := range pod.Status.Conditions {
+				if condition.Type == corev1.PodReady {
+					ready = fmt.Sprintf("%s@%s", condition.Status, stamp(condition.LastTransitionTime.Time))
+				}
+			}
+			deleting := "-"
+			if pod.DeletionTimestamp != nil {
+				deleting = stamp(pod.DeletionTimestamp.Time)
+			}
+			entries = append(entries, fmt.Sprintf("%s(ip=%s,ready=%s,deleting=%s)", pod.Name, pod.Status.PodIP, ready, deleting))
+		}
+		if signature := fmt.Sprintf("%v", entries); signature != pods {
+			pods = signature
+			fmt.Fprintf(os.Stdout, "billing-stub-pods t=%s %s\n", stamp(now), signature)
 		}
 	}
 	consecutive := 0
 	state := ""
 	Eventually(readyCtx, func(g Gomega) {
-		logEndpoints(time.Now())
+		now := time.Now()
+		logEndpoints(now)
+		logPods(now)
 		if err := probe(readyCtx); err != nil {
 			consecutive = 0
 			if code := status.Code(err).String(); state != code {
 				state = code
-				fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s error=%s\n", time.Now().Format("15:04:05.000"),
+				fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s error=%s\n", stamp(time.Now()),
 					time.Since(started).Round(time.Millisecond), code)
 			}
 			g.Expect(err).ToNot(HaveOccurred())
 		}
 		if state != "ok" {
 			state = "ok"
-			fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s ok\n", time.Now().Format("15:04:05.000"),
+			fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s ok\n", stamp(time.Now()),
 				time.Since(started).Round(time.Millisecond))
 		}
 		consecutive++

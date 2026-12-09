@@ -16,6 +16,8 @@ package billingfake_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -280,6 +282,40 @@ var _ = Describe("Billing fake", func() {
 			Expect(f.HealthCheck(ctx)).To(Succeed())
 			_, err = billingfake.Load([]byte(`{"bogus":1}`))
 			Expect(err).To(HaveOccurred())
+		})
+
+		DescribeTable("rejects an enum literal the billing types do not define",
+			func(data, message string) {
+				s, err := billingfake.Load([]byte(data))
+				Expect(err).To(MatchError(message), "the error names the field and the bad value")
+				Expect(s).To(Equal(billingfake.Scenario{}), "a rejected fixture scripts nothing")
+			},
+			Entry("an unknown account state",
+				`{"accounts":[{"id":"a","state":"ACTVE"}]}`,
+				`account "a": state "ACTVE" is not a known account state`),
+			Entry("an unknown funding mode",
+				`{"accounts":[{"id":"a","wallet":{"fundingMode":"POSTPAID"}}]}`,
+				`account "a": wallet fundingMode "POSTPAID" is not a known funding mode`),
+			Entry("an unknown spend state",
+				`{"accounts":[{"id":"a","wallet":{"state":"FUNDED_"}}]}`,
+				`account "a": wallet state "FUNDED_" is not a known spend state`),
+		)
+
+		It("loads the shipped billing-stub example scenario", func() {
+			data, err := os.ReadFile(filepath.Join("..", "..", "..", "cmd", "billing-stub", "testdata", "scenario.json"))
+			Expect(err).ToNot(HaveOccurred())
+			s, err := billingfake.Load(data)
+			Expect(err).ToNot(HaveOccurred(), "the documented example must stay a valid scenario")
+			f := billingfake.New(s)
+			Expect(f.Capabilities()).To(ContainElement(billing.CapabilitySpendStatus))
+			for _, account := range []string{"acc-funded", "acc-low", "acc-depleted", "acc-unknown"} {
+				_, err := f.GetSpendStatus(ctx, billing.NewAccountRef(account))
+				Expect(err).ToNot(HaveOccurred(), "the example scripts a readable wallet for %s", account)
+			}
+			status, err := f.GetSpendStatus(ctx, billing.NewAccountRef("acc-funded"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status.State).To(Equal(billing.SpendStateFunded))
+			Expect(status.Balance).To(Equal(billing.SpendAmount{Amount: "1250.00", Currency: "USD"}))
 		})
 	})
 })

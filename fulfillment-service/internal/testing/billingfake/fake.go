@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -96,8 +98,17 @@ type RateCardSpec struct {
 	Rows     []billing.RateRow `json:"rows"`
 }
 
-// Failure scripts a classified adapter failure. Times is the number of calls that fail before the method starts
-// succeeding; 0 means every call fails.
+// Failure scripts a classified adapter failure. Times is the number of attempts that fail before the method starts
+// succeeding; 0 means every attempt fails.
+//
+// What counts as an attempt depends on the fixture serving the failure:
+//
+//   - The in-process Fake counts adapter calls, so Times: 1 fails the first call and the next call succeeds. The
+//     Fake holds no retry, so a caller sees the failure on that call.
+//   - The HTTP Stub counts requests, so one scripted failure is one HTTP attempt. The M360 client retries a
+//     retryable failure RetryCount times, so Times: 1 is absorbed by that retry and the caller sees a success.
+//     To make a caller observe a retryable failure through the Stub, script at least RetryCount+1 attempts (the
+//     default is 3 retries, so Times: 4), or script a non-retryable reason.
 type Failure struct {
 	Reason    billing.Reason `json:"reason"`
 	Retryable bool           `json:"retryable"`
@@ -105,13 +116,53 @@ type Failure struct {
 	Times     int            `json:"times"`
 }
 
-// Load decodes a JSON scenario fixture, rejecting unknown fields so that a typo cannot silently script nothing.
+// The enum literals a scenario may script. Load rejects any other non-empty literal so a misspelled fixture fails
+// instead of scripting a value the billing types do not define.
+var (
+	knownAccountStates = []billing.AccountState{
+		billing.AccountActive, billing.AccountInactive, billing.AccountUnknown,
+	}
+	knownFundingModes = []billing.SpendFundingMode{
+		billing.FundingModePrepaidWallet, billing.FundingModePostpaidBudget,
+	}
+	knownSpendStates = []billing.SpendState{
+		billing.SpendStateFunded, billing.SpendStateLow, billing.SpendStateDepleted, billing.SpendStateUnknown,
+	}
+)
+
+// validate rejects an enum literal the billing types do not define, naming the account, the field and the bad
+// value. An empty literal means the field is not scripted and is allowed, so a minimal fixture remains valid.
+func (s Scenario) validate() error {
+	for _, account := range s.Accounts {
+		if account.State != "" && !slices.Contains(knownAccountStates, account.State) {
+			return fmt.Errorf("account %q: state %q is not a known account state", account.ID, account.State)
+		}
+		if account.Wallet == nil {
+			continue
+		}
+		if mode := account.Wallet.FundingMode; mode != "" && !slices.Contains(knownFundingModes, mode) {
+			return fmt.Errorf("account %q: wallet fundingMode %q is not a known funding mode", account.ID, mode)
+		}
+		if state := account.Wallet.State; state != "" && !slices.Contains(knownSpendStates, state) {
+			return fmt.Errorf("account %q: wallet state %q is not a known spend state", account.ID, state)
+		}
+	}
+	return nil
+}
+
+// Load decodes a JSON scenario fixture, rejecting unknown fields so that a typo cannot silently script nothing,
+// and unknown enum literals so that a misspelled state cannot silently script one the fake never reports.
 func Load(data []byte) (Scenario, error) {
 	var s Scenario
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	err := decoder.Decode(&s)
-	return s, err
+	if err := decoder.Decode(&s); err != nil {
+		return Scenario{}, err
+	}
+	if err := s.validate(); err != nil {
+		return Scenario{}, err
+	}
+	return s, nil
 }
 
 // Call is one recorded adapter call. Failed is true when the call returned an error and so had no effect.
@@ -137,16 +188,15 @@ var _ billing.Adapter = (*Fake)(nil)
 func New(s Scenario) *Fake {
 	return &Fake{
 		scenario: s,
-		accounts: cloneAccounts(s.Accounts),
+		accounts: CloneAccounts(s.Accounts),
 		failed:   map[string]int{},
 	}
 }
 
-// cloneAccounts copies accounts and their wallets, so a caller changing either after New cannot change
-// what the Fake serves.
-func cloneAccounts(accounts []AccountSpec) []AccountSpec {
-	cloned := make([]AccountSpec, len(accounts))
-	copy(cloned, accounts)
+// CloneAccounts copies accounts and their wallets, so a caller changing either after a copy cannot change what a
+// Fake or Stub serves. New and SetScenario use it to take their own copy of the scripted accounts.
+func CloneAccounts(accounts []AccountSpec) []AccountSpec {
+	cloned := slices.Clone(accounts)
 	for i := range cloned {
 		if cloned[i].Wallet != nil {
 			wallet := *cloned[i].Wallet

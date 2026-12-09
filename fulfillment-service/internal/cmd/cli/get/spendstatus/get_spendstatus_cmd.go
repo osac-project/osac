@@ -182,7 +182,7 @@ func renderTable[S, F, E, P, R enumValue, A amountValue](console *terminal.Conso
 	GetBalance() A
 	GetRemainingPercentage() string
 	GetRemainingPercentageSource() P
-	GetStatus() S
+	GetState() S
 	GetUnknownReason() R
 	GetProvisioningEligibility() E
 	GetRetrievedAt() *timestamppb.Timestamp
@@ -198,7 +198,7 @@ func renderTable[S, F, E, P, R enumValue, A amountValue](console *terminal.Conso
 			status.GetRemainingPercentage(),
 			enumLabel(status.GetRemainingPercentageSource(), "SPEND_VALUE_SOURCE_"),
 		),
-		statusLabel(status.GetStatus(), status.GetUnknownReason()),
+		statusLabel(status.GetState(), status.GetUnknownReason()),
 		enumLabel(status.GetProvisioningEligibility(), "SPEND_PROVISIONING_ELIGIBILITY_"),
 		retrievedLabel(status.GetRetrievedAt()),
 		ageLabel(status.GetStaleness()),

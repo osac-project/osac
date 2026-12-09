@@ -15,9 +15,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.5.1
 // - protoc             (unknown)
-// source: osac/public/v1/spend_status_service.proto
+// source: osac/private/v1/spend_statuses_service.proto
 
-package publicv1
+package privatev1
 
 import (
 	context "context"
@@ -32,7 +32,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SpendStatuses_Get_FullMethodName = "/osac.public.v1.SpendStatuses/Get"
+	SpendStatuses_Get_FullMethodName = "/osac.private.v1.SpendStatuses/Get"
 )
 
 // SpendStatusesClient is the client API for SpendStatuses service.
@@ -141,7 +141,7 @@ func _SpendStatuses_Get_Handler(srv interface{}, ctx context.Context, dec func(i
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var SpendStatuses_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "osac.public.v1.SpendStatuses",
+	ServiceName: "osac.private.v1.SpendStatuses",
 	HandlerType: (*SpendStatusesServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -150,5 +150,5 @@ var SpendStatuses_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "osac/public/v1/spend_status_service.proto",
+	Metadata: "osac/private/v1/spend_statuses_service.proto",
 }

@@ -20,7 +20,7 @@ in the [metering and billing guide](../guides/admin/metering-and-billing.md).
 | `ceiling` | The amount the funds are measured against, such as the wallet's funded amount or the budget ceiling. Absent when the provider reports none. |
 | `remaining_percentage` | The remaining funds as a percentage of the ceiling. Absent when there is no ceiling. |
 | `remaining_percentage_source` | `PROVIDER` when the provider sent the percentage, `DERIVED` when OSAC computed it from balance and ceiling. |
-| `status` | `FUNDED`, `LOW`, `DEPLETED` or `UNKNOWN`, as the provider reported it. |
+| `state` | `FUNDED`, `LOW`, `DEPLETED` or `UNKNOWN`, as the provider reported it. |
 | `unknown_reason` | Why the status is `UNKNOWN`. Unset for every other status. |
 | `provisioning_eligibility` | `ELIGIBLE` for `FUNDED` and `LOW`, `NOT_ELIGIBLE` for `DEPLETED`, `UNKNOWN` otherwise. A signal for later features, not an enforcement decision. |
 | `retrieved_at` | When the provider answered. Absent when the provider was not asked. |
@@ -84,8 +84,9 @@ provider administrator.
 
 The reasons separate a deployment gap from a provider gap, so a provider outage
 is never mistaken for available credit and a missing capability is never
-mistaken for an outage. An unknown answer carries no funding mode and no
-balance.
+mistaken for an outage. Unknown is distinct from zero in both directions: the
+balance is empty only when the provider did not report one, and a balance the
+provider did report is kept even when the state is unknown.
 
 The read fails instead of answering for a request that cannot address a tenant.
 An empty tenant is `InvalidArgument`. An unknown tenant and the built-in
@@ -107,8 +108,8 @@ osac get spendstatus [TENANT]
 ```
 
 The tenant argument is optional and defaults to the selected tenant. The command
-sends one Get on the public API, or on the private API under `--private`, and
-prints these columns:
+sends one Get on the public API, or on the private API when the login was made with
+`osac login --private`, and prints these columns:
 
 ```
 TENANT  FUNDING-MODE  BALANCE  REMAINING-%  STATUS  ELIGIBILITY  RETRIEVED  AGE

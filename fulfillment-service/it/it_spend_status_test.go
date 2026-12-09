@@ -50,7 +50,7 @@ var _ = Describe("Spend status", Label("billing"), func() {
 		GinkgoHelper()
 		Expect(spendStatus.GetTenant()).To(Equal(tenant))
 		Expect(spendStatus.GetScope()).To(Equal(publicv1.SpendStatusScope_SPEND_STATUS_SCOPE_TENANT))
-		Expect(spendStatus.GetStatus()).To(Equal(publicv1.SpendState_SPEND_STATE_UNKNOWN))
+		Expect(spendStatus.GetState()).To(Equal(publicv1.SpendState_SPEND_STATE_UNKNOWN))
 		// The reason distinguishes a deployment without a provider from a tenant without a billing assignment; both
 		// mean there is no address to read funds from.
 		Expect(spendStatus.GetUnknownReason()).To(BeElementOf(
@@ -126,7 +126,7 @@ var _ = Describe("Spend status", Label("billing"), func() {
 		Expect(code).To(Equal(http.StatusOK), "response: %v", body)
 		Expect(body).To(HaveKeyWithValue("tenant", tenantAdmin.TenantID))
 		Expect(body).To(HaveKeyWithValue("scope", "SPEND_STATUS_SCOPE_TENANT"))
-		Expect(body).To(HaveKeyWithValue("status", "SPEND_STATE_UNKNOWN"))
+		Expect(body).To(HaveKeyWithValue("state", "SPEND_STATE_UNKNOWN"))
 		Expect(body["unknown_reason"]).To(BeElementOf(
 			"SPEND_UNKNOWN_REASON_NOT_CONFIGURED",
 			"SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT",
@@ -152,7 +152,7 @@ var _ = Describe("Spend status", Label("billing"), func() {
 		printed := map[string]any{}
 		Expect(json.Unmarshal([]byte(stdout), &printed)).To(Succeed(), "stdout: %s", stdout)
 		Expect(printed).To(HaveKeyWithValue("tenant", tenantAdmin.TenantID))
-		Expect(printed).To(HaveKeyWithValue("status", "SPEND_STATE_UNKNOWN"))
+		Expect(printed).To(HaveKeyWithValue("state", "SPEND_STATE_UNKNOWN"))
 
 		table, stderr, exitCode := tool.RunCLI(ctx, home, "get", "spendstatus", tenantAdmin.TenantID, "-o", "table")
 		Expect(exitCode).To(Equal(0), "stderr: %s", stderr)
@@ -167,7 +167,7 @@ var _ = Describe("Spend status", Label("billing"), func() {
 		response, err := client.Get(ctx, privatev1.SpendStatusesGetRequest_builder{Tenant: tenant}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(response.GetStatus().GetTenant()).To(Equal(tenant))
-		Expect(response.GetStatus().GetStatus()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
+		Expect(response.GetStatus().GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
 		Expect(response.GetStatus().GetBalance()).To(BeNil())
 	})
 })

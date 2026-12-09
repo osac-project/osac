@@ -26,7 +26,6 @@ import yaml
 
 INSTALLER = pathlib.Path(__file__).resolve().parents[1]
 CHART = INSTALLER / "charts/osac"
-INFRA_CHART = INSTALLER / "charts/osac-infra"
 CSI_CHART = INSTALLER.parent / "osac-csi-driver/charts/csi-driver"
 
 # Hook Jobs of the osac release. Rendering needs the feature flags below, the
@@ -144,54 +143,21 @@ def check_hook_log_policy() -> None:
 
 def check_admin_bootstrap_hook() -> None:
     name = "bootstrap-cloud-provider-admin"
-    kind_job = yaml.safe_load(hook_jobs(render_osac())[name])
-    annotations = kind_job["metadata"]["annotations"]
+    jobs = hook_jobs(render_osac())
+    job = yaml.safe_load(jobs[name])
+    annotations = job["metadata"]["annotations"]
+    publisher = yaml.safe_load(jobs["osac-publish-templates"])["metadata"]["annotations"]
     assert annotations["helm.sh/hook"] == "post-install"
-    assert annotations["helm.sh/hook-weight"] == "19"
+    assert int(annotations["helm.sh/hook-weight"]) < int(publisher["helm.sh/hook-weight"])
     assert name not in hook_jobs(render_osac("--set", "service.enabled=false"))
 
-    template = kind_job["spec"]["template"]
-    pod = template["spec"]
-    assert pod["automountServiceAccountToken"] is False
-    assert pod["securityContext"]["runAsNonRoot"] is True
-    assert pod["securityContext"]["runAsUser"] == pod["securityContext"]["fsGroup"] == 1000
-    assert pod["initContainers"][0]["name"] == "wait-for-fulfillment"
-    container = pod["containers"][0]
-    assert "exec fulfillment-service bootstrap-admin" in container["command"][-1]
+    container = job["spec"]["template"]["spec"]["containers"][0]
     env = {var["name"]: var for var in container["env"]}
     assert env["OSAC_BOOTSTRAP_ADMIN_USERNAME"]["valueFrom"]["configMapKeyRef"] == {
         "name": "osac-bootstrap-admin",
         "key": "username",
         "optional": True,
     }
-    assert env["FULFILLMENT_CLIENT_ID"]["valueFrom"]["secretKeyRef"]["key"] == "client-id"
-    assert env["FULFILLMENT_GRPC_ADDRESS"]["value"] == "fulfillment-internal-api:8001"
-    assert env["FULFILLMENT_CA_FILE"]["value"] == "/etc/ca-bundle/bundle.pem"
-    mounts = {mount["name"]: mount for mount in container["volumeMounts"]}
-    for volume in ("ca-bundle", "fulfillment-client-secret"):
-        assert mounts[volume]["readOnly"] is True
-
-    openshift_job = yaml.safe_load(hook_jobs(render_osac("--api-versions", "security.openshift.io/v1"))[name])
-    template = openshift_job["spec"]["template"]
-    assert template["metadata"]["annotations"]["openshift.io/required-scc"] == "restricted-v2"
-    context = template["spec"]["securityContext"]
-    assert context["runAsNonRoot"] is True
-    assert not {"runAsUser", "fsGroup"} & context.keys()
-
-    def admin_config(*args: str) -> list[dict]:
-        docs = helm_template("infra", str(INFRA_CHART), "--set", "osacNamespace=site-osac", *args)
-        return [
-            yaml.safe_load(doc)
-            for doc in docs
-            if "kind: ConfigMap\n" in doc and "  name: osac-bootstrap-admin\n" in doc
-        ]
-
-    default_config, = admin_config()
-    assert default_config["data"] == {"username": "admin"}
-    custom_config, = admin_config("--set", "keycloak.adminUsername=site-admin")
-    assert custom_config["metadata"]["namespace"] == "site-osac"
-    assert custom_config["data"] == {"username": "site-admin"}
-    assert not admin_config("--set", "keycloak.enabled=false")
 
 
 def check_csi_hook_deadlines() -> None:

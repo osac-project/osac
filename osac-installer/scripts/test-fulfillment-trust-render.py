@@ -10,6 +10,7 @@ import subprocess
 CHART = pathlib.Path(__file__).resolve().parents[1] / "charts/osac"
 VALUES = CHART.parents[1] / "values"
 HOOKS = {
+    "bootstrap-cloud-provider-admin",
     "fulfillment-create-hub",
     "create-network-class",
     "seed-cluster-versions",
@@ -17,12 +18,14 @@ HOOKS = {
     "osac-publish-templates",
 }
 FULFILLMENT_AUTH_HOOKS = {
+    "bootstrap-cloud-provider-admin": "osac/templates/hooks/bootstrap-cloud-provider-admin.yaml",
     "fulfillment-create-hub": "osac/templates/hooks/create-hub.yaml",
     "create-network-class": "osac/templates/hooks/create-network-class.yaml",
     "seed-cluster-versions": "osac/templates/hooks/seed-cluster-versions.yaml",
     "register-local-storage": "osac/templates/hooks/register-local-storage.yaml",
 }
 PLATFORM_IDENTITY_HOOKS = {
+    "bootstrap-cloud-provider-admin",
     "create-network-class",
     "seed-cluster-versions",
     "register-local-storage",
@@ -144,6 +147,26 @@ def check_fulfillment_auth(
     client_secret_key: str = "client-secret",
 ) -> None:
     commands = main_container_commands(job)
+    assert "/var/run/secrets/kubernetes.io/serviceaccount/token" not in commands, name
+    assert "name: FULFILLMENT_ISSUER_URL" in job, name
+    assert "valueFrom:\n            secretKeyRef:" in job, name
+    assert f'name: "{secret_name}"' in job, name
+    assert f'key: "{client_id_key}"' in job, name
+    assert f'secretName: "{secret_name}"' in job, name
+    assert f'key: "{client_secret_key}"' in job, name
+    assert "name: FULFILLMENT_CLIENT_SECRET_FILE" in job, name
+    assert "mountPath: /var/run/secrets/fulfillment-client-secret" in job, name
+    if name == "fulfillment-create-hub":
+        assert "serviceAccountName: admin" in job, name
+    else:
+        assert "automountServiceAccountToken: false" in job, name
+        assert "serviceAccountName: admin" not in job, name
+
+    if name == "bootstrap-cloud-provider-admin":
+        assert "exec fulfillment-service bootstrap-admin" in commands, name
+        assert "- name: FULFILLMENT_CA_FILE\n          value: /etc/ca-bundle/bundle.pem" in job, name
+        return
+
     assert "get_fulfillment_access_token()" in commands, name
     assert "AUTH_TOKEN=$(get_fulfillment_access_token)" in commands, name
     assert "grant_type=client_credentials" in commands, name
@@ -155,22 +178,7 @@ def check_fulfillment_auth(
         assert "- name: FULFILLMENT_CA_FILE\n          value: /etc/ca-bundle/bundle.pem" in job, name
     else:
         assert "Authorization: Bearer ${AUTH_TOKEN}" in commands, name
-    assert "/var/run/secrets/kubernetes.io/serviceaccount/token" not in commands, name
-    assert "name: FULFILLMENT_ISSUER_URL" in job, name
-    assert "valueFrom:\n            secretKeyRef:" in job, name
-    assert f'name: "{secret_name}"' in job, name
-    assert f'key: "{client_id_key}"' in job, name
-    assert f'secretName: "{secret_name}"' in job, name
-    assert f'key: "{client_secret_key}"' in job, name
-    assert "name: FULFILLMENT_CLIENT_SECRET_FILE" in job, name
-    assert "mountPath: /var/run/secrets/fulfillment-client-secret" in job, name
     check_main_container_tls(job, name)
-
-    if name == "fulfillment-create-hub":
-        assert "serviceAccountName: admin" in job, name
-    else:
-        assert "automountServiceAccountToken: false" in job, name
-        assert "serviceAccountName: admin" not in job, name
 
 
 def check(enabled: bool) -> None:

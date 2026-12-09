@@ -1439,15 +1439,40 @@
                   "properties": {
                     "DNS_CLASS": {
                       "type": "string",
-                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
+                      "description": "Fully-qualified Ansible role name of the DNS driver. dns.route53.dns manages Route 53 records; dns.rfc2136.dns manages records with RFC 2136 dynamic updates signed by a TSIG key; dns.noop.dns skips external DNS for environments that do not manage DNS records.",
                       "enum": [
                         "dns.noop.dns",
-                        "dns.route53.dns"
+                        "dns.route53.dns",
+                        "dns.rfc2136.dns"
                       ]
                     },
                     "DNS_ZONE": {
                       "type": "string",
                       "description": "DNS zone to operate in (defaults to EXTERNAL_ACCESS_BASE_DOMAIN)"
+                    },
+                    "DNS_RFC2136_SERVER": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server address (required with dns.rfc2136.dns)"
+                    },
+                    "DNS_RFC2136_PORT": {
+                      "type": "string",
+                      "description": "RFC 2136 DNS server port (default 53)"
+                    },
+                    "DNS_RFC2136_PROTOCOL": {
+                      "type": "string",
+                      "description": "RFC 2136 transport protocol: tcp or udp",
+                      "enum": [
+                        "tcp",
+                        "udp"
+                      ]
+                    },
+                    "DNS_RFC2136_KEY_NAME": {
+                      "type": "string",
+                      "description": "TSIG key name for RFC 2136 updates"
+                    },
+                    "DNS_RFC2136_KEY_ALGORITHM": {
+                      "type": "string",
+                      "description": "TSIG key algorithm (for example hmac-sha256)"
                     },
                     "SERVER_SSH_BASTION_HOST": {
                       "type": "string",
@@ -1521,6 +1546,10 @@
                     "AWS_SECRET_ACCESS_KEY": {
                       "type": "string",
                       "description": "AWS secret key for Route 53 DNS backend"
+                    },
+                    "DNS_RFC2136_KEY_SECRET": {
+                      "type": "string",
+                      "description": "Base64 TSIG secret for RFC 2136 dynamic updates"
                     },
                     "SERVER_SSH_KEY": {
                       "type": "string",

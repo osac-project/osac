@@ -1922,6 +1922,10 @@ def wait_for_secrets_removed(*, k8s: K8sClient, tenant_name: str, namespace: str
         until=lambda v: v == 0,
         retries=120,
         delay=5,
+        # count_secrets_by_tenant raises on a failed listing, so a transient
+        # kubectl hiccup must be retried; only a successful empty list ends
+        # the wait, and a persistent failure still surfaces at timeout.
+        retry_on_error=True,
         description=f"Secrets for tenant {tenant_name} in {namespace} removed",
         resource_kind=WaitResourceKind.NAMESPACE,
         resource_id=namespace,

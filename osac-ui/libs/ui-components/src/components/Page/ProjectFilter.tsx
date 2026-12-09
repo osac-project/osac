@@ -5,6 +5,7 @@ import { type Project, Projects } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { serializePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import { PAGE_PARAM } from '@osac/ui-components/hooks/use-pagination-params';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -50,32 +51,29 @@ const ProjectFilter = ({
   );
 
   useEffect(() => {
-    if (!syncUrl) {
+    if (!syncUrl || selected === undefined) {
       return;
     }
-    if (selected !== undefined) {
-      const serialized = serializePageFilter(selected);
-      if (!serialized) {
-        setSearchParams(
-          (prev) => {
-            const next = new URLSearchParams(prev);
-            next.delete(PROJECT_FILTER_PARAM);
-            return next;
-          },
-          { replace: true },
-        );
-        return;
-      }
 
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set(PROJECT_FILTER_PARAM, serialized);
-          return next;
-        },
-        { replace: true },
-      );
+    const serialized = serializePageFilter(selected);
+    const current = searchParams.get(PROJECT_FILTER_PARAM);
+    if (serialized === current || (!serialized && !current)) {
+      return;
     }
+
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (!serialized) {
+          next.delete(PROJECT_FILTER_PARAM);
+        } else {
+          next.set(PROJECT_FILTER_PARAM, serialized);
+        }
+        next.delete(PAGE_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   }, [searchParams, setSearchParams, selected, syncUrl]);
 
   const selectedProjects: Project[] = [];

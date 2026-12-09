@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -16,7 +16,7 @@ import {
 
 import { SecurityGroup, SecurityGroups, type VirtualNetwork, VirtualNetworks } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import {
   SECURITY_GROUPS_LIST_PATH,
   buildSecurityGroupListFilter,
@@ -25,12 +25,14 @@ import {
 import SecurityGroupCard from '@osac/ui-components/components/networking/SecurityGroupCard';
 import { SecurityGroupsTable } from '@osac/ui-components/components/networking/SecurityGroupsTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -42,7 +44,6 @@ export const SecurityGroupsListPage = () => {
   const { t } = useTranslation();
   const { projects, setProjects } = useSession();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(SECURITY_GROUPS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
@@ -54,15 +55,24 @@ export const SecurityGroupsListPage = () => {
     [projectFilter, search],
   );
 
-  const { data, isLoading, error } = useListResource(SecurityGroups, { filter });
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(SecurityGroups, { filter, limit, offset });
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const virtualNetworkIds = useMemo(() => uniqueVirtualNetworkIds(items), [items]);
 
-  const { data: virtualNetworksData } = useListResource(
+  const { data: virtualNetworksData } = useListAllResources(
     VirtualNetworks,
-    { filter: cel<VirtualNetwork>((vnFilter) => vnFilter.field('id').isIn(virtualNetworkIds)) },
+    cel<VirtualNetwork>((vnFilter) => vnFilter.field('id').isIn(virtualNetworkIds)),
     { enabled: virtualNetworkIds.length > 0 },
   );
 
@@ -74,20 +84,7 @@ export const SecurityGroupsListPage = () => {
   const isFiltered = Boolean(projects.length || search.trim());
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters([], setSearchResetKey, setProjects);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No security groups found')} headingLevel="h2">
@@ -119,7 +116,7 @@ export const SecurityGroupsListPage = () => {
           </CreateButton>
         }
       >
-        <Stack hasGutter>
+        <Stack>
           <StackItem>
             <Toolbar>
               <ToolbarContent>
@@ -146,7 +143,16 @@ export const SecurityGroupsListPage = () => {
             </Toolbar>
           </StackItem>
           <StackItem>
-            <ListPageBody isLoading={isLoading} error={error}>
+            <ListPagePaginatedBody
+              hidePagination={dataLoading || showEmptyState}
+              itemCount={total}
+              limit={limit}
+              page={page}
+              setPage={setPage}
+              setLimit={setLimit}
+              isLoading={isLoading}
+              error={error}
+            >
               {showEmptyState ? (
                 emptyState
               ) : viewType === 'cards' ? (
@@ -166,7 +172,7 @@ export const SecurityGroupsListPage = () => {
                   virtualNetworksById={virtualNetworksById}
                 />
               )}
-            </ListPageBody>
+            </ListPagePaginatedBody>
           </StackItem>
         </Stack>
       </ListPage>

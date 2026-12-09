@@ -513,7 +513,38 @@ describe('CatalogPage', () => {
   });
 
   it('lets users change the selected type filter after a 401', async () => {
-    const { user } = renderCatalogPage();
+    const PathProbe = () => {
+      const { pathname } = useLocation();
+      return <div data-testid="catalog-path">{pathname}</div>;
+    };
+    const { user } = renderWithProviders(
+      <Routes>
+        <Route
+          path="/catalog"
+          element={
+            <>
+              <CatalogPage />
+              <PathProbe />
+            </>
+          }
+        />
+        <Route
+          path="/catalog/clusters"
+          element={
+            <>
+              <CatalogPage routeKind="cluster" />
+              <PathProbe />
+            </>
+          }
+        />
+      </Routes>,
+      {
+        transport: unauthorizedTransport,
+        routerEntries: ['/catalog'],
+        apiFixtures: { enabledServices: allCatalogServiceTiers },
+        session: { role: 'admin' },
+      },
+    );
 
     await waitFor(() => {
       expect(screen.getByText('Unauthorized')).toBeInTheDocument();
@@ -521,10 +552,13 @@ describe('CatalogPage', () => {
 
     await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
 
-    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('catalog-path')).toHaveTextContent('/catalog/clusters');
+      expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    });
     expect(screen.getByText('Unauthorized')).toBeInTheDocument();
   });
 
@@ -826,7 +860,7 @@ describe('CatalogPage', () => {
     });
 
     expect(catalogTypeTab(catalogTypeTabName[ServiceTier.VMAAS])).toHaveTextContent('1');
-    expect(requestCounts.vm).toBe(1);
+    expect(requestCounts.vm).toBe(2);
     expect(requestCounts.cluster).toBe(1);
     expect(requestCounts.bm).toBe(1);
   });

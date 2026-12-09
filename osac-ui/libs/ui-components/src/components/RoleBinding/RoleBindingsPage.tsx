@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -17,16 +16,18 @@ import {
 import { type Role, type RoleBinding, RoleBindings, Roles } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -45,12 +46,13 @@ const STATUS_FILTER_PARAM = 'status';
 const ROLE_FILTER_PARAM = 'role';
 const ROLE_BINDINGS_VIEW_KEY = 'role-bindings-list';
 
+const FILTER_PARAMS = [STATUS_FILTER_PARAM, ROLE_FILTER_PARAM];
+
 const EMPTY_ROLE_BINDINGS: RoleBinding[] = [];
 const EMPTY_ROLES: Role[] = [];
 
 const RoleBindingsPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [statusFilters, toggleStatusFilter] = useArrayPageFilter(
@@ -73,14 +75,17 @@ const RoleBindingsPage = () => {
     [search, statusFilters, roleFilters],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data: listResponse,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(RoleBindings, { filter: listFilter });
+  } = useListResource(RoleBindings, { filter: listFilter, limit: limit, offset });
   const roleBindings = listResponse?.items ?? EMPTY_ROLE_BINDINGS;
   const isLoading = dataLoading || isPlaceholderData;
+  const total = listResponse?.total ?? 0;
 
   const { data: roles, error: rolesError } = useListResource(Roles);
 
@@ -97,21 +102,7 @@ const RoleBindingsPage = () => {
   const isFiltered = Boolean(search.trim() || statusFilters.length || roleFilters.length);
   const showEmptyState = !isLoading && !error && roleBindings.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(STATUS_FILTER_PARAM);
-          next.delete(ROLE_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No role bindings found')} headingLevel="h2">
@@ -139,7 +130,7 @@ const RoleBindingsPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -180,7 +171,16 @@ const RoleBindingsPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -197,7 +197,7 @@ const RoleBindingsPage = () => {
             ) : (
               <RoleBindingsTable roleBindings={roleBindings} rolesById={rolesById} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

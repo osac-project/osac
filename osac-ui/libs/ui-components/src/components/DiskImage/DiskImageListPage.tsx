@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState } from 'react';
 import {
   Badge,
   Button,
@@ -25,6 +24,8 @@ import { Architecture, DiskImageLifecycle, DiskImages, GuestOSFamily } from '@os
 import { Tenants } from '@osac/types/private';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -35,7 +36,7 @@ import { useListResource } from '../../api/use-resource';
 import { diskImageListRequestFilter } from '../../api/v1/disk-image';
 import { SEARCH_PARAM, useArrayPageFilter, usePageFilter } from '../../hooks/use-page-filter';
 import ListPage from '../Page/ListPage';
-import ListPageBody from '../Page/ListPageBody';
+import ListPagePaginatedBody from '../Page/ListPagePaginatedBody';
 
 const ALL_OPTION_VALUE = '__all__';
 
@@ -185,9 +186,11 @@ const isScopeFilterValue = (value: string): value is ScopeFilterValue =>
 
 const SHOW_OBSOLETE_PARAM = 'showObsolete';
 const DISK_IMAGES_VIEW_KEY = 'disk-images-view';
+
+const FILTER_PARAMS = [GUEST_OS_FAMILY_PARAM, ARCHITECTURE_PARAM, LIFECYCLE_PARAM, SCOPE_PARAM];
+
 const DiskImageListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [guestOsFamilyParam, setGuestOsFamilyParam] = usePageFilter(GUEST_OS_FAMILY_PARAM);
@@ -211,24 +214,32 @@ const DiskImageListPage = () => {
   const showObsolete = showObsoleteParam === 'true';
   const [viewType] = useViewType(DISK_IMAGES_VIEW_KEY);
 
-  const filter = diskImageListRequestFilter({
-    search,
-    guestOsFamily,
-    architecture,
-    lifecycle,
-    showObsolete,
-    scope,
-  });
+  const filter = useMemo(
+    () =>
+      diskImageListRequestFilter({
+        search,
+        guestOsFamily,
+        architecture,
+        lifecycle,
+        showObsolete,
+        scope,
+      }),
+    [architecture, guestOsFamily, lifecycle, scope, search, showObsolete],
+  );
+
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
 
   const {
     data,
     isPending: diskImagePending,
     isLoading: diskImageLoading,
     isPlaceholderData,
-    error,
-  } = useListResource(DiskImages, { filter });
+    error: error,
+  } = useListResource(DiskImages, { filter, limit: limit, offset });
+
   const diskImages = data?.items ?? [];
   const isLoading = diskImagePending || diskImageLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const { data: tenantsResponse } = useListResource(Tenants);
   const tenants = tenantsResponse?.items ?? [];
@@ -259,20 +270,7 @@ const DiskImageListPage = () => {
 
   const showEmptyState = !isLoading && !error && diskImages.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(SEARCH_PARAM);
-        next.delete(GUEST_OS_FAMILY_PARAM);
-        next.delete(ARCHITECTURE_PARAM);
-        next.delete(LIFECYCLE_PARAM);
-        next.delete(SCOPE_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, undefined);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No disk images found')} headingLevel="h2">
@@ -300,7 +298,7 @@ const DiskImageListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <Toolbar>
             <ToolbarContent>
@@ -370,7 +368,16 @@ const DiskImageListPage = () => {
           </Toolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={diskImageLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -384,7 +391,7 @@ const DiskImageListPage = () => {
             ) : (
               <DiskImageTable diskImages={diskImages} tenants={tenants} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

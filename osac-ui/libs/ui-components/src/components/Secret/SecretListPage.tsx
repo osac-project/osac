@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -19,11 +19,13 @@ import { Secret, Secrets } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -40,17 +42,18 @@ import {
   isTypeFilterValue,
 } from './utils.ts';
 import ListPage from '../Page/ListPage';
-import ListPageBody from '../Page/ListPageBody';
+import ListPagePaginatedBody from '../Page/ListPagePaginatedBody';
 import ProjectFilter from '../Page/ProjectFilter';
 import CreateButton from '../Primitives/CreateButton.tsx';
 import ViewSwitcher from '../Primitives/ViewSwitcher.tsx';
 
 const SECRETS_VIEW_KEY = 'secrets';
 
+const SECRETS_LIST_CLEAR_FILTER_PARAMS = [PROJECT_FILTER_PARAM, TYPE_PARAM];
+
 const SecretListPage = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [deleteTarget, setDeleteTarget] = useState<Secret>();
   const { projects, setProjects, role } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
@@ -83,15 +86,18 @@ const SecretListPage = () => {
     [projectAndTenantFilter, search, type.length, typeFilter],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(Secrets, { filter });
+  } = useListResource(Secrets, { filter, limit: limit, offset });
 
   const items = data?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const handleEdit = (secret: Secret) => navigate(`/secrets/${secret.id}/edit`);
   const handleDelete = (secret: Secret) => setDeleteTarget(secret);
@@ -100,21 +106,11 @@ const SecretListPage = () => {
 
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PROJECT_FILTER_PARAM);
-          next.delete(TYPE_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(
+    SECRETS_LIST_CLEAR_FILTER_PARAMS,
+    undefined,
+    setProjects,
+  );
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No secrets found')} headingLevel="h2">
@@ -152,7 +148,7 @@ const SecretListPage = () => {
         }
         error={error}
       >
-        <Stack hasGutter>
+        <Stack>
           <StackItem>
             <ListPageToolbar
               isFiltered={isFiltered}
@@ -187,7 +183,16 @@ const SecretListPage = () => {
             </ListPageToolbar>
           </StackItem>
           <StackItem>
-            <ListPageBody isLoading={isLoading} error={error}>
+            <ListPagePaginatedBody
+              hidePagination={dataLoading || showEmptyState}
+              itemCount={total}
+              limit={limit}
+              page={page}
+              setPage={setPage}
+              setLimit={setLimit}
+              isLoading={isLoading}
+              error={error}
+            >
               {showEmptyState ? (
                 emptyState
               ) : viewType === 'cards' ? (
@@ -205,7 +210,7 @@ const SecretListPage = () => {
               ) : (
                 <SecretTable items={items} onEdit={handleEdit} onDelete={handleDelete} />
               )}
-            </ListPageBody>
+            </ListPagePaginatedBody>
           </StackItem>
         </Stack>
       </ListPage>

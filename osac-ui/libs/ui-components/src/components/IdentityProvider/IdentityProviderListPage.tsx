@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -19,15 +18,17 @@ import { IdentityProviders } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import IdentityProviderEnabledFilter from '@osac/ui-components/components/IdentityProvider/IdentityProviderEnabledFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -45,9 +46,10 @@ import {
 
 const IDENTITY_PROVIDERS_VIEW_KEY = 'identity-providers';
 
+const FILTER_PARAMS = [PHASE_FILTER_PARAM, ENABLED_FILTER_PARAM];
+
 const IdentityProviderListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [enabledFilterParam, setEnabledFilter] = usePageFilter(ENABLED_FILTER_PARAM);
   const [phaseFilters, togglePhaseFilter] = useArrayPageFilter<IdentityProviderPhaseFilterValue>(
@@ -68,34 +70,24 @@ const IdentityProviderListPage = () => {
     [phaseEnumValues, enabledFilter, search],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(IdentityProviders, { filter });
+  } = useListResource(IdentityProviders, { filter, limit: limit, offset });
 
   const isLoading = dataLoading || isPlaceholderData;
   const items = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const isFiltered = Boolean(search || enabledFilter !== undefined || phaseEnumValues.length);
 
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PHASE_FILTER_PARAM);
-          next.delete(ENABLED_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, undefined);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No identity providers found')} headingLevel="h2">
@@ -123,7 +115,7 @@ const IdentityProviderListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -160,7 +152,16 @@ const IdentityProviderListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -174,7 +175,7 @@ const IdentityProviderListPage = () => {
             ) : (
               <IdentityProviderTable identityProviders={items} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

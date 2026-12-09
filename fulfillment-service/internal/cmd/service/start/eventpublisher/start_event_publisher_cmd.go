@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"syscall"
 	"time"
 
@@ -32,6 +31,7 @@ import (
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/kafka"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -75,6 +75,12 @@ func Cmd() *cobra.Command {
 		servers.DefaultTopicRetention,
 		"How long a topic the publisher creates keeps records. A negative duration keeps them indefinitely.",
 	)
+	flags.StringVar(
+		&runner.args.billingProvider,
+		billing.FlagProvider,
+		"",
+		billingProviderFlagHelp,
+	)
 	return command
 }
 
@@ -86,13 +92,14 @@ type runnerContext struct {
 		caFiles             []string
 		topicPrefix         string
 		kafkaTopicRetention time.Duration
+		billingProvider     string
 	}
 }
 
 // run runs the `start event-publisher` command.
 func (c *runnerContext) run(cmd *cobra.Command, argv []string) (err error) {
 	ctx, cancel := context.WithCancel(cmd.Context())
-	billingConfigured := os.Getenv("OSAC_BILLING_PROVIDER") != ""
+	billingConfigured := c.args.billingProvider != ""
 	c.logger = logging.LoggerFromContext(ctx)
 	c.flags = cmd.Flags()
 
@@ -271,4 +278,8 @@ _FILE_ - Files or directories containing trusted CA certificates in PEM format. 
 
 const topicPrefixFlagHelp = `
 _PREFIX_ - Prefix prepended to the tenant identifier to form Kafka topic names.
+`
+
+const billingProviderFlagHelp = `
+_KEY_ - Billing provider key, such as m360. Leave empty when no billing provider is configured.
 `

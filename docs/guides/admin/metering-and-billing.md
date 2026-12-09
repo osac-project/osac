@@ -254,19 +254,19 @@ stores its seen ids durably and re-lists or watches for new topics.
 
 The fulfillment service prices the catalog from one billing provider. Set
 `global.billing.provider` and `global.billing.tuning` in the installer
-values; the chart turns each value into an environment variable on the
+values; the chart turns each value into a command-line flag of the
 fulfillment gRPC server:
 
-| Value | Environment variable | Default and bounds |
+| Value | Flag | Default and bounds |
 |---|---|---|
-| `provider.key` | `OSAC_BILLING_PROVIDER` | Required; `m360` is the only key |
-| `provider.baseUrl` | `OSAC_BILLING_BASE_URL` | Required; HTTPS for any host, HTTP only for a loopback host |
-| `provider.credentialSecret` | `OSAC_BILLING_CREDENTIAL_FILE` | Required; chart mounts the Secret key and passes its path |
-| `provider.caSecret` | `OSAC_BILLING_CA_FILE` | Optional; rendered only when set |
-| `tuning.retryCount` | `OSAC_BILLING_RETRY_COUNT` | 3; 0 or more retries after the first attempt |
-| `tuning.pricingBreaker.failureThreshold` | `OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD` | 5; 1 or more |
-| `tuning.pricingBreaker.failureWindowSeconds` | `OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS` | 30; 1 to 9223372036 |
-| `tuning.pricingBreaker.openSeconds` | `OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS` | 30; 1 to 9223372036 |
+| `provider.key` | `--billing-provider` | Required; `m360` is the only key |
+| `provider.baseUrl` | `--billing-base-url` | Required; HTTPS for any host, HTTP only for a loopback host |
+| `provider.credentialSecret` | `--billing-credential-file` | Required; chart mounts the Secret key and passes its path |
+| `provider.caSecret` | `--billing-ca-file` | Optional; rendered only when set |
+| `tuning.retryCount` | `--billing-retry-count` | 3; 0 or more retries after the first attempt |
+| `tuning.pricingBreaker.failureThreshold` | `--billing-pricing-breaker-failure-threshold` | 5; 1 or more |
+| `tuning.pricingBreaker.failureWindowSeconds` | `--billing-pricing-breaker-failure-window-seconds` | 30; 1 to 9223372036 |
+| `tuning.pricingBreaker.openSeconds` | `--billing-pricing-breaker-open-seconds` | 30; 1 to 9223372036 |
 
 The schema enforces the required fields and bounds before rendering, so a
 missing `key`, `baseUrl`, or `credentialSecret`, a key other than `m360`, a
@@ -278,17 +278,17 @@ These variables render only when `global.billing.provider` is set. Leave the
 provider unset and the chart renders no billing configuration at all; the
 catalog-pricing cache settings below are separate and always render.
 
-Only `provider.key` also reaches the event publisher, set there as
-`OSAC_BILLING_PROVIDER` and read for presence alone to choose the state a
+Only `provider.key` also reaches the event publisher, set there as the
+`--billing-provider` flag and read for presence alone to choose the state a
 tenant without an assignment reports. The base URL, credential and tuning
-variables stay on the gRPC server.
+flags stay on the gRPC server.
 
 The credential never lives in values: name an existing Secret key in
 `credentialSecret`, and the chart mounts it into the gRPC server and passes
 only the file path. `caSecret` names an existing Secret holding PEM roots the
 service trusts on top of the system roots.
 
-If no `OSAC_BILLING_PROVIDER` is set, the provider state is `NOT_CONFIGURED`.
+If no `--billing-provider` is set, the provider state is `NOT_CONFIGURED`.
 A provider that is named but cannot be used, from incomplete settings to an
 empty or unreadable credential file or a CA bundle with no certificate, stays
 configured and reports `UNAVAILABLE`, as does one whose health check fails.

@@ -67,7 +67,7 @@ func TestBillingStubSetupConflict(t *testing.T) {
 				owner:   "fixture-run",
 				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
-				env:     []corev1.EnvVar{{Name: "OSAC_BILLING_PROVIDER", Value: "m360"}},
+				command: []string{"--billing-provider=m360"},
 			}
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner},
@@ -147,7 +147,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 		{
 			name: "retains the Secret if a writer changed a fixture entry",
 			alter: func(d *appsv1.Deployment) {
-				d.Spec.Template.Spec.Containers[0].Env[0].Value = "changed"
+				d.Spec.Template.Spec.Containers[0].Command[0] = "--billing-provider=changed"
 			},
 			fault: "changed concurrently",
 		},
@@ -181,7 +181,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 				owner:   "fixture-run",
 				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
-				env:     []corev1.EnvVar{{Name: "OSAC_BILLING_PROVIDER", Value: "m360"}},
+				command: []string{"--billing-provider=m360"},
 			}
 			if !tc.partialSetup && !tc.setupUpdateTimeout {
 				g.Expect(patch.apply(deployment)).To(Succeed())
@@ -217,8 +217,8 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 						latest := &appsv1.Deployment{}
 						g.Expect(c.Get(ctx, key, latest)).To(Succeed())
 						latest.Spec.Template.Spec.Containers[0].Image = "updated-concurrently"
-						latest.Spec.Template.Spec.Containers[0].Env = append(latest.Spec.Template.Spec.Containers[0].Env,
-							corev1.EnvVar{Name: "UNRELATED", Value: "preserve"})
+						latest.Spec.Template.Spec.Containers[0].Command = append(
+							latest.Spec.Template.Spec.Containers[0].Command, "--unrelated=preserve")
 						g.Expect(c.Update(ctx, latest)).To(Succeed())
 					}
 					return c.Update(ctx, obj, opts...)
@@ -277,11 +277,11 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			if tc.updateConflict {
 				g.Expect(updates).To(Equal(2))
 				g.Expect(container.Image).To(Equal("updated-concurrently"))
-				g.Expect(container.Env).To(ConsistOf(corev1.EnvVar{Name: "UNRELATED", Value: "preserve"}))
+				g.Expect(container.Command).To(ConsistOf("--unrelated=preserve"))
 			} else {
 				g.Expect(updates).To(Equal(1))
 				g.Expect(container.Image).To(Equal("original"))
-				g.Expect(container.Env).To(BeEmpty())
+				g.Expect(container.Command).To(BeEmpty())
 			}
 		})
 	}

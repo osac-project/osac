@@ -3291,6 +3291,20 @@ class StateStore:
         )
         return updated
 
+    @staticmethod
+    def _reject_management_attachment(
+        normalized_context: dict[str, Any] | None = None,
+        existing: dict[str, Any] | None = None,
+    ) -> None:
+        if (
+            normalized_context is not None
+            and _external_ip_attachment_routing_type(normalized_context)
+            != ATTACHMENT_ROUTING_DOMAIN_TENANT
+        ) or (existing is not None and existing["virtual_network_uid"] is None):
+            raise StateError(
+                "ExternalIPAttachment management attachments use the management state actions"
+            )
+
     def ensure_external_ip_attachment(
         self,
         uid: str,
@@ -3308,13 +3322,7 @@ class StateStore:
         if not _is_valid_tenant_id(tenant_id):
             raise StateError("ExternalIPAttachment tenant ID is required")
         normalized_context = _external_ip_attachment_context(context, tenant_id)
-        if (
-            _external_ip_attachment_routing_type(normalized_context)
-            != ATTACHMENT_ROUTING_DOMAIN_TENANT
-        ):
-            raise StateError(
-                "ExternalIPAttachment management attachments use the management state actions"
-            )
+        self._reject_management_attachment(normalized_context=normalized_context)
         virtual_network_uid = normalized_context["destination"]["routing_domain"]["virtual_network_id"]
 
         with self._resource_locked(virtual_network_uid):
@@ -3429,22 +3437,12 @@ class StateStore:
             if context is not None
             else None
         )
-        if (
-            normalized_context is not None
-            and _external_ip_attachment_routing_type(normalized_context)
-            != ATTACHMENT_ROUTING_DOMAIN_TENANT
-        ):
-            raise StateError(
-                "ExternalIPAttachment management attachments use the management state actions"
-            )
+        self._reject_management_attachment(normalized_context=normalized_context)
         with self._locked_database(create=not check_mode, read_only=check_mode) as connection:
             if connection is None:
                 return None, False
             existing = self._attachment_for_uid(connection, uid)
-            if existing is not None and existing["virtual_network_uid"] is None:
-                raise StateError(
-                    "ExternalIPAttachment management attachments use the management state actions"
-                )
+            self._reject_management_attachment(existing=existing)
             if existing is not None:
                 self._require_attachment_ownership(
                     existing, fulfillment_id, tenant_id

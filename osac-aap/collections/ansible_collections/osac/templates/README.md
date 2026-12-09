@@ -60,9 +60,12 @@ created by this phase.
 #### `ocp_small`
 Minimal OpenShift cluster configuration.
 
-Node counts and hardware types come from the Cluster request or a Cluster
-Catalog Item NodeSet policy. Every node set selects a BareMetalInstanceType;
-this template does not provide hardware defaults.
+Worker configuration comes from the Cluster request or its catalog item:
+
+- Node count for each node set
+- BareMetalInstanceType for each node set
+
+The template does not provide worker defaults.
 
 **Cluster credentials:**
 - `spec_defaults.pull_secret_secret`: Reference to a platform-managed pull Secret
@@ -90,8 +93,21 @@ The following are read from the `ComputeInstance` spec:
 | `spec.diskImage` | DiskImage reference (name or id) |
 | `spec.runStrategy` | VM run strategy (Always, Halted, etc.) |
 | `spec.sshKey` | SSH public key for VM access |
-| `spec.userDataSecretRef.name` | Secret containing cloud-init user data |
+| `spec.userDataSecretRef.name` | Management-cluster staging Secret for inline user data |
+| `spec.userDataFulfillmentSecretRef.id` | Canonical OSAC Secret ID for a direct Fulfillment read |
 | `spec.additionalDisks` | Additional data disks |
+
+The ComputeInstance create job reuses the Secret in the VM namespace when it
+matches the ComputeInstance and its `spec.userDataFulfillmentSecretRef.id`.
+When the job needs to create that copy, it uses the protected Fulfillment
+Secret reader credential and checks that the source belongs to the
+ComputeInstance tenant. Deleting the Fulfillment Secret leaves the local copy
+available. If the job needs a fresh copy after deletion, provisioning fails.
+Inline user data uses the staging Secret named in `spec.userDataSecretRef.name`.
+Submit ComputeInstances through Fulfillment so it validates tenant access and
+canonicalizes the reference before projection to Kubernetes. After rotating the
+reader credential, verify a fresh operator-driven ComputeInstance create with
+Secret-backed user data.
 
 **Windows-specific behavior** (when guest OS resolves to `windows`): hostname via sysprep unattend.xml (15-character NetBIOS limit), enhanced Hyper-V enlightenments and clock policy, SATA sysprep CD-ROM, optional CloudBase-Init user-data secret, 900s ready wait.
 
@@ -130,12 +146,14 @@ validation, and lifecycle management.
        required: true
    ```
 
-Cluster requests must include `spec.node_sets` with a positive size and a
-`baremetal_instance_type` reference, unless a Cluster Catalog Item supplies
-a locked or default NodeSet map. The resulting ClusterOrder passes each
-selected hardware type as `nodeRequests[].bareMetal.instanceType`.
+3. Implement provisioning tasks in `roles/my_cluster_template/tasks/install.yaml`.
 
-3. Implement provisioning tasks in `roles/my_cluster_template/tasks/install.yaml`
+   Cluster templates receive worker configuration through `ClusterOrder.spec.nodeRequests`.
+   Each entry contains:
+
+   - `numberOfNodes`: Requested worker count
+   - `bareMetal.instanceType`: Selected BareMetalInstanceType name
+
 4. Implement cleanup tasks in `roles/my_cluster_template/tasks/delete.yaml`
 
 The referenced Secret must be created by a platform administrator in the `shared` tenant before

@@ -83,16 +83,23 @@ func Cmd() *cobra.Command {
 		nil,
 		architectureFlagHelp,
 	)
+	flags.BoolVar(
+		&runner.uefiSecureBootCompatible,
+		"uefi-secure-boot-compatible",
+		false,
+		uefiSecureBootCompatibleFlagHelp,
+	)
 	return result
 }
 
 type runnerContext struct {
-	console       *terminal.Console
-	name          string
-	sourceType    string
-	sourceRef     string
-	guestOsFamily string
-	architecture  []string
+	console                  *terminal.Console
+	name                     string
+	sourceType               string
+	sourceRef                string
+	guestOsFamily            string
+	architecture             []string
+	uefiSecureBootCompatible bool
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -140,17 +147,22 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewDiskImagesClient(conn)
 
+	spec := publicv1.DiskImageSpec_builder{
+		SourceType:    sourceType,
+		SourceRef:     c.sourceRef,
+		GuestOsFamily: guestOsFamily,
+		Architecture:  architectures,
+	}
+	if cmd.Flags().Changed("uefi-secure-boot-compatible") {
+		spec.UefiSecureBootCompatible = proto.Bool(c.uefiSecureBootCompatible)
+	}
+
 	diskImage := publicv1.DiskImage_builder{
 		Id: c.name,
 		Metadata: publicv1.Metadata_builder{
 			Name: c.name,
 		}.Build(),
-		Spec: publicv1.DiskImageSpec_builder{
-			SourceType:    sourceType,
-			SourceRef:     c.sourceRef,
-			GuestOsFamily: guestOsFamily,
-			Architecture:  architectures,
-		}.Build(),
+		Spec: spec.Build(),
 	}.Build()
 
 	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{
@@ -216,4 +228,9 @@ _GUEST_OS_FAMILY_ - Guest operating system family. Valid values: {{ bt }}linux{{
 const architectureFlagHelp = `
 _ARCHITECTURE_ - CPU architecture supported by this disk image. Repeatable. Valid values:
 {{ bt }}amd64{{ bt }}, {{ bt }}arm64{{ bt }}, {{ bt }}s390x{{ bt }}.
+`
+
+const uefiSecureBootCompatibleFlagHelp = `
+_[BOOLEAN]_ - Whether this disk image is compatible with UEFI Secure Boot. When omitted no
+declaration is created and the image is interpreted as incompatible.
 `

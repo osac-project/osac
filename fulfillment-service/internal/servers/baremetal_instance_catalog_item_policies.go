@@ -67,7 +67,7 @@ func validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCatalogItemUserDataSourcePolicy(ctx, scope, fields.GetUserDataSource(), secretsDao, validateBareMetalUserData); err != nil {
+	if err := validateCatalogItemUserDataSourcePolicy(ctx, scope, fields.GetUserDataSource(), secretsDao, validateBareMetalUserData, privatev1.SecretType_SECRET_TYPE_USER_DATA); err != nil {
 		return nil, err
 	}
 

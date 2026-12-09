@@ -91,6 +91,26 @@ osac-test-infra, which uses the `full-ci` profile with
 `tests/e2e/networking/vmaas` and `tests/e2e/networking/bmaas` and includes
 this test.
 
+## Skipping the tests of one pull request (fast track)
+
+For a change that cannot wait, a member of the team named in `fast_track.team` of `.github/e2e-policy.yml` can skip every test
+of one pull request: Actions, **Fast track**, **Run workflow**, with the number of the pull request and a reason. Until the
+policy has that key nobody may, and the workflow refuses. The refusals, what it does and what it does not are in osac-ci's
+`docs/CALLERS.md` ("Fast track"); in short:
+
+- The `E2E` check of the head commit passes, titled `Fast track: skipped by <login>: <reason>`; the suites that run are
+  cancelled. The `CI` check is written as passed too, the same way (`fast_track.ci_check`: the form writes it with its own
+  token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
+  for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
+  check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
+  no leg.)
+- The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
+- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
+  everything while it is on.
+- It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
+  `.github/` or `CODEOWNERS` is never fast-tracked.
+- The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.
+
 ## Approvals after a rebase, and pull requests from forks
 
 - A clean rebase, or "Update branch", keeps the approval and moves it to the new head. A rebase that needs conflict
@@ -114,7 +134,7 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-aap/` | `ansible-lint`, integration test, Helm chart lint |
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
-| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck |
+| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |

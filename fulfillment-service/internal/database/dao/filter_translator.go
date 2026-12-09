@@ -209,7 +209,7 @@ func (b *FilterTranslatorBuilder) SetLogger(value *slog.Logger) *FilterTranslato
 // pass the public message descriptor here so that private-only fields are rejected at compile time.
 //
 // SECURITY: this is the sole enforcement point for the filter-oracle boundary between public and private data.
-// OPA authorization policies operate on the gRPC method path and identity only — they have no visibility into CEL
+// Role permissions gate the gRPC method independently of CEL
 // filter expression content — so there is no defense-in-depth layer behind this check. Every public-fronted
 // server over private storage must ultimately configure this with the public descriptor.
 func (b *FilterTranslatorBuilder) SetDescriptor(value protoreflect.MessageDescriptor) *FilterTranslatorBuilder {
@@ -290,6 +290,12 @@ func (t *FilterTranslator) Translate(ctx context.Context, filter string, baseArg
 	if t.isPublic && ContainsReservedMetadataReference(expr) {
 		err = errors.New("filter references reserved metadata key")
 		return
+	}
+	// Leave dynamically typed expressions to the existing lowering rules.
+	switch tree.OutputType().Kind() {
+	case cel.BoolKind, cel.DynKind, cel.AnyKind:
+	default:
+		return "", nil, &ErrValidation{Reason: fmt.Sprintf("filter must return a Boolean, got %s", tree.OutputType())}
 	}
 	translation := &filterTranslation{FilterTranslator: t, baseArgs: baseArgs, sourceInfo: tree.NativeRep().SourceInfo()}
 	result, err := translation.translate(expr)
@@ -653,8 +659,23 @@ func (t *FilterTranslator) translateLiteral(value ref.Val) (result filterTransla
 func (t *FilterTranslator) translateString(value, special string) (text string, escaped bool) {
 	var buffer bytes.Buffer
 	buffer.Grow(len(value))
+	if special != "" {
+		// E-string syntax doubles backslashes; decide it first.
+		escaped = strings.ContainsFunc(value, func(r rune) bool {
+			return r == '\\' || r == '\'' || !unicode.IsPrint(r) || r > unicode.MaxASCII
+		})
+	}
 	for _, r := range value {
-		if r == '\\' || strings.ContainsRune(special, r) {
+		if r == '\\' {
+			buffer.WriteString(`\\`)
+			if special != "" {
+				buffer.WriteString(`\\`)
+			}
+			escaped = true
+		} else if strings.ContainsRune(special, r) {
+			if escaped {
+				buffer.WriteRune('\\')
+			}
 			buffer.WriteRune('\\')
 			buffer.WriteRune(r)
 		} else if r == '\'' {
@@ -1030,6 +1051,9 @@ func (t *filterTranslation) translateSelectField(expr ast.SelectExpr) (result fi
 		result, err = t.translateSelectThisMdField(fieldName, testOnly)
 	case filterTranslatorJsonKind:
 		result, err = t.translateSelectJsonField(operandTr.sql, operandTr.desc, fieldName, testOnly)
+		if err == nil && testOnly {
+			result.sql = "coalesce(" + result.sql + ", false)"
+		}
 	default:
 		err = fmt.Errorf("select of field '%s' of kind '%s' isn't supported", fieldName, operandTr.kind)
 		return

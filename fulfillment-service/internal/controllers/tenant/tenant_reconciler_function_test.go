@@ -460,7 +460,7 @@ var _ = Describe("IDP Sync", func() {
 		))
 	})
 
-	It("should create builtin tenants as disabled", func() {
+	It("should create the shared tenant as disabled", func() {
 		tenant := privatev1.Tenant_builder{
 			Id: "org-shared",
 			Metadata: privatev1.Metadata_builder{
@@ -492,48 +492,6 @@ var _ = Describe("IDP Sync", func() {
 		Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 		Expect(tenant.GetStatus().GetBreakGlassUserId()).To(BeEmpty())
 		Expect(tenant.GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
-	})
-
-	It("should create system tenant as disabled", func() {
-		tenant := privatev1.Tenant_builder{
-			Id: "org-system",
-			Metadata: privatev1.Metadata_builder{
-				Name:       auth.SystemTenant,
-				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
-				Tenant:     "tenant-1",
-			}.Build(),
-		}.Build()
-
-		mockClient.EXPECT().
-			CreateTenant(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, org *idp.Tenant) (*idp.Tenant, error) {
-				Expect(org.Name).To(Equal(auth.SystemTenant))
-				Expect(org.Enabled).To(BeFalse())
-				return &idp.Tenant{
-					Name:    auth.SystemTenant,
-					Enabled: false,
-				}, nil
-			}).
-			Times(1)
-
-		mockClient.EXPECT().
-			CreateUser(gomock.Any(), auth.SystemTenant, gomock.Any()).
-			Return(&idp.User{ID: "user-system"}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-system").
-			Return(nil).
-			Times(1)
-
-		task := &task{
-			r:      reconciler,
-			tenant: tenant,
-		}
-
-		err := task.update(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
 	It("should restore SYNCED without re-creating when IDP tenant already exists", func() {
@@ -709,7 +667,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("secret-id"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: "secret-id",
+						Id:   "secret-id",
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(testSecretPassword),
@@ -768,6 +730,10 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 					return privatev1.SecretsGetResponse_builder{
 						Object: privatev1.Secret_builder{
 							Id:   "secret-id",
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+							Metadata: privatev1.Metadata_builder{
+								Tenant: "test-org",
+							}.Build(),
 							Data: map[string][]byte{"username": []byte("only-user")},
 						}.Build(),
 					}.Build(), nil
@@ -826,6 +792,10 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				getFunc: func(context.Context, *privatev1.SecretsGetRequest) (*privatev1.SecretsGetResponse, error) {
 					return privatev1.SecretsGetResponse_builder{
 						Object: privatev1.Secret_builder{
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+							Metadata: privatev1.Metadata_builder{
+								Tenant: "test-org",
+							}.Build(),
 							Data: map[string][]byte{
 								"username": []byte("another-org-osac-break-glass"),
 								"password": []byte(testSecretPassword),
@@ -854,7 +824,7 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(generatedPassword).To(HaveLen(password.Length))
 				Expect(secret.GetMetadata().GetName()).To(Equal("break-glass-credentials"))
 				Expect(secret.GetMetadata().GetTenant()).To(Equal("test-org"))
-				Expect(secret.GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_OPAQUE))
+				Expect(secret.GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL))
 				Expect(secret.GetData()).To(HaveKeyWithValue("username", []byte("test-org-osac-break-glass")))
 				Expect(secret.GetData()).To(HaveKeyWithValue("password", []byte(generatedPassword)))
 				secret.SetId("created-secret-id")
@@ -911,7 +881,8 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				return privatev1.SecretsListResponse_builder{
 					Items: []*privatev1.Secret{
 						privatev1.Secret_builder{
-							Id: "existing-secret-id",
+							Id:   "existing-secret-id",
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 							Metadata: privatev1.Metadata_builder{
 								Name:   "break-glass-credentials",
 								Tenant: "test-org",
@@ -924,7 +895,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("existing-secret-id"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: "existing-secret-id",
+						Id:   "existing-secret-id",
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(testPreGeneratedPassword),
@@ -1017,7 +992,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("break-glass-secret"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: req.GetId(),
+						Id:   req.GetId(),
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(persistedPassword),

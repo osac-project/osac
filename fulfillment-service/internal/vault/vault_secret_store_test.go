@@ -27,6 +27,7 @@ import (
 
 	vaultapi "github.com/hashicorp/vault/api"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 
@@ -211,6 +212,61 @@ var _ = Describe("VaultSecretStore", func() {
 		})
 	})
 
+	Describe("StoreCAS", func() {
+		DescribeTable("sends the expected version with the encoded data", func(version int) {
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				Expect(r.Method).To(Equal(http.MethodPut))
+				Expect(r.URL.Path).To(Equal("/v1/secret/data/project/secret"))
+				Expect(r.Header.Get("X-Vault-Namespace")).To(Equal("osac/tenant-a"))
+				var body map[string]any
+				Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
+				Expect(body).To(Equal(map[string]any{
+					"data":    map[string]any{"key": "dmFsdWU="},
+					"options": map[string]any{"cas": float64(version)},
+				}))
+				fmt.Fprintf(w, `{"data":{"created_time":"2026-01-01T00:00:00Z","version":%d}}`, version+1)
+			})
+			err := store.StoreCAS(ctx, "tenant-a", "project", "secret", map[string][]byte{"key": []byte("value")}, version)
+			Expect(err).ToNot(HaveOccurred())
+		},
+			Entry("existing path", 7),
+			Entry("create only", 0),
+		)
+
+		It("keeps the expected version when retrying with a fresh token", func() {
+			tokenSource := NewMockTenantTokenSource(gomock.NewController(GinkgoT()))
+			gomock.InOrder(
+				tokenSource.EXPECT().VaultToken(gomock.Any(), "tenant-a").Return("old-token", nil),
+				tokenSource.EXPECT().InvalidateTenantToken("tenant-a"),
+				tokenSource.EXPECT().VaultToken(gomock.Any(), "tenant-a").Return("new-token", nil),
+			)
+			attempts := 0
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				attempts++
+				var body map[string]any
+				Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
+				Expect(body).To(Equal(map[string]any{
+					"data":    map[string]any{"key": "dmFsdWU="},
+					"options": map[string]any{"cas": float64(7)},
+				}))
+				if r.Header.Get("X-Vault-Token") == "old-token" {
+					w.WriteHeader(http.StatusForbidden)
+					fmt.Fprint(w, `{"errors":["permission denied"]}`)
+					return
+				}
+				Expect(r.Header.Get("X-Vault-Token")).To(Equal("new-token"))
+				fmt.Fprint(w, `{"data":{"created_time":"2026-01-01T00:00:00Z","version":8}}`)
+			}, func(b *VaultSecretStoreBuilder) {
+				b.SetTokenSource(tokenSource)
+			})
+			err := store.StoreCAS(ctx, "tenant-a", "project", "secret", map[string][]byte{"key": []byte("value")}, 7)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(attempts).To(Equal(2))
+		})
+	})
+
 	Describe("Fetch", func() {
 		It("reads data from the correct path and decodes base64 values", func() {
 			encoded := base64.StdEncoding.EncodeToString([]byte("secret-value"))
@@ -264,6 +320,103 @@ var _ = Describe("VaultSecretStore", func() {
 		})
 	})
 
+	Describe("Version-aware reads", func() {
+		DescribeTable("returns data and its version from one read", func(body string, want map[string][]byte) {
+			reads := 0
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				reads++
+				Expect(r.URL.Path).To(Equal("/v1/secret/data/project/secret"))
+				Expect(r.Header.Get("X-Vault-Namespace")).To(Equal("osac/tenant-a"))
+				fmt.Fprint(w, body)
+			})
+
+			data, version, err := store.FetchWithVersion(ctx, "tenant-a", "project", "secret")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(data).To(Equal(want))
+			Expect(version).To(Equal(7))
+			Expect(reads).To(Equal(1))
+		},
+			Entry("active data", `{"data":{"data":{"key":"dmFsdWU="},"metadata":{"version":7}}}`,
+				map[string][]byte{"key": []byte("value")}),
+			Entry("soft-deleted data", `{"data":{"data":null,"metadata":{"version":7,"deletion_time":"2026-01-01T00:00:00Z"}}}`,
+				map[string][]byte{}),
+		)
+
+		It("reads the current version without reading or decoding data", func() {
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				Expect(r.URL.Path).To(Equal("/v1/secret/metadata/project/secret"))
+				Expect(r.Header.Get("X-Vault-Namespace")).To(Equal("osac/tenant-a"))
+				fmt.Fprint(w, `{"data":{"current_version":7,"versions":{"7":{"destroyed":true}}}}`)
+			})
+
+			version, err := store.FetchVersion(ctx, "tenant-a", "project", "secret")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(version).To(Equal(7))
+		})
+
+		DescribeTable("preserves missing and authorization errors", func(code int, wantMissing bool) {
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				fmt.Fprint(w, `{"errors":[]}`)
+			})
+
+			_, version, err := store.FetchWithVersion(ctx, "tenant-a", "project", "secret")
+			Expect(err).To(HaveOccurred())
+			Expect(IsSecretNotFound(err)).To(Equal(wantMissing))
+			Expect(version).To(BeZero())
+			version, err = store.FetchVersion(ctx, "tenant-a", "project", "secret")
+			Expect(err).To(HaveOccurred())
+			Expect(IsSecretNotFound(err)).To(Equal(wantMissing))
+			Expect(version).To(BeZero())
+		},
+			Entry("missing path", http.StatusNotFound, true),
+			Entry("unauthorized request", http.StatusUnauthorized, false),
+		)
+
+		It("rejects data without a usable version", func() {
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `{"data":{"data":{"key":"dmFsdWU="},"metadata":{}}}`)
+			})
+
+			_, _, err := store.FetchWithVersion(ctx, "tenant-a", "project", "secret")
+			Expect(err).To(HaveOccurred())
+		})
+
+		DescribeTable("refreshes a stale token when reading versions", func(metadataOnly bool) {
+			tokenSource := NewMockTenantTokenSource(gomock.NewController(GinkgoT()))
+			gomock.InOrder(
+				tokenSource.EXPECT().VaultToken(gomock.Any(), "tenant-a").Return("old-token", nil),
+				tokenSource.EXPECT().InvalidateTenantToken("tenant-a"),
+				tokenSource.EXPECT().VaultToken(gomock.Any(), "tenant-a").Return("new-token", nil),
+			)
+			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Vault-Token") == "old-token" {
+					w.WriteHeader(http.StatusForbidden)
+					fmt.Fprint(w, `{"errors":["permission denied"]}`)
+					return
+				}
+				fmt.Fprint(w, `{"data":{"data":{},"metadata":{"version":7},"current_version":7}}`)
+			}, func(b *VaultSecretStoreBuilder) {
+				b.SetTokenSource(tokenSource)
+			})
+
+			var version int
+			var err error
+			if metadataOnly {
+				version, err = store.FetchVersion(ctx, "tenant-a", "project", "secret")
+			} else {
+				_, version, err = store.FetchWithVersion(ctx, "tenant-a", "project", "secret")
+			}
+			Expect(err).ToNot(HaveOccurred())
+			Expect(version).To(Equal(7))
+		},
+			Entry("data and version", false),
+			Entry("metadata only", true),
+		)
+	})
+
 	Describe("Delete", func() {
 		It("sends delete to the metadata path", func() {
 			var capturedPath string
@@ -284,6 +437,24 @@ var _ = Describe("VaultSecretStore", func() {
 	})
 
 	Describe("Error mapping", func() {
+		DescribeTable("distinguishes CAS conflicts from other Vault errors",
+			func(httpCode int, messages []string, want grpccodes.Code) {
+				err := fmt.Errorf("failed to store secret in vault: %w", &vaultapi.ResponseError{
+					StatusCode: httpCode,
+					Errors:     messages,
+				})
+				Expect(grpcstatus.Code(ToGrpcError(err))).To(Equal(want))
+			},
+			Entry("CAS mismatch", http.StatusBadRequest,
+				[]string{"check-and-set parameter did not match the current version"}, grpccodes.Aborted),
+			Entry("unrelated bad request", http.StatusBadRequest,
+				[]string{"missing data"}, grpccodes.InvalidArgument),
+			Entry("similar text is not a CAS mismatch", http.StatusBadRequest,
+				[]string{"invalid input: check-and-set parameter did not match the current version"}, grpccodes.InvalidArgument),
+			Entry("permission denied retains its status", http.StatusForbidden,
+				[]string{"check-and-set parameter did not match the current version"}, grpccodes.PermissionDenied),
+		)
+
 		It("maps 403 to PermissionDenied", func() {
 			ctrl := gomock.NewController(GinkgoT())
 			DeferCleanup(ctrl.Finish)
@@ -373,6 +544,7 @@ var _ = Describe("VaultSecretStore", func() {
 						"data": map[string]any{
 							"key": base64.StdEncoding.EncodeToString([]byte("value")),
 						},
+						"metadata": map[string]any{"version": 1},
 					},
 				})
 			}))

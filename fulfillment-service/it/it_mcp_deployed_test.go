@@ -16,6 +16,7 @@ package it
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -92,10 +93,15 @@ var _ = Describe("deployed MCP server", func() {
 		}
 		Expect(resourceIDs(after.Items)).To(ConsistOf(resourceIDs(before.Items)))
 
-		// The regular Fulfillment API token has a different audience and must not
-		// be accepted by the MCP listener.
+		// Reconciliation must preserve the osac-api audience for normal CLI tokens.
 		apiToken, err := tool.UserTokenSource().Token(ctx)
 		Expect(err).ToNot(HaveOccurred())
+		claims := &jwt.RegisteredClaims{}
+		_, _, err = jwt.NewParser().ParseUnverified(apiToken.Access, claims)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(claims.Audience).To(ContainElement("osac-api"))
+
+		// The regular API token still must not be accepted by the MCP listener.
 		wrongAudienceReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("{}"))
 		Expect(err).ToNot(HaveOccurred())
 		wrongAudienceReq.Header.Set("Authorization", "Bearer "+apiToken.Access)
@@ -103,6 +109,31 @@ var _ = Describe("deployed MCP server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		defer wrongAudienceResp.Body.Close()
 		Expect(wrongAudienceResp.StatusCode).To(Equal(http.StatusUnauthorized))
+	})
+
+	It("repairs the exchange client scope during a no-fixtures upgrade", func() {
+		endpoint := deployedMCPURL()
+		if endpoint == "" || os.Getenv("IT_MCP_SCOPE_UPGRADE") != "true" {
+			Skip("IT_MCP_DEPLOYED_URL and IT_MCP_SCOPE_UPGRADE are not set")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		resourceURL := endpoint + "/"
+		subjectToken, err := tool.SimulateMCPLogin(ctx, resourceURL, userUsername, usersPassword)
+		Expect(err).ToNot(HaveOccurred())
+		apiToken, err := exchangeMCPToken(ctx, subjectToken, resourceURL)
+		Expect(err).ToNot(HaveOccurred())
+		claims, err := parseJWTClaims(apiToken)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(jwtAudiences(claims)).To(ContainElement("osac-api"))
+
+		_, err = callDeployedMCPTool[mcpserver.ListResourcesOutput](
+			ctx, endpoint, subjectToken, "list_resources", mcpserver.ListResourcesInput{
+				ResourceType: mcpserver.ResourceTypeComputeInstance,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("rejects a Keycloak token from a different issuer", func() {
@@ -442,6 +473,60 @@ func callDeployedMCPTool[Out any](ctx context.Context, endpoint, token, name str
 	}
 	defer func() { Expect(session.Close()).To(Succeed()) }()
 	return callMCPTool[Out](ctx, session, name, arguments)
+}
+
+func exchangeMCPToken(ctx context.Context, subjectToken, resourceURL string) (string, error) {
+	secret, err := tool.KubeClientSet().CoreV1().Secrets("keycloak").Get(
+		ctx, "keycloak-client-secrets", metav1.GetOptions{},
+	)
+	if err != nil {
+		return "", err
+	}
+	clientSecret := string(secret.Data["osac-mcp-exchange"])
+	if clientSecret == "" {
+		return "", fmt.Errorf("Keycloak MCP exchange secret is empty")
+	}
+
+	form := url.Values{
+		"grant_type":           {"urn:ietf:params:oauth:grant-type:token-exchange"},
+		"subject_token":        {subjectToken},
+		"subject_token_type":   {"urn:ietf:params:oauth:token-type:access_token"},
+		"requested_token_type": {"urn:ietf:params:oauth:token-type:access_token"},
+	}
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, "https://"+keycloakAddr+"/realms/osac/protocol/openid-connect/token",
+		strings.NewReader(form.Encode()),
+	)
+	if err != nil {
+		return "", fmt.Errorf("failed to build MCP token exchange request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Accept", "application/json")
+	credentials := url.QueryEscape(resourceURL) + ":" + url.QueryEscape(clientSecret)
+	request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credentials)))
+
+	transport := &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: tool.caPool.Pool(), MinVersion: tls.VersionTLS12,
+	}}
+	defer transport.CloseIdleConnections()
+	response, err := (&http.Client{Transport: transport}).Do(request)
+	if err != nil {
+		return "", fmt.Errorf("MCP token exchange request failed: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("MCP token exchange failed with HTTP %d", response.StatusCode)
+	}
+	var payload struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode MCP token exchange response: %w", err)
+	}
+	if payload.AccessToken == "" {
+		return "", fmt.Errorf("MCP token exchange returned no access token")
+	}
+	return payload.AccessToken, nil
 }
 
 func keycloakMasterToken(ctx context.Context) (string, error) {

@@ -52,6 +52,8 @@ var kindsThatUseNothing = []string{
 	"AddOnOperator",
 	"BareMetalInstanceCatalogItem",
 	"BareMetalInstanceTemplate",
+	"BillingAccount",
+	"BillingProviderStatus",
 	"ClusterCatalogItem",
 	"ClusterTemplate",
 	"ClusterVersion",
@@ -64,6 +66,7 @@ var kindsThatUseNothing = []string{
 	"Hub",
 	"IdentityProvider",
 	"NetworkClass",
+	"Notification",
 	"Project",
 	"ProjectMembership",
 	"QuotaDefaultLimit",
@@ -80,6 +83,7 @@ var kindsThatUseNothing = []string{
 	"StorageTier",
 	"Subnet",
 	"Tenant",
+	"TenantBillingAssignment",
 	"User",
 }
 

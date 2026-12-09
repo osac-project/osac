@@ -506,10 +506,10 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Cluster
 		na := clusterSpec.GetNetworkAttachment()
 		cna := &osacv1alpha1.ClusterNetworkAttachment{}
 		if subnet := na.GetSubnet(); subnet != nil {
-			cna.SubnetRef = subnet.GetName()
+			cna.SubnetRef = controllers.RefKeyStr(subnet)
 		}
 		for _, sg := range na.GetSecurityGroups() {
-			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, sg.GetName())
+			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, controllers.RefKeyStr(sg))
 		}
 		if cna.SubnetRef != "" {
 			spec.NetworkAttachment = cna
@@ -583,13 +583,22 @@ func (t *task) prepareNodeRequests() []osacv1alpha1.NodeRequest {
 }
 
 func (t *task) prepareNodeRequest(key string, nodeSet *privatev1.ClusterNodeSet) osacv1alpha1.NodeRequest {
-	bmitName := nodeSet.GetBaremetalInstanceType().GetName()
-	return osacv1alpha1.NodeRequest{
-		NodeSet:         key,
-		NumberOfNodes:   int(nodeSet.GetSize()),
-		BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: bmitName},
-		FabricInterface: nodeSet.GetFabricInterface(),
+	request := osacv1alpha1.NodeRequest{
+		NodeSet:       key,
+		NumberOfNodes: int(nodeSet.GetSize()),
 	}
+	switch {
+	case nodeSet.HasBareMetal():
+		request.BareMetal = &osacv1alpha1.BareMetalNodeSpec{
+			InstanceType:    nodeSet.GetBareMetal().GetInstanceType().GetName(),
+			FabricInterface: nodeSet.GetBareMetal().GetFabricInterface(),
+		}
+	case nodeSet.HasVirtualMachine():
+		request.VirtualMachine = &osacv1alpha1.VirtualMachineNodeSpec{
+			InstanceType: nodeSet.GetVirtualMachine().GetInstanceType().GetName(),
+		}
+	}
+	return request
 }
 
 func (t *task) delete(ctx context.Context) (err error) {

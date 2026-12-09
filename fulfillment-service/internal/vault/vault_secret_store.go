@@ -35,7 +35,10 @@ import (
 //go:generate mockgen -destination=vault_secret_store_mock.go -package=vault . SecretStore
 type SecretStore interface {
 	Store(ctx context.Context, tenant, project, name string, data map[string][]byte) error
+	StoreCAS(ctx context.Context, tenant, project, name string, data map[string][]byte, version int) error
 	Fetch(ctx context.Context, tenant, project, name string) (map[string][]byte, error)
+	FetchWithVersion(ctx context.Context, tenant, project, name string) (map[string][]byte, int, error)
+	FetchVersion(ctx context.Context, tenant, project, name string) (int, error)
 	Delete(ctx context.Context, tenant, project, name string) error
 }
 
@@ -142,6 +145,17 @@ func (b *VaultSecretStoreBuilder) Build() (result *VaultSecretStore, err error) 
 
 func (s *VaultSecretStore) Store(ctx context.Context, tenant, project, name string,
 	data map[string][]byte) error {
+	return s.store(ctx, tenant, project, name, data)
+}
+
+// StoreCAS writes only if the current Vault version matches version; zero requires a new path.
+func (s *VaultSecretStore) StoreCAS(ctx context.Context, tenant, project, name string,
+	data map[string][]byte, version int) error {
+	return s.store(ctx, tenant, project, name, data, vaultapi.WithCheckAndSet(version))
+}
+
+func (s *VaultSecretStore) store(ctx context.Context, tenant, project, name string,
+	data map[string][]byte, opts ...vaultapi.KVOption) error {
 	if err := validatePathComponent(tenant, "tenant"); err != nil {
 		return err
 	}
@@ -165,7 +179,7 @@ func (s *VaultSecretStore) Store(ctx context.Context, tenant, project, name stri
 	}
 
 	secretPath := s.secretPath(project, name)
-	_, err = client.KVv2(s.kvMountPath).Put(ctx, secretPath, vaultData)
+	_, err = client.KVv2(s.kvMountPath).Put(ctx, secretPath, vaultData, opts...)
 	if err != nil {
 		// If permission denied, the cached token may be stale (e.g., tenant namespace
 		// was deleted and recreated). Invalidate the token and retry once.
@@ -180,7 +194,7 @@ func (s *VaultSecretStore) Store(ctx context.Context, tenant, project, name stri
 			if retryErr != nil {
 				return retryErr
 			}
-			_, err = client.KVv2(s.kvMountPath).Put(ctx, secretPath, vaultData)
+			_, err = client.KVv2(s.kvMountPath).Put(ctx, secretPath, vaultData, opts...)
 		}
 
 		if err != nil {
@@ -197,21 +211,28 @@ func (s *VaultSecretStore) Store(ctx context.Context, tenant, project, name stri
 
 func (s *VaultSecretStore) Fetch(ctx context.Context, tenant, project, name string) (
 	map[string][]byte, error) {
+	data, _, err := s.FetchWithVersion(ctx, tenant, project, name)
+	return data, err
+}
+
+// FetchWithVersion returns the data and KV version from the same Vault snapshot.
+func (s *VaultSecretStore) FetchWithVersion(ctx context.Context, tenant, project, name string) (
+	map[string][]byte, int, error) {
 	if err := validatePathComponent(tenant, "tenant"); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if project != "" {
 		if err := validatePathComponent(project, "project"); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 	if err := validatePathComponent(name, "name"); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	client, err := s.tenantClient(ctx, tenant)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	secretPath := s.secretPath(project, name)
@@ -228,7 +249,7 @@ func (s *VaultSecretStore) Fetch(ctx context.Context, tenant, project, name stri
 			// Retry with a fresh token
 			client, retryErr := s.tenantClient(ctx, tenant)
 			if retryErr != nil {
-				return nil, retryErr
+				return nil, 0, retryErr
 			}
 			secret, err = client.KVv2(s.kvMountPath).Get(ctx, secretPath)
 		}
@@ -239,24 +260,67 @@ func (s *VaultSecretStore) Fetch(ctx context.Context, tenant, project, name stri
 				slog.String("path", secretPath),
 				slog.Any("error", err),
 			)
-			return nil, fmt.Errorf("failed to fetch secret from vault: %w", err)
+			return nil, 0, fmt.Errorf("failed to fetch secret from vault: %w", err)
 		}
+	}
+
+	if secret.VersionMetadata == nil || secret.VersionMetadata.Version < 1 {
+		return nil, 0, fmt.Errorf("missing or invalid secret version in vault response")
 	}
 
 	result := make(map[string][]byte, len(secret.Data))
 	for k, v := range secret.Data {
 		str, ok := v.(string)
 		if !ok {
-			return nil, fmt.Errorf("unexpected type for secret data key %q: %T", k, v)
+			return nil, 0, fmt.Errorf("unexpected type for secret data key %q: %T", k, v)
 		}
 		decoded, decodeErr := base64.StdEncoding.DecodeString(str)
 		if decodeErr != nil {
-			return nil, fmt.Errorf("failed to decode secret data key %q: %w", k, decodeErr)
+			return nil, 0, fmt.Errorf("failed to decode secret data key %q: %w", k, decodeErr)
 		}
 		result[k] = decoded
 	}
 
-	return result, nil
+	return result, secret.VersionMetadata.Version, nil
+}
+
+// FetchVersion reads the current KV version without fetching secret data.
+// Missing paths return an error; deleted versions retain their current version.
+func (s *VaultSecretStore) FetchVersion(ctx context.Context, tenant, project, name string) (int, error) {
+	if err := validatePathComponent(tenant, "tenant"); err != nil {
+		return 0, err
+	}
+	if project != "" {
+		if err := validatePathComponent(project, "project"); err != nil {
+			return 0, err
+		}
+	}
+	if err := validatePathComponent(name, "name"); err != nil {
+		return 0, err
+	}
+
+	client, err := s.tenantClient(ctx, tenant)
+	if err != nil {
+		return 0, err
+	}
+
+	secretPath := s.secretPath(project, name)
+	metadata, err := client.KVv2(s.kvMountPath).GetMetadata(ctx, secretPath)
+	if isPermissionDeniedError(err) {
+		s.logger.DebugContext(ctx, "Permission denied, invalidating cached token and retrying",
+			slog.String("tenant", tenant),
+		)
+		s.tokenSource.InvalidateTenantToken(tenant)
+		client, retryErr := s.tenantClient(ctx, tenant)
+		if retryErr != nil {
+			return 0, retryErr
+		}
+		metadata, err = client.KVv2(s.kvMountPath).GetMetadata(ctx, secretPath)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to fetch secret metadata from vault: %w", err)
+	}
+	return metadata.CurrentVersion, nil
 }
 
 func (s *VaultSecretStore) Delete(ctx context.Context, tenant, project, name string) error {

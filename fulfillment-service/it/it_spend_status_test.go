@@ -16,8 +16,10 @@ package it
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -26,14 +28,20 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingfake"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing/billingstub"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end: the answer
-// is UNKNOWN with a reason and never a synthesized balance. A funded or depleted answer needs a provider, and the
-// configured specs that stand one up live with the rest of the billing-configured fixtures.
+// is UNKNOWN with a reason and never a synthesized balance. A funded, low or depleted answer needs a provider, so
+// the specs below stand the billing stub up through the same fixture the other billing-configured specs use. Note
+// the outcome of a stub that serves no wallet route: the missing endpoint answers 404, which the M360 adapter
+// classifies as UNSUPPORTED — a declared capability gap — and not as PROVIDER_UNAVAILABLE, which is reserved for a
+// provider that was asked and failed to answer.
 var _ = Describe("Spend status", Label("billing"), func() {
 	// newTenant creates a tenant the read can address. The read takes a tenant name, not an id, so the generated
 	// name is returned.
@@ -169,5 +177,116 @@ var _ = Describe("Spend status", Label("billing"), func() {
 		Expect(response.GetStatus().GetTenant()).To(Equal(tenant))
 		Expect(response.GetStatus().GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
 		Expect(response.GetStatus().GetBalance()).To(BeNil())
+	})
+})
+
+// These specs point the deployed grpc-server at a deterministic wallet stub through the real M360 settings, so a
+// funded, low and depleted wallet is read end to end: provider wire shape, adapter normalization, server mapping
+// and the public route. They restart the shared grpc-server, so they carry the same gate and Serial marker as the
+// other billing-configured specs.
+var _ = Describe("Spend status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+	var accounts []billingfake.AccountSpec
+
+	BeforeEach(func(ctx context.Context) {
+		listen, stubURL := os.Getenv("OSAC_IT_BILLING_STUB_LISTEN"), os.Getenv("OSAC_IT_BILLING_STUB_URL")
+		if listen == "" || stubURL == "" {
+			Skip("OSAC_IT_BILLING_STUB_LISTEN and OSAC_IT_BILLING_STUB_URL are not set")
+		}
+		// Discovery retains OSAC rows, so every spec gets fresh provider accounts with unique references.
+		suffix := uuid.New()
+		accounts = []billingfake.AccountSpec{
+			{ID: uuid.New(), Name: "spend-funded-" + suffix, ExternalID: "spend-funded-" + suffix,
+				RawStatus: "Active", ApprovalStatus: "Approved",
+				Wallet: &billingfake.WalletSpec{Balance: "1250.00", Currency: "USD", State: billing.SpendStateFunded}},
+			{ID: uuid.New(), Name: "spend-low-" + suffix, ExternalID: "spend-low-" + suffix,
+				RawStatus: "Active", ApprovalStatus: "Approved",
+				Wallet: &billingfake.WalletSpec{Balance: "42.50", Currency: "USD", State: billing.SpendStateLow}},
+			{ID: uuid.New(), Name: "spend-depleted-" + suffix, ExternalID: "spend-depleted-" + suffix,
+				RawStatus: "Active", ApprovalStatus: "Approved",
+				Wallet: &billingfake.WalletSpec{Balance: "0", Currency: "USD", State: billing.SpendStateDepleted}},
+		}
+		stub := billingstub.New(billingfake.Scenario{Accounts: accounts})
+		configureBillingStub(ctx, stub, listen, stubURL)
+	})
+
+	// discover waits for the deployed controller to record the provider account the assignment has to name.
+	discover := func(ctx context.Context, name string) *privatev1.BillingAccount {
+		GinkgoHelper()
+		client := privatev1.NewBillingAccountsClient(tool.InternalView().AdminConn())
+		var account *privatev1.BillingAccount
+		Eventually(ctx, func(g Gomega) {
+			pollCtx, cancel := context.WithTimeout(ctx, billingPollRequestTimeout)
+			defer cancel()
+			response, err := client.List(pollCtx, privatev1.BillingAccountsListRequest_builder{
+				Filter: new(fmt.Sprintf("this.status.display_name == %q", name)),
+			}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetItems()).To(HaveLen(1))
+			account = response.GetItems()[0]
+			g.Expect(account.GetStatus().GetState()).To(Equal(
+				privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE))
+			g.Expect(account.GetStatus().GetProviderAccountReference()).ToNot(BeEmpty())
+		}, time.Minute, time.Second).Should(Succeed())
+		return account
+	}
+
+	// assign creates a tenant and makes the account its current billing assignment, returning the tenant name.
+	assign := func(ctx context.Context, account *privatev1.BillingAccount) string {
+		GinkgoHelper()
+		tenant := newBillingTenant(ctx, nil, nil)
+		name := tenant.GetMetadata().GetName()
+		created, err := privatev1.NewTenantBillingAssignmentsClient(tool.InternalView().AdminConn()).Create(ctx,
+			privatev1.TenantBillingAssignmentsCreateRequest_builder{
+				Object: privatev1.TenantBillingAssignment_builder{
+					Metadata: privatev1.Metadata_builder{Name: "spend-" + uuid.New(), Tenant: name}.Build(),
+					Spec: privatev1.TenantBillingAssignmentSpec_builder{
+						BillingAccount: privatev1.BillingAccountReference_builder{Id: account.GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+		return name
+	}
+
+	It("reads a funded, low and depleted wallet through the public route", func(ctx context.Context) {
+		states := []struct {
+			account     int
+			state       publicv1.SpendState
+			balance     string
+			eligibility publicv1.SpendProvisioningEligibility
+		}{
+			{0, publicv1.SpendState_SPEND_STATE_FUNDED, "1250.00",
+				publicv1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE},
+			{1, publicv1.SpendState_SPEND_STATE_LOW, "42.50",
+				publicv1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE},
+			{2, publicv1.SpendState_SPEND_STATE_DEPLETED, "0",
+				publicv1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_NOT_ELIGIBLE},
+		}
+		client := publicv1.NewSpendStatusesClient(tool.ExternalView().AdminConn())
+		for _, want := range states {
+			name := accounts[want.account].Name
+			account := discover(ctx, name)
+			tenant := assign(ctx, account)
+			response, err := client.Get(ctx, publicv1.SpendStatusesGetRequest_builder{Tenant: tenant}.Build())
+			Expect(err).ToNot(HaveOccurred(), name)
+			report := response.GetStatus()
+			Expect(report.GetTenant()).To(Equal(tenant), name)
+			Expect(report.GetState()).To(Equal(want.state), name)
+			Expect(report.GetBalance().GetAmount()).To(Equal(want.balance), name)
+			Expect(report.GetBalance().GetCurrency()).To(Equal("USD"), name)
+			Expect(report.GetProvisioningEligibility()).To(Equal(want.eligibility), name)
+			Expect(report.GetUnknownReason()).To(Equal(
+				publicv1.SpendUnknownReason_SPEND_UNKNOWN_REASON_UNSPECIFIED), name)
+			// The documented wallet endpoint holds settled money and names no other mode, so the adapter reports
+			// the prepaid mode for every wallet it reads.
+			Expect(report.GetFundingMode()).To(Equal(
+				publicv1.SpendFundingMode_SPEND_FUNDING_MODE_PREPAID_WALLET), name)
+			Expect(report.GetRetrievedAt()).ToNot(BeNil(), name)
+			// Read-through: the answer is at most one provider round trip old.
+			Expect(report.GetStaleness().AsDuration()).To(And(
+				BeNumerically(">=", 0), BeNumerically("<", time.Minute)), name)
+		}
 	})
 })

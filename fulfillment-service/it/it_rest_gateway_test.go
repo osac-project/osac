@@ -281,7 +281,7 @@ var _ = Describe("REST gateway", func() {
 			var status map[string]any
 			Expect(json.NewDecoder(response.Body).Decode(&status)).To(Succeed(), path)
 			Expect(status).To(HaveKeyWithValue("tenant", tenant), path)
-			Expect(status).To(HaveKeyWithValue("status", "SPEND_STATE_UNKNOWN"), path)
+			Expect(status).To(HaveKeyWithValue("state", "SPEND_STATE_UNKNOWN"), path)
 			Expect(status["unknown_reason"]).To(BeElementOf(
 				"SPEND_UNKNOWN_REASON_NOT_CONFIGURED",
 				"SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT",

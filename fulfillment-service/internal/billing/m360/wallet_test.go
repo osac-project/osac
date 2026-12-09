@@ -93,6 +93,28 @@ var _ = Describe("M360 spend status", func() {
 		Entry("unknown", "unknown", billing.SpendStateUnknown, billing.SpendEligibilityUnknown),
 	)
 
+	DescribeTable("maps a funding-mode literal without inventing a state",
+		func(classification string, want billing.SpendFundingMode) {
+			build := newFakeServer(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true,
+					`[{"AccountId":"a1","Balance":10,"Classification":`+classification+`}]`)))
+			})
+			DeferCleanup(build.expectOnlyGET)
+			adapter := &adapter{client: testClient(build.URL)}
+
+			status, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("a1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status.FundingMode).To(Equal(want))
+			// The literal names only the funding mode, so the state stays unanswered rather than being guessed.
+			Expect(status.State).To(Equal(billing.SpendStateUnknown))
+			Expect(status.Eligibility()).To(Equal(billing.SpendEligibilityUnknown))
+		},
+		Entry("prepaid", `"Prepaid"`, billing.FundingModePrepaidWallet),
+		// Postpaid is the only literal that yields a postpaid budget, and the billing stub never emits it, so this
+		// entry is the only thing that notices the mapping regressing to the prepaid default.
+		Entry("postpaid", `"Postpaid"`, billing.FundingModePostpaidBudget),
+	)
+
 	It("reports a provider-reported zero balance as DEPLETED, never as unknown", func() {
 		adapter, _ := startWalletStub(walletScenario())
 		status, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("depleted"))

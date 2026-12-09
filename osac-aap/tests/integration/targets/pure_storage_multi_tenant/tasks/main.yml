@@ -195,6 +195,7 @@
         that:
           - _csi_a.resources | length == 1
           - _pure_json_a.FlashBlades[0].MgmtEndPoint is defined
+          - _pure_json_a.FlashBlades[0].Realm == "realm-a"
         fail_msg: "Tenant-a CSI Secret incorrect"
         success_msg: "Tenant-a CSI Secret created with realm-a credentials"
 
@@ -263,6 +264,7 @@
         that:
           - _csi_b.resources | length == 1
           - _pure_json_b.FlashBlades[0].MgmtEndPoint is defined
+          - _pure_json_b.FlashBlades[0].Realm == "realm-b"
         fail_msg: "Tenant-b CSI Secret incorrect"
         success_msg: "Tenant-b CSI Secret created with realm-b credentials"
 

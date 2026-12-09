@@ -47,6 +47,47 @@ kubectl apply -f 30-node.yaml
 kubectl apply -f 40-csidriver.yaml
 ```
 
+## Credential Secrets
+
+The driver cannot start without its FlashBlade credentials. Three Secrets are
+involved, and all of them carry the same `pure.json`:
+
+| Secret | Namespace | Consumer |
+|---|---|---|
+| `px-pure-secret` | `osac-csi` | Controller; the driver watches this Secret |
+| `pure-csi-credentials` | `osac-csi` | Node DaemonSet volume mount |
+| `pure-csi-credentials` | `osac-csi-backends` | Controller volume mount |
+
+Each `FlashBlades` entry **must** set `Realm`. With a Realm-scoped token and no
+`Realm`, the driver requests an array-scope filesystem name, which the array
+rejects with `Operation not permitted`; creating it with an array-admin token
+instead puts the filesystem outside the Realm. With `Realm` set, the driver
+prefixes names with `<realm>::` and the filesystem is created inside the Realm.
+
+Build the JSON from the Realm credential Secret (it never prints the token):
+
+```bash
+REALM=danni-test-1
+PURE_JSON=$(kubectl -n osac-system get secret pure-realm-$REALM -o json |
+  jq -c --arg r "$REALM" '{FlashBlades:[{
+    MgmtEndPoint:(.data.mgmt_endpoint|@base64d),
+    NFSEndPoint:(.data.nfs_endpoint|@base64d),
+    APIToken:(.data.api_token|@base64d),
+    Realm:$r}]}')
+
+kubectl -n osac-csi create secret generic px-pure-secret \
+  --from-literal=pure.json="$PURE_JSON" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n osac-csi create secret generic pure-csi-credentials \
+  --from-literal=pure.json="$PURE_JSON" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n osac-csi-backends create secret generic pure-csi-credentials \
+  --from-literal=pure.json="$PURE_JSON" --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n osac-csi-backends rollout restart deploy/pure-csi-controller
+```
+
+Keep the three Secrets in sync when the Realm or its token changes, then
+restart the controller so it reloads `pure.json`.
+
 ## Node Prerequisites (kind clusters only)
 
 For kind nodes, multipath-tools may need to be installed (only needed if `PURE_FLASHARRAY_SAN_TYPE=ISCSI` is set, which is NOT the case for FlashBlade NFS):

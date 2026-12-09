@@ -1,0 +1,96 @@
+---
+# Check which Realm actually holds the filesystem created for one PVC.
+#
+# The filesystem name the driver creates embeds the PVC UID, so listing each
+# Realm with its own Realm-scoped token and searching for the UID says exactly
+# where the volume landed.
+#
+# Inputs (from the including play):
+#   _pure_switch_pvc_name       — PVC to look up
+#   _pure_switch_pvc_namespace  — namespace of that PVC
+#   _pure_switch_expected_realm — Realm the volume must be in
+#   _pure_switch_realm_a_secret, _pure_switch_realm_b_secret
+#   pure_switch_realm_a, pure_switch_realm_b
+#   pure_switch_fb_url, pure_switch_fb_api_version, pure_switch_validate_certs
+
+- name: Read PVC {{ _pure_switch_pvc_name }}
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    name: "{{ _pure_switch_pvc_name }}"
+    namespace: "{{ _pure_switch_pvc_namespace }}"
+  register: _pure_switch_pvc_state
+
+- name: Fail when the PVC has no UID
+  ansible.builtin.assert:
+    that:
+      - _pure_switch_pvc_state.resources | length == 1
+    fail_msg: "PVC {{ _pure_switch_pvc_namespace }}/{{ _pure_switch_pvc_name }} not found."
+
+- name: Record the PVC UID
+  ansible.builtin.set_fact:
+    _pure_switch_uid: "{{ _pure_switch_pvc_state.resources[0].metadata.uid }}"
+
+- name: Open a session on each Realm with that Realm's own token
+  ansible.builtin.uri:
+    url: "https://{{ pure_switch_fb_url }}/api/login"
+    method: POST
+    headers:
+      api-token: "{{ item.data.api_token | b64decode }}"
+    validate_certs: "{{ pure_switch_validate_certs | bool }}"
+    status_code: [200]
+  loop:
+    - "{{ _pure_switch_realm_a_secret }}"
+    - "{{ _pure_switch_realm_b_secret }}"
+  register: _pure_switch_logins
+  no_log: true
+
+- name: List the filesystems each Realm can see
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_switch_fb_url }}/api/{{ pure_switch_fb_api_version }}/file-systems?limit=200
+    method: GET
+    headers:
+      x-auth-token: "{{ item.x_auth_token }}"
+    validate_certs: "{{ pure_switch_validate_certs | bool }}"
+    status_code: [200]
+  loop: "{{ _pure_switch_logins.results }}"
+  register: _pure_switch_realm_fs
+  no_log: true
+
+- name: Locate the PVC's filesystem in each Realm
+  ansible.builtin.set_fact:
+    _pure_switch_hits_a: >-
+      {{ _pure_switch_realm_fs.results[0].json['items']
+         | map(attribute='name') | select('search', _pure_switch_uid) | list }}
+    _pure_switch_hits_b: >-
+      {{ _pure_switch_realm_fs.results[1].json['items']
+         | map(attribute='name') | select('search', _pure_switch_uid) | list }}
+    _pure_switch_observed_realm: >-
+      {{ pure_switch_realm_a if (_pure_switch_realm_fs.results[0].json['items']
+           | map(attribute='name') | select('search', _pure_switch_uid) | list | length > 0)
+         else (pure_switch_realm_b if (_pure_switch_realm_fs.results[1].json['items']
+           | map(attribute='name') | select('search', _pure_switch_uid) | list | length > 0)
+         else '<no filesystem created>') }}
+
+- name: Report where {{ _pure_switch_pvc_name }} landed
+  ansible.builtin.debug:
+    msg:
+      - "PVC {{ _pure_switch_pvc_namespace }}/{{ _pure_switch_pvc_name }} uid {{ _pure_switch_uid }}"
+      - "Expected Realm: {{ _pure_switch_expected_realm }}"
+      - "Observed Realm: {{ _pure_switch_observed_realm }}"
+      - "Matches in {{ pure_switch_realm_a }}: {{ _pure_switch_hits_a }}"
+      - "Matches in {{ pure_switch_realm_b }}: {{ _pure_switch_hits_b }}"
+
+- name: Assert the volume is exactly in the expected Realm
+  ansible.builtin.assert:
+    that:
+      - _pure_switch_hits_a | length + _pure_switch_hits_b | length == 1
+      - _pure_switch_observed_realm == _pure_switch_expected_realm
+    fail_msg: >-
+      PVC {{ _pure_switch_pvc_name }} was expected in Realm
+      {{ _pure_switch_expected_realm }} but was observed in
+      {{ _pure_switch_observed_realm }}.
+    success_msg: >-
+      PVC {{ _pure_switch_pvc_name }} provisioned in Realm
+      {{ _pure_switch_expected_realm }} as expected.

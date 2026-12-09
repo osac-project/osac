@@ -33,10 +33,6 @@ pure_storage_realm_claim_holder: "{{ tenant_name }}/{{ _pure_backend_id }}"
 # Namespace for hub-cluster config Secrets
 pure_storage_config_namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE') | default('osac-system', true) }}"
 
-# osac-csi-driver Pure controller credential Secret (shared, multi-Realm)
-pure_storage_csi_backends_namespace: "osac-csi-backends"
-pure_storage_csi_credential_secret_name: "pure-csi-credentials"
-
 # Realm-scoped resource naming conventions
 # Format: {{ realm_name }}::{{ suffix }}
 pure_storage_nfs_server_suffix: "nfs-server"

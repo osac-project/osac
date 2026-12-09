@@ -75,7 +75,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret
+        name: "pure-csi-secret-{{ test_backend_id }}"
         namespace: "{{ test_namespace }}"
       register: _csi_secret
 

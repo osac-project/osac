@@ -129,6 +129,7 @@ def test_pure_credential_extraction_from_hub_secret():
         "nfs_endpoint": _redacted_b64("192.0.2.20"),
         "nfs_server": _redacted_b64("test-realm::nfs-server"),
         "nfs_policy": _redacted_b64("test-realm::export-policy"),
+        "realm_name": _redacted_b64("test-realm"),
     }
 
     variables = {
@@ -144,6 +145,7 @@ def test_pure_credential_extraction_from_hub_secret():
     nfs_endpoint = _render(facts["_pure_nfs_endpoint"], variables)
     nfs_server = _render(facts["_pure_nfs_server"], variables)
     nfs_policy = _render(facts["_pure_nfs_policy"], variables)
+    realm_name = _render(facts["_pure_realm_name"], variables)
 
     # Note: render() returns _Redacted objects, compare without decoding
     assert str(api_token) == "test-realm-token"
@@ -151,6 +153,7 @@ def test_pure_credential_extraction_from_hub_secret():
     assert nfs_endpoint == "192.0.2.20"
     assert nfs_server == "test-realm::nfs-server"
     assert nfs_policy == "test-realm::export-policy"
+    assert str(realm_name) == "test-realm"
 
 
 def test_pure_realm_scoped_resource_names():
@@ -249,6 +252,7 @@ def test_pure_csi_secret_format():
         "_pure_mgmt_endpoint": "192.0.2.10",
         "_pure_nfs_endpoint": "192.0.2.20",
         "_pure_api_token": FIXTURE_TOKEN,
+        "_pure_realm_name": "test-realm",
         "_pure_csi_secret_name": "pure-csi-secret-be-test",
         "tenant_namespace": "test-tenant-ns",
         "tenant_name": "test-tenant",
@@ -272,6 +276,7 @@ def test_pure_csi_secret_format():
     fb = pure_json["FlashBlades"][0]
     assert fb["MgmtEndPoint"] == "192.0.2.10"
     assert fb["NFSEndPoint"] == "192.0.2.20"
+    assert fb["Realm"] == "test-realm"
     # Token should be redacted in output but present in structure
     assert "APIToken" in fb
 

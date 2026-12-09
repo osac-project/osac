@@ -1,0 +1,89 @@
+---
+# Point the shared Pure CSI controller at one Realm.
+#
+# Writes that Realm's pure.json into every Secret the driver reads
+# (px-pure-secret is the watched one; the two pure-csi-credentials copies are
+# kept in sync so node publish and startup config never drift) and waits for
+# the PureSecretWatcher hot-reload to become visible in the controller log.
+#
+# Inputs (from the including play):
+#   _pure_switch_realm_secret   — k8s Secret resource pure-realm-<realm>
+#   _pure_switch_realm_name     — Realm name
+#   pure_switch_driver_secrets  — list of {namespace, name}
+#   pure_switch_backends_namespace, pure_switch_controller_deployment
+#   pure_switch_watched_secret_namespace, pure_switch_watched_secret_name
+
+- name: Build pure.json for Realm {{ _pure_switch_realm_name }}
+  ansible.builtin.set_fact:
+    _pure_switch_pure_json: >-
+      {{
+        {
+          "FlashBlades": [
+            {
+              "MgmtEndPoint": _pure_switch_realm_secret.data.mgmt_endpoint | b64decode,
+              "NFSEndPoint": _pure_switch_realm_secret.data.nfs_endpoint | b64decode,
+              "APIToken": _pure_switch_realm_secret.data.api_token | b64decode,
+              "Realm": _pure_switch_realm_name
+            }
+          ]
+        } | to_json
+      }}
+  no_log: true
+
+- name: Read the watched Secret before the write
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ pure_switch_watched_secret_name }}"
+    namespace: "{{ pure_switch_watched_secret_namespace }}"
+  register: _pure_switch_rv_before
+
+- name: Write pure.json into the driver Secrets
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace }}"
+      type: Opaque
+      stringData:
+        pure.json: "{{ _pure_switch_pure_json }}"
+  loop: "{{ pure_switch_driver_secrets }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+  register: _pure_switch_write
+  no_log: true
+
+- name: Read the watched Secret after the write
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ pure_switch_watched_secret_name }}"
+    namespace: "{{ pure_switch_watched_secret_namespace }}"
+  register: _pure_switch_rv_after
+
+- name: Wait for the controller to hot-reload the new pure.json
+  ansible.builtin.command:
+    cmd: >-
+      kubectl -n {{ pure_switch_backends_namespace }}
+      logs deploy/{{ pure_switch_controller_deployment }}
+      -c pure-csi-driver --tail=200
+  register: _pure_switch_driver_log
+  until: >-
+    _pure_switch_rv_after.resources[0].metadata.resourceVersion
+    == _pure_switch_rv_before.resources[0].metadata.resourceVersion
+    or _pure_switch_driver_log.stdout is search(
+       'reloaded.*resourceVersion": "'
+       ~ _pure_switch_rv_after.resources[0].metadata.resourceVersion)
+  retries: 30
+  delay: 1
+  changed_when: false
+
+- name: Report the active driver Realm
+  ansible.builtin.debug:
+    msg: >-
+      Controller now serves Realm {{ _pure_switch_realm_name }}
+      (watched Secret {{ pure_switch_watched_secret_namespace }}/{{ pure_switch_watched_secret_name }},
+      resourceVersion {{ _pure_switch_rv_after.resources[0].metadata.resourceVersion }}).

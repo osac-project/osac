@@ -48,7 +48,7 @@ Tests FlashBlade API authentication and basic connectivity.
 export PUREFB_API="T-your-storage-admin-token"
 export PUREFB_URL="https://10.3.11.50"
 
-ansible-playbook tests/manual/test_flashblade_auth.yml
+ansible-playbook tests/manual/pure/test_flashblade_auth.yml
 ```
 
 **Tests:**
@@ -63,13 +63,13 @@ Tests the `osac.service.pure_realm` role for Realm provisioning.
 
 ```bash
 # Edit realms.yaml with your configuration first
-vi tests/manual/realms.yaml
+vi tests/manual/pure/realms.yaml
 
 # Set storage admin token
 export PUREFB_API="T-your-storage-admin-token"
 export PUREFB_URL="https://10.3.11.50"
 
-ansible-playbook tests/manual/test_pure_realm_role.yml
+ansible-playbook tests/manual/pure/test_pure_realm_role.yml
 ```
 
 **Tests:**
@@ -93,7 +93,7 @@ These tests use the **realm admin token** stored in the Realm credential Secret 
 Tests tenant setup: Realm checkout and hub Secret creation.
 
 ```bash
-ansible-playbook tests/manual/test_pure_setup.yml
+ansible-playbook tests/manual/pure/test_pure_setup.yml
 ```
 
 **Tests:**
@@ -123,7 +123,7 @@ be deleted by hand before that Realm is claimable again.
 Tests StorageClass and CSI Secret creation.
 
 ```bash
-ansible-playbook tests/manual/test_pure_ensure_sc.yml
+ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 ```
 
 **Tests:**
@@ -142,13 +142,38 @@ ansible-playbook tests/manual/test_pure_ensure_sc.yml
 
 ---
 
+#### `test_pure_realm_switch.yml`
+Proves that rewriting the controller's watched Secret retargets subsequent
+provisioning. Two tenants are onboarded through the real AAP dispatcher
+(`storage_provider_action: setup` then `ensure_storage_class`), so the pool
+hands each one a Realm and the StorageClasses come from the production role
+rather than being hand-written. The play provisions under tenant A's Realm,
+switches the watched `pure.json` to tenant B's Realm and provisions again,
+then switches back and provisions a third volume, checking through each
+Realm's own token that every filesystem landed where the loaded config
+pointed. The PVC UID embedded in each filesystem name makes the placement
+check independent of the driver's own reporting.
+
+Requires the standalone Pure CSI driver and at least two free Realms in
+`pure-realm-pool` for the same FlashBlade; both are claimed for the run and
+released on teardown. The play removes its own resources, runs
+`teardown_cluster_storage` and `teardown_backend` for both tenants, and
+restores the controller to `pure_switch_restore_realm`.
+`-e pure_switch_cleanup_only=true` runs only that cleanup.
+
+```bash
+ansible-playbook tests/manual/pure/test_pure_realm_switch.yml
+```
+
+---
+
 ### 3. Teardown Tests
 
 #### `test_pure_teardown_cluster_storage.yml`
 Tests cluster-side resource cleanup.
 
 ```bash
-ansible-playbook tests/manual/test_pure_teardown_cluster_storage.yml
+ansible-playbook tests/manual/pure/test_pure_teardown_cluster_storage.yml
 ```
 
 **Tests:**
@@ -172,7 +197,7 @@ ansible-playbook tests/manual/test_pure_teardown_cluster_storage.yml
 Tests backend resource cleanup and Realm release.
 
 ```bash
-ansible-playbook tests/manual/test_pure_teardown_backend.yml
+ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
 ```
 
 **Tests:**
@@ -198,13 +223,13 @@ ansible-playbook tests/manual/test_pure_teardown_backend.yml
 
 ```bash
 # 1. Provision Realm (one-time setup)
-ansible-playbook tests/manual/test_pure_realm_role.yml
+ansible-playbook tests/manual/pure/test_pure_realm_role.yml
 
 # 2. Tenant onboarding
-ansible-playbook tests/manual/test_pure_setup.yml
+ansible-playbook tests/manual/pure/test_pure_setup.yml
 
 # 3. Create StorageClasses
-ansible-playbook tests/manual/test_pure_ensure_sc.yml
+ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 
 # 4. Create test PVC and pod
 kubectl apply -f - <<EOF
@@ -248,10 +273,10 @@ kubectl -n osac-system delete pod pure-test-pod
 kubectl -n osac-system delete pvc pure-test-pvc
 
 # 2. Remove cluster-side resources
-ansible-playbook tests/manual/test_pure_teardown_cluster_storage.yml
+ansible-playbook tests/manual/pure/test_pure_teardown_cluster_storage.yml
 
 # 3. Release Realm back to pool
-ansible-playbook tests/manual/test_pure_teardown_backend.yml
+ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
 ```
 
 **Important:** Always delete pods before PVCs. PVCs stuck in `Terminating` state are waiting for pods to be deleted due to the `kubernetes.io/pvc-protection` finalizer.
@@ -268,8 +293,10 @@ kubectl get configmap pure-realm-pool -n osac-system -o jsonpath='{.data.PURE_RE
 
 ### Check Realm Credential Secret
 
+Each Realm has its own Secret, named `pure-realm-<realm-name>`.
+
 ```bash
-kubectl get secret pure-realm-ps-realm -n osac-system -o yaml
+kubectl get secret pure-realm-<realm-name> -n osac-system -o yaml
 ```
 
 ### Check Tenant Allocation
@@ -332,7 +359,7 @@ kubectl delete secret -n osac-system -l osac.openshift.io/tenant=test-pure-tenan
 # kubectl delete configmap pure-realm-pool -n osac-system
 
 # Delete Realm credential Secret (breaks tenant workflows!)
-# kubectl delete secret pure-realm-ps-realm -n osac-system
+# kubectl delete secret pure-realm-<realm-name> -n osac-system
 ```
 
 **Note:** Do NOT delete Realms from the FlashBlade array manually. Use proper teardown procedures to release them back to the pool.

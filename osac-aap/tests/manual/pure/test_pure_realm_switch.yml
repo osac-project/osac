@@ -1,0 +1,639 @@
+---
+# Realm switching proof for the shared Pure CSI controller.
+#
+# QUESTION
+#   The driver ignores the per-request CSI Secret a StorageClass names and
+#   serves every CreateVolume with the pure.json its PureSecretWatcher last
+#   loaded. If something rewrites that watched Secret between PVC requests,
+#   does the next request land in the newly loaded Realm?
+#
+# EXPERIMENT
+#   Tenant A and tenant B are onboarded with the real AAP roles:
+#   osac.service.storage_provider setup (Realm checkout) followed by
+#   ensure_storage_class (tenant CSI Secret + StorageClasses). The pool hands
+#   out one Realm per tenant, so each tenant's StorageClass is scoped to the
+#   Realm its hub Secret records.
+#
+#   1. Point the controller at tenant A's Realm, create PVC-A, confirm its
+#      filesystem is in that Realm.
+#   2. Rewrite the watched Secret to tenant B's Realm, wait for the
+#      hot-reload, create PVC-B, confirm its filesystem is in tenant B's
+#      Realm while PVC-A's is still in tenant A's.
+#   3. Switch back to tenant A's Realm, create PVC-C, confirm it lands there
+#      while PVC-B's filesystem is untouched.
+#
+#   The filesystem name embeds the PVC UID, and each Realm is queried with its
+#   own Realm-scoped token, so the placement checks are independent of the
+#   driver's own reporting.
+#
+# PREREQUISITES
+#   1. Standalone Pure CSI driver installed on the target cluster
+#      (see pure-csi-driver-installation.md).
+#   2. A pure-realm-pool ConfigMap in osac-system with at least TWO free
+#      Realms for the same FlashBlade (endpoint pure_switch_fb_url), and their
+#      Realm credential Secrets. Both Realms are claimed for the duration of
+#      the run and released on teardown.
+#
+# RUN
+#   ansible-playbook tests/manual/pure/test_pure_realm_switch.yml
+#
+# CLEANUP
+#   Re-running is safe; the play tears its tenants down first and the always
+#   section deletes the PVCs under the matching Realm config, runs
+#   teardown_cluster_storage and teardown_backend for both tenants, and
+#   restores the controller to pure_switch_restore_realm. Pass
+#   -e pure_switch_cleanup_only=true to only run that cleanup.
+#
+# No token value is ever printed.
+
+- name: Pure Realm switch experiment for the shared Pure CSI controller
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    pure_switch_config_namespace: osac-system
+    pure_switch_backends_namespace: osac-csi-backends
+    pure_switch_controller_deployment: pure-csi-controller
+
+    # Where the driver reads its FlashBlade credentials. px-pure-secret is the
+    # watched Secret; the other two are mounted into the node DaemonSet and
+    # the controller and are kept in sync.
+    pure_switch_watched_secret_namespace: osac-csi
+    pure_switch_watched_secret_name: px-pure-secret
+    pure_switch_driver_secrets:
+      - {namespace: osac-csi, name: px-pure-secret}
+      - {namespace: osac-csi, name: pure-csi-credentials}
+      - {namespace: osac-csi-backends, name: pure-csi-credentials}
+
+    pure_switch_csi_provisioner: pxd.portworx.com
+    pure_switch_backend_id: be-pure-switch
+
+    pure_switch_tenant_a: pure-switch-a
+    pure_switch_tenant_b: pure-switch-b
+    pure_switch_ns_a: pure-switch-a
+    pure_switch_ns_b: pure-switch-b
+
+    pure_switch_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: "{{ pure_switch_backend_id }}"
+
+    pure_switch_pvc_a: pure-switch-pvc-a
+    pure_switch_pvc_b: pure-switch-pvc-b
+    pure_switch_pvc_c: pure-switch-pvc-c
+    pure_switch_storage_size: 1Gi
+
+    pure_switch_fb_url: "10.3.11.50"
+    pure_switch_fb_api_version: "2.21"
+    pure_switch_validate_certs: false
+
+    # Realm the controller is left pointing at when the play ends.
+    pure_switch_restore_realm: danni-test-1
+
+    pure_switch_cleanup_only: false
+
+  tasks:
+    - name: Realm switch experiment
+      block:
+        # ────────────────────────────────────────────────────────────────
+        # Cleanup, so the experiment starts from a known state and both
+        # Realms are free for the pool to hand out
+        # ────────────────────────────────────────────────────────────────
+        - name: Remove PVCs from any previous run
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ item.pvc }}"
+            namespace: "{{ item.ns }}"
+            wait: true
+            wait_timeout: 120
+          loop:
+            - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}"}
+            - {pvc: "{{ pure_switch_pvc_b }}", ns: "{{ pure_switch_ns_b }}"}
+            - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}"}
+          failed_when: false
+
+        - name: Tear down tenants from any previous run
+          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
+          vars:
+            pure_switch_action: "{{ switch_dispatch.action }}"
+            pure_switch_tenant_ctx: "{{ switch_dispatch.ctx }}"
+          loop:
+            - action: teardown_cluster_storage
+              ctx: {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
+            - action: teardown_backend
+              ctx: {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
+            - action: teardown_cluster_storage
+              ctx: {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+            - action: teardown_backend
+              ctx: {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+          loop_control:
+            loop_var: switch_dispatch
+            label: "{{ switch_dispatch.action }} {{ switch_dispatch.ctx.name }}"
+          ignore_errors: true
+
+        - name: Remove the tenant namespaces from any previous run
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Namespace
+            name: "{{ item }}"
+            wait: true
+            wait_timeout: 120
+          loop:
+            - "{{ pure_switch_ns_a }}"
+            - "{{ pure_switch_ns_b }}"
+          failed_when: false
+
+        - name: Stop after cleanup when requested
+          ansible.builtin.meta: end_play
+          when: pure_switch_cleanup_only | bool
+
+        # ────────────────────────────────────────────────────────────────
+        # Preflight
+        # ────────────────────────────────────────────────────────────────
+        - name: Read the Realm pool
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: ConfigMap
+            name: pure-realm-pool
+            namespace: "{{ pure_switch_config_namespace }}"
+          register: _pure_switch_pool
+
+        - name: Fail when the Realm pool is missing
+          ansible.builtin.assert:
+            that:
+              - _pure_switch_pool.resources | length == 1
+            fail_msg: >-
+              ConfigMap pure-realm-pool not found in
+              {{ pure_switch_config_namespace }}. Provision the Realms first.
+
+        - name: Record the Realm pool entries
+          ansible.builtin.set_fact:
+            _pure_switch_pool_realms: >-
+              {{ _pure_switch_pool.resources[0].data.PURE_REALM_POOL | from_json }}
+
+        - name: Fail when the pool cannot serve two tenants
+          ansible.builtin.assert:
+            that:
+              - _pure_switch_pool_realms | length >= 2
+            fail_msg: >-
+              The Realm pool holds {{ _pure_switch_pool_realms | length }}
+              Realm(s); the experiment needs at least two free Realms for
+              {{ pure_switch_fb_url }}.
+
+        - name: Confirm the shared Pure CSI controller is installed
+          kubernetes.core.k8s_info:
+            api_version: apps/v1
+            kind: Deployment
+            name: "{{ pure_switch_controller_deployment }}"
+            namespace: "{{ pure_switch_backends_namespace }}"
+          register: _pure_switch_controller
+
+        - name: Confirm the Pure CSI driver is registered
+          kubernetes.core.k8s_info:
+            api_version: storage.k8s.io/v1
+            kind: CSIDriver
+            name: "{{ pure_switch_csi_provisioner }}"
+          register: _pure_switch_csidriver
+
+        - name: Fail when the driver is not installed
+          ansible.builtin.assert:
+            that:
+              - _pure_switch_controller.resources | length == 1
+              - _pure_switch_csidriver.resources | length == 1
+            fail_msg: >-
+              Pure CSI driver not found (deployment
+              {{ pure_switch_backends_namespace }}/{{ pure_switch_controller_deployment }},
+              CSIDriver {{ pure_switch_csi_provisioner }}). Install the
+              standalone driver first (see pure-csi-driver-installation.md).
+
+        - name: Record that setup completed
+          ansible.builtin.set_fact:
+            _pure_switch_started: true
+
+        - name: Record that one controller serves every Realm
+          ansible.builtin.debug:
+            msg: >-
+              Shared controller {{ pure_switch_controller_deployment }} has
+              {{ _pure_switch_controller.resources[0].spec.replicas }} replica(s).
+              Every PVC below is served by this one process, which reads its
+              credentials from
+              {{ pure_switch_watched_secret_namespace }}/{{ pure_switch_watched_secret_name }}.
+
+        # ────────────────────────────────────────────────────────────────
+        # Onboard both tenants through the AAP dispatcher
+        # ────────────────────────────────────────────────────────────────
+        - name: Set up tenant A (Realm checkout + hub Secret)
+          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
+          vars:
+            pure_switch_action: setup
+            pure_switch_tenant_ctx:
+              name: "{{ pure_switch_tenant_a }}"
+              uid: pure-switch-a-uid
+              namespace: "{{ pure_switch_ns_a }}"
+
+        - name: Set up tenant B (Realm checkout + hub Secret)
+          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
+          vars:
+            pure_switch_action: setup
+            pure_switch_tenant_ctx:
+              name: "{{ pure_switch_tenant_b }}"
+              uid: pure-switch-b-uid
+              namespace: "{{ pure_switch_ns_b }}"
+
+        - name: Read each tenant's hub Secret
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "pure-tenant-config-{{ item.name }}-{{ pure_switch_backend_id }}"
+            namespace: "{{ pure_switch_config_namespace }}"
+          loop:
+            - name: "{{ pure_switch_tenant_a }}"
+            - name: "{{ pure_switch_tenant_b }}"
+          register: _pure_switch_hub_secrets
+          loop_control:
+            label: "{{ item.name }}"
+          no_log: true
+
+        - name: Fail when a hub Secret is missing
+          ansible.builtin.assert:
+            that:
+              - item.resources | length == 1
+            fail_msg: >-
+              setup did not record a Realm for tenant {{ item.item.name }}
+              (hub Secret pure-tenant-config-{{ item.item.name }}-{{ pure_switch_backend_id }} missing).
+          loop: "{{ _pure_switch_hub_secrets.results }}"
+          loop_control:
+            label: "{{ item.item.name }}"
+
+        - name: Record the Realm each tenant was allocated
+          ansible.builtin.set_fact:
+            pure_switch_realm_a: >-
+              {{ _pure_switch_hub_secrets.results[0].resources[0].metadata.labels['osac.openshift.io/pure-realm'] }}
+            pure_switch_realm_b: >-
+              {{ _pure_switch_hub_secrets.results[1].resources[0].metadata.labels['osac.openshift.io/pure-realm'] }}
+
+        - name: Require two distinct Realms
+          ansible.builtin.assert:
+            that:
+              - pure_switch_realm_a != pure_switch_realm_b
+            fail_msg: >-
+              Both tenants were allocated Realm {{ pure_switch_realm_a }};
+              the pool must hand out two different Realms for this test.
+
+        - name: Read the two Realm credential Secrets
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "pure-realm-{{ item }}"
+            namespace: "{{ pure_switch_config_namespace }}"
+          loop:
+            - "{{ pure_switch_realm_a }}"
+            - "{{ pure_switch_realm_b }}"
+          register: _pure_switch_realm_secrets
+          no_log: true
+
+        - name: Fail when either Realm Secret is missing
+          ansible.builtin.assert:
+            that:
+              - item.resources | length == 1
+            fail_msg: >-
+              Realm Secret 'pure-realm-{{ item.item }}' not found in
+              {{ pure_switch_config_namespace }}.
+          loop: "{{ _pure_switch_realm_secrets.results }}"
+          loop_control:
+            label: "pure-realm-{{ item.item }}"
+
+        - name: Keep the two Realm Secret resources addressable
+          ansible.builtin.set_fact:
+            _pure_switch_realm_a_secret: "{{ _pure_switch_realm_secrets.results[0].resources[0] }}"
+            _pure_switch_realm_b_secret: "{{ _pure_switch_realm_secrets.results[1].resources[0] }}"
+          no_log: true
+
+        - name: Create each tenant's StorageClasses through the dispatcher
+          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
+          vars:
+            pure_switch_action: ensure_storage_class
+            pure_switch_tenant_ctx: "{{ switch_tenant }}"
+          loop:
+            - {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
+            - {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+          loop_control:
+            loop_var: switch_tenant
+            label: "{{ switch_tenant.name }}"
+
+        - name: Confirm the dispatcher created both tenant StorageClasses
+          kubernetes.core.k8s_info:
+            api_version: storage.k8s.io/v1
+            kind: StorageClass
+            name: "pure-nfs-{{ item }}-default"
+          loop:
+            - "{{ pure_switch_tenant_a }}"
+            - "{{ pure_switch_tenant_b }}"
+          register: _pure_switch_sc_check
+
+        - name: Fail when a StorageClass is missing
+          ansible.builtin.assert:
+            that:
+              - item.resources | length == 1
+            fail_msg: >-
+              StorageClass pure-nfs-{{ item.item }}-default was not created by
+              ensure_storage_class.
+          loop: "{{ _pure_switch_sc_check.results }}"
+          loop_control:
+            label: "pure-nfs-{{ item.item }}-default"
+
+        # ────────────────────────────────────────────────────────────────
+        # Step 1: tenant A's Realm
+        # ────────────────────────────────────────────────────────────────
+        - name: Load tenant A's Realm credentials into the controller
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_realm_a_secret }}"
+            _pure_switch_realm_name: "{{ pure_switch_realm_a }}"
+
+        - name: Create PVC-A with tenant A's StorageClass
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: "{{ pure_switch_pvc_a }}"
+                namespace: "{{ pure_switch_ns_a }}"
+                labels:
+                  osac.openshift.io/test: pure-realm-switch
+              spec:
+                accessModes: ["ReadWriteMany"]
+                storageClassName: "pure-nfs-{{ pure_switch_tenant_a }}-default"
+                resources:
+                  requests:
+                    storage: "{{ pure_switch_storage_size }}"
+
+        - name: Wait for PVC-A to bind
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_a }}"
+            namespace: "{{ pure_switch_ns_a }}"
+          register: _pure_switch_wait_a
+          until: >-
+            _pure_switch_wait_a.resources | length == 1
+            and (_pure_switch_wait_a.resources[0].status.phase | default('')) == 'Bound'
+          retries: 60
+          delay: 2
+
+        - name: Verify PVC-A landed in tenant A's Realm
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_a }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_a }}"
+            _pure_switch_expected_realm: "{{ pure_switch_realm_a }}"
+
+        # ────────────────────────────────────────────────────────────────
+        # Step 2: switch to tenant B's Realm
+        # ────────────────────────────────────────────────────────────────
+        - name: Load tenant B's Realm credentials into the controller
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_realm_b_secret }}"
+            _pure_switch_realm_name: "{{ pure_switch_realm_b }}"
+
+        - name: Create PVC-B with tenant B's StorageClass
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: "{{ pure_switch_pvc_b }}"
+                namespace: "{{ pure_switch_ns_b }}"
+                labels:
+                  osac.openshift.io/test: pure-realm-switch
+              spec:
+                accessModes: ["ReadWriteMany"]
+                storageClassName: "pure-nfs-{{ pure_switch_tenant_b }}-default"
+                resources:
+                  requests:
+                    storage: "{{ pure_switch_storage_size }}"
+
+        - name: Wait for PVC-B to bind
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_b }}"
+            namespace: "{{ pure_switch_ns_b }}"
+          register: _pure_switch_wait_b
+          until: >-
+            _pure_switch_wait_b.resources | length == 1
+            and (_pure_switch_wait_b.resources[0].status.phase | default('')) == 'Bound'
+          retries: 60
+          delay: 2
+
+        - name: Verify PVC-B landed in tenant B's Realm
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_b }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_b }}"
+            _pure_switch_expected_realm: "{{ pure_switch_realm_b }}"
+
+        - name: Confirm PVC-A is still in tenant A's Realm after the switch
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_a }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_a }}"
+            _pure_switch_expected_realm: "{{ pure_switch_realm_a }}"
+
+        # ────────────────────────────────────────────────────────────────
+        # Step 3: switch back to tenant A's Realm
+        # ────────────────────────────────────────────────────────────────
+        - name: Load tenant A's Realm credentials into the controller again
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_realm_a_secret }}"
+            _pure_switch_realm_name: "{{ pure_switch_realm_a }}"
+
+        - name: Create PVC-C with tenant A's StorageClass
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: "{{ pure_switch_pvc_c }}"
+                namespace: "{{ pure_switch_ns_a }}"
+                labels:
+                  osac.openshift.io/test: pure-realm-switch
+              spec:
+                accessModes: ["ReadWriteMany"]
+                storageClassName: "pure-nfs-{{ pure_switch_tenant_a }}-default"
+                resources:
+                  requests:
+                    storage: "{{ pure_switch_storage_size }}"
+
+        - name: Wait for PVC-C to bind
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_c }}"
+            namespace: "{{ pure_switch_ns_a }}"
+          register: _pure_switch_wait_c
+          until: >-
+            _pure_switch_wait_c.resources | length == 1
+            and (_pure_switch_wait_c.resources[0].status.phase | default('')) == 'Bound'
+          retries: 60
+          delay: 2
+
+        - name: Verify PVC-C landed in tenant A's Realm
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_c }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_a }}"
+            _pure_switch_expected_realm: "{{ pure_switch_realm_a }}"
+
+        - name: Confirm PVC-B is still in tenant B's Realm after switching back
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_b }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_b }}"
+            _pure_switch_expected_realm: "{{ pure_switch_realm_b }}"
+
+        - name: Verdict
+          ansible.builtin.debug:
+            msg:
+              - "REALM SWITCHING WORKS: one shared controller provisioned"
+              - "  {{ pure_switch_pvc_a }} and {{ pure_switch_pvc_c }} in {{ pure_switch_realm_a }}"
+              - "  {{ pure_switch_pvc_b }} in {{ pure_switch_realm_b }}"
+              - "Rewriting {{ pure_switch_watched_secret_namespace }}/{{ pure_switch_watched_secret_name }}"
+              - "between requests retargets subsequent CreateVolume calls."
+
+      always:
+        # ────────────────────────────────────────────────────────────────
+        # Teardown. Each PVC is deleted while the controller is pointed at
+        # the Realm that owns its filesystem, otherwise DeleteVolume matches
+        # against the wrong endpoint and the volume cannot be removed.
+        # ────────────────────────────────────────────────────────────────
+        - name: Check which experiment PVCs survived the run
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ item.pvc }}"
+            namespace: "{{ item.ns }}"
+          loop:
+            - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}"}
+            - {pvc: "{{ pure_switch_pvc_b }}", ns: "{{ pure_switch_ns_b }}"}
+            - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}"}
+          register: _pure_switch_pvc_states
+          when: _pure_switch_started | default(false) | bool
+          failed_when: false
+
+        - name: Note which PVCs need deletion
+          ansible.builtin.set_fact:
+            _pure_switch_pvc_a_exists: "{{ _pure_switch_pvc_states.results[0].resources | default([]) | length > 0 }}"
+            _pure_switch_pvc_b_exists: "{{ _pure_switch_pvc_states.results[1].resources | default([]) | length > 0 }}"
+            _pure_switch_pvc_c_exists: "{{ _pure_switch_pvc_states.results[2].resources | default([]) | length > 0 }}"
+          when: _pure_switch_started | default(false) | bool
+
+        - name: Load tenant A's Realm credentials to delete realm-A PVCs
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_realm_a_secret }}"
+            _pure_switch_realm_name: "{{ pure_switch_realm_a }}"
+          when: >-
+            _pure_switch_started | default(false) | bool
+            and _pure_switch_realm_a_secret is defined
+            and (_pure_switch_pvc_a_exists | default(false) | bool
+                 or _pure_switch_pvc_c_exists | default(false) | bool)
+
+        - name: Delete realm-A PVCs
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ item.pvc }}"
+            namespace: "{{ item.ns }}"
+            wait: true
+            wait_timeout: 180
+          loop:
+            - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}", want: "{{ _pure_switch_pvc_c_exists | default(false) }}"}
+            - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}", want: "{{ _pure_switch_pvc_a_exists | default(false) }}"}
+          when: item.want | bool
+          failed_when: false
+
+        - name: Load tenant B's Realm credentials to delete the realm-B PVC
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_realm_b_secret }}"
+            _pure_switch_realm_name: "{{ pure_switch_realm_b }}"
+          when: >-
+            _pure_switch_started | default(false) | bool
+            and _pure_switch_realm_b_secret is defined
+            and _pure_switch_pvc_b_exists | default(false) | bool
+
+        - name: Delete the realm-B PVC
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_b }}"
+            namespace: "{{ pure_switch_ns_b }}"
+            wait: true
+            wait_timeout: 180
+          when: >-
+            _pure_switch_started | default(false) | bool
+            and _pure_switch_pvc_b_exists | default(false) | bool
+          failed_when: false
+
+        - name: Read the restore Realm credential Secret
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Secret
+            name: "pure-realm-{{ pure_switch_restore_realm }}"
+            namespace: "{{ pure_switch_config_namespace }}"
+          register: _pure_switch_restore_secret
+          no_log: true
+          when: _pure_switch_started | default(false) | bool
+
+        - name: Restore the controller to the configured Realm
+          ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
+          vars:
+            _pure_switch_realm_secret: "{{ _pure_switch_restore_secret.resources[0] }}"
+            _pure_switch_realm_name: "{{ pure_switch_restore_realm }}"
+          when: >-
+            _pure_switch_started | default(false) | bool
+            and _pure_switch_restore_secret.resources | default([]) | length == 1
+
+        - name: Release both tenants' StorageClasses and Realm claims
+          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
+          vars:
+            pure_switch_action: "{{ switch_dispatch.action }}"
+            pure_switch_tenant_ctx: "{{ switch_dispatch.ctx }}"
+          loop:
+            - action: teardown_cluster_storage
+              ctx: {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
+            - action: teardown_cluster_storage
+              ctx: {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+            - action: teardown_backend
+              ctx: {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
+            - action: teardown_backend
+              ctx: {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+          loop_control:
+            loop_var: switch_dispatch
+            label: "{{ switch_dispatch.action }} {{ switch_dispatch.ctx.name }}"
+          ignore_errors: true
+
+        - name: Remove the tenant namespaces
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: Namespace
+            name: "{{ item }}"
+            wait: true
+            wait_timeout: 120
+          loop:
+            - "{{ pure_switch_ns_a }}"
+            - "{{ pure_switch_ns_b }}"
+          failed_when: false

@@ -49,6 +49,55 @@ func equalComputeInstanceDiskStatus(actual, expected *privatev1.ComputeInstanceS
 	return proto.Equal(actualDiskStatus, expectedDiskStatus)
 }
 
+var _ = DescribeTable("ComputeInstance disk image source validation",
+	func(sourceType privatev1.SourceType, sourceRef string, digest *string, expectedCode grpccodes.Code) {
+		const imageID = "selected-image"
+		const imageName = "vm-disk-image"
+		images, err := dao.NewGenericDAO[*privatev1.DiskImage]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).NotTo(HaveOccurred())
+		_, err = images.Create().SetObject(privatev1.DiskImage_builder{
+			Id:       imageID,
+			Metadata: privatev1.Metadata_builder{Name: imageName, Tenant: testTenant}.Build(),
+			Spec: privatev1.DiskImageSpec_builder{
+				SourceType:   sourceType,
+				SourceRef:    sourceRef,
+				Sha256Digest: digest,
+				Lifecycle:    privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+				Architecture: []privatev1.Architecture{
+					privatev1.Architecture_ARCHITECTURE_AMD64,
+				},
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		instance := privatev1.ComputeInstance_builder{
+			Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+			Spec: privatev1.ComputeInstanceSpec_builder{
+				DiskImage: privatev1.DiskImageReference_builder{Id: imageID}.Build(),
+			}.Build(),
+		}.Build()
+		server := &PrivateComputeInstancesServer{diskImagesDao: images}
+		image, _, err := server.validateDiskImage(ctx, instance)
+
+		Expect(grpcstatus.Code(err)).To(Equal(expectedCode), "validation error: %v", err)
+		if expectedCode == grpccodes.OK {
+			Expect(image.GetId()).To(Equal(imageID))
+			Expect(instance.GetSpec().GetDiskImage().GetName()).To(Equal(imageName))
+		} else {
+			Expect(image).To(BeNil())
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must reference a registry image"))
+		}
+	},
+	Entry("accepts an OCI registry image without a digest",
+		privatev1.SourceType_SOURCE_TYPE_REGISTRY, "quay.io/containerdisks/fedora:41", (*string)(nil), grpccodes.OK),
+	Entry("rejects an HTTP URL image",
+		privatev1.SourceType_SOURCE_TYPE_HTTP_URL, "https://images.example.com/fedora.qcow2",
+		new("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"), grpccodes.InvalidArgument),
+)
+
 var _ = Describe("Private compute instances server", func() {
 	BeforeEach(func() {
 		seedReadyDefaultNetworking(testTenant, 0)

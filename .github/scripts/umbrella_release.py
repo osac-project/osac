@@ -162,8 +162,8 @@ gh release download osac/v{version} --repo {repo} --pattern images.txt
 The inventory lists image references only. Coverage follows the release job's
 dev instance values; optional images not enabled there, such as the M360
 metering adapter, are not listed. The inventory does not by itself establish
-disconnected-installation support; follow the customer installation guide's
-mirroring and IDMS/ITMS steps.
+disconnected-installation support; use your organization's approved mirroring
+and IDMS/ITMS procedure.
 
 ### Upgrade notes
 
@@ -239,7 +239,7 @@ def publish(package: Path, images: Path, version: str, component_versions: dict[
         f"--prerelease={'false' if current else 'true'}",
         "--draft=false",
     )
-    # A rerun for the same version must replace the assets; the version guard
+    # A rerun of the publisher job must replace the assets; the version guard
     # above ensures the replacement belongs to this chart version.
     gh("release", "upload", tag, "umbrella-dependencies.json", "images.txt", "--repo", repo, "--clobber")
 

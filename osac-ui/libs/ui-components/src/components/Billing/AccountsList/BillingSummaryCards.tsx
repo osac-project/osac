@@ -11,8 +11,8 @@ import {
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import UsersIcon from '@patternfly/react-icons/dist/esm/icons/users-icon';
 
-import { useTranslation } from '../../hooks/useTranslation';
-import { SubtleContent } from '../SubtleContent/SubtleContent';
+import { useTranslation } from '../../../hooks/useTranslation';
+import { SubtleContent } from '../../SubtleContent/SubtleContent';
 
 interface BillingSummaryCardsProps {
   providerName: string;

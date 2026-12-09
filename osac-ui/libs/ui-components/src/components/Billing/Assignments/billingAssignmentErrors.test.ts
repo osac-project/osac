@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 
 import { assignmentErrorExplanation, billingLoadErrorExplanation } from './billingAssignmentErrors';
-import type { BillingReasonCode, SafeBillingError } from '../../api/v1/billing-errors';
+import type { BillingReasonCode, SafeBillingError } from '../billing-errors';
 
 const t = ((key: string) => key) as TFunction;
 

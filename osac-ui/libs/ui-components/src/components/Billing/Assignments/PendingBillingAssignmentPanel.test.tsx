@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BillingAccountSchema, TenantBillingAssignmentSchema } from '@osac/types/private';
 
 import PendingBillingAssignmentPanel from './PendingBillingAssignmentPanel';
-import { renderWithProviders } from '../../test-utils/TestProviders';
+import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const assignment = create(TenantBillingAssignmentSchema, {
   id: 'assignment-a',

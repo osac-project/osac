@@ -11,8 +11,8 @@ import type { TenantBilling } from './useTenantBilling';
 import {
   billingAccountDisplayName,
   tenantBillingAssignmentStateLabel,
-} from '../../api/v1/billing-account';
-import { isCurrentAssignment } from '../Billing/billingAssignment';
+} from './billing-account';
+import { isCurrentAssignment } from '../Billing/Assignments/billingAssignment';
 
 interface TenantBillingData {
   accounts?: BillingAccount[];

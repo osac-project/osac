@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { BillingAccountSchema, BillingAccountState } from '@osac/types/private';
 
 import BillingAccountsTable from './BillingAccountsTable';
-import { renderWithProviders } from '../../test-utils/TestProviders';
+import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('BillingAccountsTable', () => {
   it('shows the external ID of each account in the accounts table', () => {

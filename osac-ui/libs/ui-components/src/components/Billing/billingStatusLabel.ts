@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 
 import { BillingAccountState } from '@osac/types/private';
 
-import { billingAccountStateLabel } from '../../api/v1/billing-account';
+import { billingAccountStateLabel } from '../Tenant/billing-account';
 import type { StatusLabelProps } from '../Resource/ResourceStatusLabel';
 
 export const billingAccountStatusLabel = (

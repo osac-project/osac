@@ -29,12 +29,12 @@ import {
   useCreateTenantBillingAssignment,
   useTenantBillingAssignments,
   useUpdateTenantBillingAssignment,
-} from '../../../api/v1/billing';
-import { type SafeBillingError, mapBillingConnectError } from '../../../api/v1/billing-errors';
+} from '../../Billing/billing';
+import { type SafeBillingError, mapBillingConnectError } from '../../Billing/billing-errors';
 import {
   billingProviderDisplayName,
   isBillingProviderConfigured,
-} from '../../../api/v1/billing-provider';
+} from '../billing-provider';
 import { useTranslation } from '../../../hooks/useTranslation';
 import {
   PENDING_REMEDIATION_REASON,
@@ -44,7 +44,7 @@ import {
   hasPendingRemediation,
   isCurrentAssignment,
   refetchBillingLists,
-} from '../../Billing/billingAssignment';
+} from '../../Billing/Assignments/billingAssignment';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
 import type { TenantBillingCreationWarningData } from '../DetailsPage/TenantBillingCreationWarning';
 import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';

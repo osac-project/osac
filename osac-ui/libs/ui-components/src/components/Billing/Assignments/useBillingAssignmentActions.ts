@@ -11,10 +11,10 @@ import {
   useBillingAccounts,
   useTenantBillingAssignments,
   useUpdateTenantBillingAssignment,
-} from '../../api/v1/billing';
-import { tenantBillingAssignmentStateLabel } from '../../api/v1/billing-account';
-import { type SafeBillingError, mapBillingConnectError } from '../../api/v1/billing-errors';
-import { useTranslation } from '../../hooks/useTranslation';
+} from '../billing';
+import { tenantBillingAssignmentStateLabel } from '../../Tenant/billing-account';
+import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
+import { useTranslation } from '../../../hooks/useTranslation';
 
 interface BillingAssignmentActionsOptions {
   refetchAccounts: ReturnType<typeof useBillingAccounts>['refetch'];

@@ -20,7 +20,7 @@ import {
   useUpdateTenantBillingAssignment,
 } from './billing';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
-import { ApiProvider } from '../api-context';
+import { ApiProvider } from '../../api/api-context';
 
 const billingAccount = create(BillingAccountSchema, {
   id: 'billing-account-1',

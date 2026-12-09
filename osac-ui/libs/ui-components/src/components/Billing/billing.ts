@@ -8,15 +8,15 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { validBillingAccounts } from './billing-account';
-import { type ListParams } from '../types';
+import { validBillingAccounts } from '../Tenant/billing-account';
+import { type ListParams } from '../../api/types';
 import {
   useCreateResource,
   useGetResource,
   useInvalidateServiceQueries,
   useListAllResources,
   useUpdateResource,
-} from '../use-resource';
+} from '../../api/use-resource';
 
 type TenantBillingAssignmentInit = MessageInitShape<typeof TenantBillingAssignmentSchema>;
 

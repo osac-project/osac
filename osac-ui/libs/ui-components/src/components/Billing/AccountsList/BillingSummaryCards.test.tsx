@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import BillingSummaryCards from './BillingSummaryCards';
-import { renderWithProviders } from '../../test-utils/TestProviders';
+import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('BillingSummaryCards', () => {
   it('names the provider and shows both counts', () => {

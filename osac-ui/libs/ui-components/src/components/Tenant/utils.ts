@@ -6,7 +6,7 @@ import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import { type TenantActivationBilling, deriveTenantActivationStatus } from './tenantActivation';
 import { getTenantSetupStatus, getTenantSetupSteps } from './tenantSetupSteps';
 import type { TenantBilling } from './useTenantBilling';
-import { isCurrentAssignment } from '../Billing/billingAssignment';
+import { isCurrentAssignment } from '../Billing/Assignments/billingAssignment';
 
 export const TENANT_STATUS_FILTER_VALUES = ['active', 'pending'] as const;
 export type TenantStatusFilterValue = (typeof TENANT_STATUS_FILTER_VALUES)[number];

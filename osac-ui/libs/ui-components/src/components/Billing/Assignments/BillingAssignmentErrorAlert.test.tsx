@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import BillingAssignmentErrorAlert from './BillingAssignmentErrorAlert';
-import { renderWithProviders } from '../../test-utils/TestProviders';
+import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('BillingAssignmentErrorAlert', () => {
   it('shows the reason code and the explanation for a known failure', () => {

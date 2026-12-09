@@ -13,7 +13,7 @@ import {
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
 import { PENDING_REMEDIATION_REASON } from './billingAssignment';
-import { useTranslation } from '../../hooks/useTranslation';
+import { useTranslation } from '../../../hooks/useTranslation';
 
 interface PendingBillingAssignmentPanelProps {
   assignment: TenantBillingAssignment;

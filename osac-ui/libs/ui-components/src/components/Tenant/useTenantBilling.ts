@@ -5,11 +5,11 @@ import {
   useBillingAccounts,
   useBillingProviderStatus,
   useTenantBillingAssignments,
-} from '../../api/v1/billing';
+} from '../Billing/billing';
 import {
   billingProviderDisplayName,
   isBillingProviderConfigured,
-} from '../../api/v1/billing-provider';
+} from './billing-provider';
 import { useTranslation } from '../../hooks/useTranslation';
 
 export const useTenantBilling = (tenantId?: string) => {

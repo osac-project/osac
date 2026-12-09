@@ -18,11 +18,11 @@ import {
 import type { Tenant } from '@osac/types/private';
 
 import { useTranslation } from '../../../hooks/useTranslation';
-import { hasPendingRemediation } from '../../Billing/billingAssignment';
-import BillingAssignmentErrorAlert from '../../Billing/BillingAssignmentErrorAlert';
+import { hasPendingRemediation } from '../../Billing/Assignments/billingAssignment';
+import BillingAssignmentErrorAlert from '../../Billing/Assignments/BillingAssignmentErrorAlert';
 import BillingProviderUnavailableAlert from '../../Billing/BillingProviderUnavailableAlert';
-import PendingBillingAssignmentPanel from '../../Billing/PendingBillingAssignmentPanel';
-import { useBillingAssignmentActions } from '../../Billing/useBillingAssignmentActions';
+import PendingBillingAssignmentPanel from '../../Billing/Assignments/PendingBillingAssignmentPanel';
+import { useBillingAssignmentActions } from '../../Billing/Assignments/useBillingAssignmentActions';
 import { Timestamp } from '../../Primitives/Timestamp';
 import { tenantBillingStepPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';

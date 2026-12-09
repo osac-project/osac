@@ -10,8 +10,8 @@ import {
 } from '@osac/types/private';
 
 import BillingAssignmentsTable from './BillingAssignmentsTable';
-import { renderWithProviders } from '../../test-utils/TestProviders';
-import { tenantDetailsPath } from '../Tenant/routes';
+import { renderWithProviders } from '../../../test-utils/TestProviders';
+import { tenantDetailsPath } from '../../Tenant/routes';
 
 const assignment = (id: string, tenant: string | undefined, accountId = 'acct-1') =>
   create(TenantBillingAssignmentSchema, {

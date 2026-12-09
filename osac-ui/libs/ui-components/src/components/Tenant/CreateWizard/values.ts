@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 
 import type { BillingAccount, Tenant, TenantBillingAssignment } from '@osac/types/private';
 
-import { billingAccountDisplayName } from '../../../api/v1/billing-account';
+import { billingAccountDisplayName } from '../billing-account';
 
 export const EXTERNAL_BILLING_ID_MAX_LENGTH = 256;
 

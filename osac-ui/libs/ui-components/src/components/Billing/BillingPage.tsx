@@ -12,20 +12,20 @@ import {
   useBillingAccounts,
   useBillingProviderStatus,
   useTenantBillingAssignments,
-} from '../../api/v1/billing';
-import { mapBillingConnectError } from '../../api/v1/billing-errors';
-import { billingProviderDisplayName } from '../../api/v1/billing-provider';
-import BillingAccountsSection from '../../components/Billing/BillingAccountsSection';
-import { isCurrentAssignment } from '../../components/Billing/billingAssignment';
-import BillingAssignmentErrorAlert from '../../components/Billing/BillingAssignmentErrorAlert';
-import BillingErrorState from '../../components/Billing/BillingErrorState';
-import BillingLinkedTenantsSection from '../../components/Billing/BillingLinkedTenantsSection';
-import BillingProviderUnavailableAlert from '../../components/Billing/BillingProviderUnavailableAlert';
-import BillingSummaryCards from '../../components/Billing/BillingSummaryCards';
-import { useBillingAssignmentActions } from '../../components/Billing/useBillingAssignmentActions';
-import ListPage from '../../components/Page/ListPage';
-import ListPageBody from '../../components/Page/ListPageBody';
-import UnauthorizedErrorState from '../../components/Resource/UnauthorizedErrorState';
+} from './billing';
+import { mapBillingConnectError } from './billing-errors';
+import { billingProviderDisplayName } from '../Tenant/billing-provider';
+import BillingAccountsSection from './AccountsList/BillingAccountsSection';
+import { isCurrentAssignment } from './Assignments/billingAssignment';
+import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
+import BillingErrorState from './BillingErrorState';
+import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
+import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
+import BillingSummaryCards from './AccountsList/BillingSummaryCards';
+import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentActions';
+import ListPage from '../Page/ListPage';
+import ListPageBody from '../Page/ListPageBody';
+import UnauthorizedErrorState from '../Resource/UnauthorizedErrorState';
 import { usePermissions } from '../../hooks/use-permissions';
 import { useTranslation } from '../../hooks/useTranslation';
 

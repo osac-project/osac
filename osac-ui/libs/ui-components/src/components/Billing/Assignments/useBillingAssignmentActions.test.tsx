@@ -11,8 +11,8 @@ import {
 } from '@osac/types/private';
 
 import { useBillingAssignmentActions } from './useBillingAssignmentActions';
-import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
-import { TestProviders } from '../../test-utils/TestProviders';
+import { createMockConnectTransport } from '../../../test-utils/createMockConnectTransport';
+import { TestProviders } from '../../../test-utils/TestProviders';
 
 const currentAssignment = create(TenantBillingAssignmentSchema, {
   id: 'assignment-a',

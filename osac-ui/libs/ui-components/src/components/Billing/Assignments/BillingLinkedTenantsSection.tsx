@@ -11,10 +11,10 @@ import type { BillingAccount, TenantBillingAssignment } from '@osac/types/privat
 
 import { hasPendingRemediation } from './billingAssignment';
 import BillingAssignmentsTable from './BillingAssignmentsTable';
-import BillingErrorState from './BillingErrorState';
+import BillingErrorState from '../BillingErrorState';
 import PendingBillingAssignmentPanel from './PendingBillingAssignmentPanel';
-import { useTranslation } from '../../hooks/useTranslation';
-import ListPageBody from '../Page/ListPageBody';
+import { useTranslation } from '../../../hooks/useTranslation';
+import ListPageBody from '../../Page/ListPageBody';
 
 interface BillingLinkedTenantsSectionProps {
   assignments: TenantBillingAssignment[];

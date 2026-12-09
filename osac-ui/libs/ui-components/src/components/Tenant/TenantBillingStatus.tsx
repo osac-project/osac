@@ -5,9 +5,9 @@ import type { Tenant } from '@osac/types/private';
 
 import { tenantBillingState, tenantBillingStateLabel } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
-import { mapBillingConnectError } from '../../api/v1/billing-errors';
+import { mapBillingConnectError } from '../Billing/billing-errors';
 import { useTranslation } from '../../hooks/useTranslation';
-import { billingLoadErrorExplanation } from '../Billing/billingAssignmentErrors';
+import { billingLoadErrorExplanation } from '../Billing/Assignments/billingAssignmentErrors';
 
 interface TenantBillingStatusProps {
   tenant: Tenant;

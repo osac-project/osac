@@ -1,7 +1,7 @@
 import { EmptyStateBody } from '@patternfly/react-core';
 
-import { billingLoadErrorExplanation } from './billingAssignmentErrors';
-import { mapBillingConnectError } from '../../api/v1/billing-errors';
+import { billingLoadErrorExplanation } from './Assignments/billingAssignmentErrors';
+import { mapBillingConnectError } from './billing-errors';
 import { useTranslation } from '../../hooks/useTranslation';
 import QueryErrorState from '../Resource/QueryErrorState';
 

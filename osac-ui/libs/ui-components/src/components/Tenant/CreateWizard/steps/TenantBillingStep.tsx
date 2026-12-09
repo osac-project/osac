@@ -5,13 +5,13 @@ import type { TenantBillingAssignment } from '@osac/types/private';
 
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
-import { useBillingAccounts, useTenantBillingAssignments } from '../../../../api/v1/billing';
-import { billingAccountDisplayName } from '../../../../api/v1/billing-account';
+import { useBillingAccounts, useTenantBillingAssignments } from '../../../Billing/billing';
+import { billingAccountDisplayName } from '../../billing-account';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import {
   billingAccountSelectOptions,
   refetchBillingLists,
-} from '../../../Billing/billingAssignment';
+} from '../../../Billing/Assignments/billingAssignment';
 import TextField from '../../../Form/base/TextField';
 import CardRadioField from '../../../Form/CardRadioField';
 import OsacForm from '../../../Form/OsacForm';

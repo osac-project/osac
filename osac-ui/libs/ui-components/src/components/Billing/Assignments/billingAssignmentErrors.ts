@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import type { SafeBillingError } from '../../api/v1/billing-errors';
+import type { SafeBillingError } from '../billing-errors';
 
 const LOAD_UNAVAILABLE_REASONS = [
   'BILLING_NOT_CONFIGURED',

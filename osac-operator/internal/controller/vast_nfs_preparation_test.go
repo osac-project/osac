@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -33,8 +34,10 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+const fixtureVASTNFSPreparationPassword = "fixture-password"
+
 const fixtureVASTNFSPreparationBundle = "schema_version: 1\nprovider: vast\nstorage_tenant: acme-on-vast\n" +
-	"credentials:\n  username: fixture-user\n  password: fixture-password\n" +
+	"credentials:\n  username: fixture-user\n  password: " + fixtureVASTNFSPreparationPassword + "\n" +
 	"endpoints:\n  data: acme-nfs.example.com\n" +
 	"options:\n  root_export: /fixture\n  view_policy: fixture-policy\n"
 
@@ -224,6 +227,23 @@ func TestResolveTenantVASTNFSPreparationsRequiresDataFQDN(t *testing.T) {
 	}
 	if _, blocked := got.UnreadyBackends["backend-a"]; !blocked {
 		t.Fatal("pool-name-only configuration must keep the backend unready")
+	}
+}
+
+func TestResolveVASTNFSVolumeConfigBoundsLookup(t *testing.T) {
+	tiers := &mockStorageTiersLister{
+		listFunc: func(ctx context.Context, _ *privatev1.StorageTiersListRequest, _ ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) > vastNFSVolumeLookupTimeout {
+				t.Fatal("tier lookup must have a bounded deadline")
+			}
+			return nil, status.Error(codes.DeadlineExceeded, "tier lookup timed out")
+		},
+	}
+
+	_, _, err := resolveVASTNFSVolumeConfig(context.Background(), tiers, nil, nil, "acme", "gold")
+	if status.Code(err) != codes.Unavailable || isTerminalVASTNFSResolutionError(err) {
+		t.Fatalf("timed-out resolution must be retryable, got %v", err)
 	}
 }
 

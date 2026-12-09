@@ -669,9 +669,10 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(mockProv.LastCreateReq.VASTNFSConfig).NotTo(BeNil())
 		Expect(mockProv.LastCreateReq.VASTNFSConfig.NFSAddress).To(Equal("acme-nfs.example.com"))
 		Expect(mockProv.LastCreateReq.VASTNFSConfig.StorageTenant).To(Equal("acme-on-vast"))
+		Expect(mockProv.LastCreateReq.VASTNFSConfig.Password).To(Equal(fixtureVASTNFSPreparationPassword))
 		serializedStatus, err := json.Marshal(updated.Status)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(serializedStatus)).NotTo(ContainSubstring("prepared-password"))
+		Expect(string(serializedStatus)).NotTo(ContainSubstring(fixtureVASTNFSPreparationPassword))
 
 		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
 		// First delete pass records Deleting; the next pass calls the vendor.
@@ -741,14 +742,24 @@ var _ = Describe("VolumeReconciler", func() {
 		_, err := reconciler.Reconcile(testCtx, request)
 		Expect(err).NotTo(HaveOccurred()) // records the Deleting phase
 
+		tiers.listErr = grpcstatus.Error(codes.Unavailable, "tier lookup unavailable")
 		result, err := reconciler.Reconcile(testCtx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
 
 		updated := &osacv1alpha1.Volume{}
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
-		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
 		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVASTNFSPreparationReady))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("PreparationNotReady"))
+
+		tiers.listErr = nil
+		result, err = reconciler.Reconcile(testCtx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVASTNFSPreparationReady))
 		Expect(condition).NotTo(BeNil())
 		Expect(condition.Reason).To(Equal(vastNFSReasonPreparationMissingDuringDelete))
 		Expect(condition.Message).To(ContainSubstring("Recreate the tenant/backend Secret"))
@@ -756,6 +767,9 @@ var _ = Describe("VolumeReconciler", func() {
 			ContainSubstring("Warning PreparationMissingDuringDelete"),
 			ContainSubstring("Recreate the tenant/backend Secret"),
 		)))
+		_, err = reconciler.Reconcile(testCtx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Events).NotTo(Receive())
 		Expect(mockProv.DeleteCallCount()).To(BeZero())
 	})
 
@@ -808,6 +822,25 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(condition).NotTo(BeNil())
 		Expect(condition.Reason).To(Equal(vastNFSReasonDeletionConfigInvalid))
 		Expect(condition.Message).To(ContainSubstring("backend-wide credentials"))
+
+		backend.GetSpec().SetCredentials(nil)
+		_, err = reconciler.Reconcile(testCtx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(testCtx, request.NamespacedName, updated)).To(Succeed())
+		Expect(apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))).To(BeNil())
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVASTNFSPreparationReady))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(vastNFSReasonPreparationMissingDuringDelete))
+
+		backend.GetSpec().SetCredentials(privatev1.StorageBackendCredentials_builder{Username: "legacy-admin"}.Build())
+		_, err = reconciler.Reconcile(testCtx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(testCtx, request.NamespacedName, updated)).To(Succeed())
+		Expect(apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVASTNFSPreparationReady))).To(BeNil())
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(vastNFSReasonDeletionConfigInvalid))
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
 		Expect(mockProv.DeleteCallCount()).To(BeZero())
 	})
 

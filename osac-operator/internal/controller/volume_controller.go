@@ -623,6 +623,7 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 				if isVASTNFSPreparationSecretNotFound(resolveErr) {
 					r.setVASTNFSPreparationMissingDuringDelete(vol)
 				} else if isTerminalVASTNFSResolutionError(resolveErr) {
+					apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
 					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
 						vastNFSReasonDeletionConfigInvalid, grpcstatus.Convert(resolveErr).Message())
 				} else {
@@ -701,7 +702,8 @@ func setVASTNFSPreparationCondition(vol *v1alpha1.Volume, reason, message string
 	vendorCondition := string(v1alpha1.VolumeConditionVendorProvisioned)
 	if current := apimeta.FindStatusCondition(vol.Status.Conditions, vendorCondition); current != nil {
 		switch current.Reason {
-		case vastNFSReasonVendorControllerNotConfigured, vendorCSITrustUnavailableReason, vendorDeletionRetryingReason:
+		case vastNFSReasonVendorControllerNotConfigured, vendorCSITrustUnavailableReason, vendorDeletionRetryingReason,
+			vastNFSReasonDeletionConfigInvalid:
 			apimeta.RemoveStatusCondition(&vol.Status.Conditions, vendorCondition)
 		}
 	}
@@ -719,8 +721,9 @@ func (r *VolumeReconciler) setVASTNFSPreparationMissingDuringDelete(vol *v1alpha
 	condition := apimeta.FindStatusCondition(
 		vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady),
 	)
+	reasonChanged := condition == nil || condition.Reason != vastNFSReasonPreparationMissingDuringDelete
 	setVASTNFSPreparationCondition(vol, vastNFSReasonPreparationMissingDuringDelete, message)
-	if r.Recorder != nil && (condition == nil || condition.Reason != vastNFSReasonPreparationMissingDuringDelete) {
+	if r.Recorder != nil && reasonChanged {
 		r.Recorder.Eventf(vol, nil, corev1.EventTypeWarning,
 			vastNFSReasonPreparationMissingDuringDelete, "Delete", message)
 	}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,8 +30,9 @@ import (
 )
 
 const (
-	storageProviderVAST = "vast"
-	storageProtocolNFS  = "nfs"
+	storageProviderVAST        = "vast"
+	storageProtocolNFS         = "nfs"
+	vastNFSVolumeLookupTimeout = 10 * time.Second
 )
 
 // VASTNFSSecretsClient is the SecretsService surface used by VAST NFS
@@ -148,6 +150,9 @@ func resolveVASTNFSVolumeConfig(
 	if tiers == nil {
 		return "", VASTNFSConfig{}, status.Error(codes.FailedPrecondition, "storage tier lookup is unavailable")
 	}
+	ctx, cancel := context.WithTimeout(ctx, vastNFSVolumeLookupTimeout)
+	defer cancel()
+
 	filter := "this.metadata.name == " + strconv.Quote(tierName)
 	limit := int32(2)
 	response, err := tiers.List(ctx, privatev1.StorageTiersListRequest_builder{
@@ -195,6 +200,9 @@ func resolveVASTNFSVolumeConfig(
 	}
 	config, err := ResolveVASTNFSConfig(ctx, secrets, tenantName, backend)
 	if err != nil {
+		if status.Code(err) == codes.DeadlineExceeded {
+			return backendID, VASTNFSConfig{}, status.Error(codes.Unavailable, "VAST NFS preparation lookup timed out")
+		}
 		return backendID, VASTNFSConfig{}, err
 	}
 	if config.NFSAddress == "" {

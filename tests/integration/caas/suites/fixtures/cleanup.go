@@ -33,10 +33,7 @@ func CheckCleanEnvironment(
 		return err
 	}
 
-	if err := executions.CheckIdle(ctx, environment.Namespace,
-		"osac-aap/playbook_osac_create_hosted_cluster.yml", "osac-aap/playbook_osac_delete_hosted_cluster.yml",
-		"osac-aap/playbook_osac_create_bare_metal_instance.yml", "osac-aap/playbook_osac_delete_bare_metal_instance.yml",
-		"osac-aap/playbook_osac_network_task.yml"); err != nil {
+	if err := checkAutomationIdle(ctx, executions, environment.Namespace); err != nil {
 		return err
 	}
 
@@ -45,6 +42,14 @@ func CheckCleanEnvironment(
 	}
 
 	return CheckInventoryReleased(ctx, environment, inventory)
+}
+
+// checkAutomationIdle reports whether relevant AWX jobs remain active in the installation namespace.
+func checkAutomationIdle(ctx context.Context, executions *awx.Installation, namespace string) error {
+	return executions.CheckIdle(ctx, namespace,
+		"osac-aap/playbook_osac_create_hosted_cluster.yml", "osac-aap/playbook_osac_delete_hosted_cluster.yml",
+		"osac-aap/playbook_osac_create_bare_metal_instance.yml", "osac-aap/playbook_osac_delete_bare_metal_instance.yml",
+		"osac-aap/playbook_osac_network_task.yml")
 }
 
 // checkApplicationInputsGone checks requests and working namespaces owned by OSAC.

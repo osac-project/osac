@@ -111,3 +111,17 @@ func RequireClean(
 		AbortSuite("test environment is not clean; stopping reuse: " + err.Error())
 	}
 }
+
+// WaitForAutomationIdle lets queued provider work finish before a suite reuses the installation.
+func WaitForAutomationIdle(
+	ctx context.Context,
+	environment *harness.Environment,
+	executions *awx.Installation,
+) {
+	GinkgoHelper()
+
+	Eventually(func() error {
+		return checkAutomationIdle(ctx, executions, environment.Namespace)
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5*time.Minute).
+		Should(Succeed(), "provider automation must be idle before installation reuse")
+}

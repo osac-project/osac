@@ -143,6 +143,7 @@ def test_local_override_requires_an_exact_image(monkeypatch, resolver, reference
     ("osac-project/osac", "refs/heads/main", "pull_request_target", "", "true", False),
     ("osac-project/osac", "refs/heads/main", "merge_group", "", "true", False),
     ("fork/osac", "refs/heads/main", "push", "", "true", False),
+    ("fork/osac", "refs/heads/main", "push", SHA, "true", False),
     ("osac-project/osac", "refs/heads/topic", "push", "", "true", False),
     ("osac-project/osac", "refs/heads/main", "push", "", "false", False),
 ])
@@ -205,3 +206,107 @@ def test_workflow_lookup_routes_hits_misses_and_errors(job, trusted, lookup, out
         if job == "prepare":
             assert values.pop("key") == KEY
         assert values == outputs
+
+
+@pytest.mark.parametrize(("unit", "integration", "selected"), [
+    (False, False, False),
+    (True, False, True),
+    (False, True, True),
+    (True, True, True),
+])
+def test_ci_selects_one_wiremock_producer_for_the_bmf_consumers(unit, integration, selected):
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
+    bmf = ci["bmf-tests"]
+    selector = bmf["if"].replace(
+        "contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|')",
+        f"'{unit}' == 'True'",
+    )
+    plan = {"needs.plan.outputs.bmf_test": "{}" if integration else "null"}
+    assert (evaluate_selector(selector, plan) == "True") is selected
+    jobs = yaml.safe_load((WORKFLOWS / Path(bmf["uses"]).name).read_text())["jobs"]
+    assert [name for name, job in jobs.items() if job.get("uses", "").endswith("/wiremock-image.yml")] == ["wiremock"]
+    assert jobs["metal3"]["needs"] == "images"
+    for consumer in ("unit", "netbox"):
+        assert "wiremock" in jobs[consumer]["needs"]
+        assert jobs[consumer]["with"]["wiremock_image"] == "${{ needs.wiremock.outputs.image }}"
+        assert jobs[consumer]["with"]["wiremock_artifact_id"] == "${{ needs.wiremock.outputs.artifact }}"
+
+
+@pytest.mark.parametrize(("event", "local_prepare"), [
+    ("push", True),
+    ("workflow_dispatch", True),
+    ("pull_request", False),
+    ("merge_group", False),
+])
+def test_standalone_bmf_calls_the_resolver_for_its_event_commit(event, local_prepare):
+    jobs = yaml.safe_load((WORKFLOWS / "build-bmf-image.yaml").read_text())["jobs"]
+    prepare = jobs["wiremock"]
+    assert (evaluate_selector(prepare["if"], {"github.event_name": event}) == "True") is local_prepare
+    assert prepare["uses"].endswith("/wiremock-image.yml")
+    assert prepare["with"]["commit"] == "${{ github.sha }}"
+    assert jobs["test"]["needs"] == "wiremock"
+
+
+@pytest.mark.parametrize(("image", "artifact", "success"), [
+    (f"quay.io/osac-project/wiremock@{DIGEST}", "", True),
+    (f"localhost/wiremock:{KEY}", "101", True),
+    (f"localhost/wiremock:{KEY}", "", False),
+    (f"quay.io/osac-project/wiremock@{DIGEST}", "101", False),
+    ("", "", False),
+])
+def test_bmf_unit_step_passes_only_the_prepared_image_to_make(image, artifact, success, tmp_path):
+    steps = yaml.safe_load((WORKFLOWS / "build-bmf-image.yaml").read_text())["jobs"]["test"]["steps"]
+    download = next(step for step in steps if step.get("id") == "wiremock-download")
+    assert download["with"]["artifact-ids"] == "${{ env.WIREMOCK_ARTIFACT_ID }}"
+    assert any("Re-run all jobs" in step.get("run", "") and "steps.wiremock-download.outcome" in step["if"] for step in steps)
+    run = next(step["run"] for step in steps if step.get("name") == "Run unit tests")
+    for name, command in (("docker", 'printf "%s\\n" "$*"'), ("make", 'printf "make:%s\\n" "$WIREMOCK_IMAGE"')):
+        executable = tmp_path / name
+        executable.write_text(f"#!/bin/bash\n{command}\n")
+        executable.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", run], env={
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "WIREMOCK_IMAGE": image,
+        "WIREMOCK_ARTIFACT_ID": artifact,
+    }, check=False, capture_output=True, text=True)
+    assert (result.returncode == 0) is success
+    assert (f"make:{image}" in result.stdout) is success
+    assert ("load -i " in result.stdout) is (success and bool(artifact))
+
+
+@pytest.mark.parametrize(("producer", "result", "runs"), [
+    ("caller", "skipped", True),
+    ("standalone", "success", True),
+    ("standalone", "failure", False),
+])
+def test_bmf_unit_uses_only_the_selected_producers_outputs(producer, result, runs):
+    job = yaml.safe_load((WORKFLOWS / "build-bmf-image.yaml").read_text())["jobs"]["test"]
+    assert (evaluate_selector(
+        job["if"].replace("!cancelled()", "('run' == 'run')"),
+        {"needs.wiremock.result": result},
+    ) == "True") is runs
+    if runs:
+        image = f"localhost/wiremock:{KEY}" if producer == "caller" else f"quay.io/osac-project/wiremock@{DIGEST}"
+        values = {
+            "inputs.wiremock_image": image if producer == "caller" else "",
+            "inputs.wiremock_artifact_id": "101" if producer == "caller" else "",
+            "needs.wiremock.outputs.image": image if producer == "standalone" else "",
+            "needs.wiremock.outputs.artifact": "",
+        }
+        assert evaluate_selector(job["env"]["WIREMOCK_IMAGE"], values) == image
+        assert evaluate_selector(job["env"]["WIREMOCK_ARTIFACT_ID"], values) == values["inputs.wiremock_artifact_id"]
+
+
+@pytest.mark.parametrize(("bmf_result", "success"), [("failure", False), ("skipped", True)])
+def test_required_ci_distinguishes_failed_preparation_from_unselected_bmf(bmf_result, success, tmp_path):
+    jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
+    ci = jobs["CI"]
+    assert "bmf-tests" in ci["needs"]
+    result = subprocess.run(["bash", "-e", "-c", ci["steps"][0]["run"]], env={
+        **os.environ,
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "RESULTS": json.dumps({"plan": {"result": "success"}, "bmf-tests": {"result": bmf_result}}),
+    }, check=False, capture_output=True, text=True)
+    assert (result.returncode == 0) is success

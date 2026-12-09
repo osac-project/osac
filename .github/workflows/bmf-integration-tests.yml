@@ -1,9 +1,17 @@
 ---
-name: BMF integration tests
+name: BMF tests
 
 on:  # yamllint disable-line rule:truthy
   workflow_call:
     inputs:
+      run_unit:
+        description: Run BMF unit tests and build the operator image if needed
+        type: boolean
+        required: true
+      run_integration:
+        description: Build component images and run the BMF inventory suites
+        type: boolean
+        required: true
       timeout:
         description: Minutes before each inventory test job is cancelled
         required: true
@@ -15,6 +23,7 @@ permissions:
 jobs:
   images:
     name: Build integration test images
+    if: inputs.run_integration
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout }}
     permissions:
@@ -62,6 +71,21 @@ jobs:
   wiremock:
     name: WireMock
     uses: ./.github/workflows/wiremock-image.yml
+
+  unit:
+    name: bare-metal-fulfillment-operator
+    needs: wiremock
+    if: inputs.run_unit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build-bmf-image.yaml
+    with:
+      # The integration workflow builds the same operator image when selected.
+      build_image: ${{ !inputs.run_integration }}
+      wiremock_image: ${{ needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
 
   metal3:
     name: Metal3

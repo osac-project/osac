@@ -11,7 +11,7 @@ name: CI
 #
 # The checks themselves are reusable workflows in this directory
 # (helm-lint.yaml, build-image.yaml, ...); the unit and integration tests are selected from .github/ci-tests.yml.
-# BMF uses a separate matrix so its inventory suites can share an image build. Reusable workflows hold no path gating.
+# BMF runs in a reusable workflow so its unit and inventory tests can share images.
 # To add a check, create or extend its workflow, add a filter to ci-filters.yml,
 # and add a job here and to
 # the `needs` of `CI`.
@@ -183,10 +183,8 @@ jobs:
     with:
       changed: ${{ needs.plan.outputs.changed }}
 
-  # The two image workflows also build and push images on main. Called from
-  # here they run the unit tests and a build that is not pushed. The called
-  # jobs declare packages: write / id-token: write, so this caller has to grant
-  # them even though a pull request never uses them.
+  # The operator image workflow also builds and pushes images on main.
+  # The called jobs declare packages: write and id-token: write.
   build-osac-operator:
     name: osac-operator
     needs: plan
@@ -196,19 +194,6 @@ jobs:
       packages: write
       id-token: write
     uses: ./.github/workflows/build-image.yaml
-
-  build-bare-metal-fulfillment-operator:
-    name: bare-metal-fulfillment-operator
-    needs: plan
-    if: contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|')
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: ./.github/workflows/build-bmf-image.yaml
-    with:
-      # Both builds use the same Containerfile. The integration build is counted by CI.
-      build_image: ${{ needs.plan.outputs.bmf_test == 'null' }}
 
   # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. The unit tests of osac-ui are a leg of the matrix below.
   osac-ui-generated-types:
@@ -258,13 +243,19 @@ jobs:
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
 
   bmf-tests:
-    name: ${{ fromJSON(needs.plan.outputs.bmf_test).id }}
+    name: Bare-metal fulfillment tests
     needs: plan
-    if: needs.plan.outputs.bmf_test != 'null'
+    if: >-
+      contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|') ||
+      needs.plan.outputs.bmf_test != 'null'
     permissions:
-      contents: read  # The build and test jobs check out the repository.
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/bmf-integration-tests.yml
     with:
+      run_unit: ${{ contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|') }}
+      run_integration: ${{ needs.plan.outputs.bmf_test != 'null' }}
       timeout: ${{ fromJSON(needs.plan.outputs.bmf_test).timeout || 360 }}
 
   # The one required check. It also runs when a check failed, and fails then;
@@ -282,7 +273,6 @@ jobs:
       - darwin-keychain-tests
       - helm-lint
       - build-osac-operator
-      - build-bare-metal-fulfillment-operator
       - osac-ui-generated-types
       - osac-ui-lint
       - osac-ui-typecheck

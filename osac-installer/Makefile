@@ -1683,8 +1683,9 @@ chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/
 # Chart dependency preparation mutates shared chart directories and
 # Chart.lock files. Run the validation targets serially even when make -j is
 # requested; the individual render-test targets already sequence their own
-# preparation.
-.NOTPARALLEL: helm-validate
+# preparation. helm-infra-deps is included so its archive prerequisites cannot
+# run two helm dependency builds against the same chart concurrently.
+.NOTPARALLEL: helm-validate helm-infra-deps
 
 .PHONY: helm-validate
 helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-netbox-render-test chart-name-independence-render-test ## Validate all charts (lint + template)

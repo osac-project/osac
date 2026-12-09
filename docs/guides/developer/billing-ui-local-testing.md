@@ -32,9 +32,8 @@ also need usage events delivered to M360.
 - No other Kind `dev-full` cluster using host ports 8080 and 8443.
 
 If the `dev-full` preflight fails on your machine, use an existing `dev-full`
-environment instead. Set `KUBECONFIG`, `NS`, and `KIND_CLUSTER_NAME` for that
-cluster, skip step 3, and continue from [Create the billing credential
-Secret](#4-create-the-billing-credential-secret).
+environment instead. Set `KUBECONFIG` and `NS` for that cluster, then continue
+from [Create the billing credential Secret](#3-create-the-billing-credential-secret).
 
 ## 1. Check out the change
 
@@ -53,82 +52,28 @@ git checkout OSAC-6887-billing-accounts-ui
 
 ## 2. Set the M360 settings
 
-Set the M360 base URL. Use the same M360 UAT host the team uses today; the
-path must end with `/api/v1/external`.
+Set the M360 base URL and read the token without adding it to shell history:
 
 ```bash
 export M360_BASE_URL='https://<m360-host>/api/v1/external'
+read -rsp 'M360 API token: ' M360_API_TOKEN; echo; export M360_API_TOKEN
 ```
 
-Read the API token without putting it in your shell history. Get a fresh token
-from the team's secret store, or copy it from an existing billing-enabled
-deployment.
+## 3. Create the billing credential Secret
+
+`NS` defaults to `osac`; ensure `kubectl` points at the target cluster.
 
 ```bash
-read -rsp 'M360 API token: ' M360_API_TOKEN; echo
-export M360_API_TOKEN
-```
-
-Check that the token and network path work before deploying:
-
-```bash
-curl -sS -o /dev/null -w '%{http_code}\n' \
-  -H "Authorization: Bearer ${M360_API_TOKEN}" \
-  "${M360_BASE_URL}/accounts"
-```
-
-Expect `200`. A `401` means the token is expired or wrong. A timeout or DNS
-error means the host cannot reach M360.
-
-## 3. Install the cluster and infrastructure
-
-Pick a cluster name that does not collide with another checkout:
-
-```bash
-export KIND_CLUSTER_NAME=osac-billing
-export NS=osac
-export KUBECONFIG="${HOME}/.kube/${KIND_CLUSTER_NAME}-kind-root.kubeconfig"
-```
-
-If you use Docker instead of Podman, select it for every command in this
-guide:
-
-```bash
-export KIND_EXPERIMENTAL_PROVIDER=docker
-export CONTAINER_TOOL=docker
-```
-
-Install the Kind cluster and shared infrastructure. On Linux with rootful
-Podman, `make` prompts for your sudo password.
-
-```bash
-make -C osac-installer install-infra \
-  PLATFORM=kind PROFILE=dev-full NS="${NS}"
-```
-
-Confirm the cluster is reachable:
-
-```bash
-kubectl get nodes
-```
-
-## 4. Create the billing credential Secret
-
-The chart mounts a Kubernetes Secret into the fulfillment gRPC server; the
-token never goes into Helm values.
-
-```bash
-kubectl create namespace "${NS}" --dry-run=client -o yaml | kubectl apply -f -
+export NS="${NS:-osac}"
 kubectl -n "${NS}" create secret generic billing-credentials \
   --from-literal=api-token="${M360_API_TOKEN}" \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-## 5. Install OSAC with the M360 provider
+## 4. Install OSAC with the M360 provider
 
-Billing is off by default: `global.billing.provider` is `null` in
-`osac-installer/charts/osac/values.yaml`. The Helm values below switch it on
-for this install. Export them once so later upgrades use the same settings:
+Billing is off by default (`global.billing.provider` is `null` in
+`osac-installer/charts/osac/values.yaml`). Turn it on for this install:
 
 ```bash
 export EXTRA_HELM_ARGS="\
@@ -138,25 +83,15 @@ export EXTRA_HELM_ARGS="\
 --set global.billing.provider.credentialSecret.key=api-token"
 ```
 
-Install the OSAC release:
-
 ```bash
-make -C osac-installer install-osac \
-  PLATFORM=kind PROFILE=dev-full NS="${NS}"
-```
-
-Wait for the gRPC server and confirm the provider reached the pod:
-
-```bash
-kubectl -n "${NS}" rollout status deploy/fulfillment-grpc-server --timeout=10m
+make -C osac-installer install-osac PLATFORM=kind PROFILE=dev-full NS="${NS}"
 kubectl -n "${NS}" get deploy fulfillment-grpc-server \
-  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OSAC_BILLING_PROVIDER")].value}{"\n"}'
+  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OSAC_BILLING_PROVIDER")].value}'
 ```
 
-The last command must print `m360`. An empty line means the billing values did
-not reach the install; re-run this step.
+The command must print `m360`.
 
-## 6. Install the dev stack and the branch UI
+## 5. Install the dev stack and the branch UI
 
 Install the dev stack, which adds the UI route, seeded catalog, and the
 `tenant1` test tenant:
@@ -174,9 +109,7 @@ make -C osac-ui kind-build-load-image NS="${NS}"
 kubectl -n "${NS}" rollout status deploy/osac-ui --timeout=10m
 ```
 
-The `CONTAINER_TOOL` export from step 3 selects Docker or Podman.
-
-## 7. Sign in and open the Billing page
+## 6. Sign in and open the Billing page
 
 Open <http://ui.osac.localhost:8080> in a browser.
 
@@ -233,7 +166,7 @@ kubectl -n "${NS}" get deploy fulfillment-grpc-server \
   -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OSAC_BILLING_PROVIDER")].value}{"\n"}'
 ```
 
-If it is empty, re-run step 5 with `EXTRA_HELM_ARGS` exported.
+If it is empty, re-run step 4 with `EXTRA_HELM_ARGS` exported.
 
 ### The provider shows as unavailable
 
@@ -278,7 +211,7 @@ kubectl -n "${NS}" rollout restart deploy/osac-ui
 
 Sign in as `admin`, not `tenant1_user`. Tenant users do not see the provider
 billing pages. If you changed the realm administrator password, read it from
-the `keycloak-admin-credentials` Secret as shown in step 7.
+the `keycloak-admin-credentials` Secret as shown in step 6.
 
 ### The UI reports an unknown or unimplemented billing method
 

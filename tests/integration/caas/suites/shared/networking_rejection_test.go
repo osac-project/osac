@@ -28,9 +28,8 @@ var _ = Describe("Shared networking capability rejection", func() {
 		executions := fixtures.OpenAWX(ctx, environment)
 		fixtures.SkipUnlessScenario(executions, "shared-capability-rejection")
 
-		if executions.ExpectedFabric != "agentless_net" {
-			Skip("east-west Ethernet rejection is exercised on agentless_net profiles")
-		}
+		Expect(executions.ExpectedFabric).To(Equal("agentless_net"),
+			"the rejection scenario is specific to AgentlessNet capability coverage")
 
 		tool := fixtures.OpenFulfillment(ctx, environment)
 		_ = fixtures.Tenant(ctx, tool)

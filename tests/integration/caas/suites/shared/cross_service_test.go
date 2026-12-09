@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
@@ -110,18 +111,18 @@ var _ = Describe("Cross-service networking isolation", func() {
 
 		bmiAttachment := fixtures.WaitNetworkAttachmentForBMI(ctx, environment, executions, pods, bmi.GetId())
 
-		var computeAttachmentName string
+		var computeAttachment *osacv1.NetworkAttachment
 
 		Eventually(func(g Gomega) {
 			found, findErr := fixtures.FindNetworkAttachmentForCompute(ctx, environment, compute.GetId())
 			g.Expect(findErr).NotTo(HaveOccurred())
 			g.Expect(found).NotTo(BeNil(), "ComputeInstance must create its NetworkAttachment")
 			g.Expect(found.Spec.Subnet).To(Equal(subnet.GetId()))
-			computeAttachmentName = found.GetName()
+			computeAttachment = found
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
 		Expect(bmiAttachment.Spec.Subnet).To(Equal(subnet.GetId()))
-		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachmentName))
+		Expect(bmiAttachment.GetName()).NotTo(Equal(computeAttachment.GetName()))
 
 		By("rejecting parent Subnet delete while child attachments exist")
 
@@ -133,14 +134,13 @@ var _ = Describe("Cross-service networking isolation", func() {
 
 		By("tearing down workloads then verifying no NetworkAttachment leak")
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
-		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+		fixtures.WaitBareMetalNetworkAttachmentTeardown(
+			ctx, environment, executions, pods, bmi.GetId(), bmiAttachment,
+		)
 		fixtures.DeleteComputeInstance(ctx, tool, compute.GetId())
-
-		Eventually(func(g Gomega) {
-			found, findErr := fixtures.FindNetworkAttachmentForCompute(ctx, environment, compute.GetId())
-			g.Expect(findErr).NotTo(HaveOccurred())
-			g.Expect(found).To(BeNil())
-		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(8 * time.Minute).Should(Succeed())
+		fixtures.WaitComputeNetworkAttachmentTeardown(
+			ctx, environment, executions, pods, compute.GetId(), computeAttachment,
+		)
 
 		Eventually(func() error {
 			return fixtures.CheckInventoryReleased(ctx, environment, owned)
@@ -158,7 +158,7 @@ var _ = Describe("Cross-service networking isolation", func() {
 				"compute_instance_id":    compute.GetId(),
 				"subnet_id":              subnet.GetId(),
 				"bmi_attachment":         bmiAttachment.GetName(),
-				"compute_attachment":     computeAttachmentName,
+				"compute_attachment":     computeAttachment.GetName(),
 			},
 			nil,
 		)

@@ -298,6 +298,25 @@ func WaitNetworkAttachmentAbsent(ctx SpecContext, environment *harness.Environme
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 }
 
+// WaitBareMetalNetworkAttachmentTeardown verifies manager jobs and removal of
+// the BMI NetworkAttachment after the workload is deleted.
+func WaitBareMetalNetworkAttachmentTeardown(
+	ctx SpecContext,
+	environment *harness.Environment,
+	executions *awx.Installation,
+	pods *awx.JobPodObserver,
+	bmiID string,
+	attachment *osacv1.NetworkAttachment,
+) {
+	GinkgoHelper()
+
+	if executions.NetworkingEnabled {
+		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
+	}
+
+	WaitNetworkAttachmentAbsent(ctx, environment, bmiID)
+}
+
 // FindBareMetalInstanceCondition returns the first condition of the requested type.
 func FindBareMetalInstanceCondition(
 	conditions []*publicv1.BareMetalInstanceCondition,

@@ -696,6 +696,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/block": "vast-block.svc:50051"},
+			"",
 		)
 
 		Expect(err).ToNot(HaveOccurred())

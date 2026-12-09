@@ -272,6 +272,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		ProvisioningEnabled: c.args.networkingProvisioningEnabled,
 		ExcludedIPv4CIDRs:   excludedIPv4CIDRs,
 		BareMetalEnabled:    c.args.services.BMaaS,
+		QuotaEnabled:        c.args.services.Quota,
 	}
 
 	// Publish the installation's networking settings before building any server. The quota
@@ -287,6 +288,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	c.logger = logging.LoggerFromContext(ctx)
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
+		slog.Bool("quota", c.args.services.Quota),
 	)
 
 	// Configure the Kubernetes libraries to use the logger:
@@ -810,9 +812,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	}
 	tierResolver := newDAOTierResolver(storageTiersDAO, storageBackendsDAO)
 
-	// Create the worker that writes the warnings of default limit changes. Both default limits
-	// servers share it, so one serialized worker scans every change, and it stops with the
-	// process:
+	// Create the worker that writes default-limit warnings. It runs with enforcement on or off.
 	c.logger.InfoContext(ctx, "Creating quota default limit scanner")
 	quotaDefaultLimitScanner, err := servers.NewQuotaDefaultLimitScanner().
 		SetLogger(c.logger).

@@ -147,6 +147,18 @@
           },
           "additionalProperties": false
         },
+        "quota": {
+          "type": "object",
+          "description": "Enable quota enforcement. The quota APIs stay registered either way.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable quota enforcement.",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "services": {
           "type": "object",
           "description": "Service tier enablement flags. Controls which tiers are active across all OSAC components. At least one tier must be enabled.",

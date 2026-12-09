@@ -221,7 +221,8 @@ OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templ
 
 for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
     test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
-    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs; do
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs \
+    test_root_disk_image_url; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")

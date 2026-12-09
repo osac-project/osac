@@ -968,7 +968,11 @@ jobs:
         if: inputs.kind == 'release-scripts'
       - name: Run umbrella release tests
         if: inputs.kind == 'release-scripts'
-        run: uv run --no-project --with pyyaml==6.0.3 python -m unittest discover -s .github/scripts -p 'test_umbrella_release.py' -v
+        run: |
+          # Keep discovery scoped to this file: the sibling
+          # test_billing_ci.py is stale and would fail discovery today.
+          uv run --no-project --with pyyaml==6.0.3 python -m unittest discover \
+            -s .github/scripts -p 'test_umbrella_release.py' -v
       - name: Test MCP Keycloak reconciliation
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

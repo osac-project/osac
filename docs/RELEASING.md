@@ -230,24 +230,23 @@ for validating the release *mechanism* itself (e.g. after a change to
 
 ### Downloading the released image inventory
 
-Every umbrella release created by this workflow, including developer-preview
-prereleases, attaches `images.txt` alongside `umbrella-dependencies.json`. It is
+New umbrella releases created by this workflow, including developer-preview
+prereleases, attach `images.txt` alongside `umbrella-dependencies.json`. Existing
+release tags are not backfilled. It is
 generated from the exact packaged chart and the release job's delivery values
 (the dev instance overlay), and its `# osac:` header records the source,
-commit, values/delivery variant, chart reference, and version. Download it by
-exact tag:
+commit, values/delivery variant, chart reference, and version. The
+`chart=oci://ghcr.io/osac-project/charts/osac` header identifies the
+community/GHCR delivery; downstream Konflux/Red Hat chart promotion is
+separate. Download it by exact tag:
 
 ```bash
 export VERSION=0.6.0
 gh release download "osac/v${VERSION}" --repo osac-project/osac --pattern images.txt
 ```
 
-A developer-preview prerelease uses its exact tag too:
-
-```bash
-export VERSION=0.6.0-rc.1
-gh release download "osac/v${VERSION}" --repo osac-project/osac --pattern images.txt
-```
+Developer-preview prereleases use their exact tag too, for example
+`VERSION=0.6.0-rc.1`.
 
 Nightly builds do not create a GitHub Release; their `images.txt` remains a
 14-day workflow artifact and is not a durable release asset. Coverage follows

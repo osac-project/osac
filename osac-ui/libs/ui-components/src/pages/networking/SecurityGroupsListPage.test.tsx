@@ -1,10 +1,10 @@
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useSearchParams } from 'react-router-dom';
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { SecurityGroup, VirtualNetwork } from '@osac/types';
 import { Protocol, SecurityGroupState, VirtualNetworkState } from '@osac/types';
-import { buildSecurityGroupListFilter } from '@osac/ui-components/components/networking/security-group-list-utils';
+import { buildNetworkingListFilter } from '@osac/ui-components/components/networking/virtual-network-list-utils';
 import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 
 import { SecurityGroupsListPage } from './SecurityGroupsListPage';
@@ -49,14 +49,16 @@ type RenderOptions = {
   routerEntries?: string[];
 };
 
+const CreateSecurityGroupProbe = () => {
+  const [searchParams] = useSearchParams();
+  return <div>{`create-security-group-page:${searchParams.get('virtualNetwork') ?? ''}`}</div>;
+};
+
 const renderPage = (options?: RenderOptions) =>
   renderWithProviders(
     <Routes>
       <Route path="/networking/security-groups" element={<SecurityGroupsListPage />} />
-      <Route
-        path="/networking/security-groups/create"
-        element={<div>create-security-group-page</div>}
-      />
+      <Route path="/networking/security-groups/create" element={<CreateSecurityGroupProbe />} />
       <Route path="/" element={<SecurityGroupsListPage />} />
     </Routes>,
     {
@@ -194,7 +196,9 @@ describe('SecurityGroupsListPage', () => {
         }),
       ).toBeInTheDocument();
     });
-    expect(screen.getByText('Try a different project or search term.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Try a different project, virtual network, or search term.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
   });
 
@@ -212,7 +216,7 @@ describe('SecurityGroupsListPage', () => {
     await user.type(searchInput, 'web');
 
     await waitFor(() => {
-      expect(lastFilter).toBe(buildSecurityGroupListFilter(undefined, 'web'));
+      expect(lastFilter).toBe(buildNetworkingListFilter(undefined, 'web'));
       expect(screen.queryByRole('link', { name: 'sg-db' })).not.toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
@@ -223,6 +227,49 @@ describe('SecurityGroupsListPage', () => {
 
     await screen.findByRole('link', { name: 'sg-web' });
     await user.click(screen.getByRole('button', { name: 'Create security group' }));
-    expect(screen.getByText('create-security-group-page')).toBeInTheDocument();
+    expect(screen.getByText('create-security-group-page:')).toBeInTheDocument();
+  });
+
+  it('renders the virtual network filter', async () => {
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Filter by virtual network' })).toBeInTheDocument();
+    });
+  });
+
+  it('filters by the virtual network in the URL', async () => {
+    const otherNetwork = {
+      id: 'vn-2',
+      metadata: { name: 'vn-dev' },
+      spec: { ipv4Cidr: '10.1.0.0/16' },
+      status: { state: VirtualNetworkState.READY },
+    } as VirtualNetwork;
+    const otherGroup = {
+      id: 'sg-other',
+      metadata: { name: 'sg-other' },
+      spec: { virtualNetwork: { id: 'vn-2' }, ingress: [], egress: [] },
+      status: { state: SecurityGroupState.READY },
+    } as unknown as SecurityGroup;
+
+    renderPage({
+      virtualNetworks: [...mockVirtualNetworks, otherNetwork],
+      securityGroups: [...mockSecurityGroups, otherGroup],
+      routerEntries: ['/networking/security-groups?virtualNetwork=vn-2'],
+    });
+
+    expect(await screen.findByRole('link', { name: 'sg-other' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'sg-web' })).not.toBeInTheDocument();
+    expect(screen.getByText('vn-dev (10.1.0.0/16)')).toBeInTheDocument();
+  });
+
+  it('prefills the create page with the selected virtual network', async () => {
+    const { user } = renderPage({
+      routerEntries: ['/networking/security-groups?virtualNetwork=vn-1'],
+    });
+
+    await screen.findByRole('link', { name: 'sg-web' });
+    await user.click(screen.getByRole('button', { name: 'Create security group' }));
+    expect(screen.getByText('create-security-group-page:vn-1')).toBeInTheDocument();
   });
 });

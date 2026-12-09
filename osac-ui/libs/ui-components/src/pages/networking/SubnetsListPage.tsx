@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -19,46 +18,32 @@ import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
+import { useClearListFilters } from '@osac/ui-components/hooks/use-clear-list-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter.ts';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import {
-  SUBNETS_CREATE_PATH,
-  VIRTUAL_NETWORK_FILTER_PARAM,
-  buildSubnetListFilter,
-} from '../../components/networking/subnet-list-utils';
+import { SUBNETS_CREATE_PATH } from '../../components/networking/subnet-list-utils';
 import SubnetActionsMenu from '../../components/networking/SubnetActionsMenu';
 import { SubnetsTable } from '../../components/networking/SubnetsTable';
+import {
+  VIRTUAL_NETWORK_FILTER_PARAM,
+  buildNetworkingListFilter,
+} from '../../components/networking/virtual-network-list-utils';
 import VirtualNetworkFilter from '../../components/networking/VirtualNetworkFilter';
 
 export const SubnetsListPage = () => {
   const { t } = useTranslation();
-  const { projects, setProjects } = useSession();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { projects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
-  const virtualNetworkId = searchParams.get(VIRTUAL_NETWORK_FILTER_PARAM) ?? '';
-  const setVirtualNetworkId = (id: string) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (id) {
-          next.set(VIRTUAL_NETWORK_FILTER_PARAM, id);
-        } else {
-          next.delete(VIRTUAL_NETWORK_FILTER_PARAM);
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const [virtualNetworkId, setVirtualNetworkId] = usePageFilter(VIRTUAL_NETWORK_FILTER_PARAM);
 
   const projectFilter = useProjectFilterQuery<Subnet>();
   const filter = useMemo(
-    () => buildSubnetListFilter(projectFilter, search.trim(), virtualNetworkId || undefined),
+    () => buildNetworkingListFilter(projectFilter, search.trim(), virtualNetworkId || undefined),
     [projectFilter, search, virtualNetworkId],
   );
 
@@ -80,21 +65,10 @@ export const SubnetsListPage = () => {
   const isFiltered = Boolean(projects.length || search.trim() || virtualNetworkId);
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(VIRTUAL_NETWORK_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearListFilters({
+    params: [VIRTUAL_NETWORK_FILTER_PARAM],
+    onClear: () => setSearchResetKey((key) => key + 1),
+  });
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No subnets found')} headingLevel="h2">

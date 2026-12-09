@@ -18,10 +18,12 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -228,6 +230,33 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 			Expect(output).ToNot(ContainSubstring("Network Ports:"))
 			Expect(output).ToNot(ContainSubstring("Capabilities:"))
 		})
+
+		DescribeTable("should render the UEFI Secure Boot declaration distinctly for each state",
+			func(declaration *bool, expected string) {
+				// This test validates the declaration rendering contract:
+				// - Declared true, declared false, and absent are distinguishable
+				// - Absent is rendered as unsupported
+
+				bmiType := &publicv1.BareMetalInstanceType{
+					Id: "type-sb",
+					Metadata: &publicv1.Metadata{
+						Name: "secure-boot-type",
+					},
+					Spec: &publicv1.BareMetalInstanceTypeSpec{
+						Hardware: &publicv1.BareMetalHardwareSpec{
+							UefiSecureBootSupported: declaration,
+						},
+					},
+				}
+
+				renderBareMetalInstanceType(console, bmiType)
+
+				Expect(buffer.String()).To(MatchRegexp(expected))
+			},
+			Entry("declared true", proto.Bool(true), `UEFI Secure Boot:\s+supported\n`),
+			Entry("declared false", proto.Bool(false), `UEFI Secure Boot:\s+not supported\n`),
+			Entry("absent", nil, `UEFI Secure Boot:\s+undeclared \(unsupported\)\n`),
+		)
 	})
 
 	Context("hardware formatting functions", func() {
@@ -387,6 +416,30 @@ var _ = Describe("describe baremetalinstancetype command", func() {
 			It("should handle empty capabilities map", func() {
 				result := formatCapabilities(nil)
 				Expect(result).To(Equal("-"))
+			})
+		})
+
+		Describe("formatSecureBootDeclaration", func() {
+			It("should format a declared-true declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{
+					UefiSecureBootSupported: proto.Bool(true),
+				}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("supported"))
+			})
+
+			It("should format a declared-false declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{
+					UefiSecureBootSupported: proto.Bool(false),
+				}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("not supported"))
+			})
+
+			It("should format an absent declaration", func() {
+				hardware := &publicv1.BareMetalHardwareSpec{}
+
+				Expect(formatSecureBootDeclaration(hardware)).To(Equal("undeclared (unsupported)"))
 			})
 		})
 	})

@@ -297,7 +297,9 @@ func (m *mockSubnetsClient) Delete(
 type mockSecurityGroupsClient struct {
 	publicv1.SecurityGroupsClient
 	listFunc   func(context.Context, *publicv1.SecurityGroupsListRequest, ...grpc.CallOption) (*publicv1.SecurityGroupsListResponse, error)
+	getFunc    func(context.Context, *publicv1.SecurityGroupsGetRequest, ...grpc.CallOption) (*publicv1.SecurityGroupsGetResponse, error)
 	createFunc func(context.Context, *publicv1.SecurityGroupsCreateRequest, ...grpc.CallOption) (*publicv1.SecurityGroupsCreateResponse, error)
+	updateFunc func(context.Context, *publicv1.SecurityGroupsUpdateRequest, ...grpc.CallOption) (*publicv1.SecurityGroupsUpdateResponse, error)
 	deleteFunc func(context.Context, *publicv1.SecurityGroupsDeleteRequest, ...grpc.CallOption) (*publicv1.SecurityGroupsDeleteResponse, error)
 }
 
@@ -307,10 +309,22 @@ func (m *mockSecurityGroupsClient) List(
 	return m.listFunc(ctx, request, options...)
 }
 
+func (m *mockSecurityGroupsClient) Get(
+	ctx context.Context, request *publicv1.SecurityGroupsGetRequest, options ...grpc.CallOption,
+) (*publicv1.SecurityGroupsGetResponse, error) {
+	return m.getFunc(ctx, request, options...)
+}
+
 func (m *mockSecurityGroupsClient) Create(
 	ctx context.Context, request *publicv1.SecurityGroupsCreateRequest, options ...grpc.CallOption,
 ) (*publicv1.SecurityGroupsCreateResponse, error) {
 	return m.createFunc(ctx, request, options...)
+}
+
+func (m *mockSecurityGroupsClient) Update(
+	ctx context.Context, request *publicv1.SecurityGroupsUpdateRequest, options ...grpc.CallOption,
+) (*publicv1.SecurityGroupsUpdateResponse, error) {
+	return m.updateFunc(ctx, request, options...)
 }
 
 func (m *mockSecurityGroupsClient) Delete(

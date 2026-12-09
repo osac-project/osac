@@ -55,6 +55,11 @@ var (
 var _ = BeforeSuite(func() {
 	var err error
 
+	// This suite proves enforcement; opt in like the CI profiles do.
+	settings := DefaultNetworkingSettings()
+	settings.QuotaEnabled = true
+	SetInstallationNetworkingSettings(&settings)
+
 	// Create the mock controller:
 	ctrl = gomock.NewController(GinkgoT())
 	DeferCleanup(ctrl.Finish)
@@ -145,6 +150,7 @@ var _ = BeforeEach(func() {
 		suiteTx = nil
 	})
 	ctx = database.TxIntoContext(ctx, suiteTx)
+	ctx = database.TxManagerIntoContext(ctx, tm)
 
 	// Create the testTenant in the database so foreign key constraints are satisfied
 	// when resources are created with the default tenant mock.

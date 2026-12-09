@@ -502,7 +502,7 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("blocks deletion of default-labeled SecurityGroup", func() {
-			createResponse, err := server.Create(controllerContext(), publicv1.SecurityGroupsCreateRequest_builder{
+			createResponse, err := server.Create(controllerContext(ctx), publicv1.SecurityGroupsCreateRequest_builder{
 				Object: publicv1.SecurityGroup_builder{
 					Metadata: publicv1.Metadata_builder{
 						Name: "default-security-group",
@@ -614,7 +614,7 @@ var _ = Describe("SecurityGroups server", func() {
 		})
 
 		It("blocks deletion after an update omits the default label", func() {
-			createResp, err := privateServer.Create(controllerContext(), privatev1.SecurityGroupsCreateRequest_builder{
+			createResp, err := privateServer.Create(controllerContext(ctx), privatev1.SecurityGroupsCreateRequest_builder{
 				Object: privatev1.SecurityGroup_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:   "default-security-group-update",

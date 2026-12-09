@@ -231,7 +231,7 @@ func (s *PrivateRolesServer) validatePermissions(ctx context.Context, current, c
 func roleMutationGrants(ctx context.Context, tenant string) (*authz.Grants, error) {
 	decision, ok := auth.RoleMutationDecisionFromContext(ctx)
 	if !ok {
-		// The legacy evaluator continues to authorize writes until the named-role cutover.
+		// Platform administrators and managed service accounts have no scoped delegation snapshot.
 		return nil, nil
 	}
 	if err := checkRoleMutationTenant(ctx, tenant); err != nil {
@@ -245,7 +245,8 @@ func roleMutationGrants(ctx context.Context, tenant string) (*authz.Grants, erro
 }
 
 func checkRoleMutationTenant(ctx context.Context, tenant string) error {
-	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenant) {
+	if tenant == auth.SharedTenant || tenant == auth.SystemTenant ||
+		!auth.SubjectFromContext(ctx).Tenants.Contains(tenant) {
 		return grpcstatus.Error(grpccodes.PermissionDenied, "role mutation is not authorized in the target tenant")
 	}
 	return nil

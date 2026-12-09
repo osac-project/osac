@@ -688,6 +688,21 @@ provider VNI range are fixed after setup. Include the VTEP, fabric loopback,
 and uplink ranges in `global.networking.excludedIpv4Cidrs` before installing
 OSAC ([Section 4.4.1](#441-choosing-the-networking-settings)).
 
+Agree on the BGP mode as well. In the Helm example,
+`evpn.bgp.activeActive: true` enables up to 16 eligible IPv4-unicast paths.
+Alternatively, `evpn.bgp.activeBackup: true` applies VTEP-route and L2VPN EVPN
+route preferences using exactly one uplink with `role: active` and at least one
+with `role: backup` per node. Both settings default to `false` and cannot be
+enabled together. Unnumbered uplinks are supported in either mode. Set
+`evpn.bgp.bfdProfile` to add single-hop BFD to every peer; with the default
+`waitForEstablished`, the install then waits for BFD to come up as well as for
+BGP to establish. These settings
+configure the OpenShift FRR side; the fabric administrator configures the
+corresponding leaf behavior and BFD mode. The
+[Helm Deployment Guide](helm-deployment-guide.md#evpn-host-networking-vmaas)
+contains the values plus active-active, active-backup, unnumbered, and BFD
+examples.
+
 Platform administrators own the host-network values, BGP readiness checks,
 node additions and removals, and cleanup. Follow the administrator procedure
 for your environment. For the example setup using Helm, lifecycle procedures,
@@ -1761,6 +1776,7 @@ subchart's own `values.yaml` file.
 | `global.services.caas.enabled` | schema | Enables the CaaS tier. | `true` |
 | `global.services.bmaas.enabled` | schema | Enables the BMaaS tier and gates the `bmf` subchart. | `true` |
 | `global.services.maas.enabled` | schema | Enables the MaaS tier. | `true` |
+| `global.quota.enabled` | schema | Enables quota enforcement. | `false` |
 
 **Table 5.2. OSAC Operator (`operator.*`)**
 
@@ -1861,7 +1877,6 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.configAsCode.secret` | Secret with config-as-code runtime flags. |
 | `aap.configAsCode.projectGitUri`, `aap.configAsCode.projectGitBranch` | Git source for the Ansible content that the bootstrap job imports. |
 | `aap.configAsCode.remoteClusterKubeconfigSecretName`, `aap.configAsCode.remoteClusterKubeconfigSecretKey` | Secret name and key that AAP config-as-code uses for VM operations on a separate workload cluster. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |
-| `aap.configAsCode.importAgentsEnabled`, `aap.configAsCode.importBcmAgentsEnabled` | Enable bare-metal agent import and the BCM inventory backend. |
 | `aap.instanceGroups.clusterFulfillment.enabled`, `aap.instanceGroups.clusterFulfillment.config`, `aap.instanceGroups.clusterFulfillment.secret` | The `cluster-fulfillment` instance group for CaaS provisioning. See [Section 6.2](#62-installing-osac-for-caas). |
 | `aap.instanceGroups.networkFulfillment.enabled`, `aap.instanceGroups.networkFulfillment.config`, `aap.instanceGroups.networkFulfillment.secret` | The Fabric Manager settings (`config`) and secrets (`secret`) exposed to networking jobs as environment variables. With chart-managed AAP, the chart writes the `network-fulfillment-ig` ConfigMap and Secret at every rollout. With external AAP, maintain copies in the external job cluster as described in [Section 4.4.3](#443-setting-the-networking-helm-values). Leave `enabled: true` (the default); `false` renders empty local resources and is rejected with provider networking enabled. |
 | `aap.instanceGroups.storageFulfillment.config.STORAGE_SNAPSHOTS_ENABLED` | Snapshot toggle for the `storage-operations` instance group. |
@@ -2452,7 +2467,7 @@ configure endpoint routes and DNS outside OSAC.
   oc get baremetalhosts -A
   ```
 
-- Create a `BareMetalPool` or `BareMetalInstance` custom resource and confirm
+- Create a `BareMetalInstance` custom resource and confirm
   that the Bare Metal Fulfillment Operator reconciles it.
 
 ---

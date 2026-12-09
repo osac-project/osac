@@ -3,6 +3,8 @@ set -euo pipefail
 
 # shellcheck source=ensure-aap-reader-secret.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ensure-aap-reader-secret.sh"
+# shellcheck source=ensure-mcp-exchange-secret.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ensure-mcp-exchange-secret.sh"
 
 NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 SECRET_NAME="keycloak-client-secrets"
@@ -36,12 +38,7 @@ else
         oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
             -p "{\"data\":{\"osac-ui-backend\":\"$(printf '%s' "${UI_BACKEND_NEW}" | base64 -w0)\"}}"
     fi
-    if ! oc get secret "${SECRET_NAME}" -n "${NAMESPACE}" -o jsonpath='{.data.osac-mcp-exchange}' | grep -q .; then
-        echo "Patching ${SECRET_NAME} to add osac-mcp-exchange key..."
-        MCP_EXCHANGE_NEW=$(openssl rand -base64 18)
-        oc patch secret "${SECRET_NAME}" -n "${NAMESPACE}" \
-            -p "{\"data\":{\"osac-mcp-exchange\":\"$(printf '%s' "${MCP_EXCHANGE_NEW}" | base64 -w0)\"}}"
-    fi
+    ensure_mcp_exchange_secret "${NAMESPACE}" "${SECRET_NAME}"
 fi
 
 AAP_READER_SECRET=$(ensure_aap_reader_secret "${NAMESPACE}")

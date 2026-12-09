@@ -248,6 +248,7 @@ spec:
         - --enable-vmaas={{ include "fulfillment-service.serviceEnabled" (list . "vmaas") }}
         - --enable-bmaas={{ include "fulfillment-service.serviceEnabled" (list . "bmaas") }}
         - --enable-maas={{ include "fulfillment-service.serviceEnabled" (list . "maas") }}
+        - --enable-quota={{ include "fulfillment-service.quotaEnabled" . }}
         {{- include "fulfillment-service.networkingArgs" . | nindent 8 }}
         - --vault-endpoint={{ $vaultEndpoint }}
         - --vault-namespace={{ $vaultNamespace }}
@@ -261,6 +262,7 @@ spec:
         {{- if $billingProvider }}
         # OSAC_BILLING_* tuning environment variables.
         env:
+        # OSAC_BILLING_* contract: see docs/guides/admin/metering-and-billing.md.
         - name: OSAC_BILLING_PROVIDER
           value: {{ $billingProvider.key | quote }}
         - name: OSAC_BILLING_BASE_URL

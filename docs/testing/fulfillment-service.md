@@ -120,6 +120,11 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   Fulfillment and PostgreSQL; the network provider is omitted, so that
   coverage does not imply a provisioned VM or provider execution. Read the
   fixtures before extending those cases.
+- MCP normalized outcomes ([OSAC-5844](https://redhat.atlassian.net/browse/OSAC-5844))
+  are covered by unit table tests for every registered family and by a
+  deployed integration test that reads the same Project outcome from an
+  in-process MCP server and a separately started MCP process with fresh client
+  sessions.
 - MCP write safety ([OSAC-5851](https://redhat.atlassian.net/browse/OSAC-5851))
   uses typed client failure injection, a pass-through token exchanger, deployed
   Fulfillment, and PostgreSQL. Its unit suite also uses the generated public
@@ -146,8 +151,12 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   `SUITE=fulfillment` deployment, which disables that feature; this run does
   not establish provider lifecycle coverage. Its ExternalIPAttachment request
   uses missing dependencies and verifies rejection without persistence. Real
-  address
-  reachability and NAT behavior belong to [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+  address reachability and NAT behavior belong to
+  [QE] [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
+- MCP network replacement is covered only at the DEV boundary in
+  [OSAC-5855](https://redhat.atlassian.net/browse/OSAC-5855); provider-backed
+  replacement and cleanup remain QE coverage in
+  [OSAC-5856](https://redhat.atlassian.net/browse/OSAC-5856).
 - VM power and restart coverage
   ([OSAC-5850](https://redhat.atlassian.net/browse/OSAC-5850)) uses
   `it_mcp_server_test.go` through the deployed Fulfillment and PostgreSQL
@@ -207,8 +216,9 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   denied. No CLI journey covers the quota APIs.
 - Quota enforcement in the request path
   ([DEV] [OSAC-7614](https://redhat.atlassian.net/browse/OSAC-7614)):
-  `internal/servers/quota_enforcement_test.go` covers the
-  generic server's check against real PostgreSQL: a create or update over a
+  these specs run with enforcement enabled; the CI profiles and the integration suite opt in.
+  `internal/servers/quota_enforcement_test.go` covers the generic server's check against real
+  PostgreSQL: a create or update over a
   project, ancestor-project or tenant limit fails with `FAILED_PRECONDITION`,
   ErrorInfo reason `QUOTA_EXCEEDED` and a `QuotaFailure` detail naming the
   scope, dimension, limit, usage, added amount and the field paths that add
@@ -269,7 +279,8 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   second cluster of the same size is refused upfront. The E2E suite sets
   generous default limits at session start (tests/e2e/conftest.py) and
   where it creates types, tiers and GPU resources, because a dimension
-  with no default has limit 0. Not exercised: the quota publisher (the
+  with no default has limit 0 when enforcement is enabled. The deployment
+  must set `global.quota.enabled=true`. Not exercised: the quota publisher (the
   notifications API, [OSAC-75](https://redhat.atlassian.net/browse/OSAC-75),
   does not exist; warnings accumulate in the outbox by design), and the
   host-retry journey, whose retrying count is not implemented
@@ -289,6 +300,16 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   serially restart and restore the grpc-server. Secret mounts are patched by
   the fixture, not rendered by the installer, so this does not verify chart
   wiring. Real-provider and cross-component E2E are outside this boundary.
+- Catalog pricing inventory, rate resolution, and provider rate cards
+  ([OSAC-6873](https://redhat.atlassian.net/browse/OSAC-6873),
+  [OSAC-6889](https://redhat.atlassian.net/browse/OSAC-6889),
+  [OSAC-6890](https://redhat.atlassian.net/browse/OSAC-6890),
+  [OSAC-6891](https://redhat.atlassian.net/browse/OSAC-6891)): pricing and
+  rate-card handlers run in process with `internal/testing/billingfake` and
+  real PostgreSQL, and regular-user denials run against the deployed public
+  and private APIs. The configured-provider read paths use
+  `internal/testing/billingstub` over HTTPS in the existing fulfillment CI
+  leg. No real M360 provider is contacted.
 
 - **StorageTier/Volume reference guard ([OSAC-7049](https://redhat.atlassian.net/browse/OSAC-7049), DEV):** `internal/cmd/service/start/grpcserver`, `internal/servers` and `internal/database/migrations` exercise production DAOs and in-process handlers against temporary PostgreSQL, including concurrent access. Tenancy and attribution are controlled; deployed service, operator and provider behavior is not covered.
 

@@ -28,7 +28,7 @@ permissions: {}
 
 jobs:
   restarted:
-    uses: osac-project/osac-ci/.github/workflows/e2e-pr-rerun.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    uses: osac-project/osac-ci/.github/workflows/e2e-pr-rerun.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     with:
       lines-kind: statuses  # the same as decide, track and finish in e2e-pr.yml
     permissions:

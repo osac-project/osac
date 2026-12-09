@@ -609,10 +609,24 @@ create_cluster osac-dev config.yaml {shlex.quote(str(kubeconfig))}
             "helm-infra-deps must keep the vendored osac-infra archives")
         self.assertIn("dependency build", self.log.read_text())
 
-    def run_direct_infra(self, cluster_name=None, skip_deps=True):
-        """Run install-infra with mocked helm, skipping the dependency targets."""
-        self.write_command("helm", '''
-if [[ "${1:-}" == version ]]; then echo v3.0.0; else printf 'helm %s\\n' "$*" >> "$MOCK_LOG"; fi
+    def run_direct_infra(self, cluster_name=None, skip_deps=True, *, make_args=("install-infra",)):
+        """Run an installer goal with mocked Helm and kubectl."""
+        self.write_command("helm", r'''
+if [[ "$1" == version ]]; then echo v3.0.0; exit 0; fi
+printf 'helm %s\n' "$*" >> "$MOCK_LOG"
+if [[ "$1" == pull ]]; then
+  archive="${!#}/trust-manager-v0.22.0.tgz"
+  [[ ! -e "$archive" ]] || exit 1
+  if (( $(grep -c '^helm pull ' "$MOCK_LOG") <= ${MOCK_TRUST_PULL_FAILURES:-0} )); then
+    echo 'partial chart' > "$archive"
+    echo 'GET https://registry.example.test/blob?private-query-canary: remote error: tls: internal error' >&2
+    exit 1
+  fi
+  echo 'chart' > "$archive"
+elif [[ "$1 $2 $3" == 'upgrade --install trust-manager' ]]; then
+  [[ $(cat "$4") == chart ]] || exit 1
+  exit "${MOCK_TRUST_INSTALL_STATUS:-0}"
+fi
 ''')
         self.write_command("kubectl", 'printf "kubectl %s\\n" "$*" >> "$MOCK_LOG"')
         args = ["/usr/bin/make", "--no-print-directory", "-C", str(INSTALLER)]
@@ -620,11 +634,63 @@ if [[ "${1:-}" == version ]]; then echo v3.0.0; else printf 'helm %s\\n' "$*" >>
             args += ["-o", "helm-osac-deps", "-o", "helm-infra-deps"]
         return subprocess.run(
             args + [
-                "install-infra", "PLATFORM=kind", "PROFILE=dev", "NS=osac",
+                *make_args, "PLATFORM=kind", "PROFILE=dev", "NS=osac",
                 f"KIND_CLUSTER_NAME={cluster_name or self.cluster_name}",
                 f"KIND_KUBECONFIG={self.directory / 'cluster.kubeconfig'}"],
             env=self.env, text=True, capture_output=True, timeout=15,
         )
+
+    def test_kind_install_requires_python_before_cluster_changes(self):
+        for command in ("bash", "env", "awk", "sed", "basename", "dirname",
+                        "grep", "mktemp", "rm", "date", "cat"):
+            (self.bin / command).symlink_to(shutil.which(command))
+        self.env.update(PATH=str(self.bin), KIND_EXPERIMENTAL_PROVIDER="docker", MOCK_KIND_NODES="")
+        for make_args in (("install-infra",), ("install",), ("-j4", "install")):
+            with self.subTest(make_args=make_args):
+                self.log.unlink(missing_ok=True)
+                result = self.run_direct_infra(make_args=make_args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("python3 is required to install Kind infrastructure", result.stderr)
+                install_commands = ("kind ", "kubectl ", "helm upgrade ", "helm pull ")
+                self.assertFalse(any(cmd.startswith(install_commands) for cmd in self.commands()), self.commands())
+
+    def test_trust_manager_pull_retries_before_install(self):
+        for pull_failures, install_status, expected_pulls in ((1, 0, 2), (3, 0, 3), (0, 1, 1)):
+            with self.subTest(pull_failures=pull_failures, install_status=install_status):
+                self.log.unlink(missing_ok=True)
+                self.env.update(MOCK_TRUST_PULL_FAILURES=str(pull_failures),
+                                MOCK_TRUST_INSTALL_STATUS=str(install_status))
+                result = self.run_direct_infra()
+                commands = self.commands()
+                pulls = [cmd for cmd in commands if cmd.startswith("helm pull ")]
+                self.assertEqual(len(pulls), expected_pulls)
+                destination = Path(pulls[0].split(" --destination ")[1])
+                self.assertEqual(pulls, [
+                    "helm pull oci://quay.io/jetstack/charts/trust-manager "
+                    f"--version v0.22.0 --destination {destination}",
+                ] * expected_pulls)
+                self.assertEqual(commands.count("sleep 2"), expected_pulls - 1)
+                self.assertFalse(destination.exists())
+                self.assertNotIn("private-query-canary", result.stdout + result.stderr)
+                if pull_failures:
+                    self.assertIn("TLS error", result.stderr)
+
+                installs = [cmd for cmd in commands if cmd.startswith("helm upgrade --install trust-manager ")]
+                if pull_failures == 3:
+                    self.assertEqual(installs, [])
+                    self.assertIn("could not retrieve the trust-manager v0.22.0 chart after 3 attempts", result.stderr)
+                else:
+                    self.assertEqual(installs, [
+                        f"helm upgrade --install trust-manager {destination}/trust-manager-v0.22.0.tgz "
+                        "--namespace cert-manager --set defaultPackage.enabled=false "
+                        f"--kubeconfig {self.directory / 'cluster.kubeconfig'} "
+                        f"--kube-context kind-{self.cluster_name} --wait --timeout 5m",
+                    ])
+                if pull_failures == 3 or install_status:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(any(cmd.startswith("helm upgrade --install envoy-gateway ") for cmd in commands))
+                else:
+                    self.assert_success(result)
 
     def test_direct_podman_create_and_reuse_raise_and_verify_pid_limits(self):
         self.assert_direct_podman_create_and_reuse()
@@ -749,7 +815,8 @@ if [[ "${1:-}" == version ]]; then echo v3.0.0; else printf 'helm %s\\n' "$*" >>
                 if provider == "unset":
                     self.env.pop("KIND_EXPERIMENTAL_PROVIDER")
                     (self.bin / "podman").unlink()
-                    for command in ("bash", "env", "awk", "sed", "basename", "dirname", "grep", "mktemp", "rm"):
+                    for command in ("bash", "env", "awk", "sed", "basename", "dirname",
+                                    "grep", "mktemp", "rm", "python3", "cat"):
                         (self.bin / command).symlink_to(shutil.which(command))
                     self.env["PATH"] = str(self.bin)
                 else:

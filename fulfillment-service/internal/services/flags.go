@@ -20,7 +20,7 @@ import (
 )
 
 // serviceFlagNames contains the names of the command-line flags that control
-// service tier enablement. Keep in sync with RegisterFlags.
+// service tier enablement. Keep in sync with the service tier flags in RegisterFlags.
 var serviceFlagNames = []string{
 	"enable-caas",
 	"enable-vmaas",
@@ -33,6 +33,9 @@ type Flags struct {
 	VMaaS bool
 	BMaaS bool
 	MaaS  bool
+
+	// Quota enables quota enforcement. It is a feature flag, not a service tier.
+	Quota bool
 }
 
 func RegisterFlags(flags *pflag.FlagSet) *Flags {
@@ -45,6 +48,8 @@ func RegisterFlags(flags *pflag.FlagSet) *Flags {
 		"Enable the BMaaS (Bare Metal as a Service) endpoints.")
 	flags.BoolVar(&f.MaaS, "enable-maas", false,
 		"Enable the MaaS (Metal as a Service) endpoints.")
+	flags.BoolVar(&f.Quota, "enable-quota", false,
+		"Enable quota enforcement.")
 	return f
 }
 

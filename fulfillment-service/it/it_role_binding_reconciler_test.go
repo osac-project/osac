@@ -281,13 +281,25 @@ var _ = Describe("Role binding reconciler", func() {
 
 	DescribeTable("keeps existing tokens unchanged and applies reader roles to new tokens",
 		func(roleName, tenant string) {
-			_, err := tool.keycloakEnsureUserReady(ctx, "my-user")
+			roleSyncUsername := "my-user"
+			roleSyncUserID := testUserID
+			roleBindingTenant := auth.SharedTenant
+			if roleName == "cloud-provider-reader" {
+				roleSyncUsername = "role-sync-system-" + uuid.New()[24:]
+				roleSyncUserID, _ = createRoleBindingTestUser(ctx, usersClient, roleSyncUsername, privatev1.Metadata_builder{
+					Name:   roleSyncUsername,
+					Tenant: auth.SystemTenant,
+				}.Build())
+				roleBindingTenant = auth.SystemTenant
+			}
+
+			_, err := tool.keycloakEnsureUserReady(ctx, roleSyncUsername)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(tool.ensureUserInOrg(ctx, "my-user", tenant)).To(Succeed())
+			Expect(tool.ensureUserInOrg(ctx, roleSyncUsername, tenant)).To(Succeed())
 
 			assets := createReaderTestAssets(ctx)
 			ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
-			oldTokenSource, err := tool.makeKeycloakTokenSource(ctx, "my-user", usersPassword)
+			oldTokenSource, err := tool.makeKeycloakTokenSource(ctx, roleSyncUsername, usersPassword)
 			Expect(err).ToNot(HaveOccurred())
 			oldToken, err := oldTokenSource.Token(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -312,7 +324,7 @@ var _ = Describe("Role binding reconciler", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(getResponse.GetObject().GetId()).To(Equal(original.GetId()))
 
-			createReaderRoleBinding(ctx, testUserID, auth.SharedTenant, roleName)
+			createReaderRoleBinding(ctx, roleSyncUserID, roleBindingTenant, roleName)
 			Expect(readerTokenRoles(ctx, staticOldTokenSource)).ToNot(ContainElement(roleName))
 
 			getResponse, err = oldClient.Get(ctx, publicv1.ClustersGetRequest_builder{
@@ -323,7 +335,7 @@ var _ = Describe("Role binding reconciler", func() {
 			oldTokenCluster := createReaderTestCluster(ctx, oldConn, tenant,
 				"role-sync-old-token-create-"+uuid.New()[24:], assets)
 
-			newTokenSource, err := tool.makeKeycloakTokenSource(ctx, "my-user", usersPassword)
+			newTokenSource, err := tool.makeKeycloakTokenSource(ctx, roleSyncUsername, usersPassword)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(readerTokenRoles(ctx, newTokenSource)).To(ContainElement(roleName))
 			newConn, err := tool.makeGrpcConn(externalServiceAddr, newTokenSource)

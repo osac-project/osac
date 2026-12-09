@@ -163,13 +163,16 @@ aap:
     enabled: true
     # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136
     # branch); not part of the 0.5.0-rc.1 release.
-    image: quay.io/mlorenzofr/osac-aap:dns-rfc2136
+    # Pinned by digest so a re-tag of the mutable dns-rfc2136 tag cannot
+    # change what runs in staging (CodeRabbit, PR #2238).
+    image: quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962
     backoffLimit: 15
   configAsCode:
     manifestSecret: "config-as-code-manifest-ig"
     secret: "config-as-code-ig"
     # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136 branch).
-    eeImage: "quay.io/mlorenzofr/osac-aap:dns-rfc2136"
+    # Digest-pinned; see the bootstrap image comment above.
+    eeImage: "quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962"
     # The project must carry the release-0.5 playbooks (e.g. bare-metal-pool,
     # removed from main by OSAC-7259) plus the OSAC-7921 DNS wiring, so it
     # points at this install branch pushed to the fork.

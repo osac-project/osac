@@ -1433,6 +1433,7 @@ jobs:
     # Uploaded as a 14-day workflow artifact. In release mode,
     # create-umbrella-release also attaches it durably to the GitHub Release;
     # nightly mode intentionally keeps only the workflow artifact.
+    - uses: ./.github/actions/setup-python
     - name: Generate images.txt
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
@@ -1461,14 +1462,14 @@ jobs:
 
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
-        echo "# osac: source=v${BASE_VERSION} (${GITHUB_SHA:0:7}), values=${VALUES_FILE}, chart=oci://${REGISTRY}/${CHARTS_REPO}/osac:${VERSION}" >> images.txt
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
+          --print-image-header >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
 
     # Fail before the tag job if the generated inventory does not match the
     # chart version. The release job repeats this validation when it runs.
-    - uses: ./.github/actions/setup-python
     - name: Validate images.txt
       env:
         VERSION: ${{ needs.prepare.outputs.version }}

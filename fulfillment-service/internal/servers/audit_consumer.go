@@ -264,13 +264,13 @@ func (p *auditPartitionProcessor) process(ctx context.Context, message *sarama.C
 		_, err := p.recordDAO.Create().SetObject(record).Do(txCtx)
 		return err
 	})
-	if err == nil || isAuditRecordAlreadyExists(err) {
+	if err == nil || p.isAlreadyExists(err) {
 		return nil
 	}
 	return fmt.Errorf("failed to persist audit record: %w", err)
 }
 
-func isAuditRecordAlreadyExists(err error) bool {
+func (p *auditPartitionProcessor) isAlreadyExists(err error) bool {
 	var alreadyExists *dao.ErrAlreadyExists
 	return errors.As(err, &alreadyExists) && alreadyExists.ConstraintName == "audit_records_pkey"
 }

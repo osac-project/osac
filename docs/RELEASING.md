@@ -201,7 +201,7 @@ for validating the release *mechanism* itself (e.g. after a change to
   charts. A local dependency fallback or missing lock entry is explicitly
   labeled, not silently omitted or described as a published OCI dependency.
   The chart inventory is attached as `umbrella-dependencies.json`, and the
-  exact image inventory as `images.txt`.
+  digest-pinned image inventory as `images.txt`.
   Separately published `csi-driver` and `csi-backends` charts are listed in
   their own section: neither is installed by the umbrella chart.
   Notes include an exact version-pinned install command and a link to the
@@ -232,13 +232,14 @@ for validating the release *mechanism* itself (e.g. after a change to
 
 New umbrella releases created by this workflow, including developer-preview
 prereleases, attach `images.txt` alongside `umbrella-dependencies.json`. Existing
-release tags are not backfilled. It is
-generated from the exact packaged chart and the release job's delivery values
-(the dev instance overlay), and its `# osac:` header records the source,
-commit, values/delivery variant, chart reference, and version. The
-`chart=oci://ghcr.io/osac-project/charts/osac` header identifies the
-community/GHCR delivery; downstream Konflux/Red Hat chart promotion is
-separate. Download it by exact tag:
+release tags are not backfilled. It is generated from the exact packaged chart
+and the release job's delivery values (the dev instance overlay), then every
+image tag is resolved to an immutable `@sha256:` digest. The source chart still
+uses release tags; `images.txt` is the resolved mirroring manifest. Its
+`# osac:` header records the source, commit, values/delivery variant, chart
+reference, and version. The `chart=oci://ghcr.io/osac-project/charts/osac`
+header identifies the community/GHCR delivery; downstream Konflux/Red Hat chart
+promotion is separate. Download it by exact tag:
 
 ```bash
 export VERSION=0.6.0

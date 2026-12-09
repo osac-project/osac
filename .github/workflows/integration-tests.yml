@@ -1,7 +1,7 @@
 name: Integration Tests
 
-# The pull request and merge queue runs of the integration tests are legs of the matrix in ci.yml (see .github/ci-tests.yml and
-# tests.yml). This workflow runs EVERY integration leg on a schedule, by hand and from the nightly build.
+# Pull requests and the merge queue select integration suites in ci.yml (see .github/ci-tests.yml and tests.yml).
+# This workflow runs every integration suite on a schedule, by hand and from the nightly build.
 on:  # yamllint disable-line rule:truthy
   workflow_dispatch:
   # 2x/day (every 12h). Offset 47 minutes past the hour, not on the hour --
@@ -36,18 +36,23 @@ jobs:
     permissions:
       contents: read
     outputs:
-      tests: ${{ steps.legs.outputs.tests }}
+      tests: ${{ steps.tests.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           sparse-checkout: .github/ci-tests.yml
           persist-credentials: false
-      - name: Every integration leg
-        id: legs
+      - name: Select integration test runs
+        id: tests
         run: |
           set -euo pipefail
-          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c '[ .[] | select(.group == "integration") ]')
+          tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c '
+            [ .[] | select(.group == "integration")
+              | if .fulfillment_group_count
+                then . as $test | range(1; .fulfillment_group_count + 1) as $number
+                  | $test + {fulfillment_group: $number}
+                else . end ]')
           echo "tests=${tests}" >> "$GITHUB_OUTPUT"
 
   tests:
@@ -66,4 +71,5 @@ jobs:
       dir: ${{ matrix.dir || '' }}
       cmd: ${{ matrix.cmd || '' }}
       timeout: ${{ matrix.timeout || 360 }}
+      fulfillment_group: ${{ matrix.fulfillment_group || 0 }}
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}

@@ -38,7 +38,7 @@ import (
 // dockerConfigJSON is a representative (fake) container registry pull secret payload.
 const dockerConfigJSON = `{"auths":{"registry.example.com":{"auth":"dGVzdDp0ZXN0"}}}`
 
-var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func() {
+var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster", "area:caas"), func() {
 	var (
 		ctx                   context.Context
 		clustersClient        publicv1.ClustersClient

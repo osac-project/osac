@@ -24,6 +24,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -445,7 +446,7 @@ func loginAsBreakGlass(
 	return conn, tokenSource
 }
 
-var _ = Describe("Tenant lifecycle", func() {
+var _ = Describe("Tenant lifecycle", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -872,7 +873,7 @@ var _ = Describe("Tenant lifecycle", func() {
 	})
 })
 
-var _ = Describe("Tenant authorization boundaries", func() {
+var _ = Describe("Tenant authorization boundaries", Label("area:core"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.TenantsClient
@@ -1033,7 +1034,7 @@ var _ = Describe("Tenant authorization boundaries", func() {
 	})
 })
 
-var _ = Describe("Tenant edge cases and resilience", func() {
+var _ = Describe("Tenant edge cases and resilience", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -1182,7 +1183,7 @@ var _ = Describe("Tenant edge cases and resilience", func() {
 	})
 })
 
-var _ = Describe("Multi-tenant resource isolation", func() {
+var _ = Describe("Multi-tenant resource isolation", Label("area:core"), func() {
 	var (
 		tenantsClient      privatev1.TenantsClient
 		vnAdminClient      privatev1.VirtualNetworksClient

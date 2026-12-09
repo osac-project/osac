@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -49,7 +50,7 @@ func verifyNotFound(g Gomega, err error) {
 	g.Expect(st.Code()).To(Equal(grpccodes.NotFound))
 }
 
-var _ = Describe("Cluster reconciler", func() {
+var _ = Describe("Cluster reconciler", Label("area:caas"), func() {
 	var (
 		ctx                          context.Context
 		clustersClient               publicv1.ClustersClient

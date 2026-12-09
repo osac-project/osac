@@ -47,7 +47,7 @@ const (
 	vaultNamespace   = "osac"
 )
 
-var _ = Describe("platform-only tenant Vault access", func() {
+var _ = Describe("platform-only tenant Vault access", Label("area:core"), func() {
 	It("isolates system secrets by tenant and denies tenant access", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

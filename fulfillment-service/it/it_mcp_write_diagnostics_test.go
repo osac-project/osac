@@ -96,7 +96,7 @@ func mcpWriteDiagnosticsByRequestID(
 	return byRequestID
 }
 
-var _ = Describe("MCP write diagnostics", func() {
+var _ = Describe("MCP write diagnostics", Label("area:ai-sdlc"), func() {
 	It("correlates sanitized write diagnostics with caller-facing results", func(ctx context.Context) {
 		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
 		token, err := tokenSource.Token(ctx)

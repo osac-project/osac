@@ -17,13 +17,14 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Cluster templates", func() {
+var _ = Describe("Cluster templates", Label("area:caas"), func() {
 	var (
 		ctx    context.Context
 		client publicv1.ClusterTemplatesClient

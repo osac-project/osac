@@ -18,6 +18,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -155,7 +156,23 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 		spec.SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
 	}
 
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
+		func(_ context.Context, _, candidate *privatev1.DiskImage) error {
+			spec := candidate.GetSpec()
+			if spec.GetSourceType() != privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
+				return nil
+			}
+			ref := spec.GetSourceRef()
+			sourceURL, parseErr := url.Parse(ref)
+			if parseErr == nil {
+				_, parseErr = url.QueryUnescape(sourceURL.RawQuery)
+			}
+			if parseErr != nil || (sourceURL.Scheme != "http" && sourceURL.Scheme != "https") ||
+				sourceURL.Hostname() == "" || strings.ContainsRune(ref, ' ') {
+				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must be a valid HTTP(S) URL")
+			}
+			return nil
+		})
 	return
 }
 
@@ -282,6 +299,14 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
 		case "spec.architecture":
 			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+		case "spec.sha256_digest":
+			if spec := base.GetSpec(); spec != nil {
+				if update.GetSpec().HasSha256Digest() {
+					spec.SetSha256Digest(update.GetSpec().GetSha256Digest())
+				} else {
+					spec.ClearSha256Digest()
+				}
+			}
 		case "spec.uefi_secure_boot_compatible":
 			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
 		case "spec.deprecation":
@@ -313,6 +338,10 @@ func validateDiskImageImmutability(merged, existing *privatev1.DiskImage) error 
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.source_ref' is immutable and cannot be changed from '%s' to '%s'",
 			existing.GetSpec().GetSourceRef(), merged.GetSpec().GetSourceRef())
+	}
+	if merged.GetSpec().HasSha256Digest() != existing.GetSpec().HasSha256Digest() ||
+		merged.GetSpec().GetSha256Digest() != existing.GetSpec().GetSha256Digest() {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.sha256_digest' is immutable")
 	}
 	if merged.GetSpec().GetGuestOsFamily() != existing.GetSpec().GetGuestOsFamily() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,

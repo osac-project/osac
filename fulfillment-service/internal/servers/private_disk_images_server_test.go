@@ -106,8 +106,116 @@ var _ = Describe("Private disk images server", func() {
 			Expect(object.GetSpec().GetSourceType()).To(Equal(
 				privatev1.SourceType_SOURCE_TYPE_REGISTRY))
 			Expect(object.GetSpec().GetSourceRef()).To(Equal("quay.io/containerdisks/fedora:41"))
+			Expect(object.GetSpec().HasSha256Digest()).To(BeFalse())
 			Expect(object.GetSpec().GetArchitecture()).To(ConsistOf(
 				privatev1.Architecture_ARCHITECTURE_AMD64))
+		})
+
+		Describe("HTTP URL DiskImages", func() {
+			const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
+			const otherDigest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
+			const sourceURL = "https://images.example.com/fedora.qcow2"
+
+			create := func(sourceRef string, checksum *string) (*privatev1.DiskImage, error) {
+				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
+					Object: privatev1.DiskImage_builder{
+						Metadata: privatev1.Metadata_builder{Name: "registered-image"}.Build(),
+						Spec: privatev1.DiskImageSpec_builder{
+							SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
+							SourceRef:    sourceRef,
+							Sha256Digest: checksum,
+							Architecture: []privatev1.Architecture{
+								privatev1.Architecture_ARCHITECTURE_AMD64,
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				return response.GetObject(), err
+			}
+
+			DescribeTable("persists the registered source and digest",
+				func(sourceRef string) {
+					image, err := create(sourceRef, new(digest))
+					Expect(err).NotTo(HaveOccurred())
+					got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					spec := got.GetObject().GetSpec()
+					Expect(spec.GetSourceType()).To(Equal(privatev1.SourceType_SOURCE_TYPE_HTTP_URL))
+					Expect(spec.GetSourceRef()).To(Equal(sourceRef))
+					Expect(spec.GetSha256Digest()).To(Equal(digest))
+				},
+				Entry("HTTP URL", "http://images.example.com/fedora.qcow2"),
+				Entry("HTTPS URL with an escaped query", sourceURL+"?artifact=images%2Ffedora.qcow2"),
+			)
+
+			DescribeTable("rejects invalid HTTP URL image registrations without storing the image",
+				func(sourceRef string, checksum *string, field string) {
+					_, err := create(sourceRef, checksum)
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(field))
+					response, err := server.List(ctx, privatev1.DiskImagesListRequest_builder{
+						Filter: new(`this.metadata.name == "registered-image"`),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetItems()).To(BeEmpty())
+				},
+				Entry("missing URL", "", new(digest), "source_ref"),
+				Entry("non-HTTP scheme", "ftp://images.example.com/fedora.qcow2", new(digest), "source_ref"),
+				Entry("missing hostname", "https:///fedora.qcow2", new(digest), "source_ref"),
+				Entry("malformed URL", "https://images.example.com/%bad%", new(digest), "source_ref"),
+				Entry("malformed query escape", sourceURL+"?artifact=%zz", new(digest), "source_ref"),
+				Entry("unescaped space", "https://images.example.com/disk image.qcow2", new(digest), "source_ref"),
+				Entry("missing digest", sourceURL, (*string)(nil), "sha256_digest"),
+				Entry("short digest", sourceURL, new("01234567"), "sha256_digest"),
+				Entry("nonhexadecimal digest", sourceURL, new(digest[:63]+"g"), "sha256_digest"),
+			)
+
+			DescribeTable("rejects digest changes without changing the stored image",
+				func(mask *fieldmaskpb.FieldMask, checksum *string) {
+					image, err := create(sourceURL, new(digest))
+					Expect(err).NotTo(HaveOccurred())
+					spec := proto.CloneOf(image.GetSpec())
+					if checksum == nil {
+						spec.ClearSha256Digest()
+					} else {
+						spec.SetSha256Digest(*checksum)
+					}
+					_, err = server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+						Object:     privatev1.DiskImage_builder{Id: image.GetId(), Spec: spec}.Build(),
+						UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("sha256_digest"))
+					got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(got.GetObject().GetSpec().GetSha256Digest()).To(Equal(digest))
+				},
+				Entry("replacing via a digest mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.sha256_digest"}}, new(otherDigest)),
+				Entry("clearing via a digest mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.sha256_digest"}}, (*string)(nil)),
+				Entry("clearing via a spec mask", &fieldmaskpb.FieldMask{Paths: []string{"spec"}}, (*string)(nil)),
+				Entry("replacing without a mask", (*fieldmaskpb.FieldMask)(nil), new(otherDigest)),
+			)
+
+			DescribeTable("preserves an omitted digest when editing architecture",
+				func(mask *fieldmaskpb.FieldMask) {
+					image, err := create(sourceURL, new(digest))
+					Expect(err).NotTo(HaveOccurred())
+					response, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
+						Object: privatev1.DiskImage_builder{
+							Id: image.GetId(),
+							Spec: privatev1.DiskImageSpec_builder{
+								Architecture: []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_ARM64},
+							}.Build(),
+						}.Build(),
+						UpdateMask: mask,
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetSpec().GetSha256Digest()).To(Equal(digest))
+					Expect(response.GetObject().GetSpec().GetArchitecture()).To(ConsistOf(privatev1.Architecture_ARCHITECTURE_ARM64))
+				},
+				Entry("via an unrelated mask", &fieldmaskpb.FieldMask{Paths: []string{"spec.architecture"}}),
+				Entry("without a mask", (*fieldmaskpb.FieldMask)(nil)),
+			)
 		})
 
 		It("Creates object with explicit lifecycle and guest OS family", func() {

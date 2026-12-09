@@ -16,6 +16,7 @@ package it
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -92,6 +93,50 @@ var _ = Describe("DiskImage API", Label("disk-images"), func() {
 		Entry("tenant admin registers an own-tenant image", "tenant admin"),
 		Entry("tenant user registers an own-tenant image", "tenant user"),
 	)
+
+	It("round-trips an HTTP URL image and protects the digest through REST", func(ctx context.Context) {
+		const path = "/api/fulfillment/v1/disk_images"
+		const sourceRef = "https://images.example.com/fedora.qcow2"
+		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		client := tool.ExternalView().AdminClient()
+		spec := map[string]any{
+			"source_type":   "SOURCE_TYPE_HTTP_URL",
+			"source_ref":    sourceRef,
+			"sha256_digest": digest,
+			"architecture":  []string{"ARCHITECTURE_AMD64"},
+		}
+		body := map[string]any{
+			"metadata": map[string]string{"name": resourceFixtureName(), "tenant": "shared"},
+			"spec":     spec,
+		}
+		code, created := quotaRESTRequest(ctx, client, http.MethodPost, path, body)
+		Expect(code).To(Equal(http.StatusOK), "response: %v", created)
+		Expect(created["id"]).To(BeAssignableToTypeOf(""))
+		imagePath := path + "/" + created["id"].(string)
+		DeferCleanup(func(ctx context.Context) {
+			code, _ := quotaRESTRequest(ctx, client, http.MethodDelete, imagePath, nil)
+			Expect(code).To(Equal(http.StatusOK))
+		})
+		Expect(created["spec"]).To(HaveKeyWithValue("sha256_digest", digest))
+
+		code, rejected := quotaRESTRequest(ctx, client, http.MethodPatch, imagePath, map[string]any{
+			"spec": map[string]string{"sha256_digest": ""},
+		})
+		Expect(code).To(Equal(http.StatusBadRequest), "response: %v", rejected)
+		Expect(rejected["message"]).To(ContainSubstring("sha256_digest"))
+
+		code, stored := quotaRESTRequest(ctx, client, http.MethodGet, imagePath, nil)
+		Expect(code).To(Equal(http.StatusOK), "response: %v", stored)
+		Expect(stored["spec"]).To(HaveKeyWithValue("source_type", "SOURCE_TYPE_HTTP_URL"))
+		Expect(stored["spec"]).To(HaveKeyWithValue("source_ref", sourceRef))
+		Expect(stored["spec"]).To(HaveKeyWithValue("sha256_digest", digest))
+
+		delete(spec, "sha256_digest")
+		body["metadata"] = map[string]string{"name": resourceFixtureName(), "tenant": "shared"}
+		code, rejected = quotaRESTRequest(ctx, client, http.MethodPost, path, body)
+		Expect(code).To(Equal(http.StatusBadRequest), "response: %v", rejected)
+		Expect(rejected["message"]).To(ContainSubstring("sha256_digest"))
+	})
 
 	It("filters disk images by architecture", func(ctx context.Context) {
 		client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())

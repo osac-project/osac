@@ -10,6 +10,7 @@ import {
 
 import {
   billingAccountAvailabilityLabel,
+  billingAccountDisplayName,
   billingAccountStateLabel,
   isBillingAccountSelectable,
   isValidBillingAccount,
@@ -17,29 +18,59 @@ import {
   validBillingAccounts,
 } from './billing-account';
 
-const t = ((key: string) => key) as TFunction;
+const t = ((key: string, options?: Record<string, string>) =>
+  options
+    ? Object.entries(options).reduce(
+        (text, [name, value]) => text.replace(`{{${name}}}`, value),
+        key,
+      )
+    : key) as TFunction;
 
-const account = (id: string, displayName?: string) =>
-  create(BillingAccountSchema, { id, status: { displayName } });
+const account = (id: string, displayName?: string, state = BillingAccountState.ACTIVE) =>
+  create(BillingAccountSchema, { id, status: { displayName, state } });
 
 describe('isValidBillingAccount', () => {
-  it('requires a display name', () => {
+  it('keeps active accounts with or without a display name', () => {
     expect(isValidBillingAccount(account('a', 'Production'))).toBe(true);
-    expect(isValidBillingAccount(account('b'))).toBe(false);
+    expect(isValidBillingAccount(account('b'))).toBe(true);
   });
 
   it('treats a whitespace-only name as missing', () => {
-    expect(isValidBillingAccount(account('c', '   '))).toBe(false);
+    expect(isValidBillingAccount(account('c', '   '))).toBe(true);
     expect(isValidBillingAccount(account('d', ' Production '))).toBe(true);
   });
+
+  it.each([BillingAccountState.INACTIVE, BillingAccountState.UNKNOWN])(
+    'still drops blank-label account in state %s',
+    (state) => {
+      expect(isValidBillingAccount(account('e', ' ', state))).toBe(false);
+    },
+  );
 });
 
 describe('validBillingAccounts', () => {
-  it('keeps only accounts with a display name, in order', () => {
-    const valid = [account('a', 'Alpha'), account('c', 'Gamma')];
-    expect(validBillingAccounts([valid[0], account('b', ' '), valid[1], account('d')])).toEqual(
-      valid,
+  it('keeps active unnamed accounts and filters blank non-active accounts in order', () => {
+    const named = account('a', 'Alpha');
+    const unnamedActive = account('b', ' ');
+    const unnamedInactive = account('c', undefined, BillingAccountState.INACTIVE);
+    const unnamedUnknown = account('d', undefined, BillingAccountState.UNKNOWN);
+    const namedLast = account('e', 'Gamma');
+
+    expect(
+      validBillingAccounts([named, unnamedInactive, unnamedActive, unnamedUnknown, namedLast]),
+    ).toEqual([named, unnamedActive, namedLast]);
+  });
+});
+
+describe('billingAccountDisplayName', () => {
+  it('uses the full account ID for an active account without a label', () => {
+    expect(billingAccountDisplayName(account('account-id-without-truncation', '  '), t)).toBe(
+      'Unnamed billing account (account-id-without-truncation)',
     );
+  });
+
+  it('preserves a provided display name', () => {
+    expect(billingAccountDisplayName(account('a', 'Production'), t)).toBe('Production');
   });
 });
 

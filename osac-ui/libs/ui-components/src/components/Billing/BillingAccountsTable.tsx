@@ -3,6 +3,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { BillingAccount } from '@osac/types/private';
 
 import { billingAccountStatusLabel } from './billingStatusLabel';
+import { billingAccountDisplayName } from '../../api/v1/billing-account';
 import { useTranslation } from '../../hooks/useTranslation';
 import { ResourceStatusLabel } from '../Resource/ResourceStatusLabel';
 
@@ -32,7 +33,7 @@ const BillingAccountsTable = ({ accounts }: BillingAccountsTableProps) => {
       <Tbody>
         {accounts.map((account) => (
           <Tr key={account.id}>
-            <Td dataLabel={columns.account}>{account.status?.displayName}</Td>
+            <Td dataLabel={columns.account}>{billingAccountDisplayName(account, t)}</Td>
             <Td dataLabel={columns.externalId}>
               {account.status?.externalBillingAccountId || '—'}
             </Td>

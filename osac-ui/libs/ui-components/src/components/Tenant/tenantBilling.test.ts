@@ -109,9 +109,21 @@ describe('tenantBillingState', () => {
       assignment('a1', 'tenant-a', 'acct-active', TenantBillingAssignmentConnectionState.CONNECTED),
     ];
 
-    expect(tenantBillingState('tenant-a', { accounts, assignments })).toEqual({
+    expect(tenantBillingState('tenant-a', { accounts, assignments }, t)).toEqual({
       kind: 'connected',
       accountName: 'Production account',
+    });
+  });
+
+  it('uses the full account ID for a connected active account without a label', () => {
+    const unnamed = account('account-with-full-id', BillingAccountState.ACTIVE, ' ');
+    const assignments = [
+      assignment('a1', 'tenant-a', unnamed.id, TenantBillingAssignmentConnectionState.CONNECTED),
+    ];
+
+    expect(tenantBillingState('tenant-a', { accounts: [unnamed], assignments }, t)).toEqual({
+      kind: 'connected',
+      accountName: 'Unnamed billing account (account-with-full-id)',
     });
   });
 
@@ -136,11 +148,11 @@ describe('tenantBillingState', () => {
       assignment('a3', 'tenant-c', 'acct-gone', TenantBillingAssignmentConnectionState.CONNECTED),
     ];
 
-    expect(tenantBillingState('tenant-a', { accounts, assignments: inactive })).toEqual({
+    expect(tenantBillingState('tenant-a', { accounts, assignments: inactive }, t)).toEqual({
       kind: 'account-inactive',
       accountName: 'Legacy account',
     });
-    expect(tenantBillingState('tenant-b', { accounts, assignments: unknown })).toEqual({
+    expect(tenantBillingState('tenant-b', { accounts, assignments: unknown }, t)).toEqual({
       kind: 'account-unknown',
       accountName: 'Unclassified account',
     });

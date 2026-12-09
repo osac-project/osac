@@ -8,7 +8,10 @@ import {
 } from '@osac/types/private';
 
 import type { TenantBilling } from './useTenantBilling';
-import { tenantBillingAssignmentStateLabel } from '../../api/v1/billing-account';
+import {
+  billingAccountDisplayName,
+  tenantBillingAssignmentStateLabel,
+} from '../../api/v1/billing-account';
 import { isCurrentAssignment } from '../Billing/billingAssignment';
 
 interface TenantBillingData {
@@ -45,6 +48,7 @@ export const showsFreeTextBillingId = (
 export const tenantBillingState = (
   tenantId: string,
   { accounts = [], assignments = [] }: TenantBillingData,
+  t?: TFunction,
 ): TenantBillingState => {
   const assignment = currentTenantAssignment(tenantId, assignments);
   if (!assignment) {
@@ -63,13 +67,14 @@ export const tenantBillingState = (
   const account = accounts.find(
     (candidate) => candidate.id === assignment.spec?.billingAccount?.id,
   );
+  const accountName = account && t ? billingAccountDisplayName(account, t) : '';
   switch (account?.status?.state) {
     case BillingAccountState.ACTIVE:
-      return { kind: 'connected', accountName: account.status.displayName };
+      return { kind: 'connected', accountName };
     case BillingAccountState.INACTIVE:
-      return { kind: 'account-inactive', accountName: account?.status?.displayName };
+      return { kind: 'account-inactive', accountName: accountName || undefined };
     default:
-      return { kind: 'account-unknown', accountName: account?.status?.displayName };
+      return { kind: 'account-unknown', accountName: accountName || undefined };
   }
 };
 

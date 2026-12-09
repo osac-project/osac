@@ -383,24 +383,24 @@ describe('BillingPage', () => {
     expect(within(linkedRows[1]).getAllByRole('cell')[1]).toHaveTextContent('Pending account');
   });
 
-  it('leaves accounts without a display name out of the table and counts', async () => {
+  it('keeps active accounts without a display name in the table and counts', async () => {
     const user = userEvent.setup();
     renderBillingPage({
       onBillingAccountsList: () => ({
         items: [
           ...accounts,
           create(BillingAccountSchema, {
-            id: 'acct-unnamed',
+            id: 'acct-unnamed-with-full-id',
             status: {
               baseCurrency: 'USD',
               state: BillingAccountState.ACTIVE,
             },
           }),
           create(BillingAccountSchema, {
-            id: 'acct-blank',
+            id: 'acct-inactive-blank',
             status: {
               displayName: '   ',
-              state: BillingAccountState.ACTIVE,
+              state: BillingAccountState.INACTIVE,
             },
           }),
         ],
@@ -408,14 +408,19 @@ describe('BillingPage', () => {
     });
 
     const table = await expandAccountsTable(user);
-    expect(within(table).getAllByRole('row')).toHaveLength(6);
-    expect(screen.getByRole('button', { name: 'Billing accounts (5)' })).toBeInTheDocument();
+    expect(within(table).getAllByRole('row')).toHaveLength(7);
+    expect(
+      within(table).getByRole('cell', {
+        name: 'Unnamed billing account (acct-unnamed-with-full-id)',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Billing accounts (6)' })).toBeInTheDocument();
     const activeCard = screen.getByRole('article', { name: 'Active M360 accounts' });
-    expect(within(activeCard).getByText('3')).toBeInTheDocument();
+    expect(within(activeCard).getByText('4')).toBeInTheDocument();
     expectExternalIdOnlyIn(accountsTable());
   });
 
-  it('shows dashes for a linked account that is hidden for lacking a display name', async () => {
+  it('shows the fallback label for a linked active account without a display name', async () => {
     renderBillingPage({
       onBillingAccountsList: () => ({
         items: accounts.map((account) =>
@@ -431,8 +436,8 @@ describe('BillingPage', () => {
 
     const table = await screen.findByRole('grid', { name: 'Linked OSAC tenants' });
     const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
-    expect(cells[1]).toHaveTextContent('—');
-    expect(cells[2]).toHaveTextContent('Unknown');
+    expect(cells[1]).toHaveTextContent('Unnamed billing account (acct-linked)');
+    expect(cells[2]).toHaveTextContent('Active');
     expect(cells[3]).toHaveTextContent('—');
   });
 

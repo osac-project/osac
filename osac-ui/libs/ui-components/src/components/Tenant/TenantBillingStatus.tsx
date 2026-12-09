@@ -23,7 +23,7 @@ const TenantBillingStatus = ({ tenant, billing }: TenantBillingStatusProps) => {
   if (billing.isLoading) {
     return <>{t('Checking billing status…')}</>;
   }
-  const state = tenantBillingState(tenant.id, billing);
+  const state = tenantBillingState(tenant.id, billing, t);
   const label = tenantBillingStateLabel(state, billing.providerName, t);
   if (state.kind === 'connected') {
     return <>{label}</>;

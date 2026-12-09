@@ -1389,6 +1389,7 @@
   "Unable to save tenant": "Unable to save tenant",
   "Unauthorized": "Unauthorized",
   "Unknown": "Unknown",
+  "Unnamed billing account ({{id}})": "Unnamed billing account ({{id}})",
   "Unpublish": "Unpublish",
   "Unpublish {{name}}": "Unpublish {{name}}",
   "Unpublished": "Unpublished",

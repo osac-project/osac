@@ -51,7 +51,7 @@ const TenantDetailsPageContent = ({
   billingCreationWarning,
 }: TenantDetailsPageContentProps) => {
   const { t } = useTranslation();
-  const setupSteps = getTenantSetupSteps(tenant, billing);
+  const setupSteps = getTenantSetupSteps(tenant, billing, t);
   const setupStatus = getTenantSetupStatus(setupSteps, billing);
   const setupStatusLabels: Record<
     TenantSetupStatus,

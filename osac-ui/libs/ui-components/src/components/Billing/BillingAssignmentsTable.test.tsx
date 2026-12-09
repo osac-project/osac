@@ -128,4 +128,22 @@ describe('BillingAssignmentsTable', () => {
     expect(within(rows[1]).getAllByRole('cell')[1]).toHaveTextContent('—');
     expect(within(rows[1]).getAllByRole('cell')[2]).toHaveTextContent('Unknown');
   });
+
+  it('uses the full ID for an active linked account without a label', () => {
+    const unnamedAccount = create(BillingAccountSchema, {
+      id: 'account-full-id',
+      status: { state: BillingAccountState.ACTIVE },
+    });
+
+    renderTable(
+      [assignment('a1', 'tenant-a', unnamedAccount.id)],
+      new Map(),
+      new Map([[unnamedAccount.id, unnamedAccount]]),
+    );
+
+    const table = screen.getByRole('grid', { name: 'Linked OSAC tenants' });
+    expect(
+      within(table).getByRole('cell', { name: 'Unnamed billing account (account-full-id)' }),
+    ).toBeInTheDocument();
+  });
 });

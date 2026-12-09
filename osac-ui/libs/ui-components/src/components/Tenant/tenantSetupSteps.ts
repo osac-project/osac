@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import { BillingProviderState, type Tenant, TenantState } from '@osac/types/private';
 
 import { tenantBillingState } from './tenantBilling';
@@ -41,6 +43,7 @@ export type TenantSetupStatus =
 export const getTenantSetupSteps = (
   tenant: Tenant,
   billing: TenantSetupBilling,
+  t?: TFunction,
 ): TenantSetupStep[] => {
   const steps: TenantSetupStep[] = [
     { type: 'tenant-created', timestamp: tenant.metadata?.creationTimestamp },
@@ -70,7 +73,7 @@ export const getTenantSetupSteps = (
     ) {
       state = { kind: 'error' };
     } else {
-      state = tenantBillingState(tenant.id, billing);
+      state = tenantBillingState(tenant.id, billing, t);
     }
 
     steps.push({ type: 'billing-account', state });

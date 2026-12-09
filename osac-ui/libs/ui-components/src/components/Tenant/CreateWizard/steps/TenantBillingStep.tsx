@@ -6,6 +6,7 @@ import type { TenantBillingAssignment } from '@osac/types/private';
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
 import { useBillingAccounts, useTenantBillingAssignments } from '../../../../api/v1/billing';
+import { billingAccountDisplayName } from '../../../../api/v1/billing-account';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import {
   billingAccountSelectOptions,
@@ -130,7 +131,11 @@ const TenantBillingStep = ({
 
   const handleAccountSelect = (accountId: string | number) => {
     const selected = accounts.find((account) => account.id === accountId);
-    void setFieldValue('billingAccountName', selected?.status?.displayName ?? '', false);
+    void setFieldValue(
+      'billingAccountName',
+      selected ? billingAccountDisplayName(selected, t) : '',
+      false,
+    );
   };
 
   const refreshLists = async () => {

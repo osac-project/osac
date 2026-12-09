@@ -19,7 +19,13 @@ import {
   isCurrentAssignment,
 } from './billingAssignment';
 
-const t = ((key: string) => key) as TFunction;
+const t = ((key: string, options?: Record<string, string>) =>
+  options
+    ? Object.entries(options).reduce(
+        (text, [name, value]) => text.replace(`{{${name}}}`, value),
+        key,
+      )
+    : key) as TFunction;
 
 const RFC1123_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
@@ -144,6 +150,32 @@ describe('billingAccountSelectOptions', () => {
     const [option] = billingAccountSelectOptions([named], [], t);
     expect(option.label).toBe('Named account');
     expect(option.label).not.toContain('external-id-not-for-labels');
+  });
+
+  it('shows the full ID for active accounts without a label', () => {
+    const unnamed = create(BillingAccountSchema, {
+      id: 'billing-account-full-id',
+      status: { state: BillingAccountState.ACTIVE },
+    });
+
+    const [option] = billingAccountSelectOptions([unnamed], [], t);
+    expect(option.label).toBe('Unnamed billing account (billing-account-full-id)');
+  });
+
+  it('appends full IDs to duplicate labels', () => {
+    const duplicate = (id: string) =>
+      create(BillingAccountSchema, {
+        id,
+        status: { displayName: 'Shared account', state: BillingAccountState.ACTIVE },
+      });
+
+    expect(
+      billingAccountSelectOptions(
+        [duplicate('account-a-full'), duplicate('account-b-full')],
+        [],
+        t,
+      ).map(({ label }) => label),
+    ).toEqual(['Shared account (account-a-full)', 'Shared account (account-b-full)']);
   });
 });
 

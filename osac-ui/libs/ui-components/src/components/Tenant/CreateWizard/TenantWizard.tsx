@@ -111,6 +111,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   const initialValues = getTenantValues(
     tenant,
     currentAssignment,
+    t,
     billingStatus.data?.providerKey,
     currentAccount,
   );

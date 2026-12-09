@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -19,6 +20,13 @@ import {
 } from './tenantSetupSteps';
 
 const createdAt = timestampFromDate(new Date('2026-06-18T13:00:00Z'));
+const t = ((key: string, options?: Record<string, string>) =>
+  options
+    ? Object.entries(options).reduce(
+        (text, [name, value]) => text.replace(`{{${name}}}`, value),
+        key,
+      )
+    : key) as TFunction;
 
 const makeTenant = (state = TenantState.SYNCED) =>
   create(TenantSchema, {
@@ -69,6 +77,7 @@ describe('getTenantSetupSteps', () => {
       billing({
         assignments: [assignment(TenantBillingAssignmentConnectionState.CONNECTED)],
       }),
+      t,
     );
 
     expect(steps.map(({ type }) => type)).toEqual([
@@ -109,6 +118,7 @@ describe('getTenantSetupSteps', () => {
         ],
         assignments: [assignment(TenantBillingAssignmentConnectionState.CONNECTED)],
       }),
+      t,
     );
 
     expect(steps[1]).toMatchObject({

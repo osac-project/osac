@@ -698,7 +698,7 @@ describe('TenantWizard billing registration', () => {
     expect(screen.getByRole('option', { name: 'Available account' })).not.toBeDisabled();
   });
 
-  it('does not offer accounts without a display name', async () => {
+  it('offers active accounts without a display name with their full ID', async () => {
     const unnamed = {
       id: 'account-unnamed',
       status: { state: BillingAccountState.ACTIVE },
@@ -717,7 +717,10 @@ describe('TenantWizard billing registration', () => {
     await user.click(select);
 
     expect(await screen.findByRole('option', { name: 'Sample account' })).toBeInTheDocument();
-    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(
+      screen.getByRole('option', { name: 'Unnamed billing account (account-unnamed)' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
   });
 
   it('requires an account for link-now', async () => {

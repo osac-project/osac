@@ -3,6 +3,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
 import { billingAccountStatusLabel } from './billingStatusLabel';
+import { billingAccountDisplayName } from '../../api/v1/billing-account';
 import { useTranslation } from '../../hooks/useTranslation';
 import ResourceLink from '../Resource/ResourceLink';
 import { ResourceStatusLabel } from '../Resource/ResourceStatusLabel';
@@ -55,7 +56,9 @@ const BillingAssignmentsTable = ({
                   '—'
                 )}
               </Td>
-              <Td dataLabel={columns.account}>{account?.status?.displayName || '—'}</Td>
+              <Td dataLabel={columns.account}>
+                {account ? billingAccountDisplayName(account, t) || '—' : '—'}
+              </Td>
               <Td dataLabel={columns.status}>
                 <ResourceStatusLabel {...billingAccountStatusLabel(account?.status?.state, t)} />
               </Td>

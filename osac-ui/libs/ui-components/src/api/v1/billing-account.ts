@@ -7,10 +7,18 @@ import {
 } from '@osac/types/private';
 
 export const isValidBillingAccount = (account: BillingAccount): boolean =>
-  (account.status?.displayName ?? '').trim() !== '';
+  (account.status?.displayName ?? '').trim() !== '' ||
+  account.status?.state === BillingAccountState.ACTIVE;
 
 export const validBillingAccounts = (accounts: BillingAccount[]): BillingAccount[] =>
   accounts.filter(isValidBillingAccount);
+
+export const billingAccountDisplayName = (account: BillingAccount, t: TFunction): string =>
+  (account.status?.displayName ?? '').trim() !== ''
+    ? (account.status?.displayName ?? '')
+    : account.status?.state === BillingAccountState.ACTIVE
+      ? t('Unnamed billing account ({{id}})', { id: account.id })
+      : '';
 
 export const isBillingAccountSelectable = (
   state: BillingAccountState | undefined,

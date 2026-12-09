@@ -1,4 +1,8 @@
+import type { TFunction } from 'i18next';
+
 import type { BillingAccount, Tenant, TenantBillingAssignment } from '@osac/types/private';
+
+import { billingAccountDisplayName } from '../../../api/v1/billing-account';
 
 export const EXTERNAL_BILLING_ID_MAX_LENGTH = 256;
 
@@ -17,8 +21,9 @@ export interface TenantValues {
 }
 
 export const getTenantValues = (
-  tenant?: Tenant,
-  currentAssignment?: TenantBillingAssignment,
+  tenant: Tenant | undefined,
+  currentAssignment: TenantBillingAssignment | undefined,
+  t: TFunction,
   providerKey = '',
   currentAccount?: BillingAccount,
 ): TenantValues => {
@@ -33,7 +38,9 @@ export const getTenantValues = (
     billingChoice: 'link',
     billingProvider: providerKey,
     billingAccountId: billingAccount?.id ?? '',
-    billingAccountName: currentAccount?.status?.displayName ?? billingAccount?.name ?? '',
+    billingAccountName: currentAccount
+      ? billingAccountDisplayName(currentAccount, t)
+      : (billingAccount?.name ?? ''),
   };
 };
 

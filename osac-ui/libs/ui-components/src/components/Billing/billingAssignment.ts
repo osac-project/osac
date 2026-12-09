@@ -11,6 +11,7 @@ import {
 
 import {
   billingAccountAvailabilityLabel,
+  billingAccountDisplayName,
   isBillingAccountSelectable,
   validBillingAccounts,
 } from '../../api/v1/billing-account';
@@ -44,13 +45,24 @@ export const billingAccountSelectOptions = (
     ? assignments.find((assignment) => assignment.id === ignoredAssignmentId)?.spec?.billingAccount
         ?.id
     : undefined;
-  return accounts.map((account) => {
+  const accountNames = accounts.map((account) => billingAccountDisplayName(account, t));
+  const accountNameCounts = accountNames.reduce((counts, accountName) => {
+    if (accountName) {
+      counts.set(accountName, (counts.get(accountName) ?? 0) + 1);
+    }
+    return counts;
+  }, new Map<string, number>());
+  return accounts.map((account, index) => {
     const alreadyLinked = linkedAccountIds.has(account.id);
     const availability = billingAccountAvailabilityLabel(account.status?.state, alreadyLinked, t);
-    const accountName = account.status?.displayName ?? '';
+    const accountName = accountNames[index];
+    const label =
+      (accountNameCounts.get(accountName) ?? 0) > 1
+        ? `${accountName} (${account.id})`
+        : accountName;
     return {
       value: account.id,
-      label: availability ? `${accountName} — ${availability}` : accountName,
+      label: availability ? `${label} — ${availability}` : label,
       description: availability,
       isDisabled:
         account.id !== currentAccountId &&

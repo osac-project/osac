@@ -181,7 +181,7 @@ describe('AddOnOperatorsPage', () => {
   });
 
   it('uses server paging and resets the offset when searching', async () => {
-    const operators = Array.from({ length: 12 }, (_unused, index) =>
+    const operators = Array.from({ length: 25 }, (_unused, index) =>
       makeOperator(String(index + 1).padStart(2, '0')),
     );
     const requests: PrivateAddOnOperatorsListRequest[] = [];
@@ -194,7 +194,7 @@ describe('AddOnOperatorsPage', () => {
           const matching = operators.filter((operator) => operator.title.includes(search));
           const items = matching.slice(
             request.offset ?? 0,
-            (request.offset ?? 0) + (request.limit ?? 10),
+            (request.offset ?? 0) + (request.limit ?? 20),
           );
           return { items, size: items.length, total: matching.length };
         },
@@ -202,11 +202,12 @@ describe('AddOnOperatorsPage', () => {
     });
 
     expect(await screen.findByRole('link', { name: 'Operator 01' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Operator 12' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /next page/i }));
-    expect(await screen.findByRole('link', { name: 'Operator 12' })).toBeInTheDocument();
-    expect(requests.at(-1)?.offset).toBe(10);
-    expect(requests.at(-1)?.limit).toBe(10);
+    expect(screen.queryByRole('link', { name: 'Operator 21' })).not.toBeInTheDocument();
+    const nextPageButtons = screen.getAllByRole('button', { name: /next page/i });
+    await user.click(nextPageButtons[0]);
+    expect(await screen.findByRole('link', { name: 'Operator 21' })).toBeInTheDocument();
+    expect(requests.at(-1)?.offset).toBe(20);
+    expect(requests.at(-1)?.limit).toBe(20);
 
     await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), '12');
     await waitFor(() => {
@@ -217,7 +218,7 @@ describe('AddOnOperatorsPage', () => {
   });
 
   it('returns to the last valid page when a completed response is out of range', async () => {
-    const operators = Array.from({ length: 12 }, (_unused, index) =>
+    const operators = Array.from({ length: 25 }, (_unused, index) =>
       makeOperator(String(index + 1).padStart(2, '0')),
     );
     const requests: PrivateAddOnOperatorsListRequest[] = [];
@@ -226,18 +227,19 @@ describe('AddOnOperatorsPage', () => {
       transportOverrides: {
         onPrivateAddOnOperatorList: (request) => {
           requests.push(request);
-          const items = operators.slice(request.offset ?? 0, (request.offset ?? 0) + 10);
+          const limit = request.limit ?? 20;
+          const items = operators.slice(request.offset ?? 0, (request.offset ?? 0) + limit);
           return { items, size: items.length, total: operators.length };
         },
       },
     });
 
-    expect(await screen.findByRole('link', { name: 'Operator 11' })).toBeInTheDocument();
-    expect(requests.map((request) => request.offset)).toEqual([40, 10]);
+    expect(await screen.findByRole('link', { name: 'Operator 21' })).toBeInTheDocument();
+    expect(requests.map((request) => request.offset)).toEqual([80, 20]);
     expect(screen.queryByRole('heading', { name: 'No add-on operators found' })).toBeNull();
   });
 
-  it('keeps the empty state without refetching when the total is zero', async () => {
+  it('keeps the empty state when the total is zero', async () => {
     const requests: PrivateAddOnOperatorsListRequest[] = [];
     renderWithProviders(<AddOnOperatorsPage />, {
       routerEntries: ['/admin/infrastructure/add-on-operators?page=5'],
@@ -252,7 +254,9 @@ describe('AddOnOperatorsPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'No add-on operators found' }),
     ).toBeInTheDocument();
-    expect(requests.map((request) => request.offset)).toEqual([40]);
+    await waitFor(() => {
+      expect(requests.map((request) => request.offset)).toEqual([80, 0]);
+    });
   });
 
   it('shows an empty state and retries a failed list request', async () => {

@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   EmptyState,
   EmptyStateBody,
@@ -30,16 +29,18 @@ import VirtualNetworkCard from '@osac/ui-components/components/networking/Virtua
 import VirtualNetworkStateFilter from '@osac/ui-components/components/networking/VirtualNetworkStateFilter';
 import VirtualNetworkTable from '@osac/ui-components/components/networking/VirtualNetworkTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -47,9 +48,10 @@ import { VirtualNetworkCreateModal } from '../../components/networking/VirtualNe
 
 const VIRTUAL_NETWORKS_VIEW_KEY = 'virtual-networks';
 
+const FILTER_PARAMS = [STATE_FILTER_PARAM];
+
 export const VirtualNetworksListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [stateFilters, toggleStateFilter, clearStateFilter] =
@@ -70,13 +72,16 @@ export const VirtualNetworksListPage = () => {
     [stateEnumValues, search],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(VirtualNetworks, { filter });
+  } = useListResource(VirtualNetworks, { filter, limit: limit, offset });
   const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const virtualIdsFilter = useMemo(() => {
     if (isLoading || error || !data?.items?.length) {
@@ -142,18 +147,7 @@ export const VirtualNetworksListPage = () => {
   const isFiltered = Boolean(search.trim() || stateEnumValues.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(SEARCH_PARAM);
-        next.delete(STATE_FILTER_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No virtual networks found')} headingLevel="h2">
@@ -177,7 +171,7 @@ export const VirtualNetworksListPage = () => {
           </CreateButton>
         }
       >
-        <Stack hasGutter>
+        <Stack>
           <StackItem>
             <ListPageToolbar clearAllFilters={clearAllFilters}>
               <ToolbarContent>
@@ -210,7 +204,16 @@ export const VirtualNetworksListPage = () => {
             </ListPageToolbar>
           </StackItem>
           <StackItem>
-            <ListPageBody isLoading={isLoading} error={error}>
+            <ListPagePaginatedBody
+              hidePagination={dataLoading || showEmptyState}
+              itemCount={total}
+              limit={limit}
+              page={page}
+              setPage={setPage}
+              setLimit={setLimit}
+              isLoading={isLoading}
+              error={error}
+            >
               {showEmptyState ? (
                 emptyState
               ) : viewType === 'cards' ? (
@@ -246,7 +249,7 @@ export const VirtualNetworksListPage = () => {
                   natGatewaysError={natGatewaysError}
                 />
               )}
-            </ListPageBody>
+            </ListPagePaginatedBody>
           </StackItem>
         </Stack>
       </ListPage>

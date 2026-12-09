@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   EmptyState,
   EmptyStateBody,
@@ -16,16 +15,18 @@ import {
 import { Tenants } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -50,9 +51,10 @@ import BillingProviderUnavailableAlert from '../Billing/BillingProviderUnavailab
 
 const TENANTS_VIEW_KEY = 'tenants';
 
+const FILTER_PARAMS = [STATE_FILTER_PARAM, SETUP_FILTER_PARAM];
+
 const TenantListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [stateFilters, toggleStateFilter, clearStateFilter] =
     useArrayPageFilter<TenantStateFilterValue>(STATE_FILTER_PARAM, isTenantStateFilterValue);
@@ -82,12 +84,14 @@ const TenantListPage = () => {
     t,
   });
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(Tenants, { filter });
+  } = useListResource(Tenants, { filter, limit: limit, offset });
 
   const items = data?.items ?? [];
   const billing = useTenantBilling(undefined, { tenantIds: items.map((tenant) => tenant.id) });
@@ -95,26 +99,13 @@ const TenantListPage = () => {
   const isLoading =
     dataLoading || isPlaceholderData || (hasBillingDependentFilters && isBillingLoading);
   const pageError = error ?? (hasBillingDependentFilters ? setupBilling.listError : undefined);
+  const total = data?.total ?? 0;
 
   const isFiltered = Boolean(search || stateFilters.length || setupFilters.length);
 
   const showEmptyState = !isLoading && !pageError && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(STATE_FILTER_PARAM);
-          next.delete(SETUP_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No tenants found')} headingLevel="h2">
@@ -142,7 +133,7 @@ const TenantListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
@@ -189,7 +180,16 @@ const TenantListPage = () => {
           </StackItem>
         )}
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={pageError}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={pageError}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -203,7 +203,7 @@ const TenantListPage = () => {
             ) : (
               <TenantTable tenants={items} billing={billing} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

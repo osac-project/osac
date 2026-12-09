@@ -4,6 +4,7 @@ import contextlib
 import itertools
 import shlex
 import time
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -699,7 +700,7 @@ def _set_manual_external_billing_id(
 
 
 def _linkable_billing_accounts(private_grpc: GRPCClient) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Two ACTIVE accounts with an attribution token that no assignment holds."""
+    """Two unbound ACTIVE accounts whose attribution tokens are unique across the inventory."""
     provider = private_grpc.call(service=f"{PRIVATE_API}.BillingProviderStatuses/Get")["object"]
     if provider.get("state") != "BILLING_PROVIDER_STATE_AVAILABLE":
         pytest.skip(f"Prerequisite state missing: billing provider is {provider.get('state')}")
@@ -707,18 +708,26 @@ def _linkable_billing_accounts(private_grpc: GRPCClient) -> tuple[dict[str, Any]
         service=f"{PRIVATE_API}.TenantBillingAssignments/List", filter_expr="!has(this.status.effective_to_timestamp)"
     )
     bound = {item["spec"]["billingAccount"]["id"] for item in current}
-    accounts = private_grpc.list_with_filter(
-        service=f"{PRIVATE_API}.BillingAccounts/List", filter_expr="this.status.state == 1"
+    accounts = private_grpc.list_with_filter(service=f"{PRIVATE_API}.BillingAccounts/List", filter_expr="")
+    # A shared token cannot name one account, and linking it fails as ambiguous:
+    # only tokens unique across every account, in any state, identify one.
+    token_counts = Counter(
+        account["status"]["externalBillingAccountId"]
+        for account in accounts
+        if account.get("status", {}).get("externalBillingAccountId")
     )
     candidates = [
         account
         for account in accounts
-        if account.get("status", {}).get("externalBillingAccountId") and account["id"] not in bound
+        if account.get("status", {}).get("state") == "BILLING_ACCOUNT_STATE_ACTIVE"
+        and account.get("status", {}).get("externalBillingAccountId")
+        and token_counts[account["status"]["externalBillingAccountId"]] == 1
+        and account["id"] not in bound
     ]
     if len(candidates) < 2:
         pytest.skip(
-            f"Prerequisite state missing: needs two unbound ACTIVE billing accounts with a token, "
-            f"found {len(candidates)}"
+            f"Prerequisite state missing: needs two unbound ACTIVE billing accounts with distinct "
+            f"attribution tokens, found {len(candidates)}"
         )
     return candidates[0], candidates[1]
 

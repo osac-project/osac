@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Private bare metal instance types", func() {
+var _ = Describe("Private bare metal instance types", Label("area:bmaas"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.BareMetalInstanceTypesClient

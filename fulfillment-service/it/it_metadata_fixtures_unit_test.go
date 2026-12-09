@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
@@ -36,7 +37,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Metadata fixture helper contracts", func() {
+var _ = Describe("Metadata fixture helper contracts", Label("area:core"), func() {
 	DescribeTable("discovers the metadata methods exposed by each service",
 		func(private, public protoreflect.ServiceDescriptor, want metadataMethodCapabilities) {
 			Expect(discoverMetadataMethodCapabilities(private, public)).To(Equal(want))

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,7 +35,7 @@ import (
 // Networking tenant isolation exercises the private API Create path with admin
 // TotalVisibility. Cross-tenant references must be rejected without exposing
 // details about the referenced resource's tenant.
-var _ = Describe("Networking tenant isolation", func() {
+var _ = Describe("Networking tenant isolation", Label("area:networking"), func() {
 	var (
 		ctx context.Context
 

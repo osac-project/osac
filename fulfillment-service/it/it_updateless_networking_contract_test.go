@@ -43,7 +43,7 @@ type publicNetworkingProbes struct {
 	updateCode grpccodes.Code
 }
 
-var _ = Describe("Updateless networking API contract", Label("updateless-networking"), func() {
+var _ = Describe("Updateless networking API contract", Label("updateless-networking", "area:networking"), func() {
 	var (
 		ctx   context.Context
 		user  *grpc.ClientConn

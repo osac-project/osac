@@ -30,7 +30,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Public secrets", Ordered, Label("secrets", "vault"), func() {
+var _ = Describe("Public secrets", Ordered, Label("secrets", "vault", "area:core"), func() {
 	It("preserves shared metadata and platform-global Secret visibility", func(ctx context.Context) {
 		admin := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
 		provider := publicv1.NewSecretsClient(tool.InternalView().AdminConn())

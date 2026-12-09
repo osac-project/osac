@@ -22,6 +22,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -47,7 +48,7 @@ const bmiTestSSHPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD
 
 const bmiNetworkStatusTestFinalizer = "it.osac.openshift.io/network-status-test"
 
-var _ = Describe("BareMetalInstance lifecycle", func() {
+var _ = Describe("BareMetalInstance lifecycle", Label("area:bmaas"), func() {
 	var (
 		bareMetalInstancesClient            publicv1.BareMetalInstancesClient
 		privateBareMetalInstancesClient     privatev1.BareMetalInstancesClient

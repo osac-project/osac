@@ -26,7 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-var _ = Describe("Creating and updating Catalog Items", Label("catalog-items"), func() {
+var _ = Describe("Creating and updating Catalog Items", Label("catalog-items", "area:core"), func() {
 	DescribeTable("rejects invalid policies on Create and Update without persisting changes", func(ctx context.Context, name string, makePolicy func() *publicv1.TemplateParameterPolicy) {
 		policy := makePolicy()
 		template := createComputeInstanceTemplateFixture(ctx, nil, computeInstanceCatalogItemParameterDefinitions())

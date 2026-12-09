@@ -27,7 +27,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Private instance types", func() {
+var _ = Describe("Private instance types", Label("area:vmaas"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.InstanceTypesClient

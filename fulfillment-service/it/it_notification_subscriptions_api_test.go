@@ -30,7 +30,7 @@ import (
 
 const subscriptionWebhookURL = "https://8.8.8.8/osac-hooks/it"
 
-var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"), func() {
+var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault", "area:metering"), func() {
 	It("creates, lists, gets, pauses, and deletes a webhook subscription", func(ctx context.Context) {
 		_, conn := createCatalogItemTenantAdminFixture(ctx)
 		subs := publicv1.NewNotificationSubscriptionsClient(conn)

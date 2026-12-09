@@ -27,7 +27,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Tenant domain validation (protovalidate)", func() {
+var _ = Describe("Tenant domain validation (protovalidate)", Label("area:core"), func() {
 	var (
 		ctx          context.Context
 		tenantClient privatev1.TenantsClient

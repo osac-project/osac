@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Notifications API", Label("notifications"), func() {
+var _ = Describe("Notifications API", Label("notifications", "area:metering"), func() {
 	It("creates, lists, and deletes tenant announcements", func(ctx context.Context) {
 		_, conn := createCatalogItemTenantAdminFixture(ctx)
 		publicClient := publicv1.NewNotificationsClient(conn)

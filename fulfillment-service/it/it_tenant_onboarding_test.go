@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -36,7 +37,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Tenant onboarding to hub", func() {
+var _ = Describe("Tenant onboarding to hub", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -256,7 +257,7 @@ var _ = Describe("Tenant onboarding to hub", func() {
 	})
 })
 
-var _ = Describe("Tenant deletion", func() {
+var _ = Describe("Tenant deletion", Label("area:core"), func() {
 	var (
 		tenantsClient  privatev1.TenantsClient
 		projectsClient privatev1.ProjectsClient
@@ -554,7 +555,7 @@ var _ = Describe("Tenant deletion", func() {
 	})
 })
 
-var _ = Describe("Tenant IDP idempotency", func() {
+var _ = Describe("Tenant IDP idempotency", Label("area:core"), func() {
 	var tenantsClient privatev1.TenantsClient
 
 	BeforeEach(func() {

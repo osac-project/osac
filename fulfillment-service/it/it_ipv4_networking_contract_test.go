@@ -312,7 +312,7 @@ func expectNoExternalIPPoolNamed(ctx context.Context, client privatev1.ExternalI
 	}
 }
 
-var _ = Describe("IPv4-only VirtualNetwork gRPC contract", func() {
+var _ = Describe("IPv4-only VirtualNetwork gRPC contract", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.VirtualNetworksClient
@@ -478,7 +478,7 @@ var _ = Describe("IPv4-only VirtualNetwork gRPC contract", func() {
 	})
 })
 
-var _ = Describe("IPv4-only Subnet gRPC contract", func() {
+var _ = Describe("IPv4-only Subnet gRPC contract", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.SubnetsClient
@@ -570,7 +570,7 @@ var _ = Describe("IPv4-only Subnet gRPC contract", func() {
 	})
 })
 
-var _ = Describe("IPv4-only SecurityGroup gRPC contract", func() {
+var _ = Describe("IPv4-only SecurityGroup gRPC contract", Label("area:networking"), func() {
 	var (
 		ctx          context.Context
 		client       privatev1.SecurityGroupsClient
@@ -828,7 +828,7 @@ func (f *ipv4NetworkingContractFixture) virtualNetworkIDRef() *privatev1.Virtual
 	return privatev1.VirtualNetworkLocalReference_builder{Id: f.virtualNetworkID}.Build()
 }
 
-var _ = Describe("IPv4-only ExternalIPPool gRPC contract", func() {
+var _ = Describe("IPv4-only ExternalIPPool gRPC contract", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.ExternalIPPoolsClient
@@ -943,7 +943,7 @@ var _ = Describe("IPv4-only ExternalIPPool gRPC contract", func() {
 	})
 })
 
-var _ = Describe("IPv4-only controller endpoint gRPC contract", Label("ipv4-networking"), func() {
+var _ = Describe("IPv4-only controller endpoint gRPC contract", Label("ipv4-networking", "area:networking"), func() {
 	It("validates endpoint addresses before persistence and preserves accepted status", func(ctx context.Context) {
 		internal := privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		fields := []struct {

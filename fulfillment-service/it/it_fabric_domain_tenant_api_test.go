@@ -29,7 +29,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("FabricDomain tenant API component integration", Label("networking", "multitenancy"), func() {
+var _ = Describe("FabricDomain tenant API component integration", Label("networking", "multitenancy", "area:networking"), func() {
 	var (
 		networkClassID       string
 		tenantA              string

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -15,7 +16,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP catalog offering administration", func() {
+var _ = Describe("MCP catalog offering administration", Label("area:ai-sdlc"), func() {
 	It("creates, updates, publishes, and deletes as the authorized caller", func(ctx context.Context) {
 		tenant, _, tokenSource := createMCPTenantAdmin(ctx)
 		publicConn, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)

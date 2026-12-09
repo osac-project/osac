@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -36,7 +37,7 @@ type readerTestAssets struct {
 	templateID     string
 }
 
-var _ = Describe("Reader API access", func() {
+var _ = Describe("Reader API access", Label("area:core"), func() {
 	var (
 		assets readerTestAssets
 	)

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
@@ -32,7 +33,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("DiskImage lifecycle", func() {
+var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 	// testCredential is a dummy credential used only for the fake StorageBackend
 	// created within this suite; it never authenticates against a real service.
 	const testCredential = "test-credential" //nolint:goconst // test-only dummy credential for fake provider

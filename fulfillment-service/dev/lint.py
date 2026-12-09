@@ -13,7 +13,11 @@
 # specific language governing permissions and limitations under the License.
 #
 
+import json
 import logging
+import pathlib
+import subprocess
+import tempfile
 
 import click
 
@@ -31,6 +35,7 @@ def lint(ctx) -> None:
     if ctx.invoked_subcommand is None:
         ctx.invoke(go)
         ctx.invoke(proto)
+        ctx.invoke(it_labels)
 
 
 @lint.command()
@@ -44,6 +49,60 @@ def go() -> None:
         args=["golangci-lint", "run"],
         check=True,
     )
+
+
+@lint.command()
+def it_labels() -> None:
+    """
+    Checks integration specs have exactly one approved area label.
+    """
+    allowed = {
+        "area:caas",
+        "area:vmaas",
+        "area:bmaas",
+        "area:core",
+        "area:metering",
+        "area:networking",
+        "area:storage",
+        "area:ai-sdlc",
+    }
+    logging.info("Checking integration test area labels")
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        report_file = pathlib.Path(tmp_dir) / "it.json"
+        result = commands.run(
+            args=["ginkgo", "run", "--dry-run", f"--json-report={report_file}", "it"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise click.ClickException(result.stdout)
+        reports = json.loads(report_file.read_text())
+
+    error_count = 0
+    for report in reports:
+        for spec in report["SpecReports"]:
+            if spec["LeafNodeType"] != "It":
+                continue
+            label_groups = [
+                report["SuiteLabels"],
+                *(spec["ContainerHierarchyLabels"] or []),
+                spec["LeafNodeLabels"],
+            ]
+            areas = {label for group in label_groups for label in group or [] if label.startswith("area:")}
+            if len(areas) == 1 and areas <= allowed:
+                continue
+            name = " ".join([*(spec["ContainerHierarchyTexts"] or []), spec["LeafNodeText"]])
+            location = spec["LeafNodeLocation"]
+            logging.error(
+                "%s:%s: %s has invalid area labels: %s",
+                location["FileName"], location["LineNumber"], name, sorted(areas),
+            )
+            error_count += 1
+    if error_count > 0:
+        raise click.ClickException(
+            f"{error_count} integration specs must have exactly one of: {', '.join(sorted(allowed))}"
+        )
+    logging.info("All integration specs have exactly one approved area label")
 
 
 @lint.command()

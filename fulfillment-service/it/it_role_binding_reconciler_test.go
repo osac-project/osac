@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -38,7 +39,7 @@ import (
 const keycloakFixtureTimeout = 30 * time.Second
 const userCleanupRPCTimeout = 10 * time.Second
 
-var _ = Describe("Bootstrap cloud provider admin", func() {
+var _ = Describe("Bootstrap cloud provider admin", Label("area:core"), func() {
 	It("provisions the binding on the first API request and revokes access after deletion", func(ctx context.Context) {
 		username := "jit-admin-" + uuid.New()
 		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPost, "/users", map[string]any{
@@ -134,7 +135,7 @@ var _ = Describe("Bootstrap cloud provider admin", func() {
 	})
 })
 
-var _ = Describe("Role binding reconciler", func() {
+var _ = Describe("Role binding reconciler", Label("area:core"), func() {
 	var (
 		ctx            context.Context
 		client         privatev1.RoleBindingsClient
@@ -568,7 +569,7 @@ var _ = Describe("Role binding reconciler", func() {
 	})
 })
 
-var _ = Describe("RoleBinding references", func() {
+var _ = Describe("RoleBinding references", Label("area:core"), func() {
 	It("falls back to a shared role by name for a tenant RoleBinding", func() {
 		ctx := context.Background()
 		conn := tool.InternalView().AdminConn()

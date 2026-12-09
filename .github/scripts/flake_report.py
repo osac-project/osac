@@ -11,7 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-JOB_NAME = re.compile(r"^(Unit|Integration) repetition ([1-9][0-9]*) / (.+) / .+$")
+JOB_NAME = re.compile(r"^(Unit|Integration) repetition ([1-9][0-9]*) / (.+) / (.+)$")
 GROUPS = (("integration", "Integration tests"), ("unit", "Unit tests"))
 SLACK_SECTION_LIMIT = 2800
 FAILED_ICON = "\U0001f534"  # Red circle.
@@ -52,6 +52,10 @@ def is_valid_plan(plan: object, run: dict[str, Any]) -> bool:
             or suite.get("group") not in ("unit", "integration")
             or not isinstance(suite.get("id"), str)
             or not suite["id"]
+            or not isinstance(suite.get("test_jobs"), list)
+            or not suite["test_jobs"]
+            or any(not isinstance(name, str) or not name for name in suite["test_jobs"])
+            or len(set(suite["test_jobs"])) != len(suite["test_jobs"])
         ):
             return False
         key = (suite["group"], suite["id"])
@@ -72,9 +76,9 @@ def api_records(pages: object, field: str, issues: list[str]) -> list[dict[str, 
 
 
 def collect_jobs(
-    jobs: list[dict[str, Any]], run: dict[str, Any], expected: dict[tuple[str, str], int], issues: list[str]
-) -> dict[tuple[str, str], list[dict[str, Any]]]:
-    """Group this attempt's component jobs by suite, preserving unexpected results."""
+    jobs: list[dict[str, Any]], run: dict[str, Any], expected: dict[tuple[str, str, str], int], issues: list[str]
+) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
+    """Discover called test jobs and keep each matrix entry's repetitions separate."""
     suites = {key: [] for key in expected}
     seen = set()
     for job in jobs:
@@ -89,8 +93,8 @@ def collect_jobs(
             issues.append(f"Job {job['id']} belongs to another SHA/run attempt.")
             continue
 
-        group, iteration, name = match.groups()
-        key = (group.lower(), name)
+        group, iteration, parent, test_job = match.groups()
+        key = (group.lower(), parent, test_job)
         iteration = int(iteration)
         if expected and (key not in expected or iteration > expected[key]):
             issues.append(f"Unexpected test job: {job['name']}")
@@ -130,7 +134,9 @@ def collect_jobs(
     return suites
 
 
-def summarize_suite(group: str, name: str, jobs: list[dict[str, Any]], expected: int | None) -> dict[str, Any]:
+def summarize_suite(
+    group: str, name: str, test_job: str, jobs: list[dict[str, Any]], expected: int | None
+) -> dict[str, Any]:
     counts = Counter(job["conclusion"] for job in jobs)
     passed, failed = counts["success"], counts["failure"]
     other = len(jobs) - passed - failed - counts["cancelled"]
@@ -141,6 +147,7 @@ def summarize_suite(group: str, name: str, jobs: list[dict[str, Any]], expected:
     return {
         "group": group,
         "suite": name,
+        "test_job": test_job,
         "expected": expected,
         "passed": passed,
         "failed": failed,
@@ -174,12 +181,16 @@ def aggregate(
     if not is_valid_plan(plan, run):
         issues.append("Campaign metadata is unavailable or invalid; expected counts and the tested commit are unknown.")
         plan = None
-    expected = {(suite["group"], suite["id"]): plan["runs"] for suite in plan["suites"]} if plan else {}
+    expected = {
+        (suite["group"], suite["id"], test_job): plan["runs"]
+        for suite in (plan["suites"] if plan else [])
+        for test_job in suite["test_jobs"]
+    }
     run = run | {"test_sha": plan["test_sha"] if plan else None}
     jobs = collect_jobs(api_records(pages, "jobs", issues), run, expected, issues)
     suites = [
-        summarize_suite(group, name, observations, expected.get((group, name)))
-        for (group, name), observations in jobs.items()
+        summarize_suite(group, parent, test_job, observations, expected.get((group, parent, test_job)))
+        for (group, parent, test_job), observations in jobs.items()
     ]
     artifacts = collect_artifacts(api_records(artifact_pages, "artifacts", issues), run)
 
@@ -362,16 +373,22 @@ def grouped_suites(report: dict[str, Any]) -> list[tuple[str, list[dict[str, Any
 
 def suite_name(suite: dict[str, Any], *, slack: bool = False) -> str:
     match = re.fullmatch(r"(?:Unit tests|Integration test) \((.*)\)", suite["suite"])
-    name = html.escape(match.group(1) if match else suite["suite"]).replace("\n", " ")
+    name = match.group(1) if match else suite["suite"]
+    if suite["test_job"] and suite["test_job"] != name:
+        name += f" / {suite['test_job']}"
+    name = html.escape(name).replace("\n", " ")
     return name if slack else name.replace("|", "\\|")
 
 
 def suite_logs(suite: dict[str, Any], report: dict[str, Any]) -> dict[int, list[dict[str, Any]]]:
     """Match saved log archives to a suite, indexed by repetition number."""
     prefix = DIAGNOSTIC_PREFIXES.get((suite["group"], suite["suite"]))
-    if not prefix:
+    if prefix is None or not suite["test_job"]:
         return {}
     prefix = prefix.format(run_id=report["run"]["run_id"])
+    group = re.search(r"-group-[1-9][0-9]*$", suite["test_job"])
+    if group:
+        prefix += group[0]
     logs = {}
     for artifact in report["artifacts"]:
         match = re.fullmatch(
@@ -444,7 +461,7 @@ def render_execution_tables(report: dict[str, Any]) -> list[str]:
                 )
                 if failed:
                     failed_rows.append(row)
-                    failed_suites.add((suite["group"], suite["suite"]))
+                    failed_suites.add((suite["group"], suite["suite"], suite["test_job"]))
                 elif execution["conclusion"] == "cancelled":
                     cancelled_rows.append(row)
                 else:

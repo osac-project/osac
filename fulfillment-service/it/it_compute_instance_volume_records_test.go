@@ -47,7 +47,7 @@ const (
 	diskRegistrationIsolationHubID      = "00000000-0000-4000-8000-000000000000"
 )
 
-var _ = Describe("ComputeInstance Volume registration API contract", func() {
+var _ = Describe("ComputeInstance Volume registration API contract", Label("area:vmaas"), func() {
 	var (
 		network             resourceNetworkFixture
 		templateID          string

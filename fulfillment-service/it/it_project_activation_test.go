@@ -30,7 +30,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("System-attributed project activation", Label("project-activation"), func() {
+var _ = Describe("System-attributed project activation", Label("project-activation", "area:core"), func() {
 	It("activates tenant roots and named private-API projects without a synthetic User membership", func(ctx context.Context) {
 		conn := tool.InternalView().AdminConn()
 		tenants := privatev1.NewTenantsClient(conn)

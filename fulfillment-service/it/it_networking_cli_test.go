@@ -32,7 +32,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Networking CLI", Label("cli", "networking-cli"), func() {
+var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networking"), func() {
 	var (
 		c    ndClients
 		home string

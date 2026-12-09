@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -37,7 +38,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = Describe("deployed MCP server", func() {
+var _ = Describe("deployed MCP server", Label("area:ai-sdlc"), func() {
 	It("serves MCP tools through TLS with a user-scoped OAuth token", func() {
 		endpoint := strings.TrimSuffix(os.Getenv("IT_MCP_DEPLOYED_URL"), "/")
 		if endpoint == "" {

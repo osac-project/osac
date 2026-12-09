@@ -33,7 +33,7 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), func() {
+var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "area:bmaas"), func() {
 	It("rejects a cross-tenant DiskImage name without persisting a catalog item", func(ctx context.Context) {
 		_, conn := createCatalogItemTenantAdminFixture(ctx)
 		images := publicv1.NewDiskImagesClient(tool.ExternalView().UserConn())

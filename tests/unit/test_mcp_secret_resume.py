@@ -40,6 +40,7 @@ def test_browser_secret_wizard_uses_focused_project(monkeypatch: pytest.MonkeyPa
     assert environment["OSAC_SECRET_RESUME_NAME"] == "secret-name"
     assert environment["OSAC_SECRET_RESUME_USERNAME"] == "tenant1_admin"
     assert environment["OSAC_UI_BASE_URL"] == "https://osac-ui.example.test"
+    assert environment["PLAYWRIGHT_NO_COPY_PROMPT"] == "1"
     assert secret_id == "secret-id"
 
 

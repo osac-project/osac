@@ -39,6 +39,7 @@ def _browser_environment(
             "OSAC_SECRET_RESUME_USERNAME": username,
             "OSAC_SECRET_RESUME_PASSWORD": password,
             "OSAC_UI_BASE_URL": ui_url,
+            "PLAYWRIGHT_NO_COPY_PROMPT": "1",
         }
     )
     return environment

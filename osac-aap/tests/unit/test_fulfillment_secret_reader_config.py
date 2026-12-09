@@ -17,6 +17,9 @@ ISSUER_URL = "https://keycloak.example/realms/osac"
 API_URL = "https://fulfillment.example:8001"
 CREDENTIAL_NAME = "test-prefix-fulfillment-secret-reader"
 CLIENT_SECRET_FIXTURE = "fixture-client-secret"
+FLASHBLADE_CREDENTIAL_NAME = "test-prefix-flashblade-admin"
+FLASHBLADE_TOKEN_FIXTURE = "fixture-fb-api-token"
+FLASHBLADE_URL = "https://flashblade.example"
 
 
 @pytest.fixture
@@ -27,9 +30,12 @@ def controller_config(monkeypatch):
     monkeypatch.delenv("OSAC_AAP_SECRET_READER_ISSUER_URL", raising=False)
     monkeypatch.delenv("OSAC_AAP_SECRET_READER_API_URL", raising=False)
     monkeypatch.delenv("OSAC_AAP_SECRET_READER_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("PUREFB_API", raising=False)
+    monkeypatch.delenv("PUREFB_URL", raising=False)
 
     config = yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text())
     config.update(yaml.safe_load((CONFIG_AS_CODE / "roles/aap/vars/controller.yml").read_text()))
+    config["omit"] = "__omit__"
 
     return Templar(loader=DataLoader(), variables=config)
 
@@ -79,6 +85,53 @@ def test_registers_fulfillment_secret_reader_credential(controller_config, monke
 def test_omits_reader_credentials_without_a_fulfillment_issuer(controller_config):
     assert controller_config.template("{{ controller_credential_types }}") == []
     assert controller_config.template("{{ controller_credentials }}") == []
+
+
+def test_registers_flashblade_admin_credential(controller_config, monkeypatch):
+    monkeypatch.setenv("PUREFB_API", FLASHBLADE_TOKEN_FIXTURE)
+    monkeypatch.setenv("PUREFB_URL", FLASHBLADE_URL)
+
+    credential_types = controller_config.template("{{ controller_credential_types }}")
+    credentials = controller_config.template("{{ controller_credentials }}")
+    [credential_type] = [item for item in credential_types if item["name"] == FLASHBLADE_CREDENTIAL_NAME]
+    [credential] = [item for item in credentials if item["name"] == FLASHBLADE_CREDENTIAL_NAME]
+
+    assert credential_type["kind"] == "cloud"
+    assert credential["credential_type"] == FLASHBLADE_CREDENTIAL_NAME
+    assert credential["organization"] == "test-org"
+    assert credential["update_secrets"] is True
+    assert credential["inputs"] == {
+        "api_token": FLASHBLADE_TOKEN_FIXTURE,
+        "fb_url": FLASHBLADE_URL,
+    }
+
+    inputs = credential_type["inputs"]
+    fields = {field["id"]: field for field in inputs["fields"]}
+    assert set(inputs["required"]) == set(fields) == set(credential["inputs"])
+    assert all(field["type"] == "string" for field in fields.values())
+    assert fields["api_token"]["secret"] is True
+
+    # Controller's credential-types role restores the split opening braces.
+    injectors = json.loads(credential_type["injectors"].replace("{  {", "{{"))
+    assert injectors == {
+        "env": {
+            "PUREFB_API": "{{ api_token }}",
+            "PUREFB_URL": "{{ fb_url }}",
+        }
+    }
+
+
+def test_flashblade_admin_credential_is_bound_only_to_realm_provisioning(controller_config, monkeypatch):
+    monkeypatch.setenv("PUREFB_API", FLASHBLADE_TOKEN_FIXTURE)
+    monkeypatch.setenv("PUREFB_URL", FLASHBLADE_URL)
+
+    templates = controller_config.template("{{ controller_templates }}")
+    [template] = [item for item in templates if item["name"] == "test-prefix-provision-pure-realms"]
+    assert template["playbook"] == "osac-aap/playbook_osac_provision_pure_realms.yml"
+    assert template["credentials"] == [FLASHBLADE_CREDENTIAL_NAME]
+
+    bound = [item["name"] for item in templates if item.get("credentials") == [FLASHBLADE_CREDENTIAL_NAME]]
+    assert bound == ["test-prefix-provision-pure-realms"]
 
 
 @pytest.mark.parametrize(

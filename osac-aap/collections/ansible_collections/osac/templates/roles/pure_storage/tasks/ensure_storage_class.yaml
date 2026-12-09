@@ -86,8 +86,8 @@
     msg: >-
       Pure CSI driver ({{ pure_storage_csi_provisioner }}) is not installed on
       the target cluster. StorageClasses cannot be created without the driver.
-      Install the Pure CSI driver via osac-installer with PURE_ENABLED=true
-      (see docs/storage/providers/pure.md) before onboarding Pure Storage tenants.
+      Install the Pure CSI driver before onboarding Pure Storage tenants; see
+      osac-aap/tests/manual/pure/pure-csi-driver-installation.md.
       This check runs on every invocation to catch driver removal on clusters
       with existing StorageClasses.
   when: _pure_csi_driver_check.resources | length == 0

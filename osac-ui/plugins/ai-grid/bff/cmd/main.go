@@ -54,13 +54,11 @@ func run() error {
 	defer func() { _ = client.Close() }()
 
 	var hubClient *hub.Client
-	hubURL := "off"
 	if !cfg.PluginEnabled() {
 		hubClient, err = hub.New(hub.Config{URL: cfg.HubAPIURL, CAFile: cfg.HubCAFile})
 		if err != nil {
 			return err
 		}
-		hubURL = hubClient.URL()
 	}
 
 	// The browser's Connect calls to the backend's own RPCs, on the same address as the gRPC client.
@@ -78,7 +76,6 @@ func run() error {
 		return err
 	}
 	app.WithRelay(connectRelay)
-	persesURL := "off"
 	if cfg.PersesURL != "" {
 		persesRelay, err := perses.New(perses.Config{
 			URL:        cfg.PersesURL,
@@ -93,7 +90,6 @@ func run() error {
 			return err
 		}
 		app.WithPerses(persesRelay)
-		persesURL = persesRelay.URL()
 	}
 	authMode := "standalone-proxy-headers+ssar"
 	if cfg.PluginEnabled() {
@@ -111,7 +107,15 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("starting server", "addr", srv.Addr, "tls", cfg.TLSEnabled(), "authMode", authMode, "version", api.Version, "backend", cfg.BackendAddress, "connectRelay", connectRelay.URL(), "backendTLS", cfg.BackendCAFile != "", "hub", hubURL, "perses", persesURL)
+		logger.Info("starting server",
+			"port", cfg.Port,
+			"tls", cfg.TLSEnabled(),
+			"authMode", authMode,
+			"version", api.Version,
+			"backendTLS", cfg.BackendCAFile != "",
+			"hubEnabled", hubClient != nil,
+			"persesEnabled", cfg.PersesURL != "",
+		)
 		var serveErr error
 		if cfg.TLSEnabled() {
 			serveErr = srv.ListenAndServeTLS(cfg.CertFile, cfg.KeyFile)

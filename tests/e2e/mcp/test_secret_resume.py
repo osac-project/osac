@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import subprocess
 from collections.abc import Callable, Iterator
@@ -19,6 +20,7 @@ from tests.e2e.mcp.helpers import discover_id
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _UI_ROOT = _REPO_ROOT / "osac-ui"
 _BROWSER_TIMEOUT_SECONDS = 300
+_SECRET_ID_PATTERN = re.compile(r"^OSAC_SECRET_RESUME_ID=(\S+)$", re.MULTILINE)
 
 
 def _browser_command() -> list[str]:
@@ -43,7 +45,7 @@ def _browser_environment(
 
 def _run_browser_secret_wizard(
     *, secret_name: str, secret_value: str, username: str, password: str, ui_url: str
-) -> None:
+) -> str:
     result = subprocess.run(
         _browser_command(),
         cwd=_UI_ROOT,
@@ -61,6 +63,10 @@ def _run_browser_secret_wizard(
     if result.returncode != 0:
         sanitized_output = output.replace(secret_value, "[redacted]")
         raise AssertionError(f"Browser Secret creation failed:\n{sanitized_output}")
+    secret_ids = set(_SECRET_ID_PATTERN.findall(output))
+    if len(secret_ids) != 1:
+        raise AssertionError("Browser Secret creation did not return exactly one resource ID")
+    return secret_ids.pop()
 
 
 def _secret_items(client: MCPClient, secret_name: str) -> list[dict[str, Any]]:
@@ -84,14 +90,16 @@ def browser_secret(
     secret_name = unique_name("mcp-secret-resume")
     secret_value = secrets.token_urlsafe(32)
     ui_url = env("OSAC_UI_BASE_URL", f"https://osac-ui-{namespace}.{cluster_domain}")
-    _run_browser_secret_wizard(
+    browser_secret_id = _run_browser_secret_wizard(
         secret_name=secret_name, secret_value=secret_value, username=jwt_username, password=jwt_password, ui_url=ui_url
     )
 
     owner = mcp_client_factory()
-    secret_id: str | None = None
+    secret_id: str | None = browser_secret_id
     try:
-        secret_id = discover_id(owner, "secret_reference", by_name=secret_name)
+        discovered_id = discover_id(owner, "secret_reference", by_name=secret_name)
+        if discovered_id != browser_secret_id:
+            raise AssertionError("MCP discovered an unexpected Secret resource")
         yield {"id": secret_id, "name": secret_name, "value": secret_value}
     finally:
         owner.close()

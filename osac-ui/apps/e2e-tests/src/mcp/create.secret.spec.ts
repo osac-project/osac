@@ -48,5 +48,10 @@ test('creates a Secret through the existing wizard', async ({ page }) => {
     await page.getByRole('button', { name: 'Create' }).click();
     await expect(page).toHaveURL(/\/secrets\/[^/]+$/);
     await expect(page.getByRole('heading', { name: secretName, exact: true })).toBeVisible();
+    const secretId = new URL(page.url()).pathname.split('/').filter(Boolean).pop();
+    if (!secretId) {
+      throw new Error('The Secret details URL did not contain a resource ID.');
+    }
+    logProgress(flow, `OSAC_SECRET_RESUME_ID=${secretId}`);
   });
 });

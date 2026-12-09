@@ -740,6 +740,8 @@ func TestWatchRenewalPausesSpokesUntilReplacementOpens(t *testing.T) {
 		require.Equal(t, "True", available())
 
 		time.Sleep(maasHubProbeTimeout / 2)
+		synctest.Wait()
+		require.Equal(t, "True", available(), "the hub stays available during the renewal interval")
 		replacement, err := open(watcherCtx, metav1.ListOptions{})
 		require.NoError(t, err)
 		synctest.Wait()
@@ -1452,83 +1454,83 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 	client := &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{
 		manual.GetId(): manual, auto.GetId(): auto,
 	}}
-	kubeClient := projectedSpokeTestClientWithIDs(t, manual.GetId(), auto.GetId())
+	kubeClient := projectedSpokeTestClientWithIDs(t, "hub-id", manual.GetId(), auto.GetId())
 	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"}}
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	})
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
 
-	require.NoError(t, reconciler.reconcileSpokeSnapshot(context.Background(), hub, remote, nil, nil))
-	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", manual.GetId(), "Available").Reason)
-	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available").Reason)
-	// Simulate an earlier observation without relying on wall-clock sleeps.
-	previous := metav1.NewTime(time.Now().UTC().Add(-time.Hour).Truncate(time.Second))
-	stored := &v1alpha1.WorkloadCluster{}
-	require.NoError(t, kubeClient.Get(t.Context(), types.NamespacedName{Namespace: "osac", Name: auto.GetId()}, stored))
-	for i := range stored.Status.Conditions {
-		stored.Status.Conditions[i].LastTransitionTime = previous
-		stored.Status.Conditions[i].LastObservedTime = previous
-	}
-	require.NoError(t, kubeClient.Status().Update(t.Context(), stored))
-	require.NoError(t, reconciler.reconcileSpokeSnapshot(t.Context(), hub, remote, nil, nil))
-	observed := projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available")
-	require.True(t, previous.Equal(&observed.LastTransitionTime))
-	require.True(t, previous.Before(&observed.LastObservedTime))
+	synctest.Test(t, func(t *testing.T) {
+		failFirstList := true
+		remote.PrependReactor("list", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if failFirstList {
+				failFirstList = false
+				return true, nil, apierrors.NewServiceUnavailable("list temporarily unavailable")
+			}
+			return false, nil, nil
+		})
+		confirm := make(chan struct{})
+		remote.PrependReactor("get", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+			<-confirm
+			return false, nil, nil
+		})
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+		defer queue.ShutDown()
+		go reconciler.runManagedClusterQueue(hub, remote, queue)
+		queue.Add(maasQueueKey{health: t.Context(), ready: true})
+		synctest.Wait()
+		require.Empty(t, projectedMaaSTestConditionStatus(t, kubeClient, hub.Namespace, hub.Name, "Available"),
+			"a failed list must not publish readiness")
+		time.Sleep(time.Second) // Let the queue retry the failed list.
+		synctest.Wait()
+		hubStatus := projectedMaaSTestConditionStatus(t, kubeClient, hub.Namespace, hub.Name, "Available")
+		_, prematurelyMissing := projectedMaaSTestConditionIfExists(t, kubeClient, hub.Namespace, auto.GetId(), "Available")
+		close(confirm)
+		require.Equal(t, "True", hubStatus, "a slow spoke Get must not block hub readiness")
+		require.False(t, prematurelyMissing, "the snapshot alone cannot confirm absence")
+		synctest.Wait()
+		require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, hub.Namespace, manual.GetId(), "Available").Reason)
+		observed := projectedMaaSTestCondition(t, kubeClient, hub.Namespace, auto.GetId(), "Available")
+		require.Equal(t, "ManagedClusterNotFound", observed.Reason)
+
+		time.Sleep(time.Second)
+		queue.Add(maasQueueKey{health: t.Context(), ready: true})
+		synctest.Wait()
+		refreshed := projectedMaaSTestCondition(t, kubeClient, hub.Namespace, auto.GetId(), "Available")
+		require.True(t, observed.LastTransitionTime.Equal(&refreshed.LastTransitionTime))
+		require.True(t, observed.LastObservedTime.Before(&refreshed.LastObservedTime))
+	})
 	require.Contains(t, client.registrations, manual.GetId())
 	require.Contains(t, client.registrations, auto.GetId())
 	require.Zero(t, client.deleteCalls)
 }
 
-func TestReconcileSnapshotQueuesEveryPresentSpokeIndependently(t *testing.T) {
-	managedClusterNames := []string{"first-cluster", "second-cluster"}
-	registrations := make(map[string]*privatev1.WorkloadCluster, len(managedClusterNames))
-	projectedIDs := make([]string, 0, len(managedClusterNames))
-	managedClusters := make([]runtime.Object, 0, len(managedClusterNames))
-	managedClusterSnapshot := make([]unstructured.Unstructured, 0, len(managedClusterNames))
-	for index, name := range managedClusterNames {
-		id := fmt.Sprintf("spoke-%d", index)
-		projectedIDs = append(projectedIDs, id)
-		registrations[id] = privatev1.WorkloadCluster_builder{
-			Id:       id,
-			Metadata: privatev1.Metadata_builder{Name: name, Tenant: sharedTenant}.Build(),
-			Spec: privatev1.WorkloadClusterSpec_builder{MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
-				MaasHub: privatev1.WorkloadClusterLocalReference_builder{Id: "hub-id"}.Build(),
-			}.Build()}.Build(),
-		}.Build()
-		managedCluster := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": "cluster.open-cluster-management.io/v1",
-			"kind":       "ManagedCluster",
-			"metadata":   map[string]any{"name": name},
-		}}
-		managedClusters = append(managedClusters, managedCluster)
-		managedClusterSnapshot = append(managedClusterSnapshot, *managedCluster)
-	}
-	workloadClustersClient := &maasTestWorkloadClustersClient{registrations: registrations}
-	kubeClient := projectedSpokeTestClientWithIDs(t, projectedIDs...)
-	hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"}}
-	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managedClusterGVR: "ManagedClusterList",
-	}, managedClusters...)
+func TestEnqueueSpokeSnapshotIncludesObservedAndRegisteredNames(t *testing.T) {
+	hubID := "hub-id"
+	spoke := testMaaSSpokeRegistration("spoke-id", "")
+	spoke.GetSpec().GetMaasSpokeConfig().SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{Id: hubID}.Build())
+	spoke.GetSpec().GetMaasSpokeConfig().SetManagedClusterName("registered")
+	other := proto.Clone(spoke).(*privatev1.WorkloadCluster)
+	other.GetSpec().GetMaasSpokeConfig().SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{Id: "other-hub"}.Build())
+	other.GetSpec().GetMaasSpokeConfig().SetManagedClusterName("other-spoke")
+	reconciler := &MaaSWorkloadClusterReconciler{WorkloadClustersClient: &maasTestWorkloadClustersClient{
+		registrations: map[string]*privatev1.WorkloadCluster{"spoke-id": spoke, "other-id": other},
+	}}
+	snapshot := make([]unstructured.Unstructured, 2)
+	snapshot[0].SetName("registered")
+	snapshot[1].SetName("new-on-acm")
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	defer queue.ShutDown()
-	reconciler := &MaaSWorkloadClusterReconciler{
-		Client: kubeClient, WorkloadClustersClient: workloadClustersClient, namespace: "osac",
-	}
 
-	require.NoError(t, reconciler.reconcileSpokeSnapshot(context.Background(), hub, remote, managedClusterSnapshot, queue))
-	require.Equal(t, len(managedClusterNames), queue.Len(), "every snapshot entry must be queued before draining the workqueue")
-	queued := make(map[string]struct{}, len(managedClusterNames))
-	for range managedClusterNames {
-		name, shutdown := queue.Get()
-		require.False(t, shutdown)
-		queued[name.spoke] = struct{}{}
-		queue.Done(name)
-		queue.Forget(name)
+	require.NoError(t, reconciler.enqueueSpokeSnapshot(t.Context(), hubID, snapshot, queue))
+	var names []string
+	for queue.Len() > 0 {
+		key, _ := queue.Get()
+		names = append(names, key.spoke)
+		queue.Done(key)
 	}
-	require.Equal(t, map[string]struct{}{
-		"first-cluster": {}, "second-cluster": {},
-	}, queued, "a spoke reconciliation failure must not prevent other snapshot entries from being queued")
+	require.ElementsMatch(t, []string{"registered", "new-on-acm"}, names)
 }
 
 func TestMarkSpokesUnreachableResumesPastAlreadyMarkedPages(t *testing.T) {
@@ -1671,7 +1673,7 @@ func TestDeletedManagedClusterKeepsRegistrationsAndMarksThemUnavailable(t *testi
 	}}
 	kubeClient := projectedSpokeTestClientWithIDs(t, registration.GetId(), auto.GetId())
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
-	require.NoError(t, reconciler.reconcileDeletedManagedCluster(context.Background(), "hub-id", "manual-cluster"))
+	require.NoError(t, reconciler.reconcileMissingManagedCluster(context.Background(), "hub-id", "manual-cluster"))
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available").Reason)
 	require.Contains(t, client.registrations, registration.GetId())

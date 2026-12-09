@@ -1489,6 +1489,10 @@
                       "type": "string",
                       "description": "Comma-separated list of supported base domains"
                     },
+                    "CI_GUEST_INGRESS_IP_RANGE": {
+                      "type": "string",
+                      "description": "Provider-reserved IPv4 range for guest ingress VIPs. Required by the CI CaaS template"
+                    },
                     "EXTERNAL_ACCESS_API_INTERNAL_NETWORK": {
                       "type": "string",
                       "description": "Internal network CIDR for API access"

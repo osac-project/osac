@@ -57,6 +57,7 @@ const QuotaThresholdDialog = ({
   const [customDimension, setCustomDimension] = useState('');
   const [percent, setPercent] = useState('');
   const [error, setError] = useState<string>();
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -66,6 +67,7 @@ const QuotaThresholdDialog = ({
     setCustomDimension('');
     setPercent(existing?.spec?.percent?.toString() ?? '');
     setError(undefined);
+    setSubmitted(false);
   }, [existing, initialDimension, isOpen]);
 
   const options = useMemo(() => {
@@ -84,7 +86,8 @@ const QuotaThresholdDialog = ({
   const percentNumber = Number(percent);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
-  const duplicate = !existing && dimensionId !== '' && takenDimensions.includes(dimensionId);
+  const duplicate =
+    !existing && !submitted && dimensionId !== '' && takenDimensions.includes(dimensionId);
   const isValid =
     dimensionId !== '' &&
     !disabledDimension &&
@@ -103,6 +106,7 @@ const QuotaThresholdDialog = ({
       return;
     }
     setError(undefined);
+    setSubmitted(true);
     try {
       await saveThreshold({
         tenant,
@@ -116,6 +120,7 @@ const QuotaThresholdDialog = ({
       });
       onClose();
     } catch (caught) {
+      setSubmitted(false);
       setError(getErrorMessage(caught));
     }
   };

@@ -55,6 +55,7 @@ const QuotaRequestDialog = ({
   const [customDimension, setCustomDimension] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState<string>();
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -64,6 +65,7 @@ const QuotaRequestDialog = ({
     setCustomDimension('');
     setValue('');
     setError(undefined);
+    setSubmitted(false);
   }, [isOpen]);
 
   const options = useMemo(() => {
@@ -73,11 +75,13 @@ const QuotaRequestDialog = ({
     ]);
     return [...ids]
       .filter(
-        (id) => isQuotaDimensionEnabled(id, enabledServices) && !pendingDimensions.includes(id),
+        (id) =>
+          isQuotaDimensionEnabled(id, enabledServices) &&
+          (submitted || !pendingDimensions.includes(id)),
       )
       .map(describeQuotaDimension)
       .sort((left, right) => left.label.localeCompare(right.label));
-  }, [enabledServices, pendingDimensions, suggestedDimensions]);
+  }, [enabledServices, pendingDimensions, submitted, suggestedDimensions]);
 
   const isSaving = createRequest.isPending;
   const closeIfIdle = () => {
@@ -89,17 +93,15 @@ const QuotaRequestDialog = ({
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
-  const isValid =
-    dimensionId !== '' &&
-    !disabledDimension &&
-    !pendingDimensions.includes(dimensionId) &&
-    isQuotaValue(value);
+  const pending = !submitted && dimensionId !== '' && pendingDimensions.includes(dimensionId);
+  const isValid = dimensionId !== '' && !disabledDimension && !pending && isQuotaValue(value);
 
   const save = async () => {
     if (!isValid) {
       return;
     }
     setError(undefined);
+    setSubmitted(true);
     try {
       await createRequest.mutateAsync({
         object: {
@@ -110,6 +112,7 @@ const QuotaRequestDialog = ({
       addToast({ title: t('Quota increase requested'), variant: 'success' });
       onClose();
     } catch (caught) {
+      setSubmitted(false);
       setError(getErrorMessage(caught));
     }
   };

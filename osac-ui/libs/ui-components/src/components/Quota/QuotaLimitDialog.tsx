@@ -69,6 +69,7 @@ const QuotaLimitDialog = ({
   const [customDimension, setCustomDimension] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState<string>();
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -78,6 +79,7 @@ const QuotaLimitDialog = ({
     setCustomDimension('');
     setValue(existing?.spec?.value?.toString() ?? '');
     setError(undefined);
+    setSubmitted(false);
   }, [existing, initialDimension, isOpen]);
 
   const dimensionOptions = useMemo(() => {
@@ -94,7 +96,10 @@ const QuotaLimitDialog = ({
   const dimensionId = customDimension.trim() || dimension;
   const selectedInfo = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const duplicate =
-    !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
+    !existing &&
+    !submitted &&
+    dimensionId !== '' &&
+    takenDimensions.some((taken) => taken === dimensionId);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
@@ -111,6 +116,7 @@ const QuotaLimitDialog = ({
       return;
     }
     setError(undefined);
+    setSubmitted(true);
     try {
       if (existing) {
         await updateLimit.mutateAsync({
@@ -147,6 +153,7 @@ const QuotaLimitDialog = ({
       });
       onClose();
     } catch (caught) {
+      setSubmitted(false);
       setError(getErrorMessage(caught));
     }
   };

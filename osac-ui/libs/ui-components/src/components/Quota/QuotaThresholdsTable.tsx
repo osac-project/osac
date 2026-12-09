@@ -280,11 +280,11 @@ const QuotaThresholdsTable = ({
                       <Td dataLabel={t('Warning at')}>
                         <Stack>
                           <StackItem>{t('{{percent}}% of limit', { percent })}</StackItem>
-                          {!threshold ? (
-                            <StackItem>
-                              <Content component="small">{t('Default')}</Content>
-                            </StackItem>
-                          ) : null}
+                          <StackItem>
+                            <Content component="small">
+                              {threshold ? t('Set') : t('Default')}
+                            </Content>
+                          </StackItem>
                         </Stack>
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>

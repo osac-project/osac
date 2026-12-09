@@ -64,6 +64,7 @@ const QuotaDefaultLimitDialog = ({
   const [customDimension, setCustomDimension] = useState('');
   const [value, setValue] = useState('');
   const [error, setError] = useState<string>();
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -73,6 +74,7 @@ const QuotaDefaultLimitDialog = ({
     setCustomDimension('');
     setValue(existing?.spec?.value?.toString() ?? '');
     setError(undefined);
+    setSubmitted(false);
   }, [existing, initialDimension, isOpen]);
 
   const options = useMemo(() => {
@@ -91,7 +93,10 @@ const QuotaDefaultLimitDialog = ({
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;
   const duplicate =
-    !existing && dimensionId !== '' && takenDimensions.some((taken) => taken === dimensionId);
+    !existing &&
+    !submitted &&
+    dimensionId !== '' &&
+    takenDimensions.some((taken) => taken === dimensionId);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
@@ -107,6 +112,7 @@ const QuotaDefaultLimitDialog = ({
       return;
     }
     setError(undefined);
+    setSubmitted(true);
     try {
       if (value === '0') {
         // 0 means no default; clearing keeps one meaning instead of storing a
@@ -144,6 +150,7 @@ const QuotaDefaultLimitDialog = ({
       });
       onClose();
     } catch (caught) {
+      setSubmitted(false);
       setError(getErrorMessage(caught));
     }
   };

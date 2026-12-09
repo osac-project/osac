@@ -95,6 +95,7 @@ SUBNET_KEYS = {
     "phase",
 }
 SAFE_INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 SUBNET_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_CONTEXT_KEYS = {"external_ip", "destination"}
@@ -142,6 +143,39 @@ ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT = "management-capable"
 ATTACHMENTS_TENANT_KEY_PAIR_CHECK = (
     "CHECK ((virtual_network_uid IS NULL) = (subnet_uid IS NULL))"
 )
+ATTACHMENT_INDEX_STATEMENTS = (
+    "CREATE INDEX attachments_by_vn ON attachments(virtual_network_uid)",
+    "CREATE INDEX attachments_by_subnet ON attachments(subnet_uid)",
+)
+
+
+def _attachment_table_ddl(table_name: str, *, management_capable: bool) -> str:
+    if management_capable:
+        tenant_key_columns = (
+            "virtual_network_uid TEXT REFERENCES virtual_networks(uid),\n"
+            "                subnet_uid TEXT REFERENCES subnets(uid)"
+        )
+        key_pair_check = f",\n                {ATTACHMENTS_TENANT_KEY_PAIR_CHECK}"
+    else:
+        tenant_key_columns = (
+            "virtual_network_uid TEXT NOT NULL REFERENCES virtual_networks(uid),\n"
+            "                subnet_uid TEXT NOT NULL REFERENCES subnets(uid)"
+        )
+        key_pair_check = ""
+    return (
+        f"CREATE TABLE {table_name} (\n"
+        "                uid TEXT NOT NULL PRIMARY KEY,\n"
+        "                fulfillment_id TEXT NOT NULL UNIQUE,\n"
+        "                tenant_id TEXT NOT NULL,\n"
+        "                external_ip_uid TEXT NOT NULL UNIQUE"
+        " REFERENCES external_ips(uid),\n"
+        f"                {tenant_key_columns},\n"
+        "                external_address TEXT NOT NULL UNIQUE,\n"
+        "                phase TEXT NOT NULL,\n"
+        "                payload TEXT NOT NULL"
+        f"{key_pair_check}\n"
+        "            )"
+    )
 NAT_GATEWAY_CONTEXT_KEYS = {"external_ip", "virtual_network"}
 NAT_GATEWAY_PHASES = {"provisioning", "ready", "deleting"}
 NAT_GATEWAY_PROVIDER_KEYS = {
@@ -471,6 +505,8 @@ def _management_attachment_provider(provider: Any) -> dict[str, str]:
     for key in ("host_name", "host_interface", "external_interface"):
         if not isinstance(provider[key], str) or not provider[key] or provider[key] != provider[key].strip():
             raise StateError(f"ExternalIPAttachment management provider {key} is required")
+    if not SAFE_HOST_NAME.fullmatch(provider["host_name"]):
+        raise StateError("ExternalIPAttachment management provider host_name is invalid")
     for key in ("host_interface", "external_interface"):
         if not SAFE_INTERFACE_NAME.fullmatch(provider[key]):
             raise StateError(f"ExternalIPAttachment management provider {key} is invalid")
@@ -954,18 +990,10 @@ class StateStore:
                     "SELECT count(*) FROM attachments"
                 ).fetchone()[0]
                 connection.execute(
-                    f"""CREATE TABLE attachments_management_capable (
-                        uid TEXT NOT NULL PRIMARY KEY,
-                        fulfillment_id TEXT NOT NULL UNIQUE,
-                        tenant_id TEXT NOT NULL,
-                        external_ip_uid TEXT NOT NULL UNIQUE REFERENCES external_ips(uid),
-                        virtual_network_uid TEXT REFERENCES virtual_networks(uid),
-                        subnet_uid TEXT REFERENCES subnets(uid),
-                        external_address TEXT NOT NULL UNIQUE,
-                        phase TEXT NOT NULL,
-                        payload TEXT NOT NULL,
-                        {ATTACHMENTS_TENANT_KEY_PAIR_CHECK}
-                    )"""
+                    _attachment_table_ddl(
+                        "attachments_management_capable",
+                        management_capable=True,
+                    )
                 )
                 connection.execute(
                     """INSERT INTO attachments_management_capable
@@ -985,15 +1013,10 @@ class StateStore:
                 connection.execute(
                     "ALTER TABLE attachments_management_capable RENAME TO attachments"
                 )
-                connection.execute(
-                    "CREATE INDEX attachments_by_vn ON attachments(virtual_network_uid)"
-                )
-                connection.execute(
-                    "CREATE INDEX attachments_by_subnet ON attachments(subnet_uid)"
-                )
+                for statement in ATTACHMENT_INDEX_STATEMENTS:
+                    connection.execute(statement)
                 self._validate_external_ip_attachment_schema(connection)
-                for (uid,) in connection.execute("SELECT uid FROM attachments"):
-                    self._attachment_for_uid(connection, uid)
+                self._validate_attachment_payloads(connection)
                 if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                     raise StateCorrupt(
                         "AgentlessNet ExternalIPAttachment rebuild broke a foreign-key reference"
@@ -1060,24 +1083,10 @@ class StateStore:
     @staticmethod
     def _create_external_ip_attachment_schema(connection: sqlite3.Connection) -> None:
         connection.execute(
-            """CREATE TABLE attachments (
-                uid TEXT NOT NULL PRIMARY KEY,
-                fulfillment_id TEXT NOT NULL UNIQUE,
-                tenant_id TEXT NOT NULL,
-                external_ip_uid TEXT NOT NULL UNIQUE REFERENCES external_ips(uid),
-                virtual_network_uid TEXT NOT NULL REFERENCES virtual_networks(uid),
-                subnet_uid TEXT NOT NULL REFERENCES subnets(uid),
-                external_address TEXT NOT NULL UNIQUE,
-                phase TEXT NOT NULL,
-                payload TEXT NOT NULL
-            )"""
+            _attachment_table_ddl("attachments", management_capable=False)
         )
-        connection.execute(
-            "CREATE INDEX attachments_by_vn ON attachments(virtual_network_uid)"
-        )
-        connection.execute(
-            "CREATE INDEX attachments_by_subnet ON attachments(subnet_uid)"
-        )
+        for statement in ATTACHMENT_INDEX_STATEMENTS:
+            connection.execute(statement)
 
     @staticmethod
     def _create_nat_gateway_schema(connection: sqlite3.Connection) -> None:
@@ -1488,8 +1497,7 @@ class StateStore:
             self._external_ip_pool_for_uid(connection, uid)
         for (uid,) in connection.execute("SELECT uid FROM external_ips"):
             self._external_ip_for_uid(connection, uid)
-        for (uid,) in connection.execute("SELECT uid FROM attachments"):
-            self._attachment_for_uid(connection, uid)
+        self._validate_attachment_payloads(connection)
         for (uid,) in connection.execute("SELECT uid FROM nat_gateways"):
             self._nat_gateway_for_uid(connection, uid)
 
@@ -1933,6 +1941,23 @@ class StateStore:
             raise StateError("NetworkAttachment Subnet belongs to another VirtualNetwork")
         _validate_network_attachment_for_subnet(entry, subnet)
         return parent, subnet
+
+    @staticmethod
+    def _validate_attachment_payloads(connection: sqlite3.Connection) -> None:
+        for row in connection.execute(
+            """SELECT uid, fulfillment_id, tenant_id, external_ip_uid,
+                      virtual_network_uid, subnet_uid, external_address, phase, payload
+               FROM attachments"""
+        ):
+            try:
+                entry = json.loads(row[8])
+            except (json.JSONDecodeError, TypeError) as error:
+                raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
+            _validate_external_ip_attachment_entry(entry)
+            if tuple(row) != StateStore._row_for_attachment_entry(entry):
+                raise StateCorrupt(
+                    "ExternalIPAttachment indexed state does not match its payload"
+                )
 
     @staticmethod
     def _attachment_for_uid(connection: sqlite3.Connection, uid: str):
@@ -3180,6 +3205,76 @@ class StateStore:
             return False
         return existing["context"] == requested["context"]
 
+    @staticmethod
+    def _require_attachment_ownership(
+        existing: dict[str, Any], fulfillment_id: str, tenant_id: str
+    ) -> None:
+        if any(
+            existing[key] != value
+            for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
+        ):
+            raise StateError("ExternalIPAttachment identity does not match saved state")
+
+    @classmethod
+    def _require_attachment_identity(
+        cls, existing: dict[str, Any], requested: dict[str, Any]
+    ) -> None:
+        if not cls._attachment_identity_matches(existing, requested):
+            raise StateError("ExternalIPAttachment identity does not match saved state")
+        if existing["phase"] == "deleting":
+            raise StateError("ExternalIPAttachment is already deleting")
+
+    def _require_new_attachment_row(
+        self,
+        connection: sqlite3.Connection,
+        requested: dict[str, Any],
+        *,
+        existing: dict[str, Any] | None = None,
+    ) -> None:
+        self._require_unique_attachment_fulfillment_id(
+            connection, requested["uid"], requested["fulfillment_id"]
+        )
+        self._require_external_ip_consumer_exclusive(
+            connection,
+            "attachments",
+            requested["uid"],
+            requested["external_ip_uid"],
+            requested["external_address"],
+        )
+        if existing is not None:
+            self._require_attachment_identity(existing, requested)
+
+    @staticmethod
+    def _insert_attachment_row(
+        connection: sqlite3.Connection, requested: dict[str, Any]
+    ) -> None:
+        connection.execute(
+            """INSERT INTO attachments
+               (uid, fulfillment_id, tenant_id, external_ip_uid,
+                virtual_network_uid, subnet_uid, external_address,
+                phase, payload)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            StateStore._row_for_attachment_entry(requested),
+        )
+
+    @staticmethod
+    def _write_attachment_phase(
+        connection: sqlite3.Connection,
+        uid: str,
+        entry: dict[str, Any],
+        phase: str,
+    ) -> dict[str, Any]:
+        updated = {**entry, "phase": phase}
+        connection.execute(
+            "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
+            (
+                updated["phase"],
+                json.dumps(updated, sort_keys=True, separators=(",", ":")),
+                uid,
+            ),
+        )
+        return updated
+
     def ensure_external_ip_attachment(
         self,
         uid: str,
@@ -3237,25 +3332,11 @@ class StateStore:
                 self._validate_attachment_dependencies(
                     connection, requested, require_ready=True
                 )
-                self._require_external_ip_consumer_exclusive(
-                    connection,
-                    "attachments",
-                    uid,
-                    requested["external_ip_uid"],
-                    requested["external_address"],
-                )
                 existing = self._attachment_for_uid(connection, uid)
                 self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
-                self._require_unique_attachment_fulfillment_id(
-                    connection, uid, fulfillment_id
+                self._require_new_attachment_row(
+                    connection, requested, existing=existing
                 )
-                if existing is not None:
-                    if not self._attachment_identity_matches(existing, requested):
-                        raise StateError(
-                            "ExternalIPAttachment identity does not match saved state"
-                        )
-                    if existing["phase"] == "deleting":
-                        raise StateError("ExternalIPAttachment is already deleting")
                 if check_mode:
                     return requested, existing is None
 
@@ -3270,21 +3351,8 @@ class StateStore:
                         self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                         if current != existing:
                             raise StateError("ExternalIPAttachment state changed during reservation")
-                        self._require_external_ip_consumer_exclusive(
-                            connection,
-                            "attachments",
-                            uid,
-                            requested["external_ip_uid"],
-                            requested["external_address"],
-                        )
-                        connection.execute(
-                            """INSERT INTO attachments
-                               (uid, fulfillment_id, tenant_id, external_ip_uid,
-                                virtual_network_uid, subnet_uid, external_address,
-                                phase, payload)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            self._row_for_attachment_entry(requested),
-                        )
+                        self._require_new_attachment_row(connection, requested)
+                        self._insert_attachment_row(connection, requested)
                         connection.commit()
                     except sqlite3.IntegrityError as error:
                         connection.rollback()
@@ -3302,7 +3370,6 @@ class StateStore:
             except NetworkCommandError as error:
                 raise RetryableStateError(str(error)) from error
 
-            ready = {**requested, "phase": "ready"}
             with self._locked_database(create=False) as connection:
                 if connection is None:
                     raise StateCorrupt("AgentlessNet state disappeared after attachment setup")
@@ -3312,13 +3379,8 @@ class StateStore:
                     current = self._attachment_for_uid(connection, uid)
                     if current is None or current["context"] != normalized_context:
                         raise StateError("ExternalIPAttachment state changed during provider reconciliation")
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            ready["phase"],
-                            json.dumps(ready, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                    ready = self._write_attachment_phase(
+                        connection, uid, requested, "ready"
                     )
                     connection.commit()
                 except BaseException:
@@ -3367,11 +3429,10 @@ class StateStore:
                 raise StateError(
                     "ExternalIPAttachment management attachments use the management state actions"
                 )
-            if existing is not None and any(
-                existing[key] != value
-                for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-            ):
-                raise StateError("ExternalIPAttachment identity does not match saved state")
+            if existing is not None:
+                self._require_attachment_ownership(
+                    existing, fulfillment_id, tenant_id
+                )
             if existing is None and normalized_context is None:
                 if check_mode:
                     return None, False
@@ -3400,19 +3461,11 @@ class StateStore:
                     if deleting is None:
                         connection.commit()
                         return None, False
-                    if any(
-                        deleting[key] != value
-                        for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-                    ):
-                        raise StateError("ExternalIPAttachment identity does not match saved state")
-                    deleting = {**deleting, "phase": "deleting"}
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            deleting["phase"],
-                            json.dumps(deleting, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                    self._require_attachment_ownership(
+                        deleting, fulfillment_id, tenant_id
+                    )
+                    deleting = self._write_attachment_phase(
+                        connection, uid, deleting, "deleting"
                     )
                     connection.commit()
                 except BaseException:
@@ -3500,37 +3553,16 @@ class StateStore:
                         raise StateError(
                             "ExternalIPAttachment context does not match the ExternalIP reservation"
                         )
-                    self._require_external_ip_consumer_exclusive(
-                        connection,
-                        "attachments",
-                        uid,
-                        requested["external_ip_uid"],
-                        requested["external_address"],
-                    )
                     existing = self._attachment_for_uid(connection, uid)
-                    self._require_unique_attachment_fulfillment_id(
-                        connection, uid, fulfillment_id
+                    self._require_new_attachment_row(
+                        connection, requested, existing=existing
                     )
-                    if existing is not None:
-                        if not self._attachment_identity_matches(existing, requested):
-                            raise StateError(
-                                "ExternalIPAttachment identity does not match saved state"
-                            )
-                        if existing["phase"] == "deleting":
-                            raise StateError("ExternalIPAttachment is already deleting")
                     if check_mode:
                         return requested, existing is None
                     if existing is not None:
                         connection.rollback()
                         return existing, False
-                    connection.execute(
-                        """INSERT INTO attachments
-                           (uid, fulfillment_id, tenant_id, external_ip_uid,
-                            virtual_network_uid, subnet_uid, external_address,
-                            phase, payload)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        self._row_for_attachment_entry(requested),
-                    )
+                    self._insert_attachment_row(connection, requested)
                     connection.commit()
                     return requested, True
                 except sqlite3.IntegrityError as error:
@@ -3563,11 +3595,7 @@ class StateStore:
             existing = self._attachment_for_uid(connection, uid)
             if existing is None:
                 return None
-            if any(
-                existing[key] != value
-                for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-            ):
-                raise StateError("ExternalIPAttachment identity does not match saved state")
+            self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
             if existing["virtual_network_uid"] is not None:
                 raise StateError("ExternalIPAttachment is not a management attachment")
             return existing
@@ -3603,27 +3631,19 @@ class StateStore:
                             connection, "ExternalIPAttachment", uid, tenant_id
                         )
                         raise StateError("ExternalIPAttachment state is missing")
-                    if any(
-                        existing[key] != value
-                        for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-                    ):
-                        raise StateError("ExternalIPAttachment identity does not match saved state")
+                    self._require_attachment_ownership(
+                        existing, fulfillment_id, tenant_id
+                    )
                     if existing["virtual_network_uid"] is not None:
                         raise StateError("ExternalIPAttachment is not a management attachment")
                     if existing["phase"] == "deleting":
                         raise StateError("ExternalIPAttachment is already deleting")
-                    ready = {**existing, "phase": "ready"}
                     if check_mode or existing["phase"] == "ready":
                         if not check_mode:
                             connection.rollback()
-                        return ready, False
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            ready["phase"],
-                            json.dumps(ready, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                        return {**existing, "phase": "ready"}, False
+                    ready = self._write_attachment_phase(
+                        connection, uid, existing, "ready"
                     )
                     connection.commit()
                     return ready, True
@@ -3666,23 +3686,15 @@ class StateStore:
                         if not check_mode:
                             connection.commit()
                         return None, False
-                    if any(
-                        existing[key] != value
-                        for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-                    ):
-                        raise StateError("ExternalIPAttachment identity does not match saved state")
+                    self._require_attachment_ownership(
+                        existing, fulfillment_id, tenant_id
+                    )
                     if existing["virtual_network_uid"] is not None:
                         raise StateError("ExternalIPAttachment is not a management attachment")
-                    deleting = {**existing, "phase": "deleting"}
                     if check_mode:
-                        return deleting, True
-                    connection.execute(
-                        "UPDATE attachments SET phase = ?, payload = ? WHERE uid = ?",
-                        (
-                            deleting["phase"],
-                            json.dumps(deleting, sort_keys=True, separators=(",", ":")),
-                            uid,
-                        ),
+                        return {**existing, "phase": "deleting"}, True
+                    deleting = self._write_attachment_phase(
+                        connection, uid, existing, "deleting"
                     )
                     connection.commit()
                     return deleting, True
@@ -3721,11 +3733,9 @@ class StateStore:
                         if not check_mode:
                             connection.rollback()
                         return None, False
-                    if any(
-                        existing[key] != value
-                        for key, value in (("fulfillment_id", fulfillment_id), ("tenant_id", tenant_id))
-                    ):
-                        raise StateError("ExternalIPAttachment identity does not match saved state")
+                    self._require_attachment_ownership(
+                        existing, fulfillment_id, tenant_id
+                    )
                     if existing["virtual_network_uid"] is not None:
                         raise StateError("ExternalIPAttachment is not a management attachment")
                     if existing["phase"] != "deleting":

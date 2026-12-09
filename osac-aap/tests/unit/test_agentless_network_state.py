@@ -4169,3 +4169,51 @@ def test_management_lookup_rejects_tenant_attachment(tmp_path, monkeypatch):
         store.get_management_external_ip_attachment(
             ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
         )
+
+
+def test_management_attachment_rejects_unsafe_provider_identifiers(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = management_attachment_context(store)
+    for provider in (
+        management_provider(host_name="net node 1"),
+        management_provider(host_name="net-node-1\n"),
+        management_provider(external_interface="eth0; rm -rf /"),
+        management_provider(host_interface="a" * 16),
+    ):
+        with pytest.raises(StateError, match="management provider"):
+            store.reserve_management_external_ip_attachment(
+                ATTACHMENT_UID,
+                ATTACHMENT_FULFILLMENT_ID,
+                TENANT_ONE,
+                context,
+                provider,
+            )
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (0,)
+
+
+def test_management_layout_enforces_tenant_key_pair(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+
+    with sqlite3.connect(store.path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            connection.execute(
+                """INSERT INTO attachments
+                   (uid, fulfillment_id, tenant_id, external_ip_uid,
+                    virtual_network_uid, subnet_uid, external_address,
+                    phase, payload)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    ATTACHMENT_UID,
+                    ATTACHMENT_FULFILLMENT_ID,
+                    TENANT_ONE,
+                    UID_THREE,
+                    UID_ONE,
+                    None,
+                    "198.51.100.200",
+                    "provisioning",
+                    "{}",
+                ),
+            )

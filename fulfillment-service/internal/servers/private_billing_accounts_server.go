@@ -88,6 +88,8 @@ type PrivateBillingAccountsServer struct {
 	dao      *dao.GenericDAO[*privatev1.BillingAccount]
 	tenants  *dao.GenericDAO[*privatev1.Tenant]
 	filter   *dao.FilterTranslator
+	// attribution sets the tenant billing attribution shared with the assignment server.
+	attribution *TenantBillingAttribution
 	// discoverMu guards the discovery timestamps and in-flight flag, and serializes the decision to start a walk,
 	// so at most one walk runs at a time.
 	discoverMu sync.Mutex
@@ -153,10 +155,19 @@ func (b *PrivateBillingAccountsServerBuilder) Build() (result *PrivateBillingAcc
 	if err != nil {
 		return nil, err
 	}
+	bindingsDAO, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().
+		SetLogger(b.logger).
+		SetTableName("tenant_billing_assignments").
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateBillingAccountsServer{
 		logger: b.logger, provider: b.provider, discoverDeadline: defaultDiscoverDeadline,
 		dao:                    accountsDAO,
 		tenants:                tenantsDAO,
+		attribution:            NewTenantBillingAttribution(bindingsDAO, accountsDAO, tenantsDAO),
 		filter:                 filter,
 		discoverFailureBackoff: defaultDiscoverFailureBackoff,
 	}
@@ -423,7 +434,7 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	if err != nil {
 		return err
 	}
-	if err := lockBillingTenantAttribution(ctx); err != nil {
+	if err := s.attribution.LockAttribution(ctx); err != nil {
 		return err
 	}
 	var deleting bool
@@ -622,7 +633,7 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 		if err != nil {
 			return err
 		}
-		if err = persistTenantExternalBillingID(ctx, s.tenants, stored.GetObject(), externalBillingAccountID); err != nil {
+		if err = s.attribution.PersistExternalBillingID(ctx, stored.GetObject(), externalBillingAccountID); err != nil {
 			var validationErr *protovalidate.ValidationError
 			if errors.As(err, &validationErr) {
 				s.logger.WarnContext(ctx, "Skipping tenant external billing ID sync after validation failure",

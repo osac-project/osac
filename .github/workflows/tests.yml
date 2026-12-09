@@ -322,6 +322,7 @@ jobs:
         if: inputs.kind == 'it-fulfillment-service'
         env:
           CONTAINER_TOOL: docker
+          MCP_TEST_ENABLED: "true"
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
       - name: Check out osac-test-infra
         if: inputs.kind == 'it-fulfillment-service'
@@ -963,6 +964,10 @@ jobs:
         run: |
           make helm-infra-deps
           helm dependency build charts/osac/
+      - name: Test MCP installer render contract
+        if: inputs.kind == 'helm-unit'
+        working-directory: osac-installer
+        run: make mcp-render-test
       - name: Test ingress driver installer wiring
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

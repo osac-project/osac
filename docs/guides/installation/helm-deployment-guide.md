@@ -34,6 +34,7 @@ permissions, before installing the platform chart.
 - [When Prerequisites Already Exist](#when-prerequisites-already-exist)
   - [How Toggles Affect Operands](#how-toggles-affect-operands)
   - [Skipping Phase 1 Entirely](#skipping-phase-1-entirely)
+- [MCP endpoint](#mcp-endpoint)
 - [Development-Only Values](#development-only-values)
   - [Infra chart (`osac-infra`) values](#infra-chart-osac-infra-values)
   - [Instance chart (`osac`) values](#instance-chart-osac-values)
@@ -540,13 +541,21 @@ URL. The command-line `--set` value overrides
 `bundledVault.keycloakIssuerUrl` in `my-infra-values.yaml`; remove that argument
 if you want the values file to supply the issuer.
 
-For bundled Keycloak with MCP enabled and development fixtures disabled, set
-`keycloak.mcpResourceURL` in `my-infra-values.yaml` before the command below to
-the same canonical MCP resource URL used by `service.mcp.exchangeClientId`.
-When `keycloak.devFixtures.enabled` is `true`, set
-`keycloak.devFixtures.mcpResourceURL` instead. The upgrade hook creates the
-exchange client if it is absent, updates an existing client's configuration,
-and synchronizes its secret with the installer-managed exchange secret.
+For bundled Keycloak with MCP enabled, set `global.mcp` in
+`my-infra-values.yaml` before the command below. Use the same canonical public
+URL in both the infrastructure and instance releases:
+
+```yaml
+global:
+  mcp:
+    enabled: true
+    publicURL: https://mcp.example.com/
+    exchangeClientID: https://mcp.example.com/
+```
+
+The upgrade hook creates the exchange client if it is absent, updates an
+existing client's configuration, and synchronizes its secret with the
+installer-managed exchange secret.
 
 ```bash
 KEYCLOAK_ISSUER_URL="https://keycloak-keycloak.$DOMAIN/realms/osac"
@@ -575,7 +584,7 @@ exchanged token must contain the `osac-api` audience.
 For a configured bundled MCP installation, after the credential-copy hook
 completes, synchronize the exchange credential into the OSAC namespace. Set
 `MCP_EXCHANGE_CREDENTIALS_SECRET` to the value configured as
-`service.mcp.exchangeCredentialsSecret`; the bundled hook uses
+`global.mcp.exchangeClientSecret.name`; the bundled hook uses
 `osac-mcp-exchange-credentials`. If `fulfillment-mcp-server` already exists,
 restart it because the server reads that credential only at startup. On a fresh
 install, Phase 2 creates the server with the current credential, so no restart
@@ -632,13 +641,13 @@ standard flow, direct access grants, and service accounts disabled. Enable
 standard token exchange, allow full scope, and assign `groups`, `basic`,
 `username`, `organization`, `roles`, and `osac-api` as its default client
 scopes. Store its client secret in the Secret named by
-`service.mcp.exchangeCredentialsSecret`. Set
+`global.mcp.exchangeClientSecret.name`. Set
 `MCP_EXCHANGE_CREDENTIALS_SECRET` to that same value. For example, from a shell
 where `oc` is logged in, `NS` contains the target namespace, and
 `MCP_EXCHANGE_CLIENT_SECRET` contains the Keycloak client secret:
 
 ```bash
-: "${MCP_EXCHANGE_CREDENTIALS_SECRET:?Set it to service.mcp.exchangeCredentialsSecret}"
+: "${MCP_EXCHANGE_CREDENTIALS_SECRET:?Set it to global.mcp.exchangeClientSecret.name}"
 mcp_secret_file="$(mktemp)"
 trap 'rm -f "$mcp_secret_file"' EXIT
 chmod 600 "$mcp_secret_file"
@@ -681,17 +690,11 @@ Keycloak, use the realm issuer URL configured in `service.auth.issuerUrl`. See
 the [customer install guide](customer-install-guide.md#42-configuring-the-helm-values).
 
 When MCP is enabled, set its required values in `my-values.yaml` before Phase 2.
-The chart default for `service.mcp.exchangeCredentialsSecret` is empty, and an
-MCP-enabled install requires a nonempty value:
-
-```yaml
-service:
-  mcp:
-    enabled: true
-    externalHostname: mcp.example.com
-    exchangeClientId: https://mcp.example.com/
-    exchangeCredentialsSecret: osac-mcp-exchange-credentials
-```
+Use the complete [`global.mcp` example](#mcp-endpoint) and keep `publicURL` and
+`exchangeClientID` aligned with the Phase 1 infrastructure values. The
+exchange Secret named by `global.mcp.exchangeClientSecret.name` must exist
+before Phase 2; the bundled infrastructure hook uses
+`osac-mcp-exchange-credentials` by default.
 
 For an evaluation install with bundled OpenBao, also set the required
 `service.vault` values from
@@ -1824,6 +1827,65 @@ charts create and the `osac` release depends on.
 
 If any of these is missing, run the phase-1 installations with the matching
 toggles set to `false`.
+
+## MCP endpoint
+
+The supported installer contract for the Model Context Protocol endpoint is
+`global.mcp`. The previous `service.mcp` values are no longer accepted.
+
+```yaml
+global:
+  mcp:
+    enabled: true
+    publicURL: https://mcp.example.com/
+    issuerURL: https://keycloak.example.com/realms/osac
+    audience: osac-api
+    exchangeTokenEndpoint: https://keycloak.example.com/realms/osac/protocol/openid-connect/token
+    exchangeClientID: https://mcp.example.com/
+    exchangeClientSecret:
+      name: osac-mcp-exchange-credentials
+      key: client-secret
+    trust:
+      mode: configMap
+      configMap: ca-bundle
+    replicas: 2
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    limits:
+      requestSize: 1Mi
+      concurrency: 100
+      timeout: 30s
+```
+
+`publicURL` must be the canonical HTTPS root URL and include the trailing
+slash. `exchangeClientSecret` is a reference to an existing Kubernetes Secret;
+the credential value is never stored in Helm values. `trust.mode` accepts
+`configMap` or `system`. Use `configMap` with the shared `ca-bundle` unless the
+MCP server image already trusts the issuer and Fulfillment API roots.
+
+Disabled installs render no MCP workload, route, runtime metadata, or client
+registration. To migrate an opt-in `service.mcp` deployment, move the values to
+`global.mcp`, set `publicURL` to the previous external HTTPS root URL, and
+provide the exchange token endpoint, client ID, Secret reference, and trust
+source explicitly. Rollback restores the prior chart revision and its values;
+it does not delete existing Fulfillment resources.
+
+The Kind development overlay is:
+
+```bash
+make install PLATFORM=kind PROFILE=dev NS=osac \
+  INFRA_VALUES_EXTRA='--values values/dev/mcp.yaml' \
+  EXTRA_HELM_ARGS='--values values/dev/mcp.yaml'
+```
+
+The infrastructure and instance phases are separate Helm releases. Apply the
+same overlay to both so Keycloak development fixtures and the MCP workload use
+one enablement decision.
 
 ## Development-Only Values
 

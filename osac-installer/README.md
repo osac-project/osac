@@ -621,8 +621,10 @@ not wait for provider-created Subnet namespaces or CUDNs. This supports local
 UI-to-VM development; fabric networking, ExternalIP routing, and NAT require a
 provider-enabled cluster and are not exercised by Kind dev-full.
 
-**Prerequisites** (beyond the base tools) — enforced by `scripts/dev-full/kind-runtime.sh check`:
+**Prerequisites** (`dev-full` checks these with `scripts/dev-full/kind-runtime.sh check`):
 
+- **Both Kind profiles** need `python3` on `PATH` for `make install-infra` and
+  full deployments.
 - A **rootful** container runtime, because KubeVirt chowns `/dev/kvm`:
   - **Linux host** — rootful Podman (using `sudo` or an accessible rootful socket) or Docker.
     Makefile targets and installation scripts prompt for your sudo password when
@@ -636,7 +638,7 @@ provider-enabled cluster and are not exercised by Kind dev-full.
   execution environment. The dev-full preflight checks for it before creating
   the Kind cluster.
 - **`/dev/kvm`** present (Linux), **`fs.inotify.max_user_instances >= 256`**, and
-  `kind`, `helm`, `kubectl`, `jq`, `curl`, `openssl`, and `python3` on `PATH`
+  `kind`, `helm`, `kubectl`, `jq`, `curl`, and `openssl` on `PATH`
 - Override runtime detection with `KIND_EXPERIMENTAL_PROVIDER=docker|podman`.
   On Apple Silicon, an explicit `CONTAINER_TOOL=docker|podman` selects the same
   runtime for installer operations when `KIND_EXPERIMENTAL_PROVIDER` is unset;

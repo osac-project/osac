@@ -575,6 +575,8 @@ else ifeq ($(PROFILE),dev-full)
 	@$(KIND_RUNTIME_CMD) check
 	@$(KIND_RUNTIME_CMD) create-cluster "$(KIND_CLUSTER_NAME)" "$(KIND_CONFIG)" "$$KIND_KUBECONFIG"
 else
+	@command -v python3 >/dev/null || { \
+		echo 'ERROR: python3 is required to install Kind infrastructure. Add Python 3 to PATH and retry.' >&2; exit 1; }
 	@source scripts/lib.sh; \
 	if kind get nodes --name "$(KIND_CLUSTER_NAME)" | grep -q .; then \
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' already exists"; \
@@ -594,8 +596,33 @@ endif
 	helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager --create-namespace \
 		--set crds.enabled=true $(INSTALL_HELM_TARGET) --wait --timeout 5m
-	helm upgrade --install trust-manager oci://quay.io/jetstack/charts/trust-manager \
-		--version v0.22.0 --namespace cert-manager \
+# Keep Helm's pull output private because registry errors can contain signed URLs.
+	@version=v0.22.0; \
+	chart_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/osac-trust-manager.XXXXXX"); \
+	trap 'rm -rf "$$chart_dir"' EXIT; \
+	for attempt in 1 2 3; do \
+		rm -f "$$chart_dir"/trust-manager-*.tgz; \
+		SECONDS=0; \
+		if python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], timeout=60).returncode)' \
+			helm pull oci://quay.io/jetstack/charts/trust-manager --version "$$version" \
+			--destination "$$chart_dir" >"$$chart_dir/pull.log" 2>&1; then \
+			archives=("$$chart_dir"/trust-manager-*.tgz); \
+			if [[ $${#archives[@]} == 1 && -s "$${archives[0]}" ]]; then break; fi; \
+			status=1; reason='expected a single chart archive'; \
+		else \
+			status=$$?; reason="Helm pull exited with status $$status"; \
+			if grep -q 'subprocess.TimeoutExpired:' "$$chart_dir/pull.log"; then reason='60s deadline exceeded'; \
+			elif grep -q 'tls:' "$$chart_dir/pull.log"; then reason='TLS error'; fi; \
+		fi; \
+		printf 'trust-manager %s pull from quay.io failed (attempt %s/3, %ss): %s\n' \
+			"$$version" "$$attempt" "$$SECONDS" "$$reason" >&2; \
+		if [[ $$attempt == 3 ]]; then \
+			printf 'ERROR: could not retrieve the trust-manager %s chart after 3 attempts\n' "$$version" >&2; \
+			exit "$$status"; \
+		fi; \
+		sleep 2; \
+	done; \
+	helm upgrade --install trust-manager "$${archives[0]}" --namespace cert-manager \
 		--set defaultPackage.enabled=false $(INSTALL_HELM_TARGET) --wait --timeout 5m
 	helm upgrade --install envoy-gateway oci://docker.io/envoyproxy/gateway-helm \
 		--version v1.6.5 --namespace envoy-gateway --create-namespace \
@@ -1290,7 +1317,7 @@ endif
 endif
 ifeq ($(SUITE),fulfillment)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)"
 # OSAC and BMF CRDs come from the installed charts. Only HostedCluster is external.
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
 		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
@@ -1299,15 +1326,15 @@ ifeq ($(SUITE),fulfillment)
 # running operator would race them. The networking-operator phase covers it.
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" ginkgo run $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' it
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' it
 endif
 ifneq ($(filter $(SUITE),fulfillment compute-storage),)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
-		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
+		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
 endif
 ifeq ($(SUITE),operator)

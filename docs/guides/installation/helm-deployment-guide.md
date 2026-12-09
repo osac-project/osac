@@ -1459,7 +1459,9 @@ customer install guide's [supported upgrade
 scope](customer-install-guide.md#444-settings-fixed-at-installation). For these
 upgrades, preserve the existing `global.networking.provisioningEnabled`,
 `global.networking.fabricManager`, `global.networking.k8sManager`,
-`global.services.*`, and NetworkClass settings in `my-values.yaml`.
+`global.services.*`, `global.quota.enabled`, and NetworkClass settings in
+`my-values.yaml`. Set `global.quota.enabled=true` to keep quota enforcement on
+after an upgrade.
 `provisioningEnabled` cannot change after installation; changing it prevents
 the Fulfillment Service from starting. The `create-network-class` hook rejects
 changed manager selections or NetworkClass defaults, capabilities, or address

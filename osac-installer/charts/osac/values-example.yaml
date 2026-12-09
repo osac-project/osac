@@ -17,6 +17,9 @@
 # =============================================================================
 
 global:
+  # Enable quota enforcement. The quota APIs stay registered either way.
+  quota:
+    enabled: false
   # Networking settings; see docs/network-backend.md.
   networking:
     # Fixed at installation.

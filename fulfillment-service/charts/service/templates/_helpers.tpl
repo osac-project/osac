@@ -106,6 +106,21 @@ Returns non-empty string for enabled, empty for disabled (for use in {{- if incl
 {{- end }}
 
 {{/*
+Check if quota is enabled.
+*/}}
+{{- define "fulfillment-service.quotaEnabled" -}}
+{{- $enabled := false -}}
+{{- with .Values.global -}}
+{{- with .quota -}}
+{{- if hasKey . "enabled" -}}
+{{- $enabled = .enabled -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $enabled -}}
+{{- end }}
+
+{{/*
 Networking installation settings, from global.networking:
 - provisioningEnabled (default true): whether OSAC runs provider networking jobs. It can't change after installation.
 - excludedIpv4Cidrs (default empty): canonical IPv4 CIDRs that the provider's infrastructure uses.

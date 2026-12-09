@@ -31,7 +31,6 @@
       when: _agentless_net_attachment_routing_domain == 'tenant_virtual_network'
       ansible.builtin.assert:
         that:
-          - osac_job_vars.destination.routing_domain.type == 'tenant_virtual_network'
           - osac_job_vars.destination.routing_domain.virtual_network_id is string
           - osac_job_vars.destination.routing_domain.subnet_id is string
         fail_msg: AgentlessNet received invalid tenant_virtual_network ExternalIPAttachment input.
@@ -41,18 +40,18 @@
       when: _agentless_net_attachment_routing_domain == 'provider_management'
       ansible.builtin.assert:
         that:
-          - osac_job_vars.destination.routing_domain.keys() | list | sort == ['type']
-          - osac_job_vars.external_ip.address is ansible.utils.ipv4
-          - osac_job_vars.external_ip.address != '0.0.0.0'
-          - >-
-            osac_job_vars.external_ip.address | ansible.utils.ipaddr('address')
-            == osac_job_vars.external_ip.address
-          - osac_job_vars.destination.address is ansible.utils.ipv4
-          - osac_job_vars.destination.address != '0.0.0.0'
-          - >-
-            osac_job_vars.destination.address | ansible.utils.ipaddr('address')
-            == osac_job_vars.destination.address
+          - osac_job_vars.destination.routing_domain.keys() | sort == ['type']
+          - item is ansible.utils.ipv4
+          - item is not ansible.utils.loopback
+          - item is not ansible.utils.multicast
+          - item is not ansible.utils.reserved
+          - item is not ansible.utils.unspecified
+          - not (item | ansible.utils.ipaddr('link-local'))
+          - item | ansible.utils.ipaddr('address') == item
         fail_msg: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+      loop:
+        - "{{ osac_job_vars.external_ip.address }}"
+        - "{{ osac_job_vars.destination.address }}"
       no_log: true
 
     - name: Reject an unsupported AgentlessNet ExternalIPAttachment routing domain

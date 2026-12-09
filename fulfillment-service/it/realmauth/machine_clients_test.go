@@ -43,6 +43,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	itesting "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/tlsconfig"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
@@ -120,7 +121,7 @@ func rejectMachineSecret(ctx context.Context, source string, fixture keycloakFix
 // Called only from the existing per-artifact Ordered fixture; this function
 // never starts Keycloak, modifies the import or repairs any client.
 func exerciseMachineClient(ctx context.Context, source string, fixture keycloakFixture, clientID string,
-	logger *slog.Logger, caPool *trust.CertPool, tlsConfig *tls.Config, httpClient *http.Client) {
+	logger *slog.Logger, txManager database.TxManager, caPool *trust.CertPool, tlsConfig *tls.Config, httpClient *http.Client) {
 	GinkgoHelper()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
@@ -138,12 +139,15 @@ func exerciseMachineClient(ctx context.Context, source string, fixture keycloakF
 	Expect(err).ToNot(HaveOccurred())
 	evaluator, err := auth.NewEvaluator().Build()
 	Expect(err).ToNot(HaveOccurred())
-	authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+	authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
+		SetStreamTxManager(txManager).Build()
+	Expect(err).ToNot(HaveOccurred())
+	tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(txManager).Build()
 	Expect(err).ToNot(HaveOccurred())
 	var reflectionCalls atomic.Int32
 	server := itesting.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsconfig.NewServerTLSConfig(itesting.LocalhostCertificate(), nil))),
-		grpc.ChainUnaryInterceptor(authn.UnaryServer, authz.UnaryServer),
+		grpc.ChainUnaryInterceptor(tx.UnaryServer, authn.UnaryServer, authz.UnaryServer),
 		grpc.ChainStreamInterceptor(authn.StreamServer, authz.StreamServer,
 			func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 				reflectionCalls.Add(1) // Counts streams reaching the real reflection backend after both interceptors.

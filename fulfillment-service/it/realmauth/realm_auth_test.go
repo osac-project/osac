@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	itesting "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	"github.com/osac-project/osac/fulfillment-service/internal/tlsconfig"
@@ -58,6 +59,7 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 				caPool     *trust.CertPool
 				tlsConfig  *tls.Config
 				httpClient *http.Client
+				txManager  database.TxManager
 			)
 
 			// One fresh import per artifact. Cases only read the imported realm;
@@ -69,6 +71,7 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 				// Validator diagnostics on unexpected claims must not disclose values.
 				logger, err = logging.NewLogger().SetWriter(io.Discard).Build()
 				Expect(err).ToNot(HaveOccurred())
+				txManager = startAuthorizationDatabase(ctx, logger)
 				fixture = startKeycloak(ctx, source)
 				caPool, err = trust.NewCertPool().SetLogger(logger).AddFile(fixture.certFile).Build()
 				Expect(err).ToNot(HaveOccurred())
@@ -112,10 +115,12 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 				Expect(err).ToNot(HaveOccurred())
 				authz, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 				Expect(err).ToNot(HaveOccurred())
+				tx, err := database.NewTxInterceptor().SetLogger(logger).SetManager(txManager).Build()
+				Expect(err).ToNot(HaveOccurred())
 
 				server := itesting.NewServer(
 					grpc.Creds(credentials.NewTLS(tlsconfig.NewServerTLSConfig(itesting.LocalhostCertificate(), nil))),
-					grpc.ChainUnaryInterceptor(authn.UnaryServer, authz.UnaryServer),
+					grpc.ChainUnaryInterceptor(tx.UnaryServer, authn.UnaryServer, authz.UnaryServer),
 				)
 				DeferCleanup(server.Stop)
 				volumes := &volumeHandler{}
@@ -211,7 +216,7 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 					}, SpecTimeout(5*time.Minute))
 				} else {
 					It("verifies "+clientID+" claims and source-supported method permissions", func(ctx SpecContext) {
-						exerciseMachineClient(ctx, source, fixture, clientID, logger, caPool, tlsConfig, httpClient)
+						exerciseMachineClient(ctx, source, fixture, clientID, logger, txManager, caPool, tlsConfig, httpClient)
 					}, SpecTimeout(5*time.Minute))
 				}
 				It("rejects another client's real lookup value for "+clientID, func(ctx SpecContext) {
@@ -226,7 +231,36 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 	}
 })
 
-// These handlers only make successful authorization observable. Persistence,
+// Use the shipped database migrations and default role loader, as the service does.
+// No test-specific Role permissions or bindings are inserted into this fresh database.
+func startAuthorizationDatabase(ctx context.Context, logger *slog.Logger) database.TxManager {
+	GinkgoHelper()
+	container, err := database.NewContainer().SetLogger(logger).Build()
+	if err != nil {
+		Fail("build disposable authorization database (details withheld)")
+	}
+	DeferCleanup(container.Stop)
+	if container.Start(ctx) != nil {
+		Fail("start database with shipped migrations (details withheld)")
+	}
+	db, err := container.NewInstance().Build()
+	if err != nil {
+		Fail("create isolated authorization database (details withheld)")
+	}
+	DeferCleanup(db.Close)
+	pool, err := db.Pool(ctx)
+	if err != nil {
+		Fail("connect to isolated authorization database (details withheld)")
+	}
+	DeferCleanup(pool.Close)
+	manager, err := database.NewTxManager().SetLogger(logger).SetPool(pool).Build()
+	if err != nil {
+		Fail("build authorization transaction manager (details withheld)")
+	}
+	return manager
+}
+
+// These handlers only make successful authorization observable. Resource persistence,
 // tenant filtering and storage provisioning are outside this contract test.
 type volumeHandler struct {
 	privatev1.UnimplementedVolumesServer

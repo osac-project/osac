@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"google.golang.org/grpc/status"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -355,15 +357,53 @@ func waitBillingAPIsReady(ctx context.Context) {
 		_, err = private.Get(ctx, privatev1.CapabilitiesGetRequest_builder{}.Build())
 		return err
 	}
+	started := time.Now()
+	endpoints := ""
+	logEndpoints := func(now time.Time) {
+		current := &discoveryv1.EndpointSliceList{}
+		if err := tool.KubeClient().List(readyCtx, current, crclient.InNamespace(billingStubNamespace),
+			crclient.MatchingLabels{discoveryv1.LabelServiceName: billingStubDeployment}); err != nil {
+			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s error=%v\n", now.Format("15:04:05.000"), err)
+			return
+		}
+		var addresses []string
+		for _, slice := range current.Items {
+			for _, endpoint := range slice.Endpoints {
+				ready := endpoint.Conditions.Ready != nil && *endpoint.Conditions.Ready
+				terminating := endpoint.Conditions.Terminating != nil && *endpoint.Conditions.Terminating
+				for _, address := range endpoint.Addresses {
+					addresses = append(addresses, fmt.Sprintf("%s(ready=%t,terminating=%t)", address, ready, terminating))
+				}
+			}
+		}
+		if signature := fmt.Sprintf("%v", addresses); signature != endpoints {
+			endpoints = signature
+			fmt.Fprintf(os.Stdout, "billing-stub-endpoints t=%s %s\n", now.Format("15:04:05.000"), signature)
+		}
+	}
 	consecutive := 0
+	state := ""
 	Eventually(readyCtx, func(g Gomega) {
+		logEndpoints(time.Now())
 		if err := probe(readyCtx); err != nil {
 			consecutive = 0
+			if code := status.Code(err).String(); state != code {
+				state = code
+				fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s error=%s\n", time.Now().Format("15:04:05.000"),
+					time.Since(started).Round(time.Millisecond), code)
+			}
 			g.Expect(err).ToNot(HaveOccurred())
+		}
+		if state != "ok" {
+			state = "ok"
+			fmt.Fprintf(os.Stdout, "billing-stub-probe t=%s after=%s ok\n", time.Now().Format("15:04:05.000"),
+				time.Since(started).Round(time.Millisecond))
 		}
 		consecutive++
 		g.Expect(consecutive).To(BeNumerically(">=", billingIngressRefreshProbes))
 	}, time.Minute, time.Second).Should(Succeed())
+	fmt.Fprintf(os.Stdout, "billing-stub-gate spec=%q elapsed=%s\n", CurrentSpecReport().FullText(),
+		time.Since(started).Round(time.Millisecond))
 }
 
 // rolloutBillingDeployment waits until the grpc-server deployment's current generation is fully rolled out.

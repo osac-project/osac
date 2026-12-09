@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -111,21 +110,13 @@ func (w wallet) remaining() string {
 
 // currency is the wallet currency as an uppercase three-letter code, empty when the provider's
 // readable name is not a code. The documented name is a currency name ("United States Dollar"), which
-// is not an ISO-4217 code, so it is never abbreviated into one.
+// is not an ISO-4217 code, so it is never abbreviated into one; billing.CurrencyCode holds that rule
+// for every caller.
 func (w wallet) currency() string {
 	if w.CurrencyRef == nil {
 		return ""
 	}
-	name := w.CurrencyRef.Name
-	if len(name) != 3 {
-		return ""
-	}
-	for _, r := range name {
-		if r < 'A' || (r > 'Z' && r < 'a') || r > 'z' {
-			return ""
-		}
-	}
-	return strings.ToUpper(name)
+	return billing.CurrencyCode(w.CurrencyRef.Name)
 }
 
 // normalize maps a wire wallet to billing.SpendStatus. The documented wallet shape carries no ceiling
@@ -159,7 +150,7 @@ func (a *adapter) GetSpendStatus(ctx context.Context, ref billing.AccountRef) (b
 	if ref.ID() == "" {
 		return billing.SpendStatus{}, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
 	}
-	wallets, err := getAllPages[wallet](ctx, a.client.getDiscovery, op, "/wallets", nil)
+	wallets, err := getAllPages[wallet](ctx, a.client.getDiscovery, op, "/wallets", walletPageSize, nil)
 	if err != nil {
 		var berr *billing.Error
 		if errors.As(err, &berr) &&

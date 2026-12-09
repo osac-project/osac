@@ -33,7 +33,15 @@ const (
 	maxResponseBytes   = 4 << 20
 	defaultAttemptTime = 10 * time.Second
 
-	maxPageSize = 20 // the largest size M360 honours
+	// maxPageSize is the page size this adapter requests for the account, service and attribute collections. M360
+	// caps a larger requested size rather than rejecting it, and the answer's last flag is what ends the walk.
+	maxPageSize = 20
+	// walletPageSize is the page size this adapter requests for the wallet collection. A tenant's wallet collection
+	// holds a wallet per account, so reading it with the account-sized page would stop a spend-status read at
+	// maxPages*maxPageSize wallets and answer MALFORMED for a wallet a larger installation holds. M360 caps a larger
+	// requested size rather than rejecting it and still answers with a last flag, so the larger request costs only
+	// round trips.
+	walletPageSize = 200
 	// maxPages bounds pagination so a provider that never reports a last page cannot loop forever.
 	maxPages = 50
 )
@@ -196,12 +204,14 @@ func (p pageData[T]) next() string {
 // breaker; discovery collections pass getDiscovery, which stays outside it.
 type fetch func(ctx context.Context, op, path string, query url.Values, out any) error
 
-// getAllPages reads every page of a collection through fetch, adding extra to each request.
-func getAllPages[T any](ctx context.Context, read fetch, op, path string, extra url.Values) ([]T, error) {
+// getAllPages reads every page of a collection through fetch, requesting size items per page and adding extra to
+// each request. A provider that caps size to its own maximum still answers with a last flag, so every page is read
+// up to the maxPages bound; a walk that still sees a following page at the bound is MALFORMED.
+func getAllPages[T any](ctx context.Context, read fetch, op, path string, size int, extra url.Values) ([]T, error) {
 	var all []T
 	var token string
 	for range maxPages {
-		query := url.Values{"size": {strconv.Itoa(maxPageSize)}}
+		query := url.Values{"size": {strconv.Itoa(size)}}
 		for k, v := range extra {
 			query[k] = v
 		}

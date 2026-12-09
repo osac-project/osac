@@ -6,6 +6,8 @@ import { resourceNameSchema } from '@osac/ui-components/validation/resource-name
 
 import { EXTERNAL_BILLING_ID_MAX_LENGTH, TenantValues } from './values';
 
+export type TenantBillingValidationMode = 'legacy' | 'configured' | 'later';
+
 const DOMAIN_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 const isIpv4Address = (value: string): boolean => {
@@ -36,7 +38,21 @@ const domainSchema = (t: TFunction) =>
       (value) => !!value && isValidDomain(value),
     );
 
-export const getTenantSchema = (t: TFunction) =>
+// The API counts code points, so count them here too. String length would
+// reject valid ids that use astral characters.
+const externalBillingIdSchema = (t: TFunction) =>
+  Yup.string().test(
+    'max-code-points',
+    t('External billing ID must be {{max}} characters or fewer', {
+      max: EXTERNAL_BILLING_ID_MAX_LENGTH,
+    }),
+    (value) => !value || [...value].length <= EXTERNAL_BILLING_ID_MAX_LENGTH,
+  );
+
+export const getTenantSchema = (
+  t: TFunction,
+  billingMode: TenantBillingValidationMode = 'legacy',
+) =>
   Yup.object({
     name: resourceNameSchema(t),
     // Existing tenants, including the installer's shared and system tenants,
@@ -47,15 +63,30 @@ export const getTenantSchema = (t: TFunction) =>
       (value) => !value || isValidDomain(value),
     ),
     additionalDomains: Yup.array().of(domainSchema(t)),
-    // The API counts code points, so count them here too. String length would
-    // reject valid ids that use astral characters.
-    externalBillingId: Yup.string().test(
-      'max-code-points',
-      t('External billing ID must be {{max}} characters or fewer', {
-        max: EXTERNAL_BILLING_ID_MAX_LENGTH,
-      }),
-      (value) => !value || [...value].length <= EXTERNAL_BILLING_ID_MAX_LENGTH,
-    ),
+    // Linking takes the ID from the provider and never sends the hidden free-text value.
+    externalBillingId:
+      billingMode === 'configured'
+        ? Yup.string().when('billingChoice', {
+            is: 'link',
+            otherwise: () => externalBillingIdSchema(t),
+          })
+        : externalBillingIdSchema(t),
+    billingChoice: Yup.string().oneOf(['link', 'later']).required(),
+    billingProvider:
+      billingMode === 'configured'
+        ? Yup.string().when('billingChoice', {
+            is: 'link',
+            then: (schema) => schema.required(t('Select a billing provider')),
+          })
+        : Yup.string(),
+    billingAccountId:
+      billingMode === 'configured'
+        ? Yup.string().when('billingChoice', {
+            is: 'link',
+            then: (schema) => schema.required(t('Select a billing account')),
+          })
+        : Yup.string(),
+    billingAccountName: Yup.string(),
   }).test('unique-domains', t('Domains must be unique'), function (values: Partial<TenantValues>) {
     // Keep every field's own path. Filtering out blank values first would shift
     // the indices and blame the wrong row.
@@ -89,7 +120,7 @@ export const tenantStepHasErrors = (
     case 'general':
       return Boolean(errors.name || errors.primaryDomain || errors.additionalDomains);
     case 'billing':
-      return Boolean(errors.externalBillingId);
+      return Boolean(errors.externalBillingId || errors.billingProvider || errors.billingAccountId);
     default:
       return false;
   }

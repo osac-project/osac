@@ -796,7 +796,11 @@ class K8sClient:
     # Namespaced secret queries with explicit namespace (for cross-namespace lookups)
 
     def count_secrets_by_tenant(self, *, tenant_name: str, namespace: str) -> int:
-        output, rc = self._get(
+        # Checked on purpose: a failed listing must raise, not count as
+        # zero. Only a successful empty list proves the tenant Secrets
+        # were removed, so teardown cannot mistake an error for clean.
+        output = run(
+            *self._base(),
             "get",
             "secret",
             "-n",
@@ -804,11 +808,8 @@ class K8sClient:
             "-l",
             f"osac.openshift.io/tenant={tenant_name}",
             "--no-headers",
-            checked=False,
         )
-        if rc != 0 or not output.strip():
-            return 0
-        return len(output.strip().splitlines())
+        return len(output.strip().splitlines()) if output.strip() else 0
 
     # SecurityGroup queries
 

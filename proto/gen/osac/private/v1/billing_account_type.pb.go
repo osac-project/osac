@@ -44,14 +44,14 @@ type BillingAccountState int32
 const (
 	// Unset. Never reported by the server.
 	BillingAccountState_BILLING_ACCOUNT_STATE_UNSPECIFIED BillingAccountState = 0
-	// The last observed state is active: the provider reports an account eligible for a new assignment, and it can be
-	// linked for new priced publish and launch.
+	// The last observed state is active: the provider reports the account as eligible for a new assignment, and it can
+	// be used for new priced publish and launch operations.
 	BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE BillingAccountState = 1
 	// The last observed state is inactive: the account cannot be newly linked and new assignments are not permitted,
 	// though existing resources keep running and usage submission continues.
 	BillingAccountState_BILLING_ACCOUNT_STATE_INACTIVE BillingAccountState = 2
-	// The last observed state could not be classified: OSAC did not recognize the provider's native value, or a complete
-	// inventory did not observe the account.
+	// The last observed state could not be classified: OSAC did not recognize the provider's native value, or the last
+	// full discovery did not see the account.
 	BillingAccountState_BILLING_ACCOUNT_STATE_UNKNOWN BillingAccountState = 3
 )
 
@@ -289,15 +289,16 @@ type BillingAccountStatus struct {
 	// ISO-4217 currency used to interpret this account's prices, provider-supplied. Empty when the provider has no
 	// currency field (M360) or does not supply one; a missing currency is never invented or defaulted.
 	BaseCurrency string `protobuf:"bytes,3,opt,name=base_currency,json=baseCurrency,proto3" json:"base_currency,omitempty"`
-	// Last normalized provider-account state.
+	// Last state of the provider account, mapped to the values above.
 	State BillingAccountState `protobuf:"varint,4,opt,name=state,proto3,enum=osac.private.v1.BillingAccountState" json:"state,omitempty"`
 	// Start of the OSAC observation that supplied the stored state. Not the provider's transition time or the
 	// completion time of the provider read; older observations cannot replace newer evidence.
 	StateObservationTimestamp *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=state_observation_timestamp,json=stateObservationTimestamp,proto3" json:"state_observation_timestamp,omitempty"`
-	// Locally retained provider-agnostic attribution token, distinct from OSAC id, display label and native account
-	// reference. It may be established while an assignment is PENDING and absent from M360's `externalId`.
-	// Assignment validation checks for a unique provider-side carrier; this field alone is not evidence of a
-	// native identity or metering integration. Absence and a present empty value are distinct; raw bytes are retained.
+	// Attribution token that OSAC keeps for this account. It is separate from the OSAC id, the display label and the
+	// provider's account id. It can be set while an assignment is PENDING, before the provider shows it on the account
+	// (for example in M360's `externalId`). Assignment validation requires exactly one provider account to show the
+	// token. This field alone does not prove a native identity or metering integration. An unset field and an empty value
+	// are different, and the value is kept exactly as received.
 	ExternalBillingAccountId *string `protobuf:"bytes,6,opt,name=external_billing_account_id,json=externalBillingAccountId,proto3,oneof" json:"external_billing_account_id,omitempty"`
 	// Provider-native account id used for backend calls. Never returned to ordinary clients.
 	ProviderAccountReference string `protobuf:"bytes,7,opt,name=provider_account_reference,json=providerAccountReference,proto3" json:"provider_account_reference,omitempty"`
@@ -464,15 +465,16 @@ type BillingAccountStatus_builder struct {
 	// ISO-4217 currency used to interpret this account's prices, provider-supplied. Empty when the provider has no
 	// currency field (M360) or does not supply one; a missing currency is never invented or defaulted.
 	BaseCurrency string
-	// Last normalized provider-account state.
+	// Last state of the provider account, mapped to the values above.
 	State BillingAccountState
 	// Start of the OSAC observation that supplied the stored state. Not the provider's transition time or the
 	// completion time of the provider read; older observations cannot replace newer evidence.
 	StateObservationTimestamp *timestamppb.Timestamp
-	// Locally retained provider-agnostic attribution token, distinct from OSAC id, display label and native account
-	// reference. It may be established while an assignment is PENDING and absent from M360's `externalId`.
-	// Assignment validation checks for a unique provider-side carrier; this field alone is not evidence of a
-	// native identity or metering integration. Absence and a present empty value are distinct; raw bytes are retained.
+	// Attribution token that OSAC keeps for this account. It is separate from the OSAC id, the display label and the
+	// provider's account id. It can be set while an assignment is PENDING, before the provider shows it on the account
+	// (for example in M360's `externalId`). Assignment validation requires exactly one provider account to show the
+	// token. This field alone does not prove a native identity or metering integration. An unset field and an empty value
+	// are different, and the value is kept exactly as received.
 	ExternalBillingAccountId *string
 	// Provider-native account id used for backend calls. Never returned to ordinary clients.
 	ProviderAccountReference string

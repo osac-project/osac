@@ -28,16 +28,16 @@ enum BillingAccountState {
   // Unset. Never reported by the server.
   BILLING_ACCOUNT_STATE_UNSPECIFIED = 0;
 
-  // The last observed state is active: the provider reports an account eligible for a new assignment, and it can be
-  // linked for new priced publish and launch.
+  // The last observed state is active: the provider reports the account as eligible for a new assignment, and it can
+  // be used for new priced publish and launch operations.
   BILLING_ACCOUNT_STATE_ACTIVE = 1;
 
   // The last observed state is inactive: the account cannot be newly linked and new assignments are not permitted,
   // though existing resources keep running and usage submission continues.
   BILLING_ACCOUNT_STATE_INACTIVE = 2;
 
-  // The last observed state could not be classified: OSAC did not recognize the provider's native value, or a complete
-  // inventory did not observe the account.
+  // The last observed state could not be classified: OSAC did not recognize the provider's native value, or the last
+  // full discovery did not see the account.
   BILLING_ACCOUNT_STATE_UNKNOWN = 3;
 }
 
@@ -77,17 +77,18 @@ message BillingAccountStatus {
   // currency field (M360) or does not supply one; a missing currency is never invented or defaulted.
   string base_currency = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Last normalized provider-account state.
+  // Last state of the provider account, mapped to the values above.
   BillingAccountState state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Start of the OSAC observation that supplied the stored state. Not the provider's transition time or the
   // completion time of the provider read; older observations cannot replace newer evidence.
   google.protobuf.Timestamp state_observation_timestamp = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Locally retained provider-agnostic attribution token, distinct from OSAC id, display label and native account
-  // reference. It may be established while an assignment is PENDING and absent from M360's `externalId`.
-  // Assignment validation checks for a unique provider-side carrier; this field alone is not evidence of a
-  // native identity or metering integration. Absence and a present empty value are distinct; raw bytes are retained.
+  // Attribution token that OSAC keeps for this account. It is separate from the OSAC id, the display label and the
+  // provider's account id. It can be set while an assignment is PENDING, before the provider shows it on the account
+  // (for example in M360's `externalId`). Assignment validation requires exactly one provider account to show the
+  // token. This field alone does not prove a native identity or metering integration. An unset field and an empty value
+  // are different, and the value is kept exactly as received.
   optional string external_billing_account_id = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Provider-native account id used for backend calls. Never returned to ordinary clients.

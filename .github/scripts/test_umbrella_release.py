@@ -66,7 +66,7 @@ def make_images(path: Path, version: str = VERSION) -> None:
         version=version,
     )
     digest = "sha256:" + "a" * 64
-    path.write_text(f"ghcr.io/osac-project/osac-operator@{digest}\n\n# Chart source & version\n{header}\n")
+    path.write_text(f"ghcr.io/osac-project/osac-operator:{version}@{digest}\n\n# Chart source & version\n{header}\n")
 
 
 def releases(*tags: str) -> str:
@@ -88,7 +88,7 @@ class ImageInventoryTests(unittest.TestCase):
     def test_rejects_tagged_inventory(self) -> None:
         make_images(self.images)
         digest = "sha256:" + "a" * 64
-        self.images.write_text(self.images.read_text().replace(f"@{digest}", ":0.6.0"))
+        self.images.write_text(self.images.read_text().replace(f":{VERSION}@{digest}", f":{VERSION}"))
         with self.assertRaisesRegex(ValueError, "digest references"):
             umbrella_release.read_image_inventory(self.images, VERSION)
 
@@ -99,7 +99,7 @@ class PinDigestTests(unittest.TestCase):
         pinned = umbrella_release.pin_image_digests(
             ["registry:5000/team/image:v1", existing], lambda reference: "sha256:" + "a" * 64
         )
-        self.assertEqual(pinned, sorted(["registry:5000/team/image@sha256:" + "a" * 64, existing]))
+        self.assertEqual(pinned, sorted(["registry:5000/team/image:v1@sha256:" + "a" * 64, existing]))
 
     def test_rejects_tagless_reference(self) -> None:
         with self.assertRaisesRegex(ValueError, "no tag or digest"):

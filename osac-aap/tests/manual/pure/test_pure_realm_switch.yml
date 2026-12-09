@@ -16,6 +16,12 @@
 #
 #   1. Point the controller at tenant A's Realm, create PVC-A, confirm its
 #      filesystem is in that Realm.
+#   1b. Still pointed at tenant A's Realm, create PVC-M in tenant B's
+#      namespace with tenant B's StorageClass. That class names tenant B's
+#      own CSI Secret and tenant B's Realm NFS endpoint. The driver rejects
+#      the request because that endpoint is not in the pure.json it has
+#      loaded, so tenant B gets ProvisioningFailed and no volume is created
+#      in either Realm.
 #   2. Rewrite the watched Secret to tenant B's Realm, wait for the
 #      hot-reload, create PVC-B, confirm its filesystem is in tenant B's
 #      Realm while PVC-A's is still in tenant A's.
@@ -82,6 +88,7 @@
     pure_switch_pvc_a: pure-switch-pvc-a
     pure_switch_pvc_b: pure-switch-pvc-b
     pure_switch_pvc_c: pure-switch-pvc-c
+    pure_switch_pvc_mismatch: pure-switch-pvc-mismatch
     pure_switch_storage_size: 1Gi
 
     pure_switch_fb_url: "10.3.11.50"
@@ -113,6 +120,7 @@
             - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}"}
             - {pvc: "{{ pure_switch_pvc_b }}", ns: "{{ pure_switch_ns_b }}"}
             - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}"}
+            - {pvc: "{{ pure_switch_pvc_mismatch }}", ns: "{{ pure_switch_ns_b }}"}
           failed_when: false
 
         - name: Tear down tenants from any previous run
@@ -394,6 +402,97 @@
             _pure_switch_expected_realm: "{{ pure_switch_realm_a }}"
 
         # ────────────────────────────────────────────────────────────────
+        # Step 1b: cross-tenant check, controller still on tenant A's Realm
+        # ────────────────────────────────────────────────────────────────
+        - name: Create PVC-M in tenant B's namespace with tenant B's StorageClass
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: "{{ pure_switch_pvc_mismatch }}"
+                namespace: "{{ pure_switch_ns_b }}"
+                labels:
+                  osac.openshift.io/test: pure-realm-mismatch
+              spec:
+                accessModes: ["ReadWriteMany"]
+                storageClassName: "pure-nfs-{{ pure_switch_tenant_b }}-default"
+                resources:
+                  requests:
+                    storage: "{{ pure_switch_storage_size }}"
+
+        - name: Wait for the cross-tenant request to be rejected
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: Event
+            namespace: "{{ pure_switch_ns_b }}"
+            field_selectors:
+              - "involvedObject.kind=PersistentVolumeClaim"
+              - "involvedObject.name={{ pure_switch_pvc_mismatch }}"
+              - "reason=ProvisioningFailed"
+          register: _pure_switch_mismatch_events
+          until: _pure_switch_mismatch_events.resources | default([]) | length > 0
+          retries: 60
+          delay: 2
+
+        - name: Record the rejection message
+          ansible.builtin.set_fact:
+            _pure_switch_mismatch_messages: >-
+              {{ _pure_switch_mismatch_events.resources
+                 | map(attribute='message') | list }}
+
+        - name: Read PVC-M after the rejected request
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_mismatch }}"
+            namespace: "{{ pure_switch_ns_b }}"
+          register: _pure_switch_mismatch_pvc
+
+        - name: Assert tenant B's request failed instead of binding
+          ansible.builtin.assert:
+            that:
+              - _pure_switch_mismatch_pvc.resources | length == 1
+              - (_pure_switch_mismatch_pvc.resources[0].status.phase | default('')) != 'Bound'
+              - _pure_switch_mismatch_messages | length > 0
+              - _pure_switch_mismatch_messages
+                | select('search', pure_switch_realm_b) | list | length > 0
+            fail_msg: >-
+              Expected CreateVolume for PVC-M in {{ pure_switch_ns_b }} to be
+              rejected because its StorageClass names
+              {{ pure_switch_realm_b }}'s NFS endpoint while the controller is
+              loaded with {{ pure_switch_realm_a }}. Observed phase
+              '{{ _pure_switch_mismatch_pvc.resources[0].status.phase | default('unknown') }}'
+              and messages {{ _pure_switch_mismatch_messages }}.
+
+        - name: Report the cross-tenant rejection
+          ansible.builtin.debug:
+            msg:
+              - "CROSS-TENANT REQUEST REJECTED: {{ pure_switch_pvc_mismatch }}"
+              - "  in {{ pure_switch_ns_b }} stayed {{ _pure_switch_mismatch_pvc.resources[0].status.phase | default('unknown') }}"
+              - "  instead of binding under {{ pure_switch_realm_a }}:"
+              - "  {{ _pure_switch_mismatch_messages[0] }}"
+
+        - name: Verify PVC-M created no filesystem in either Realm
+          ansible.builtin.include_tasks: _pure_switch_verify_placement.yml
+          vars:
+            _pure_switch_pvc_name: "{{ pure_switch_pvc_mismatch }}"
+            _pure_switch_pvc_namespace: "{{ pure_switch_ns_b }}"
+            _pure_switch_expected_realm: "<absent>"
+            _pure_switch_expect_absent: true
+
+        - name: Delete the rejected PVC-M
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ pure_switch_pvc_mismatch }}"
+            namespace: "{{ pure_switch_ns_b }}"
+            wait: true
+            wait_timeout: 180
+
+        # ────────────────────────────────────────────────────────────────
         # Step 2: switch to tenant B's Realm
         # ────────────────────────────────────────────────────────────────
         - name: Load tenant B's Realm credentials into the controller
@@ -509,6 +608,9 @@
               - "  {{ pure_switch_pvc_b }} in {{ pure_switch_realm_b }}"
               - "Rewriting {{ pure_switch_watched_secret_namespace }}/{{ pure_switch_watched_secret_name }}"
               - "between requests retargets subsequent CreateVolume calls."
+              - "CROSS-TENANT REQUEST REJECTED: {{ pure_switch_pvc_mismatch }} asked"
+              - "  with tenant B's StorageClass stayed Pending because"
+              - "  {{ pure_switch_realm_b }}'s NFS endpoint was not in the loaded pure.json."
 
       always:
         # ────────────────────────────────────────────────────────────────
@@ -526,6 +628,7 @@
             - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}"}
             - {pvc: "{{ pure_switch_pvc_b }}", ns: "{{ pure_switch_ns_b }}"}
             - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}"}
+            - {pvc: "{{ pure_switch_pvc_mismatch }}", ns: "{{ pure_switch_ns_b }}"}
           register: _pure_switch_pvc_states
           when: _pure_switch_started | default(false) | bool
           failed_when: false
@@ -535,6 +638,7 @@
             _pure_switch_pvc_a_exists: "{{ _pure_switch_pvc_states.results[0].resources | default([]) | length > 0 }}"
             _pure_switch_pvc_b_exists: "{{ _pure_switch_pvc_states.results[1].resources | default([]) | length > 0 }}"
             _pure_switch_pvc_c_exists: "{{ _pure_switch_pvc_states.results[2].resources | default([]) | length > 0 }}"
+            _pure_switch_pvc_mismatch_exists: "{{ _pure_switch_pvc_states.results[3].resources | default([]) | length > 0 }}"
           when: _pure_switch_started | default(false) | bool
 
         - name: Load tenant A's Realm credentials to delete realm-A PVCs
@@ -546,7 +650,8 @@
             _pure_switch_started | default(false) | bool
             and _pure_switch_realm_a_secret is defined
             and (_pure_switch_pvc_a_exists | default(false) | bool
-                 or _pure_switch_pvc_c_exists | default(false) | bool)
+                 or _pure_switch_pvc_c_exists | default(false) | bool
+                 or _pure_switch_pvc_mismatch_exists | default(false) | bool)
 
         - name: Delete realm-A PVCs
           kubernetes.core.k8s:
@@ -560,6 +665,7 @@
           loop:
             - {pvc: "{{ pure_switch_pvc_c }}", ns: "{{ pure_switch_ns_a }}", want: "{{ _pure_switch_pvc_c_exists | default(false) }}"}
             - {pvc: "{{ pure_switch_pvc_a }}", ns: "{{ pure_switch_ns_a }}", want: "{{ _pure_switch_pvc_a_exists | default(false) }}"}
+            - {pvc: "{{ pure_switch_pvc_mismatch }}", ns: "{{ pure_switch_ns_b }}", want: "{{ _pure_switch_pvc_mismatch_exists | default(false) }}"}
           when: item.want | bool
           failed_when: false
 

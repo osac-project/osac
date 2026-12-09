@@ -9,6 +9,8 @@
 #   _pure_switch_pvc_name       — PVC to look up
 #   _pure_switch_pvc_namespace  — namespace of that PVC
 #   _pure_switch_expected_realm — Realm the volume must be in
+#   _pure_switch_expect_absent  — when true, assert no Realm holds a
+#                                 filesystem for the PVC instead
 #   _pure_switch_realm_a_secret, _pure_switch_realm_b_secret
 #   pure_switch_realm_a, pure_switch_realm_b
 #   pure_switch_fb_url, pure_switch_fb_api_version, pure_switch_validate_certs
@@ -94,3 +96,17 @@
     success_msg: >-
       PVC {{ _pure_switch_pvc_name }} provisioned in Realm
       {{ _pure_switch_expected_realm }} as expected.
+  when: not (_pure_switch_expect_absent | default(false) | bool)
+
+- name: Assert no Realm holds a filesystem for the PVC
+  ansible.builtin.assert:
+    that:
+      - _pure_switch_hits_a | length == 0
+      - _pure_switch_hits_b | length == 0
+    fail_msg: >-
+      PVC {{ _pure_switch_pvc_name }} should not have produced a filesystem,
+      but one was found in {{ _pure_switch_observed_realm }}.
+    success_msg: >-
+      PVC {{ _pure_switch_pvc_name }} created no filesystem in
+      {{ pure_switch_realm_a }} or {{ pure_switch_realm_b }}.
+  when: _pure_switch_expect_absent | default(false) | bool

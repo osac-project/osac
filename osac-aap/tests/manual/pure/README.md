@@ -154,6 +154,14 @@ Realm's own token that every filesystem landed where the loaded config
 pointed. The PVC UID embedded in each filesystem name makes the placement
 check independent of the driver's own reporting.
 
+Between the first two steps the play also runs a cross-tenant check: while
+the controller is still loaded with tenant A's Realm, it creates a PVC in
+tenant B's namespace with tenant B's StorageClass. That request is rejected
+with `ProvisioningFailed` because the class's `pure_nfs_server` belongs to
+tenant B's Realm and the driver only knows the endpoints in the `pure.json`
+it has loaded. The step asserts the PVC stays Pending, that the error is
+reported to the tenant, and that no filesystem appears in either Realm.
+
 Requires the standalone Pure CSI driver and at least two free Realms in
 `pure-realm-pool` for the same FlashBlade; both are claimed for the run and
 released on teardown. The play removes its own resources, runs

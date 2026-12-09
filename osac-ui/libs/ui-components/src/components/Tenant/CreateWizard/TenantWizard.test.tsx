@@ -50,6 +50,11 @@ const tenantWithoutDomains = {
   spec: {},
 } as Tenant;
 
+const tenantWithoutManualBillingId = {
+  ...tenant,
+  spec: { domains: ['acme.example.com'] },
+} as Tenant;
+
 const createdTenant = {
   id: 'tenant-new',
   metadata: { name: 'new-tenant' },
@@ -973,7 +978,7 @@ describe('TenantWizard billing on edit', () => {
   });
 
   it('saves tenant changes without a billing write when the assigned account stays the same', async () => {
-    const onUpdate = makeUpdateMock(tenant);
+    const onUpdate = makeUpdateMock(tenantWithoutManualBillingId);
     const onAssignmentCreate = vi.fn();
     const onAssignmentUpdate = vi.fn();
     const { user } = renderWizard(
@@ -986,6 +991,7 @@ describe('TenantWizard billing on edit', () => {
         onTenantBillingAssignmentUpdate: onAssignmentUpdate,
       },
       'billing',
+      tenantWithoutManualBillingId,
     );
 
     await screen.findByRole('button', { name: 'Billing account' });
@@ -1008,7 +1014,7 @@ describe('TenantWizard billing on edit', () => {
     const callOrder: string[] = [];
     const onUpdate = vi.fn((_request: TenantsUpdateRequest): TenantsUpdateResponse => {
       callOrder.push('tenant');
-      return { object: tenant } as unknown as TenantsUpdateResponse;
+      return { object: tenantWithoutManualBillingId } as unknown as TenantsUpdateResponse;
     });
     const onAssignmentUpdate = vi.fn(
       (_request: TenantBillingAssignmentsUpdateRequest): TenantBillingAssignmentsUpdateResponse => {
@@ -1030,6 +1036,7 @@ describe('TenantWizard billing on edit', () => {
         onTenantBillingAssignmentUpdate: onAssignmentUpdate,
       },
       'billing',
+      tenantWithoutManualBillingId,
     );
 
     await screen.findByRole('button', { name: 'Billing account' });
@@ -1200,6 +1207,68 @@ describe('TenantWizard billing on edit', () => {
     expect(onAssignmentCreate.mock.calls[0][0].object?.metadata?.tenant).toBe('tenant-1');
     expect(onAssignmentCreate.mock.calls[0][0].object?.spec?.billingAccount?.id).toBe('account-1');
     expect(onUpdate.mock.calls[0][0].object?.spec?.externalBillingId).toBeUndefined();
+  });
+
+  it('clears a stored manual billing ID when linking an account', async () => {
+    const onUpdate = makeUpdateMock(tenant);
+    const onAssignmentCreate = vi.fn(() =>
+      assignmentResponse(TenantBillingAssignmentConnectionState.CONNECTED),
+    );
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onAssignmentCreate).toHaveBeenCalledOnce());
+    expect(onUpdate).toHaveBeenCalledOnce();
+    const request = onUpdate.mock.calls[0][0];
+    expect(request.object?.spec?.externalBillingId).toBeUndefined();
+    expect(request.updateMask?.paths).toEqual(['spec.external_billing_id']);
+  });
+
+  it('does not clear a billing ID when linking an account if none is stored', async () => {
+    const onUpdate = makeUpdateMock(tenantWithoutManualBillingId);
+    const onAssignmentCreate = vi.fn(() =>
+      assignmentResponse(TenantBillingAssignmentConnectionState.CONNECTED),
+    );
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+      },
+      'billing',
+      tenantWithoutManualBillingId,
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    const domain = screen.getByRole('textbox', { name: 'Primary email domain' });
+    await user.clear(domain);
+    await user.type(domain, 'updated.example.com');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onAssignmentCreate).toHaveBeenCalledOnce());
+    expect(onUpdate).toHaveBeenCalledOnce();
+    const request = onUpdate.mock.calls[0][0];
+    expect(request.object?.spec?.externalBillingId).toBeUndefined();
+    expect(request.updateMask?.paths).toEqual(['spec.domains']);
   });
 
   it('keeps the typed ID and never shows a provider external ID when an unassigned tenant chooses later', async () => {

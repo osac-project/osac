@@ -262,7 +262,11 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           billingStepMode === 'legacy' ||
           (!currentAssignment &&
             (billingStepMode !== 'available' || values.billingChoice === 'later'));
-        const payload = buildTenantUpdatePayload(values, initialValues, includeExternalBillingId);
+        const payload = buildTenantUpdatePayload(
+          linksBilling ? { ...values, externalBillingId: '' } : values,
+          initialValues,
+          includeExternalBillingId || linksBilling,
+        );
         if (Object.keys(payload.spec ?? {}).length > 0) {
           await updateTenant({ object: { id: tenant.id, ...payload } });
         }

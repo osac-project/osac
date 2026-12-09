@@ -61,6 +61,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	simulator := &harness.Simulator{Kube: environment.Kube, Namespace: environment.Namespace}
 	Expect(simulator.CheckConfiguration(ctx)).To(Succeed())
 	Expect(harness.CheckInventoryEmpty(ctx, environment)).To(Succeed())
+	fixtures.WaitForAutomationIdle(ctx, environment, executions)
 	fixtures.RequireClean(ctx, environment, harness.Inventory{}, executions, tool.ExternalView().AdminConn(), tenantID)
 
 	var (

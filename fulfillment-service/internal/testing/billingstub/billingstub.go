@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"fmt"
 	"encoding/pem"
 	"maps"
 	"math/big"
@@ -85,6 +86,16 @@ func (s *Stub) StartTLS(addr, host string) ([]byte, error) {
 		return nil, err
 	}
 	return caPEM, s.start(addr, &tls.Config{Certificates: []tls.Certificate{certificate}})
+}
+
+// StartTLSWithCert serves the stub over TLS with the given PEM certificate and key, for deployments that mount a
+// stable certificate so a restart does not rotate the CA its callers trust. The caller keeps the matching CA.
+func (s *Stub) StartTLSWithCert(addr string, certPEM, keyPEM []byte) error {
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return fmt.Errorf("load the billing stub certificate: %w", err)
+	}
+	return s.start(addr, &tls.Config{Certificates: []tls.Certificate{certificate}})
 }
 
 // start listens on addr and serves plain HTTP, or TLS when config is set.

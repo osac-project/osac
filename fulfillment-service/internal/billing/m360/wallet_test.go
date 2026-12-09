@@ -20,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -351,3 +352,23 @@ var _ = Describe("M360 wallet contract", func() {
 			tenant, status.FundingMode, status.State, status.Balance.Amount, status.Balance.Currency)
 	})
 })
+
+// BenchmarkGetSpendStatus measures the OSAC-side read latency of one spend status over the deterministic stub:
+// the component of the overdraft window that belongs to OSAC. With read-through, a changed balance is visible on
+// the next read, so this latency is that window's OSAC-side bound. The provider-side settlement component is
+// measured only against a live M360 tenant. Run with: go test -bench BenchmarkGetSpendStatus ./internal/billing/m360
+func BenchmarkGetSpendStatus(b *testing.B) {
+	stub := billingstub.New(walletScenario())
+	if err := stub.Start("127.0.0.1:0"); err != nil {
+		b.Fatal(err)
+	}
+	defer stub.Close()
+	adapter := &adapter{client: testClient(stub.URL())}
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := adapter.GetSpendStatus(ctx, billing.NewAccountRef("funded")); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

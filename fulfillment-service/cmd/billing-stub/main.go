@@ -43,11 +43,17 @@ func run(args []string) error {
 	host := flags.String(
 		"host", "localhost", "DNS name or IP address the TLS certificate names, as the client sees it")
 	scenarioPath := flags.String("scenario", "", "path to a billingfake scenario JSON file")
+	certPath := flags.String("cert", "", "path to a PEM server certificate to serve with; with -key, replaces the"+
+		" self-signed certificate so a restart does not rotate the CA its callers trust")
+	keyPath := flags.String("key", "", "path to the PEM private key of -cert")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *scenarioPath == "" {
 		return fmt.Errorf("the -scenario flag is required")
+	}
+	if (*certPath == "") != (*keyPath == "") {
+		return fmt.Errorf("-cert and -key must be given together")
 	}
 	data, err := os.ReadFile(*scenarioPath)
 	if err != nil {
@@ -59,9 +65,25 @@ func run(args []string) error {
 	}
 
 	stub := billingstub.New(scenario)
-	caPEM, err := stub.StartTLS(*listen, *host)
-	if err != nil {
-		return fmt.Errorf("failed to serve on %q: %w", *listen, err)
+	if *certPath != "" {
+		certPEM, err := os.ReadFile(*certPath)
+		if err != nil {
+			return fmt.Errorf("failed to read the certificate file %q: %w", *certPath, err)
+		}
+		keyPEM, err := os.ReadFile(*keyPath)
+		if err != nil {
+			return fmt.Errorf("failed to read the key file %q: %w", *keyPath, err)
+		}
+		if err := stub.StartTLSWithCert(*listen, certPEM, keyPEM); err != nil {
+			return fmt.Errorf("failed to serve on %q: %w", *listen, err)
+		}
+	} else {
+		caPEM, err := stub.StartTLS(*listen, *host)
+		if err != nil {
+			return fmt.Errorf("failed to serve on %q: %w", *listen, err)
+		}
+		// The CA is what a caller needs to trust; print it before blocking.
+		fmt.Printf("billing stub CA:\n%s\n", caPEM)
 	}
 	defer stub.Close()
 
@@ -69,8 +91,6 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	// The CA and the base URL are what a caller needs to trust and reach the stub; print both before blocking.
-	fmt.Printf("billing stub CA:\n%s\n", caPEM)
 	fmt.Printf("billing stub listening on: %s\n", stub.URL())
 	fmt.Printf("configure the billing provider with:\n")
 	fmt.Printf("  OSAC_BILLING_PROVIDER=m360\n")

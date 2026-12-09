@@ -355,11 +355,15 @@ therefore the response time of that live read. The response states when the
 provider answered and how old the answer was at response time.
 
 The overdraft window is the latency from a unit of consumption to the balance
-reflecting it. Its OSAC-side read component can be measured with the
-deterministic billing fake. Its provider-side settlement component is measured
-only against a live M360 tenant, so it is not measured yet; M360 is the only
-provider, and its wallet shape is not confirmed against a live tenant. Until
-that measurement runs, treat the full window as open.
+reflecting it. Its OSAC-side read component is measured with the deterministic
+billing fake: reading one spend status through the real M360 adapter over the
+loopback stub costs about 75 microseconds on the reference build machine
+(`go test -bench BenchmarkGetSpendStatus ./internal/billing/m360`), so with
+read-through a changed balance is visible on the next read almost immediately as
+far as OSAC's cost is concerned. Its provider-side settlement component is
+measured only against a live M360 tenant, so it is not measured yet; M360 is the
+only provider, and its wallet shape is not confirmed against a live tenant.
+Until that measurement runs, treat the full window as open.
 
 ## Catalog pricing cache
 

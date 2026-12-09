@@ -336,11 +336,9 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	}
 	expanded := make(map[authz.RoleKey][]string, len(roles))
 	for key, rules := range roles {
-		methods, err := authz.ExpandPermissionRules(e.permissionCatalog, rules)
-		if err != nil {
-			return nil, fmt.Errorf("expand Role %q: %w", key.ID, err)
-		}
-		expanded[key] = methods
+		// Read path: a rule naming a service or method this binary's catalog lacks (for example one
+		// a newer release's migration added) grants nothing instead of failing the whole evaluation.
+		expanded[key] = authz.ExpandKnownPermissionRules(e.permissionCatalog, rules)
 	}
 
 	target := strings.TrimPrefix(method, "/")

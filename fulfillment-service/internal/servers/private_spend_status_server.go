@@ -37,6 +37,12 @@ import (
 // rejected rather than answered with tenant funds, so project funding can be added later without changing the shape.
 const spendStatusProjectScopeUnsupportedReason = "SPEND_STATUS_PROJECT_SCOPE_UNSUPPORTED"
 
+// spendStatusReadTimeout bounds one provider wallet read. The read runs inside the caller's request transaction, so
+// without a bound a provider that accepts connections but never answers holds a pooled connection for the adapter's
+// full retry budget; past the bound the read reports UNKNOWN with PROVIDER_UNAVAILABLE. The caller's own deadline
+// still applies on top. It is a variable only so specs can shrink it.
+var spendStatusReadTimeout = 10 * time.Second
+
 // spendStatusReadsMetricName counts spend-status reads per outcome. The labels carry the provider key and the
 // outcome only, never a tenant, an account id or any provider-native value, so the counter stays low-cardinality and
 // leaks nothing.
@@ -212,7 +218,7 @@ func (s *PrivateSpendStatusServer) Get(ctx context.Context,
 			privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE), nil
 	}
 
-	accountRef, err := s.activeAssignmentAccountRef(ctx, tenant)
+	assignmentID, accountRef, err := s.activeAssignmentAccountRef(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -224,10 +230,19 @@ func (s *PrivateSpendStatusServer) Get(ctx context.Context,
 	// A provider that does not implement wallet reads reports the capability absent; asking it would turn a
 	// declared gap into a provider failure.
 	if !hasBillingCapability(adapter.Capabilities(), billing.CapabilitySpendStatus) {
+		s.logger.WarnContext(ctx, "Billing provider lacks the spend status capability",
+			slog.String("tenant", tenant),
+			slog.String("provider", s.provider.Key()))
 		return s.unknown(tenant, privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_UNSUPPORTED), nil
 	}
 
-	read, err := adapter.GetSpendStatus(ctx, *accountRef)
+	// The provider read runs inside the caller's request transaction, so its cost is bounded here:
+	// a provider that accepts connections but never answers cannot hold a pooled connection for the
+	// adapter's full retry budget. The deadline only caps the wallet read; the caller's own deadline
+	// still applies.
+	readCtx, cancelRead := context.WithTimeout(ctx, spendStatusReadTimeout)
+	read, err := adapter.GetSpendStatus(readCtx, *accountRef)
+	cancelRead()
 	if err != nil {
 		// A canceled or expired caller is not a provider answer; surface it as the RPC failure it is.
 		if ctx.Err() != nil {
@@ -256,9 +271,39 @@ func (s *PrivateSpendStatusServer) Get(ctx context.Context,
 			privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE), nil
 	}
 
+	// The provider read took time inside the request transaction; re-read the material input before answering,
+	// the same discipline assignment finalization follows. If the tenant's active interval was replaced or
+	// closed while the provider answered — a reassignment, or a deletion closing the assignment — the answer
+	// would describe an account the tenant no longer holds, so the caller retries instead.
+	if err := s.recheckActiveAssignment(ctx, tenant, assignmentID); err != nil {
+		return nil, err
+	}
+
 	report := spendStatusReport(tenant, read, time.Now())
 	s.metrics.record(s.provider.Key(), spendStatusOutcome(report))
+	// The outcome label and the answer's own staleness, sanitized: no provider-native ids or bodies.
+	s.logger.DebugContext(ctx, "Billing spend status read",
+		slog.String("tenant", tenant),
+		slog.String("outcome", spendStatusOutcome(report)),
+		slog.Duration("staleness", report.GetStaleness().AsDuration()))
 	return privatev1.SpendStatusesGetResponse_builder{Status: report}.Build(), nil
+}
+
+// recheckActiveAssignment re-reads the tenant's active assignment after the provider answered and fails with the
+// retryable billing reason when it is no longer the interval the answer was resolved from.
+func (s *PrivateSpendStatusServer) recheckActiveAssignment(ctx context.Context, tenant, assignmentID string) error {
+	items, consistent, err := listActiveBillingAssignments(ctx, s.bindings, tenant)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to recheck the tenant's active billing assignment",
+			slog.String("tenant", tenant),
+			slog.Any("error", err))
+		return status.Error(codes.Internal, "failed to read the tenant's billing assignment")
+	}
+	if !consistent || len(items) == 0 || items[0].GetId() != assignmentID {
+		return billingFailure(codes.Aborted,
+			"billing state changed while reading the spend status; retry", billingOperationRetryReason)
+	}
+	return nil
 }
 
 // unknown builds and counts the UNKNOWN report of one reason. The report carries no funding mode or amount: an
@@ -291,32 +336,32 @@ func (s *PrivateSpendStatusServer) requireExistingTenant(ctx context.Context, te
 }
 
 // activeAssignmentAccountRef resolves the tenant's zero or one active billing assignment to the provider-native
-// reference of its billing account, the address of the wallet in the provider. It returns nil without an error when
-// the tenant has no active assignment. The attribution token is never used: the native reference is the wallet key.
+// reference of its billing account, the address of the wallet in the provider. It returns the assignment's ID for
+// the post-read recheck and a nil reference without an error when the tenant has no active assignment. The
+// attribution token is never used: the native reference is the wallet key.
 func (s *PrivateSpendStatusServer) activeAssignmentAccountRef(ctx context.Context,
-	tenant string) (*billing.AccountRef, error) {
-	page, err := s.bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
-		"this.metadata.tenant == %q && !has(this.status.effective_to_timestamp)", tenant)).Do(ctx)
+	tenant string) (string, *billing.AccountRef, error) {
+	items, consistent, err := listActiveBillingAssignments(ctx, s.bindings, tenant)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "Failed to read the tenant's active billing assignment",
 			slog.String("tenant", tenant),
 			slog.Any("error", err))
-		return nil, status.Error(codes.Internal, "failed to read the tenant's billing assignment")
+		return "", nil, status.Error(codes.Internal, "failed to read the tenant's billing assignment")
 	}
-	items := page.GetItems()
 	// The count and the page are separate statements; do not resolve against conflicting evidence.
-	if int(page.GetTotal()) != len(items) {
-		return nil, billingFailure(codes.Aborted,
+	if !consistent {
+		return "", nil, billingFailure(codes.Aborted,
 			"billing state changed while reading the spend status; retry", billingOperationRetryReason)
 	}
 	if len(items) == 0 {
-		return nil, nil
+		return "", nil, nil
 	}
+	assignmentID := items[0].GetId()
 	accountID := items[0].GetSpec().GetBillingAccount().GetId()
 	if accountID == "" {
 		s.logger.ErrorContext(ctx, "Active billing assignment references no billing account",
 			slog.String("tenant", tenant))
-		return nil, status.Error(codes.Internal, "the tenant's billing assignment references no billing account")
+		return "", nil, status.Error(codes.Internal, "the tenant's billing assignment references no billing account")
 	}
 	response, err := s.accounts.Get().SetId(accountID).Do(ctx)
 	if err != nil {
@@ -325,22 +370,22 @@ func (s *PrivateSpendStatusServer) activeAssignmentAccountRef(ctx context.Contex
 		s.logger.ErrorContext(ctx, "Failed to read the billing account of the active assignment",
 			slog.String("tenant", tenant),
 			slog.Any("error", err))
-		return nil, status.Error(codes.Internal, "failed to read the tenant's billing account")
+		return "", nil, status.Error(codes.Internal, "failed to read the tenant's billing account")
 	}
 	account := response.GetObject()
 	if !billingResourceLive(account.GetMetadata()) {
-		return nil, status.Error(codes.Internal, "the tenant's billing account is being deleted")
+		return "", nil, status.Error(codes.Internal, "the tenant's billing account is being deleted")
 	}
 	reference := account.GetStatus().GetProviderAccountReference()
 	if reference == "" {
 		// The billing accounts schema requires a nonempty provider reference; a blank one is a broken invariant.
 		s.logger.ErrorContext(ctx, "Billing account has no provider account reference",
 			slog.String("tenant", tenant))
-		return nil, status.Error(codes.Internal,
+		return "", nil, status.Error(codes.Internal,
 			"the tenant's billing account has no provider account reference")
 	}
 	ref := billing.NewAccountRef(reference)
-	return &ref, nil
+	return assignmentID, &ref, nil
 }
 
 // validateSpendStatusScope accepts tenant scope, which an unset scope means, and rejects project scope with a stable

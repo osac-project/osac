@@ -119,11 +119,26 @@ def reserve_external_address(
 
 
 def external_ip_attachment_context(
-    store, *, target_ip="10.0.1.10", external_ip_uid=UID_THREE
+    store,
+    *,
+    target_ip=None,
+    external_ip_uid=UID_THREE,
+    management=False,
 ):
     with sqlite3.connect(store.path) as connection:
         external_ip = connection.execute("SELECT address FROM external_ips WHERE uid = ?", (external_ip_uid,)).fetchone()
     assert external_ip is not None
+    if target_ip is None:
+        target_ip = "192.0.2.10" if management else "10.0.1.10"
+    routing_domain = (
+        {"type": "provider_management"}
+        if management
+        else {
+            "type": "tenant_virtual_network",
+            "virtual_network_id": UID_ONE,
+            "subnet_id": UID_TWO,
+        }
+    )
     return {
         "external_ip": {
             "id": external_ip_uid,
@@ -131,11 +146,7 @@ def external_ip_attachment_context(
         },
         "destination": {
             "address": target_ip,
-            "routing_domain": {
-                "type": "tenant_virtual_network",
-                "virtual_network_id": UID_ONE,
-                "subnet_id": UID_TWO,
-            },
+            "routing_domain": routing_domain,
         },
     }
 
@@ -183,24 +194,6 @@ def prepare_attachment_state(tmp_path, monkeypatch):
         lambda *args, **kwargs: False,
     )
     return store
-
-
-def management_attachment_context(store, *, target_ip="192.0.2.10", external_ip_uid=UID_THREE):
-    with sqlite3.connect(store.path) as connection:
-        external_ip = connection.execute(
-            "SELECT address FROM external_ips WHERE uid = ?", (external_ip_uid,)
-        ).fetchone()
-    assert external_ip is not None
-    return {
-        "external_ip": {
-            "id": external_ip_uid,
-            "address": external_ip[0],
-        },
-        "destination": {
-            "address": target_ip,
-            "routing_domain": {"type": "provider_management"},
-        },
-    }
 
 
 def management_provider(**overrides):
@@ -3747,7 +3740,7 @@ def test_management_upgrade_rolls_back_and_is_repeatable(tmp_path, monkeypatch):
 
 def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
 
     attachment, changed = store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
@@ -3788,10 +3781,10 @@ def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_pat
 @pytest.mark.parametrize(
     "context_mutation, message",
     [
-        (lambda store: management_attachment_context(store, target_ip="192.0.2.11"), "identity does not match saved state"),
+        (lambda store: external_ip_attachment_context(store, management=True, target_ip="192.0.2.11"), "identity does not match saved state"),
         (
             lambda store: {
-                **management_attachment_context(store),
+                **external_ip_attachment_context(store, management=True),
                 "destination": {
                     "address": "192.0.2.10",
                     "routing_domain": {
@@ -3804,7 +3797,7 @@ def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_pat
         ),
         (
             lambda store: {
-                **management_attachment_context(store),
+                **external_ip_attachment_context(store, management=True),
                 "destination": {
                     "address": "192.0.2.10",
                     "routing_domain": {"type": "hub_network"},
@@ -3819,7 +3812,7 @@ def test_management_attachment_rejects_changed_or_malformed_context(
     tmp_path, monkeypatch, context_mutation, message
 ):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     attachment, _ = store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -3844,7 +3837,7 @@ def test_management_attachment_rejects_changed_or_malformed_context(
 
 def test_management_attachment_rejects_changed_provider_and_wrong_tenant(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     attachment, _ = store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -3877,7 +3870,7 @@ def test_management_attachment_rejects_changed_provider_and_wrong_tenant(tmp_pat
 
 def test_management_attachment_rejects_duplicate_fulfillment_id_and_claim(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -3888,7 +3881,7 @@ def test_management_attachment_rejects_duplicate_fulfillment_id_and_claim(tmp_pa
     other_uid = "88888888-8888-4888-8888-888888888888"
     other_fulfillment_id = "99999999-9999-4999-8999-999999999999"
     reserve_external_address(store, other_uid, other_fulfillment_id)
-    other_context = management_attachment_context(store, external_ip_uid=other_uid)
+    other_context = external_ip_attachment_context(store, management=True, external_ip_uid=other_uid)
 
     with pytest.raises(StateError, match="Fulfillment identity is already reserved"):
         store.reserve_management_external_ip_attachment(
@@ -3912,7 +3905,7 @@ def test_management_attachment_conflicts_with_tenant_attachment_both_orders(tmp_
     store = prepare_attachment_state(tmp_path, monkeypatch)
     assert store.prepare_management_attachment_state() is True
     tenant_context = external_ip_attachment_context(store)
-    management_context = management_attachment_context(store)
+    management_context = external_ip_attachment_context(store, management=True)
 
     store.ensure_external_ip_attachment(
         ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, tenant_context, "eth0"
@@ -3932,7 +3925,7 @@ def test_management_attachment_conflicts_with_tenant_attachment_both_orders(tmp_
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
         TENANT_ONE,
-        management_attachment_context(other_store),
+        external_ip_attachment_context(other_store, management=True),
         management_provider(),
     )
     with pytest.raises(StateError, match="already reserved"):
@@ -3960,7 +3953,7 @@ def test_management_attachment_conflicts_with_nat_gateway_both_orders(tmp_path, 
             ATTACHMENT_UID,
             "88888888-8888-4888-8888-888888888888",
             TENANT_ONE,
-            management_attachment_context(store),
+            external_ip_attachment_context(store, management=True),
             management_provider(),
         )
 
@@ -3970,7 +3963,7 @@ def test_management_attachment_conflicts_with_nat_gateway_both_orders(tmp_path, 
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
         TENANT_ONE,
-        management_attachment_context(other_store),
+        external_ip_attachment_context(other_store, management=True),
         management_provider(),
     )
     with pytest.raises(StateError, match="already reserved"):
@@ -3985,7 +3978,7 @@ def test_management_attachment_conflicts_with_nat_gateway_both_orders(tmp_path, 
 
 def test_management_attachment_cleanup_retains_path_and_claim(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -4064,7 +4057,7 @@ def test_management_attachment_does_not_pin_tenant_resources(tmp_path, monkeypat
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
         TENANT_ONE,
-        management_attachment_context(store, target_ip="10.0.1.10"),
+        external_ip_attachment_context(store, management=True, target_ip="10.0.1.10"),
         management_provider(),
     )
     monkeypatch.setattr(
@@ -4087,7 +4080,7 @@ def test_management_actions_require_prepared_state(tmp_path, monkeypatch):
             ATTACHMENT_UID,
             ATTACHMENT_FULFILLMENT_ID,
             TENANT_ONE,
-            management_attachment_context(store),
+            external_ip_attachment_context(store, management=True),
             management_provider(),
         )
 
@@ -4101,7 +4094,7 @@ def test_management_actions_require_prepared_state(tmp_path, monkeypatch):
 
 def test_management_actions_check_mode_does_not_write(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -4128,7 +4121,7 @@ def test_tenant_attachment_actions_reject_management_state(
     tmp_path, monkeypatch, include_context
 ):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
@@ -4173,7 +4166,7 @@ def test_management_lookup_rejects_tenant_attachment(tmp_path, monkeypatch):
 
 def test_management_attachment_rejects_unsafe_provider_identifiers(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
-    context = management_attachment_context(store)
+    context = external_ip_attachment_context(store, management=True)
     for provider in (
         management_provider(host_name="net node 1"),
         management_provider(host_name="net-node-1\n"),

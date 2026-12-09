@@ -1943,21 +1943,26 @@ class StateStore:
         return parent, subnet
 
     @staticmethod
+    def _attachment_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
+        try:
+            entry = json.loads(row[8])
+        except (json.JSONDecodeError, TypeError) as error:
+            raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
+        _validate_external_ip_attachment_entry(entry)
+        if tuple(row) != StateStore._row_for_attachment_entry(entry):
+            raise StateCorrupt(
+                "ExternalIPAttachment indexed state does not match its payload"
+            )
+        return entry
+
+    @staticmethod
     def _validate_attachment_payloads(connection: sqlite3.Connection) -> None:
         for row in connection.execute(
             """SELECT uid, fulfillment_id, tenant_id, external_ip_uid,
                       virtual_network_uid, subnet_uid, external_address, phase, payload
                FROM attachments"""
         ):
-            try:
-                entry = json.loads(row[8])
-            except (json.JSONDecodeError, TypeError) as error:
-                raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
-            _validate_external_ip_attachment_entry(entry)
-            if tuple(row) != StateStore._row_for_attachment_entry(entry):
-                raise StateCorrupt(
-                    "ExternalIPAttachment indexed state does not match its payload"
-                )
+            StateStore._attachment_from_row(row)
 
     @staticmethod
     def _attachment_for_uid(connection: sqlite3.Connection, uid: str):
@@ -1969,14 +1974,25 @@ class StateStore:
         ).fetchone()
         if row is None:
             return None
-        try:
-            entry = json.loads(row[8])
-        except (json.JSONDecodeError, TypeError) as error:
-            raise StateCorrupt("malformed ExternalIPAttachment state payload") from error
-        _validate_external_ip_attachment_entry(entry)
-        if row != StateStore._row_for_attachment_entry(entry) or entry["uid"] != uid:
+        entry = StateStore._attachment_from_row(row)
+        if entry["uid"] != uid:
             raise StateCorrupt("ExternalIPAttachment indexed state does not match its payload")
         return entry
+
+    def _load_management_attachment(
+        self,
+        connection: sqlite3.Connection,
+        uid: str,
+        fulfillment_id: str,
+        tenant_id: str,
+    ) -> dict[str, Any] | None:
+        existing = self._attachment_for_uid(connection, uid)
+        if existing is None:
+            return None
+        self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
+        if existing["virtual_network_uid"] is not None:
+            raise StateError("ExternalIPAttachment is not a management attachment")
+        return existing
 
     @staticmethod
     def _nat_gateway_for_uid(connection: sqlite3.Connection, uid: str):
@@ -3592,13 +3608,9 @@ class StateStore:
         with self._locked_database(create=False, read_only=True) as connection:
             if connection is None:
                 return None
-            existing = self._attachment_for_uid(connection, uid)
-            if existing is None:
-                return None
-            self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
-            if existing["virtual_network_uid"] is not None:
-                raise StateError("ExternalIPAttachment is not a management attachment")
-            return existing
+            return self._load_management_attachment(
+                connection, uid, fulfillment_id, tenant_id
+            )
 
     def mark_management_external_ip_attachment_ready(
         self,
@@ -3625,17 +3637,14 @@ class StateStore:
                 if not check_mode:
                     connection.execute("BEGIN IMMEDIATE")
                 try:
-                    existing = self._attachment_for_uid(connection, uid)
+                    existing = self._load_management_attachment(
+                        connection, uid, fulfillment_id, tenant_id
+                    )
                     if existing is None:
                         self._reject_deleted(
                             connection, "ExternalIPAttachment", uid, tenant_id
                         )
                         raise StateError("ExternalIPAttachment state is missing")
-                    self._require_attachment_ownership(
-                        existing, fulfillment_id, tenant_id
-                    )
-                    if existing["virtual_network_uid"] is not None:
-                        raise StateError("ExternalIPAttachment is not a management attachment")
                     if existing["phase"] == "deleting":
                         raise StateError("ExternalIPAttachment is already deleting")
                     if check_mode or existing["phase"] == "ready":
@@ -3681,16 +3690,13 @@ class StateStore:
                         self._record_deleted(
                             connection, "ExternalIPAttachment", uid, tenant_id
                         )
-                    existing = self._attachment_for_uid(connection, uid)
+                    existing = self._load_management_attachment(
+                        connection, uid, fulfillment_id, tenant_id
+                    )
                     if existing is None:
                         if not check_mode:
                             connection.commit()
                         return None, False
-                    self._require_attachment_ownership(
-                        existing, fulfillment_id, tenant_id
-                    )
-                    if existing["virtual_network_uid"] is not None:
-                        raise StateError("ExternalIPAttachment is not a management attachment")
                     if check_mode:
                         return {**existing, "phase": "deleting"}, True
                     deleting = self._write_attachment_phase(
@@ -3728,16 +3734,13 @@ class StateStore:
                 if not check_mode:
                     connection.execute("BEGIN IMMEDIATE")
                 try:
-                    existing = self._attachment_for_uid(connection, uid)
+                    existing = self._load_management_attachment(
+                        connection, uid, fulfillment_id, tenant_id
+                    )
                     if existing is None:
                         if not check_mode:
                             connection.rollback()
                         return None, False
-                    self._require_attachment_ownership(
-                        existing, fulfillment_id, tenant_id
-                    )
-                    if existing["virtual_network_uid"] is not None:
-                        raise StateError("ExternalIPAttachment is not a management attachment")
                     if existing["phase"] != "deleting":
                         raise StateError("ExternalIPAttachment is not ready for cleanup")
                     if check_mode:

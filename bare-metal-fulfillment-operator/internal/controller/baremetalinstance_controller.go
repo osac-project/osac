@@ -647,10 +647,10 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	if err != nil {
 		// Preserve the backend error identity so callers can classify it
 		// (transient, permanent, auth, etc.); add context only.
-		return fmt.Errorf("failed to get host nics: %w", err)
+		return fmt.Errorf("failed to get host NICs: %w", err)
 	}
 	if err := inventory.ValidateHostNICs(nics); err != nil {
-		return fmt.Errorf("failed to validate host nics for %s: %w", bmi.Spec.ExternalHostID, err)
+		return fmt.Errorf("failed to validate host NICs for %s: %w", bmi.Spec.ExternalHostID, err)
 	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {

@@ -401,6 +401,29 @@ func DeleteComputeInstance(ctx SpecContext, tool *fulfillmentit.Tool, id string)
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(10 * time.Minute).Should(Succeed())
 }
 
+// WaitComputeNetworkAttachmentTeardown verifies the manager jobs and absence of
+// the NetworkAttachment after its ComputeInstance has been deleted.
+func WaitComputeNetworkAttachmentTeardown(
+	ctx SpecContext,
+	environment *harness.Environment,
+	executions *awx.Installation,
+	pods *awx.JobPodObserver,
+	computeID string,
+	attachment *osacv1.NetworkAttachment,
+) {
+	GinkgoHelper()
+
+	if executions.NetworkingEnabled {
+		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
+	}
+
+	Eventually(func(g Gomega) {
+		found, err := FindNetworkAttachmentForCompute(ctx, environment, computeID)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(found).To(BeNil(), "NetworkAttachment must be removed after ComputeInstance delete")
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(8 * time.Minute).Should(Succeed())
+}
+
 // FindComputeInstanceCondition returns the first condition of the requested type.
 func FindComputeInstanceCondition(
 	conditions []*publicv1.ComputeInstanceCondition,

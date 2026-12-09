@@ -36,16 +36,18 @@ provisioning creates tenant defaults without AWX manager jobs.
 Pull-request CI invokes the existing `it-caas` workflow with Docker for the
 default regression and for each networking override. The two enabled runs
 select the `networking-smoke` spec. The suite checks manager dispatch, AWX job
-execution, fake provider state, and natural resource cleanup. A passing smoke
-run is not BMaaS, VMaaS, or managed-CaaS lifecycle evidence; those checks belong
-to the corresponding service designs. The complete service-by-manager matrix
-gate is tracked by [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
+execution, fake provider state, and natural resource cleanup. The Netris run
+also selects BMaaS consumer coverage; the AgentlessNet run selects shared and
+BMaaS consumer coverage. VMaaS lifecycle coverage remains gated on a tenant
+StorageClass mapping. The complete service-by-manager matrix gate is tracked by
+[OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 
 ### Consumer suites (OSAC-7924)
 
-After preparing a profile, run its Kind/AWX consumer packages with
-`NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas make -C tests/integration/caas consumer-suites`.
-Scenario IDs, entrypoint mapping, and blocking gaps are tracked in the
+After preparing the matching values override, run its Kind/AWX consumer
+packages with `NETWORKING_CONSUMER_SUITES=shared,bmaas make -C
+tests/integration/caas consumer-suites`. Scenario IDs, entrypoint mapping, and
+blocking gaps are tracked in the
 [`networking-scenario-matrix.md`](networking-scenario-matrix.md).
 
 ## Fixture boundaries

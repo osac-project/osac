@@ -71,10 +71,22 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 }, NodeTimeout(10*time.Minute))
 
 var _ = Describe("VMaaS consumer scaffolding", func() {
-	It("loads VMaaS scenario rows including contract rejection", func() {
+	It("loads the runnable VMaaS lifecycle scenario", func() {
 		loaded, err := scenarios.Load()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded.ForPackage("vmaas")).NotTo(BeEmpty())
-		Expect(loaded.ForProfile("vmaas-agentless-cudn-evpn")).NotTo(BeEmpty())
+
+		rows := loaded.ForProfile("vmaas-netris-cudn-evpn")
+
+		var found bool
+
+		for _, row := range rows {
+			if row.ID == "vmaas-lifecycle" {
+				found = true
+
+				Expect(row.ExpectedOutcome).To(Equal(scenarios.OutcomeSuccess))
+			}
+		}
+
+		Expect(found).To(BeTrue(), "the runnable VMaaS profile must include its lifecycle scenario")
 	})
 })

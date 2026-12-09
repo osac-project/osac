@@ -428,6 +428,16 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if err := validation.ValidateBareMetalDiskImageArchitecture(instanceType, resolved); err != nil {
 			return nil, grpcstatus.Error(grpccodes.InvalidArgument, err.Error())
 		}
+		intention := canonicalBareMetalSecureBootIntention(candidate.GetSpec().GetSecureBoot())
+		policy, err := resolveBareMetalSecureBootPolicy(intention, instanceType, resolved)
+		if err != nil {
+			return nil, err
+		}
+		candidate.GetSpec().SetSecureBoot(intention)
+		candidate.GetSpec().SetSecureBootPolicy(policy)
+		if status := candidate.GetStatus(); status != nil {
+			status.ClearSecureBootRequested()
+		}
 		return warnings, nil
 	}
 
@@ -917,7 +927,7 @@ func (s *PrivateBareMetalInstancesServer) applyBareMetalTemplate(bmi *privatev1.
 }
 
 // validateBareMetalImmutability ensures template, catalog_item, instance_type, disk_image, ssh_key,
-// user_data_source.inline, template_parameters,
+// user_data_source.inline, template_parameters, Secure Boot intention and policy,
 // auto_external_ip_attachment, and network_attachments cannot be changed after creation.
 func validateBareMetalImmutability(
 	current, candidate *privatev1.BareMetalInstance,
@@ -937,6 +947,9 @@ func validateBareMetalImmutability(
 	existingSpec := current.GetSpec()
 	if existingSpec == nil {
 		return grpcstatus.Errorf(grpccodes.Internal, "stored bare metal instance is missing spec")
+	}
+	if err := validateBareMetalSecureBootImmutability(existingSpec, newSpec, mask); err != nil {
+		return err
 	}
 
 	if updatingTemplate && refKey(existingSpec.GetTemplate()) != refKey(newSpec.GetTemplate()) {
@@ -1011,6 +1024,33 @@ func validateBareMetalImmutability(
 		}
 	}
 
+	return nil
+}
+
+func validateBareMetalSecureBootImmutability(
+	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
+	mask *fieldmaskpb.FieldMask,
+) error {
+	if updateIncludesField(mask, "spec.secure_boot") && existingSpec.GetSecureBoot() != newSpec.GetSecureBoot() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"cannot change spec.secure_boot: secure_boot is immutable after creation")
+	}
+
+	existingPolicyPresent := existingSpec.HasSecureBootPolicy()
+	newPolicyPresent := newSpec.HasSecureBootPolicy()
+	if updateIncludesField(mask, "spec.secure_boot_policy") {
+		explicitClear := updateMaskIncludesExactPath(mask, "spec.secure_boot_policy") && existingPolicyPresent && !newPolicyPresent
+		policyAdded := !existingPolicyPresent && newPolicyPresent
+		policyChanged := existingPolicyPresent && newPolicyPresent &&
+			existingSpec.GetSecureBootPolicy() != newSpec.GetSecureBootPolicy()
+		if explicitClear || policyAdded || policyChanged {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot_policy: secure_boot_policy is immutable after creation")
+		}
+	}
+	if existingPolicyPresent && !newPolicyPresent {
+		newSpec.SetSecureBootPolicy(existingSpec.GetSecureBootPolicy())
+	}
 	return nil
 }
 

@@ -445,6 +445,302 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(response.GetObject().GetSpec().GetCatalogItem().GetId()).To(Equal(catalogItemID))
 		})
 
+		Describe("Secure Boot create resolution", func() {
+			createInputs := func(hardwareDeclaration, imageDeclaration *bool) (
+				*dao.GenericDAO[*privatev1.BareMetalInstanceType], *privatev1.BareMetalInstanceType,
+				*dao.GenericDAO[*privatev1.DiskImage], *privatev1.DiskImage,
+			) {
+				suffix := uuid.NewString()[:8]
+				typeID := "secure-boot-type-" + suffix
+				imageID := "secure-boot-image-" + suffix
+				types, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceType]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				instanceType := bareMetalInstanceTypeFixture(typeID, bareMetalNetworkPort("data-0", "fabric"))
+				if hardwareDeclaration != nil {
+					instanceType.GetSpec().GetHardware().SetUefiSecureBootSupported(*hardwareDeclaration)
+				}
+				typeResponse, err := types.Create().SetObject(instanceType).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				images, err := dao.NewGenericDAO[*privatev1.DiskImage]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				image := privatev1.DiskImage_builder{
+					Id:       imageID,
+					Metadata: privatev1.Metadata_builder{Name: imageID, Tenant: auth.SharedTenant}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Architecture:             []privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64},
+						Lifecycle:                privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						UefiSecureBootCompatible: imageDeclaration,
+					}.Build(),
+				}.Build()
+				imageResponse, err := images.Create().SetObject(image).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				return types, typeResponse.GetObject(), images, imageResponse.GetObject()
+			}
+
+			createCandidate := func(
+				name string,
+				instanceType *privatev1.BareMetalInstanceType,
+				image *privatev1.DiskImage,
+				intention privatev1.BareMetalInstanceSecureBootIntention,
+				suppliedPolicy *privatev1.BareMetalInstanceSecureBootIntention,
+				suppliedDecision *bool,
+			) *privatev1.BareMetalInstance {
+				metadata := privatev1.Metadata_builder{Name: name}.Build()
+				status := privatev1.BareMetalInstanceStatus_builder{
+					SecureBootRequested: suppliedDecision,
+				}.Build()
+				return privatev1.BareMetalInstance_builder{
+					Metadata: metadata,
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						CatalogItem:      privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						InstanceType:     bareMetalInstanceTypeReference(instanceType.GetId()),
+						DiskImage:        privatev1.DiskImageReference_builder{Id: image.GetId(), Tenant: auth.SharedTenant}.Build(),
+						UserDataSource:   privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						SecureBoot:       intention,
+						SecureBootPolicy: suppliedPolicy,
+					}.Build(),
+					Status: status,
+				}.Build()
+			}
+
+			DescribeTable("stores canonical intention and server-resolved policy",
+				func(intention privatev1.BareMetalInstanceSecureBootIntention,
+					hardwareDeclaration, imageDeclaration *bool,
+					suppliedPolicy privatev1.BareMetalInstanceSecureBootIntention,
+					suppliedDecision bool,
+					expectedIntention, expectedPolicy privatev1.BareMetalInstanceSecureBootIntention,
+				) {
+					_, instanceType, _, image := createInputs(hardwareDeclaration, imageDeclaration)
+					name := "secure-boot-bmi-" + uuid.NewString()[:8]
+					candidate := createCandidate(name, instanceType, image, intention, &suppliedPolicy, &suppliedDecision)
+					response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{Object: candidate}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(expectedIntention))
+					Expect(response.GetObject().GetSpec().HasSecureBootPolicy()).To(BeTrue())
+					Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(expectedPolicy))
+					Expect(response.GetObject().GetStatus().HasSecureBootRequested()).To(BeFalse())
+					stored, err := server.Get(ctx, privatev1.BareMetalInstancesGetRequest_builder{Id: response.GetObject().GetId()}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(stored.GetObject().GetSpec().GetSecureBoot()).To(Equal(expectedIntention))
+					Expect(stored.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(expectedPolicy))
+					Expect(stored.GetObject().GetStatus().HasSecureBootRequested()).To(BeFalse())
+				},
+				Entry("omission overwrites a required caller policy", secureBootUnspecified,
+					new(true), new(true), secureBootRequired, true, secureBootPreferred, secureBootPreferred),
+				Entry("required stores required when both declarations are true", secureBootRequired,
+					new(true), new(true), secureBootDisabled, false, secureBootRequired, secureBootRequired),
+				Entry("preferred degrades to disabled for unsupported hardware", secureBootPreferred,
+					new(false), new(true), secureBootRequired, false, secureBootPreferred, secureBootDisabled),
+				Entry("disabled ignores compatible declarations", secureBootDisabled,
+					new(true), new(true), secureBootRequired, false, secureBootDisabled, secureBootDisabled),
+			)
+
+			It("rolls back a blocked required create", func() {
+				_, instanceType, _, image := createInputs(nil, new(false))
+				name := "blocked-secure-boot-" + uuid.NewString()[:8]
+				candidate := createCandidate(name, instanceType, image, secureBootRequired, nil, nil)
+				response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{Object: candidate}.Build())
+				Expect(response).To(BeNil())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).To(Equal(incompatibleSecureBootDeclarations))
+
+				stored, err := server.List(ctx, privatev1.BareMetalInstancesListRequest_builder{
+					Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.GetItems()).To(BeEmpty())
+			})
+
+			It("keeps an existing policy stable when declarations change", func() {
+				types, instanceType, images, image := createInputs(nil, nil)
+				firstCandidate := createCandidate("legacy-secure-boot-"+uuid.NewString()[:8], instanceType, image,
+					secureBootPreferred, nil, nil)
+				first, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{Object: firstCandidate}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(first.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
+
+				instanceType.GetSpec().GetHardware().SetUefiSecureBootSupported(true)
+				typeResponse, err := types.Update().SetObject(instanceType).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				image.GetSpec().SetUefiSecureBootCompatible(true)
+				imageResponse, err := images.Update().SetObject(image).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				laterCandidate := createCandidate("updated-secure-boot-"+uuid.NewString()[:8], typeResponse.GetObject(),
+					imageResponse.GetObject(), secureBootPreferred, nil, nil)
+				later, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{Object: laterCandidate}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(later.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootPreferred))
+
+				storedFirst, err := server.Get(ctx, privatev1.BareMetalInstancesGetRequest_builder{Id: first.GetObject().GetId()}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(storedFirst.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
+			})
+		})
+
+		Describe("Secure Boot updates", func() {
+			createSecureBootInstance := func() *privatev1.BareMetalInstance {
+				response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+					Object: privatev1.BareMetalInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "secure-boot-update-" + uuid.NewString()[:8]}.Build(),
+						Spec: privatev1.BareMetalInstanceSpec_builder{
+							CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+							InstanceType:   bareMetalInstanceTypeReference("default-type"),
+							DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+							UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+							SecureBoot:     secureBootPreferred,
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
+				return response.GetObject()
+			}
+
+			DescribeTable("rejects changes to the immutable intention",
+				func(masked bool) {
+					created := createSecureBootInstance()
+					updated := proto.Clone(created).(*privatev1.BareMetalInstance)
+					updated.GetSpec().SetSecureBoot(secureBootRequired)
+					var mask *fieldmaskpb.FieldMask
+					if masked {
+						updated = privatev1.BareMetalInstance_builder{
+							Id:   created.GetId(),
+							Spec: privatev1.BareMetalInstanceSpec_builder{SecureBoot: secureBootRequired}.Build(),
+						}.Build()
+						mask = &fieldmaskpb.FieldMask{Paths: []string{"spec.secure_boot"}}
+					}
+					_, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+						Object: updated, UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("secure_boot is immutable"))
+				},
+				Entry("masked update", true),
+				Entry("full replacement", false),
+			)
+
+			DescribeTable("rejects changes to the server-owned policy",
+				func(masked bool) {
+					created := createSecureBootInstance()
+					updated := proto.Clone(created).(*privatev1.BareMetalInstance)
+					updated.GetSpec().SetSecureBootPolicy(secureBootRequired)
+					var mask *fieldmaskpb.FieldMask
+					if masked {
+						updated = privatev1.BareMetalInstance_builder{
+							Id: created.GetId(),
+							Spec: privatev1.BareMetalInstanceSpec_builder{
+								SecureBootPolicy: new(secureBootRequired),
+							}.Build(),
+						}.Build()
+						mask = &fieldmaskpb.FieldMask{Paths: []string{"spec.secure_boot_policy"}}
+					}
+					_, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+						Object: updated, UpdateMask: mask,
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("secure_boot_policy is immutable"))
+				},
+				Entry("masked update", true),
+				Entry("full replacement", false),
+			)
+
+			DescribeTable("rejects explicitly clearing the server-owned policy",
+				func(path string) {
+					created := createSecureBootInstance()
+					_, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+						Object: privatev1.BareMetalInstance_builder{
+							Id:   created.GetId(),
+							Spec: privatev1.BareMetalInstanceSpec_builder{}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+					}.Build())
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("secure_boot_policy is immutable"))
+				},
+				Entry("canonical path", "spec.secure_boot_policy"),
+			)
+
+			It("restores an omitted policy during full replacement", func() {
+				created := createSecureBootInstance()
+				updated := proto.Clone(created).(*privatev1.BareMetalInstance)
+				updated.GetSpec().ClearSecureBootPolicy()
+				updated.GetSpec().SetRunStrategy(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED)
+
+				response, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{Object: updated}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
+				Expect(response.GetObject().GetSpec().HasSecureBootPolicy()).To(BeTrue())
+				Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
+			})
+
+			It("preserves a legacy omitted policy during unrelated updates", func() {
+				created := createSecureBootInstance()
+				created.GetSpec().ClearSecureBootPolicy()
+				legacy, err := server.generic.dao.Update().SetObject(created).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(legacy.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
+
+				response, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+					Object: privatev1.BareMetalInstance_builder{
+						Id: legacy.GetObject().GetId(),
+						Spec: privatev1.BareMetalInstanceSpec_builder{
+							RunStrategy: new(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
+				Expect(response.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
+
+				statusResponse, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+					Object: privatev1.BareMetalInstance_builder{
+						Id: response.GetObject().GetId(),
+						Status: privatev1.BareMetalInstanceStatus_builder{
+							SecureBootRequested: new(true),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.secure_boot_requested"}},
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(statusResponse.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
+				Expect(statusResponse.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
+				Expect(statusResponse.GetObject().GetStatus().GetSecureBootRequested()).To(BeTrue())
+			})
+
+			It("preserves policy while provider decisions transition through true, false, and absent", func() {
+				created := createSecureBootInstance()
+				updateDecision := func(value *bool) *privatev1.BareMetalInstance {
+					response, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
+						Object: privatev1.BareMetalInstance_builder{
+							Id: created.GetId(),
+							Status: privatev1.BareMetalInstanceStatus_builder{
+								SecureBootRequested: value,
+							}.Build(),
+						}.Build(),
+						UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.secure_boot_requested"}},
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
+					Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
+					return response.GetObject()
+				}
+
+				requested := updateDecision(new(true))
+				Expect(requested.GetStatus().HasSecureBootRequested()).To(BeTrue())
+				Expect(requested.GetStatus().GetSecureBootRequested()).To(BeTrue())
+				notRequested := updateDecision(new(false))
+				Expect(notRequested.GetStatus().HasSecureBootRequested()).To(BeTrue())
+				Expect(notRequested.GetStatus().GetSecureBootRequested()).To(BeFalse())
+				unknown := updateDecision(nil)
+				Expect(unknown.GetStatus().HasSecureBootRequested()).To(BeFalse())
+			})
+		})
+
 		It("Creates object with valid SSH key", func() {
 			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
@@ -1583,6 +1879,7 @@ var _ = Describe("Private bare metal instances server", func() {
 						DiskImage:          object.GetSpec().GetDiskImage(),
 						UserDataSource:     privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 						NetworkAttachments: object.GetSpec().GetNetworkAttachments(),
+						SecureBoot:         object.GetSpec().GetSecureBoot(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -1615,6 +1912,7 @@ var _ = Describe("Private bare metal instances server", func() {
 						InstanceType:   object.GetSpec().GetInstanceType(),
 						DiskImage:      privatev1.DiskImageReference_builder{Id: "replacement-bmi-disk-image"}.Build(),
 						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						SecureBoot:     object.GetSpec().GetSecureBoot(),
 					}.Build(),
 				}.Build(),
 			}.Build())

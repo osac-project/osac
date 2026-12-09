@@ -105,6 +105,7 @@ const scratchDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'scra
 fs.mkdirSync(scratchDir, { recursive: true });
 const e2eDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../e2e-tests/src');
 const genericDir = path.join(e2eDir, 'generic');
+const mcpDir = path.join(e2eDir, 'mcp');
 const vmaasDir = path.join(e2eDir, 'vmaas');
 const networkingDir = path.join(e2eDir, 'networking');
 const preResourceBaseCreateTestMatch =
@@ -158,6 +159,14 @@ export default defineConfig({
     ignoreHTTPSErrors: process.env.IGNORE_HTTPS_ERRORS === 'true',
   },
   projects: [
+    {
+      name: 'mcp-secret',
+      testDir: mcpDir,
+      testMatch: /create\.secret\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off', screenshot: 'off' },
+    },
     {
       name: 'setup',
       testDir: './src',

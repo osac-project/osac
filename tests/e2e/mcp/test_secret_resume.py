@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
+from tests.e2e.core.helpers import unique_name
+from tests.e2e.core.runner import env
+from tests.e2e.mcp.client import MCPClient
+from tests.e2e.mcp.helpers import discover_id
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_UI_ROOT = _REPO_ROOT / "osac-ui"
+_BROWSER_TIMEOUT_SECONDS = 300
+
+
+def _browser_command() -> list[str]:
+    return ["corepack", "pnpm", "--filter", "@osac/playwright", "exec", "playwright", "test", "--project=mcp-secret"]
+
+
+def _browser_environment(
+    *, secret_name: str, secret_value: str, username: str, password: str, ui_url: str
+) -> dict[str, str]:
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "OSAC_SECRET_RESUME_NAME": secret_name,
+            "OSAC_SECRET_RESUME_VALUE": secret_value,
+            "OSAC_SECRET_RESUME_USERNAME": username,
+            "OSAC_SECRET_RESUME_PASSWORD": password,
+            "OSAC_UI_BASE_URL": ui_url,
+        }
+    )
+    return environment
+
+
+def _run_browser_secret_wizard(
+    *, secret_name: str, secret_value: str, username: str, password: str, ui_url: str
+) -> None:
+    result = subprocess.run(
+        _browser_command(),
+        cwd=_UI_ROOT,
+        env=_browser_environment(
+            secret_name=secret_name, secret_value=secret_value, username=username, password=password, ui_url=ui_url
+        ),
+        text=True,
+        capture_output=True,
+        timeout=_BROWSER_TIMEOUT_SECONDS,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    if secret_value in output:
+        raise AssertionError("Browser output contained the Secret value")
+    if result.returncode != 0:
+        sanitized_output = output.replace(secret_value, "[redacted]")
+        raise AssertionError(f"Browser Secret creation failed:\n{sanitized_output}")
+
+
+def _secret_items(client: MCPClient, secret_name: str) -> list[dict[str, Any]]:
+    result = client.call_tool(
+        "list_resources",
+        {"resource_type": "secret_reference", "filter": f'this.name == "{secret_name}"'},
+        require_structured=True,
+    )
+    return result.get("items", [])
+
+
+@pytest.fixture(scope="module")
+def browser_secret(
+    mcp_client_factory: Callable[..., MCPClient],
+    grpc: GRPCClient,
+    jwt_username: str,
+    jwt_password: str,
+    namespace: str,
+    cluster_domain: str,
+) -> Iterator[dict[str, str]]:
+    secret_name = unique_name("mcp-secret-resume")
+    secret_value = secrets.token_urlsafe(32)
+    ui_url = env("OSAC_UI_BASE_URL", f"https://osac-ui-{namespace}.{cluster_domain}")
+    _run_browser_secret_wizard(
+        secret_name=secret_name, secret_value=secret_value, username=jwt_username, password=jwt_password, ui_url=ui_url
+    )
+
+    owner = mcp_client_factory()
+    secret_id: str | None = None
+    try:
+        secret_id = discover_id(owner, "secret_reference", by_name=secret_name)
+        yield {"id": secret_id, "name": secret_name, "value": secret_value}
+    finally:
+        owner.close()
+        if secret_id is not None:
+            grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
+
+
+def test_secret_wizard_and_reference_discovery(
+    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient], jwt_password: str
+) -> None:
+    owner = mcp_client_factory()
+    foreign_tenant = mcp_client_factory(username="tenant2_admin", password=jwt_password)
+    try:
+        items = _secret_items(owner, browser_secret["name"])
+        assert len(items) == 1
+        assert items[0]["id"] == browser_secret["id"]
+        assert set(items[0]) <= {"id", "name", "version", "type"}
+        assert browser_secret["value"] not in json.dumps(items)
+
+        assert _secret_items(foreign_tenant, browser_secret["name"]) == []
+    finally:
+        foreign_tenant.close()
+        owner.close()
+
+
+def test_cluster_resume_uses_secret_reference(
+    browser_secret: dict[str, str], mcp_client_factory: Callable[..., MCPClient]
+) -> None:
+    owner = mcp_client_factory()
+    try:
+        tool_names = {tool["name"] for tool in owner.list_tools()}
+        if "create_cluster" not in tool_names:
+            pytest.skip("OSAC-5862 has not registered create_cluster")
+
+        pytest.fail("Update the create_cluster arguments after OSAC-5862 lands")
+    finally:
+        owner.close()

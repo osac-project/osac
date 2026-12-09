@@ -23,7 +23,6 @@ bmf:
     netboxToken: bmf-netbox-fixture-token
   netbox:
     enabled: true
-    clientAllowInsecureHTTP: true
 operator:
   enabled: false
   networkManagers:

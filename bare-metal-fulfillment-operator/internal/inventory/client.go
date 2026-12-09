@@ -68,7 +68,6 @@ type Client interface {
 	UnassignHost(ctx context.Context, inventoryHostID, bareMetalInstanceID string, labels []string) error
 
 	// GetHostNICs returns the physical network interfaces for an allocated host.
-	// An empty slice means the backend found no NIC inventory.
 	GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error)
 
 	// GetHostLogicalPortMACs returns an administrator-supplied mapping from OSAC

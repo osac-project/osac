@@ -345,8 +345,9 @@ func (m *Metal3Client) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	}
 
 	if hd != nil {
-		if nics := HostNICsFromMACs(baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, nil))); len(nics) > 0 {
-			return nics, nil
+		macs := baremetalhost.HardwareMACs(baremetalhost.ResolveHardwareDetails(hd, nil))
+		if len(macs) > 0 {
+			return HostNICsFromMACs(macs), nil
 		}
 	}
 

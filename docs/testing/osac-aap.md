@@ -20,6 +20,11 @@ in `osac-aap/Makefile`.
 
 ## Focused harness boundaries
 
+- HostedCluster creation without MCE addon APIs, opt-in ACM registration,
+  ownership validation and teardown attribution: run `uv run --group development pytest tests/unit/test_hosted_cluster_acm_workflow.py tests/unit/test_hosted_cluster_acm_registration.py tests/unit/test_hosted_cluster_delete_order.py`.
+  The tests run Ansible with recording Kubernetes modules and check task wiring;
+  they do not exercise a Kubernetes API or a live import controller. See the
+  [CaaS validation boundary](e2e.md#caas-acm-registration).
 - `compute_instance_create` (see its
   [README](../../osac-aap/tests/integration/targets/compute_instance_create/README.md)):
   real Kind StorageClasses, Secrets, VM and DataVolume task execution. The VM
@@ -27,9 +32,19 @@ in `osac-aap/Makefile`.
   is not exercised. VM readiness may be overridden; synthetic Volume IDs prove no Volume
   API recovery, CDI/KubeVirt, PVC binding or guest I/O; minimal CRDs prove no
   provider admission.
+- `compute_instance_create:missing_target_namespace` ([OSAC-7297](https://redhat.atlassian.net/browse/OSAC-7297))
+  checks the selected namespace against the real Kind API. A missing namespace
+  stops VM creation and publishes a retryable `osac_error`; an existing namespace
+  publishes no error. The test reads Ansible's custom stats, not a deployed AAP
+  job; it runs no operator or KubeVirt.
 - Storage target-routing scenarios: separate management/workload Kind APIs;
   placement and kubeconfig use are real. Tenant status resolution, VM boot and
   deployed AAP/provider lifecycle are outside the fixture.
+- VAST backend job without admin credentials
+  ([OSAC-7904](https://redhat.atlassian.net/browse/OSAC-7904)): "makes no VAST
+  calls" is proven against the mock VMS server's call log, not a VAST cluster,
+  and the payload shape that selects the mode is not final
+  ([OSAC-7839](https://redhat.atlassian.net/browse/OSAC-7839)).
 - `netapp_storage` ([OSAC-5813](https://redhat.atlassian.net/browse/OSAC-5813);
   `tests/unit/test_netapp_storage_role.py` and
   `tests/integration/targets/netapp_storage_provider/`, also in
@@ -135,6 +150,12 @@ only. Run the applicable integration tests separately for workflow behavior.
   boundary and link missing coverage to [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850)
   or the relevant [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843)
   follow-up.
+- VM provisioning when the target namespace is missing on the remote workload
+  cluster ([OSAC-7297](https://redhat.atlassian.net/browse/OSAC-7297)):
+  the AAP namespace check and operator retry are tested separately. No deployed
+  end-to-end test verifies that AAP delivers the retryable `osac_error` to the
+  operator and that the operator retries after the namespace becomes available.
+  Follow-up: [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850).
 - Template publishing OAuth has unit and local mock-server coverage only; no
   deployed test proves AAP worker secret delivery or connectivity across
   Keycloak, AAP and Fulfillment. Track under

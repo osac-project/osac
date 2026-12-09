@@ -52,19 +52,28 @@ BARE_METAL_INSTANCE_FULFILLMENT_ID = BARE_METAL_INSTANCE_UID
 NAT_GATEWAY_UID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 NAT_GATEWAY_FULFILLMENT_ID = NAT_GATEWAY_UID
 SECOND_SUBNET_UID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+TRANSIT_POOL = "100.64.0.0/16"
 
 
 def store_for(tmp_path):
     return StateStore(tmp_path / "agentless_network_state.sqlite3")
 
 
-def ensure_virtual_network(store, uid, cidr, tenant_id=TENANT_ONE):
-    entry, _, _ = store._ensure_virtual_network(uid, cidr, tenant_id, reconcile=False)
+def ensure_virtual_network(
+    store, uid, cidr, tenant_id=TENANT_ONE, transit_pool=TRANSIT_POOL
+):
+    entry, _, _ = store._ensure_virtual_network(
+        uid, cidr, tenant_id, transit_pool, reconcile=False
+    )
     return entry
 
 
-def ensure_and_reconcile_virtual_network(store, uid, cidr, tenant_id=TENANT_ONE):
-    return store.ensure_and_reconcile_virtual_network(uid, cidr, tenant_id)
+def ensure_and_reconcile_virtual_network(
+    store, uid, cidr, tenant_id=TENANT_ONE, transit_pool=TRANSIT_POOL
+):
+    return store.ensure_and_reconcile_virtual_network(
+        uid, cidr, tenant_id, transit_pool
+    )
 
 
 def get_virtual_network(store, uid, tenant_id=TENANT_ONE):
@@ -414,7 +423,8 @@ def test_virtual_network_retry_reuses_uid_mapping_and_canonical_slash_31(tmp_pat
 
     transit = ipaddress.ip_network(first["transit"]["cidr"])
     assert retry == first
-    assert transit.subnet_of(ipaddress.ip_network(first["virtual_network_cidr"]))
+    assert transit.subnet_of(ipaddress.ip_network(TRANSIT_POOL))
+    assert not transit.overlaps(ipaddress.ip_network(first["virtual_network_cidr"]))
     assert transit.prefixlen == 31
     assert set(first["transit"]) == {"cidr", "namespace_ip", "host_ip", "gateway"}
     assert first["transit"]["namespace_ip"] == f"{transit.network_address + 1}/31"
@@ -898,6 +908,86 @@ def test_failed_delete_preserves_its_entry_and_peer(tmp_path, monkeypatch):
     assert get_virtual_network(store, UID_TWO) == second
 
 
+@pytest.mark.parametrize("host_link_remains", [False, True])
+def test_delete_virtual_network_converges_on_retry_after_failed_link_delete(
+    tmp_path, monkeypatch, host_link_remains
+):
+    store = store_for(tmp_path)
+    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    second = ensure_virtual_network(store, UID_TWO, "10.0.0.0/16")
+    namespace = first["namespace_name"]
+    host_link = first["uplink"]["host_interface"]
+    peer_link = second["uplink"]["host_interface"]
+    firewall_cleanup = Mock(return_value=False)
+    state = {
+        "namespace_deleted": False,
+        "host_link_probed": True,
+        "host_link_listed": host_link_remains,
+        "link_delete_attempted": False,
+    }
+
+    def run(command, check=True):
+        rc, stdout = 0, ""
+        if command == ["ip", "-j", "-d", "link", "show", "dev", host_link]:
+            if not state["host_link_probed"]:
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+            stdout = json.dumps([{
+                "ifname": host_link, "flags": [], "ifalias": f"osac-vn:{UID_ONE}",
+                "linkinfo": {"info_kind": "veth"},
+            }])
+        elif command == ["ip", "netns", "exec", namespace, "true"]:
+            rc = int(state["namespace_deleted"])
+        elif command == ["ip", "netns", "delete", namespace]:
+            state["namespace_deleted"] = True
+        elif command == ["ip", "-o", "link", "show", "dev", host_link]:
+            assert state["namespace_deleted"]
+            rc = int(not state["host_link_probed"])
+        elif command == ["ip", "link", "delete", "dev", host_link]:
+            assert state["host_link_probed"]
+            state["link_delete_attempted"] = True
+            rc = 1
+        elif command == ["ip", "netns", "list"]:
+            assert state["namespace_deleted"]
+            stdout = f'{second["namespace_name"]}\n'
+        elif command == ["ip", "-j", "link", "show"]:
+            assert state["link_delete_attempted"]
+            interfaces = [peer_link] + ([host_link] if state["host_link_listed"] else [])
+            stdout = json.dumps([{"ifname": name} for name in interfaces])
+        else:
+            pytest.fail(f"unexpected command: {command}")
+        if check and rc:
+            raise agentless_net_network.NetworkCommandError("test link delete failed")
+        return subprocess.CompletedProcess(command, rc, stdout=stdout, stderr="")
+
+    # agentless_net_state imports both modules' names by value, so both command
+    # bindings must stay mocked: neither attempt may shell out to the real ip.
+    package_network = importlib.import_module(
+        "ansible_collections.osac.templates.plugins.module_utils.agentless_net_network"
+    )
+    monkeypatch.setattr(package_network, "run_command", run)
+    monkeypatch.setattr(agentless_net_state, "run_command", run)
+    monkeypatch.setattr(agentless_net_state, "_remove_host_forwarding_isolation", firewall_cleanup)
+
+    if host_link_remains:
+        with pytest.raises(agentless_net_state.RetryableStateError, match="host uplink"):
+            delete_virtual_network(store, UID_ONE)
+        assert get_virtual_network(store, UID_ONE) == first
+        firewall_cleanup.assert_not_called()
+
+        # The peer disappears before the retry, so the next attempt converges
+        # instead of failing forever.
+        state["host_link_probed"] = False
+        state["host_link_listed"] = False
+        assert delete_virtual_network(store, UID_ONE) is True
+        assert get_virtual_network(store, UID_ONE) is None
+    else:
+        assert delete_virtual_network(store, UID_ONE) is True
+        assert get_virtual_network(store, UID_ONE) is None
+
+    firewall_cleanup.assert_called_once_with(remaining_virtual_network=True)
+    assert get_virtual_network(store, UID_TWO) == second
+
+
 def test_delete_cleans_deterministic_residue_even_when_state_entry_is_absent(
     tmp_path, monkeypatch
 ):
@@ -975,18 +1065,44 @@ def test_corrupt_unrelated_payload_fails_closed_on_every_state_open(tmp_path):
         store.get_virtual_network(UID_ONE, TENANT_ONE)
 
 
-def test_smallest_virtual_network_cidr_allocates_one_transit_link(tmp_path):
-    entry = ensure_virtual_network(store_for(tmp_path), UID_ONE, "10.0.0.0/31")
-    assert entry["transit"]["cidr"] == "10.0.0.0/31"
-    assert entry["transit"]["host_ip"] == "10.0.0.0/31"
-    assert entry["transit"]["namespace_ip"] == "10.0.0.1/31"
+def test_small_virtual_network_allocates_transit_outside_its_cidr(tmp_path):
+    entry = ensure_virtual_network(store_for(tmp_path), UID_ONE, "10.0.0.0/32")
+    transit = ipaddress.ip_network(entry["transit"]["cidr"])
+    assert transit.subnet_of(ipaddress.ip_network(TRANSIT_POOL))
+    assert not transit.overlaps(ipaddress.ip_network("10.0.0.0/32"))
+    assert entry["transit"]["host_ip"] == f"{transit.network_address}/31"
+    assert entry["transit"]["namespace_ip"] == f"{transit.network_address + 1}/31"
 
 
-def test_virtual_network_cidr_smaller_than_transit_link_fails_without_state(tmp_path):
+def test_transit_pool_is_required_and_never_falls_back_to_the_virtual_network(tmp_path):
     store = store_for(tmp_path)
-    with pytest.raises(StateError, match="too small for a /31"):
-        ensure_virtual_network(store, UID_ONE, "10.0.0.0/32")
+    with pytest.raises(StateError, match="transit pool CIDR is required"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="")
     assert not store.path.exists()
+
+
+def test_transit_pool_must_be_canonical_and_large_enough(tmp_path):
+    store = store_for(tmp_path)
+    with pytest.raises(StateError, match="transit pool CIDR is invalid"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="100.64.0.1/16")
+    with pytest.raises(StateError, match="must be /19 or shorter"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="100.64.0.0/20")
+    assert not store.path.exists()
+
+
+def test_transit_pool_must_not_overlap_the_virtual_network(tmp_path):
+    store = store_for(tmp_path)
+    with pytest.raises(StateError, match="transit pool overlaps the VirtualNetwork CIDR"):
+        ensure_virtual_network(store, UID_ONE, "100.64.0.0/16", transit_pool="100.64.0.0/16")
+    assert not store.path.exists()
+
+
+def test_saved_transit_outside_the_configured_pool_is_rejected(tmp_path):
+    store = store_for(tmp_path)
+    entry = ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    with pytest.raises(StateError, match="outside the AgentlessNet transit pool"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="198.18.0.0/16")
+    assert get_virtual_network(store, UID_ONE) == entry
 
 
 def test_schema_rejects_non_slash_31_transit_and_noncanonical_cidr(tmp_path):
@@ -2151,7 +2267,7 @@ def test_subnet_reservation_checks_parent_tenant_transit_and_siblings(tmp_path):
     with pytest.raises(StateError, match="tenant does not match"):
         reserve_subnet(store, uid=UID_THREE, cidr=available_subnet_cidr(parent), tenant_id=TENANT_TWO)
     transit_supernet = ipaddress.ip_network(parent["transit"]["cidr"]).supernet(new_prefix=28)
-    with pytest.raises(StateError, match="overlaps its parent VirtualNetwork transit"):
+    with pytest.raises(StateError, match="must be contained by its parent VirtualNetwork"):
         reserve_subnet(store, uid=UID_THREE, cidr=str(transit_supernet))
 
 
@@ -2162,7 +2278,10 @@ def test_subnet_reservation_validates_pool_exhaustion_and_small_prefix(tmp_path)
     reserve_subnet(
         store, uid=UID_TWO, cidr=cidr, observed_vlan_ids=range(1, 4094)
     )
-    with pytest.raises(StateError, match="VLAN range is exhausted"):
+    with pytest.raises(
+        agentless_net_state.PublicStateError,
+        match="No VLAN is available for this Subnet",
+    ):
         reserve_subnet(
             store,
             uid=UID_THREE,
@@ -2256,11 +2375,14 @@ def test_sibling_subnet_provider_operations_share_parent_resource_lock(tmp_path,
     assert maximum_active == 1
 
 
-def test_transit_address_exhaustion_preserves_existing_reservation(tmp_path):
+def test_transit_address_exhaustion_preserves_existing_reservation(tmp_path, monkeypatch):
+    # A /19 minimum cannot be filled in a unit test, so shrink the floor for
+    # the allocation path and exhaust a /31 pool instead.
+    monkeypatch.setattr(agentless_net_state, "TRANSIT_POOL_MIN_PREFIX", 31)
     store = store_for(tmp_path)
-    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/31")
-    with pytest.raises(StateError, match="no free /31 transit block"):
-        ensure_virtual_network(store, UID_TWO, "10.0.0.0/31")
+    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/31", transit_pool="198.18.0.0/31")
+    with pytest.raises(StateError, match="transit pool has no available /31 block"):
+        ensure_virtual_network(store, UID_TWO, "10.0.0.0/31", transit_pool="198.18.0.0/31")
     assert get_virtual_network(store, UID_ONE) == first
     assert get_virtual_network(store, UID_TWO) is None
 
@@ -2286,6 +2408,7 @@ def test_module_failure_does_not_disclose_state_values(monkeypatch, action):
     ansible_module = SimpleNamespace(
         params={"action": action, "state_file": "/unused", "uid": UID_ONE,
                 "tenant_id": TENANT_ONE, "virtual_network_cidr": "10.20.0.0/16",
+                "transit_pool_cidr": TRANSIT_POOL,
                 "dhcp_supervisor": "systemd"},
         check_mode=False,
         fail_json=Mock(),

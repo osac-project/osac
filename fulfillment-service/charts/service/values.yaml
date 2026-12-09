@@ -20,6 +20,10 @@ debug: false
 
 # Global settings shared with the other OSAC charts. The installer sets them.
 global:
+  # Enable quota enforcement. The quota APIs stay registered either way.
+  quota:
+    enabled: false
+
   networking:
     # Whether OSAC runs provider networking jobs. It is set at installation and can't change afterwards: the
     # fulfillment service refuses to start when it differs from the value stored at its first start.
@@ -304,7 +308,10 @@ vault:
   # Auth method mount path in the Vault parent namespace for lifecycle JWT authentication.
   lifecycleMountPath: "jwt"
 
-  # Keycloak client identifier used for Vault authentication.
+  # Keycloak client identifier used for Vault authentication. Set it here or
+  # project a client-id item in credentials, not both.
+  # When projected, that Secret must be writable only by cluster administrators:
+  # its value is bound into every tenant Vault role on reconcile.
   keycloakClientId: ""
 
   # Keycloak OIDC issuer URL (e.g. https://keycloak/realms/osac) used to obtain JWTs

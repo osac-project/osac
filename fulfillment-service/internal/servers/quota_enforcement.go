@@ -40,6 +40,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/quotausage"
 	"github.com/osac-project/osac/fulfillment-service/internal/reflection"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	quota "github.com/osac-project/osac/proto/quota"
 )
@@ -56,6 +57,7 @@ const quotaExceededReason = "QUOTA_EXCEEDED"
 // tenants hold the provider's own records and are never checked.
 type quotaEnforcer struct {
 	logger      *slog.Logger
+	enabled     bool
 	counter     *quotausage.Counter
 	objects     quotaObjects
 	checked     map[string]bool
@@ -84,6 +86,8 @@ func newQuotaEnforcer(
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
 	}
+	// The shared parts are built even when enforcement is off: the quota APIs and their warnings
+	// stay live.
 	parts, err := loadSharedEnforcerParts()
 	if err != nil {
 		return nil, err
@@ -104,6 +108,7 @@ func newQuotaEnforcer(
 	}
 	result = &quotaEnforcer{
 		logger:      logger,
+		enabled:     installationNetworkingSettings.QuotaEnabled,
 		counter:     parts.counter,
 		checked:     map[string]bool{},
 		specPaths:   map[string][]string{},
@@ -233,15 +238,25 @@ func quotaKindName(message proto.Message) string {
 	return string(message.ProtoReflect().Descriptor().FullName().Name())
 }
 
-// Checks reports whether the message's kind is checked: annotated, and not a type.
+// Checks reports whether the kind runs the quota check.
 func (e *quotaEnforcer) Checks(message proto.Message) bool {
+	return e.enabled && e.kindChecked(message)
+}
+
+// kindChecked reports whether the kind is annotated. The tenant lock follows it even when
+// enforcement is off.
+func (e *quotaEnforcer) kindChecked(message proto.Message) bool {
 	return e.checked[quotaKindName(message)]
 }
 
-// updateChecked reports whether an update of the message's kind runs the check: a checked kind,
-// and either no field mask or a mask that names a spec field the annotations read. Status-only
-// updates never run the check.
+// updateChecked reports whether an update runs the quota check.
 func (e *quotaEnforcer) updateChecked(message proto.Message, mask *fieldmaskpb.FieldMask) bool {
+	return e.enabled && e.updateKindChecked(message, mask)
+}
+
+// updateKindChecked reports whether an update touches a checked spec field. It drives the tenant
+// lock even when enforcement is off.
+func (e *quotaEnforcer) updateKindChecked(message proto.Message, mask *fieldmaskpb.FieldMask) bool {
 	name := quotaKindName(message)
 	if !e.checked[name] {
 		return false
@@ -296,14 +311,17 @@ type quotaGate struct {
 	enforcer *quotaEnforcer
 }
 
-// GateCreate opens the gate of a create. It takes the tenant lock for a checked kind and
-// returns an empty gate for any other kind.
+// GateCreate locks the tenant for a checked kind. It returns an empty gate when enforcement is
+// off or the kind is unchecked.
 func (e *quotaEnforcer) GateCreate(ctx context.Context, requestObject proto.Message) (quotaGate, error) {
-	if !e.Checks(requestObject) {
+	if !e.kindChecked(requestObject) {
 		return quotaGate{}, nil
 	}
 	if err := e.lockTenant(ctx, metadataOf(requestObject).GetTenant()); err != nil {
 		return quotaGate{}, err
+	}
+	if !e.enabled {
+		return quotaGate{}, nil
 	}
 	return quotaGate{enforcer: e}, nil
 }
@@ -323,17 +341,19 @@ func (g quotaGate) CloseCreate(ctx context.Context, candidate proto.Message) err
 	return nil
 }
 
-// GateUpdate opens the gate of an update. It reads the tenant of the stored object the way the
-// caller can see it, so a caller who names an object it can't see takes no lock, and then locks
-// that tenant. It returns an empty gate for an update that is not checked.
+// GateUpdate locks the tenant of a checked spec update. It returns an empty gate when
+// enforcement is off or the update is not checked.
 func (e *quotaEnforcer) GateUpdate(
 	ctx context.Context, requestObject proto.Message, mask *fieldmaskpb.FieldMask,
 ) (quotaGate, error) {
-	if !e.updateChecked(requestObject, mask) {
+	if !e.updateKindChecked(requestObject, mask) {
 		return quotaGate{}, nil
 	}
 	if err := e.lockTenantOf(ctx, objectID(requestObject)); err != nil {
 		return quotaGate{}, err
+	}
+	if !e.enabled {
+		return quotaGate{}, nil
 	}
 	return quotaGate{enforcer: e}, nil
 }
@@ -505,6 +525,14 @@ func isQuotaRefusal(err error) bool {
 	return false
 }
 
+func (e *quotaEnforcer) price(object proto.Message, lookup quota.TypeLookup) (quota.Quote, error) {
+	options := []quota.PriceOption{quota.WithoutCreatesOf(e.uncreated...)}
+	if cluster, ok := object.(*privatev1.Cluster); ok && clusterHasVirtualMachineWorkers(cluster) {
+		options = append(options, quota.WithoutCreatesOf("BareMetalInstance"))
+	}
+	return quota.Price(object.ProtoReflect(), lookup, options...)
+}
+
 // check prices the candidate, counts the tenant's usage from the database and compares each
 // dimension the request adds to against the limits of the request's project, each ancestor
 // project and the tenant. A request that adds nothing to a dimension fits even at a limit of 0.
@@ -524,9 +552,7 @@ func (e *quotaEnforcer) check(
 	project := metadata.GetProject()
 
 	lookup := &quotaTypeLookup{ctx: ctx, tenant: tenant, enforcer: e}
-	candidateQuote, err := quota.Price(
-		candidate.ProtoReflect(), lookup, quota.WithoutCreatesOf(e.uncreated...),
-	)
+	candidateQuote, err := e.price(candidate, lookup)
 	if lookup.failure != nil {
 		return e.internalCheckError(ctx, tenant, lookup.failure)
 	}
@@ -555,9 +581,7 @@ func (e *quotaEnforcer) check(
 			}
 		}
 	} else {
-		currentQuote, err := quota.Price(
-			current.ProtoReflect(), lookup, quota.WithoutCreatesOf(e.uncreated...),
-		)
+		currentQuote, err := e.price(current, lookup)
 		if lookup.failure != nil {
 			return e.internalCheckError(ctx, tenant, lookup.failure)
 		}
@@ -738,7 +762,7 @@ func (e *quotaEnforcer) candidatePriceError(ctx context.Context, tenant string, 
 
 // missingPriceValue reads the price error that names a value the request left out: an
 // annotation reads a field the candidate doesn't set, as in "creates set path
-// 'baremetal_instance_type' isn't set". The price returns plain errors, so their two shapes
+// 'bare_metal.instance_type' isn't set". The price returns plain errors, so their two shapes
 // are matched here.
 func missingPriceValue(err error) (value string, ok bool) {
 	const suffix = "' isn't set"

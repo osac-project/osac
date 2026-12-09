@@ -86,7 +86,7 @@ var _ = Describe("Cluster upgrade", func() {
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		bmitID = bmitResponse.GetObject().GetId()
-		deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+		deferResourceFixtureDeletion(func(ctx context.Context) error {
 			_, err := instanceTypes.Delete(ctx, privatev1.BareMetalInstanceTypesDeleteRequest_builder{
 				Id: bmitID,
 			}.Build())
@@ -122,14 +122,14 @@ var _ = Describe("Cluster upgrade", func() {
 		Expect(targetSemver).NotTo(Equal(defaultVersionSemver))
 		targetVersionName = fmt.Sprintf("upgrade-cv-%s", uuid.New()[24:32])
 		targetImage = fmt.Sprintf("quay.io/openshift-release-dev/ocp-release:%s-multi", targetSemver)
-		diskImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 		targetVersion, err := clusterVersions.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
 			Object: privatev1.ClusterVersion_builder{
 				Metadata: privatev1.Metadata_builder{Name: targetVersionName}.Build(),
 				Spec: privatev1.ClusterVersionSpec_builder{
 					Version:   targetSemver,
 					Image:     targetImage,
-					DiskImage: privatev1.DiskImageReference_builder{Id: diskImage.GetId()}.Build(),
+					DiskImage: privatev1.DiskImageReference_builder{Id: diskImage.GetId(), Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -149,7 +149,7 @@ var _ = Describe("Cluster upgrade", func() {
 					Name: fmt.Sprintf("upgrade-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 					NodeSets: nodeSets,
 				}.Build(),
 			}.Build(),
@@ -164,15 +164,15 @@ var _ = Describe("Cluster upgrade", func() {
 		return map[string]*publicv1.ClusterNodeSet{
 			"compute": publicv1.ClusterNodeSet_builder{
 				Size: proto.Int32(1),
-				BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Id: bmitID, Shared: true,
-				}.Build(),
+				BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+					Id: bmitID, Tenant: "shared",
+				}.Build()}.Build(),
 			}.Build(),
 			"gpu": publicv1.ClusterNodeSet_builder{
 				Size: proto.Int32(1),
-				BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Id: bmitID, Shared: true,
-				}.Build(),
+				BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+					Id: bmitID, Tenant: "shared",
+				}.Build()}.Build(),
 			}.Build(),
 		}
 	}
@@ -214,7 +214,7 @@ var _ = Describe("Cluster upgrade", func() {
 			Object: publicv1.Cluster_builder{
 				Id: cluster.GetId(),
 				Spec: publicv1.ClusterSpec_builder{
-					Version: publicv1.ClusterVersionReference_builder{Name: targetVersionName}.Build(),
+					Version: publicv1.ClusterVersionReference_builder{Name: targetVersionName, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
@@ -435,7 +435,7 @@ var _ = Describe("Cluster upgrade", func() {
 			parsedDefault.Major(), parsedDefault.Minor()+4, cvVersionCounter.Add(1))
 		skewVersionName := fmt.Sprintf("skew-cv-%s", uuid.New()[24:32])
 		skewImage := fmt.Sprintf("quay.io/openshift-release-dev/ocp-release:%s-multi", skewSemver)
-		skewDiskImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+		skewDiskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 		skewVersion, err := clusterVersions.Create(ctx, privatev1.ClusterVersionsCreateRequest_builder{
 			Object: privatev1.ClusterVersion_builder{
 				Metadata: privatev1.Metadata_builder{Name: skewVersionName}.Build(),

@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
@@ -204,7 +205,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -240,7 +241,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 
 		BeforeEach(func() {
 			tenants := privatev1.NewTenantsClient(tool.InternalView().ControllerConn())
-			metadata := catalogItemUnmanagedFixtureMetadata("", "")
+			metadata := unmanagedResourceFixtureMetadata("", "")
 			created, err := tenants.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
 					Metadata: metadata,
@@ -606,7 +607,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 						Project: project,
 					}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Shared: true}.Build(),
+						Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 						NodeSets: testClusterNodeSets(bmitName, 3),
 					}.Build(),
 				}.Build(),
@@ -711,7 +712,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 				var err error
 				createResponse, err = clustersClient.Create(ctx, newProjectClusterRequest(project, clusterId))
 				if err != nil && (grpcstatus.Code(err) != grpccodes.FailedPrecondition ||
-					grpcstatus.Convert(err).Message() != "tenant default networking is not ready") {
+					!strings.HasPrefix(grpcstatus.Convert(err).Message(), "tenant default networking is not ready")) {
 					return StopTrying("Cluster Create failed for a reason other than Tenant readiness").Wrap(err)
 				}
 				return err
@@ -814,7 +815,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: pendingSubnetId}.Build(),
@@ -836,7 +837,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: "nonexistent-subnet-id"}.Build(),
@@ -902,7 +903,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -953,7 +954,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -978,7 +979,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: object.GetMetadata().GetName(),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: otherSubnetId}.Build(),
@@ -1024,7 +1025,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: fmt.Sprintf("test-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),
@@ -1052,7 +1053,7 @@ var _ = Describe("Cluster with ClusterNetworkAttachment", func() {
 					Name: object.GetMetadata().GetName(),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateId}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateId, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(bmitName, 3),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetId}.Build(),

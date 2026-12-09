@@ -114,13 +114,14 @@ var _ = Describe("AAPProvider", func() {
 				}
 			})
 
-			It("preserves disk IDs after a failed launch and retry", func() {
+			It("preserves projected disk and user data references after a failed launch and retry", func() {
 				instance := &v1alpha1.ComputeInstance{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "test-resource",
 						Namespace: "default",
 					},
 					Spec: v1alpha1.ComputeInstanceSpec{
+						UserDataFulfillmentSecretRef: &v1alpha1.FulfillmentSecretReference{ID: "user-data-id"},
 						DiskVolumeIDs: map[string]string{
 							"boot":   "volume-boot",
 							"disk-1": "volume-data-1",
@@ -136,6 +137,9 @@ var _ = Describe("AAPProvider", func() {
 						"boot":   "volume-boot",
 						"disk-1": "volume-data-1",
 					}))
+					Expect(spec["userDataFulfillmentSecretRef"]).To(Equal(map[string]any{"id": "user-data-id"}))
+					Expect(spec).NotTo(HaveKey("userDataSecretRef"))
+					Expect(req.CredentialIDs).To(BeEmpty())
 					if launches == 1 {
 						return nil, errors.New("temporary AAP API error")
 					}
@@ -919,6 +923,30 @@ var _ = Describe("AAPProvider", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(status.JobID).To(Equal("888"))
 			Expect(status.State).To(Equal(v1alpha1.JobStateSucceeded))
+		})
+
+		It("keeps a purged AAP job non-terminal with an unknown teardown outcome", func() {
+			aapClient.getJobFunc = func(_ context.Context, jobID string) (*aap.Job, error) {
+				return nil, &aap.NotFoundError{Resource: "job " + jobID}
+			}
+
+			status, err := provider.GetDeprovisionStatus(ctx, &v1alpha1.ComputeInstance{}, "888")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.JobID).To(Equal("888"))
+			Expect(status.State).To(Equal(v1alpha1.JobStateUnknown))
+			Expect(status.Message).To(ContainSubstring("returned 404"))
+			Expect(status.Message).To(ContainSubstring("outcome is unknown"))
+		})
+
+		It("continues returning transient lookup failures", func() {
+			transientErr := errors.New("AAP temporarily unavailable")
+			aapClient.getJobFunc = func(context.Context, string) (*aap.Job, error) {
+				return nil, transientErr
+			}
+
+			_, err := provider.GetDeprovisionStatus(ctx, &v1alpha1.ComputeInstance{}, "888")
+			Expect(err).To(MatchError(ContainSubstring("failed to get job")))
+			Expect(errors.Is(err, transientErr)).To(BeTrue())
 		})
 
 		It("returns deprovision job artifacts", func() {

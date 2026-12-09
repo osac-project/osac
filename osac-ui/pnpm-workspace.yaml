@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - libs/*
+  - plugins/*
 allowBuilds:
   "@bufbuild/buf": true
   esbuild: true

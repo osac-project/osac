@@ -13,10 +13,11 @@ custom resources and reconciles them to their desired state:
   Planes](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/hosted_control_planes/hosted-control-planes-overview).
 - **ComputeInstance** (`ci`) — provisions virtual machines via
   [KubeVirt](https://kubevirt.io/).
-- **Tenant** — tracks the tenant lifecycle without requiring a tenant namespace
-  on the workload cluster; leaves `status.namespace` unset rather than reporting
-  a namespace that may not exist. VMs with a subnet use the subnet namespace;
-  VMs without one fall back to the tenant name when locating a VM.
+- **Tenant** — tracks the tenant lifecycle and leaves `status.namespace` unset.
+  In remote-cluster mode with provider networking disabled, it creates the
+  Tenant-named namespace on the workload cluster and repairs or removes it only
+  if its owner UID matches the Tenant. VMs with a subnet
+  use the subnet namespace; VMs without one fall back to the tenant name.
 - **VirtualNetwork** (`vnet`) — represents a cloud virtual network / VPC with
   an IPv4 CIDR block.
 - **Subnet** (`subnet`) — represents a subnet within a VirtualNetwork.
@@ -26,8 +27,36 @@ custom resources and reconciles them to their desired state:
   **ExternalIPAttachment**, **NATGateway**, **FabricDomain** — the other
   networking resources. Networking CRs report the `Ready` condition and their
   network manager jobs in `status.jobs` (see `internal/networktask/doc.go`).
-- **Volume** (`vol`) — provisions block storage on vendor arrays via the
+- **Volume** (`vol`) — provisions block and NFS storage on vendor arrays via the
   VendorProvisioner interface (vendor CSI controllers).
+
+## ComputeInstance provisioning status
+
+The `Provisioned` condition reports `False/RetryScheduled` during retry
+backoff and `False/RetryRunning` while a retry with a saved failure is running.
+`status.lastProvisioningFailure` retains only the latest failure: its reason,
+fixed public message, failed attempt number and original observation time.
+The failed attempt number can differ from the current job's attempt number.
+Provider messages and operational job details are not public diagnostics.
+Manual management suppresses retry progress and clears stale retry conditions
+while preserving the latest failure details and saved job state. Returning to
+managed mode resumes normal retry handling.
+
+A terminal job failure reports `False/ProvisioningFailed` and retains its
+diagnostics. Job success clears the failure and retry reason, while
+`WaitingForVM` or `ProvisioningStorage` continues until the existing
+infrastructure check reports `True/InfrastructureReady`. Deletion and a new
+configuration clear the old failure without changing retry policy or power
+state semantics.
+
+The provision job checkpoint survives status conflicts and controller restart;
+reconciliation replays the same failure time or successful clearing. Legacy
+`Retrying` entries without a checkpoint report `RetryScheduled` without failure
+details. Running entries without a checkpoint keep ordinary progress, even
+when their attempt number is greater than one.
+
+Feedback synchronizes these values through the existing Fulfillment API.
+See [API status ownership](../fulfillment-service/docs/API.md#computeinstance-provisioning-failure-status).
 
 ## Configuration
 
@@ -47,9 +76,10 @@ and networking resources) integrate with Ansible Automation Platform over the RE
 API. The operator launches job/workflow templates and polls AAP for job status.
 
 Tenant storage provisioning is optional when AAP credentials or templates are not
-configured; the Tenant reconciler tracks tenant lifecycle without checking for a
-workload-cluster tenant namespace. Feedback controllers sync state to the
-fulfillment service over gRPC only (no AAP integration).
+configured. In remote-cluster mode with provider networking disabled, the Tenant
+reconciler ensures the Tenant-named workload-cluster namespace exists; it does
+not set `status.namespace`. Feedback controllers sync state to the fulfillment
+service over gRPC only (no AAP integration).
 
 - `OSAC_AAP_URL` — AAP server URL (required).
 - `OSAC_AAP_TOKEN` — AAP authentication token (required).
@@ -94,6 +124,23 @@ Networking controllers launch one job template per network manager task:
   controller startup rather than disabling TLS verification. Restart the
   operator after an ingress CA rotation so it loads the new bundle.
 
+### Vendor CSI controller routes
+
+`OSAC_VENDOR_CONTROLLERS` maps a provider route to a vendor CSI controller's
+gRPC endpoint. VAST uses separate controller processes for block and NFS, so
+configure a separate `vast/nfs` route for NFS volumes when its NFS controller
+Service is deployed:
+
+```text
+OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller:50051,vast/nfs=nfs-csi-controller.example.svc:50051
+```
+
+The Volume status selects provider `vast`; the provisioner then selects the
+protocol-specific endpoint. The Helm value is `vendorControllers`, with keys
+`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. The current
+`csi-backends` chart creates only the block-mode VAST controller. The separate
+NFS-mode deployment and Service are a prerequisite tracked in OSAC-4262.
+
 ### Namespaces
 
 - `OSAC_CLUSTER_ORDER_NAMESPACE` — namespace for ClusterOrder resources
@@ -115,6 +162,15 @@ Networking controllers launch one job template per network manager task:
 
 - `OSAC_MAX_JOB_HISTORY` — maximum number of job history entries to retain per
   resource (default: 10).
+
+ComputeInstance provision job entries may include an optional `lastFailure`
+checkpoint. It contains only a fixed reason and message, the failed attempt,
+and when the operator observed it. The latest checkpoint survives retry
+launches and controller restarts, and a new failure replaces it. Accepted
+success, deletion cancellation, or a desired-configuration rerun clears it.
+Older job entries have no checkpoint; OSAC does not infer historical failures
+from their attempt count or operational message. This field is internal to the
+ComputeInstance custom resource job status.
 
 ### Fulfillment service (gRPC)
 

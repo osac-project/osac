@@ -39,6 +39,53 @@ Secret references are list-only: MCP returns the reference's ID, name, and
 type, and never Secret bytes, credentials, tokens, provider data, or the
 underlying Secret object.
 
+`get_resource_outcome` accepts every resource type advertised by
+`list_resources`, including list-only Secret references. It returns a stable
+normalized envelope with:
+
+- `resource` (`type`, `id`, `version`)
+- `lifecycle_state`
+- `conditions`
+- `timing` (`observed_at`, plus public transition times where available)
+- `facts`
+- `unknowns`
+- `next_actions`
+
+The tool performs the allowlisted public Get as the signed-in caller for every
+resource type with a safe Get projection. A list-only type returns an explicit
+unknown outcome and never invents readiness. Missing, private-only,
+provider-pending, or stale evidence is named in `unknowns`; API acceptance is
+never mapped to infrastructure readiness. The projection includes only public
+API fields and omits sensitive hardware details, tokens, Secret bytes, raw
+provider payloads, and private conditions.
+
+Get-backed networking outcomes include only safe public observations and
+relationships: CIDRs, parent references, ExternalIP address and attachment
+state, ExternalIPAttachment target and address, and NATGateway references.
+For SecurityGroups, requested and enforced rule counts are separate. A READY
+group carrying the fixed `Updating` status marker is reported as `updating`
+with both enforced counts unknown. A READY group without that marker can
+represent a stored-only rule update, so current readiness and both enforced
+counts remain unknown. Unknown, pending, updating, and failed outcomes provide
+a safe investigative `next_actions` entry and never expose provider messages
+or direct the caller to repeat a write.
+
+A fresh transport session or replacement MCP pod reconstructs the same outcome
+from current public Fulfillment state. The tool does not use a pod-local plan,
+task, grant, operation, or write-record cache. `timing.observed_at` is the MCP
+call time and can change between otherwise identical outcomes; compare it
+separately or ignore it when checking outcome stability.
+
+ComputeInstance status does not yet expose a value identifying the spec version
+it observed. Until that freshness contract exists, `get_resource_outcome` does
+not present ComputeInstance lifecycle state or readiness conditions as current;
+it names `readiness_freshness` in `unknowns`.
+
+`timing.state_transition_time` and `timing.last_restarted_at` are still
+reported because the public API documents those timestamps as the authoritative
+times of the observed state transition and restart. They describe the recorded
+event, not whether the recorded state matches the current spec.
+
 When Fulfillment returns the missing-Secret validation error recognized by the
 MCP mapper, typed write tools return the shared `not_found` safe-error
 envelope. The result names the missing Secret reference and directs the caller
@@ -55,9 +102,32 @@ page sizes are rejected before a public API call.
 
 List and Get results use the same narrow resource summary projection. A
 summary can contain only an ID, DNS-safe name, version, deterministic state,
-and, where applicable, a typed reference kind. It never returns free-text
-titles or descriptions, annotations, status messages, credentials, provider
-data, or raw protobuf JSON.
+and, where applicable, a typed reference kind or a template's owning tenant.
+It never returns free-text titles or descriptions, annotations, status messages,
+credentials, provider data, or raw protobuf JSON.
+
+## Write diagnostics
+
+Every supported write exchanges the signed-in caller's MCP token once for an
+osac-api token and forwards only that token to the public Fulfillment API.
+The MCP edge generates a fresh random `request_id` before dispatch and returns
+it in every success and error envelope. A successful result also includes the
+public resource ID when the API supplies one; a rejected or early-failed write
+does not invent a resource or provider outcome.
+
+Each write emits one sanitized structured diagnostic containing only the
+request ID, tool, action, timestamp, duration, and immediate gRPC code. MCP
+logs, traces, and metrics do not contain bearer tokens, raw or derived caller
+identities, tenant or resource IDs, Secret bytes, prompts, or unrestricted
+request and response bodies.
+
+Given the caller-facing request ID and resource ID, an authorized operator can
+inspect the matching MCP diagnostic and then follow the resource through
+existing Fulfillment status, reconciler, Kubernetes CR, and provider
+diagnostics. The immediate gRPC result records API acceptance or rejection,
+not provisioning readiness. MCP adds no durable write-history record, core
+Fulfillment audit API, or tenant-admin history view; `metadata.creator`
+remains create-only.
 
 ## Supported network writes
 
@@ -65,19 +135,39 @@ data, or raw protobuf JSON.
 `security_group` through the existing public Create API as the MCP caller. It
 accepts only the typed fields for the selected resource, requires canonical
 IPv4 CIDRs, and rejects edit-shaped input containing an existing resource ID
-with `unsupported_in_place` before any public mutation. Subnet and
-SecurityGroup creation passes the named parent VirtualNetwork to the public
-Create call. A missing or inaccessible parent is rejected there and returns a
-named prerequisite error without creating a dependent resource. NetworkClass
-remains provider-managed and is never exposed
-as a tenant write. SecurityGroup creation accepts at most 100 rules in total
-across `ingress_rules` and `egress_rules`, with the same per-direction schema
-limit.
+with `unsupported_in_place` before any public mutation. The error identifies
+the immutable fields and the resource types that block deletion:
+
+| Resource | Immutable fields named by the error | Delete dependencies |
+| --- | --- | --- |
+| `virtual_network` | `metadata.name`, `spec.ipv4_cidr` | Subnets, SecurityGroups, NATGateways, FabricDomains |
+| `subnet` | `metadata.name`, `spec.virtual_network`, `spec.ipv4_cidr` | ComputeInstances, Clusters, BaremetalInstances |
+| `security_group` | `metadata.name`, `spec.virtual_network` | ComputeInstances, Clusters, BaremetalInstances |
+
+To replace a resource, omit `id` from a separate create call and use the new
+ID returned by Create. Each create, workload creation or attachment, and
+delete is a separate write for host review. Existing workload network
+attachments are immutable; create a replacement workload to use a different
+attachment. Never infer deletion of the old resource from an edit request.
+The public SecurityGroups Update API supports replacing the full ingress and
+egress rule lists, but MCP does not expose that operation.
+
+Tenant default network resources cannot be deleted individually; Fulfillment
+removes them only with the Tenant.
+
+Subnet and SecurityGroup creation passes the named parent VirtualNetwork to
+the public Create call. A missing or inaccessible parent is rejected there
+and returns a named prerequisite error without creating a dependent resource.
+NetworkClass remains provider-managed and is never exposed as a tenant write.
+SecurityGroup creation accepts at most 100 rules in total across
+`ingress_rules` and `egress_rules`, with the same per-direction schema limit.
 
 `delete_network_resource` deletes exactly one explicitly named eligible
 network resource: VirtualNetwork, Subnet, SecurityGroup, ExternalIP,
-ExternalIPAttachment, or NATGateway. It does not cascade: a parent with active
-dependents returns a conflict, and callers must delete dependents first.
+ExternalIPAttachment, or NATGateway. Deletion is never inferred from a
+replacement. It does not cascade: a parent with active dependents returns a
+conflict and remains available for inspection, and callers must remove
+dependents before a separate delete call.
 
 `expose_network_resource` creates exactly one `external_ip`,
 `external_ip_attachment`, or `nat_gateway` through the existing public Create
@@ -166,8 +256,10 @@ safe authorization error.
 `create_catalog_offering` supports only the `compute_instance`, `cluster`, and
 `bare_metal_instance` offering families through their public Create APIs. It
 accepts the offering `kind`, DNS-safe `name`, optional `title`, optional
-`description`, and immutable `template_id`; Fulfillment assigns tenant and
-Project scope from the signed-in caller. New offerings are always unpublished
+`description`, immutable `template_id`, and optional `template_tenant`;
+Fulfillment assigns offering tenant and Project scope from the signed-in
+caller. Omit `template_tenant` for a template in the caller's tenant, or set it
+to `shared` when using a shared template. New offerings are always unpublished
 so publication cannot be hidden inside Create.
 
 `update_catalog_offering` accepts only `title` and `description`. It sends an
@@ -181,10 +273,10 @@ catalog offering before retrying an update or publication after a stale-version
 conflict. These tools return only the offering ID, name, version, and
 publication state.
 
-Use `list_resources` or `get_resource` with `cluster_template` or
-`bare_metal_instance_template` to discover the immutable template ID required
-by the corresponding `create_catalog_offering` kind. These summaries return
-only the template ID, name, and version.
+Use `list_resources` or `get_resource` with `compute_instance_template`,
+`cluster_template`, or `bare_metal_instance_template` to discover a template
+before creating an offering. Pass the summary's `id` and `tenant` as
+`template_id` and `template_tenant` to `create_catalog_offering`.
 
 `publish_catalog_offering` is a separate destructive-hinted tool. It sends only
 the `published` field with the current version and `lock=true`; Fulfillment

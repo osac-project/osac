@@ -147,7 +147,7 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 		for err := range group.Errors() {
 			if err != nil {
 				c.logger.ErrorContext(ctx, "Audit consumer group reported an error",
-					slog.String("error_type", auditConsumerErrorType(err)))
+					slog.String("error_type", c.errorType(err)))
 			}
 		}
 	}()
@@ -163,13 +163,13 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 		if err != nil {
 			c.logger.ErrorContext(ctx, "Failed to discover audit topics; retrying",
 				slog.Any("error", err))
-			if err := waitForAuditTopicRefresh(ctx, c.topicDiscoveryBackoff); err != nil {
+			if err := c.waitForTopicRefresh(ctx); err != nil {
 				return nil
 			}
 			continue
 		}
 		if len(topics) == 0 {
-			if err := waitForAuditTopicRefresh(ctx, c.topicDiscoveryBackoff); err != nil {
+			if err := c.waitForTopicRefresh(ctx); err != nil {
 				return nil
 			}
 			continue
@@ -181,7 +181,7 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 		if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 			c.logger.ErrorContext(ctx, "Audit consumer group failed; retrying",
 				slog.Any("error", err))
-			if err := waitForAuditTopicRefresh(ctx, c.topicDiscoveryBackoff); err != nil {
+			if err := c.waitForTopicRefresh(ctx); err != nil {
 				return nil
 			}
 		}
@@ -192,7 +192,7 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 	return nil
 }
 
-func auditConsumerErrorType(err error) string {
+func (c *auditConsumer) errorType(err error) string {
 	if err == nil {
 		return "unknown"
 	}
@@ -203,8 +203,8 @@ func auditConsumerErrorType(err error) string {
 	return "other"
 }
 
-func waitForAuditTopicRefresh(ctx context.Context, interval time.Duration) error {
-	timer := time.NewTimer(interval)
+func (c *auditConsumer) waitForTopicRefresh(ctx context.Context) error {
+	timer := time.NewTimer(c.topicDiscoveryBackoff)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

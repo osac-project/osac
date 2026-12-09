@@ -26,11 +26,12 @@ import (
 
 var _ = Describe("Audit consumer error classification", func() {
 	It("classifies Kafka errors without exposing error details", func() {
-		Expect(auditConsumerErrorType(sarama.ConsumerError{
+		consumer := &auditConsumer{}
+		Expect(consumer.errorType(sarama.ConsumerError{
 			Topic: "osac.audit.tenant-a", Err: errors.New("private broker detail"),
 		})).To(Equal("consumer"))
-		Expect(auditConsumerErrorType(errors.New("private database detail"))).To(Equal("other"))
-		Expect(auditConsumerErrorType(nil)).To(Equal("unknown"))
+		Expect(consumer.errorType(errors.New("private database detail"))).To(Equal("other"))
+		Expect(consumer.errorType(nil)).To(Equal("unknown"))
 	})
 })
 

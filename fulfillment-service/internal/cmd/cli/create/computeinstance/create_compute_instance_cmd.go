@@ -188,6 +188,7 @@ type runnerContext struct {
 		templateParameterFiles  []string
 		setFields               []string
 		instanceType            string
+		instanceTypeTenant      string
 		diskImage               string
 		sshKey                  string
 		bootDiskSizeGiB         int32
@@ -279,55 +280,20 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.templatesClient = publicv1.NewComputeInstanceTemplatesClient(conn)
 	c.catalogItemsClient = publicv1.NewComputeInstanceCatalogItemsClient(conn)
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
-
-	if c.args.catalogItem != "" {
-		// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
-		catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
-			func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
-				response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
-					Filter: proto.String(filter),
-					Limit:  proto.Int32(limit),
-				}.Build())
-				if err != nil {
-					return nil, fmt.Errorf("failed to list catalog items: %w", err)
-				}
-				return response.GetItems(), nil
-			})
-		if err != nil {
-			return err
-		}
-		specResult, specErr := c.buildSpecFromCatalogItem(
-			catalogItem.GetId(), catalogItem.GetMetadata().GetTenant(),
-		)
-		if specErr != nil {
-			return specErr
-		}
-		if cmd.Flags().Changed("external-ip-attachment") {
-			specResult.SetAutoExternalIpAttachment(c.args.externalIPAttachment)
-		}
-		if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
-			return err
-		}
-
-		computeInstance := publicv1.ComputeInstance_builder{
-			Metadata: metautil.ForCreate(ctx, c.args.name).Build(),
-			Spec:     specResult,
-		}.Build()
-
-		response, err := c.computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
-			Object: computeInstance,
+	instanceTypesClient := publicv1.NewInstanceTypesClient(conn)
+	diskImagesClient := publicv1.NewDiskImagesClient(conn)
+	if c.args.instanceType != "" {
+		instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+			Id: c.args.instanceType,
 		}.Build())
 		if err != nil {
-			return fmt.Errorf("failed to create compute instance: %w", err)
+			return fmt.Errorf("failed to get instance type: %w", err)
 		}
+		c.args.instanceTypeTenant = instanceType.GetObject().GetMetadata().GetTenant()
+	}
 
-		for _, w := range response.GetWarnings() {
-			fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
-		}
-
-		computeInstance = response.Object
-		c.console.Infof(ctx, "Created compute instance '%s'.\n", computeInstance.Id)
-		return nil
+	if c.args.catalogItem != "" {
+		return c.createFromCatalogItem(ctx, cmd, instanceTypesClient, diskImagesClient)
 	}
 
 	// Legacy template path (existing code continues below):
@@ -385,6 +351,88 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	computeInstance = response.Object
 	c.console.Infof(ctx, "Created compute instance '%s'.\n", computeInstance.Id)
 
+	return nil
+}
+
+func (c *runnerContext) createFromCatalogItem(
+	ctx context.Context,
+	cmd *cobra.Command,
+	instanceTypesClient publicv1.InstanceTypesClient,
+	diskImagesClient publicv1.DiskImagesClient,
+) error {
+	// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
+	catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
+		func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
+			response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
+				Filter: proto.String(filter),
+				Limit:  proto.Int32(limit),
+			}.Build())
+			if err != nil {
+				return nil, fmt.Errorf("failed to list catalog items: %w", err)
+			}
+			return response.GetItems(), nil
+		})
+	if err != nil {
+		return err
+	}
+	specResult, err := c.buildSpecFromCatalogItem(
+		catalogItem.GetId(), catalogItem.GetMetadata().GetTenant(),
+	)
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("external-ip-attachment") {
+		specResult.SetAutoExternalIpAttachment(c.args.externalIPAttachment)
+	}
+	if err := fieldutil.ApplyFields(specResult, c.args.setFields); err != nil {
+		return err
+	}
+	if fieldutil.WasFieldSet(c.args.setFields, "instance_type.id") &&
+		!fieldutil.WasFieldSet(c.args.setFields, "instance_type.tenant") && specResult.GetInstanceType() != nil {
+		instanceTypeRef := specResult.GetInstanceType()
+		if instanceTypeRef.GetId() == "" {
+			instanceTypeRef.SetTenant("")
+		} else {
+			instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
+				Id: instanceTypeRef.GetId(),
+			}.Build())
+			if err != nil {
+				return fmt.Errorf("failed to get overridden instance type: %w", err)
+			}
+			instanceTypeRef.SetTenant(instanceType.GetObject().GetMetadata().GetTenant())
+		}
+	}
+	if fieldutil.WasFieldSet(c.args.setFields, "disk_image.id") &&
+		!fieldutil.WasFieldSet(c.args.setFields, "disk_image.tenant") && specResult.GetDiskImage() != nil {
+		diskImageRef := specResult.GetDiskImage()
+		if diskImageRef.GetId() == "" {
+			diskImageRef.SetTenant("")
+		} else {
+			diskImage, err := diskImagesClient.Get(ctx, publicv1.DiskImagesGetRequest_builder{
+				Id: diskImageRef.GetId(),
+			}.Build())
+			if err != nil {
+				return fmt.Errorf("failed to get overridden disk image: %w", err)
+			}
+			diskImageRef.SetTenant(diskImage.GetObject().GetMetadata().GetTenant())
+		}
+	}
+
+	computeInstance := publicv1.ComputeInstance_builder{
+		Metadata: metautil.ForCreate(ctx, c.args.name).Build(),
+		Spec:     specResult,
+	}.Build()
+	response, err := c.computeInstancesClient.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+		Object: computeInstance,
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("failed to create compute instance: %w", err)
+	}
+
+	for _, warning := range response.GetWarnings() {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+	}
+	c.console.Infof(ctx, "Created compute instance '%s'.\n", response.Object.GetId())
 	return nil
 }
 
@@ -781,7 +829,7 @@ func (c *runnerContext) buildSpec(templateID, templateTenant string,
 		spec.DiskImage = &publicv1.DiskImageReference{Name: c.args.diskImage}
 	}
 	if c.args.instanceType != "" {
-		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType}
+		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType, Tenant: c.args.instanceTypeTenant}
 	}
 	if sshKey, err := c.sshKeyReference(); err != nil {
 		return nil, err
@@ -884,7 +932,7 @@ func (c *runnerContext) buildSpecFromCatalogItem(catalogItemID, catalogItemTenan
 		spec.DiskImage = &publicv1.DiskImageReference{Name: c.args.diskImage}
 	}
 	if c.args.instanceType != "" {
-		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType}
+		spec.InstanceType = &publicv1.InstanceTypeReference{Id: c.args.instanceType, Tenant: c.args.instanceTypeTenant}
 	}
 	if sshKey, err := c.sshKeyReference(); err != nil {
 		return nil, err

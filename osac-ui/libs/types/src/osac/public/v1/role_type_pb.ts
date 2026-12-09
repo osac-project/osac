@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/role_type.proto.
  */
 export const file_osac_public_v1_role_type: GenFile = /*@__PURE__*/
-  fileDesc("Ch5vc2FjL3B1YmxpYy92MS9yb2xlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIpgBCgRSb2xlEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESJgoEc3BlYxgDIAEoCzIYLm9zYWMucHVibGljLnYxLlJvbGVTcGVjEjAKBnN0YXR1cxgEIAEoCzIaLm9zYWMucHVibGljLnYxLlJvbGVTdGF0dXNCBOJBAQMiYwoIUm9sZVNwZWMSDQoFdGl0bGUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSMwoLcGVybWlzc2lvbnMYAyADKAsyHi5vc2FjLnB1YmxpYy52MS5QZXJtaXNzaW9uUnVsZSKYAQoOUGVybWlzc2lvblJ1bGUSWAoHc2VydmljZRgBIAEoCUJHukhEckIyQF4oXCp8b3NhY1wuKHB1YmxpY3xwcml2YXRlKVwuXCp8b3NhY1wuKHB1YmxpY3xwcml2YXRlKVwuW2Etel0rKSQSLAoHbWV0aG9kcxgCIAMoCUIbukgYkgEVCAEiEXIPMg1eKFwqfFthLXpdKykkIlgKClJvbGVTdGF0dXMSKAoFc3RhdGUYASABKA4yGS5vc2FjLnB1YmxpYy52MS5Sb2xlU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIloKDVJvbGVSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkqbAoJUm9sZVN0YXRlEhoKFlJPTEVfU1RBVEVfVU5TUEVDSUZJRUQQABIWChJST0xFX1NUQVRFX1BFTkRJTkcQARIUChBST0xFX1NUQVRFX1JFQURZEAISFQoRUk9MRV9TVEFURV9GQUlMRUQQA2IGcHJvdG8z", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("Ch5vc2FjL3B1YmxpYy92MS9yb2xlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIpgBCgRSb2xlEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESJgoEc3BlYxgDIAEoCzIYLm9zYWMucHVibGljLnYxLlJvbGVTcGVjEjAKBnN0YXR1cxgEIAEoCzIaLm9zYWMucHVibGljLnYxLlJvbGVTdGF0dXNCBOJBAQMiYwoIUm9sZVNwZWMSDQoFdGl0bGUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSMwoLcGVybWlzc2lvbnMYAyADKAsyHi5vc2FjLnB1YmxpYy52MS5QZXJtaXNzaW9uUnVsZSKYAQoOUGVybWlzc2lvblJ1bGUSWAoHc2VydmljZRgBIAEoCUJHukhEckIyQF4oXCp8b3NhY1wuKHB1YmxpY3xwcml2YXRlKVwuXCp8b3NhY1wuKHB1YmxpY3xwcml2YXRlKVwuW2Etel0rKSQSLAoHbWV0aG9kcxgCIAMoCUIbukgYkgEVCAEiEXIPMg1eKFwqfFthLXpdKykkIlgKClJvbGVTdGF0dXMSKAoFc3RhdGUYASABKA4yGS5vc2FjLnB1YmxpYy52MS5Sb2xlU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBQgoKCF9tZXNzYWdlIkoKDVJvbGVSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnRlbmFudBgEIAEoCSpsCglSb2xlU3RhdGUSGgoWUk9MRV9TVEFURV9VTlNQRUNJRklFRBAAEhYKElJPTEVfU1RBVEVfUEVORElORxABEhQKEFJPTEVfU1RBVEVfUkVBRFkQAhIVChFST0xFX1NUQVRFX0ZBSUxFRBADYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents a role that can be assigned to groups.
@@ -199,15 +199,9 @@ export type RoleReference = Message<"osac.public.v1.RoleReference"> & {
   project: string;
 
   /**
-   * @generated from field: bool shared = 4;
-   */
-  shared: boolean;
-
-  /**
-   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
-   * the legacy shared selector can select the shared tenant.
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used.
    *
-   * @generated from field: string tenant = 5;
+   * @generated from field: string tenant = 4;
    */
   tenant: string;
 };

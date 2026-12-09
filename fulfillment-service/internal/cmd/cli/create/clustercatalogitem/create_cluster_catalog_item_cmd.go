@@ -128,7 +128,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		}.Build(),
 		Title:       c.args.title,
 		Description: c.args.description,
-		Template:    &publicv1.ClusterTemplateReference{Id: template.GetId()},
+		Template:    &publicv1.ClusterTemplateReference{Id: template.GetId(), Tenant: template.GetMetadata().GetTenant()},
 		Published:   c.args.published,
 	}.Build()
 

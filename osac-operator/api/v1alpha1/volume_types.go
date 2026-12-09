@@ -57,10 +57,9 @@ type ClusterLocalReference struct {
 }
 
 // DiskImageReference identifies a DiskImage catalog object that a volume is
-// provisioned from. It follows the OSAC fullResourceReference standard,
-// minus the legacy `shared` selector: that field is stripped before the
-// record is persisted and is not projected onto the CR. The reference
-// resolves by ID.
+// provisioned from. It follows the OSAC fullResourceReference standard. Its
+// tenant selector is used when resolving the reference but is not projected
+// onto the CR. The reference resolves by ID.
 type DiskImageReference struct {
 	// ID is the fulfillment record identifier of the DiskImage.
 	// +kubebuilder:validation:Required

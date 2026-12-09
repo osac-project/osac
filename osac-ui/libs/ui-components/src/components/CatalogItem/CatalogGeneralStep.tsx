@@ -53,7 +53,7 @@ export interface CatalogItemGeneralLike {
     project?: string;
     tenant?: string;
   };
-  template?: { id?: string };
+  template?: { id?: string; tenant?: string };
 }
 
 export const catalogGeneralValuesFromItem = (
@@ -70,7 +70,13 @@ export const catalogGeneralValuesFromItem = (
       project: metadata?.project ?? '',
       tenant: scope === 'tenant' && tenant ? { id: tenant, name: '' } : emptyResourceSelectValue(),
     },
-    template: item.template?.id ? { id: item.template.id, name: '' } : emptyResourceSelectValue(),
+    template: item.template?.id
+      ? {
+          id: item.template.id,
+          name: '',
+          ...(item.template.tenant ? { tenant: item.template.tenant } : {}),
+        }
+      : emptyResourceSelectValue(),
   };
 };
 

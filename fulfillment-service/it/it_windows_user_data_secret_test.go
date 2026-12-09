@@ -35,6 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -530,14 +531,15 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 		spec := func(secretID string) *publicv1.BareMetalInstanceSpec {
 			return publicv1.BareMetalInstanceSpec_builder{
 				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{
-					Id: item.GetId(),
+					Id:     item.GetId(),
+					Tenant: auth.SharedTenant,
 				}.Build(),
-				DiskImage: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+				DiskImage: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: auth.SharedTenant}.Build(),
 				UserDataSource: publicv1.UserDataSource_builder{
 					Secret: publicv1.SecretLocalReference_builder{Id: secretID}.Build(),
 				}.Build(),
 				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-					Id: instanceType, Shared: true,
+					Id: instanceType, Tenant: auth.SharedTenant,
 				}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{
 					network.bareMetalInstanceAttachment(),
@@ -662,8 +664,11 @@ func windowsUserDataComputeSpec(
 	secret *publicv1.SecretLocalReference,
 ) *publicv1.ComputeInstanceSpec {
 	return publicv1.ComputeInstanceSpec_builder{
-		Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
-		DiskImage: publicv1.DiskImageReference_builder{Id: imageID}.Build(),
+		Template: publicv1.ComputeInstanceTemplateReference_builder{
+			Id:     templateID,
+			Tenant: auth.SharedTenant,
+		}.Build(),
+		DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Tenant: auth.SharedTenant}.Build(),
 		UserDataSource: publicv1.UserDataSource_builder{
 			Secret: secret,
 		}.Build(),

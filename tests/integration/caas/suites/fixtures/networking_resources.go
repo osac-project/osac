@@ -63,7 +63,7 @@ func WaitVirtualNetworkReady(
 	var resources osacv1.VirtualNetworkList
 
 	Eventually(func(g Gomega) {
-		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace), client.MatchingLabels{
+		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(environment.Namespace), client.MatchingLabels{
 			virtualNetworkUUIDLabel: network.GetId(),
 		})).To(Succeed())
 		g.Expect(resources.Items).To(HaveLen(1), "VirtualNetwork must project into the networking hub")
@@ -143,7 +143,7 @@ func WaitSubnetReady(
 	var resources osacv1.SubnetList
 
 	Eventually(func(g Gomega) {
-		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace), client.MatchingLabels{
+		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(environment.Namespace), client.MatchingLabels{
 			subnetUUIDLabel: subnet.GetId(),
 		})).To(Succeed())
 		g.Expect(resources.Items).To(HaveLen(1), "Subnet must project into the networking hub")
@@ -221,7 +221,7 @@ func WaitSecurityGroupReady(
 	var resources osacv1.SecurityGroupList
 
 	Eventually(func(g Gomega) {
-		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace), client.MatchingLabels{
+		g.Expect(environment.Client.List(ctx, &resources, client.InNamespace(environment.Namespace), client.MatchingLabels{
 			securityGroupUUIDLabel: group.GetId(),
 		})).To(Succeed())
 		g.Expect(resources.Items).To(HaveLen(1), "SecurityGroup must project into the networking hub")

@@ -423,7 +423,7 @@ func FindNetworkAttachmentForCompute(
 ) (*osacv1.NetworkAttachment, error) {
 	var resources osacv1.NetworkAttachmentList
 
-	if err := environment.Client.List(ctx, &resources, client.InNamespace(networkNamespace)); err != nil {
+	if err := environment.Client.List(ctx, &resources, client.InNamespace(environment.Namespace)); err != nil {
 		return nil, err
 	}
 

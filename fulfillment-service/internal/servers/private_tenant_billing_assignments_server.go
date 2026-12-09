@@ -64,8 +64,6 @@ const (
 // transaction may hold a pooled connection. This is a per-process default; deployment tuning is wired separately.
 const defaultAssignProviderDeadline = time.Minute
 
-const billingTenantAttributionLockKey = `hashtextextended('osac/billing-tenant-attribution',0)`
-
 // maxConcurrentAssigns bounds provider load; SQL locks and constraints settle resource contention after I/O.
 const maxConcurrentAssigns = 2
 
@@ -92,6 +90,7 @@ type PrivateTenantBillingAssignmentsServer struct {
 	bindings    *dao.GenericDAO[*privatev1.TenantBillingAssignment]
 	accounts    *dao.GenericDAO[*privatev1.BillingAccount]
 	tenants     *dao.GenericDAO[*privatev1.Tenant]
+	attribution *TenantBillingAttribution
 	// assignProviderDeadline bounds all provider I/O in a request, before authoritative locks.
 	assignProviderDeadline time.Duration
 	// assignSem caps concurrent assigns in their provider-I/O window, see maxConcurrentAssigns.
@@ -159,6 +158,7 @@ func (b *PrivateTenantBillingAssignmentsServerBuilder) Build() (
 		provider:    b.provider,
 		validator:   validator,
 		assignments: assignments, bindings: bindings, accounts: accounts, tenants: tenants,
+		attribution:            NewTenantBillingAttribution(bindings, accounts, tenants),
 		assignProviderDeadline: defaultAssignProviderDeadline,
 		assignSem:              make(chan struct{}, maxConcurrentAssigns),
 	}
@@ -418,7 +418,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assignmentSnapshot(
 		}
 		snapshot.previous = previous.GetObject()
 	}
-	active, err := activeTenantAssignments(ctx, s.bindings, in.TenantID)
+	active, err := s.attribution.ActiveAssignments(ctx, in.TenantID)
 	if err != nil {
 		return snapshot, err
 	}
@@ -574,92 +574,9 @@ func (s *PrivateTenantBillingAssignmentsServer) Signal(ctx context.Context,
 	return &privatev1.TenantBillingAssignmentsSignalResponse{}, nil
 }
 
-// activeTenantAssignments reads the tenant's zero or one active assignment across all scopes. bindings must be
-// the inventory-visibility assignment DAO, so a foreign current assignment is still detected.
-func activeTenantAssignments(ctx context.Context, bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment],
-	tenantID string,
-) ([]*privatev1.TenantBillingAssignment, error) {
-	page, err := bindings.List().SetLimit(1).SetFilter(fmt.Sprintf(
-		"this.metadata.tenant == %q && !has(this.status.effective_to_timestamp)", tenantID)).Do(ctx)
-	if err != nil {
-		return nil, err
-	}
-	items := page.GetItems()
-	// The count and page are separate statements. Do not proceed on conflicting evidence.
-	if int(page.GetTotal()) != len(items) {
-		return nil, errAssignChanged
-	}
-	return items, nil
-}
-
-func connectedActiveAssignmentAccount(ctx context.Context,
-	bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment],
-	accounts *dao.GenericDAO[*privatev1.BillingAccount], tenantID string,
-) (*privatev1.TenantBillingAssignment, *privatev1.BillingAccount, error) {
-	assignments, err := activeTenantAssignments(ctx, bindings, tenantID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(assignments) != 1 || !billingResourceLive(assignments[0].GetMetadata()) ||
-		assignments[0].GetStatus().GetConnectionState() !=
-			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED {
-		return nil, nil, nil
-	}
-	accountID := assignments[0].GetSpec().GetBillingAccount().GetId()
-	if accountID == "" {
-		return nil, nil, nil
-	}
-	stored, err := accounts.Get().SetId(accountID).Do(ctx)
-	if err != nil {
-		var missing *dao.ErrNotFound
-		if errors.As(err, &missing) {
-			return nil, nil, nil
-		}
-		return nil, nil, err
-	}
-	account := stored.GetObject()
-	if !billingResourceLive(account.GetMetadata()) {
-		return nil, nil, nil
-	}
-	return assignments[0], account, nil
-}
-
-func lockBillingTenantAttribution(ctx context.Context) error {
-	tx, err := database.TxFromContext(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `select pg_advisory_xact_lock(`+billingTenantAttributionLockKey+`)`)
-	return err
-}
-
-func persistTenantExternalBillingID(ctx context.Context, tenants *dao.GenericDAO[*privatev1.Tenant],
-	tenant *privatev1.Tenant, externalBillingAccountID string) error {
-	if tenant.GetSpec().GetExternalBillingId() == externalBillingAccountID {
-		return nil
-	}
-	updated := proto.Clone(tenant).(*privatev1.Tenant)
-	if updated.GetSpec() == nil {
-		updated.SetSpec(&privatev1.TenantSpec{})
-	}
-	if externalBillingAccountID == "" {
-		updated.GetSpec().ClearExternalBillingId()
-	} else {
-		updated.GetSpec().SetExternalBillingId(externalBillingAccountID)
-	}
-	// The tenant field is bounded, the provider token is not, and this direct DAO write
-	// bypasses request validation: reject a token the tenant cannot hold.
-	if err := protovalidate.Validate(updated); err != nil {
-		return err
-	}
-	_, err := tenants.Update().SetObject(updated).Do(ctx)
-	return err
-}
-
 func (s *PrivateTenantBillingAssignmentsServer) syncTenantExternalBillingID(ctx context.Context,
 	tenant *privatev1.Tenant) error {
-	assignment, account, err := connectedActiveAssignmentAccount(ctx, s.bindings, s.accounts,
-		tenant.GetId())
+	assignment, account, err := s.attribution.ConnectedActiveAccount(ctx, tenant.GetId())
 	if err != nil {
 		return err
 	}
@@ -667,7 +584,7 @@ func (s *PrivateTenantBillingAssignmentsServer) syncTenantExternalBillingID(ctx 
 	if assignment != nil && account != nil && assignmentAccountState(account) == billing.AccountActive {
 		externalBillingAccountID = account.GetStatus().GetExternalBillingAccountId()
 	}
-	return persistTenantExternalBillingID(ctx, s.tenants, tenant, externalBillingAccountID)
+	return s.attribution.PersistExternalBillingID(ctx, tenant, externalBillingAccountID)
 }
 
 // rejectIfAccountAlreadyBound fails with ACCOUNT_ALREADY_BOUND when accountID already has an active assignment.
@@ -852,7 +769,7 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 		return nil, err
 	}
 	defer tx.ReportError(&err)
-	if err = lockBillingTenantAttribution(txCtx); err != nil {
+	if err = s.attribution.LockAttribution(txCtx); err != nil {
 		return nil, err
 	}
 	latest, err := s.assignmentSnapshot(txCtx, accountID, closeID, in, &snapshot)

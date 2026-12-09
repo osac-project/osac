@@ -317,7 +317,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			if err != nil {
 				return struct{}{}, err
 			}
-			return struct{}{}, persistTenantExternalBillingID(c, server.tenants, stored.GetObject(), externalBillingAccountID)
+			return struct{}{}, server.attribution.PersistExternalBillingID(c, stored.GetObject(), externalBillingAccountID)
 		})
 		Expect(err).NotTo(HaveOccurred())
 	}

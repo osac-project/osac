@@ -66,9 +66,8 @@ type PrivateProviderRateCardItemsServer struct {
 	provider               *billing.Provider
 	computeCatalogItemsDao *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
 	clusterCatalogItemsDao *dao.GenericDAO[*privatev1.ClusterCatalogItem]
-	// tenantAssignments and billingAccounts are the OSAC-6871 store, read to admit a tenant_id before any rate.
-	tenantAssignments      *dao.GenericDAO[*privatev1.TenantBillingAssignment]
-	billingAccounts        *dao.GenericDAO[*privatev1.BillingAccount]
+	// attribution reads the OSAC-6871 store, to admit a tenant_id before any rate.
+	attribution            *TenantBillingAttribution
 	unsupportedRowsCounter *prometheus.CounterVec
 	// rateCardCache keeps one successful provider read of a (service, currency) rate card for a short TTL, so an
 	// admin List does not repeat the provider's service, priceable-attribute and rate-card reads on every request.
@@ -183,6 +182,11 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 	if err != nil {
 		return
 	}
+	tenants, err := dao.NewGenericDAO[*privatev1.Tenant]().SetLogger(b.logger).
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).Build()
+	if err != nil {
+		return
+	}
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: unsupportedRateCardItemsMetricName,
 		Help: "Provider rate-card rows omitted from ProviderRateCardItems.List because their shape is unsupported.",
@@ -203,8 +207,7 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 		provider:               b.provider,
 		computeCatalogItemsDao: computeCatalogItemsDao,
 		clusterCatalogItemsDao: clusterCatalogItemsDao,
-		tenantAssignments:      tenantAssignments,
-		billingAccounts:        billingAccounts,
+		attribution:            NewTenantBillingAttribution(tenantAssignments, billingAccounts, tenants),
 		unsupportedRowsCounter: counter,
 		rateCardCache:          newRateCardCache(cacheTTL),
 		inventoryCache:         newCatalogPricingInventoryCache(inventoryCacheTTL),
@@ -322,9 +325,7 @@ func (s *PrivateProviderRateCardItemsServer) requireConnectedTenantAccount(ctx c
 	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
 		return unavailable
 	}
-	assignment, account, err := connectedActiveAssignmentAccount(
-		ctx, s.tenantAssignments, s.billingAccounts, tenantID,
-	)
+	assignment, account, err := s.attribution.ConnectedActiveAccount(ctx, tenantID)
 	if err != nil {
 		return s.mapRateCardTenantError(ctx, err)
 	}

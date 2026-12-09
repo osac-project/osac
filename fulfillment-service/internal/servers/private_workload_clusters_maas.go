@@ -135,13 +135,17 @@ func copyMaaSWorkloadClusterIdentity(candidate, current *privatev1.WorkloadClust
 	}
 }
 
+func isMaaSObserver(ctx context.Context) bool {
+	return auth.IsControllerServiceAccount(ctx) || auth.IsServiceAccount(ctx, "osac-operator")
+}
+
 func initializeMaaSSpokeStatus(ctx context.Context, candidate *privatev1.WorkloadCluster, initial *privatev1.WorkloadClusterStatus) error {
 	spoke := candidate.GetSpec().GetMaasSpokeConfig()
 	if spoke == nil {
 		return nil
 	}
 	if spoke.GetAutoDiscovered() {
-		if !auth.IsControllerServiceAccount(ctx) && !auth.IsServiceAccount(ctx, "osac-operator") {
+		if !isMaaSObserver(ctx) {
 			return status.Error(codes.PermissionDenied, "only the MaaS observer can register a discovered spoke")
 		}
 		identity := candidate.GetStatus().GetManagedClusterIdentity()

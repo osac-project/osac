@@ -189,6 +189,16 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		return server, hubWorkloadCluster.GetObject()
 	}
 
+	expectPendingSpokeConditions := func(obj *privatev1.WorkloadCluster) {
+		conditions := obj.GetStatus().GetConditions()
+		names := make([]string, 0, len(conditions))
+		for _, condition := range conditions {
+			names = append(names, condition.GetType())
+			Expect(condition.GetStatus()).To(Equal("Unknown"), condition.GetType())
+		}
+		Expect(names).To(ConsistOf("Available", "Unreachable", "CapabilityMissing", "LabelsReconciled"))
+	}
+
 	It("persists the discovery identity with the labels only for the observer", func() {
 		server, hub := createMaaSHub()
 		operatorCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "osac-operator"})
@@ -224,9 +234,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		obj := fetched.GetObject()
 		Expect(obj.GetStatus().GetManagedClusterIdentity()).To(Equal("original"))
 		Expect(obj.GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{"location": "west"}))
-		for _, condition := range obj.GetStatus().GetConditions() {
-			Expect(condition.GetStatus()).To(Equal("Unknown"))
-		}
+		expectPendingSpokeConditions(obj)
 		update := privatev1.WorkloadClustersUpdateRequest_builder{
 			Object: obj, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.managed_cluster_identity"}},
 		}.Build()
@@ -265,16 +273,17 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(spokeResponse.GetObject().GetStatus().GetConditions()).To(HaveLen(4))
-		labelsReconciledFound := false
-		for _, condition := range spokeResponse.GetObject().GetStatus().GetConditions() {
-			if condition.GetType() == "LabelsReconciled" {
-				labelsReconciledFound = true
-			}
-			Expect(condition.GetStatus()).To(Equal("Unknown"))
-		}
-		Expect(labelsReconciledFound).To(BeTrue(), "initial status must include LabelsReconciled")
-		identityUpdate := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
+		expectPendingSpokeConditions(spokeResponse.GetObject())
+		specEdit := proto.Clone(spokeResponse.GetObject()).(*privatev1.WorkloadCluster)
+		specEdit.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED)
+		edited, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: specEdit, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.maas_spoke_config.role"}},
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(edited.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(Equal(privatev1.AIGridRole_AI_GRID_ROLE_COMBINED))
+		Expect(edited.GetObject().GetStatus().GetManagedClusterIdentity()).To(BeEmpty())
+
+		identityUpdate := proto.Clone(edited.GetObject()).(*privatev1.WorkloadCluster)
 		identityUpdate.GetStatus().SetManagedClusterIdentity("acm-cluster-identity")
 		for index, condition := range identityUpdate.GetStatus().GetConditions() {
 			if condition.GetType() == "LabelsReconciled" {
@@ -284,11 +293,17 @@ var _ = Describe("Private WorkloadClusters server", func() {
 				}.Build()
 			}
 		}
-		identityUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+		identityRequest := privatev1.WorkloadClustersUpdateRequest_builder{
 			Object: identityUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 				"status.managed_cluster_identity", "status.conditions",
 			}},
-		}.Build())
+		}.Build()
+		_, err = server.Update(ctx, identityRequest)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		operatorCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "osac-operator"})
+		operatorCtx = auth.ContextWithAuthenticationMethod(operatorCtx, "serviceaccount")
+		identityUpdated, err := server.Update(operatorCtx, identityRequest)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityUpdated.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
 		identityFetched, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{
@@ -297,7 +312,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityFetched.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
 		Expect(identityFetched.GetObject().GetStatus().GetConditions()).To(HaveLen(4))
-		labelsReconciledFound = false
+		labelsReconciledFound := false
 		for _, condition := range identityFetched.GetObject().GetStatus().GetConditions() {
 			if condition.GetType() == "LabelsReconciled" {
 				labelsReconciledFound = true

@@ -168,8 +168,13 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
 			return status.Error(codes.InvalidArgument, "WorkloadCluster name, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
 		}
-		if identity := current.GetStatus().GetManagedClusterIdentity(); identity != "" {
-			if supplied := candidate.GetStatus().GetManagedClusterIdentity(); supplied != "" && supplied != identity {
+		identity := current.GetStatus().GetManagedClusterIdentity()
+		supplied := candidate.GetStatus().GetManagedClusterIdentity()
+		if identity == "" && supplied != "" && !isMaaSObserver(ctx) {
+			return status.Error(codes.PermissionDenied, "only the MaaS observer can bind a ManagedCluster identity")
+		}
+		if identity != "" {
+			if supplied != "" && supplied != identity {
 				return status.Error(codes.InvalidArgument, "a bound ManagedCluster identity cannot change")
 			}
 			if !candidate.HasStatus() {

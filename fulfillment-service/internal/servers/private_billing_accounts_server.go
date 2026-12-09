@@ -163,11 +163,19 @@ func (b *PrivateBillingAccountsServerBuilder) Build() (result *PrivateBillingAcc
 	if err != nil {
 		return nil, err
 	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(bindingsDAO).
+		SetAccounts(accountsDAO).
+		SetTenants(tenantsDAO).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateBillingAccountsServer{
 		logger: b.logger, provider: b.provider, discoverDeadline: defaultDiscoverDeadline,
 		dao:                    accountsDAO,
 		tenants:                tenantsDAO,
-		attribution:            NewTenantBillingAttribution(bindingsDAO, accountsDAO, tenantsDAO),
+		attribution:            attribution,
 		filter:                 filter,
 		discoverFailureBackoff: defaultDiscoverFailureBackoff,
 	}

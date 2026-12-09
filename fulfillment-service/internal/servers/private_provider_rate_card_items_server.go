@@ -187,6 +187,14 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 	if err != nil {
 		return
 	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(tenantAssignments).
+		SetAccounts(billingAccounts).
+		SetTenants(tenants).
+		Build()
+	if err != nil {
+		return
+	}
 	counter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: unsupportedRateCardItemsMetricName,
 		Help: "Provider rate-card rows omitted from ProviderRateCardItems.List because their shape is unsupported.",
@@ -207,7 +215,7 @@ func (b *PrivateProviderRateCardItemsServerBuilder) Build() (result *PrivateProv
 		provider:               b.provider,
 		computeCatalogItemsDao: computeCatalogItemsDao,
 		clusterCatalogItemsDao: clusterCatalogItemsDao,
-		attribution:            NewTenantBillingAttribution(tenantAssignments, billingAccounts, tenants),
+		attribution:            attribution,
 		unsupportedRowsCounter: counter,
 		rateCardCache:          newRateCardCache(cacheTTL),
 		inventoryCache:         newCatalogPricingInventoryCache(inventoryCacheTTL),

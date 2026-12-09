@@ -36,14 +36,54 @@ type TenantBillingAttribution struct {
 	tenants  *dao.GenericDAO[*privatev1.Tenant]
 }
 
-// NewTenantBillingAttribution creates the component. bindings must be the inventory-visibility assignment DAO, so a
-// foreign current assignment is still detected.
-func NewTenantBillingAttribution(
-	bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment],
-	accounts *dao.GenericDAO[*privatev1.BillingAccount],
-	tenants *dao.GenericDAO[*privatev1.Tenant],
-) *TenantBillingAttribution {
-	return &TenantBillingAttribution{bindings: bindings, accounts: accounts, tenants: tenants}
+type TenantBillingAttributionBuilder struct {
+	bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment]
+	accounts *dao.GenericDAO[*privatev1.BillingAccount]
+	tenants  *dao.GenericDAO[*privatev1.Tenant]
+}
+
+func NewTenantBillingAttribution() *TenantBillingAttributionBuilder {
+	return &TenantBillingAttributionBuilder{}
+}
+
+// SetBindings sets the inventory-visibility assignment DAO, so a foreign current assignment is still detected. This is
+// mandatory.
+func (b *TenantBillingAttributionBuilder) SetBindings(
+	value *dao.GenericDAO[*privatev1.TenantBillingAssignment]) *TenantBillingAttributionBuilder {
+	b.bindings = value
+	return b
+}
+
+// SetAccounts sets the billing account DAO. This is mandatory.
+func (b *TenantBillingAttributionBuilder) SetAccounts(
+	value *dao.GenericDAO[*privatev1.BillingAccount]) *TenantBillingAttributionBuilder {
+	b.accounts = value
+	return b
+}
+
+// SetTenants sets the tenant DAO. This is mandatory.
+func (b *TenantBillingAttributionBuilder) SetTenants(
+	value *dao.GenericDAO[*privatev1.Tenant]) *TenantBillingAttributionBuilder {
+	b.tenants = value
+	return b
+}
+
+// Build validates that the bindings, accounts and tenants DAOs were all set and returns the configured component.
+func (b *TenantBillingAttributionBuilder) Build() (result *TenantBillingAttribution, err error) {
+	if b.bindings == nil {
+		err = errors.New("bindings is mandatory")
+		return
+	}
+	if b.accounts == nil {
+		err = errors.New("accounts is mandatory")
+		return
+	}
+	if b.tenants == nil {
+		err = errors.New("tenants is mandatory")
+		return
+	}
+	result = &TenantBillingAttribution{bindings: b.bindings, accounts: b.accounts, tenants: b.tenants}
+	return
 }
 
 // ActiveAssignments reads the tenant's zero or one active assignment across all scopes.

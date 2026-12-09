@@ -153,12 +153,20 @@ func (b *PrivateTenantBillingAssignmentsServerBuilder) Build() (
 	if err != nil {
 		return nil, err
 	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(bindings).
+		SetAccounts(accounts).
+		SetTenants(tenants).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateTenantBillingAssignmentsServer{
 		logger:      b.logger,
 		provider:    b.provider,
 		validator:   validator,
 		assignments: assignments, bindings: bindings, accounts: accounts, tenants: tenants,
-		attribution:            NewTenantBillingAttribution(bindings, accounts, tenants),
+		attribution:            attribution,
 		assignProviderDeadline: defaultAssignProviderDeadline,
 		assignSem:              make(chan struct{}, maxConcurrentAssigns),
 	}
